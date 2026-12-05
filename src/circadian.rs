@@ -4,8 +4,15 @@
 //! (1982). A primary 24-hour cosine for the circadian alertness cycle plus a
 //! secondary 12-hour cosine for the post-lunch dip.
 //!
+//! With the default amplitudes (0.3 / 0.1) and a neutral chronotype, the
+//! combined curve has a single trough of ~0.19 near local midnight (~00:10)
+//! and a single peak of ~0.88 at ~08:50 local. The 12-hour term does not
+//! create a separate afternoon minimum; it flattens the afternoon decline
+//! (alertness at 14:00 is ~0.55 versus ~0.79 at 11:00).
+//!
 //! Chronotype (morning/evening preference) shifts the phase, producing
-//! individual variation in peak alertness timing.
+//! individual variation in peak alertness timing: an early bird reaches every
+//! point of the curve earlier in local time, a night owl later.
 //!
 //! Modulates:
 //! - **Baseline mood** — higher alertness boosts joy/interest/arousal
@@ -23,15 +30,15 @@ use crate::mood::{Emotion, MoodVector};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Chronotype {
-    /// Peak alertness ~08:00 local. Phase shift: -2h.
+    /// Peak alertness ~07:00 local (2h earlier than neutral). Phase shift: -2h.
     EarlyBird,
-    /// Peak alertness ~09:00 local. Phase shift: -1h.
+    /// Peak alertness ~08:00 local (1h earlier than neutral). Phase shift: -1h.
     MorningLeaning,
-    /// Peak alertness ~10:00 local. No phase shift.
+    /// Peak alertness ~09:00 local. No phase shift.
     Neutral,
-    /// Peak alertness ~11:00 local. Phase shift: +1h.
+    /// Peak alertness ~10:00 local (1h later than neutral). Phase shift: +1h.
     EveningLeaning,
-    /// Peak alertness ~12:00 local. Phase shift: +2h.
+    /// Peak alertness ~11:00 local (2h later than neutral). Phase shift: +2h.
     NightOwl,
 }
 
@@ -46,6 +53,9 @@ impl Chronotype {
     ];
 
     /// Phase shift in hours from neutral.
+    ///
+    /// Negative values move the whole alertness curve earlier in local time,
+    /// positive values move it later.
     #[must_use]
     #[inline]
     pub fn phase_shift_hours(self) -> f32 {
@@ -69,8 +79,10 @@ impl_display!(Chronotype {
 
 /// 24-hour circadian alertness and mood cycle.
 ///
-/// Dual-cosine: primary 24h cycle (peak late morning, trough ~04:00)
-/// plus secondary 12h cycle (post-lunch dip at ~14:00).
+/// Dual-cosine: primary 24h cycle (cosine centred on 10:00) plus a
+/// secondary 12h cycle (post-lunch term centred on 14:00). With default
+/// amplitudes the combined curve peaks at ~08:50 and bottoms out near
+/// midnight (~00:10) for a neutral chronotype.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CircadianRhythm {
     /// Chronotype: phase shift for individual variation.
@@ -80,6 +92,9 @@ pub struct CircadianRhythm {
     /// Amplitude of secondary 12h cycle (post-lunch dip). Default: 0.1.
     pub secondary_amplitude: f32,
     /// UTC offset in hours for the entity's local time.
+    ///
+    /// Non-finite values are treated as 0; finite values are clamped to
+    /// `[-14, 14]` at use.
     pub utc_offset_hours: f32,
 }
 
@@ -110,21 +125,32 @@ impl CircadianRhythm {
         }
     }
 
-    /// Compute the local fractional hour (0.0–24.0) from a UTC timestamp.
+    /// Compute the chronotype-adjusted local fractional hour (0.0–24.0) from
+    /// a UTC timestamp.
+    ///
+    /// The chronotype shift is *subtracted*: an early bird (shift −2h) is at
+    /// curve-hour 10 when the wall clock reads 08:00, so every feature of the
+    /// curve arrives two hours earlier in local time.
     #[must_use]
     #[inline]
     fn local_hour(&self, now: DateTime<Utc>) -> f64 {
         let utc_hour =
             now.hour() as f64 + now.minute() as f64 / 60.0 + now.second() as f64 / 3600.0;
-        let shifted =
-            utc_hour + self.utc_offset_hours as f64 + self.chronotype.phase_shift_hours() as f64;
+        let offset = if self.utc_offset_hours.is_finite() {
+            self.utc_offset_hours.clamp(-14.0, 14.0)
+        } else {
+            0.0
+        };
+        let shifted = utc_hour + offset as f64 - self.chronotype.phase_shift_hours() as f64;
         shifted.rem_euclid(24.0)
     }
 
     /// Compute alertness factor at the given time.
     ///
-    /// Returns 0.0 (minimum alertness, ~04:00 local) to 1.0 (peak, ~10:00 local).
-    /// The exact timing depends on chronotype and UTC offset.
+    /// Returns a value in `[0.0, 1.0]`. With default amplitudes and a neutral
+    /// chronotype the curve ranges from ~0.19 (near local midnight) to ~0.88
+    /// (~08:50 local). The exact timing depends on chronotype and UTC offset.
+    /// A NaN amplitude yields the neutral value 0.5.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     #[inline]
@@ -139,7 +165,7 @@ impl CircadianRhythm {
         let secondary = -(tau * (h - 14.0) / 12.0).cos() as f32;
 
         let raw = 0.5 + self.primary_amplitude * primary + self.secondary_amplitude * secondary;
-        raw.clamp(0.0, 1.0)
+        crate::types::clamp_or(raw, 0.0, 1.0, 0.5)
     }
 
     /// Mood baseline modulation from circadian alertness.
@@ -255,7 +281,7 @@ mod tests {
     #[test]
     fn test_alertness_peak_morning() {
         let c = CircadianRhythm::new();
-        let morning = c.alertness(time_at_hour(10)); // peak for neutral
+        let morning = c.alertness(time_at_hour(10)); // near peak for neutral (~08:50)
         let afternoon = c.alertness(time_at_hour(16));
         let night = c.alertness(time_at_hour(4));
         assert!(
@@ -289,16 +315,99 @@ mod tests {
     fn test_chronotype_shifts_peak() {
         let early = CircadianRhythm::with_chronotype(Chronotype::EarlyBird);
         let late = CircadianRhythm::with_chronotype(Chronotype::NightOwl);
-        // At UTC 12:00:
-        //   Early bird local = 12 + (-2) = 10 → at peak
-        //   Night owl local = 12 + 2 = 14 → post-lunch dip
-        let t = time_at_hour(12);
+        // At UTC 07:00 (local, offset 0):
+        //   Early bird curve-hour = 7 - (-2) = 9 → at peak
+        //   Night owl curve-hour = 7 - 2 = 5 → still waking up
+        let t = time_at_hour(7);
         assert!(
             early.alertness(t) > late.alertness(t),
-            "early={} late={}",
+            "morning: early={} late={}",
             early.alertness(t),
             late.alertness(t)
         );
+        // At 20:00 the night owl (curve-hour 18) is more alert than the
+        // early bird (curve-hour 22).
+        let t = time_at_hour(20);
+        assert!(
+            late.alertness(t) > early.alertness(t),
+            "evening: early={} late={}",
+            early.alertness(t),
+            late.alertness(t)
+        );
+    }
+
+    /// Local minute of peak alertness over one day.
+    fn peak_minute(c: &CircadianRhythm) -> u32 {
+        let mut best = (f32::MIN, 0);
+        for m in 0..(24 * 60) {
+            let a = c.alertness(time_at_hour_min(m / 60, m % 60));
+            if a > best.0 {
+                best = (a, m);
+            }
+        }
+        best.1
+    }
+
+    #[test]
+    fn test_chronotype_peak_order_matches_docs() {
+        let peaks: Vec<u32> = Chronotype::ALL
+            .iter()
+            .map(|&ct| peak_minute(&CircadianRhythm::with_chronotype(ct)))
+            .collect();
+        // EarlyBird → NightOwl must peak progressively later, 1h apart.
+        for w in peaks.windows(2) {
+            assert!((w[1] - w[0]).abs_diff(60) <= 2, "peaks: {peaks:?}");
+        }
+        // EarlyBird peaks ~2h before neutral (~07:00 vs ~09:00 local).
+        let early = peaks[0];
+        assert!(
+            (6 * 60..=7 * 60 + 30).contains(&early),
+            "early peak {early}"
+        );
+        let neutral = peaks[2];
+        assert!(
+            (8 * 60 + 30..=9 * 60 + 30).contains(&neutral),
+            "neutral peak {neutral}"
+        );
+    }
+
+    #[test]
+    fn test_neutral_trough_near_midnight() {
+        let c = CircadianRhythm::new();
+        let mut worst = (f32::MAX, 0);
+        for m in 0..(24 * 60) {
+            let a = c.alertness(time_at_hour_min(m / 60, m % 60));
+            if a < worst.0 {
+                worst = (a, m);
+            }
+        }
+        assert!(worst.1 < 60, "trough at minute {}", worst.1);
+    }
+
+    #[test]
+    fn test_utc_offset_non_finite_and_clamped() {
+        let base = CircadianRhythm::new();
+        let t = time_at_hour(9);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut c = CircadianRhythm::new();
+            c.utc_offset_hours = bad;
+            let a = c.alertness(t);
+            assert!(a.is_finite());
+            assert!((a - base.alertness(t)).abs() < f32::EPSILON, "{bad}: {a}");
+        }
+        let mut huge = CircadianRhythm::new();
+        huge.utc_offset_hours = 1000.0;
+        let mut max = CircadianRhythm::new();
+        max.utc_offset_hours = 14.0;
+        assert!((huge.alertness(t) - max.alertness(t)).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_alertness_nan_amplitude() {
+        let mut c = CircadianRhythm::new();
+        c.primary_amplitude = f32::NAN;
+        let a = c.alertness(time_at_hour(9));
+        assert!((a - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]
@@ -325,7 +434,7 @@ mod tests {
     #[test]
     fn test_mood_modulation_peak_positive() {
         let c = CircadianRhythm::new();
-        let delta = c.mood_modulation(time_at_hour(10)); // peak alertness
+        let delta = c.mood_modulation(time_at_hour(10)); // near peak alertness
         // At peak, alertness > 0.5, so deviation positive → positive joy/interest
         assert!(delta.joy > 0.0, "peak joy: {}", delta.joy);
         assert!(delta.interest > 0.0, "peak interest: {}", delta.interest);

@@ -69,6 +69,24 @@ let mood_state = state.classify();
 let tendency = bhava::mood::action_tendency(&state.mood);
 ```
 
+#### Simulation clocks
+
+`stimulate` and `apply_trigger` read the wall clock (`Utc::now()`) and apply any
+decay owed since `last_updated` before nudging. Games and simulations that run
+their own clock should drive every time-dependent call with it, using the `_at`
+variants so the two clocks never mix:
+
+```rust,ignore
+state.stimulate_at(Emotion::Joy, 0.4, sim_now);
+state.apply_trigger_at(&bhava::mood::trigger_praised(), sim_now);
+state.apply_decay(sim_now);
+```
+
+Likewise, apply environmental and neurochemical effects with the pure
+`environment::environment_adjusted` / `neuroscience::brain_adjusted` functions to
+*base* states each tick. The deprecated in-place `apply_environment` /
+`apply_brain_state` compound when called repeatedly.
+
 ### Building System Prompts
 
 ```rust

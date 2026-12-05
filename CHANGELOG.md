@@ -2,6 +2,152 @@
 
 ## [Unreleased]
 
+## [2.1.0] — 2026-12-04
+
+P(-1) hardening pass: Rust 1.100 / dependency refresh, a full audit of all 44 modules, and repair of
+every non-breaking finding. Breaking follow-ups are tracked in the roadmap under "v3.0 — Deferred from
+the 2026-12 Audit". Non-finite input handling follows [ADR-007](docs/adr/007-non-finite-input-policy.md).
+
+### Security
+
+- **deps** — `cargo audit`: 21 vulnerabilities → 0. The `ai` feature no longer pulls `tokio` or reqwest's
+  default TLS/HTTP2/QUIC stack (h2, rustls, rustls-webpki, quinn-proto, quinn-udp, url, webpki-root-certs
+  advisories). bhava never performed network I/O; `reqwest` is kept with `default-features = false` only so
+  `BhavaError::Network` keeps its type.
+- **sqlite** — `rusqlite` 0.39 → 0.43 (libsqlite3-sys 0.37 → 0.40) fixes RUSTSEC-2026-0459 (bundled SQLite CVE).
+- **monitor** — `SentimentMonitor::feed` was quadratic (each sentence drained and re-scanned the whole
+  buffer; a 1 MB burst effectively hung). Now linear, and an unterminated buffer is force-analyzed at 64 KiB.
+- **storage** — `append_snapshot` allocated `seq` with a separate `SELECT MAX` + `INSERT` (two writers could
+  collide); now a single `INSERT … SELECT`. `load_snapshots` limit no longer wraps `usize::MAX` to `-1`.
+- **lints** — `unsafe_code = "forbid"` enforced via `[lints.rust]`.
+
+### Changed
+
+- **MSRV** 1.89 → **1.100** (edition 2024 unchanged). Required by the current AGNOS sibling crates.
+- **deps** — bodh 1.0 → 1.1, jantu 1.1 → 1.2, jivanu 1.0 → 1.1, sangha 1.0 → 1.1, sharira 1.0 → 1.2,
+  mastishk 1.0 → 1.3, tanmatra 1.2.0 → 1.2.1, chrono 0.4.45, serde 1.0.229, thiserror 2.0.21, reqwest 0.13.5.
+- **features** — `chrono` is now only pulled in by `mood` (it was unused without it); `ai` no longer enables
+  `serde_json` (unused outside tests).
+- **mood** — `EmotionalState::stimulate` / `apply_trigger` now apply decay owed since `last_updated` before
+  nudging (previously they reset the clock and silently discarded pending decay). Elapsed time is measured
+  in microseconds (was truncated to whole milliseconds, slowing decay under high tick rates).
+- **mood** — `MoodVector::dominant_emotion` ties resolve to the first emotion (`Joy` for a neutral mood;
+  was `Frustration`). `reasoning` strategy ties likewise keep declaration order (Analytical).
+- **mood** — `EmotionalState::add_active_cause` merges duplicate cause ids and caps at `MAX_ACTIVE_CAUSES` (64).
+- **mood** — `EmotionalMemoryBank::default()` now has capacity `DEFAULT_MEMORY_CAPACITY` (64); it was 0.
+- **mood** — `MoodHistory::state_distribution` is deterministic (ties keep first-seen order).
+- **traits** — profile JSON is serialized in fixed `TraitKind::ALL` order (byte-stable; was HashMap order).
+- **circadian** — chronotype phase shift sign fixed: EarlyBird now peaks ~2 h *before* Neutral and NightOwl
+  ~2 h after (they were swapped). Docs now describe the actual curve (trough ~00:10, peak ~08:50).
+- **sentiment** — negation is a 3-token window (was: cleared by any non-keyword word, so "not a good idea"
+  scored positive), recognizes `n't`/`n’t` contractions and cannot/nothing/nobody/none/nowhere/without, and
+  ends at `.,;:!?`. Custom lexicon words match case-insensitively. Sentence-level aggregate emotions are
+  averaged (were summed while valence was averaged). `SentimentConfig` accepts partial JSON (`#[serde(default)]`).
+- **microexpr** — leaked emotion keeps the felt sign (suppressed sadness leaked as joy).
+- **relationship** — reciprocity normalizes by 3 (was 4, so the minimum was 0.25 instead of 0.0).
+- **appraisal** — likelihood exactly 0.7 now produces Joy/Distress (fell between branches).
+- **affective** — inertia is lag-1 autocorrelation per emotion dimension, averaged (Kuppens et al. 2010);
+  it was computed on mood magnitude and lost the sign.
+- **salience** — `salience_weighted_mood` is a true weighted average (clamped accumulation halved results);
+  memory importance considers all six emotions (was joy/dominance only).
+- **belief** — emotion-generated self tags (capable, flawed, vulnerable, blessed, suffering, unlucky,
+  appreciative) now map to traits, so the memory → belief → self-model chain produces a non-zero
+  `self_clarity`. World tags match the last `:` segment exactly (`other:justin:harmful` no longer matches
+  "just"); benevolent/survivable/promising/disappointing now count.
+- **actr** — negative-activation sources no longer drain their neighbours' boost; self-links are rejected.
+- **psychology** — `RegulationStrategy::Accept` effectiveness 1.0 → 0.0 (bodh defines effectiveness as
+  reduction of negative affect). `retrieval_probability` returns the formula's limits for ±∞ (was 0.5).
+- **microbiology** — `herd_safety` now honors its documented [-0.3, 0.3] range and returns 0.0 on error;
+  `temperature_stress` returns its documented 0.5 on error (was 1.0).
+- **atomic_time** — `delta_seconds` counts time across a one-sided pause and returns 0 when mixing RealTime
+  with Simulated timebases.
+- **sociology** — `emotional_convergence` no longer clamps inputs to [0,1]; `clustering_coefficient` counts
+  edges listed on either side and ignores self-loops; `shapley_values` returns empty on malformed input.
+- **regulation** — `RegulatedMood.strategies` capped at `MAX_STRATEGY_HISTORY` (256).
+- **growth** — `threshold` below 0.1 acts as 0.1 at use; zero-pressure traits never shift.
+- **active_hours** — `end_hour` may be 24 (hour 23 was silently dropped).
+- **storage** — SQLite connections wait up to 5 s on a locked database (`busy_timeout`); decode and DB
+  errors in `load_*` are logged via `tracing::warn!` (no row data).
+- **bench-history.sh** — runs on uncommitted trees are labeled `<sha>-dirty`.
+- **CI** — actions bumped (checkout v7, upload-artifact v7, download-artifact v8, codecov v7,
+  action-gh-release v3); per-feature isolation check with `-D warnings`; cargo-audit/llvm-cov via
+  `taiki-e/install-action`; MSRV job on 1.100.
+
+### Added
+
+- **mood** — `EmotionalState::stimulate_at` / `apply_trigger_at` for simulation clocks; consts
+  `MAX_ACTIVE_CAUSES`, `DEFAULT_MEMORY_CAPACITY`.
+- **environment** — `environment_adjusted(...)` — pure, non-compounding replacement for `apply_environment`.
+- **neuroscience** — `brain_adjusted(...)` — pure, non-compounding replacement for `apply_brain_state`.
+- **regulation** — `MAX_STRATEGY_HISTORY`.
+- **docs** — [ADR-007](docs/adr/007-non-finite-input-policy.md) non-finite input policy; testing guide
+  robustness-regression pattern; refreshed dependency watch.
+- 156 regression tests (1331 → 1487).
+
+### Deprecated
+
+- **environment** — `apply_environment`: multiplies persistent rates in place and nudges the baseline, so
+  calling it every tick (as previously documented) compounds geometrically. Use `environment_adjusted` on
+  base states.
+- **neuroscience** — `apply_brain_state`: same compounding defect; use `brain_adjusted`.
+
+### Fixed
+
+- **non-finite inputs** (ADR-007) — `MoodVector::set` rejects NaN (a single NaN previously poisoned the mood
+  permanently); `decay`/`blend` treat NaN factors as no-ops; `set_decay_half_life` rejects NaN;
+  `apply_decay` ignores invalid deserialized half-lives. NaN-safe clamping (`clamp_or`) at every bridge
+  boundary and public parameter in compat, psychology, sociology, physiology, microbiology, neuroscience,
+  atomic_time, zodiac, energy, circadian, flow, intuition, preference, aesthetic, display_rules, contagion,
+  regulation, relationship, proximity, rhythm, growth, appraisal, monitor, ai, spirit, curves.
+- **serde invariants** — `MoodVector` deserialization clamps and sanitizes; `EmotionalMemoryBank`,
+  `MoodHistory`, `ActivationStore`, `PreferenceStore` and `BeliefSystem` enforce `capacity ≥ 1` and truncate
+  oversized payloads; pub-field configs (growth, monitor, intuition, flow, contagion, damping, zodiac aspects)
+  are clamped at use.
+- **mood** — `group_mood` clamped its running sum (3 × 0.9 averaged to 0.33); `recall_biased` amplifier was
+  [0, 1] instead of the documented [0.5, 1.5]; `recall_congruent` sort could panic on NaN scores;
+  `EmotionalMemoryBank::decay(NaN)` wiped the bank; `DampedResponse::step` diverged to ∞ for large `dt`
+  (now sub-stepped within the integrator's stability region).
+- **traits** — compatibility returned 1.0 ("identical") when only one profile was all-Balanced (now 0.5);
+  `mutate_toward` could jump two levels at rate < 0.5 despite its docs; NaN rate/blend factor reset traits;
+  `from_markdown` parsed description lines starting with `| ` as trait rows; `unreachable!()` removed.
+- **archetype** — validation lengths count characters, not UTF-8 bytes.
+- **types** — `evict_min` always evicted index 0 when its score was NaN.
+- **regulation** — strength/reduction > 1 inverted emotions.
+- **environment / neuroscience** — `mood_from_brain` bypassed clamping (struct literal).
+- **physiology** — `pain_intensity` exceeded 1.0; `arousal_from_heart_rate` could go negative; doc examples
+  corrected.
+- **psychology** — `mood_from_affect` unbounded for |valence| > 1.
+- **zodiac** — `apply_aspects` trusted `strength` (10.0 made growth thresholds negative); compile-time
+  `ALL.len() == COUNT` assertions.
+- **overflow** — u32 sums/counts in belief, aesthetic, relationship, sentiment and actr now saturate or
+  widen (debug-build panics on large deserialized counts).
+- **features** — `instinct` or `psychology` without `archetype` failed to compile (`identity_alignment` is
+  now gated on `archetype`); unused-import/macro/dependency warnings in single-feature builds removed.
+- **clippy 1.100** — `unnecessary_sort_by` in `MoodHistory::state_distribution`.
+- **docs** — circadian trough/peak, display-rule presets, energy recovery modifier, appraisal
+  Relief/Disappointment (reserved), zodiac Pluto/Chiron (reserved), neuroscience burnout/endorphins,
+  environment pressure (MSLP) and heat-index citation (Rothfusz), `AiConfig` (consumer-side), `apply_rhythms`
+  (not idempotent), `MoodState::Calm`, `trait_count`.
+
+### Performance
+
+Full suite recorded in `bench-history.csv` (before `46e5849`, after `46e5849-dirty`, Rust 1.100). The host
+was shared with other workloads, so unchanged benchmarks drifted ±30–50% between runs; the figures below
+come from an interleaved A/B (before, after, before, after) and only list changes consistent across rounds.
+
+- belief/world_model_update: ~1.44 µs → ~139 ns (−90%) — exact last-segment tag match instead of per-belief `to_lowercase` + substring scans
+- serde/personality_serialize: ~1.06 µs → ~551 ns (−48%) — `collect_map` in fixed order instead of building a `HashMap`
+- zodiac/manifest_full: ~1.83 µs → ~1.03 µs (−43%) — `write!` into a pre-sized buffer, inlined chart setters
+- monitor/feed: quadratic → linear in buffered bytes (asymptotic; short-sentence bench within noise)
+- Costs of correctness fixes (accepted): sociology/clustering_coefficient ~105 → ~350 ns (edge dedup);
+  mood/damped_step ~3.0 → ~5.3 ns (stability sub-stepping, with a single-step fast path);
+  neuroscience/mood_from_brain ~3.6 → ~12 ns and mood/contagion ~4.3 → ~12 ns (per-field NaN-safe clamps);
+  archetype/validate counts characters instead of bytes (O(n)); atomic_time/delta_seconds ~1.0 → ~2.4 ns
+- psychology/base_level_activation ~95 → ~290 ns — bhava code unchanged; delegates to bodh (1.0 → 1.1)
+- New: environment/environment_adjusted ~23 ns, neuroscience/brain_adjusted ~46 ns
+
+## [2.0.0] — 2026-04-01
+
 Zodiac manifestation engine, type safety, and infrastructure hardening for v2.0.
 
 ### Breaking

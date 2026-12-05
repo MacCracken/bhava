@@ -91,6 +91,9 @@ impl ZodiacSign {
     }
 }
 
+// Compile-time guard: `ALL` must have exactly `COUNT` entries.
+const _: () = assert!(ZodiacSign::ALL.len() == ZodiacSign::COUNT);
+
 impl_display!(ZodiacSign {
     Aries => "Aries",
     Taurus => "Taurus",
@@ -335,6 +338,12 @@ pub fn sign_profile(sign: ZodiacSign) -> PersonalityProfile {
 /// - Outer planets (Mars–Pluto) map to behavioral modules (energy/growth/stress/eq/appraisal/flow)
 /// - Lunar nodes map to preference and memory patterns
 /// - Chiron maps to regulation wounds
+///
+/// **Reserved placements:** [`Pluto`](Self::Pluto) (→ `appraisal`) and
+/// [`Chiron`](Self::Chiron) (→ `regulation`) can be placed on a
+/// [`NatalChart`] and participate in [`detect_aspects`], but
+/// [`NatalChart::manifest`] does not yet consume them — no module parameters
+/// change based on their signs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Planet {
@@ -357,6 +366,8 @@ pub enum Planet {
     /// Emotional intelligence — maps to `eq`.
     Neptune,
     /// Emotional intensity — maps to `appraisal`.
+    ///
+    /// Reserved: not yet consumed by [`NatalChart::manifest`].
     Pluto,
     /// Flow sensitivity — maps to `flow`.
     Uranus,
@@ -365,6 +376,8 @@ pub enum Planet {
     /// Default activation patterns — maps to `actr`.
     SouthNode,
     /// Regulation wounds — maps to `regulation`.
+    ///
+    /// Reserved: not yet consumed by [`NatalChart::manifest`].
     Chiron,
 }
 
@@ -400,6 +413,10 @@ impl Planet {
         )
     }
 }
+
+// Compile-time guard: `ALL` must list every planet, and `COUNT` sizes
+// `NatalChart`'s placement array.
+const _: () = assert!(Planet::ALL.len() == Planet::COUNT);
 
 impl_display!(Planet {
     Sun => "Sun",
@@ -446,12 +463,14 @@ pub struct NatalChart {
 impl NatalChart {
     /// Create an empty chart with no placements.
     #[must_use]
+    #[inline]
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Set a placement for any planet.
     #[must_use]
+    #[inline]
     pub fn place(mut self, planet: Planet, sign: ZodiacSign) -> Self {
         let idx = planet as usize;
         if idx < self.placements.len() {
@@ -469,90 +488,111 @@ impl NatalChart {
 
     /// Sun placement — core personality (Soul).
     #[must_use]
+    #[inline]
     pub fn sun(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Sun, sign)
     }
 
     /// Moon placement — emotional baseline (Heart).
     #[must_use]
+    #[inline]
     pub fn moon(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Moon, sign)
     }
 
     /// Rising (Ascendant) — social presentation (Body).
     #[must_use]
+    #[inline]
     pub fn rising(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Rising, sign)
     }
 
     /// Mercury — reasoning strategy (Brain).
     #[must_use]
+    #[inline]
     pub fn mercury(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Mercury, sign)
     }
 
     /// Venus — passions and aesthetics (Spirit).
     #[must_use]
+    #[inline]
     pub fn venus(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Venus, sign)
     }
 
     /// Mars — energy and drive.
     #[must_use]
+    #[inline]
     pub fn mars(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Mars, sign)
     }
 
     /// Jupiter — growth direction.
     #[must_use]
+    #[inline]
     pub fn jupiter(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Jupiter, sign)
     }
 
     /// Saturn — stress resistance.
     #[must_use]
+    #[inline]
     pub fn saturn(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Saturn, sign)
     }
 
     /// Neptune — emotional intelligence style.
     #[must_use]
+    #[inline]
     pub fn neptune(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Neptune, sign)
     }
 
     /// Pluto — emotional intensity.
+    ///
+    /// Reserved: stored and used for aspect detection, but not yet consumed
+    /// by [`manifest()`](Self::manifest).
     #[must_use]
+    #[inline]
     pub fn pluto(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Pluto, sign)
     }
 
     /// Uranus — flow sensitivity.
     #[must_use]
+    #[inline]
     pub fn uranus(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Uranus, sign)
     }
 
     /// North Node — long-term preference direction.
     #[must_use]
+    #[inline]
     pub fn north_node(self, sign: ZodiacSign) -> Self {
         self.place(Planet::NorthNode, sign)
     }
 
     /// South Node — default activation patterns.
     #[must_use]
+    #[inline]
     pub fn south_node(self, sign: ZodiacSign) -> Self {
         self.place(Planet::SouthNode, sign)
     }
 
     /// Chiron — regulation wounds.
+    ///
+    /// Reserved: stored and used for aspect detection, but not yet consumed
+    /// by [`manifest()`](Self::manifest).
     #[must_use]
+    #[inline]
     pub fn chiron(self, sign: ZodiacSign) -> Self {
         self.place(Planet::Chiron, sign)
     }
 
     /// Number of planets that have placements.
     #[must_use]
+    #[inline]
     pub fn placement_count(&self) -> usize {
         self.placements.iter().filter(|p| p.is_some()).count()
     }
@@ -560,7 +600,8 @@ impl NatalChart {
     /// Manifest the chart into a full personality/emotion profile.
     ///
     /// Uses the Sun sign for the base personality. If no Sun placement
-    /// exists, defaults to Aries.
+    /// exists, defaults to Aries. Pluto and Chiron placements are reserved:
+    /// they feed [`detect_aspects`] but do not yet modify any module.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn manifest(&self) -> ManifestedProfile {
@@ -924,8 +965,11 @@ fn venus_spirit(venus: ZodiacSign) -> crate::spirit::Spirit {
 fn rising_display_context(rising: ZodiacSign) -> crate::display_rules::CulturalContext {
     use crate::display_rules::{CulturalContext, DisplayRule};
     use crate::mood::Emotion;
+    use core::fmt::Write as _;
 
-    let name = format!("{} rising", rising);
+    // Longest sign name ("Sagittarius") + " rising" = 18 bytes.
+    let mut name = String::with_capacity(18);
+    let _ = write!(name, "{rising} rising");
     let mut ctx = CulturalContext::new(name);
 
     match sign_element(rising) {
@@ -1399,10 +1443,17 @@ pub fn detect_aspects(chart: &NatalChart) -> Vec<Aspect> {
 /// Harmonious aspects (trine, sextile, conjunction) amplify shared parameters.
 /// Challenging aspects (square, opposition) create tension — boosting some
 /// parameters while constraining others.
+///
+/// [`Aspect::strength`] is a public, deserializable field, so it is not
+/// trusted: aspects with a non-finite strength are skipped, and the rest are
+/// clamped to `[0.0, 1.0]`.
 #[cfg(feature = "mood")]
 pub fn apply_aspects(aspects: &[Aspect], profile: &mut ManifestedProfile) {
     for aspect in aspects {
-        let s = aspect.strength;
+        if !aspect.strength.is_finite() {
+            continue;
+        }
+        let s = aspect.strength.clamp(0.0, 1.0);
         let factor = if aspect.kind.is_harmonious() {
             s * 0.15 // harmonious: mild positive modifier
         } else {
@@ -2572,6 +2623,47 @@ mod tests {
             with_square.energy.drain_rate >= without.energy.drain_rate,
             "mars-saturn square should increase energy drain"
         );
+    }
+
+    #[cfg(feature = "mood")]
+    #[test]
+    fn apply_aspects_sanitizes_strength() {
+        // Regression: `strength` is a pub, deserializable field; NaN/huge
+        // values used to propagate straight into module parameters.
+        let aspect = |strength: f32| Aspect {
+            planet_a: Planet::Mars,
+            planet_b: Planet::Saturn,
+            kind: AspectKind::Trine,
+            orb: 0.0,
+            strength,
+        };
+        let base = NatalChart::new().manifest();
+        let base_recovery = base.energy.recovery_rate;
+
+        // Non-finite → skipped entirely.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut p = base.clone();
+            apply_aspects(&[aspect(bad)], &mut p);
+            assert!((p.energy.recovery_rate - base_recovery).abs() < f32::EPSILON);
+            assert!(p.stress.threshold_burnout.is_finite());
+        }
+
+        // Out of range → clamped to 1.0 (factor 0.15 for a harmonious aspect).
+        let mut huge = base.clone();
+        apply_aspects(&[aspect(50.0)], &mut huge);
+        assert!((huge.energy.recovery_rate - base_recovery * 1.15).abs() < 1e-6);
+
+        // Negative → clamped to 0.0 (no effect).
+        let mut neg = base.clone();
+        apply_aspects(&[aspect(-5.0)], &mut neg);
+        assert!((neg.energy.recovery_rate - base_recovery).abs() < f32::EPSILON);
+    }
+
+    #[cfg(feature = "mood")]
+    #[test]
+    fn rising_context_name() {
+        let profile = NatalChart::new().rising(ZodiacSign::Sagittarius).manifest();
+        assert_eq!(profile.display_context.name, "Sagittarius rising");
     }
 
     #[cfg(feature = "mood")]

@@ -18,14 +18,39 @@ pub struct MoodSnapshot {
 /// Ring buffer of mood snapshots for trend analysis.
 ///
 /// Uses `VecDeque` for O(1) insertion and eviction at capacity.
+/// Deserialization enforces capacity ≥ 1 and drops the oldest snapshots
+/// beyond capacity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "MoodHistoryRaw")]
 pub struct MoodHistory {
     snapshots: VecDeque<MoodSnapshot>,
     capacity: usize,
 }
 
+/// Unvalidated wire form of [`MoodHistory`].
+#[derive(Deserialize)]
+struct MoodHistoryRaw {
+    snapshots: VecDeque<MoodSnapshot>,
+    capacity: usize,
+}
+
+impl From<MoodHistoryRaw> for MoodHistory {
+    fn from(raw: MoodHistoryRaw) -> Self {
+        let capacity = raw.capacity.max(1);
+        let mut snapshots = raw.snapshots;
+        while snapshots.len() > capacity {
+            snapshots.pop_front();
+        }
+        Self {
+            snapshots,
+            capacity,
+        }
+    }
+}
+
 impl MoodHistory {
     /// Create a history buffer with the given capacity.
+    #[must_use]
     pub fn new(capacity: usize) -> Self {
         let cap = capacity.max(1);
         Self {
@@ -37,7 +62,7 @@ impl MoodHistory {
     /// Record a snapshot. Drops the oldest if at capacity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn record(&mut self, snapshot: MoodSnapshot) {
-        if self.snapshots.len() >= self.capacity {
+        while self.snapshots.len() >= self.capacity.max(1) {
             self.snapshots.pop_front();
         }
         self.snapshots.push_back(snapshot);
@@ -45,6 +70,7 @@ impl MoodHistory {
 
     /// All snapshots as a slice pair (VecDeque may be non-contiguous).
     /// Use `iter()` for iteration.
+    #[must_use]
     pub fn snapshots(&self) -> (&[MoodSnapshot], &[MoodSnapshot]) {
         self.snapshots.as_slices()
     }
@@ -80,21 +106,28 @@ impl MoodHistory {
     }
 
     /// Most recent mood state, if any.
+    #[must_use]
     pub fn latest_state(&self) -> Option<MoodState> {
         self.snapshots.back().map(|s| s.state)
     }
 
     /// Count occurrences of each mood state in history.
+    ///
+    /// Sorted by count (descending); ties keep first-seen order, so the
+    /// output is deterministic.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn state_distribution(&self) -> Vec<(MoodState, usize)> {
-        use std::collections::HashMap;
-        let mut counts: HashMap<MoodState, usize> = HashMap::new();
+        // At most a dozen distinct states: a linear scan beats hashing and
+        // keeps first-seen order for stable tie-breaking.
+        let mut dist: Vec<(MoodState, usize)> = Vec::new();
         for snap in &self.snapshots {
-            *counts.entry(snap.state).or_insert(0) += 1;
+            match dist.iter_mut().find(|(s, _)| *s == snap.state) {
+                Some((_, n)) => *n += 1,
+                None => dist.push((snap.state, 1)),
+            }
         }
-        let mut dist: Vec<_> = counts.into_iter().collect();
-        dist.sort_by(|a, b| b.1.cmp(&a.1));
+        dist.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
         dist
     }
 

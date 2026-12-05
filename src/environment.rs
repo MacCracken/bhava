@@ -8,7 +8,9 @@
 //! struct each tick. [`environmental_modifiers`] maps it through personality to
 //! produce an [`EnvironmentalEffect`] — multipliers and offsets for all affected
 //! modules. No new emotional systems. Just the physical world pressing on the
-//! modules we already have.
+//! modules we already have. [`environment_adjusted`] applies that effect to
+//! *base* energy/stress/mood states without mutating them, so it is safe to
+//! call every tick.
 //!
 //! # Example
 //!
@@ -62,7 +64,13 @@ pub struct Environment {
     pub temperature_c: f32,
     /// Relative humidity: 0–100%.
     pub humidity_pct: f32,
-    /// Barometric pressure in hectopascals (standard ≈ 1013.25).
+    /// Barometric pressure in hectopascals, **reduced to sea level** (mean
+    /// sea-level pressure, MSLP — what weather reports quote; standard ≈ 1013.25).
+    ///
+    /// Do not pass raw station pressure: it already falls with elevation
+    /// (≈ 750 hPa at 2500 m), so it would be read as a deep low-pressure system
+    /// on top of the separate [`altitude_m`](Self::altitude_m) effect,
+    /// double-counting altitude.
     pub pressure_hpa: f32,
     /// Ambient light in lux (0 = dark, 500 = office, 80_000 = direct sun).
     pub light_lux: f32,
@@ -183,8 +191,12 @@ impl Environment {
 
     /// Compute heat index from temperature and humidity.
     ///
-    /// Simplified Steadman (1979) heat index — how hot it *feels* when humidity
-    /// traps body heat. Only meaningful above 27°C; below that, returns temperature.
+    /// Heat index via the Rothfusz (1990) multiple regression used by the US
+    /// National Weather Service (itself a fit to Steadman's 1979 apparent-temperature
+    /// tables), with coefficients converted to Celsius — how hot it *feels* when
+    /// humidity traps body heat. Only meaningful above 27°C; below that, returns
+    /// temperature. The NWS low-humidity / high-humidity adjustment terms are not
+    /// applied.
     #[must_use]
     #[inline]
     pub fn heat_index(&self) -> f32 {
@@ -240,9 +252,12 @@ impl Environment {
 /// use bhava::environment::{Environment, EnvironmentalEffect, environmental_modifiers};
 ///
 /// let effect = environmental_modifiers(&Environment::office(), None);
-/// // energy.drain_rate *= effect.energy_drain_multiplier;
-/// // stress.accumulation_rate *= effect.stress_accumulation_multiplier;
+/// // Apply to *base* rates each tick — never to the already-adjusted value:
+/// // energy.drain_rate = base_drain_rate * effect.energy_drain_multiplier;
+/// // stress.accumulation_rate = base_accumulation * effect.stress_accumulation_multiplier;
 /// ```
+///
+/// [`environment_adjusted`] does this for you.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EnvironmentalEffect {
     // ── Energy modifiers ──
@@ -518,15 +533,113 @@ pub fn environmental_modifiers(
     effect
 }
 
-/// Convenience: apply environmental effects to module states in one call.
+/// Apply an [`EnvironmentalEffect`] to the given states in place.
 ///
-/// Adjusts energy drain/recovery rates, stress accumulation, and nudges mood
-/// baselines. This mutates the states directly — call once per tick with the
-/// current environment.
+/// Shared by [`environment_adjusted`] (which applies it to fresh copies of
+/// the base states) and the deprecated [`apply_environment`].
+#[inline]
+fn apply_effect_in_place(
+    effect: &EnvironmentalEffect,
+    energy: &mut crate::energy::EnergyState,
+    stress: &mut crate::stress::StressState,
+    mood: &mut crate::mood::MoodVector,
+) {
+    use crate::mood::Emotion;
+
+    // Energy
+    energy.drain_rate *= effect.energy_drain_multiplier;
+    energy.recovery_rate *= effect.energy_recovery_multiplier;
+
+    // Stress
+    stress.accumulation_rate *= effect.stress_accumulation_multiplier;
+
+    // Mood baseline nudges
+    mood.nudge(Emotion::Joy, effect.mood_joy_offset);
+    mood.nudge(Emotion::Arousal, effect.mood_arousal_offset);
+    mood.nudge(Emotion::Trust, effect.mood_trust_offset);
+}
+
+/// Compute environment-adjusted copies of *base* energy, stress, and mood states.
+///
+/// Pure and idempotent: the inputs are never mutated, so calling this every
+/// tick with the same base states and environment always yields the same
+/// result. Effects never compound.
+///
+/// What is adjusted (everything else is copied unchanged from the base):
+///
+/// - `EnergyState::drain_rate` × [`EnvironmentalEffect::energy_drain_multiplier`]
+/// - `EnergyState::recovery_rate` × [`EnvironmentalEffect::energy_recovery_multiplier`]
+/// - `StressState::accumulation_rate` × [`EnvironmentalEffect::stress_accumulation_multiplier`]
+/// - mood joy / arousal / trust + the corresponding offsets (clamped to `[-1, 1]`)
+///
+/// Keep pristine base parameters (e.g. `EnergyState::new()`, the states of a
+/// zodiac `ManifestedProfile`, or a `derive_mood_baseline` result) and
+/// pass those here every tick — never feed an adjusted result back in as the
+/// next tick's base. To drive a live, ticking state, copy the adjusted rate
+/// fields onto it.
 ///
 /// # Example
 ///
 /// ```
+/// use bhava::environment::{Environment, environment_adjusted};
+/// use bhava::energy::EnergyState;
+/// use bhava::stress::StressState;
+/// use bhava::mood::MoodVector;
+///
+/// let base_energy = EnergyState::new();
+/// let base_stress = StressState::new();
+/// let base_mood = MoodVector::neutral();
+/// let mut live_energy = base_energy.clone();
+///
+/// let env = Environment::hot_summer_day();
+/// for _tick in 0..100 {
+///     let (energy, _stress, _mood) =
+///         environment_adjusted(&env, &base_energy, &base_stress, &base_mood, None);
+///     live_energy.drain_rate = energy.drain_rate;
+///     live_energy.recovery_rate = energy.recovery_rate;
+/// }
+/// // Heat increased drain — but only once, not 100 times.
+/// assert!(live_energy.drain_rate > base_energy.drain_rate);
+/// assert!(live_energy.drain_rate <= base_energy.drain_rate * 3.0);
+/// ```
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+#[must_use]
+pub fn environment_adjusted(
+    env: &Environment,
+    base_energy: &crate::energy::EnergyState,
+    base_stress: &crate::stress::StressState,
+    base_mood: &crate::mood::MoodVector,
+    #[cfg(feature = "traits")] personality: Option<&crate::traits::PersonalityProfile>,
+    #[cfg(not(feature = "traits"))] personality: Option<&()>,
+) -> (
+    crate::energy::EnergyState,
+    crate::stress::StressState,
+    crate::mood::MoodVector,
+) {
+    let effect = environmental_modifiers(env, personality);
+    let mut energy = base_energy.clone();
+    let mut stress = base_stress.clone();
+    let mut mood = base_mood.clone();
+    apply_effect_in_place(&effect, &mut energy, &mut stress, &mut mood);
+    (energy, stress, mood)
+}
+
+/// Apply environmental effects to module states in place.
+///
+/// Multiplies energy drain/recovery rates and stress accumulation rate, and
+/// nudges mood baselines, **directly on the passed states**. Because the
+/// multipliers act on whatever rate is currently stored, calling this more
+/// than once on the same states compounds the effect geometrically (e.g. a
+/// 1.5× drain multiplier becomes 1.5ⁿ× after `n` calls) and drifts the mood
+/// baseline without bound (until the `[-1, 1]` clamp).
+///
+/// Only call this **once**, on freshly-constructed base states. For per-tick
+/// use, call [`environment_adjusted`] with pristine base states instead.
+///
+/// # Example
+///
+/// ```
+/// # #![allow(deprecated)]
 /// use bhava::environment::{Environment, apply_environment};
 /// use bhava::energy::EnergyState;
 /// use bhava::stress::StressState;
@@ -540,6 +653,9 @@ pub fn environmental_modifiers(
 /// apply_environment(&env, &mut energy, &mut stress, &mut mood, None);
 /// assert!(energy.drain_rate > 0.02); // heat increased drain
 /// ```
+#[deprecated(
+    note = "mutates rates in place, so effects compound when called repeatedly (e.g. per tick); use `environment_adjusted` with pristine base states instead"
+)]
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub fn apply_environment(
     env: &Environment,
@@ -550,19 +666,7 @@ pub fn apply_environment(
     #[cfg(not(feature = "traits"))] personality: Option<&()>,
 ) {
     let effect = environmental_modifiers(env, personality);
-
-    // Energy
-    energy.drain_rate *= effect.energy_drain_multiplier;
-    energy.recovery_rate *= effect.energy_recovery_multiplier;
-
-    // Stress
-    stress.accumulation_rate *= effect.stress_accumulation_multiplier;
-
-    // Mood baseline nudges
-    use crate::mood::Emotion;
-    mood.nudge(Emotion::Joy, effect.mood_joy_offset);
-    mood.nudge(Emotion::Arousal, effect.mood_arousal_offset);
-    mood.nudge(Emotion::Trust, effect.mood_trust_offset);
+    apply_effect_in_place(&effect, energy, stress, mood);
 }
 
 #[cfg(test)]
@@ -774,6 +878,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn apply_environment_mutates_states() {
         let mut energy = crate::energy::EnergyState::new();
         let mut stress = crate::stress::StressState::new();
@@ -786,6 +891,65 @@ mod tests {
 
         assert!(energy.drain_rate > base_drain);
         assert!(stress.accumulation_rate > base_stress);
+    }
+
+    #[test]
+    fn environment_adjusted_does_not_compound() {
+        // Regression: per-tick use of the in-place `apply_environment` multiplied
+        // persistent rates geometrically. The pure variant must be idempotent.
+        let base_energy = crate::energy::EnergyState::new();
+        let base_stress = crate::stress::StressState::new();
+        let base_mood = crate::mood::MoodVector::neutral();
+        let env = Environment::hot_summer_day();
+        let effect = environmental_modifiers(&env, None);
+
+        let (e1, s1, m1) = environment_adjusted(&env, &base_energy, &base_stress, &base_mood, None);
+        let mut last = (e1.clone(), s1.clone(), m1.clone());
+        for _ in 0..50 {
+            last = environment_adjusted(&env, &base_energy, &base_stress, &base_mood, None);
+        }
+        let (e50, s50, m50) = last;
+
+        // Inputs untouched.
+        assert!((base_energy.drain_rate - 0.02).abs() < f32::EPSILON);
+        assert!((base_stress.accumulation_rate - 0.05).abs() < f32::EPSILON);
+        assert!(base_mood.joy.abs() < f32::EPSILON);
+        // Exactly one application of the multipliers / offsets.
+        let expected_drain = base_energy.drain_rate * effect.energy_drain_multiplier;
+        let expected_accum = base_stress.accumulation_rate * effect.stress_accumulation_multiplier;
+        assert!((e1.drain_rate - expected_drain).abs() < 1e-7);
+        assert!((s1.accumulation_rate - expected_accum).abs() < 1e-7);
+        assert!((m1.joy - effect.mood_joy_offset).abs() < 1e-7);
+        // Repeated calls are identical.
+        assert!((e50.drain_rate - e1.drain_rate).abs() < f32::EPSILON);
+        assert!((e50.recovery_rate - e1.recovery_rate).abs() < f32::EPSILON);
+        assert!((s50.accumulation_rate - s1.accumulation_rate).abs() < f32::EPSILON);
+        assert!((m50.joy - m1.joy).abs() < f32::EPSILON);
+        assert!((m50.arousal - m1.arousal).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    #[allow(deprecated)]
+    fn apply_environment_matches_adjusted_once() {
+        // The deprecated in-place fn applied once to fresh states must equal
+        // the pure fn — and demonstrably compounds on a second call.
+        let env = Environment::storm();
+        let (ae, as_, am) = environment_adjusted(
+            &env,
+            &crate::energy::EnergyState::new(),
+            &crate::stress::StressState::new(),
+            &crate::mood::MoodVector::neutral(),
+            None,
+        );
+        let mut energy = crate::energy::EnergyState::new();
+        let mut stress = crate::stress::StressState::new();
+        let mut mood = crate::mood::MoodVector::neutral();
+        apply_environment(&env, &mut energy, &mut stress, &mut mood, None);
+        assert!((energy.drain_rate - ae.drain_rate).abs() < f32::EPSILON);
+        assert!((stress.accumulation_rate - as_.accumulation_rate).abs() < f32::EPSILON);
+        assert!((mood.arousal - am.arousal).abs() < f32::EPSILON);
+        apply_environment(&env, &mut energy, &mut stress, &mut mood, None);
+        assert!(stress.accumulation_rate > as_.accumulation_rate);
     }
 
     #[test]

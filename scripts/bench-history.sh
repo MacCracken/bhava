@@ -14,6 +14,10 @@ BENCHMARKS_MD="$REPO_ROOT/BENCHMARKS.md"
 BENCH_NAME="benchmarks"
 TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
 COMMIT=$(git -C "$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo "unknown")
+# Distinguish runs on uncommitted changes from the clean commit they sit on.
+if [ "$COMMIT" != "unknown" ] && ! git -C "$REPO_ROOT" diff --quiet HEAD -- 2>/dev/null; then
+    COMMIT="${COMMIT}-dirty"
+fi
 BRANCH=$(git -C "$REPO_ROOT" branch --show-current 2>/dev/null || echo "unknown")
 
 # Create header if file doesn't exist

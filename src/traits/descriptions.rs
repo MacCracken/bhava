@@ -1,6 +1,7 @@
 use super::kind::{TraitKind, TraitLevel};
 
 /// Named trait levels per trait kind (maps to SY's trait-descriptions.ts).
+#[must_use]
 pub fn trait_level_name(kind: TraitKind, level: TraitLevel) -> &'static str {
     match (kind, level) {
         (TraitKind::Formality, TraitLevel::Lowest) => "street",
@@ -98,6 +99,7 @@ pub fn trait_level_name(kind: TraitKind, level: TraitLevel) -> &'static str {
 /// Get behavioral instruction text for a trait at a given level.
 ///
 /// Returns `None` for `Balanced` (neutral — no special instruction needed).
+#[must_use]
 pub fn trait_behavior(kind: TraitKind, level: TraitLevel) -> Option<&'static str> {
     if level == TraitLevel::Balanced {
         return None;
@@ -298,6 +300,6 @@ pub fn trait_behavior(kind: TraitKind, level: TraitLevel) -> Option<&'static str
             "Be meticulous. Double-check every detail, quantify confidence, and flag any ambiguity."
         }
 
-        (_, TraitLevel::Balanced) => unreachable!(),
+        (_, TraitLevel::Balanced) => return None,
     })
 }

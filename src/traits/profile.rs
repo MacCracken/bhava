@@ -6,18 +6,16 @@ use super::kind::{TraitGroup, TraitKind, TraitLevel, TraitValue};
 /// Fixed-size trait array with HashMap-compatible serde.
 mod trait_array_serde {
     use super::{TraitKind, TraitLevel};
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{Deserialize, Deserializer, Serializer};
     use std::collections::HashMap;
 
+    /// Serialize as a map in fixed `TraitKind::ALL` order (byte-stable output,
+    /// no intermediate allocation).
     pub fn serialize<S: Serializer>(
         arr: &[TraitLevel; TraitKind::COUNT],
         serializer: S,
     ) -> Result<S::Ok, S::Error> {
-        let map: HashMap<TraitKind, TraitLevel> = TraitKind::ALL
-            .iter()
-            .map(|&k| (k, arr[k.index()]))
-            .collect();
-        map.serialize(serializer)
+        serializer.collect_map(TraitKind::ALL.iter().map(|&k| (k, arr[k.index()])))
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(
@@ -35,7 +33,8 @@ mod trait_array_serde {
 /// Cosine similarity between two float iterators.
 ///
 /// Returns a value from -1.0 (opposite) to 1.0 (identical direction).
-/// Mapped to 0.0–1.0 range: `(cos + 1) / 2`. Returns 1.0 for two zero vectors.
+/// Mapped to 0.0–1.0 range: `(cos + 1) / 2`. Returns 1.0 for two zero vectors
+/// and 0.5 (no relation) when exactly one vector is zero.
 fn cosine_similarity(a: impl Iterator<Item = f32>, b: impl Iterator<Item = f32>) -> f32 {
     let mut dot = 0.0f32;
     let mut mag_a = 0.0f32;
@@ -47,13 +46,16 @@ fn cosine_similarity(a: impl Iterator<Item = f32>, b: impl Iterator<Item = f32>)
         mag_b += vb * vb;
     }
 
-    let denom = mag_a.sqrt() * mag_b.sqrt();
-    if denom < f32::EPSILON {
+    let (zero_a, zero_b) = (mag_a < f32::EPSILON, mag_b < f32::EPSILON);
+    if zero_a && zero_b {
         return 1.0; // two zero vectors are identical by convention
+    }
+    if zero_a || zero_b {
+        return 0.5; // direction undefined for one side: no relation
     }
 
     // Raw cosine is -1..1, map to 0..1
-    let cos = dot / denom;
+    let cos = (dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0);
     (cos + 1.0) / 2.0
 }
 
@@ -72,6 +74,7 @@ pub struct PersonalityProfile {
 
 impl PersonalityProfile {
     /// Create a new profile with all traits at Balanced.
+    #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
@@ -88,6 +91,7 @@ impl PersonalityProfile {
 
     /// Get a trait level.
     #[inline]
+    #[must_use]
     pub fn get_trait(&self, kind: TraitKind) -> TraitLevel {
         self.traits[kind.index()]
     }
@@ -136,7 +140,8 @@ impl PersonalityProfile {
         prompt
     }
 
-    /// Trait count (always 11).
+    /// Trait count (always `TraitKind::COUNT`).
+    #[must_use]
     pub fn trait_count(&self) -> usize {
         TraitKind::COUNT
     }
@@ -180,11 +185,13 @@ impl PersonalityProfile {
 
     /// Compatibility score between two profiles using cosine similarity.
     ///
-    /// Returns 0.0 (orthogonal/incompatible) to 1.0 (identical pattern).
-    /// Cosine similarity measures the angle between two trait vectors,
-    /// capturing behavioral pattern similarity regardless of intensity differences.
+    /// Returns 0.0 (opposite pattern) through 0.5 (orthogonal/unrelated) to
+    /// 1.0 (identical pattern). Cosine similarity measures the angle between
+    /// two trait vectors, capturing behavioral pattern similarity regardless
+    /// of intensity differences.
     ///
-    /// For two all-Balanced profiles (zero vectors), returns 1.0 by convention.
+    /// For two all-Balanced profiles (zero vectors), returns 1.0 by convention;
+    /// if only one profile is all-Balanced, returns 0.5.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn compatibility(&self, other: &PersonalityProfile) -> f32 {
@@ -218,7 +225,7 @@ impl PersonalityProfile {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn blend(&self, other: &PersonalityProfile, t: f32) -> PersonalityProfile {
-        let t = t.clamp(0.0, 1.0);
+        let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         let mut result = PersonalityProfile::new(format!("{}+{}", self.name, other.name));
         for &kind in TraitKind::ALL {
             let a = self.get_trait(kind).normalized();
@@ -234,11 +241,16 @@ impl PersonalityProfile {
     /// Mutate this profile one step toward a target profile.
     ///
     /// `rate` controls how far to shift per step: 0.0 = no change, 1.0 = jump to target.
-    /// Each trait moves at most one level per call when rate < 0.5, preserving gradual drift.
+    /// Each trait moves at most one level per call when rate < 0.5, preserving gradual drift;
+    /// any non-zero rate moves a differing trait at least one level. A NaN rate is a no-op.
     /// Returns the number of traits that changed.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn mutate_toward(&mut self, target: &PersonalityProfile, rate: f32) -> usize {
-        let rate = rate.clamp(0.0, 1.0);
+        let rate = if rate.is_nan() {
+            0.0
+        } else {
+            rate.clamp(0.0, 1.0)
+        };
         if rate < f32::EPSILON {
             return 0;
         }
@@ -251,21 +263,18 @@ impl PersonalityProfile {
             }
             let diff = goal - current;
             // Scale by rate: at low rates, move at most 1 step; at high rates, can jump further
-            let steps = ((diff as f32 * rate).round() as i8).clamp(-4, 4);
+            let mut steps = ((diff as f32 * rate).round() as i8).clamp(-4, 4);
+            if rate < 0.5 {
+                steps = steps.clamp(-1, 1);
+            }
             if steps == 0 {
                 // At very low rate, ensure at least 1 step in the right direction
-                let step = if diff > 0 { 1 } else { -1 };
-                let new_val = (current + step).clamp(-2, 2);
-                if let Ok(level) = TraitLevel::from_numeric(new_val) {
-                    self.set_trait(kind, level);
-                    changed += 1;
-                }
-            } else {
-                let new_val = (current + steps).clamp(-2, 2);
-                if let Ok(level) = TraitLevel::from_numeric(new_val) {
-                    self.set_trait(kind, level);
-                    changed += 1;
-                }
+                steps = if diff > 0 { 1 } else { -1 };
+            }
+            let new_val = (current + steps).clamp(-2, 2);
+            if let Ok(level) = TraitLevel::from_numeric(new_val) {
+                self.set_trait(kind, level);
+                changed += 1;
             }
         }
         changed
@@ -311,6 +320,7 @@ impl PersonalityProfile {
         }
 
         let mut profile = PersonalityProfile::new(name);
+        let mut in_traits = false;
         let mut in_description = false;
         let mut description_lines: Vec<&str> = Vec::new();
 
@@ -322,14 +332,17 @@ impl PersonalityProfile {
                     profile.description = Some(description_lines.join("\n").trim().to_string());
                 }
                 in_description = false;
+                in_traits = true;
                 continue;
             }
 
-            if trimmed.starts_with("| Trait") || trimmed.starts_with("|---") {
+            if in_traits && (trimmed.starts_with("| Trait") || trimmed.starts_with("|---")) {
                 continue;
             }
 
-            if trimmed.starts_with("| ") {
+            // Only rows after "## Traits" are trait rows; a description line that
+            // happens to start with "| " stays part of the description.
+            if in_traits && trimmed.starts_with("| ") {
                 // Parse trait row: "| kind | level | name |"
                 let parts: Vec<&str> = trimmed.split('|').map(|s| s.trim()).collect();
                 if parts.len() >= 4 {

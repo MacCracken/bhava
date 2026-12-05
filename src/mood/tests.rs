@@ -1314,3 +1314,255 @@ fn test_amplifier_neurotic_amplifies_negative() {
         "calm profile should amplify less than neurotic: calm={amp_calm}, neurotic={amp}"
     );
 }
+
+// --- Audit regressions (2026-12) ---
+
+#[test]
+fn audit_set_rejects_nan_and_clamps_inf() {
+    let mut m = MoodVector::neutral();
+    m.set(Emotion::Joy, 0.4);
+    m.set(Emotion::Joy, f32::NAN);
+    assert!((m.joy - 0.4).abs() < f32::EPSILON);
+    m.nudge(Emotion::Joy, f32::NAN);
+    assert!((m.joy - 0.4).abs() < f32::EPSILON);
+    m.set(Emotion::Trust, f32::INFINITY);
+    assert!((m.trust - 1.0).abs() < f32::EPSILON);
+    m.set(Emotion::Trust, f32::NEG_INFINITY);
+    assert!((m.trust + 1.0).abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_decay_and_blend_nan_are_noops() {
+    let mut m = MoodVector::neutral();
+    m.set(Emotion::Joy, 0.5);
+    m.decay(f32::NAN);
+    assert!((m.joy - 0.5).abs() < f32::EPSILON);
+    let b = m.blend(&MoodVector::neutral(), f32::NAN);
+    assert!((b.joy - 0.5).abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_mood_vector_deserialize_sanitizes() {
+    let json = r#"{"joy":7.5,"arousal":-3.0,"dominance":0.25,"trust":0.0,"interest":0.0,"frustration":0.0}"#;
+    let m: MoodVector = serde_json::from_str(json).unwrap();
+    assert!((m.joy - 1.0).abs() < f32::EPSILON);
+    assert!((m.arousal + 1.0).abs() < f32::EPSILON);
+    assert!((m.dominance - 0.25).abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_dominant_emotion_ties_resolve_to_first() {
+    assert_eq!(MoodVector::neutral().dominant_emotion(), Emotion::Joy);
+    let mut m = MoodVector::neutral();
+    m.set(Emotion::Joy, -0.5);
+    m.set(Emotion::Frustration, 0.5);
+    assert_eq!(m.dominant_emotion(), Emotion::Joy);
+}
+
+#[test]
+fn audit_decay_half_life_rejects_nan() {
+    let mut s = EmotionalState::new();
+    assert!(s.set_decay_half_life(f64::NAN).is_err());
+    assert!(s.set_decay_half_life(0.0).is_err());
+    assert!(s.set_decay_half_life(f64::INFINITY).is_ok());
+}
+
+#[test]
+fn audit_apply_decay_ignores_invalid_deserialized_half_life() {
+    let mut s = EmotionalState::new();
+    s.mood.set(Emotion::Joy, 0.8);
+    s.decay_half_life_secs = 0.0;
+    let later = s.last_updated + chrono::Duration::seconds(60);
+    s.apply_decay(later);
+    assert!((s.mood.joy - 0.8).abs() < f32::EPSILON);
+    s.decay_half_life_secs = f64::NAN;
+    s.apply_decay(later);
+    assert!((s.mood.joy - 0.8).abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_apply_decay_sub_millisecond_precision() {
+    // 1000 calls 1.5 ms apart must decay as much as one 1.5 s step.
+    let start = chrono::Utc::now();
+    let mut a = EmotionalState::new();
+    a.set_decay_half_life(1.0).unwrap();
+    a.mood.set(Emotion::Joy, 1.0);
+    a.last_updated = start;
+    let mut b = a.clone();
+    for i in 1..=1000 {
+        a.apply_decay(start + chrono::Duration::microseconds(1500 * i));
+    }
+    b.apply_decay(start + chrono::Duration::microseconds(1_500_000));
+    assert!(
+        (a.mood.joy - b.mood.joy).abs() < 1e-3,
+        "stepwise={} single={}",
+        a.mood.joy,
+        b.mood.joy
+    );
+}
+
+#[test]
+fn audit_stimulate_at_applies_owed_decay_first() {
+    let t0 = chrono::Utc::now();
+    let mut s = EmotionalState::new();
+    s.set_decay_half_life(60.0).unwrap();
+    s.last_updated = t0;
+    s.stimulate_at(Emotion::Joy, 0.8, t0);
+    // One hour later (60 half-lives) the 0.8 has decayed away before the new 0.1 lands.
+    s.stimulate_at(Emotion::Joy, 0.1, t0 + chrono::Duration::hours(1));
+    assert!((s.mood.joy - 0.1).abs() < 1e-3, "joy={}", s.mood.joy);
+    assert_eq!(s.last_updated, t0 + chrono::Duration::hours(1));
+}
+
+#[test]
+fn audit_stimulate_at_past_time_does_not_rewind_clock() {
+    let t0 = chrono::Utc::now();
+    let mut s = EmotionalState::new();
+    s.last_updated = t0;
+    s.stimulate_at(Emotion::Joy, 0.3, t0 - chrono::Duration::seconds(30));
+    assert_eq!(s.last_updated, t0);
+    assert!((s.mood.joy - 0.3).abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_apply_trigger_at_uses_supplied_clock() {
+    let t0 = chrono::Utc::now();
+    let mut s = EmotionalState::new();
+    s.last_updated = t0;
+    let later = t0 + chrono::Duration::seconds(5);
+    s.apply_trigger_at(&trigger_praised(), later);
+    assert_eq!(s.last_updated, later);
+    assert!(s.mood.joy > 0.0);
+}
+
+#[test]
+fn audit_active_causes_dedupe_and_cap() {
+    let mut s = EmotionalState::new();
+    for _ in 0..100 {
+        s.add_active_cause("threat", vec![Emotion::Arousal, Emotion::Arousal]);
+    }
+    assert_eq!(s.active_causes.len(), 1);
+    assert_eq!(s.active_causes[0].emotions, vec![Emotion::Arousal]);
+    s.add_active_cause("threat", vec![Emotion::Trust]);
+    assert_eq!(s.active_causes[0].emotions.len(), 2);
+    for i in 0..(MAX_ACTIVE_CAUSES + 10) {
+        s.add_active_cause(format!("c{i}"), vec![Emotion::Joy]);
+    }
+    assert_eq!(s.active_causes.len(), MAX_ACTIVE_CAUSES);
+}
+
+#[test]
+fn audit_group_mood_does_not_saturate() {
+    let mut a = MoodVector::neutral();
+    a.set(Emotion::Joy, 0.9);
+    let members = [&a, &a, &a];
+    let g = group_mood(&members);
+    assert!((g.joy - 0.9).abs() < 1e-6, "joy={}", g.joy);
+
+    let mut pos = MoodVector::neutral();
+    pos.set(Emotion::Joy, 1.0);
+    let mut neg = MoodVector::neutral();
+    neg.set(Emotion::Joy, -1.0);
+    let g = group_mood(&[&pos, &pos, &pos, &neg]);
+    assert!((g.joy - 0.5).abs() < 1e-6, "joy={}", g.joy);
+}
+
+#[test]
+fn audit_contagion_clamps_affinity_and_params() {
+    let mut sender = MoodVector::neutral();
+    sender.set(Emotion::Joy, 0.5);
+    let p = ContagionParams::default();
+    let capped = compute_contagion(&sender, &p, &p, 10.0);
+    let unit = compute_contagion(&sender, &p, &p, 1.0);
+    assert!((capped.joy - unit.joy).abs() < f32::EPSILON);
+    let nan = compute_contagion(&sender, &p, &p, f32::NAN);
+    assert!(nan.joy.abs() < f32::EPSILON);
+    let inverted = ContagionParams {
+        expressiveness: -0.5,
+        susceptibility: 0.5,
+    };
+    let d = compute_contagion(&sender, &inverted, &p, 1.0);
+    assert!(d.joy.abs() < f32::EPSILON);
+}
+
+#[test]
+fn audit_recall_biased_amplifies_congruent_mood() {
+    let mut bank = EmotionalMemoryBank::new(4);
+    let mut happy = MoodVector::neutral();
+    happy.set(Emotion::Joy, 0.5);
+    bank.record("party", &happy, 0.5);
+    // Matching mood → ×1.5; orthogonal → ×1.0; opposite → ×0.5.
+    let same = bank.recall_biased("party", &happy).unwrap();
+    assert!((same.joy - 0.5 * 0.75).abs() < 1e-6, "joy={}", same.joy);
+    let mut sad = MoodVector::neutral();
+    sad.set(Emotion::Joy, -0.5);
+    let opp = bank.recall_biased("party", &sad).unwrap();
+    assert!((opp.joy - 0.5 * 0.25).abs() < 1e-6, "joy={}", opp.joy);
+}
+
+#[test]
+fn audit_memory_bank_nan_and_capacity() {
+    let mood = MoodVector::neutral();
+    let mut bank = EmotionalMemoryBank::default();
+    for i in 0..10 {
+        bank.record(format!("m{i}"), &mood, 0.5);
+    }
+    assert_eq!(
+        bank.len(),
+        10,
+        "default bank must hold more than one memory"
+    );
+    bank.record("nan", &mood, f32::NAN);
+    assert!(bank.recall_congruent(&mood, 100).len() <= bank.len());
+    assert!(bank.recall_congruent(&mood, 0).is_empty());
+    let before = bank.len();
+    bank.decay(f32::NAN);
+    assert_eq!(bank.len(), before, "NaN decay must not wipe the bank");
+
+    let json = r#"{"memories":[{"tag":"a","mood":{"joy":0,"arousal":0,"dominance":0,"trust":0,"interest":0,"frustration":0},"intensity":0.5},{"tag":"b","mood":{"joy":0,"arousal":0,"dominance":0,"trust":0,"interest":0,"frustration":0},"intensity":0.5}],"capacity":0}"#;
+    let restored: EmotionalMemoryBank = serde_json::from_str(json).unwrap();
+    assert_eq!(restored.len(), 1);
+}
+
+#[test]
+fn audit_history_deserialize_enforces_capacity() {
+    let mut h = MoodHistory::new(5);
+    let s = EmotionalState::new();
+    for _ in 0..5 {
+        h.record(s.snapshot());
+    }
+    let mut v: serde_json::Value = serde_json::to_value(&h).unwrap();
+    v["capacity"] = serde_json::json!(2);
+    let restored: MoodHistory = serde_json::from_value(v).unwrap();
+    assert_eq!(restored.len(), 2);
+}
+
+#[test]
+fn audit_state_distribution_is_deterministic() {
+    let mut h = MoodHistory::new(10);
+    let calm = EmotionalState::new();
+    let mut joyful = EmotionalState::new();
+    joyful.mood.set(Emotion::Joy, 0.9);
+    h.record(joyful.snapshot());
+    h.record(calm.snapshot());
+    let d = h.state_distribution();
+    assert_eq!(d.len(), 2);
+    // Equal counts keep first-seen order.
+    assert_eq!(d[0].0, MoodState::Euphoric);
+    assert_eq!(d[1].0, MoodState::Calm);
+}
+
+#[test]
+fn audit_damped_response_large_dt_is_stable() {
+    let mut d = DampedResponse::new(1.0, 10.0);
+    d.impulse(1.0);
+    for _ in 0..50 {
+        d.step(1.0);
+    }
+    assert!(d.position.is_finite() && d.velocity.is_finite());
+    assert!(d.is_settled(1e-3), "pos={} vel={}", d.position, d.velocity);
+    let before = d.position;
+    d.step(-1.0);
+    d.step(f32::NAN);
+    assert!((d.position - before).abs() < f32::EPSILON);
+}

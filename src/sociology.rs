@@ -48,13 +48,16 @@
 //! - [`wisdom_of_crowds`] — aggregate estimates via trimmed mean / median
 //! - [`shapley_values`] — fair allocation in cooperative games
 
+use crate::types::clamp_or_f64;
+
 // ── Emotional Contagion ────────────────────────────────────────────────
 
 /// Run one Hatfield emotional contagion step on a network of agents.
 ///
 /// Takes valence values [0.0, 1.0] per agent, a weighted adjacency list,
 /// Hatfield config (mimicry_rate, feedback_strength), and a timestep.
-/// Returns updated valence values after mimicry. Falls back to input on error.
+/// Returns updated valence values after mimicry, clamped to [0.0, 1.0] (a NaN
+/// output maps to the neutral 0.5). Falls back to input on error.
 ///
 /// ```
 /// use bhava::sociology::hatfield_mood_delta;
@@ -97,7 +100,7 @@ pub fn hatfield_mood_delta(
         .map(|result| {
             result
                 .iter()
-                .map(|s| (s.valence as f32).clamp(0.0, 1.0))
+                .map(|s| clamp_or_f64(s.valence, 0.0, 1.0, 0.5) as f32)
                 .collect()
         })
         .unwrap_or_else(|_| states.to_vec())
@@ -105,28 +108,40 @@ pub fn hatfield_mood_delta(
 
 /// Check whether a group of agents has reached emotional convergence.
 ///
-/// Returns true if all valence values are within `epsilon` of the group mean.
-/// Falls back to false on error.
+/// Returns true if all values are strictly within `epsilon` of the group mean
+/// (same criterion as `sangha::contagion::emotional_convergence`). Values are
+/// compared as given — any range works, e.g. `[0, 1]` valence or `[-1, 1]`
+/// mood dimensions — and are **not** clamped first, so distinct out-of-`[0, 1]`
+/// values never collapse together. Groups of 0 or 1 agents are trivially
+/// converged.
+///
+/// Returns false if any value is non-finite or `epsilon` is not a finite
+/// positive number.
 ///
 /// ```
 /// use bhava::sociology::emotional_convergence;
 ///
 /// assert!(emotional_convergence(&[0.5, 0.51, 0.49], 0.05));
 /// assert!(!emotional_convergence(&[0.1, 0.9], 0.05));
+/// // Negative mood values are distinct, not clamped to 0.
+/// assert!(!emotional_convergence(&[-0.9, -0.1], 0.05));
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn emotional_convergence(states: &[f32], epsilon: f64) -> bool {
-    let emotional_states: Vec<sangha::contagion::EmotionalState> = states
-        .iter()
-        .filter_map(|&v| {
-            sangha::contagion::EmotionalState::new(f64::from(v).clamp(0.0, 1.0), 0.5).ok()
-        })
-        .collect();
-    if emotional_states.len() != states.len() {
+    if !epsilon.is_finite() || epsilon <= 0.0 {
         return false;
     }
-    sangha::contagion::emotional_convergence(&emotional_states, epsilon).unwrap_or(false)
+    if states.iter().any(|v| !v.is_finite()) {
+        return false;
+    }
+    if states.len() <= 1 {
+        return true;
+    }
+    let mean = states.iter().map(|&v| f64::from(v)).sum::<f64>() / states.len() as f64;
+    states
+        .iter()
+        .all(|&v| (f64::from(v) - mean).abs() < epsilon)
 }
 
 // ── Mood Propagation ───────────────────────────────────────────────────
@@ -193,6 +208,10 @@ pub fn contagion_threshold(adjacency: &[Vec<(usize, f64)>]) -> f64 {
 /// Measures how connected a node's neighbors are to each other (0.0 to 1.0).
 /// Returns 0.0 on error or if the node has fewer than 2 neighbors.
 ///
+/// `edges` is an adjacency list treated as **undirected**: an edge listed on
+/// either endpoint (or both) counts once. Self-loops and out-of-range
+/// neighbor indices are ignored.
+///
 /// ```
 /// use bhava::sociology::clustering_coefficient;
 ///
@@ -208,18 +227,32 @@ pub fn contagion_threshold(adjacency: &[Vec<(usize, f64)>]) -> f64 {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn clustering_coefficient(edges: &[Vec<(usize, f64)>], node: usize) -> f64 {
-    let mut network = sangha::network::SocialNetwork::new(edges.len());
+    // Collect unordered pairs (min, max) from both sides of the adjacency
+    // list, drop self-loops, dedup, then add each undirected edge once
+    // (sangha's add_edge is bidirectional).
+    let mut pairs: Vec<(usize, usize, f64)> = Vec::new();
     for (i, neighbors) in edges.iter().enumerate() {
         for &(j, w) in neighbors {
-            // add_edge is bidirectional, so only add once per pair
-            if i <= j {
-                let _ = network.add_edge(i, j, w);
+            if i != j && j < edges.len() {
+                pairs.push((i.min(j), i.max(j), w));
             }
         }
     }
-    sangha::network::clustering_coefficient(&network, node)
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0)
+    // Weights of duplicate listings are not reconciled; the clustering
+    // coefficient is topological and ignores them.
+    pairs.sort_unstable_by_key(|&(a, b, _)| (a, b));
+    pairs.dedup_by_key(|&mut (a, b, _)| (a, b));
+
+    let mut network = sangha::network::SocialNetwork::new(edges.len());
+    for (a, b, w) in pairs {
+        let _ = network.add_edge(a, b, w);
+    }
+    clamp_or_f64(
+        sangha::network::clustering_coefficient(&network, node).unwrap_or(0.0),
+        0.0,
+        1.0,
+        0.0,
+    )
 }
 
 /// Determine which Dunbar intimacy layer a connection count falls into.
@@ -382,28 +415,46 @@ pub fn wisdom_of_crowds(estimates: &[f64], method: &str) -> f64 {
 /// Compute Shapley values for a cooperative game.
 ///
 /// Takes the number of players and a coalition value vector (indexed by bitmask,
-/// length 2^player_count). Returns per-player fair allocation.
-/// Falls back to equal split on error. Maximum 20 players.
+/// length 2^player_count). Returns per-player fair allocation. Maximum 20 players.
+///
+/// Returns an empty `Vec` if the input is structurally invalid
+/// (`player_count > 20` or `values.len() != 2^player_count`) — nothing is
+/// allocated from the caller-supplied `player_count` in that case. For a
+/// well-formed game that sangha rejects (e.g. non-finite coalition values),
+/// falls back to an equal split of the grand-coalition value (0.0 if that
+/// value is itself non-finite).
 ///
 /// ```
 /// use bhava::sociology::shapley_values;
 ///
-/// // 2-player game: each alone = 1, together = 3
+/// // 2-player game: each alone = 1, together = 3.
+/// // Each player's marginal contribution is 1 (joining empty) or 2 (joining
+/// // the other), averaged over both join orders: (1 + 2) / 2 = 1.5.
 /// let values = vec![0.0, 1.0, 1.0, 3.0];
 /// let shapley = shapley_values(2, &values);
 /// assert_eq!(shapley.len(), 2);
-/// // Each player gets 1 (alone) + 0.5 * (3 - 1) = 2.0 — wait, actually
-/// // Shapley for symmetric: each gets 1.5
 /// assert!((shapley[0] - 1.5).abs() < 0.01);
+///
+/// // Invalid shape → empty, no allocation.
+/// assert!(shapley_values(usize::MAX, &values).is_empty());
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn shapley_values(player_count: usize, values: &[f64]) -> Vec<f64> {
+    // Structural validation first, so a huge caller-supplied `player_count`
+    // can never drive an allocation (the shift is safe: player_count <= 20).
+    if player_count > 20 || values.len() != 1usize << player_count {
+        return Vec::new();
+    }
     let equal_fallback = || {
         if player_count == 0 {
             vec![]
         } else {
-            let total = values.last().copied().unwrap_or(0.0);
+            let total = values
+                .last()
+                .copied()
+                .filter(|v| v.is_finite())
+                .unwrap_or(0.0);
             vec![total / player_count as f64; player_count]
         }
     };
@@ -451,6 +502,25 @@ mod tests {
     #[test]
     fn convergence_false_when_spread() {
         assert!(!emotional_convergence(&[0.1, 0.9], 0.05));
+    }
+
+    #[test]
+    fn convergence_does_not_clamp_inputs() {
+        // Regression: inputs were clamped to [0, 1] first, so distinct
+        // negative mood values (or values > 1) collapsed and "converged".
+        assert!(!emotional_convergence(&[-0.9, -0.1], 0.05));
+        assert!(!emotional_convergence(&[1.5, 3.0], 0.05));
+        assert!(emotional_convergence(&[-0.5, -0.51, -0.49], 0.05));
+    }
+
+    #[test]
+    fn convergence_rejects_non_finite() {
+        assert!(!emotional_convergence(&[0.5, f32::NAN], 0.05));
+        assert!(!emotional_convergence(&[0.5, f32::INFINITY], 0.05));
+        assert!(!emotional_convergence(&[0.5, 0.5], f64::NAN));
+        assert!(!emotional_convergence(&[0.5, 0.5], 0.0));
+        assert!(emotional_convergence(&[], 0.05));
+        assert!(emotional_convergence(&[0.3], 0.05));
     }
 
     // ── Mood Propagation ───────────────────────────────────────────────
@@ -504,6 +574,28 @@ mod tests {
         ];
         let cc = clustering_coefficient(&edges, 0);
         assert!((cc - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn clustering_one_sided_edges_counted() {
+        // Regression: an edge listed only on the higher-index node (here 2→1)
+        // was dropped, so the triangle was missed.
+        let edges = vec![vec![(1, 1.0), (2, 1.0)], vec![], vec![(1, 1.0)]];
+        let cc = clustering_coefficient(&edges, 0);
+        assert!((cc - 1.0).abs() < 0.01, "cc = {cc}");
+    }
+
+    #[test]
+    fn clustering_ignores_self_loops_and_duplicates() {
+        // Regression: self-loops inflated the neighbor count (lowering cc),
+        // and edges listed on both sides were added once per side.
+        let edges = vec![
+            vec![(0, 1.0), (1, 1.0), (2, 1.0), (1, 1.0)],
+            vec![(0, 1.0), (2, 1.0)],
+            vec![(0, 1.0), (1, 1.0), (9, 1.0)],
+        ];
+        let cc = clustering_coefficient(&edges, 0);
+        assert!((cc - 1.0).abs() < 0.01, "cc = {cc}");
     }
 
     #[test]
@@ -612,5 +704,23 @@ mod tests {
     fn shapley_empty_game() {
         let sv = shapley_values(0, &[]);
         assert!(sv.is_empty());
+    }
+
+    #[test]
+    fn shapley_invalid_input_returns_empty() {
+        // Regression: the fallback allocated vec![_; player_count] straight
+        // from caller input (usize::MAX → capacity overflow / OOM).
+        assert!(shapley_values(usize::MAX, &[0.0, 1.0]).is_empty());
+        assert!(shapley_values(21, &[]).is_empty());
+        assert!(shapley_values(3, &[0.0, 1.0, 1.0, 3.0]).is_empty());
+    }
+
+    #[test]
+    fn shapley_non_finite_values_equal_split() {
+        let sv = shapley_values(2, &[0.0, f64::NAN, 1.0, 4.0]);
+        assert_eq!(sv.len(), 2);
+        assert!((sv[0] - 2.0).abs() < 1e-9);
+        let sv = shapley_values(2, &[0.0, 1.0, 1.0, f64::INFINITY]);
+        assert!(sv.iter().all(|v| v.abs() < 1e-12));
     }
 }

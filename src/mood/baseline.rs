@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use super::types::{Emotion, MoodVector};
+#[cfg(feature = "traits")]
+use super::types::Emotion;
+use super::types::MoodVector;
 
 // --- Emotion Amplifier ---
 
@@ -53,6 +55,7 @@ pub fn emotion_amplifier(
 /// For example, high frustration amplifies directness; high joy softens formality.
 #[cfg(feature = "traits")]
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+#[must_use]
 pub fn mood_trait_influence(mood: &MoodVector, trait_kind: crate::traits::TraitKind) -> f32 {
     use crate::traits::TraitKind;
     match trait_kind {

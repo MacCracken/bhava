@@ -4,10 +4,14 @@
 //! profile over time. Based on affective computing literature:
 //!
 //! - **Complexity** — Number of simultaneously active emotions (Barrett 2004)
-//! - **Granularity** — Differentiation between emotions via Shannon entropy
-//!   (Tugade, Fredrickson & Barrett 2004)
-//! - **Inertia** — Resistance to mood change via lag-1 autocorrelation
-//!   (Kuppens et al. 2010)
+//! - **Granularity** — Shannon entropy of the emotion activation distribution
+//!   within a single snapshot, averaged over snapshots. Note: this is closer to
+//!   *emotional diversity* ("emodiversity", Quoidbach et al. 2014) than to
+//!   granularity in the Barrett / Tugade, Fredrickson & Barrett (2004) sense,
+//!   which is measured from how differentiated repeated emotion ratings are
+//!   over time. The name is kept for API stability.
+//! - **Inertia** — Resistance to mood change: lag-1 autocorrelation computed
+//!   per emotion dimension, averaged across dimensions (Kuppens et al. 2010)
 //! - **Variability** — Overall mood change magnitude over time (Eid & Diener 1999)
 
 use serde::{Deserialize, Serialize};
@@ -20,11 +24,19 @@ pub struct AffectiveMetrics {
     /// Emotional complexity: average number of active emotions per snapshot.
     /// Range: 0.0 to `Emotion::ALL.len()` (currently 6).
     pub complexity: f32,
-    /// Emotional granularity: Shannon entropy of emotion activations.
-    /// Higher = more differentiated emotional experience.
-    /// Range: 0.0 (flat/undifferentiated) to ~1.79 (maximally differentiated).
+    /// Emotional "granularity": mean per-snapshot Shannon entropy (nats) of
+    /// the normalized absolute emotion activations.
+    ///
+    /// This measures how evenly activation is spread across dimensions in a
+    /// single moment (emotional diversity), not granularity in the strict
+    /// psychological sense (differentiation of repeated ratings over time).
+    /// Range: 0.0 (one dimension active) to ln(6) ≈ 1.79 (all equally active).
     pub granularity: f32,
-    /// Emotional inertia: lag-1 autocorrelation of mood intensity.
+    /// Emotional inertia: lag-1 autocorrelation computed separately for each
+    /// emotion dimension, then averaged (Kuppens et al. 2010). Dimensions that
+    /// never vary (zero variance) are excluded; if none vary, inertia is 0.0.
+    /// Sign is preserved, so a mood flipping between +x and -x is
+    /// anti-correlated rather than "constant intensity".
     /// Higher = mood carries over more from one snapshot to the next.
     /// Range: -1.0 (anti-correlated) to 1.0 (perfectly persistent).
     pub inertia: f32,
@@ -60,7 +72,8 @@ fn emotional_complexity(mood: &MoodVector) -> f32 {
         .count() as f32
 }
 
-/// Shannon entropy of emotion activations (normalized absolute values).
+/// Shannon entropy of emotion activations (normalized absolute values) within
+/// one snapshot — i.e. emotional diversity of that moment.
 #[must_use]
 #[inline]
 fn emotional_granularity(mood: &MoodVector) -> f32 {
@@ -136,9 +149,24 @@ pub fn compute_affective_metrics(history: &MoodHistory) -> AffectiveMetrics {
         .sum::<f32>()
         / (n - 1) as f32;
 
-    // Inertia: lag-1 autocorrelation of mood intensity
-    let intensities: Vec<f32> = snapshots.iter().map(|s| s.mood.intensity()).collect();
-    let inertia = lag1_autocorrelation(&intensities);
+    // Inertia: per-dimension lag-1 autocorrelation (sign-preserving), averaged
+    // across dimensions that actually vary (Kuppens et al. 2010).
+    let mut series: Vec<f32> = Vec::with_capacity(n);
+    let mut sum = 0.0f32;
+    let mut dims = 0u32;
+    for &e in Emotion::ALL {
+        series.clear();
+        series.extend(snapshots.iter().map(|s| s.mood.get(e)));
+        if let Some(r) = lag1_autocorrelation(&series) {
+            sum += r;
+            dims += 1;
+        }
+    }
+    let inertia = if dims == 0 {
+        0.0
+    } else {
+        (sum / dims as f32).clamp(-1.0, 1.0)
+    };
 
     AffectiveMetrics {
         complexity,
@@ -159,7 +187,9 @@ pub fn snapshot_complexity(mood: &MoodVector) -> f32 {
 
 /// Compute a single-snapshot granularity score.
 ///
-/// Useful for real-time display without needing full history.
+/// Shannon entropy of this snapshot's activation distribution (emotional
+/// diversity; see [`AffectiveMetrics::granularity`]). Useful for real-time
+/// display without needing full history.
 #[must_use]
 #[inline]
 pub fn snapshot_granularity(mood: &MoodVector) -> f32 {
@@ -167,10 +197,13 @@ pub fn snapshot_granularity(mood: &MoodVector) -> f32 {
 }
 
 /// Lag-1 autocorrelation of a time series.
-fn lag1_autocorrelation(values: &[f32]) -> f32 {
+///
+/// Returns `None` when undefined: fewer than 2 values, zero variance, or a
+/// non-finite result (e.g. NaN inputs).
+fn lag1_autocorrelation(values: &[f32]) -> Option<f32> {
     let n = values.len();
     if n < 2 {
-        return 0.0;
+        return None;
     }
     let mean = values.iter().sum::<f32>() / n as f32;
     let mut numerator = 0.0f32;
@@ -182,9 +215,14 @@ fn lag1_autocorrelation(values: &[f32]) -> f32 {
         denominator += (v - mean) * (v - mean);
     }
     if denominator.abs() < f32::EPSILON {
-        return 0.0;
+        return None;
     }
-    (numerator / denominator).clamp(-1.0, 1.0)
+    let r = numerator / denominator;
+    if r.is_finite() {
+        Some(r.clamp(-1.0, 1.0))
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -329,14 +367,59 @@ mod tests {
 
     #[test]
     fn test_lag1_autocorrelation_constant() {
-        // Constant series = 0 variance = 0 autocorrelation
-        assert!(lag1_autocorrelation(&[1.0, 1.0, 1.0, 1.0]).abs() < f32::EPSILON);
+        // Constant series = 0 variance = undefined autocorrelation
+        assert!(lag1_autocorrelation(&[1.0, 1.0, 1.0, 1.0]).is_none());
     }
 
     #[test]
     fn test_lag1_autocorrelation_alternating() {
         // Alternating series should have negative autocorrelation
-        let r = lag1_autocorrelation(&[1.0, -1.0, 1.0, -1.0, 1.0]);
+        let r = lag1_autocorrelation(&[1.0, -1.0, 1.0, -1.0, 1.0]).unwrap();
         assert!(r < -0.5, "alternating should be negatively correlated: {r}");
+    }
+
+    #[test]
+    fn test_inertia_preserves_sign() {
+        // Mood flips between +x and -x: intensity is constant (old metric
+        // reported 0.0), but each dimension is strongly anti-correlated.
+        let mut h = MoodHistory::new(10);
+        for i in 0..6 {
+            let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+            h.record(make_snapshot(0.8 * sign, 0.5 * sign));
+        }
+        let m = compute_affective_metrics(&h);
+        assert!(
+            m.inertia < -0.5,
+            "sign-flipping mood should have negative inertia: {}",
+            m.inertia
+        );
+    }
+
+    #[test]
+    fn test_inertia_ignores_constant_dimensions() {
+        // Only joy varies (trending); the other five dims are constant and
+        // must not dilute the average toward 0.
+        let mut h = MoodHistory::new(20);
+        for i in 0..10 {
+            h.record(make_snapshot(i as f32 * 0.1, 0.0));
+        }
+        let m = compute_affective_metrics(&h);
+        let joy_only: Vec<f32> = (0..10).map(|i| i as f32 * 0.1).collect();
+        let expected = lag1_autocorrelation(&joy_only).unwrap();
+        assert!(
+            (m.inertia - expected).abs() < 1e-5,
+            "{} vs {expected}",
+            m.inertia
+        );
+    }
+
+    #[test]
+    fn test_inertia_constant_history_is_zero() {
+        let mut h = MoodHistory::new(10);
+        for _ in 0..5 {
+            h.record(make_snapshot(0.5, 0.3));
+        }
+        let m = compute_affective_metrics(&h);
+        assert!(m.inertia.abs() < f32::EPSILON);
     }
 }

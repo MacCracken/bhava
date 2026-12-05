@@ -10,6 +10,7 @@
 ///     VariantB => "variant_b",
 /// });
 /// ```
+#[allow(unused_macros)] // every user is feature-gated
 macro_rules! impl_display {
     ($ty:ty { $($variant:ident => $s:literal),+ $(,)? }) => {
         impl ::core::fmt::Display for $ty {

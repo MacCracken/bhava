@@ -67,9 +67,23 @@ impl EnergyState {
     ///
     /// `exertion` is 0.0 (resting) to 1.0 (maximum effort). Drains energy,
     /// updates Banister fitness/fatigue impulse-response variables.
+    ///
+    /// Non-finite `exertion` is treated as rest (0.0). Non-finite
+    /// `fitness`/`fatigue` (e.g. from deserialized or hand-edited state) are
+    /// reset to 0.0 before use, so one bad value cannot poison every later tick.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn tick(&mut self, exertion: f32) {
-        let exertion = exertion.clamp(0.0, 1.0);
+        let exertion = if exertion.is_finite() {
+            exertion.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if !self.fitness.is_finite() {
+            self.fitness = 0.0;
+        }
+        if !self.fatigue.is_finite() {
+            self.fatigue = 0.0;
+        }
 
         // Banister impulse-response:
         //   fitness(n+1) = fitness(n) × e^(-1/τ₁) + k₁ × exertion
@@ -90,9 +104,12 @@ impl EnergyState {
         } else {
             e += self.recovery_rate * (1.0 - exertion);
         }
-        self.energy = Normalized01::new(e);
-        self.fitness = self.fitness.clamp(0.0, 5.0);
-        self.fatigue = self.fatigue.clamp(0.0, 5.0);
+        if e.is_finite() {
+            self.energy = Normalized01::new(e);
+        }
+        // NaN gains would otherwise survive `clamp`; map them back to 0.
+        self.fitness = crate::types::clamp_or(self.fitness, 0.0, 5.0, 0.0);
+        self.fatigue = crate::types::clamp_or(self.fatigue, 0.0, 5.0, 0.0);
     }
 
     /// Banister cognitive performance: sigmoid of (fitness - fatigue).
@@ -148,12 +165,24 @@ impl EnergyState {
 
     /// Apply a recovery modifier (e.g., from circadian alertness).
     ///
-    /// Modifier > 1.0 accelerates recovery; < 1.0 slows it.
-    /// Only applies bonus recovery — does not drain.
+    /// Adds a one-off bonus of `recovery_rate × (modifier − 1.0)` when
+    /// `modifier > 1.0`. A modifier ≤ 1.0 (or non-finite) is a no-op: this
+    /// method never drains energy and cannot slow the recovery already applied
+    /// by [`tick`](Self::tick).
+    ///
+    /// The bonus is applied unconditionally — the state does not record
+    /// whether the previous tick was rest or exertion — so callers should only
+    /// invoke it after a resting tick if the bonus must not offset drain.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_recovery_modifier(&mut self, modifier: f32) {
+        if !modifier.is_finite() {
+            return;
+        }
         let bonus = self.recovery_rate * (modifier - 1.0).max(0.0);
-        self.energy = Normalized01::new(self.energy.get() + bonus);
+        let e = self.energy.get() + bonus;
+        if e.is_finite() {
+            self.energy = Normalized01::new(e);
+        }
     }
 }
 
@@ -424,6 +453,45 @@ mod tests {
             (e.energy.get() - before).abs() < f32::EPSILON,
             "modifier < 1 should not drain"
         );
+    }
+
+    #[test]
+    fn test_tick_non_finite_exertion_is_rest() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut e = EnergyState::new();
+            e.energy = Normalized01::new(0.5);
+            e.tick(bad);
+            assert!(e.fitness.is_finite() && e.fatigue.is_finite());
+            assert!(e.fitness.abs() < f32::EPSILON, "{bad}: {}", e.fitness);
+            assert!(e.energy.get() > 0.5, "{bad}: should recover as rest");
+        }
+    }
+
+    #[test]
+    fn test_tick_resets_non_finite_state() {
+        let mut e = EnergyState::new();
+        e.fitness = f32::NAN;
+        e.fatigue = f32::INFINITY;
+        e.tick(0.5);
+        assert!(e.fitness.is_finite(), "fitness {}", e.fitness);
+        assert!(e.fatigue.is_finite(), "fatigue {}", e.fatigue);
+        assert!(e.fatigue < 1.0, "fatigue reset before use: {}", e.fatigue);
+        assert!(e.performance().is_finite());
+
+        let mut e = EnergyState::new();
+        e.fitness_gain = f32::NAN;
+        e.tick(0.5);
+        assert!(e.fitness.is_finite());
+    }
+
+    #[test]
+    fn test_apply_recovery_modifier_non_finite() {
+        let mut e = EnergyState::new();
+        e.energy = Normalized01::new(0.5);
+        e.apply_recovery_modifier(f32::INFINITY);
+        assert!((e.energy.get() - 0.5).abs() < f32::EPSILON);
+        e.apply_recovery_modifier(f32::NAN);
+        assert!((e.energy.get() - 0.5).abs() < f32::EPSILON);
     }
 
     #[test]

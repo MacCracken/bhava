@@ -44,7 +44,12 @@ impl_display!(Emotion {
 
 /// A mood vector — emotional state across all dimensions.
 /// Values range from -1.0 (negative extreme) to 1.0 (positive extreme).
+///
+/// Deserialization sanitizes every dimension: non-finite values become 0.0
+/// and finite values are clamped to `[-1.0, 1.0]`, so persisted data cannot
+/// smuggle out-of-range or NaN state past [`set`](Self::set).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(from = "MoodVectorRaw")]
 pub struct MoodVector {
     pub joy: f32,
     pub arousal: f32,
@@ -52,6 +57,36 @@ pub struct MoodVector {
     pub trust: f32,
     pub interest: f32,
     pub frustration: f32,
+}
+
+/// Unvalidated wire form of [`MoodVector`], sanitized on conversion.
+#[derive(Deserialize)]
+struct MoodVectorRaw {
+    joy: f32,
+    arousal: f32,
+    dominance: f32,
+    trust: f32,
+    interest: f32,
+    frustration: f32,
+}
+
+/// Map a raw dimension value into `[-1.0, 1.0]`; NaN becomes 0.0.
+#[inline]
+fn sanitize_dim(v: f32) -> f32 {
+    if v.is_nan() { 0.0 } else { v.clamp(-1.0, 1.0) }
+}
+
+impl From<MoodVectorRaw> for MoodVector {
+    fn from(r: MoodVectorRaw) -> Self {
+        Self {
+            joy: sanitize_dim(r.joy),
+            arousal: sanitize_dim(r.arousal),
+            dominance: sanitize_dim(r.dominance),
+            trust: sanitize_dim(r.trust),
+            interest: sanitize_dim(r.interest),
+            frustration: sanitize_dim(r.frustration),
+        }
+    }
 }
 
 impl MoodVector {
@@ -70,6 +105,7 @@ impl MoodVector {
 
     /// Get value for a dimension.
     #[inline]
+    #[must_use]
     pub fn get(&self, emotion: Emotion) -> f32 {
         match emotion {
             Emotion::Joy => self.joy,
@@ -82,8 +118,14 @@ impl MoodVector {
     }
 
     /// Set value for a dimension (clamped to -1.0..=1.0).
+    ///
+    /// A NaN `value` is rejected and leaves the dimension unchanged, so a single
+    /// bad input cannot permanently poison the mood. Infinities clamp to ±1.0.
     #[inline]
     pub fn set(&mut self, emotion: Emotion, value: f32) {
+        if value.is_nan() {
+            return;
+        }
         let clamped = value.clamp(-1.0, 1.0);
         match emotion {
             Emotion::Joy => self.joy = clamped,
@@ -148,23 +190,31 @@ impl MoodVector {
     }
 
     /// Dominant emotion (highest absolute value).
+    ///
+    /// Ties resolve to the first emotion in [`Emotion::ALL`] order, so a
+    /// neutral mood reports [`Emotion::Joy`].
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn dominant_emotion(&self) -> Emotion {
-        self.iter()
-            .max_by(|(_, a), (_, b)| {
-                a.abs()
-                    .partial_cmp(&b.abs())
-                    .unwrap_or(core::cmp::Ordering::Equal)
-            })
-            .map(|(e, _)| e)
-            .unwrap_or(Emotion::Joy)
+        let mut best = (Emotion::Joy, self.joy.abs());
+        for (e, v) in self.iter().skip(1) {
+            if v.abs() > best.1 {
+                best = (e, v.abs());
+            }
+        }
+        best.0
     }
 
     /// Decay toward neutral by a factor (0.0 = no decay, 1.0 = instant reset).
+    ///
+    /// A NaN factor is treated as 0.0 (no decay).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self, factor: f32) {
-        let f = factor.clamp(0.0, 1.0);
+        let f = if factor.is_nan() {
+            0.0
+        } else {
+            factor.clamp(0.0, 1.0)
+        };
         self.joy *= 1.0 - f;
         self.arousal *= 1.0 - f;
         self.dominance *= 1.0 - f;
@@ -174,10 +224,12 @@ impl MoodVector {
     }
 
     /// Blend with another mood vector (linear interpolation).
+    ///
+    /// `t` is clamped to `[0.0, 1.0]`; a NaN `t` is treated as 0.0 (returns `self`).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     pub fn blend(&self, other: &MoodVector, t: f32) -> MoodVector {
-        let t = t.clamp(0.0, 1.0);
+        let t = if t.is_nan() { 0.0 } else { t.clamp(0.0, 1.0) };
         MoodVector {
             joy: self.joy + (other.joy - self.joy) * t,
             arousal: self.arousal + (other.arousal - self.arousal) * t,
@@ -198,7 +250,19 @@ pub struct ActiveCause {
     pub emotions: Vec<Emotion>,
 }
 
+/// Maximum number of distinct active causes tracked by an [`EmotionalState`].
+///
+/// Registering a new cause beyond this evicts the oldest one.
+pub const MAX_ACTIVE_CAUSES: usize = 64;
+
 /// Emotional state with timestamp tracking and automatic decay.
+///
+/// # Clocks
+///
+/// All time-dependent methods have an `_at` variant taking an explicit `now`.
+/// Consumers driving a simulation clock should use those exclusively; the
+/// convenience variants ([`stimulate`](Self::stimulate),
+/// [`apply_trigger`](Self::apply_trigger)) read the wall clock.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EmotionalState {
     /// Current mood.
@@ -241,10 +305,12 @@ impl EmotionalState {
 
     /// Set decay half-life.
     ///
+    /// `f64::INFINITY` is accepted and disables decay.
+    ///
     /// # Errors
-    /// Returns `BhavaError::InvalidDecayRate` if `secs` is zero or negative.
+    /// Returns `BhavaError::InvalidDecayRate` if `secs` is zero, negative, or NaN.
     pub fn set_decay_half_life(&mut self, secs: f64) -> Result<()> {
-        if secs <= 0.0 {
+        if secs.is_nan() || secs <= 0.0 {
             return Err(BhavaError::InvalidDecayRate { rate: secs as f32 });
         }
         self.decay_half_life_secs = secs;
@@ -253,10 +319,19 @@ impl EmotionalState {
 
     /// Apply time-based decay toward baseline.
     /// Call this before reading the mood to get the current state.
+    ///
+    /// Elapsed time is measured with microsecond precision. A `now` earlier
+    /// than `last_updated` is a no-op, as is an invalid (non-positive or NaN)
+    /// `decay_half_life_secs` loaded from untrusted data.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_decay(&mut self, now: DateTime<Utc>) {
-        let elapsed = (now - self.last_updated).num_milliseconds() as f64 / 1000.0;
-        if elapsed <= 0.0 {
+        let delta = now - self.last_updated;
+        let elapsed = delta.num_microseconds().map_or_else(
+            || delta.num_milliseconds() as f64 / 1_000.0,
+            |us| us as f64 / 1_000_000.0,
+        );
+        if elapsed <= 0.0 || self.decay_half_life_secs.is_nan() || self.decay_half_life_secs <= 0.0
+        {
             return;
         }
         // Exponential decay: factor = 1 - 2^(-elapsed / half_life)
@@ -271,11 +346,22 @@ impl EmotionalState {
         self.last_updated = now;
     }
 
-    /// Apply an emotional stimulus.
+    /// Apply an emotional stimulus at the current wall-clock time.
+    ///
+    /// Equivalent to [`stimulate_at`](Self::stimulate_at) with `Utc::now()`.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn stimulate(&mut self, emotion: Emotion, intensity: f32) {
+        self.stimulate_at(emotion, intensity, Utc::now());
+    }
+
+    /// Apply an emotional stimulus at time `now`.
+    ///
+    /// Decay owed since `last_updated` is applied first, so a stimulus never
+    /// silently discards pending decay. A NaN `intensity` is ignored.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub fn stimulate_at(&mut self, emotion: Emotion, intensity: f32, now: DateTime<Utc>) {
+        self.apply_decay(now);
         self.mood.nudge(emotion, intensity);
-        self.last_updated = Utc::now();
     }
 
     /// Current mood intensity (distance from baseline).
@@ -321,15 +407,23 @@ impl EmotionalState {
 
     // --- Mood Triggers (v0.3) ---
 
-    /// Apply a trigger, stimulating all its emotion responses.
+    /// Apply a trigger at the current wall-clock time.
     ///
-    /// Batches all nudges and updates the timestamp once (avoids repeated `Utc::now()` calls).
+    /// Equivalent to [`apply_trigger_at`](Self::apply_trigger_at) with `Utc::now()`.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_trigger(&mut self, trigger: &super::MoodTrigger) {
+        self.apply_trigger_at(trigger, Utc::now());
+    }
+
+    /// Apply a trigger at time `now`, stimulating all its emotion responses.
+    ///
+    /// Decay owed since `last_updated` is applied once before the nudges.
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    pub fn apply_trigger_at(&mut self, trigger: &super::MoodTrigger, now: DateTime<Utc>) {
+        self.apply_decay(now);
         for &(emotion, intensity) in &trigger.responses {
             self.mood.nudge(emotion, intensity);
         }
-        self.last_updated = Utc::now();
     }
 
     // --- Mood History (v0.3) ---
@@ -352,10 +446,32 @@ impl EmotionalState {
     ///
     /// While a cause is active, the specified emotions resist natural decay.
     /// Call `resolve_cause()` when the situation is resolved to allow normal decay.
+    ///
+    /// Re-registering an existing `cause_id` merges the emotions into that
+    /// cause rather than adding a duplicate. At most [`MAX_ACTIVE_CAUSES`]
+    /// causes are tracked; beyond that the oldest is evicted.
     pub fn add_active_cause(&mut self, cause_id: impl Into<String>, emotions: Vec<Emotion>) {
+        let id = cause_id.into();
+        if let Some(existing) = self.active_causes.iter_mut().find(|c| c.id == id) {
+            for e in emotions {
+                if !existing.emotions.contains(&e) {
+                    existing.emotions.push(e);
+                }
+            }
+            return;
+        }
+        let mut unique = Vec::with_capacity(emotions.len().min(Emotion::ALL.len()));
+        for e in emotions {
+            if !unique.contains(&e) {
+                unique.push(e);
+            }
+        }
+        if self.active_causes.len() >= MAX_ACTIVE_CAUSES {
+            self.active_causes.remove(0);
+        }
         self.active_causes.push(ActiveCause {
-            id: cause_id.into(),
-            emotions,
+            id,
+            emotions: unique,
         });
     }
 
@@ -389,7 +505,7 @@ impl Default for EmotionalState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum MoodState {
-    /// Low intensity — near baseline.
+    /// Low intensity — near neutral, or negative arousal.
     Calm,
     /// Positive joy, moderate.
     Content,

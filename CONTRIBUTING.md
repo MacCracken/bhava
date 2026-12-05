@@ -9,7 +9,7 @@
 
 ## Prerequisites
 
-- Rust stable (MSRV 1.89)
+- Rust stable (MSRV 1.100)
 - `rustfmt` and `clippy` components (installed via `rust-toolchain.toml`)
 - Optional: `cargo-audit`, `cargo-deny`, `cargo-llvm-cov`
 

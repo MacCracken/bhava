@@ -1652,8 +1652,13 @@ fn bench_aesthetic(c: &mut Criterion) {
 
 // ── Environment benchmarks ────────────────────────────────────────────
 
+// `apply_environment` is deprecated (compounds per tick) but kept benchmarked
+// for bench-history continuity alongside its replacement.
+#[allow(deprecated)]
 fn bench_environment(c: &mut Criterion) {
-    use bhava::environment::{Environment, apply_environment, environmental_modifiers};
+    use bhava::environment::{
+        Environment, apply_environment, environment_adjusted, environmental_modifiers,
+    };
 
     let mut group = c.benchmark_group("environment");
 
@@ -1697,6 +1702,22 @@ fn bench_environment(c: &mut Criterion) {
             },
             criterion::BatchSize::SmallInput,
         )
+    });
+
+    group.bench_function("environment_adjusted", |b| {
+        let env = Environment::hot_summer_day();
+        let energy = bhava::energy::EnergyState::new();
+        let stress = bhava::stress::StressState::new();
+        let mood = bhava::mood::MoodVector::neutral();
+        b.iter(|| {
+            environment_adjusted(
+                black_box(&env),
+                black_box(&energy),
+                black_box(&stress),
+                black_box(&mood),
+                None,
+            )
+        })
     });
 
     group.bench_function("heat_index", |b| {
@@ -1748,7 +1769,10 @@ fn bench_atomic_time(c: &mut Criterion) {
 
 // ── Neuroscience bridge benchmarks ────────────────────────────────────
 
+// `apply_brain_state` is deprecated (compounds per tick) but kept benchmarked
+// for bench-history continuity alongside its replacement.
 #[cfg(feature = "neuroscience")]
+#[allow(deprecated)]
 fn bench_neuroscience(c: &mut Criterion) {
     use bhava::neuroscience;
     use mastishk::brain::BrainState;
@@ -1793,6 +1817,20 @@ fn bench_neuroscience(c: &mut Criterion) {
             },
             criterion::BatchSize::SmallInput,
         )
+    });
+
+    group.bench_function("brain_adjusted", |b| {
+        let energy = bhava::energy::EnergyState::new();
+        let stress = bhava::stress::StressState::new();
+        let mood = bhava::mood::MoodVector::neutral();
+        b.iter(|| {
+            neuroscience::brain_adjusted(
+                black_box(&effect),
+                black_box(&energy),
+                black_box(&stress),
+                black_box(&mood),
+            )
+        })
     });
 
     group.finish();

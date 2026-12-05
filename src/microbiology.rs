@@ -45,6 +45,7 @@
 //! - [`drug_sedation`] — concentration above therapeutic → drowsiness
 
 use crate::mood::MoodVector;
+use crate::types::{clamp_or, clamp_or_f64};
 
 // ── Infection → Sickness Behavior ──────────────────────────────────────
 
@@ -68,7 +69,7 @@ use crate::mood::MoodVector;
 #[must_use]
 #[inline]
 pub fn sickness_mood(infected_fraction: f32) -> MoodVector {
-    let i = infected_fraction.clamp(0.0, 1.0);
+    let i = clamp_or(infected_fraction, 0.0, 1.0, 0.0);
     MoodVector {
         joy: (-i * 0.6).clamp(-1.0, 0.0),
         arousal: (-i * 0.4).clamp(-1.0, 0.0),
@@ -94,8 +95,8 @@ pub fn sickness_mood(infected_fraction: f32) -> MoodVector {
 #[must_use]
 #[inline]
 pub fn sickness_severity(exposed_fraction: f32, infected_fraction: f32) -> f32 {
-    let e = exposed_fraction.clamp(0.0, 1.0);
-    let i = infected_fraction.clamp(0.0, 1.0);
+    let e = clamp_or(exposed_fraction, 0.0, 1.0, 0.0);
+    let i = clamp_or(infected_fraction, 0.0, 1.0, 0.0);
     // Infected counts more than exposed (symptomatic vs incubating)
     (e * 0.3 + i * 0.7).clamp(0.0, 1.0)
 }
@@ -119,7 +120,7 @@ pub fn sickness_severity(exposed_fraction: f32, infected_fraction: f32) -> f32 {
 #[must_use]
 #[inline]
 pub fn recovery_mood_boost(recovered_fraction: f32) -> MoodVector {
-    let r = recovered_fraction.clamp(0.0, 1.0);
+    let r = clamp_or(recovered_fraction, 0.0, 1.0, 0.0);
     MoodVector {
         joy: (r * 0.4).clamp(0.0, 1.0),
         arousal: (r * 0.2).clamp(0.0, 1.0),
@@ -145,7 +146,7 @@ pub fn recovery_mood_boost(recovered_fraction: f32) -> MoodVector {
 #[must_use]
 #[inline]
 pub fn immune_energy_drain(infected_fraction: f32) -> f32 {
-    let i = infected_fraction.clamp(0.0, 1.0);
+    let i = clamp_or(infected_fraction, 0.0, 1.0, 0.0);
     // Linear: 1.0 at healthy, up to 3.0 at fully infected
     1.0 + i * 2.0
 }
@@ -177,8 +178,13 @@ pub fn contagion_avoidance(beta: f64, gamma: f64) -> f32 {
 /// Convert vaccination/herd immunity coverage to a safety feeling.
 ///
 /// Higher coverage → more trust, less anxiety. Uses jivanu's herd immunity
-/// threshold. Returns trust modifier [-0.3, 0.3].
-/// Falls back to 0.0 on error.
+/// threshold `H = 1 − 1/R0`. Returns trust modifier in `[-0.3, 0.3]`:
+/// `(coverage / H − 1) × 0.3`, so 0.0 exactly at the threshold, −0.3 with
+/// no coverage, and +0.3 at twice the threshold or more. An `R0 ≤ 1`
+/// (disease cannot spread) gives the maximum +0.3.
+///
+/// Falls back to 0.0 (neutral) on error (non-finite or non-positive `r0`) or
+/// a NaN coverage.
 ///
 /// ```
 /// use bhava::microbiology::herd_safety;
@@ -186,17 +192,23 @@ pub fn contagion_avoidance(beta: f64, gamma: f64) -> f32 {
 /// let low_coverage = herd_safety(0.2, 3.0);
 /// let high_coverage = herd_safety(0.8, 3.0);
 /// assert!(high_coverage > low_coverage);
+/// assert!(herd_safety(2.0 / 3.0, 3.0).abs() < 0.001); // at threshold
+/// assert_eq!(herd_safety(0.5, -1.0), 0.0); // invalid R0
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn herd_safety(vaccination_coverage: f64, r0: f64) -> f32 {
-    let threshold = jivanu::epidemiology::herd_immunity_threshold(r0).unwrap_or(1.0);
+    let Ok(threshold) = jivanu::epidemiology::herd_immunity_threshold(r0) else {
+        return 0.0;
+    };
     if threshold <= 0.0 {
+        // R0 <= 1: no epidemic possible — maximally safe.
         return 0.3;
     }
-    // How close to herd immunity: 0 = none, 1 = at threshold, >1 = above
-    let ratio = (vaccination_coverage / threshold).clamp(0.0, 2.0);
-    ((ratio - 0.5) * 0.4) as f32
+    // How close to herd immunity: 0 = none, 1 = at threshold, 2+ = well above.
+    // NaN coverage → ratio 1.0 → neutral 0.0.
+    let ratio = clamp_or_f64(vaccination_coverage / threshold, 0.0, 2.0, 1.0);
+    clamp_or(((ratio - 1.0) * 0.3) as f32, -0.3, 0.3, 0.0)
 }
 
 // ── Metabolism → Energy ────────────────────────────────────────────────
@@ -220,7 +232,7 @@ pub fn herd_safety(vaccination_coverage: f64, r0: f64) -> f32 {
 #[inline]
 pub fn metabolic_efficiency(growth_rate_fraction: f32) -> f32 {
     // Growth fraction of max (0-1) maps to energy availability
-    let g = growth_rate_fraction.clamp(0.0, 1.0);
+    let g = clamp_or(growth_rate_fraction, 0.0, 1.0, 0.0);
     0.5 + g * 0.5
 }
 
@@ -228,7 +240,8 @@ pub fn metabolic_efficiency(growth_rate_fraction: f32) -> f32 {
 ///
 /// Uses jivanu's cardinal temperature model to compute growth rate fraction,
 /// then maps to discomfort. Returns stress input [0.0, 1.0].
-/// Falls back to 0.5 (moderate discomfort) on error.
+/// Falls back to 0.5 (moderate discomfort) on error (non-finite inputs, or
+/// cardinal temperatures not satisfying `t_min < t_opt < t_max`).
 ///
 /// ```
 /// use bhava::microbiology::temperature_stress;
@@ -244,10 +257,13 @@ pub fn metabolic_efficiency(growth_rate_fraction: f32) -> f32 {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn temperature_stress(temp_c: f64, t_min: f64, t_opt: f64, t_max: f64) -> f32 {
-    let growth_fraction =
-        jivanu::growth::cardinal_temperature(temp_c, t_min, t_opt, t_max).unwrap_or(0.0);
-    // Invert: high growth = low stress, low growth = high stress
-    (1.0 - growth_fraction.clamp(0.0, 1.0)) as f32
+    // Invert: high growth = low stress, low growth = high stress.
+    // A NaN growth fraction is treated like an error.
+    jivanu::growth::cardinal_temperature(temp_c, t_min, t_opt, t_max)
+        .ok()
+        .filter(|g| !g.is_nan())
+        .map(|g| (1.0 - g.clamp(0.0, 1.0)) as f32)
+        .unwrap_or(0.5)
 }
 
 // ── Pharmacology → Cognition ───────────────────────────────────────────
@@ -256,7 +272,8 @@ pub fn temperature_stress(temp_c: f64, t_min: f64, t_opt: f64, t_max: f64) -> f3
 ///
 /// At low concentration, minimal effect. At EC50, half-maximal effect.
 /// Returns a cognitive modifier [0.0, 1.0] where 1.0 = maximum drug effect.
-/// Falls back to 0.0 on error.
+/// Falls back to 0.0 on error, including a NaN result (e.g. `C^n` overflowing
+/// to `∞/∞` for extreme concentrations).
 ///
 /// ```
 /// use bhava::microbiology::drug_cognitive_effect;
@@ -269,13 +286,14 @@ pub fn temperature_stress(temp_c: f64, t_min: f64, t_opt: f64, t_max: f64) -> f3
 #[must_use]
 pub fn drug_cognitive_effect(concentration: f64, e_max: f64, ec50: f64, hill_n: f64) -> f32 {
     let effect = jivanu::metabolism::emax_model(concentration, e_max, ec50, hill_n).unwrap_or(0.0);
-    (effect as f32).clamp(0.0, 1.0)
+    clamp_or(effect as f32, 0.0, 1.0, 0.0)
 }
 
 /// Compute sedation level from drug concentration above therapeutic range.
 ///
 /// Concentration below EC50 → minimal sedation. Above 2×EC50 → significant
-/// drowsiness. Returns drowsiness [0.0, 1.0].
+/// drowsiness. Returns drowsiness [0.0, 1.0]. Returns 0.0 if `ec50` is not
+/// positive (including NaN) or `concentration` is NaN.
 ///
 /// ```
 /// use bhava::microbiology::drug_sedation;
@@ -287,10 +305,10 @@ pub fn drug_cognitive_effect(concentration: f64, e_max: f64, ec50: f64, hill_n: 
 #[must_use]
 #[inline]
 pub fn drug_sedation(concentration: f64, ec50: f64) -> f32 {
-    if ec50 <= 0.0 {
+    if ec50.is_nan() || ec50 <= 0.0 {
         return 0.0;
     }
-    let ratio = (concentration / ec50).clamp(0.0, 10.0);
+    let ratio = clamp_or_f64(concentration / ec50, 0.0, 10.0, 0.0);
     // Sigmoid: ratio 1 → ~0.15, ratio 2 → ~0.4, ratio 5 → ~0.8
     let sedation = 1.0 - (-0.3 * (ratio - 0.5)).exp();
     (sedation as f32).clamp(0.0, 1.0)
@@ -374,6 +392,24 @@ mod tests {
         assert!(high > low);
     }
 
+    #[test]
+    fn herd_safety_documented_range() {
+        // Regression: returned up to 0.6 (doc says [-0.3, 0.3]) and a bogus
+        // coverage-dependent value instead of 0.0 on error.
+        for cov in [0.0, 0.3, 0.67, 1.0, 5.0, f64::INFINITY] {
+            let v = herd_safety(cov, 3.0);
+            assert!((-0.3..=0.3).contains(&v), "coverage {cov} → {v}");
+        }
+        assert!((herd_safety(0.0, 3.0) + 0.3).abs() < 1e-6);
+        assert!((herd_safety(1.0, 2.0) - 0.3).abs() < 1e-6); // 2× threshold
+        assert!(herd_safety(0.5, 2.0).abs() < 1e-6); // at threshold
+        assert!((herd_safety(0.0, 0.8) - 0.3).abs() < 1e-6); // R0 < 1
+        for bad_r0 in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+            assert!(herd_safety(0.9, bad_r0).abs() < f32::EPSILON, "r0 {bad_r0}");
+        }
+        assert!(herd_safety(f64::NAN, 3.0).abs() < f32::EPSILON);
+    }
+
     // ── Metabolism ──────────────────────────────────────────────────────
 
     #[test]
@@ -396,6 +432,15 @@ mod tests {
     fn extreme_temperature_high_stress() {
         let cold = temperature_stress(18.0, 15.0, 37.0, 45.0);
         assert!(cold > 0.5);
+    }
+
+    #[test]
+    fn temperature_stress_error_fallback() {
+        // Regression: doc says 0.5 on error but 1.0 was returned.
+        assert!((temperature_stress(37.0, 45.0, 37.0, 15.0) - 0.5).abs() < f32::EPSILON);
+        assert!((temperature_stress(f64::NAN, 15.0, 37.0, 45.0) - 0.5).abs() < f32::EPSILON);
+        // Outside the growth range is a valid result (no growth → max stress).
+        assert!((temperature_stress(50.0, 15.0, 37.0, 45.0) - 1.0).abs() < f32::EPSILON);
     }
 
     // ── Pharmacology ───────────────────────────────────────────────────
@@ -425,5 +470,28 @@ mod tests {
     #[test]
     fn zero_ec50_no_sedation() {
         assert!((drug_sedation(5.0, 0.0) - 0.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn drug_nan_safe() {
+        // Regression: NaN ec50 slipped past `ec50 <= 0.0`, and emax_model can
+        // return Ok(NaN) when C^n and EC50^n both overflow.
+        assert!(drug_sedation(5.0, f64::NAN).abs() < f32::EPSILON);
+        assert!(drug_sedation(f64::NAN, 5.0).abs() < f32::EPSILON);
+        // jivanu 1.0 returned Ok(NaN) here (C^n and EC50^n overflow); 1.1
+        // computes the Hill fraction stably (0.5). Either way: finite, in range.
+        let e = drug_cognitive_effect(1e200, 1.0, 1e200, 2.0);
+        assert!(e.is_finite() && (0.0..=1.0).contains(&e.abs()), "e={e}");
+        assert!(drug_cognitive_effect(5.0, 1.0, f64::NAN, 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn bridges_nan_safe() {
+        let sick = sickness_mood(f32::NAN);
+        assert!(sick.joy.abs() < f32::EPSILON && sick.frustration.abs() < f32::EPSILON);
+        assert!(sickness_severity(f32::NAN, f32::NAN).abs() < f32::EPSILON);
+        assert!(recovery_mood_boost(f32::NAN).joy.abs() < f32::EPSILON);
+        assert!((immune_energy_drain(f32::NAN) - 1.0).abs() < f32::EPSILON);
+        assert!((metabolic_efficiency(f32::NAN) - 0.5).abs() < f32::EPSILON);
     }
 }

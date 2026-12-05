@@ -53,6 +53,7 @@
 //! - [`attribution_type`] — Kelley attribution model
 
 use crate::mood::MoodVector;
+use crate::types::{clamp_or, clamp_or_f64};
 
 // ── Affect / Mood Conversion ───────────────────────────────────────────
 
@@ -88,6 +89,9 @@ pub fn affect_from_mood(mood: &MoodVector) -> bodh::emotion::Affect {
 ///
 /// Positive valence maps to joy; negative valence maps to frustration.
 /// Arousal maps directly. Dominance, trust, and interest default to 0.
+/// Joy and frustration are clamped to `[0.0, 1.0]` and arousal to
+/// `[-1.0, 1.0]` (`Affect`'s fields are public, so out-of-range values can
+/// arrive without going through `Affect::new`); NaN maps to `0.0`.
 ///
 /// ```
 /// use bhava::psychology::mood_from_affect;
@@ -101,10 +105,10 @@ pub fn affect_from_mood(mood: &MoodVector) -> bodh::emotion::Affect {
 #[must_use]
 #[inline]
 pub fn mood_from_affect(affect: bodh::emotion::Affect) -> MoodVector {
-    let v = affect.valence as f32;
+    let v = clamp_or(affect.valence as f32, -1.0, 1.0, 0.0);
     MoodVector {
         joy: v.max(0.0),
-        arousal: (affect.arousal as f32).clamp(-1.0, 1.0),
+        arousal: clamp_or(affect.arousal as f32, -1.0, 1.0, 0.0),
         dominance: 0.0,
         trust: 0.0,
         interest: 0.0,
@@ -191,11 +195,15 @@ pub fn affect_from_appraisal(appraisal: &crate::appraisal::Appraisal) -> bodh::e
 
 /// Return the Gross meta-analytic effectiveness coefficient for a bhava regulation strategy.
 ///
-/// Maps bhava's strategy variants to bodh's empirically-derived effectiveness:
-/// - Accept → 1.0 (no regulation, full felt emotion)
+/// Uses bodh's [`effectiveness`](bodh::emotion::RegulationStrategy::effectiveness)
+/// semantics: how effective the strategy is **at reducing negative affect**
+/// (Webb, Miles, & Sheeran, 2012), higher = more effective. Maps bhava's
+/// strategy variants as:
+/// - Accept → 0.0 (no regulation is attempted, so negative affect is not reduced)
 /// - Suppress → ResponseModulation effectiveness (0.30)
 /// - Reappraise → CognitiveChange effectiveness (0.85)
 /// - Distract → AttentionalDeployment effectiveness (0.45)
+/// - any future variant → 0.5
 ///
 /// ```
 /// use bhava::regulation::RegulationStrategy;
@@ -215,7 +223,9 @@ pub fn regulation_effectiveness(strategy: &crate::regulation::RegulationStrategy
     use crate::regulation::RegulationStrategy;
     #[allow(unreachable_patterns)]
     match strategy {
-        RegulationStrategy::Accept => 1.0,
+        // Accepting is "no regulation": it does not reduce negative affect,
+        // so it must not outrank reappraisal on bodh's scale.
+        RegulationStrategy::Accept => 0.0,
         RegulationStrategy::Suppress { .. } => {
             bodh::emotion::RegulationStrategy::ResponseModulation.effectiveness()
         }
@@ -234,7 +244,7 @@ pub fn regulation_effectiveness(strategy: &crate::regulation::RegulationStrategy
 /// Convert raw Big Five dimension scores to bhava OceanScores.
 ///
 /// Input array order: [Openness, Conscientiousness, Extraversion, Agreeableness, Neuroticism].
-/// Values are clamped to [-1.0, 1.0].
+/// Values are clamped to [-1.0, 1.0]; NaN maps to 0.0.
 ///
 /// ```
 /// use bhava::psychology::ocean_from_big_five;
@@ -248,11 +258,11 @@ pub fn regulation_effectiveness(strategy: &crate::regulation::RegulationStrategy
 #[inline]
 pub fn ocean_from_big_five(scores: &[f32; 5]) -> crate::traits::OceanScores {
     crate::traits::OceanScores {
-        openness: scores[0].clamp(-1.0, 1.0),
-        conscientiousness: scores[1].clamp(-1.0, 1.0),
-        extraversion: scores[2].clamp(-1.0, 1.0),
-        agreeableness: scores[3].clamp(-1.0, 1.0),
-        neuroticism: scores[4].clamp(-1.0, 1.0),
+        openness: clamp_or(scores[0], -1.0, 1.0, 0.0),
+        conscientiousness: clamp_or(scores[1], -1.0, 1.0, 0.0),
+        extraversion: clamp_or(scores[2], -1.0, 1.0, 0.0),
+        agreeableness: clamp_or(scores[3], -1.0, 1.0, 0.0),
+        neuroticism: clamp_or(scores[4], -1.0, 1.0, 0.0),
     }
 }
 
@@ -260,7 +270,8 @@ pub fn ocean_from_big_five(scores: &[f32; 5]) -> crate::traits::OceanScores {
 ///
 /// Each inner `Vec<f32>` represents one item's scores across respondents.
 /// Returns alpha in [0.0, 1.0]; values ≥ 0.7 indicate acceptable reliability.
-/// Returns 0.0 if bodh computation fails (e.g., insufficient data).
+/// Returns 0.0 if bodh computation fails (e.g., insufficient data) or the
+/// result is NaN (e.g., non-finite item scores).
 ///
 /// ```
 /// use bhava::psychology::trait_reliability;
@@ -276,9 +287,12 @@ pub fn ocean_from_big_five(scores: &[f32; 5]) -> crate::traits::OceanScores {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn trait_reliability(items: &[Vec<f32>]) -> f64 {
-    bodh::psychometrics::cronbachs_alpha(items)
-        .unwrap_or(0.0)
-        .clamp(0.0, 1.0)
+    clamp_or_f64(
+        bodh::psychometrics::cronbachs_alpha(items).unwrap_or(0.0),
+        0.0,
+        1.0,
+        0.0,
+    )
 }
 
 // ── ACT-R Memory ───────────────────────────────────────────────────────
@@ -312,6 +326,11 @@ pub fn base_level_activation(ages: &[f64], decay: f64) -> f64 {
 /// Returns probability [0.0, 1.0] that a chunk with the given activation
 /// exceeds the retrieval threshold. Uses default noise of 0.4.
 ///
+/// Non-finite inputs follow the formula's limits rather than a coin flip:
+/// when `τ − A` is `−∞` (e.g. activation `+∞`) the result is 1.0, when it is
+/// `+∞` (e.g. activation `−∞`) the result is 0.0. Any NaN input, or an
+/// undefined `∞ − ∞`, yields 0.0 (not retrievable).
+///
 /// Formula: P = 1 / (1 + e^((τ − A) / s))
 ///
 /// ```
@@ -324,9 +343,22 @@ pub fn base_level_activation(ages: &[f64], decay: f64) -> f64 {
 #[must_use]
 #[inline]
 pub fn retrieval_probability(activation: f64, threshold: f64) -> f64 {
-    bodh::memory::retrieval_probability(activation, threshold, 0.4)
-        .unwrap_or(0.5)
-        .clamp(0.0, 1.0)
+    let diff = threshold - activation;
+    if diff.is_nan() {
+        // NaN input, or ∞ − ∞: not retrievable.
+        return 0.0;
+    }
+    if diff.is_infinite() {
+        // Limits of 1 / (1 + e^((τ − A) / s)).
+        return if diff < 0.0 { 1.0 } else { 0.0 };
+    }
+    // A finite difference implies both inputs are finite.
+    clamp_or_f64(
+        bodh::memory::retrieval_probability(activation, threshold, 0.4).unwrap_or(0.0),
+        0.0,
+        1.0,
+        0.0,
+    )
 }
 
 // ── Cognition ──────────────────────────────────────────────────────────
@@ -504,6 +536,28 @@ mod tests {
     }
 
     #[test]
+    fn mood_from_affect_bounded() {
+        // Regression: valence -3.0 used to produce frustration 3.0.
+        let mood = mood_from_affect(bodh::emotion::Affect {
+            valence: -3.0,
+            arousal: 5.0,
+        });
+        assert!((mood.frustration - 1.0).abs() < f32::EPSILON);
+        assert!((mood.arousal - 1.0).abs() < f32::EPSILON);
+        let mood = mood_from_affect(bodh::emotion::Affect {
+            valence: 3.0,
+            arousal: f64::NAN,
+        });
+        assert!((mood.joy - 1.0).abs() < f32::EPSILON);
+        assert!(mood.arousal.abs() < f32::EPSILON);
+        let mood = mood_from_affect(bodh::emotion::Affect {
+            valence: f64::NAN,
+            arousal: 0.0,
+        });
+        assert!(mood.joy.abs() < f32::EPSILON && mood.frustration.abs() < f32::EPSILON);
+    }
+
+    #[test]
     fn affect_mood_roundtrip_preserves_sign() {
         let original = MoodVector {
             joy: 0.7,
@@ -578,9 +632,22 @@ mod tests {
     // ── Regulation ─────────────────────────────────────────────────────
 
     #[test]
-    fn regulation_accept_full_effectiveness() {
-        let strategy = crate::regulation::RegulationStrategy::Accept;
-        assert!((regulation_effectiveness(&strategy) - 1.0).abs() < 0.01);
+    fn regulation_accept_zero_effectiveness() {
+        // Regression: Accept returned 1.0, outranking reappraisal on bodh's
+        // "effectiveness at reducing negative affect" scale.
+        let accept = crate::regulation::RegulationStrategy::Accept;
+        let reappraise = crate::regulation::RegulationStrategy::Reappraise {
+            target: crate::mood::Emotion::Frustration,
+            reduction: 0.5,
+        };
+        let suppress = crate::regulation::RegulationStrategy::Suppress {
+            target: crate::mood::Emotion::Frustration,
+            strength: 0.5,
+        };
+        let accept_eff = regulation_effectiveness(&accept);
+        assert!(accept_eff.abs() < f64::EPSILON);
+        assert!(accept_eff < regulation_effectiveness(&suppress));
+        assert!(accept_eff < regulation_effectiveness(&reappraise));
     }
 
     #[test]
@@ -647,6 +714,21 @@ mod tests {
         assert!((alpha - 0.0).abs() < 0.01);
     }
 
+    #[test]
+    fn trait_reliability_never_nan() {
+        // Regression: NaN scores made bodh return Ok(NaN), which clamp passed through.
+        let items = vec![vec![1.0, f32::NAN, 3.0], vec![2.0, 3.0, 4.0]];
+        let alpha = trait_reliability(&items);
+        assert!(!alpha.is_nan());
+        assert!((0.0..=1.0).contains(&alpha));
+    }
+
+    #[test]
+    fn ocean_from_big_five_nan_neutral() {
+        let ocean = ocean_from_big_five(&[f32::NAN, 0.5, 0.5, 0.5, 0.5]);
+        assert!(ocean.openness.abs() < f32::EPSILON);
+    }
+
     // ── ACT-R Memory ───────────────────────────────────────────────────
 
     #[test]
@@ -675,6 +757,21 @@ mod tests {
     fn retrieval_low_activation_low_prob() {
         let prob = retrieval_probability(-2.0, 0.5);
         assert!(prob < 0.5);
+    }
+
+    #[test]
+    fn retrieval_non_finite_follows_limits() {
+        // Regression: non-finite inputs fell back to a 0.5 coin flip.
+        assert!((retrieval_probability(f64::INFINITY, 0.5) - 1.0).abs() < f64::EPSILON);
+        assert!(retrieval_probability(f64::NEG_INFINITY, 0.5).abs() < f64::EPSILON);
+        assert!((retrieval_probability(0.0, f64::NEG_INFINITY) - 1.0).abs() < f64::EPSILON);
+        assert!(retrieval_probability(0.0, f64::INFINITY).abs() < f64::EPSILON);
+        assert!(retrieval_probability(f64::NAN, 0.5).abs() < f64::EPSILON);
+        assert!(retrieval_probability(0.5, f64::NAN).abs() < f64::EPSILON);
+        assert!(retrieval_probability(f64::INFINITY, f64::INFINITY).abs() < f64::EPSILON);
+        assert!(
+            (retrieval_probability(f64::INFINITY, f64::NEG_INFINITY) - 1.0).abs() < f64::EPSILON
+        );
     }
 
     // ── Cognition ──────────────────────────────────────────────────────

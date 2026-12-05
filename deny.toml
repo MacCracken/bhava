@@ -6,6 +6,12 @@ all-features = true
 
 [advisories]
 version = 2
+ignore = [
+    # chrono is unmaintained (informational, no vulnerability). `DateTime<Utc>`
+    # is part of bhava's public API, so moving to jiff is a breaking change
+    # tracked for v3.0 in docs/development/roadmap.md.
+    { id = "RUSTSEC-2026-0543", reason = "chrono → jiff migration is a v3.0 breaking change" },
+]
 
 [licenses]
 version = 2
@@ -13,14 +19,9 @@ allow = [
     "MIT",
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
-    "BSD-2-Clause",
-    "BSD-3-Clause",
-    "ISC",
     "Unicode-3.0",
-    "Unicode-DFS-2016",
     "GPL-3.0-only",
     "Zlib",
-    "CDLA-Permissive-2.0",
 ]
 
 [bans]

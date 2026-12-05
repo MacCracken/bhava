@@ -98,7 +98,7 @@ impl ExponentialDecay {
 impl DecayCurve for ExponentialDecay {
     #[inline]
     fn decay_factor(&self, elapsed: f64) -> f64 {
-        if elapsed <= 0.0 {
+        if elapsed.is_nan() || elapsed <= 0.0 {
             return 1.0;
         }
         (-self.lambda * elapsed).exp()
@@ -147,11 +147,13 @@ impl LogisticCurve {
 
     /// Evaluate the logistic function at `x`.
     ///
-    /// Returns a value in (0.0, 1.0).
+    /// Returns a value in (0.0, 1.0). Saturates to exactly 0.0 or 1.0 for
+    /// extreme inputs; a NaN input or parameter yields the midpoint value 0.5.
     #[inline]
     #[must_use]
     pub fn evaluate(&self, x: f64) -> f64 {
-        1.0 / (1.0 + (-self.steepness * (x - self.midpoint)).exp())
+        let v = 1.0 / (1.0 + (-self.steepness * (x - self.midpoint)).exp());
+        if v.is_nan() { 0.5 } else { v }
     }
 }
 
@@ -251,5 +253,19 @@ mod tests {
         let json = serde_json::to_string(&c).unwrap();
         let back: LogisticCurve = serde_json::from_str(&json).unwrap();
         assert_eq!(back, c);
+    }
+
+    // ── Audit regressions (2026-12) ───────────────────────────────────
+
+    #[test]
+    fn audit_decay_factor_nan_elapsed_is_one() {
+        let d = ExponentialDecay::new(10.0);
+        assert_eq!(d.decay_factor(f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn audit_logistic_nan_is_midpoint() {
+        let c = LogisticCurve::new(0.0, f64::NAN);
+        assert_eq!(c.evaluate(1.0), 0.5);
     }
 }

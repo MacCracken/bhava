@@ -6,6 +6,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::types::clamp_or;
+
 /// Type of relationship between two entities.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -69,30 +71,40 @@ impl Relationship {
     }
 
     /// Apply affinity and trust deltas from an interaction.
+    ///
+    /// Non-finite deltas (NaN, ±inf) are ignored (treated as 0.0) so affinity
+    /// and trust can never become NaN. The interaction is still counted.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn interact(&mut self, affinity_delta: f32, trust_delta: f32) {
-        self.affinity = (self.affinity + affinity_delta).clamp(-1.0, 1.0);
-        self.trust = (self.trust + trust_delta).clamp(0.0, 1.0);
-        self.interaction_count += 1;
+        if affinity_delta.is_finite() {
+            self.affinity = clamp_or(self.affinity + affinity_delta, -1.0, 1.0, 0.0);
+        }
+        if trust_delta.is_finite() {
+            self.trust = clamp_or(self.trust + trust_delta, 0.0, 1.0, 0.5);
+        }
+        self.interaction_count = self.interaction_count.saturating_add(1);
     }
 
     /// Decay affinity toward 0 and trust toward 0.5.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self) {
-        if self.decay_rate <= 0.0 {
+        // NaN decay_rate (e.g. via serde) is treated as "no decay".
+        let r = clamp_or(self.decay_rate, 0.0, 1.0, 0.0);
+        if r <= 0.0 {
             return;
         }
-        let r = self.decay_rate.clamp(0.0, 1.0);
         self.affinity += (0.0 - self.affinity) * r;
         self.trust += (0.5 - self.trust) * r;
     }
 
     /// Is this relationship positive?
+    #[must_use]
     pub fn is_positive(&self) -> bool {
         self.affinity > 0.1
     }
 
     /// Is this relationship negative?
+    #[must_use]
     pub fn is_negative(&self) -> bool {
         self.affinity < -0.1
     }
@@ -126,6 +138,7 @@ impl RelationshipGraph {
     }
 
     /// Get a relationship between two entities.
+    #[must_use]
     pub fn get(&self, source: &str, target: &str) -> Option<&Relationship> {
         self.relationships
             .iter()
@@ -171,6 +184,7 @@ impl RelationshipGraph {
 
     /// All relationships for a given source entity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn relationships_for(&self, source: &str) -> Vec<&Relationship> {
         self.relationships
             .iter()
@@ -179,16 +193,19 @@ impl RelationshipGraph {
     }
 
     /// All relationships in the graph.
+    #[must_use]
     pub fn all(&self) -> &[Relationship] {
         &self.relationships
     }
 
     /// Number of relationships.
+    #[must_use]
     pub fn len(&self) -> usize {
         self.relationships.len()
     }
 
     /// Whether the graph is empty.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.relationships.is_empty()
     }
@@ -203,6 +220,7 @@ impl RelationshipGraph {
 
     /// Average affinity across all relationships for a source entity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn average_affinity(&self, source: &str) -> f32 {
         let mut sum = 0.0f32;
         let mut count = 0u32;
@@ -217,6 +235,7 @@ impl RelationshipGraph {
 
     /// Average trust across all relationships for a source entity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn average_trust(&self, source: &str) -> f32 {
         let mut sum = 0.0f32;
         let mut count = 0u32;
@@ -231,6 +250,7 @@ impl RelationshipGraph {
 
     /// Allies (positive affinity) of a source entity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn allies(&self, source: &str) -> Vec<&Relationship> {
         self.relationships
             .iter()
@@ -240,6 +260,7 @@ impl RelationshipGraph {
 
     /// Rivals (negative affinity) of a source entity.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn rivals(&self, source: &str) -> Vec<&Relationship> {
         self.relationships
             .iter()
@@ -249,6 +270,10 @@ impl RelationshipGraph {
 
     /// Reciprocity between two entities (0.0 = one-sided, 1.0 = perfectly mutual).
     ///
+    /// `1 - (|Δaffinity| + |Δtrust|) / 3`, where the maximum possible
+    /// `|Δaffinity|` is 2 (affinity ∈ [-1, 1]) and `|Δtrust|` is 1
+    /// (trust ∈ [0, 1]), so the full range 0.0..=1.0 is reachable.
+    ///
     /// Returns `None` if either direction is missing.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
@@ -257,7 +282,13 @@ impl RelationshipGraph {
         let ba = self.get(b, a)?;
         let affinity_diff = (ab.affinity - ba.affinity).abs();
         let trust_diff = (ab.trust - ba.trust).abs();
-        Some(1.0 - (affinity_diff + trust_diff) / 4.0)
+        // Clamp guards against out-of-range pub fields (e.g. set via serde).
+        Some(clamp_or(
+            1.0 - (affinity_diff + trust_diff) / 3.0,
+            0.0,
+            1.0,
+            0.0,
+        ))
     }
 
     /// Fraction of an entity's relationships that are reciprocated.
@@ -531,6 +562,61 @@ mod tests {
         g.record_interaction("b", "a", -0.5, 0.1);
         let r = g.reciprocity("a", "b").unwrap();
         assert!(r < 0.7);
+    }
+
+    #[test]
+    fn test_reciprocity_full_range() {
+        // Maximally asymmetric: affinity 1 vs -1 (Δ=2), trust 1 vs 0 (Δ=1).
+        let mut g = RelationshipGraph::new();
+        g.record_interaction("a", "b", 1.0, 1.0);
+        g.record_interaction("b", "a", -1.0, -1.0);
+        let r = g.reciprocity("a", "b").unwrap();
+        assert!(
+            r.abs() < f32::EPSILON,
+            "min reciprocity should be 0.0, got {r}"
+        );
+    }
+
+    #[test]
+    fn test_reciprocity_out_of_range_fields_clamped() {
+        let mut g = RelationshipGraph::new();
+        let mut ab = Relationship::new("a", "b");
+        ab.affinity = 50.0;
+        let mut ba = Relationship::new("b", "a");
+        ba.affinity = -50.0;
+        g.upsert(ab);
+        g.upsert(ba);
+        let r = g.reciprocity("a", "b").unwrap();
+        assert!((0.0..=1.0).contains(&r));
+    }
+
+    #[test]
+    fn test_interact_ignores_non_finite_deltas() {
+        let mut g = RelationshipGraph::new();
+        g.record_interaction("a", "b", 0.3, 0.1);
+        g.record_interaction("a", "b", f32::NAN, f32::INFINITY);
+        g.record_interaction("a", "b", f32::NEG_INFINITY, f32::NAN);
+        let r = g.get("a", "b").unwrap();
+        assert!((r.affinity - 0.3).abs() < 1e-6);
+        assert!((r.trust - 0.6).abs() < 1e-6);
+        assert_eq!(r.interaction_count, 3);
+    }
+
+    #[test]
+    fn test_decay_nan_rate_is_noop() {
+        let mut r = Relationship::new("a", "b");
+        r.affinity = 0.8;
+        r.decay_rate = f32::NAN;
+        r.decay();
+        assert!((r.affinity - 0.8).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_interaction_count_saturates() {
+        let mut r = Relationship::new("a", "b");
+        r.interaction_count = u32::MAX;
+        r.interact(0.1, 0.1);
+        assert_eq!(r.interaction_count, u32::MAX);
     }
 
     #[test]

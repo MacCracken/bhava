@@ -41,14 +41,18 @@ impl PreferenceEntry {
     }
 
     /// Update valence with a new outcome observation.
+    ///
+    /// A non-finite bias gain is treated as 0 (the outcome carries no weight).
     #[inline]
     fn update(&mut self, outcome: f32, bias: &PreferenceBias, now: DateTime<Utc>) {
         let alpha = self.alpha();
-        let biased_outcome = if outcome >= 0.0 {
-            outcome * bias.positive_gain
+        let gain = if outcome >= 0.0 {
+            bias.positive_gain
         } else {
-            outcome * bias.negative_gain
+            bias.negative_gain
         };
+        let gain = if gain.is_finite() { gain } else { 0.0 };
+        let biased_outcome = outcome * gain;
         self.valence = Balanced11::new(self.valence.get() * (1.0 - alpha) + biased_outcome * alpha);
         self.exposure_count = self.exposure_count.saturating_add(1);
         self.last_exposure = now;
@@ -102,12 +106,37 @@ pub fn bias_from_personality(profile: &crate::traits::PersonalityProfile) -> Pre
 }
 
 /// Capacity-bounded collection of learned preferences.
+///
+/// Deserialization enforces capacity ≥ 1 and truncates entries beyond
+/// capacity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "PreferenceStoreRaw")]
 pub struct PreferenceStore {
     entries: Vec<PreferenceEntry>,
     capacity: usize,
     /// Personality-driven bias for learning rate.
     pub bias: PreferenceBias,
+}
+
+/// Unvalidated wire form of [`PreferenceStore`].
+#[derive(Deserialize)]
+struct PreferenceStoreRaw {
+    entries: Vec<PreferenceEntry>,
+    capacity: usize,
+    bias: PreferenceBias,
+}
+
+impl From<PreferenceStoreRaw> for PreferenceStore {
+    fn from(raw: PreferenceStoreRaw) -> Self {
+        let capacity = raw.capacity.max(1);
+        let mut entries = raw.entries;
+        entries.truncate(capacity);
+        Self {
+            entries,
+            capacity,
+            bias: raw.bias,
+        }
+    }
 }
 
 impl PreferenceStore {
@@ -136,8 +165,16 @@ impl PreferenceStore {
     /// `outcome` ranges from -1.0 (terrible) to 1.0 (excellent).
     /// Creates a new entry if the tag is not found. Evicts the entry
     /// with the weakest |valence| when at capacity.
+    ///
+    /// A non-finite `outcome` is ignored entirely (no entry is created and
+    /// `exposure_count` is not bumped).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn record_outcome(&mut self, tag: impl Into<String>, outcome: f32, now: DateTime<Utc>) {
+        if !outcome.is_finite() {
+            #[cfg(feature = "tracing")]
+            tracing::warn!("ignoring non-finite preference outcome");
+            return;
+        }
         let tag = tag.into();
         let outcome = outcome.clamp(-1.0, 1.0);
 
@@ -182,7 +219,8 @@ impl PreferenceStore {
     /// and exposure_count < 2 (weak, barely-formed preferences).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self, rate: f32) {
-        let rate = rate.clamp(0.0, 1.0);
+        // NaN rate → no decay (instead of zeroing every valence).
+        let rate = crate::types::clamp_or(rate, 0.0, 1.0, 0.0);
         for entry in &mut self.entries {
             entry.valence = Balanced11::new(entry.valence.get() * (1.0 - rate));
         }
@@ -441,6 +479,70 @@ mod tests {
         let json = serde_json::to_string(&store).unwrap();
         let store2: PreferenceStore = serde_json::from_str(&json).unwrap();
         assert_eq!(store2.len(), store.len());
+    }
+
+    #[test]
+    fn test_non_finite_outcome_ignored() {
+        let mut store = PreferenceStore::new(10);
+        store.record_outcome("x", 0.6, now());
+        let v = store.preference_for("x").unwrap();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            store.record_outcome("x", bad, now());
+            store.record_outcome("fresh", bad, now());
+        }
+        let entry = store.get("x").unwrap();
+        assert_eq!(entry.exposure_count, 1, "exposure must not be bumped");
+        assert!((entry.valence.get() - v).abs() < f32::EPSILON);
+        assert!(store.get("fresh").is_none(), "no entry for bad outcome");
+    }
+
+    #[test]
+    fn test_nan_bias_gain_treated_as_zero() {
+        let mut store = PreferenceStore::with_bias(
+            10,
+            PreferenceBias {
+                positive_gain: f32::NAN,
+                negative_gain: 1.0,
+            },
+        );
+        store.record_outcome("neg", -0.8, now());
+        store.record_outcome("x", -0.8, now());
+        let before = store.preference_for("x").unwrap();
+        assert!(before < 0.0);
+        store.record_outcome("x", 0.8, now());
+        let after = store.preference_for("x").unwrap();
+        // Positive outcome weighted by 0: valence shrinks toward 0 but stays
+        // finite and negative (instead of being reset to 0 via NaN).
+        assert!(after.is_finite());
+        assert!(
+            after < 0.0 && after > before,
+            "before={before} after={after}"
+        );
+        assert!(store.preference_for("neg").unwrap() < 0.0);
+    }
+
+    #[test]
+    fn test_decay_nan_rate_is_noop() {
+        let mut store = PreferenceStore::new(10);
+        store.record_outcome("x", 0.8, now());
+        let v = store.preference_for("x").unwrap();
+        store.decay(f32::NAN);
+        assert!((store.preference_for("x").unwrap() - v).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_serde_enforces_capacity() {
+        let mut store = PreferenceStore::new(10);
+        for i in 0..5 {
+            store.record_outcome(format!("t{i}"), 0.5, now());
+        }
+        let json = serde_json::to_string(&store)
+            .unwrap()
+            .replace("\"capacity\":10", "\"capacity\":0");
+        let mut store2: PreferenceStore = serde_json::from_str(&json).unwrap();
+        assert_eq!(store2.len(), 1);
+        store2.record_outcome("new", 0.9, now());
+        assert_eq!(store2.len(), 1, "capacity 0 → 1 enforced on later inserts");
     }
 
     #[test]

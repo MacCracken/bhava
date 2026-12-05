@@ -80,11 +80,15 @@ fn compute_scores(profile: &PersonalityProfile) -> [(ReasoningStrategy, f32); 5]
 #[must_use]
 pub fn select_reasoning_strategy(profile: &PersonalityProfile) -> ReasoningStrategy {
     let scores = compute_scores(profile);
-    scores
-        .iter()
-        .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
-        .map(|&(s, _)| s)
-        .unwrap_or(ReasoningStrategy::Analytical)
+    // Strict-greater fold: on ties the earlier strategy (declaration order)
+    // wins. `Iterator::max_by` would return the *last* maximum instead.
+    let [first, rest @ ..] = scores;
+    rest.into_iter()
+        .fold(
+            first,
+            |best, cand| if cand.1 > best.1 { cand } else { best },
+        )
+        .0
 }
 
 /// Get all strategy scores for a profile, sorted by score descending.
@@ -218,13 +222,20 @@ mod tests {
     #[test]
     fn test_balanced_defaults_to_analytical() {
         let p = PersonalityProfile::new("balanced");
-        // All balanced = all scores 0.0, analytical wins by order
-        let strategy = select_reasoning_strategy(&p);
-        // With all balanced, scores are tied at 0.0; max_by returns first max
-        assert!(
-            ReasoningStrategy::ALL.contains(&strategy),
-            "should return a valid strategy"
-        );
+        // All balanced = all scores tied; analytical wins by declaration order.
+        assert_eq!(select_reasoning_strategy(&p), ReasoningStrategy::Analytical);
+    }
+
+    #[test]
+    fn test_tie_keeps_declaration_order() {
+        // Precision alone feeds Analytical and Systematic equally → tie.
+        let p = make_profile("precise", &[(TraitKind::Precision, TraitLevel::Highest)]);
+        assert_eq!(select_reasoning_strategy(&p), ReasoningStrategy::Analytical);
+        // Creativity alone ties Intuitive and Creative → Intuitive (earlier).
+        let p = make_profile("creative", &[(TraitKind::Creativity, TraitLevel::Highest)]);
+        assert_eq!(select_reasoning_strategy(&p), ReasoningStrategy::Intuitive);
+        // Selection agrees with the head of the (stable) sorted score list.
+        assert_eq!(reasoning_scores(&p)[0].0, select_reasoning_strategy(&p));
     }
 
     #[test]

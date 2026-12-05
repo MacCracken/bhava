@@ -52,6 +52,7 @@ impl IdentityLayer {
     ];
 
     /// Description of what this layer represents.
+    #[must_use]
     pub fn description(self) -> &'static str {
         match self {
             Self::Soul => "your identity, the unchanging core of who you are",
@@ -88,6 +89,7 @@ pub struct IdentityContent {
 
 impl IdentityContent {
     /// Get content for a specific layer.
+    #[must_use]
     pub fn get(&self, layer: IdentityLayer) -> Option<&str> {
         match layer {
             IdentityLayer::Soul => self.soul.as_deref(),
@@ -111,6 +113,7 @@ impl IdentityContent {
     }
 
     /// Count of populated layers.
+    #[must_use]
     pub fn populated_count(&self) -> usize {
         IdentityLayer::ALL
             .iter()
@@ -135,6 +138,7 @@ impl IdentityContent {
     ///
     /// Returns a list of validation errors. Empty means valid.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn validate(&self, rules: &ValidationRules) -> Vec<ValidationError> {
         let mut errors = Vec::new();
 
@@ -146,10 +150,13 @@ impl IdentityContent {
 
         if let Some(max) = rules.max_layer_length {
             for &layer in IdentityLayer::ALL {
-                if let Some(text) = self.get(layer).filter(|t| t.len() > max) {
+                // Lengths are in characters (not UTF-8 bytes), as documented.
+                if let Some(len) = self.get(layer).map(|t| t.chars().count())
+                    && len > max
+                {
                     errors.push(ValidationError::TooLong {
                         layer,
-                        length: text.len(),
+                        length: len,
                         max,
                     });
                 }
@@ -158,10 +165,12 @@ impl IdentityContent {
 
         if let Some(min) = rules.min_layer_length {
             for &layer in IdentityLayer::ALL {
-                if let Some(text) = self.get(layer).filter(|t| t.len() < min) {
+                if let Some(len) = self.get(layer).map(|t| t.chars().count())
+                    && len < min
+                {
                     errors.push(ValidationError::TooShort {
                         layer,
-                        length: text.len(),
+                        length: len,
                         min,
                     });
                 }
@@ -172,6 +181,7 @@ impl IdentityContent {
     }
 
     /// Check if this content is valid against the given rules.
+    #[must_use]
     pub fn is_valid(&self, rules: &ValidationRules) -> bool {
         self.validate(rules).is_empty()
     }
@@ -183,6 +193,7 @@ impl IdentityContent {
     /// For each layer, if the other has content and self doesn't, take it.
     /// If both have content, join them with a separator.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn merge(&self, other: &IdentityContent, separator: &str) -> IdentityContent {
         let mut result = IdentityContent::default();
         for &layer in IdentityLayer::ALL {
@@ -260,6 +271,7 @@ impl Default for ValidationRules {
 
 impl ValidationRules {
     /// Strict rules: Soul + Spirit required, 10–2000 char bounds.
+    #[must_use]
     pub fn strict() -> Self {
         Self {
             required_layers: vec![IdentityLayer::Soul, IdentityLayer::Spirit],
@@ -317,6 +329,7 @@ pub struct ArchetypeTemplate {
 
 impl ArchetypeTemplate {
     /// Apply this template to create a new `IdentityContent`.
+    #[must_use]
     pub fn apply(&self) -> IdentityContent {
         let mut content = IdentityContent::default();
         for &(layer, text) in &self.layers {
@@ -327,6 +340,7 @@ impl ArchetypeTemplate {
 }
 
 /// Template: a helpful assistant (Soul + Spirit).
+#[must_use]
 pub fn template_assistant() -> ArchetypeTemplate {
     ArchetypeTemplate {
         name: "assistant",
@@ -345,6 +359,7 @@ pub fn template_assistant() -> ArchetypeTemplate {
 }
 
 /// Template: a domain expert (Soul + Spirit + Brain).
+#[must_use]
 pub fn template_expert() -> ArchetypeTemplate {
     ArchetypeTemplate {
         name: "expert",
@@ -367,6 +382,7 @@ pub fn template_expert() -> ArchetypeTemplate {
 }
 
 /// Template: a creative collaborator (Soul + Spirit + Brain + Body).
+#[must_use]
 pub fn template_creative() -> ArchetypeTemplate {
     ArchetypeTemplate {
         name: "creative",
@@ -393,6 +409,7 @@ pub fn template_creative() -> ArchetypeTemplate {
 }
 
 /// Template: a guardian/security agent (all 5 layers).
+#[must_use]
 pub fn template_guardian() -> ArchetypeTemplate {
     ArchetypeTemplate {
         name: "guardian",
@@ -915,5 +932,25 @@ mod tests {
         let json = serde_json::to_string(&m).unwrap();
         let m2: CrewMember = serde_json::from_str(&json).unwrap();
         assert_eq!(m2.name, "Bot");
+    }
+
+    // --- Audit regressions (2026-12) ---
+
+    #[test]
+    fn audit_validate_counts_characters_not_bytes() {
+        let mut content = IdentityContent::default();
+        content.set(IdentityLayer::Soul, "こんにちは"); // 5 chars, 15 bytes
+        let rules = ValidationRules {
+            required_layers: vec![],
+            max_layer_length: None,
+            min_layer_length: Some(10),
+        };
+        let errors = content.validate(&rules);
+        assert!(
+            errors
+                .iter()
+                .any(|e| matches!(e, ValidationError::TooShort { length: 5, .. })),
+            "{errors:?}"
+        );
     }
 }

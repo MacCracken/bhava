@@ -36,7 +36,7 @@
 //! - [`decay_rate_scale`] — multiplier for memory/mood/belief decay
 //!
 //! ## Circadian
-//! - [`circadian_hour_of_day`] — simulation-time hour of day (0.0–24.0)
+//! - [`circadian_hour_of_day`] — simulation-time hour of day in `[0.0, 24.0)`
 //!
 //! # Example
 //!
@@ -101,7 +101,9 @@ pub fn is_paused(ctx: &TimeContext) -> bool {
 ///
 /// Multiplier for trait pressure, belief reinforcement, preference drift,
 /// and any process that accumulates over time. Returns 0.0 when paused
-/// (no growth), multiplier value otherwise.
+/// (no growth), multiplier value otherwise. A non-finite or negative
+/// multiplier (e.g. a rewinding or corrupt clock) also yields 0.0 — growth
+/// never runs backwards or explodes.
 ///
 /// # Example
 ///
@@ -122,24 +124,34 @@ pub fn is_paused(ctx: &TimeContext) -> bool {
 #[must_use]
 #[inline]
 pub fn growth_rate_scale(ctx: &TimeContext) -> f64 {
-    ctx.multiplier()
+    sanitized_rate(ctx.multiplier())
 }
 
 /// Decay rate scale factor.
 ///
 /// Multiplier for mood decay, memory activation decay, belief erosion,
 /// and aesthetic preference fading. Same as [`growth_rate_scale`] — both
-/// growth and decay scale linearly with simulation speed.
+/// growth and decay scale linearly with simulation speed, and a non-finite or
+/// negative multiplier yields 0.0.
 #[must_use]
 #[inline]
 pub fn decay_rate_scale(ctx: &TimeContext) -> f64 {
-    ctx.multiplier()
+    sanitized_rate(ctx.multiplier())
 }
 
-/// Simulation-time hour of day (0.0–24.0).
+/// Map a raw clock multiplier to a usable rate scale: finite and positive, else 0.0.
+#[must_use]
+#[inline]
+fn sanitized_rate(m: f64) -> f64 {
+    if m.is_finite() && m > 0.0 { m } else { 0.0 }
+}
+
+/// Simulation-time hour of day, in the half-open range `[0.0, 24.0)`.
 ///
 /// Wraps elapsed simulation seconds into a 24-hour cycle for circadian
-/// phase computation. The "day" starts at simulation second 0.
+/// phase computation. The "day" starts at simulation second 0. Never returns
+/// exactly 24.0 (tiny negative elapsed times that round up to 24 wrap to 0.0),
+/// and a non-finite elapsed time yields 0.0.
 ///
 /// For `RealTime`, this wraps TAI seconds into 24h. For `Simulated`,
 /// the accelerated/decelerated time determines the phase.
@@ -165,10 +177,17 @@ pub fn decay_rate_scale(ctx: &TimeContext) -> f64 {
 pub fn circadian_hour_of_day(ctx: &TimeContext) -> f64 {
     let elapsed_s = ctx.effective_elapsed_s();
     let hours = elapsed_s / 3600.0;
-    hours.rem_euclid(24.0)
+    let h = hours.rem_euclid(24.0);
+    // rem_euclid can round up to exactly 24.0 for tiny negatives, and
+    // propagates NaN/inf → NaN.
+    if h.is_finite() && (0.0..24.0).contains(&h) {
+        h
+    } else {
+        0.0
+    }
 }
 
-/// Simulation-time day fraction (0.0–1.0).
+/// Simulation-time day fraction, in `[0.0, 1.0)`.
 ///
 /// Normalized circadian phase for modules that work in fractions rather
 /// than hours. 0.0 = midnight, 0.5 = noon.
@@ -189,27 +208,48 @@ pub fn simulation_days(ctx: &TimeContext) -> f64 {
 
 /// Elapsed delta-time in simulation seconds between two contexts.
 ///
-/// Returns 0.0 if either context is paused. Useful for modules that
-/// need the time step between two consecutive ticks in simulation time.
+/// Useful for modules that need the time step between two consecutive ticks
+/// in simulation time. Returns:
+///
+/// - `0.0` when **both** contexts are paused (no simulation time passed).
+///   If only one side is paused, the real simulated delta is returned — a
+///   `Paused` context carries the frozen simulation time, so the time that
+///   elapsed before the pause (or after a resume) is not lost.
+/// - `0.0` when exactly one side is `RealTime` and the other is not: a
+///   `RealTime` context's elapsed time is absolute TAI seconds, whereas
+///   `Simulated`/`Paused` carry seconds since simulation start, so the two are
+///   not comparable.
+/// - `0.0` for out-of-order contexts (negative delta) or a non-finite delta.
 ///
 /// # Example
 ///
 /// ```
 /// use bhava::atomic_time::delta_seconds;
-/// use tanmatra::bridge::TimeContext;
+/// use tanmatra::bridge::{SimulationClock, TimeContext};
 ///
 /// let prev = TimeContext::real_time(1000.0);
 /// let now = TimeContext::real_time(1001.0);
 /// assert!((delta_seconds(&prev, &now) - 1.0).abs() < 0.001);
+///
+/// // Pausing mid-interval keeps the time simulated before the pause.
+/// let clock = SimulationClock::new(0.0);
+/// let prev = TimeContext::from_simulation_clock(&clock, 100.0);
+/// let paused = clock.pause(150.0);
+/// let now = TimeContext::from_simulation_clock(&paused, 200.0);
+/// assert!((delta_seconds(&prev, &now) - 50.0).abs() < 0.001);
 /// ```
 #[must_use]
 #[inline]
 pub fn delta_seconds(prev: &TimeContext, now: &TimeContext) -> f64 {
-    if prev.is_paused() || now.is_paused() {
+    if prev.is_paused() && now.is_paused() {
+        return 0.0;
+    }
+    if prev.is_real_time() != now.is_real_time() {
+        // Absolute TAI seconds vs. simulation-relative seconds: incomparable.
         return 0.0;
     }
     let dt = now.effective_elapsed_s() - prev.effective_elapsed_s();
-    dt.max(0.0)
+    if dt.is_finite() && dt > 0.0 { dt } else { 0.0 }
 }
 
 /// Elapsed delta-time in simulation hours between two contexts.
@@ -340,5 +380,75 @@ mod tests {
         let prev = TimeContext::real_time(2000.0);
         let now = TimeContext::real_time(1000.0);
         assert!((delta_seconds(&prev, &now)).abs() < 0.001);
+    }
+
+    #[test]
+    fn delta_seconds_across_pause_boundary() {
+        // Regression: a pause between ticks used to drop the whole interval.
+        let clock = SimulationClock::new(0.0);
+        let prev = TimeContext::from_simulation_clock(&clock, 100.0);
+        let paused = clock.pause(150.0);
+        let now = TimeContext::from_simulation_clock(&paused, 200.0);
+        assert!((delta_seconds(&prev, &now) - 50.0).abs() < 0.001);
+
+        // Resume: time after the resume counts.
+        let resumed = paused.resume(200.0);
+        let later = TimeContext::from_simulation_clock(&resumed, 210.0);
+        assert!((delta_seconds(&now, &later) - 10.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn delta_seconds_both_paused_zero() {
+        let paused = SimulationClock::new(0.0).pause(50.0);
+        let a = TimeContext::from_simulation_clock(&paused, 60.0);
+        let b = TimeContext::from_simulation_clock(&paused, 500.0);
+        assert!(delta_seconds(&a, &b).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn delta_seconds_mixed_realtime_simulated_zero() {
+        // Regression: absolute TAI seconds minus sim-elapsed seconds is meaningless.
+        let clock = SimulationClock::new(0.0).set_multiplier(0.0, 2.0);
+        let sim = TimeContext::from_simulation_clock(&clock, 5000.0); // 10_000 sim s
+        let real = TimeContext::real_time(1000.0);
+        assert!(delta_seconds(&real, &sim).abs() < f64::EPSILON);
+        assert!(delta_seconds(&sim, &real).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn delta_seconds_non_finite_zero() {
+        let prev = TimeContext::real_time(0.0);
+        let now = TimeContext::real_time(f64::NAN);
+        assert!(delta_seconds(&prev, &now).abs() < f64::EPSILON);
+        let now = TimeContext::real_time(f64::INFINITY);
+        assert!(delta_seconds(&prev, &now).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn circadian_hour_half_open_and_nan_safe() {
+        // Regression: rem_euclid rounds tiny negatives up to exactly 24.0.
+        let ctx = TimeContext::real_time(-1e-13);
+        let hour = circadian_hour_of_day(&ctx);
+        assert!((0.0..24.0).contains(&hour), "hour = {hour}");
+        assert!(circadian_day_fraction(&ctx) < 1.0);
+
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let ctx = TimeContext::real_time(bad);
+            assert!(circadian_hour_of_day(&ctx).abs() < f64::EPSILON);
+        }
+
+        // Negative elapsed wraps backwards correctly.
+        let ctx = TimeContext::real_time(-3600.0);
+        assert!((circadian_hour_of_day(&ctx) - 23.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn rate_scales_reject_negative_and_non_finite() {
+        for m in [-2.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let clock = SimulationClock::new(0.0).set_multiplier(0.0, m);
+            let ctx = TimeContext::from_simulation_clock(&clock, 10.0);
+            assert!(growth_rate_scale(&ctx).abs() < f64::EPSILON, "m = {m}");
+            assert!(decay_rate_scale(&ctx).abs() < f64::EPSILON, "m = {m}");
+        }
     }
 }

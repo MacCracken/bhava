@@ -233,7 +233,9 @@ impl<L: Copy + 'static> ThresholdClassifier<L> {
 /// Remove and return the element with the minimum score from `vec`.
 ///
 /// Uses `swap_remove` for O(1) removal (does not preserve order).
-/// Returns `None` if the vector is empty.
+/// Returns `None` if the vector is empty. Scores are compared with
+/// [`f64::total_cmp`], so NaN-scored items sort above every finite score
+/// and are never chosen over a finite minimum.
 ///
 /// # Examples
 ///
@@ -251,15 +253,45 @@ pub fn evict_min<T>(vec: &mut Vec<T>, score: impl Fn(&T) -> f64) -> Option<T> {
         return None;
     }
     let mut min_idx = 0;
-    let mut min_score = score(&vec[0]);
-    for (i, item) in vec.iter().enumerate().skip(1) {
+    let mut min_score = f64::NAN;
+    for (i, item) in vec.iter().enumerate() {
         let s = score(item);
-        if s < min_score {
+        // Map NaN to +inf so NaN entries lose to any finite score.
+        let s = if s.is_nan() { f64::INFINITY } else { s };
+        if i == 0 || s < min_score {
             min_score = s;
             min_idx = i;
         }
     }
     Some(vec.swap_remove(min_idx))
+}
+
+/// Clamp `x` into `[lo, hi]`, mapping NaN to `nan_default`.
+///
+/// `f32::clamp` passes NaN through, which lets a single bad input poison
+/// persistent state; use this at every boundary where caller-supplied or
+/// deserialized floats enter the model. Infinities clamp to the bounds.
+#[inline]
+#[must_use]
+#[allow(dead_code)] // only used by feature-gated modules
+pub(crate) fn clamp_or(x: f32, lo: f32, hi: f32, nan_default: f32) -> f32 {
+    if x.is_nan() {
+        nan_default
+    } else {
+        x.clamp(lo, hi)
+    }
+}
+
+/// `f64` counterpart of [`clamp_or`].
+#[inline]
+#[must_use]
+#[allow(dead_code)] // only used by feature-gated bridge modules
+pub(crate) fn clamp_or_f64(x: f64, lo: f64, hi: f64, nan_default: f64) -> f64 {
+    if x.is_nan() {
+        nan_default
+    } else {
+        x.clamp(lo, hi)
+    }
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────
@@ -498,5 +530,22 @@ mod tests {
         ];
         let removed = evict_min(&mut v, |item| item.score);
         assert_eq!(removed.unwrap().name, "b");
+    }
+
+    // ── Audit regressions (2026-12) ───────────────────────────────────
+
+    #[test]
+    fn audit_evict_min_never_prefers_nan() {
+        let mut v = vec![f64::NAN, 3.0, 1.0, 2.0];
+        assert_eq!(evict_min(&mut v, |x| *x), Some(1.0));
+        let mut all_nan = vec![f64::NAN, f64::NAN];
+        assert!(evict_min(&mut all_nan, |x| *x).is_some());
+    }
+
+    #[test]
+    fn audit_clamp_or_maps_nan() {
+        assert_eq!(clamp_or(f32::NAN, 0.0, 1.0, 0.25), 0.25);
+        assert_eq!(clamp_or(f32::INFINITY, 0.0, 1.0, 0.25), 1.0);
+        assert_eq!(clamp_or_f64(f64::NAN, -1.0, 1.0, 0.0), 0.0);
     }
 }

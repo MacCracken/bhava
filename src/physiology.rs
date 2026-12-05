@@ -50,6 +50,7 @@
 //! - [`arousal_from_heart_rate`] — allometric HR → physiological arousal
 
 use crate::mood::MoodVector;
+use crate::types::clamp_or;
 
 // ── Fatigue → Mood ─────────────────────────────────────────────────────
 
@@ -58,6 +59,7 @@ use crate::mood::MoodVector;
 /// As fatigue capacity drops (1.0 = fresh, 0.0 = exhausted), joy decreases
 /// and frustration increases. Moderate fatigue (capacity ~0.5) produces
 /// irritability; severe fatigue (capacity < 0.2) produces despondency.
+/// A NaN capacity is treated as fresh (1.0).
 ///
 /// ```
 /// use bhava::physiology::mood_from_fatigue;
@@ -73,7 +75,7 @@ use crate::mood::MoodVector;
 #[must_use]
 #[inline]
 pub fn mood_from_fatigue(capacity: f32) -> MoodVector {
-    let c = capacity.clamp(0.0, 1.0);
+    let c = clamp_or(capacity, 0.0, 1.0, 1.0);
     let fatigue_level = 1.0 - c;
     MoodVector {
         joy: (c * 0.3).clamp(0.0, 1.0),
@@ -88,7 +90,8 @@ pub fn mood_from_fatigue(capacity: f32) -> MoodVector {
 /// Convert fatigue capacity to an energy drain rate multiplier.
 ///
 /// Lower capacity → higher drain rate (the body works harder to compensate
-/// for fatigued motor units). Returns a multiplier ≥ 1.0.
+/// for fatigued motor units). Returns a multiplier in `[1.0, 5.0]`; a NaN
+/// capacity yields the neutral 1.0.
 ///
 /// ```
 /// use bhava::physiology::energy_drain_from_fatigue;
@@ -101,7 +104,7 @@ pub fn mood_from_fatigue(capacity: f32) -> MoodVector {
 #[must_use]
 #[inline]
 pub fn energy_drain_from_fatigue(capacity: f32) -> f32 {
-    let c = capacity.clamp(0.01, 1.0);
+    let c = clamp_or(capacity, 0.01, 1.0, 1.0);
     // Inverse relationship: less capacity → more drain. Floor at 1.0x.
     (1.0 / c).clamp(1.0, 5.0)
 }
@@ -112,19 +115,21 @@ pub fn energy_drain_from_fatigue(capacity: f32) -> f32 {
 ///
 /// Joint violations (in radians) indicate the body is being pushed beyond
 /// its limits. Higher violation → higher stress accumulation rate.
-/// Returns a stress input value suitable for bhava's stress system (0.0–1.0).
+/// Returns a stress input value suitable for bhava's stress system (0.0–1.0):
+/// `1 − e^(−0.7·v)`, so 1 rad ≈ 0.50 and 2 rad ≈ 0.75.
 ///
 /// ```
 /// use bhava::physiology::stress_from_violation;
 ///
 /// assert!((stress_from_violation(0.0) - 0.0).abs() < 0.01);
-/// assert!(stress_from_violation(1.0) > 0.3);
+/// assert!((stress_from_violation(1.0) - 0.50).abs() < 0.01);
+/// assert!((stress_from_violation(2.0) - 0.75).abs() < 0.01);
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 #[inline]
 pub fn stress_from_violation(total_violation_rad: f32) -> f32 {
-    // Sigmoid mapping: violation → stress. 1 radian ≈ 0.46, 2 radians ≈ 0.73
+    // Saturating exponential: violation → stress. 1 radian ≈ 0.50, 2 radians ≈ 0.75
     let v = total_violation_rad.max(0.0);
     (1.0 - (-v * 0.7).exp()).clamp(0.0, 1.0)
 }
@@ -132,7 +137,8 @@ pub fn stress_from_violation(total_violation_rad: f32) -> f32 {
 /// Convert total body violation to a normalized pain intensity.
 ///
 /// Returns 0.0 (no pain) to 1.0 (extreme pain). Uses a diminishing-returns
-/// curve — initial violations hurt most, subsequent ones add less.
+/// curve — initial violations hurt most, subsequent ones add less — that
+/// saturates at 1.0 from 5 rad of total violation onward.
 ///
 /// ```
 /// use bhava::physiology::pain_intensity;
@@ -140,14 +146,15 @@ pub fn stress_from_violation(total_violation_rad: f32) -> f32 {
 /// assert!((pain_intensity(0.0) - 0.0).abs() < 0.01);
 /// assert!(pain_intensity(0.5) > 0.0);
 /// assert!(pain_intensity(3.0) > pain_intensity(1.0));
+/// assert!((pain_intensity(50.0) - 1.0).abs() < f32::EPSILON);
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 #[inline]
 pub fn pain_intensity(total_violation_rad: f32) -> f32 {
     let v = total_violation_rad.max(0.0);
-    // Logarithmic saturation: ln(1 + v) / ln(1 + max_expected)
-    (1.0 + v).ln() / (1.0 + 5.0_f32).ln()
+    // Logarithmic saturation: ln(1 + v) / ln(1 + max_expected), capped at 1.0
+    ((1.0 + v).ln() / (1.0 + 5.0_f32).ln()).min(1.0)
 }
 
 // ── Balance → Anxiety ──────────────────────────────────────────────────
@@ -155,7 +162,8 @@ pub fn pain_intensity(total_violation_rad: f32) -> f32 {
 /// Convert stability margin to an anxiety-related mood shift.
 ///
 /// Positive margin = stable (calm). Zero or negative = falling (panic).
-/// Returns a MoodVector biased toward anxiety when unstable.
+/// Returns a MoodVector biased toward anxiety when unstable. A NaN margin is
+/// treated as 0.0 (neutral).
 ///
 /// ```
 /// use bhava::physiology::anxiety_from_balance;
@@ -172,7 +180,7 @@ pub fn pain_intensity(total_violation_rad: f32) -> f32 {
 #[must_use]
 #[inline]
 pub fn anxiety_from_balance(stability_margin: f32) -> MoodVector {
-    let m = stability_margin.clamp(-1.0, 1.0);
+    let m = clamp_or(stability_margin, -1.0, 1.0, 0.0);
     if m >= 0.0 {
         // Stable: calm, slight confidence
         MoodVector {
@@ -215,8 +223,8 @@ pub fn anxiety_from_balance(stability_margin: f32) -> MoodVector {
 #[inline]
 pub fn exertion_from_activation(avg_activation: f32) -> f32 {
     // Quadratic: low activation costs little, high activation costs a lot
-    let a = avg_activation.clamp(0.0, 1.0);
-    (a * a).clamp(0.0, 1.0)
+    let a = clamp_or(avg_activation, 0.0, 1.0, 0.0);
+    a * a
 }
 
 /// Compute baseline metabolic energy cost from body mass using Kleiber's law.
@@ -243,7 +251,8 @@ pub fn metabolic_load(mass_kg: f32) -> f64 {
 ///
 /// Larger, heavier bodies produce a positive dominance bias (more confidence);
 /// smaller bodies produce a negative bias (more caution). Based on mass
-/// factor relative to average (1.0). Returns dominance modifier [-0.3, 0.3].
+/// factor relative to average (1.0). Returns dominance modifier [-0.3, 0.3];
+/// a NaN mass factor yields 0.0.
 ///
 /// ```
 /// use bhava::physiology::confidence_from_morphology;
@@ -259,15 +268,16 @@ pub fn metabolic_load(mass_kg: f32) -> f64 {
 #[inline]
 pub fn confidence_from_morphology(mass_factor: f32) -> f32 {
     // Center on 1.0 (average), scale ±0.3
-    ((mass_factor - 1.0) * 0.5).clamp(-0.3, 0.3)
+    clamp_or((mass_factor - 1.0) * 0.5, -0.3, 0.3, 0.0)
 }
 
 // ── Gait → Emotional Signal ───────────────────────────────────────────
 
 /// Convert gait speed to arousal level.
 ///
-/// Faster movement = higher physiological arousal. Walking pace (~1.4 m/s) is
-/// low arousal; running (~3+ m/s) is high arousal; stillness is baseline.
+/// Faster movement = higher physiological arousal: `1 − e^(−0.4·speed)`, so
+/// stillness → 0.0, walking pace (1.4 m/s) ≈ 0.43, running (3 m/s) ≈ 0.70,
+/// sprinting (6 m/s) ≈ 0.91.
 ///
 /// ```
 /// use bhava::physiology::arousal_from_gait;
@@ -282,7 +292,7 @@ pub fn confidence_from_morphology(mass_factor: f32) -> f32 {
 #[must_use]
 #[inline]
 pub fn arousal_from_gait(speed_ms: f32) -> f32 {
-    // Sigmoid: 0 m/s → ~0, 1.4 m/s → ~0.2, 3 m/s → ~0.5, 6 m/s → ~0.8
+    // Saturating exponential: 0 m/s → 0, 1.4 m/s → ~0.43, 3 m/s → ~0.70, 6 m/s → ~0.91
     let s = speed_ms.max(0.0);
     (1.0 - (-s * 0.4).exp()).clamp(0.0, 1.0)
 }
@@ -325,7 +335,9 @@ pub fn gait_emotional_valence(gait_type: sharira::GaitType) -> f32 {
 /// Convert allometric resting heart rate to a physiological arousal baseline.
 ///
 /// Smaller animals have higher resting HR and higher baseline arousal.
-/// Maps HR to arousal [0, 1]: 60 bpm (human) ≈ 0.15, 600 bpm (mouse) ≈ 0.8.
+/// Maps HR to arousal `(ln(bpm) − 3) / 4`, clamped to `[0, 1]`:
+/// 60 bpm (human) ≈ 0.27, 200 bpm ≈ 0.57, 600 bpm (mouse) ≈ 0.85.
+/// Input is clamped to 20–1000 bpm first; NaN yields 0.0.
 ///
 /// ```
 /// use bhava::physiology::arousal_from_heart_rate;
@@ -334,14 +346,16 @@ pub fn gait_emotional_valence(gait_type: sharira::GaitType) -> f32 {
 /// let mouse = arousal_from_heart_rate(600.0);
 /// assert!(mouse > human);
 /// assert!(human > 0.0 && human < 0.4);
+/// assert!((arousal_from_heart_rate(60.0) - 0.27).abs() < 0.01);
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 #[inline]
 pub fn arousal_from_heart_rate(resting_bpm: f64) -> f32 {
-    // Log scale: HR 60 → ~0.15, HR 200 → ~0.4, HR 600 → ~0.8
+    // Log scale: HR 60 → ~0.27, HR 200 → ~0.57, HR 600 → ~0.85.
+    // ln(20) < 3, so the low end would dip slightly negative without the clamp.
     let hr = resting_bpm.clamp(20.0, 1000.0);
-    ((hr.ln() - 3.0) / 4.0) as f32
+    clamp_or(((hr.ln() - 3.0) / 4.0) as f32, 0.0, 1.0, 0.0)
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────
@@ -402,6 +416,21 @@ mod tests {
     #[test]
     fn pain_increases_with_violation() {
         assert!(pain_intensity(2.0) > pain_intensity(1.0));
+    }
+
+    #[test]
+    fn pain_capped_at_one() {
+        // Regression: ln(1 + v) / ln(6) exceeded the documented 1.0 for v > 5.
+        assert!((pain_intensity(5.0) - 1.0).abs() < 1e-6);
+        assert!((pain_intensity(100.0) - 1.0).abs() < f32::EPSILON);
+        assert!((pain_intensity(f32::INFINITY) - 1.0).abs() < f32::EPSILON);
+        assert!(pain_intensity(f32::NAN).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn violation_doc_values() {
+        assert!((stress_from_violation(1.0) - 0.50).abs() < 0.01);
+        assert!((stress_from_violation(2.0) - 0.75).abs() < 0.01);
     }
 
     #[test]
@@ -485,6 +514,13 @@ mod tests {
     }
 
     #[test]
+    fn gait_doc_values() {
+        assert!((arousal_from_gait(1.4) - 0.43).abs() < 0.01);
+        assert!((arousal_from_gait(3.0) - 0.70).abs() < 0.01);
+        assert!((arousal_from_gait(6.0) - 0.91).abs() < 0.01);
+    }
+
+    #[test]
     fn gait_valence_run_positive() {
         let v = gait_emotional_valence(sharira::GaitType::Run);
         assert!(v > 0.0);
@@ -521,5 +557,37 @@ mod tests {
         let low = arousal_from_heart_rate(60.0);
         let high = arousal_from_heart_rate(200.0);
         assert!(high > low);
+    }
+
+    #[test]
+    fn heart_rate_arousal_bounded() {
+        // Regression: the 20 bpm floor gave (ln 20 − 3) / 4 ≈ −0.001.
+        for bpm in [
+            0.0,
+            5.0,
+            20.0,
+            1000.0,
+            1e9,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+        ] {
+            let a = arousal_from_heart_rate(bpm);
+            assert!((0.0..=1.0).contains(&a), "bpm {bpm} → {a}");
+        }
+        assert!(arousal_from_heart_rate(f64::NAN).abs() < f32::EPSILON);
+        assert!((arousal_from_heart_rate(60.0) - 0.27).abs() < 0.01);
+        assert!((arousal_from_heart_rate(200.0) - 0.57).abs() < 0.01);
+        assert!((arousal_from_heart_rate(600.0) - 0.85).abs() < 0.01);
+    }
+
+    #[test]
+    fn bridges_nan_safe() {
+        let fatigue = mood_from_fatigue(f32::NAN);
+        assert!(fatigue.frustration.abs() < f32::EPSILON); // NaN → fresh
+        assert!((energy_drain_from_fatigue(f32::NAN) - 1.0).abs() < f32::EPSILON);
+        let balance = anxiety_from_balance(f32::NAN);
+        assert!(balance.arousal.abs() < f32::EPSILON && balance.trust.abs() < f32::EPSILON);
+        assert!(exertion_from_activation(f32::NAN).abs() < f32::EPSILON);
+        assert!(confidence_from_morphology(f32::NAN).abs() < f32::EPSILON);
     }
 }

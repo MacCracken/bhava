@@ -6,328 +6,387 @@
 
 | | Run 1 | Run 2 | Run 3 | 
 |---|---|---|---|
-| **Date** | `2026-03-27T15:50:39Z` | `2026-03-30T23:27:22Z` | `2026-03-31T00:00:15Z` | 
-| **Commit** | `45db354` | `819c00f` | `f3a1f73` | 
-| **Toolchain** | `rustc 1.93.0 (254b59607 2026-01-19)` | `rustc 1.93.0 (254b59607 2026-01-19)` | `rustc 1.93.0 (254b59607 2026-01-19)` | 
+| **Date** | `2026-03-31T00:00:15Z` | `2026-12-04T19:13:05Z` | `2026-12-04T19:42:37Z` | 
+| **Commit** | `f3a1f73` | `46e5849` | `46e5849-dirty` | 
+| **Toolchain** | `rustc 1.100.0 (0ef1bc386 2026-11-09)` | `rustc 1.100.0 (0ef1bc386 2026-11-09)` | `rustc 1.100.0 (0ef1bc386 2026-11-09)` | 
+| **Samples** | `100` | `100` | `100` | 
 
 ## Results
 
+### types
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| normalized01_new | — | 604.20 ps | 544.40 ps | -9.9% |
+| balanced11_new | — | 603.40 ps | 545.70 ps | -9.6% |
+| normalized01_get | — | 588.50 ps | 501.00 ps | -14.9% |
+
+### zodiac
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| sign_profile | — | 37.22 ns | 22.42 ns | -39.7% |
+| sign_element | — | 608.20 ps | 510.10 ps | -16.1% |
+| sign_modality | — | 749.50 ps | 555.70 ps | -25.9% |
+| detect_aspects | — | 1.23 µs | 1.14 µs | -7.7% |
+| manifest_full | — | 1.35 µs | 1.95 µs | +44.5% |
+| manifest_sun_only | — | 174.15 ns | 274.32 ns | +57.5% |
+
+### curves
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| exponential_decay | — | 9.37 ns | 9.40 ns | +0.4% |
+| logistic_evaluate | — | 10.40 ns | 10.64 ns | +2.4% |
+
 ### traits
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| behavior_lookup | 1.89 ns | 2.13 ns | 2.03 ns | +7.2% |
-| level_name | 1.88 ns | 2.35 ns | 2.19 ns | +16.8% |
-| level_from_numeric | 7.20 ns | 7.49 ns | 8.18 ns | +13.7% |
+| behavior_lookup | 2.03 ns | 2.28 ns | 2.16 ns | +6.6% |
+| level_name | 2.19 ns | 2.15 ns | 3.82 ns | +74.2% |
+| level_from_numeric | 8.18 ns | 10.25 ns | 11.24 ns | +37.4% |
 
 ### personality
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| compose_prompt | 65.07 ns | 65.55 ns | 78.13 ns | +20.1% |
-| behavioral_instructions | 37.40 ns | 42.14 ns | 58.12 ns | +55.4% |
-| active_traits | 19.56 ns | 22.12 ns | 22.69 ns | +16.0% |
-| distance | 18.24 ns | 19.41 ns | 20.97 ns | +14.9% |
-| compatibility | 24.33 ns | 25.45 ns | 32.18 ns | +32.2% |
-| blend | 115.50 ns | 115.64 ns | 202.81 ns | +75.6% |
-| group_average | 4.93 ns | 4.52 ns | 7.41 ns | +50.4% |
-| mutate_toward | 42.05 ns | 44.52 ns | 43.06 ns | +2.4% |
-| group_compatibility | 10.72 ns | 9.53 ns | 12.83 ns | +19.7% |
+| compose_prompt | 78.13 ns | 117.04 ns | 122.64 ns | +57.0% |
+| behavioral_instructions | 58.12 ns | 45.26 ns | 58.93 ns | +1.4% |
+| active_traits | 22.69 ns | 36.25 ns | 22.98 ns | +1.3% |
+| distance | 20.97 ns | 14.24 ns | 12.36 ns | -41.1% |
+| compatibility | 32.18 ns | 26.81 ns | 16.79 ns | -47.8% |
+| blend | 202.81 ns | 123.38 ns | 106.92 ns | -47.3% |
+| group_average | 7.41 ns | 4.16 ns | 9.27 ns | +25.1% |
+| mutate_toward | 43.06 ns | 39.57 ns | 90.47 ns | +110.1% |
+| group_compatibility | 12.83 ns | 8.18 ns | 9.36 ns | -27.0% |
 
 ### mood
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| stimulate | 54.53 ns | 52.52 ns | 53.09 ns | -2.6% |
-| intensity | 2.34 ns | 2.79 ns | 2.45 ns | +4.9% |
-| blend | 4.20 ns | 3.91 ns | 5.26 ns | +25.2% |
-| decay | 3.29 ns | 3.06 ns | 3.20 ns | -2.5% |
-| dominant_emotion | 3.26 ns | 3.19 ns | 6.76 ns | +107.4% |
-| nudge | 1.41 ns | 1.32 ns | 2.77 ns | +95.8% |
-| deviation | 2.62 ns | 2.56 ns | 3.83 ns | +46.1% |
-| apply_decay | 48.20 ns | 47.30 ns | 66.33 ns | +37.6% |
-| classify | 8.37 ns | 8.06 ns | 17.07 ns | +104.0% |
-| apply_trigger | 65.92 ns | 57.99 ns | 73.80 ns | +12.0% |
-| snapshot | 14.37 ns | 12.99 ns | 26.06 ns | +81.4% |
-| mood_trait_influence | 3.35 ns | 3.26 ns | 8.71 ns | +159.8% |
-| history_record | 45.60 ns | 48.30 ns | 71.48 ns | +56.8% |
-| history_deviation_trend | 51.04 ns | 31.60 ns | 50.13 ns | -1.8% |
-| derive_baseline | 40.54 ns | 31.88 ns | 55.72 ns | +37.4% |
-| compose_mood_prompt | 267.54 ns | 146.87 ns | 293.78 ns | +9.8% |
-| mood_tone_guide | 2.00 ns | 1.52 ns | 2.03 ns | +1.5% |
-| action_tendency | 12.57 ns | 7.17 ns | 13.78 ns | +9.7% |
-| contagion | 7.87 ns | 4.99 ns | 8.83 ns | +12.2% |
-| compound_emotions | 31.42 ns | 19.49 ns | 34.47 ns | +9.7% |
-| damped_step | 2.88 ns | 2.66 ns | 4.33 ns | +50.2% |
-| memory_recall | 54.94 ns | 61.30 ns | 89.60 ns | +63.1% |
-| adaptive_baseline_adapt | 18.65 ns | 18.14 ns | 21.46 ns | +15.1% |
+| stimulate | 53.09 ns | 1.42 µs | 1.84 µs | +3375.2% |
+| intensity | 2.45 ns | 6.38 ns | 6.15 ns | +151.0% |
+| blend | 5.26 ns | 3.22 ns | 7.21 ns | +37.0% |
+| decay | 3.20 ns | 2.82 ns | 5.62 ns | +75.4% |
+| dominant_emotion | 6.76 ns | 3.57 ns | 3.53 ns | -47.8% |
+| nudge | 2.77 ns | 1.47 ns | 1.66 ns | -40.1% |
+| deviation | 3.83 ns | 1.99 ns | 2.30 ns | -40.0% |
+| apply_decay | 66.33 ns | 47.05 ns | 50.84 ns | -23.4% |
+| classify | 17.07 ns | 8.78 ns | 8.53 ns | -50.0% |
+| apply_trigger | 73.80 ns | 1.42 µs | 1.45 µs | +1859.8% |
+| snapshot | 26.06 ns | 17.51 ns | 16.21 ns | -37.8% |
+| mood_trait_influence | 8.71 ns | 5.81 ns | 3.83 ns | -56.1% |
+| history_record | 71.48 ns | 83.19 ns | 81.65 ns | +14.2% |
+| history_deviation_trend | 50.13 ns | 53.84 ns | 50.88 ns | +1.5% |
+| derive_baseline | 55.72 ns | 80.59 ns | 67.02 ns | +20.3% |
+| compose_mood_prompt | 293.78 ns | 166.13 ns | 277.42 ns | -5.6% |
+| mood_tone_guide | 2.03 ns | 1.63 ns | 1.08 ns | -46.7% |
+| action_tendency | 13.78 ns | 6.78 ns | 6.58 ns | -52.2% |
+| contagion | 8.83 ns | 8.46 ns | 11.00 ns | +24.7% |
+| compound_emotions | 34.47 ns | 38.05 ns | 26.61 ns | -22.8% |
+| damped_step | 4.33 ns | 5.27 ns | 8.70 ns | +100.9% |
+| memory_recall | 89.60 ns | 61.57 ns | 58.85 ns | -34.3% |
+| adaptive_baseline_adapt | 21.46 ns | 22.29 ns | 19.62 ns | -8.6% |
 
 ### sentiment
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| positive_short | 133.45 ns | 130.51 ns | 295.05 ns | +121.1% |
-| negative_medium | 319.09 ns | 319.32 ns | 708.99 ns | +122.2% |
-| neutral_long | 347.70 ns | 348.22 ns | 776.48 ns | +123.3% |
-| mixed_emotions | 382.50 ns | 356.56 ns | 789.56 ns | +106.4% |
-| keyword_dense | 1.30 µs | 637.14 ns | 1.35 µs | +3.3% |
-| negation | 437.87 ns | 204.46 ns | 463.66 ns | +5.9% |
-| intensifiers | 540.55 ns | 275.11 ns | 595.95 ns | +10.2% |
-| sentences_3 | 1.21 µs | 532.07 ns | 1.15 µs | -4.4% |
+| positive_short | 295.05 ns | 166.20 ns | 191.30 ns | -35.2% |
+| negative_medium | 708.99 ns | 421.76 ns | 498.97 ns | -29.6% |
+| neutral_long | 776.48 ns | 1.11 µs | 663.61 ns | -14.5% |
+| mixed_emotions | 789.56 ns | 1.08 µs | 687.55 ns | -12.9% |
+| keyword_dense | 1.35 µs | 1.57 µs | 1.27 µs | -5.5% |
+| negation | 463.66 ns | 579.32 ns | 370.51 ns | -20.1% |
+| intensifiers | 595.95 ns | 732.65 ns | 958.67 ns | +60.9% |
+| sentences_3 | 1.15 µs | 1.45 µs | 857.43 ns | -25.7% |
 
 ### archetype
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| compose_preamble | 356.26 ns | 210.78 ns | 466.61 ns | +31.0% |
-| compose_identity_2_layers | 405.56 ns | 308.24 ns | 606.72 ns | +49.6% |
-| compose_identity_5_layers | 484.90 ns | 388.19 ns | 433.10 ns | -10.7% |
-| validate | 19.45 ns | 12.79 ns | 16.08 ns | -17.3% |
-| template_apply | 123.87 ns | 73.31 ns | 86.45 ns | -30.2% |
-| crew_prompt_3 | 850.49 ns | 695.14 ns | 849.00 ns | -0.2% |
-| merge | 607.27 ns | 297.48 ns | 543.35 ns | -10.5% |
+| compose_preamble | 466.61 ns | 450.50 ns | 260.63 ns | -44.1% |
+| compose_identity_2_layers | 606.72 ns | 588.68 ns | 370.09 ns | -39.0% |
+| compose_identity_5_layers | 433.10 ns | 463.38 ns | 428.38 ns | -1.1% |
+| validate | 16.08 ns | 28.90 ns | 44.62 ns | +177.5% |
+| template_apply | 86.45 ns | 84.83 ns | 108.16 ns | +25.1% |
+| crew_prompt_3 | 849.00 ns | 746.61 ns | 652.34 ns | -23.2% |
+| merge | 543.35 ns | 297.56 ns | 289.03 ns | -46.8% |
 
 ### presets
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| get_preset | 74.15 ns | 69.78 ns | 110.36 ns | +48.8% |
-| list_presets | 600.30 ps | 522.60 ps | 718.20 ps | +19.6% |
-| preset_full_prompt | 733.64 ns | 754.90 ns | 1.31 µs | +78.3% |
+| get_preset | 110.36 ns | 66.69 ns | 62.46 ns | -43.4% |
+| list_presets | 718.20 ps | 520.10 ps | 391.80 ps | -45.4% |
+| preset_full_prompt | 1.31 µs | 1.15 µs | 598.87 ns | -54.2% |
 
 ### appraisal
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| positive_event | 24.96 ns | 19.92 ns | 36.68 ns | +46.9% |
-| complex_appraisal | 26.91 ns | 22.16 ns | 31.32 ns | +16.4% |
+| positive_event | 36.68 ns | 40.17 ns | 21.57 ns | -41.2% |
+| complex_appraisal | 31.32 ns | 47.92 ns | 22.77 ns | -27.3% |
 
 ### ocean
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| to_ocean | 9.12 ns | 7.35 ns | 12.32 ns | +35.1% |
-| from_ocean | 98.08 ns | 69.35 ns | 138.79 ns | +41.5% |
-| entropy | 24.54 ns | 19.69 ns | 49.63 ns | +102.2% |
+| to_ocean | 12.32 ns | 15.07 ns | 6.33 ns | -48.7% |
+| from_ocean | 138.79 ns | 128.57 ns | 61.78 ns | -55.5% |
+| entropy | 49.63 ns | 55.34 ns | 16.89 ns | -66.0% |
 
 ### spirit
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| compose_prompt | 385.37 ns | 264.15 ns | 463.96 ns | +20.4% |
+| compose_prompt | 463.96 ns | 389.03 ns | 238.63 ns | -48.6% |
 
 ### relationship
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| record_interaction | 82.20 ns | 41.58 ns | 47.54 ns | -42.2% |
-| decay_10 | 905.06 ns | 398.01 ns | 438.51 ns | -51.5% |
+| record_interaction | 47.54 ns | 57.14 ns | 41.24 ns | -13.2% |
+| decay_10 | 438.51 ns | 626.89 ns | 313.15 ns | -28.6% |
 
 ### markdown
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| to_markdown | 1.41 µs | 792.31 ns | 836.20 ns | -40.5% |
-| from_markdown | 5.64 µs | 3.26 µs | 2.62 µs | -53.5% |
+| to_markdown | 836.20 ns | 1.65 µs | 762.28 ns | -8.8% |
+| from_markdown | 2.62 µs | 5.51 µs | 2.35 µs | -10.3% |
 
 ### ai
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| compose_system_prompt | 1.10 µs | 652.72 ns | 644.33 ns | -41.4% |
-| compose_system_prompt_minimal | 791.04 ns | 447.67 ns | 415.84 ns | -47.4% |
-| apply_sentiment_feedback | 594.88 ns | 296.10 ns | 311.46 ns | -47.6% |
-| build_personality_metadata | 348.51 ns | 315.46 ns | 281.24 ns | -19.3% |
-| feedback_from_outcome | 125.42 ns | 102.29 ns | 90.10 ns | -28.2% |
+| compose_system_prompt | 644.33 ns | 667.89 ns | 579.06 ns | -10.1% |
+| compose_system_prompt_minimal | 415.84 ns | 438.15 ns | 402.57 ns | -3.2% |
+| apply_sentiment_feedback | 311.46 ns | 1.89 µs | 1.90 µs | +510.1% |
+| build_personality_metadata | 281.24 ns | 519.99 ns | 244.20 ns | -13.2% |
+| feedback_from_outcome | 90.10 ns | 1.90 µs | 1.49 µs | +1557.8% |
 
 ### monitor
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| feed_sentence | 818.33 ns | 429.67 ns | 404.10 ns | -50.6% |
-| feed_and_apply | 697.31 ns | 360.69 ns | 328.32 ns | -52.9% |
-| streaming_10_tokens | 2.64 µs | 1.21 µs | 1.17 µs | -55.5% |
+| feed_sentence | 404.10 ns | 884.02 ns | 359.73 ns | -11.0% |
+| feed_and_apply | 328.32 ns | 2.52 µs | 1.88 µs | +474.1% |
+| streaming_10_tokens | 1.17 µs | 6.22 µs | 4.09 µs | +248.6% |
 
 ### serde
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| personality_serialize | 1.79 µs | 1.00 µs | 952.46 ns | -46.9% |
-| personality_deserialize | 2.39 µs | 1.40 µs | 1.34 µs | -43.8% |
-| mood_serialize | 256.54 ns | 146.94 ns | 137.58 ns | -46.4% |
-| mood_deserialize | 314.70 ns | 193.06 ns | 183.61 ns | -41.7% |
-| emotional_state_serialize | 1.33 µs | 691.10 ns | 645.76 ns | -51.5% |
-| emotional_state_deserialize | 1.21 µs | 768.57 ns | 615.06 ns | -49.2% |
+| personality_serialize | 952.46 ns | 1.04 µs | 480.96 ns | -49.5% |
+| personality_deserialize | 1.34 µs | 2.59 µs | 1.28 µs | -5.0% |
+| mood_serialize | 137.58 ns | 178.32 ns | 123.32 ns | -10.4% |
+| mood_deserialize | 183.61 ns | 334.60 ns | 179.57 ns | -2.2% |
+| emotional_state_serialize | 645.76 ns | 941.68 ns | 585.46 ns | -9.3% |
+| emotional_state_deserialize | 615.06 ns | 1.01 µs | 628.42 ns | +2.2% |
 
 ### rhythm
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| ultradian_modulate | 20.68 ns | 18.97 ns | 16.65 ns | -19.5% |
-| seasonal_modulate | 14.16 ns | 15.29 ns | 16.59 ns | +17.2% |
-| biorhythm_modulate | 61.60 ns | 65.17 ns | 57.30 ns | -7.0% |
-| apply_all_rhythms | 103.00 ns | 113.52 ns | 98.29 ns | -4.6% |
+| ultradian_modulate | 16.65 ns | 23.62 ns | 15.42 ns | -7.4% |
+| seasonal_modulate | 16.59 ns | 21.34 ns | 17.08 ns | +3.0% |
+| biorhythm_modulate | 57.30 ns | 57.34 ns | 57.90 ns | +1.0% |
+| apply_all_rhythms | 98.29 ns | 152.10 ns | 111.22 ns | +13.2% |
 
 ### energy
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| tick_exertion | 10.35 ns | 11.02 ns | 10.16 ns | -1.8% |
-| performance | 3.38 ns | 3.52 ns | 3.06 ns | -9.6% |
-| exertion_from_mood | 4.04 ns | 4.41 ns | 3.89 ns | -3.8% |
+| tick_exertion | 10.16 ns | 22.65 ns | 11.21 ns | +10.4% |
+| performance | 3.06 ns | 5.79 ns | 2.77 ns | -9.3% |
+| exertion_from_mood | 3.89 ns | 5.22 ns | 4.16 ns | +7.1% |
 
 ### circadian
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| alertness | 74.83 ns | 74.67 ns | 63.81 ns | -14.7% |
-| mood_modulation | 80.07 ns | 75.71 ns | 65.96 ns | -17.6% |
-| decay_rate_modifier | 78.38 ns | 72.17 ns | 63.65 ns | -18.8% |
+| alertness | 63.81 ns | 57.55 ns | 40.90 ns | -35.9% |
+| mood_modulation | 65.96 ns | 64.50 ns | 47.57 ns | -27.9% |
+| decay_rate_modifier | 63.65 ns | 80.81 ns | 40.87 ns | -35.8% |
 
 ### flow
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| tick | 13.21 ns | 6.92 ns | 7.26 ns | -45.1% |
-| check_conditions | 4.06 ns | 3.69 ns | 3.45 ns | -15.1% |
+| tick | 7.26 ns | 14.95 ns | 9.77 ns | +34.6% |
+| check_conditions | 3.45 ns | 2.75 ns | 2.00 ns | -41.9% |
 
 ### eq
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| overall | 1.14 ns | 928.10 ps | 850.90 ps | -25.7% |
-| compose_prompt | 507.33 ns | 285.53 ns | 267.45 ns | -47.3% |
+| overall | 850.90 ps | 766.00 ps | 629.40 ps | -26.0% |
+| compose_prompt | 267.45 ns | 315.46 ns | 246.45 ns | -7.9% |
 
 ### display_rules
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| apply_professional | 44.46 ns | 22.22 ns | 22.15 ns | -50.2% |
-| apply_celebration | 45.22 ns | 23.19 ns | 20.38 ns | -54.9% |
+| apply_professional | 22.15 ns | 29.25 ns | 19.46 ns | -12.1% |
+| apply_celebration | 20.38 ns | 41.06 ns | 19.95 ns | -2.1% |
 
 ### microexpr
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| detect | 57.95 ns | 48.68 ns | 48.32 ns | -16.6% |
+| detect | 48.32 ns | 56.99 ns | 52.79 ns | +9.3% |
 
 ### affective
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| snapshot_complexity | 1.46 ns | 1.46 ns | 1.42 ns | -2.9% |
-| snapshot_granularity | 11.37 ns | 10.84 ns | 10.73 ns | -5.6% |
-| compute_metrics_50 | 1.04 µs | 998.00 ns | 990.96 ns | -4.6% |
+| snapshot_complexity | 1.42 ns | 4.70 ns | 2.94 ns | +107.1% |
+| snapshot_granularity | 10.73 ns | 19.88 ns | 9.91 ns | -7.6% |
+| compute_metrics_50 | 990.96 ns | 2.02 µs | 1.43 µs | +44.6% |
 
 ### proximity
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| evaluate_20_rules | 239.13 ns | 236.04 ns | 229.77 ns | -3.9% |
+| evaluate_20_rules | 229.77 ns | 454.39 ns | 226.36 ns | -1.5% |
 
 ### reasoning
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| select_strategy | 12.06 ns | 7.84 ns | 7.64 ns | -36.7% |
-| all_scores | 26.61 ns | 21.73 ns | 20.73 ns | -22.1% |
+| select_strategy | 7.64 ns | 12.71 ns | 6.68 ns | -12.6% |
+| all_scores | 20.73 ns | 38.96 ns | 35.13 ns | +69.5% |
 
 ### salience
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| classify | 6.55 ns | 3.43 ns | 3.64 ns | -44.5% |
+| classify | 3.64 ns | 3.63 ns | 3.60 ns | -1.0% |
 
 ### actr
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| rehearse_100 | 16.00 µs | 10.77 µs | 10.61 µs | -33.7% |
-| retrieve_above | 1.07 µs | 662.07 ns | 638.07 ns | -40.2% |
+| rehearse_100 | 10.61 µs | 20.07 µs | 9.66 µs | -9.0% |
+| retrieve_above | 638.07 ns | 720.79 ns | 617.60 ns | -3.2% |
 
 ### preference
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| record_100 | 21.20 µs | 11.16 µs | 10.63 µs | -49.9% |
-| top_preferences | 452.45 ns | 215.03 ns | 228.78 ns | -49.4% |
+| record_100 | 10.63 µs | 14.43 µs | 12.07 µs | +13.6% |
+| top_preferences | 228.78 ns | 461.11 ns | 180.90 ns | -20.9% |
 
 ### belief
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| reinforce_100 | 21.95 µs | 14.59 µs | 13.66 µs | -37.7% |
-| coherence_64 | 71.42 ns | 70.52 ns | 69.17 ns | -3.2% |
-| coherence_256 | 202.34 ns | 188.72 ns | 172.86 ns | -14.6% |
-| beliefs_of_kind_iterate | 24.13 ns | 23.17 ns | 22.65 ns | -6.1% |
-| self_model_update | 140.49 ns | 142.76 ns | 129.34 ns | -7.9% |
-| world_model_update | 1.27 µs | 1.30 µs | 1.29 µs | +1.3% |
-| cosmic_understanding | 2.56 ns | 2.42 ns | 2.67 ns | +4.4% |
-| decay_64 | 3.50 µs | 3.09 µs | 3.21 µs | -8.3% |
+| reinforce_100 | 13.66 µs | 16.71 µs | 14.54 µs | +6.4% |
+| coherence_64 | 69.17 ns | 73.51 ns | 73.65 ns | +6.5% |
+| coherence_256 | 172.86 ns | 182.05 ns | 178.27 ns | +3.1% |
+| beliefs_of_kind_iterate | 22.65 ns | 26.03 ns | 22.93 ns | +1.2% |
+| self_model_update | 129.34 ns | 133.81 ns | 70.71 ns | -45.3% |
+| world_model_update | 1.29 µs | 2.07 µs | 118.04 ns | -90.8% |
+| cosmic_understanding | 2.67 ns | 5.39 ns | 2.06 ns | -22.9% |
+| decay_64 | 3.21 µs | 5.42 µs | 2.60 µs | -18.9% |
 
 ### belief_emotion
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| classify_emotion | 525.30 ps | 518.00 ps | 522.80 ps | -0.5% |
-| apply_emotion_100 | 15.90 µs | 16.86 µs | 16.66 µs | +4.8% |
-| shadow_beliefs_query | 993.00 ns | 552.22 ns | 567.89 ns | -42.8% |
-| decay_with_shadow | 6.44 µs | 3.10 µs | 3.32 µs | -48.4% |
+| classify_emotion | 522.80 ps | 639.30 ps | 512.10 ps | -2.0% |
+| apply_emotion_100 | 16.66 µs | 32.63 µs | 16.38 µs | -1.7% |
+| shadow_beliefs_query | 567.89 ns | 1.03 µs | 515.35 ns | -9.3% |
+| decay_with_shadow | 3.32 µs | 5.31 µs | 2.52 µs | -24.1% |
 
 ### intuition
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| synthesize_5_tags_3_sources | 1.90 µs | 1.22 µs | 1.15 µs | -39.6% |
-| synthesize_20_tags | 7.29 µs | 4.96 µs | 4.75 µs | -34.8% |
-| profile_from_personality | 3.95 ns | 3.63 ns | 3.81 ns | -3.5% |
-| active_layer | 4.21 ns | 4.15 ns | 4.01 ns | -4.6% |
+| synthesize_5_tags_3_sources | 1.15 µs | 1.27 µs | 1.07 µs | -6.5% |
+| synthesize_20_tags | 4.75 µs | 6.78 µs | 4.38 µs | -7.9% |
+| profile_from_personality | 3.81 ns | 6.98 ns | 6.33 ns | +66.2% |
+| active_layer | 4.01 ns | 4.83 ns | 4.64 ns | +15.8% |
 
 ### aesthetic
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| record_exposure | 76.43 ns | 89.92 ns | 72.78 ns | -4.8% |
-| record_exposure_50 | 167.71 ns | 156.09 ns | 159.64 ns | -4.8% |
-| crystallize_beliefs | 665.60 ns | 639.12 ns | 630.20 ns | -5.3% |
-| aesthetic_trait_pressure | 8.72 ns | 7.83 ns | 7.78 ns | -10.7% |
-| aesthetic_mood_shift | 3.75 ns | 3.51 ns | 3.70 ns | -1.3% |
+| record_exposure | 72.78 ns | 1.43 µs | 1.44 µs | +1881.3% |
+| record_exposure_50 | 159.64 ns | 1.61 µs | 1.84 µs | +1051.7% |
+| crystallize_beliefs | 630.20 ns | 601.30 ns | 652.56 ns | +3.5% |
+| aesthetic_trait_pressure | 7.78 ns | 8.54 ns | 13.49 ns | +73.3% |
+| aesthetic_mood_shift | 3.70 ns | 6.63 ns | 9.64 ns | +160.5% |
+
+### environment
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| modifiers_indoor | — | 6.92 ns | 17.36 ns | +150.8% |
+| modifiers_storm | — | 11.93 ns | 24.10 ns | +102.0% |
+| modifiers_extreme | — | 24.46 ns | 25.30 ns | +3.4% |
+| apply_environment | — | 18.84 ns | 19.90 ns | +5.6% |
+| environment_adjusted | — | — | 22.79 ns | — |
+| heat_index | — | 2.92 ns | 2.92 ns | -0.0% |
+| wind_chill | — | 6.47 ns | 6.63 ns | +2.5% |
 
 ### psychology
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| affect_from_mood | — | 5.27 ns | 5.52 ns | +4.7% |
-| classify_mood | — | 20.73 ns | 21.14 ns | +1.9% |
-| base_level_activation | — | 87.28 ns | 88.52 ns | +1.4% |
-| yerkes_dodson_performance | — | 6.99 ns | 7.11 ns | +1.7% |
+| affect_from_mood | 5.52 ns | 4.86 ns | 4.18 ns | -24.3% |
+| classify_mood | 21.14 ns | 13.49 ns | 18.06 ns | -14.6% |
+| base_level_activation | 88.52 ns | 87.28 ns | 210.63 ns | +137.9% |
+| yerkes_dodson_performance | 7.11 ns | 6.18 ns | 5.31 ns | -25.4% |
 
 ### sociology
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| hatfield_contagion_10 | — | 597.30 ns | 598.44 ns | +0.2% |
-| shapley_4_players | — | 723.76 ns | 731.30 ns | +1.0% |
-| clustering_coefficient | — | 101.23 ns | 104.99 ns | +3.7% |
-| groupthink_risk | — | 7.48 ns | 7.50 ns | +0.3% |
+| hatfield_contagion_10 | 598.44 ns | 579.56 ns | 353.90 ns | -40.9% |
+| shapley_4_players | 731.30 ns | 716.40 ns | 164.00 ns | -77.6% |
+| clustering_coefficient | 104.99 ns | 94.62 ns | 405.66 ns | +286.4% |
+| groupthink_risk | 7.50 ns | 6.50 ns | 5.62 ns | -25.0% |
 
 ### physiology
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| mood_from_fatigue | — | — | 3.46 ns | — |
-| anxiety_from_balance | — | — | 3.10 ns | — |
-| arousal_from_gait | — | — | 3.65 ns | — |
-| metabolic_load | — | — | 12.62 ns | — |
+| mood_from_fatigue | 3.46 ns | 4.56 ns | 3.10 ns | -10.4% |
+| anxiety_from_balance | 3.10 ns | 3.77 ns | 3.92 ns | +26.4% |
+| arousal_from_gait | 3.65 ns | 3.43 ns | 3.61 ns | -1.2% |
+| metabolic_load | 12.62 ns | 12.01 ns | 15.52 ns | +23.0% |
 
 ### microbiology
 
-| Benchmark | `45db354` | `819c00f` | `f3a1f73` | Δ first→last |
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
 |-----------|------|------|------|------|
-| sickness_mood | — | — | 2.99 ns | — |
-| contagion_avoidance | — | — | 8.98 ns | — |
-| drug_cognitive_effect | — | — | 38.54 ns | — |
-| temperature_stress | — | — | 8.66 ns | — |
+| sickness_mood | 2.99 ns | 2.34 ns | 2.59 ns | -13.5% |
+| contagion_avoidance | 8.98 ns | 8.86 ns | 10.23 ns | +13.9% |
+| drug_cognitive_effect | 38.54 ns | 36.64 ns | 18.30 ns | -52.5% |
+| temperature_stress | 8.66 ns | 7.41 ns | 7.55 ns | -12.8% |
+
+### atomic_time
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| simulation_seconds | — | 508.00 ps | 515.00 ps | +1.4% |
+| circadian_hour_of_day | — | 3.07 ns | 4.35 ns | +41.6% |
+| growth_rate_scale_sim | — | 511.60 ps | 2.39 ns | +366.8% |
+| delta_seconds | — | 913.90 ps | 4.71 ns | +415.1% |
+
+### neuroscience
+
+| Benchmark | `f3a1f73` | `46e5849` | `46e5849-dirty` | Δ first→last |
+|-----------|------|------|------|------|
+| mood_from_brain | — | 3.36 ns | 9.84 ns | +192.6% |
+| stress_from_brain | — | 1.20 ns | 3.01 ns | +151.3% |
+| energy_from_brain | — | 1.97 ns | 3.91 ns | +98.7% |
+| flow_from_brain | — | 1.90 ns | 3.04 ns | +60.3% |
+| apply_brain_state | — | 11.09 ns | 22.54 ns | +103.3% |
+| brain_adjusted | — | — | 46.36 ns | — |
 
 ---
 

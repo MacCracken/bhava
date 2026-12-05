@@ -27,10 +27,11 @@ impl Falloff {
     /// Compute the intensity multiplier for a given distance and radius.
     ///
     /// Returns 0.0–1.0 where 1.0 = at center, 0.0 = at or beyond radius.
+    /// A NaN distance, or a NaN / non-positive radius, yields 0.0.
     #[must_use]
     #[inline]
     pub fn intensity(&self, distance: f32, radius: f32) -> f32 {
-        if radius <= 0.0 || distance >= radius {
+        if radius.is_nan() || distance.is_nan() || radius <= 0.0 || distance >= radius {
             return 0.0;
         }
         if distance <= 0.0 {
@@ -115,7 +116,7 @@ impl ProximitySystem {
             .filter(|r| r.location_tag == location_tag)
             .filter_map(|r| {
                 let intensity = r.falloff.intensity(distance, r.radius);
-                if intensity < f32::EPSILON {
+                if intensity.is_nan() || intensity < f32::EPSILON {
                     return None;
                 }
                 Some(ProximityHit {
@@ -247,6 +248,41 @@ mod tests {
         let hit2: ProximityHit = serde_json::from_str(&json).unwrap();
         assert_eq!(hit2.location_tag, "tavern");
         assert!((hit2.intensity - 0.75).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_falloff_nan_inputs() {
+        for f in [Falloff::Step, Falloff::Linear, Falloff::Exponential] {
+            assert_eq!(f.intensity(f32::NAN, 10.0), 0.0, "{f}: NaN distance");
+            assert_eq!(f.intensity(1.0, f32::NAN), 0.0, "{f}: NaN radius");
+            assert_eq!(
+                f.intensity(-1.0, f32::NAN),
+                0.0,
+                "{f}: NaN radius, negative distance"
+            );
+            assert_eq!(f.intensity(1.0, -5.0), 0.0, "{f}: negative radius");
+        }
+    }
+
+    #[test]
+    fn test_evaluate_nan_no_hit() {
+        let mut sys = ProximitySystem::new();
+        sys.add_rule(ProximityRule {
+            location_tag: "tavern".into(),
+            radius: 20.0,
+            trigger: tavern_trigger(),
+            falloff: Falloff::Step,
+        });
+        sys.add_rule(ProximityRule {
+            location_tag: "tavern".into(),
+            radius: f32::NAN,
+            trigger: tavern_trigger(),
+            falloff: Falloff::Linear,
+        });
+        assert!(sys.evaluate("tavern", f32::NAN).is_empty());
+        let hits = sys.evaluate("tavern", 0.0);
+        assert_eq!(hits.len(), 1, "NaN-radius rule must not hit");
+        assert!(hits.iter().all(|h| h.intensity.is_finite()));
     }
 
     #[test]

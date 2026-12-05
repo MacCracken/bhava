@@ -118,13 +118,23 @@ pub fn apply_display_rules(regulated: &mut RegulatedMood, context: &CulturalCont
 }
 
 /// Apply a single display rule to an expressed mood vector.
+///
+/// A rule whose numeric parameter is non-finite (NaN or ±∞) is treated as
+/// the identity — it leaves `expressed` untouched rather than writing NaN or
+/// saturating the target.
 fn apply_single_rule(expressed: &mut MoodVector, rule: &DisplayRule) {
     match rule {
         DisplayRule::Amplify { target, factor } => {
+            if !factor.is_finite() {
+                return;
+            }
             let current = expressed.get(*target);
             expressed.set(*target, current * factor.max(0.0));
         }
         DisplayRule::DeAmplify { target, factor } => {
+            if !factor.is_finite() {
+                return;
+            }
             let current = expressed.get(*target);
             expressed.set(*target, current * factor.clamp(0.0, 1.0));
         }
@@ -133,6 +143,9 @@ fn apply_single_rule(expressed: &mut MoodVector, rule: &DisplayRule) {
             replacement,
             replacement_intensity,
         } => {
+            if !replacement_intensity.is_finite() {
+                return;
+            }
             // Zero out the source emotion in expression
             expressed.set(*source, 0.0);
             // Show the replacement instead
@@ -147,6 +160,9 @@ fn apply_single_rule(expressed: &mut MoodVector, rule: &DisplayRule) {
             qualifier,
             intensity,
         } => {
+            if !intensity.is_finite() {
+                return;
+            }
             expressed.nudge(*qualifier, *intensity);
         }
     }
@@ -172,7 +188,8 @@ pub fn cultural_distortion(
 
 // ─── Preset Contexts ────────────────────────────────────────────────────────
 
-/// Professional/workplace context — de-amplify negative emotions, neutralize frustration.
+/// Professional/workplace context — de-amplify frustration (×0.3) and
+/// arousal (×0.5), and qualify with a slight show of trust (+0.1).
 #[must_use]
 pub fn professional_context() -> CulturalContext {
     CulturalContext::new("professional")
@@ -226,7 +243,9 @@ pub fn celebration_context() -> CulturalContext {
         })
 }
 
-/// Grief/mourning context — mask joy, amplify sadness signals.
+/// Grief/mourning context — mask joy with subdued trust (0.1) and
+/// de-amplify arousal (×0.3). Negative joy (sadness) is masked as well,
+/// since `Mask` replaces the whole joy dimension.
 #[must_use]
 pub fn mourning_context() -> CulturalContext {
     CulturalContext::new("mourning")
@@ -293,6 +312,55 @@ mod tests {
             reg.expressed.joy,
             before
         );
+    }
+
+    #[test]
+    fn test_non_finite_rule_params_are_identity() {
+        let bad_values = [f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
+        for &bad in &bad_values {
+            let rules = [
+                DisplayRule::Amplify {
+                    target: Emotion::Joy,
+                    factor: bad,
+                },
+                DisplayRule::DeAmplify {
+                    target: Emotion::Frustration,
+                    factor: bad,
+                },
+                DisplayRule::Mask {
+                    source: Emotion::Joy,
+                    replacement: Emotion::Trust,
+                    replacement_intensity: bad,
+                },
+                DisplayRule::Qualify {
+                    qualifier: Emotion::Interest,
+                    intensity: bad,
+                },
+            ];
+            for rule in rules {
+                let mut reg = emotional_state();
+                let before = reg.expressed.clone();
+                apply_display_rules(
+                    &mut reg,
+                    &CulturalContext::new("bad").with_rule(rule.clone()),
+                );
+                for &e in Emotion::ALL {
+                    let (b, a) = (before.get(e), reg.expressed.get(e));
+                    assert!(a.is_finite(), "{rule:?}: {e} = {a}");
+                    assert!((a - b).abs() < f32::EPSILON, "{rule:?}: {e} {b} → {a}");
+                }
+            }
+        }
+        // Infinite amplify on a zero dimension used to produce NaN (0 × ∞).
+        let mut reg = emotional_state();
+        apply_display_rules(
+            &mut reg,
+            &CulturalContext::new("inf").with_rule(DisplayRule::Amplify {
+                target: Emotion::Trust,
+                factor: f32::INFINITY,
+            }),
+        );
+        assert!(reg.expressed.trust.is_finite());
     }
 
     #[test]

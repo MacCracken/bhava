@@ -16,15 +16,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::mood::{Emotion, MoodVector};
 use crate::regulation::RegulatedMood;
+use crate::types::clamp_or;
 
 /// A detected micro-expression — a brief involuntary display of true emotion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MicroExpression {
     /// Which emotion leaked.
     pub emotion: Emotion,
-    /// The true internal intensity.
+    /// The true internal intensity (signed, -1.0 to 1.0).
     pub true_intensity: f32,
-    /// How much actually showed through.
+    /// How much actually showed through (-1.0 to 1.0).
+    ///
+    /// Carries the same sign as `true_intensity`: suppressed sadness
+    /// (negative joy) leaks as negative joy, never as joy.
     pub expressed_intensity: f32,
     /// Duration of the leak in milliseconds (typically 50–500ms).
     pub duration_ms: u32,
@@ -82,7 +86,8 @@ pub fn detect_micro_expressions(regulated: &RegulatedMood) -> Vec<MicroExpressio
         expressions.push(MicroExpression {
             emotion,
             true_intensity: felt,
-            expressed_intensity: leak_factor,
+            // Preserve the felt direction; leak_factor itself is a magnitude.
+            expressed_intensity: leak_factor.copysign(felt).clamp(-1.0, 1.0),
             duration_ms,
         });
     }
@@ -94,9 +99,10 @@ pub fn detect_micro_expressions(regulated: &RegulatedMood) -> Vec<MicroExpressio
 ///
 /// Stress degrades emotional control, making leaks more likely and larger.
 /// Returns a multiplier: 1.0 at no stress, up to 2.0 at burnout.
+/// A NaN stress load is treated as 0.0.
 #[must_use]
 pub fn stress_leak_multiplier(stress_load: f32) -> f32 {
-    1.0 + stress_load.clamp(0.0, 1.0)
+    1.0 + clamp_or(stress_load, 0.0, 1.0, 0.0)
 }
 
 /// Apply stress-modulated micro-expression detection.
@@ -111,7 +117,7 @@ pub fn detect_micro_expressions_stressed(
     let multiplier = stress_leak_multiplier(stress_load);
     let mut expressions = detect_micro_expressions(regulated);
     for expr in &mut expressions {
-        expr.expressed_intensity = (expr.expressed_intensity * multiplier).clamp(0.0, 1.0);
+        expr.expressed_intensity = (expr.expressed_intensity * multiplier).clamp(-1.0, 1.0);
     }
     expressions
 }
@@ -147,7 +153,7 @@ pub fn detect_micro_expressions_personality(
     let combined = susceptibility * stress_mult;
     let mut expressions = detect_micro_expressions(regulated);
     for expr in &mut expressions {
-        expr.expressed_intensity = (expr.expressed_intensity * combined).clamp(0.0, 1.0);
+        expr.expressed_intensity = (expr.expressed_intensity * combined).clamp(-1.0, 1.0);
     }
     expressions
 }
@@ -219,9 +225,62 @@ mod tests {
         let reg = suppressed_state();
         let exprs = detect_micro_expressions(&reg);
         for expr in &exprs {
-            assert!(expr.expressed_intensity >= 0.0);
-            assert!(expr.expressed_intensity <= 1.0);
+            assert!((-1.0..=1.0).contains(&expr.expressed_intensity));
         }
+    }
+
+    fn suppressed_sadness() -> RegulatedMood {
+        let mut state = EmotionalState::new();
+        state.stimulate(Emotion::Joy, -0.8);
+        let mut reg = RegulatedMood::from_state(&state);
+        reg.regulate(
+            RegulationStrategy::Suppress {
+                target: Emotion::Joy,
+                strength: 0.9,
+            },
+            1.0,
+        );
+        reg
+    }
+
+    #[test]
+    fn test_suppressed_sadness_leaks_negative() {
+        let reg = suppressed_sadness();
+        let exprs = detect_micro_expressions(&reg);
+        let joy = exprs
+            .iter()
+            .find(|e| e.emotion == Emotion::Joy)
+            .expect("joy should leak");
+        assert!(joy.true_intensity < 0.0);
+        assert!(
+            joy.expressed_intensity < 0.0,
+            "sadness must not leak as joy: {}",
+            joy.expressed_intensity
+        );
+        assert!(joy.expressed_intensity >= -1.0);
+        assert!(leak_vector(&exprs).joy < 0.0);
+
+        for e in detect_micro_expressions_stressed(&reg, 1.0) {
+            if e.emotion == Emotion::Joy {
+                assert!(e.expressed_intensity < 0.0);
+                assert!(e.expressed_intensity >= -1.0);
+            }
+        }
+    }
+
+    #[cfg(feature = "traits")]
+    #[test]
+    fn test_suppressed_sadness_personality_keeps_sign() {
+        let reg = suppressed_sadness();
+        let p = crate::traits::PersonalityProfile::new("p");
+        let exprs = detect_micro_expressions_personality(&reg, 0.5, &p);
+        let joy = exprs.iter().find(|e| e.emotion == Emotion::Joy).unwrap();
+        assert!(joy.expressed_intensity < 0.0);
+    }
+
+    #[test]
+    fn test_stress_leak_multiplier_nan() {
+        assert!((stress_leak_multiplier(f32::NAN) - 1.0).abs() < f32::EPSILON);
     }
 
     #[test]

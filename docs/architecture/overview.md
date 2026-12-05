@@ -55,14 +55,17 @@ bhava
 | `mood` | yes | — | Emotional state vectors with decay, triggers, history, baselines |
 | `archetype` | yes | — | Identity hierarchy, templates, validation, spirit, crew composition |
 | `sentiment` | yes | mood | Sentiment analysis with negation, intensity, configurable lexicons |
-| `presets` | no | traits, archetype | Built-in personality templates (BlueShirtGuy, T.Ron, Friday, Oracle, Scout) |
+| `presets` | no | traits, archetype | Built-in personality templates (AGNOS, T.Ron) |
 | `instinct` | no | mood, traits, jantu | Jantu creature behavior bridge (15 functions) |
 | `psychology` | no | mood, traits, bodh | Bodh psychology math bridge (14 functions) |
 | `sociology` | no | mood, sangha | Sangha sociology math bridge (12 functions) |
 | `physiology` | no | mood, sharira | Sharira body/biomechanics bridge (12 functions) |
 | `microbiology` | no | mood, jivanu | Jivanu microbial/immune bridge (10 functions) |
-| `ai` | no | traits, mood, archetype, sentiment, reqwest, tokio, serde_json | Prompt composition, sentiment feedback, metadata |
+| `atomic_time` | no | mood, tanmatra | Tanmatra atomic-time bridge (simulation clock, time context) |
+| `neuroscience` | no | mood, mastishk | Mastishk neurotransmitter bridge (brain chemistry → mood/stress/energy) |
+| `ai` | no | traits, mood, archetype, sentiment, reqwest (no default features) | Prompt composition, sentiment feedback, metadata |
 | `sqlite` | no | traits, mood, archetype, sentiment, rusqlite, serde_json | SQLite persistence |
+| `tracing` | no | tracing | Structured spans via `tracing::instrument` |
 | `full` | — | all of the above | Enable everything |
 
 ## Design Principles
@@ -70,7 +73,7 @@ bhava
 - **Deterministic output**: Prompt composition iterates traits in fixed `TraitKind::ALL` order via `[TraitLevel; 15]` array
 - **Cosine similarity**: Compatibility scoring measures behavioral pattern direction, not magnitude
 - **`#[must_use]`**: Pure functions annotated to prevent accidental value drops
-- **Zero network I/O in core**: All core modules are pure computation; network deps are behind the `ai` feature flag
+- **Zero network I/O**: All modules are pure computation. The `ai` feature only exposes `reqwest::Error` through `BhavaError::Network`; bhava itself opens no connections
 - **Clamped values**: Mood dimensions are always clamped to [-1.0, 1.0]; decay factors to [0.0, 1.0]
 - **Minimal allocations**: Prompt builders use `write!`/`writeln!` directly into Strings; static slices where possible
 - **Serde everywhere**: All public types are serializable for persistence and network transport
@@ -247,9 +250,11 @@ Microbiology (jivanu):
 | `sangha` | Sociology math — contagion, networks, influence, coalitions (sociology feature only) |
 | `sharira` | Body/biomechanics — fatigue, muscles, gait, balance, allometry (physiology feature only) |
 | `jivanu` | Microbiology — SIR/SEIR, metabolism, pharmacokinetics, immune (microbiology feature only) |
-| `reqwest` | HTTP client (ai feature only) |
-| `tokio` | Async runtime (ai feature only) |
-| `serde_json` | JSON handling (ai + sqlite features) |
+| `tanmatra` | Atomic time / simulation clock (atomic_time feature only) |
+| `mastishk` | Neurotransmitter dynamics (neuroscience feature only) |
+| `tracing` | Structured logging spans (tracing feature only) |
+| `reqwest` | Error type for `BhavaError::Network` only, no default features (ai feature only) |
+| `serde_json` | JSON handling (sqlite feature) |
 | `rusqlite` | SQLite database (sqlite feature only) |
 
 ## Consumers

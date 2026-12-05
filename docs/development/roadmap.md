@@ -8,7 +8,7 @@ Bhava owns personality modeling, emotional state, and sentiment analysis for AGN
 
 ## Status
 
-**v2.0.0 in development**. 44 modules, 1331 tests, 168 benchmarks, zero unsafe, zero unwrap. Completed versions in [CHANGELOG.md](../../CHANGELOG.md).
+**v2.1.0** (2026-12-04) — P(-1) hardening pass on top of v2.0.0 (2026-04-01). 44 modules, 1487 tests, 170 benchmarks, `forbid(unsafe_code)`, zero unwrap in library code, MSRV 1.100. Completed versions in [CHANGELOG.md](../../CHANGELOG.md).
 
 ## Research
 
@@ -36,6 +36,40 @@ Bhava owns personality modeling, emotional state, and sentiment analysis for AGN
 ~~**Core engine**~~ ✓ — 12 signs, 4 elements, 3 modalities, 14 planets, 6 aspect types. `NatalChart` builder with `manifest()` producing full `ManifestedProfile`. 12 planetary modifier functions, aspect detection + cross-module effects. Sub-microsecond full chart manifestation (~923 ns). Pluto (appraisal) and Chiron (regulation) deferred — target modules lack config structs.
 
 See detailed design below for future extensions (houses, transits, Chinese zodiac, deep sky).
+
+## v3.0 — Deferred from the 2026-12 Audit
+
+Findings from the 2026-12 P(-1) audit that need a breaking change or a model decision. Everything
+non-breaking was fixed in v2.1.0 (see CHANGELOG).
+
+### Breaking API changes
+- **chrono → jiff** — chrono is unmaintained (RUSTSEC-2026-0543, ignored in `deny.toml`). `DateTime<Utc>` appears in public fields and signatures across mood, belief, preference, rhythm, circadian, active_hours, aesthetic, affective.
+- **Remove `BhavaError::Network(reqwest::Error)`** and the `reqwest` dependency — bhava performs no I/O; the variant is never produced.
+- **`#[non_exhaustive]`** on `TraitLevel`, `CosmicArchetype`, `IdentityLayer`, `ValidationError` (CLAUDE.md rule; adding it breaks exhaustive matches). `ValidationError` should also implement `std::error::Error`.
+- **`ArchetypeTemplate`** derives `Deserialize` with `&'static str` fields (only deserializable from `'static` input) → `Cow<'static, str>` or drop `Deserialize`.
+- **storage** — `load_*` return `Option<T>` and conflate "not found" with DB/decode errors → `Result<Option<T>>`; add `delete_*`/`prune_snapshots`; `PRAGMA user_version` migrations; document `SqliteStore: !Sync`.
+- **Remove deprecated** `environment::apply_environment` and `neuroscience::apply_brain_state` (compounding; replaced by `environment_adjusted` / `brain_adjusted`).
+- **sociology** — `method: &str` aggregation selector → enum (typos silently compute the mean).
+- **Missing docs** — 144 public items lack rustdoc; then enable `missing_docs = "warn"` in `[lints.rust]`.
+
+### Model-accuracy decisions (behavior changes)
+- **ACT-R** base-level activation omits the `ln(1/(1−d))` term of Anderson's optimized-learning equation (activations ~0.69 low at d = 0.5); Hebbian boost never decays; spreading activation is O(links × entries).
+- **circadian** — curve trough sits at ~00:10, not the physiological ~04:00; no Borbély Process S (sleep pressure).
+- **flow** — no exit hysteresis band (entry and exit share thresholds; flicker at the boundary breaks flow).
+- **intuition** — 3-source convergence uses a geometric mean, so a third confirming source can *lower* confidence; consider noisy-OR.
+- **preference** — α = 1/(1+n) is a cumulative mean, not the documented EMA; old preferences become frozen. Add an α floor.
+- **affective** — "granularity" is single-snapshot entropy (emodiversity, Quoidbach 2014), not Barrett's ICC-based granularity → rename or reimplement.
+- **appraisal** — OCC `Relief` / `Disappointment` are never produced (needs a prior-expectation input).
+- **psychology** — `mood_congruent_bias` only ever boosts recall (incongruent memories still get +10%).
+- **rhythm** — seasonal rhythm uses calendar day-of-year, so `year_length_days` cannot accelerate smoothly; needs an epoch.
+- **environment** — `pressure_hpa` is treated as sea-level pressure; optionally reduce station pressure using `altitude_m`.
+- **neuroscience** — `BrainMoodEffect::burnout` is computed but not consumed.
+- **aesthetic** — `AestheticExposure.tag` is ignored; `crystallize_beliefs` reinforces on every call while |valence| > 0.6.
+- **actr / belief / aesthetic perf** — `tag_to_trait` and `WorldModel::update_from_beliefs` lowercase per call; `check_insight` is O(self × world).
+
+### Hardening follow-ups
+- **ai** — untrusted `spirit` text is spliced into the system prompt without delimiting (threat model assigns sanitization to consumers; consider a fenced section).
+- **monitor** — `results()` retains every sentence until `reset()`; consider running aggregates.
 
 ## Future Features (post-v2.0)
 

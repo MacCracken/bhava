@@ -9,20 +9,20 @@
 
 Shared personality and emotional state system for AI agents, game NPCs, and any entity that needs expressive behavior. Extracted from SecureYeoman's soul/brain architecture.
 
-**15-trait personalities, PAD mood vectors, cosine similarity, sentiment analysis, identity archetypes, relationship graphs, energy/circadian/flow systems, EQ, cultural display rules, ACT-R activation, preference learning, belief system, intuition engine, aesthetic attribution, psychology math bridge (bodh), sociology math bridge (sangha), physiology bridge (sharira), microbiology bridge (jivanu)** — zero `unsafe`, 4 core deps, 1117 tests.
+**15-trait personalities, PAD mood vectors, cosine similarity, sentiment analysis, identity archetypes, relationship graphs, energy/circadian/flow systems, EQ, cultural display rules, ACT-R activation, preference learning, belief system, intuition engine, aesthetic attribution, psychology math bridge (bodh), sociology math bridge (sangha), physiology bridge (sharira), microbiology bridge (jivanu)** — zero `unsafe` (`forbid(unsafe_code)`), 3 core deps, 1487 tests.
 
 ## Installation
 
 ```toml
 [dependencies]
-bhava = "1.0"
+bhava = "2"
 ```
 
 Default features: `traits`, `mood`, `archetype`, `sentiment`.
 
-Optional: `presets`, `ai`, `sqlite`, `instinct`, `psychology`, `sociology`, `tracing`.
+Optional: `presets`, `ai`, `sqlite`, `instinct`, `psychology`, `sociology`, `physiology`, `microbiology`, `atomic_time`, `neuroscience`, `tracing`.
 
-MSRV: **1.89** (Rust edition 2024).
+MSRV: **1.100** (Rust edition 2024).
 
 ## Features
 
@@ -40,6 +40,8 @@ MSRV: **1.89** (Rust edition 2024).
 | `sociology` | no | Sangha sociology math bridge (12 functions) |
 | `physiology` | no | Sharira body/biomechanics bridge (12 functions) |
 | `microbiology` | no | Jivanu microbial/immune bridge (10 functions) |
+| `atomic_time` | no | Tanmatra atomic-time bridge (simulation clock, time context) |
+| `neuroscience` | no | Mastishk neurotransmitter bridge (brain chemistry → mood/stress/energy) |
 | `tracing` | no | Structured observability via `tracing::instrument` |
 | `full` | no | All features enabled |
 
@@ -150,7 +152,7 @@ let full_prompt = compose_identity_prompt(&identity);
 - [Architecture Overview](docs/architecture/overview.md) — module map, data flows, design principles
 - [Mathematical Reference](docs/architecture/math.md) — all algorithms and formulas
 - [Usage Guide](docs/guides/usage.md) — patterns, philosophy, code examples
-- [Testing Guide](docs/guides/testing.md) — 1117 tests, testing patterns
+- [Testing Guide](docs/guides/testing.md) — 1487 tests, testing patterns
 - [Roadmap](docs/development/roadmap.md) — v1.0 status, future features
 - [Threat Model](docs/development/threat-model.md) — attack surface, mitigations, privilege model
 - [Dependency Watch](docs/development/dependency-watch.md) — dependency tracking and upgrade notes

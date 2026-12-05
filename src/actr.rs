@@ -77,7 +77,11 @@ pub struct HebbianLink {
 }
 
 /// Capacity-bounded collection of activation entries with Hebbian links.
+///
+/// Deserialization enforces capacity ≥ 1, truncates entries beyond capacity
+/// and links beyond `capacity × 4`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "ActivationStoreRaw")]
 pub struct ActivationStore {
     entries: Vec<ActivationEntry>,
     links: Vec<HebbianLink>,
@@ -86,6 +90,33 @@ pub struct ActivationStore {
     pub decay: f64,
     /// Recency bonus half-life in seconds (default 300.0 = 5 minutes).
     pub recency_half_life: f64,
+}
+
+/// Unvalidated wire form of [`ActivationStore`].
+#[derive(Deserialize)]
+struct ActivationStoreRaw {
+    entries: Vec<ActivationEntry>,
+    links: Vec<HebbianLink>,
+    capacity: usize,
+    decay: f64,
+    recency_half_life: f64,
+}
+
+impl From<ActivationStoreRaw> for ActivationStore {
+    fn from(raw: ActivationStoreRaw) -> Self {
+        let capacity = raw.capacity.max(1);
+        let mut entries = raw.entries;
+        entries.truncate(capacity);
+        let mut links = raw.links;
+        links.truncate(capacity.saturating_mul(4));
+        Self {
+            entries,
+            links,
+            capacity,
+            decay: raw.decay,
+            recency_half_life: raw.recency_half_life,
+        }
+    }
 }
 
 impl ActivationStore {
@@ -132,6 +163,10 @@ impl ActivationStore {
     ///
     /// Strength approaches 1.0 asymptotically:
     /// `s_new = s_old + delta × (1.0 - s_old)`.
+    ///
+    /// Self-links (`tag_a == tag_b`) are rejected (no-op): a chunk spreading
+    /// activation to itself would be a positive-feedback loop. A NaN `delta`
+    /// is treated as 0.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn strengthen_link(
         &mut self,
@@ -141,7 +176,14 @@ impl ActivationStore {
     ) {
         let tag_a = tag_a.into();
         let tag_b = tag_b.into();
-        let delta = delta.clamp(0.0, 1.0);
+        if tag_a == tag_b {
+            return;
+        }
+        let delta = if delta.is_nan() {
+            0.0
+        } else {
+            delta.clamp(0.0, 1.0)
+        };
 
         if let Some(link) = self.links.iter_mut().find(|l| {
             (l.tag_a == tag_a && l.tag_b == tag_b) || (l.tag_a == tag_b && l.tag_b == tag_a)
@@ -151,7 +193,7 @@ impl ActivationStore {
         }
 
         // Bound link count: evict weakest link if at capacity * 4
-        let max_links = self.capacity * 4;
+        let max_links = self.capacity.saturating_mul(4);
         if self.links.len() >= max_links
             && let Some(weakest) = self
                 .links
@@ -200,15 +242,22 @@ impl ActivationStore {
 
     /// Spread activation from a source chunk through Hebbian links.
     ///
-    /// For each link from source, adds `source_activation × link_strength × 0.1`
+    /// For each link from source, adds `max(source_activation, 0) × link_strength × 0.1`
     /// to the linked entry's hebbian_boost. The 0.1 dampening factor prevents
     /// runaway activation. Hebbian boosts clamped to 0.0–5.0.
+    ///
+    /// A weakly activated source (negative base-level activation) spreads
+    /// nothing rather than draining its neighbours.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn spread_activation(&mut self, source: &str, now: f64) {
         let source_activation = match self.retrieve(source, now) {
-            Some(a) => a,
+            // f64::max also maps NaN to 0.0.
+            Some(a) => a.max(0.0),
             None => return,
         };
+        if source_activation <= 0.0 || !source_activation.is_finite() {
+            return;
+        }
 
         // Collect link targets and their boost deltas
         let boosts: Vec<(String, f64)> = self
@@ -223,6 +272,9 @@ impl ActivationStore {
                     None
                 }?;
                 let boost = source_activation * link.strength * 0.1;
+                if !boost.is_finite() {
+                    return None;
+                }
                 Some((target.clone(), boost))
             })
             .collect();
@@ -418,6 +470,66 @@ mod tests {
             after > before,
             "spread should boost target: before={before} after={after}"
         );
+    }
+
+    #[test]
+    fn test_spread_negative_source_does_not_drain() {
+        let mut store = ActivationStore::new(10);
+        store.rehearse("source", 0.0);
+        store.rehearse("target", 9_990.0);
+        store.strengthen_link("source", "target", 0.8);
+        if let Some(t) = store.entries.iter_mut().find(|e| e.tag == "target") {
+            t.hebbian_boost = 2.0;
+        }
+        let now = 10_000.0;
+        let src = store.retrieve("source", now).unwrap();
+        assert!(src < 0.0, "precondition: source activation negative: {src}");
+        let before = store.retrieve("target", now).unwrap();
+        store.spread_activation("source", now);
+        let after = store.retrieve("target", now).unwrap();
+        assert!(
+            (after - before).abs() < 1e-12,
+            "negative source must not drain: before={before} after={after}"
+        );
+    }
+
+    #[test]
+    fn test_self_link_rejected() {
+        let mut store = ActivationStore::new(10);
+        store.rehearse("a", 1.0);
+        store.strengthen_link("a", "a", 0.5);
+        assert_eq!(store.link_count(), 0);
+        let before = store.retrieve("a", 2.0).unwrap();
+        store.spread_activation("a", 2.0);
+        let after = store.retrieve("a", 2.0).unwrap();
+        assert!((after - before).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_link_cap_saturates_for_huge_capacity() {
+        let mut store = ActivationStore::new(usize::MAX);
+        store.strengthen_link("a", "b", 0.5); // must not overflow `capacity * 4`
+        assert_eq!(store.link_count(), 1);
+    }
+
+    #[test]
+    fn test_serde_enforces_capacity() {
+        let mut store = ActivationStore::new(10);
+        for i in 0..5 {
+            store.rehearse(format!("t{i}"), i as f64);
+        }
+        for i in 0..8 {
+            store.strengthen_link(format!("a{i}"), format!("b{i}"), 0.5);
+        }
+        let json = serde_json::to_string(&store)
+            .unwrap()
+            .replace("\"capacity\":10", "\"capacity\":0");
+        let mut store2: ActivationStore = serde_json::from_str(&json).unwrap();
+        assert_eq!(store2.len(), 1, "capacity 0 → 1, entries truncated");
+        assert!(store2.link_count() <= 4, "links: {}", store2.link_count());
+        // Store still works after load.
+        store2.rehearse("new", 10.0);
+        assert_eq!(store2.len(), 1);
     }
 
     #[test]

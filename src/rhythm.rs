@@ -14,6 +14,22 @@ use serde::{Deserialize, Serialize};
 
 use crate::mood::{Emotion, MoodVector};
 
+/// Minimum effective period (seconds or days, per rhythm) used at evaluation.
+///
+/// Prevents tiny periods (e.g. `1e-300` set via a pub field or serde) from
+/// producing an infinite phase and therefore NaN deltas.
+const MIN_PERIOD: f64 = 1.0;
+
+/// Validate a period: `None` for NaN / non-positive, otherwise at least [`MIN_PERIOD`].
+#[inline]
+fn effective_period(period: f64) -> Option<f64> {
+    if period.is_nan() || period <= 0.0 {
+        None
+    } else {
+        Some(period.max(MIN_PERIOD))
+    }
+}
+
 // ─── Ultradian Rhythm ───────────────────────────────────────────────────────
 
 /// 90–120 minute focus/rest cycle (Basic Rest-Activity Cycle).
@@ -61,21 +77,27 @@ impl UltradianRhythm {
     ///
     /// Returns a `MoodVector` of additive deltas. Interest and arousal
     /// oscillate in phase (high focus = high interest + moderate arousal).
-    /// Returns neutral if `period_secs` is zero or negative.
+    /// Returns neutral if `period_secs` is zero, negative or NaN, or if the
+    /// phase / amplitude is non-finite. Periods below 1 second are treated
+    /// as 1 second.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     #[inline]
     pub fn modulate(&self, now: DateTime<Utc>) -> MoodVector {
-        if self.period_secs <= 0.0 {
+        let Some(period) = effective_period(self.period_secs) else {
+            return MoodVector::neutral();
+        };
+        let t = now.timestamp() as f64;
+        let phase = std::f64::consts::TAU * t / period + self.phase_offset;
+        let wave = phase.sin() as f32;
+        let interest = wave * self.amplitude;
+        if !interest.is_finite() {
             return MoodVector::neutral();
         }
-        let t = now.timestamp() as f64;
-        let phase = std::f64::consts::TAU * t / self.period_secs + self.phase_offset;
-        let wave = phase.sin() as f32;
 
         let mut delta = MoodVector::neutral();
-        delta.set(Emotion::Interest, wave * self.amplitude);
-        delta.set(Emotion::Arousal, wave * self.amplitude * 0.6);
+        delta.set(Emotion::Interest, interest);
+        delta.set(Emotion::Arousal, interest * 0.6);
         delta
     }
 }
@@ -128,19 +150,25 @@ impl SeasonalRhythm {
     /// Compute mood modulation at the given time.
     ///
     /// Returns additive deltas for joy and interest, peaking at `peak_day`.
-    /// Returns neutral if `year_length_days` is zero or negative.
+    /// Returns neutral if `year_length_days` is zero, negative or NaN, or if
+    /// the phase is non-finite (e.g. a huge `peak_day`). Year lengths below
+    /// 1 day are treated as 1 day; `sensitivity` is clamped to 0.0..=1.0.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     #[inline]
     pub fn modulate(&self, now: DateTime<Utc>) -> MoodVector {
-        if self.year_length_days <= 0.0 {
+        let Some(year) = effective_period(self.year_length_days) else {
+            return MoodVector::neutral();
+        };
+        let day_of_year = now.ordinal0() as f64;
+        let phase = std::f64::consts::TAU * (day_of_year - self.peak_day) / year;
+        if !phase.is_finite() {
             return MoodVector::neutral();
         }
-        let day_of_year = now.ordinal0() as f64;
-        let phase = std::f64::consts::TAU * (day_of_year - self.peak_day) / self.year_length_days;
         let wave = phase.cos() as f32; // cos so peak_day = maximum
 
-        let strength = wave * self.sensitivity * 0.2;
+        let sensitivity = crate::types::clamp_or(self.sensitivity, 0.0, 1.0, 0.0);
+        let strength = wave * sensitivity * 0.2;
 
         let mut delta = MoodVector::neutral();
         delta.set(Emotion::Joy, strength);
@@ -194,7 +222,9 @@ impl BiorhythmSet {
     ///
     /// Each cycle contributes an additive delta to its target emotion.
     /// Multiple cycles targeting the same emotion sum together.
-    /// Cycles with zero or negative periods are skipped.
+    /// Cycles with zero, negative or NaN periods, or a non-finite
+    /// contribution, are skipped. Periods below 1 second are treated as
+    /// 1 second.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     #[inline]
@@ -203,12 +233,15 @@ impl BiorhythmSet {
         let mut delta = MoodVector::neutral();
 
         for cycle in &self.cycles {
-            if cycle.period_secs <= 0.0 {
+            let Some(period) = effective_period(cycle.period_secs) else {
+                continue;
+            };
+            let phase = std::f64::consts::TAU * elapsed / period;
+            let contribution = phase.sin() as f32 * cycle.amplitude;
+            if !contribution.is_finite() {
                 continue;
             }
-            let phase = std::f64::consts::TAU * elapsed / cycle.period_secs;
-            let wave = phase.sin() as f32;
-            delta.nudge(cycle.target, wave * cycle.amplitude);
+            delta.nudge(cycle.target, contribution);
         }
 
         delta
@@ -259,6 +292,26 @@ pub fn default_biorhythm(epoch: DateTime<Utc>) -> BiorhythmSet {
 /// Convenience function that sums deltas from ultradian, seasonal, and
 /// biorhythm cycles into the given mood. Values are clamped to -1.0..=1.0
 /// by `MoodVector::nudge`.
+///
+/// # Not idempotent — apply to a transient copy
+///
+/// Each `modulate` returns the *absolute* wave offset at `now` (not a rate
+/// of change), and this function adds it via `nudge`. Calling it every tick
+/// on the same persistent mood therefore accumulates offsets and drifts the
+/// mood toward saturation. Apply it to a fresh copy of the underlying mood
+/// each tick (e.g. clone the felt/baseline mood into an "expressed" vector,
+/// then call this on the clone), or apply it only once per state change.
+///
+/// ```
+/// # use bhava::mood::MoodVector;
+/// # use bhava::rhythm::{apply_rhythms, UltradianRhythm};
+/// # let underlying = MoodVector::neutral();
+/// # let now = chrono::Utc::now();
+/// let rhythm = UltradianRhythm::new();
+/// // Each tick: start from the underlying mood, never from last tick's output.
+/// let mut expressed = underlying.clone();
+/// apply_rhythms(&mut expressed, now, Some(&rhythm), None, None);
+/// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub fn apply_rhythms(
     mood: &mut MoodVector,
@@ -517,6 +570,74 @@ mod tests {
         r.period_secs = -100.0;
         let delta = r.modulate(fixed_time());
         assert!(delta.intensity() < f32::EPSILON);
+    }
+
+    // ── Non-finite phase guards ──
+
+    fn assert_all_finite(delta: &MoodVector) {
+        for &e in Emotion::ALL {
+            assert!(delta.get(e).is_finite(), "{e}: {}", delta.get(e));
+        }
+    }
+
+    #[test]
+    fn test_ultradian_tiny_period_finite() {
+        let mut r = UltradianRhythm::new();
+        r.period_secs = 1e-300;
+        assert_all_finite(&r.modulate(fixed_time()));
+        r.period_secs = f64::NAN;
+        assert!(r.modulate(fixed_time()).intensity() < f32::EPSILON);
+        r.period_secs = 5400.0;
+        r.phase_offset = f64::INFINITY;
+        let d = r.modulate(fixed_time());
+        assert_all_finite(&d);
+        assert!(d.intensity() < f32::EPSILON);
+        r.phase_offset = 0.0;
+        r.amplitude = f32::NAN;
+        assert_all_finite(&r.modulate(fixed_time()));
+    }
+
+    #[test]
+    fn test_seasonal_non_finite_guards() {
+        let mut r = SeasonalRhythm::with_sensitivity(1.0);
+        r.peak_day = 1e308;
+        let d = r.modulate(fixed_time());
+        assert_all_finite(&d);
+        assert!(d.intensity() < f32::EPSILON);
+
+        let mut r = SeasonalRhythm::with_sensitivity(1.0);
+        r.year_length_days = 1e-300;
+        assert_all_finite(&r.modulate(fixed_time()));
+        r.year_length_days = f64::NAN;
+        assert!(r.modulate(fixed_time()).intensity() < f32::EPSILON);
+
+        let mut r = SeasonalRhythm::new();
+        r.sensitivity = f32::NAN;
+        assert_all_finite(&r.modulate(fixed_time()));
+    }
+
+    #[test]
+    fn test_biorhythm_tiny_period_finite() {
+        let mut b = BiorhythmSet::new(fixed_time());
+        b.add_cycle(BiorhythmCycle {
+            period_secs: 1e-300,
+            amplitude: 0.5,
+            target: Emotion::Joy,
+        });
+        b.add_cycle(BiorhythmCycle {
+            period_secs: f64::NAN,
+            amplitude: 0.5,
+            target: Emotion::Trust,
+        });
+        b.add_cycle(BiorhythmCycle {
+            period_secs: 3600.0,
+            amplitude: f32::NAN,
+            target: Emotion::Interest,
+        });
+        let d = b.modulate(fixed_time() + chrono::Duration::hours(3));
+        assert_all_finite(&d);
+        assert!(d.trust.abs() < f32::EPSILON);
+        assert!(d.interest.abs() < f32::EPSILON);
     }
 
     // ── apply_rhythms ──

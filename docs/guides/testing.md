@@ -10,45 +10,52 @@
 
 | Module | Tests | Notes |
 |--------|-------|-------|
-| error | 12 | All 9 error variants, Result alias, Send+Sync |
-| traits | 100 | 15 trait kinds/levels, 4 groups, behaviors, profile ops, cosine similarity, OCEAN, markdown, mutation, blend, entropy |
-| mood | 126 | Emotions, decay/blend, triggers, history, classify, baseline derivation, compound effects, tone guides, contagion, damping, memory, Plutchik |
-| archetype | 42 | Layers, archetypes, validation, templates, crew composition, merge |
-| sentiment | 52 | Positive/negative/neutral/mixed, negation, intensity, configurable lexicons, sentence-level |
-| presets | 16 | All 5 presets validated with 15 traits, identity content |
-| spirit | 13 | Passions, inspirations, pains, active count, prompt composition, serde |
-| relationship | 27 | Graph CRUD, interactions, decay, allies/rivals, averages, serde |
-| appraisal | 15 | OCC emotions, builder pattern, mood delta, attribution, affinity |
+| error | 12 | All error variants, Result alias, Send+Sync |
+| types | 32 | `Normalized01`/`Balanced11`, classifier, `evict_min` NaN ordering, `clamp_or` |
+| curves | 15 | Exponential/logistic curves, NaN elapsed and parameters |
+| traits | 105 | 15 trait kinds/levels, 4 groups, behaviors, profile ops, cosine similarity, OCEAN, markdown, mutation, blend, entropy |
+| mood | 144 | Emotions, decay/blend, triggers, history, classify, baseline derivation, compound effects, tone guides, contagion, damping, memory, Plutchik |
+| archetype | 43 | Layers, archetypes, validation, templates, crew composition, merge |
+| sentiment | 63 | Positive/negative/neutral/mixed, negation, intensity, configurable lexicons, sentence-level |
+| presets | 13 | AGNOS and T.Ron presets validated with 15 traits, identity content |
+| spirit | 14 | Passions, inspirations, pains, active count, prompt composition, serde |
+| relationship | 32 | Graph CRUD, interactions, decay, allies/rivals, averages, serde |
+| appraisal | 18 | OCC emotions, builder pattern, mood delta, attribution, affinity |
 | stress | 11 | Tick, recovery, burnout, regulation effectiveness, personality-derived |
-| regulation | 9 | Suppress/reappraise/distract, effectiveness, suppression gap, serde |
-| growth | 12 | Emotion-to-pressure, decay, threshold, trait shifting, limits |
-| monitor | 15 | Feed, flush, streaming simulation, apply, summary, reset, custom config |
-| rhythm | 25 | Ultradian/seasonal/biorhythm modulate, zero-period guards, phase offsets, apply_rhythms |
-| energy | 22 | Banister tick, fitness/fatigue decay, performance sigmoid, supercompensation, personality |
-| circadian | 19 | Alertness bounds, peak/trough, post-lunch dip, chronotype shifts, UTC offset, personality |
-| flow | 28 | State machine lifecycle, conditions, build/break/refractory/re-entry, modifiers, personality |
+| regulation | 12 | Suppress/reappraise/distract, effectiveness, suppression gap, serde |
+| growth | 16 | Emotion-to-pressure, decay, threshold, trait shifting, limits |
+| monitor | 19 | Feed, flush, streaming simulation, apply, summary, reset, custom config |
+| rhythm | 28 | Ultradian/seasonal/biorhythm modulate, zero-period guards, phase offsets, apply_rhythms |
+| energy | 25 | Banister tick, fitness/fatigue decay, performance sigmoid, supercompensation, personality |
+| circadian | 23 | Alertness bounds, peak/trough, post-lunch dip, chronotype shifts, UTC offset, personality |
+| flow | 33 | State machine lifecycle, conditions, build/break/refractory/re-entry, modifiers, personality |
 | eq | 23 | 4-branch scores, overall weighted, bonuses, levels, personality-derived, prompt |
-| display_rules | 22 | All 5 rule types, felt unchanged, self-mask, negative factor, presets, distortion |
-| microexpr | 14 | Leak detection, stress modulation, personality susceptibility, leak vector |
-| affective | 13 | Complexity, granularity, inertia, variability, autocorrelation edge cases |
-| proximity | 22 | 3 falloff functions, negative distance/radius, system evaluate, serde |
-| reasoning | 11 | All 5 strategies, trait scoring, description, prompt composition |
-| salience | 17 | Urgency/importance scoring, levels, memory salience, filter, weighted recall |
-| actr | 19 | Base-level, recency, rehearse, Hebbian links, spread activation, capacity, orphan cleanup |
-| preference | 20 | EMA update, alpha decay, convergence, eviction, bias, personality |
-| active_hours | 16 | Window ranges, midnight wrap, timezone, schedules, zero-width |
-| ai | 16 | System prompt composition, sentiment feedback, metadata, outcomes |
-| storage | 12 | SQLite CRUD for all types, snapshots, full-agent persistence |
-| belief | 50 | Schema theory, 4 belief kinds, conviction, decay, coherence, SelfModel, WorldModel, InsightEvent, shadow beliefs |
-| belief_emotion | 20 | Personal/social classification, emotion-to-belief mapping, suppression-aware creation |
-| intuition | 25 | Signal synthesis, 5 knowing layers, convergence algorithm, shadow signals, active_layer |
-| aesthetic | 20 | 5 dimensions, mere-exposure, crystallization, trait pressure, mood shift |
-| compat | 46 | Jantu bridge: threat response, stress, instincts, contagion, habituation, genome, signals |
-| psychology | 28 | Bodh bridge: affect conversion, classify, appraisal, regulation, psychometrics, ACT-R, Yerkes-Dodson, attribution |
-| sociology | 25 | Sangha bridge: Hatfield contagion, propagation, clustering, Dunbar, conformity, loafing, groupthink, Shapley |
+| display_rules | 23 | All 5 rule types, felt unchanged, self-mask, negative factor, presets, distortion |
+| microexpr | 17 | Leak detection, stress modulation, personality susceptibility, leak vector |
+| affective | 16 | Complexity, granularity, inertia, variability, autocorrelation edge cases |
+| proximity | 24 | 3 falloff functions, negative distance/radius, system evaluate, serde |
+| reasoning | 12 | All 5 strategies, trait scoring, description, prompt composition |
+| salience | 21 | Urgency/importance scoring, levels, memory salience, filter, weighted recall |
+| actr | 23 | Base-level, recency, rehearse, Hebbian links, spread activation, capacity, orphan cleanup |
+| preference | 24 | EMA update, alpha decay, convergence, eviction, bias, personality |
+| active_hours | 18 | Window ranges, midnight wrap, timezone, schedules, zero-width |
+| ai | 17 | System prompt composition, sentiment feedback, metadata, outcomes |
+| storage | 17 | SQLite CRUD for all types, snapshots, full-agent persistence |
+| belief | 76 | Schema theory, 4 belief kinds, conviction, decay, coherence, SelfModel, WorldModel, InsightEvent, shadow beliefs; emotion→belief mapping, self-tag→trait aliases |
+| intuition | 26 | Signal synthesis, 5 knowing layers, convergence algorithm, shadow signals, active_layer |
+| aesthetic | 38 | 5 dimensions, mere-exposure, crystallization, trait pressure, mood shift |
+| environment | 28 | Weather/temperature/light/noise effects, heat index, `environment_adjusted` non-compounding |
+| atomic_time | 21 | Tanmatra time contexts, delta across pause, hour-of-day wrap, rate-scale guards |
+| neuroscience | 22 | Mastishk brain chemistry → mood/stress/energy, `brain_adjusted`, NaN neutrality |
+| compat | 48 | Jantu bridge: threat response, stress, instincts, contagion, habituation, genome, signals |
+| psychology | 32 | Bodh bridge: affect conversion, classify, appraisal, regulation, psychometrics, ACT-R, Yerkes-Dodson, attribution |
+| sociology | 31 | Sangha bridge: Hatfield contagion, propagation, clustering, Dunbar, conformity, loafing, groupthink, Shapley |
+| physiology | 31 | Sharira bridge: fatigue, pain, gait, heart-rate arousal bounds |
+| microbiology | 23 | Jivanu bridge: SIR, herd safety range, drug effects, NaN safety |
+| zodiac | 93 | Signs, elements, modalities, natal chart manifestation, aspects, strength sanitizing |
 | integration | 35 | Cross-module: preset-to-prompt, sentiment-to-mood, triggers-to-history, templates-to-validation, crew, relationships, monitor, store |
-| doc | 42 | Doc-tests across compat (16), psychology (14), sociology (12) |
-| **Total** | **1051** | 974 unit + 35 integration + 42 doc |
+| doc | 90 | Doc-tests across public APIs (1 ignored) |
+| **Total** | **1487** | 1362 unit + 35 integration + 90 doc (`cargo test --all-features`, Rust 1.100) |
 
 ## Running Tests
 
@@ -135,3 +142,19 @@ make bench    # or ./scripts/bench-history.sh
 8. **Cosine similarity properties**: identical profiles → 1.0, opposite → 0.0, same-direction-different-magnitude → >0.9, orthogonal → ~0.5
 9. **Compound effects**: warm+funny → playful boost verified against baseline-only derivation
 10. **Feedback scaling**: sentiment feedback at scale 0.0 is a no-op, scale 1.0 > scale 0.5 in effect
+
+## Robustness Regression Pattern
+
+The 2026-12 audit added regression tests for every repaired defect. Two
+recurring shapes:
+
+- **Non-finite inputs** — feed `f32::NAN` / `f32::INFINITY` into every public
+  entry point (setters, constructors, bridge functions, serde payloads) and
+  assert the result is finite and in its documented range, or that state is
+  unchanged. See [ADR-007](../adr/007-non-finite-input-policy.md).
+- **Serde invariants** — deserialize payloads that violate a constructor's
+  invariant (over-capacity stores, `capacity: 0`, out-of-range mood values)
+  and assert the loaded value is normalized.
+
+In `src/mood/tests.rs` and a few other modules these tests are prefixed
+`audit_`, so `cargo test --all-features audit_` runs that subset.

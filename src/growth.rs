@@ -12,6 +12,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::appraisal::AppraisedEmotion;
 use crate::traits::{PersonalityProfile, TraitKind, TraitLevel};
+use crate::types::clamp_or;
+
+/// Minimum effective growth threshold (matches [`GrowthLedger::with_params`]).
+const MIN_THRESHOLD: f32 = 0.1;
 
 /// Tracks accumulated trait pressure from experiences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -19,8 +23,13 @@ pub struct GrowthLedger {
     /// Accumulated pressure per trait dimension (positive = push higher, negative = push lower).
     pressure: [f32; TraitKind::COUNT],
     /// How much pressure is needed to shift a trait one level.
+    ///
+    /// Values below 0.1 (or NaN) are treated as 0.1 at use, matching
+    /// [`with_params`](Self::with_params).
     pub threshold: f32,
     /// How fast pressure decays if not reinforced (0.0–1.0 per tick).
+    ///
+    /// Clamped to 0.0–1.0 at use; NaN is treated as 0.0 (no decay).
     pub decay_rate: f32,
 }
 
@@ -46,8 +55,8 @@ impl GrowthLedger {
     pub fn with_params(threshold: f32, decay_rate: f32) -> Self {
         Self {
             pressure: [0.0; TraitKind::COUNT],
-            threshold: threshold.max(0.1),
-            decay_rate: decay_rate.clamp(0.0, 1.0),
+            threshold: threshold.max(MIN_THRESHOLD),
+            decay_rate: clamp_or(decay_rate, 0.0, 1.0, 0.0),
         }
     }
 
@@ -61,8 +70,13 @@ impl GrowthLedger {
     /// - Joy → Warmth+, Humor+
     /// - Fear → RiskTolerance-, Confidence-
     /// - Admiration → Empathy+, Curiosity+
+    ///
+    /// Non-finite intensities are ignored.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_emotion(&mut self, emotion: AppraisedEmotion, intensity: f32) {
+        if !intensity.is_finite() {
+            return;
+        }
         let mappings: &[(TraitKind, f32)] = match emotion {
             AppraisedEmotion::Pride => &[(TraitKind::Confidence, 0.5), (TraitKind::Autonomy, 0.3)],
             AppraisedEmotion::Shame => {
@@ -101,8 +115,13 @@ impl GrowthLedger {
     }
 
     /// Apply raw pressure to a specific trait.
+    ///
+    /// Non-finite amounts (NaN, ±inf) are ignored.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_pressure(&mut self, kind: TraitKind, amount: f32) {
+        if !amount.is_finite() {
+            return;
+        }
         self.pressure[kind.index()] += amount;
     }
 
@@ -115,8 +134,10 @@ impl GrowthLedger {
     /// Decay all pressures (call periodically).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self) {
+        // Clamp at use: `decay_rate` is pub / deserialized and may be out of range.
+        let keep = 1.0 - clamp_or(self.decay_rate, 0.0, 1.0, 0.0);
         for p in &mut self.pressure {
-            *p *= 1.0 - self.decay_rate;
+            *p *= keep;
         }
     }
 
@@ -127,10 +148,16 @@ impl GrowthLedger {
     /// Returns the number of traits that changed.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn apply_growth(&mut self, profile: &mut PersonalityProfile) -> usize {
+        // Clamp at use: `threshold` is pub / deserialized and may bypass `with_params`.
+        let threshold = self.threshold.max(MIN_THRESHOLD);
         let mut changed = 0;
         for &kind in TraitKind::ALL {
             let p = self.pressure[kind.index()];
-            if p.abs() >= self.threshold {
+            // Zero pressure has no direction; NaN pressure is meaningless.
+            if p == 0.0 || p.is_nan() {
+                continue;
+            }
+            if p.abs() >= threshold {
                 let current = profile.get_trait(kind).numeric();
                 let direction: i8 = if p > 0.0 { 1 } else { -1 };
                 let new_val = (current + direction).clamp(-2, 2);
@@ -246,6 +273,57 @@ mod tests {
         g.apply_pressure(TraitKind::Warmth, 5.0);
         let changed = g.apply_growth(&mut p);
         assert_eq!(changed, 0); // already at max
+    }
+
+    #[test]
+    fn test_zero_threshold_does_not_shift_unpressured_traits() {
+        let mut g = GrowthLedger::new();
+        g.threshold = 0.0; // bypasses with_params (pub field / serde)
+        let mut p = PersonalityProfile::new("test");
+        let changed = g.apply_growth(&mut p);
+        assert_eq!(changed, 0);
+        for &kind in TraitKind::ALL {
+            assert_eq!(p.get_trait(kind), TraitLevel::Balanced, "{kind:?}");
+        }
+
+        g.threshold = -5.0;
+        g.apply_pressure(TraitKind::Warmth, 0.05); // below the 0.1 floor
+        assert_eq!(g.apply_growth(&mut p), 0);
+    }
+
+    #[test]
+    fn test_threshold_and_decay_clamped_after_serde() {
+        let mut v = serde_json::to_value(GrowthLedger::new()).unwrap();
+        v["threshold"] = serde_json::json!(-1.0);
+        v["decay_rate"] = serde_json::json!(2.0);
+        let mut g: GrowthLedger = serde_json::from_value(v).unwrap();
+        g.apply_pressure(TraitKind::Humor, 1.0);
+        g.decay();
+        // decay_rate 2.0 would flip the sign (×(1-2) = ×-1); clamped to 1.0 it zeroes.
+        assert!(g.get_pressure(TraitKind::Humor).abs() < f32::EPSILON);
+
+        g.decay_rate = f32::NAN;
+        g.apply_pressure(TraitKind::Humor, 1.0);
+        g.decay();
+        assert!((g.get_pressure(TraitKind::Humor) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_non_finite_pressure_ignored() {
+        let mut g = GrowthLedger::new();
+        g.apply_pressure(TraitKind::Warmth, f32::NAN);
+        g.apply_pressure(TraitKind::Warmth, f32::INFINITY);
+        g.apply_emotion(AppraisedEmotion::Pride, f32::NAN);
+        g.apply_emotion(AppraisedEmotion::Pride, f32::NEG_INFINITY);
+        assert!(g.total_pressure() < f32::EPSILON);
+        assert!(g.total_pressure().is_finite());
+    }
+
+    #[test]
+    fn test_with_params_nan_decay() {
+        let g = GrowthLedger::with_params(f32::NAN, f32::NAN);
+        assert!((g.threshold - 0.1).abs() < f32::EPSILON);
+        assert!(g.decay_rate.abs() < f32::EPSILON);
     }
 
     #[test]

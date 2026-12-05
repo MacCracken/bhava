@@ -2,6 +2,9 @@ use serde::{Deserialize, Serialize};
 
 // --- Second-Order Damping ---
 
+/// Upper bound on integration sub-steps per [`DampedResponse::step`] call.
+const MAX_SUBSTEPS: u32 = 1024;
+
 /// Damped emotional response — models oscillatory or smooth return to baseline.
 ///
 /// - `zeta < 1.0` → underdamped (oscillatory, neurotic agents)
@@ -38,12 +41,35 @@ impl DampedResponse {
     }
 
     /// Step the simulation forward by `dt` seconds.
+    ///
+    /// Integrates with semi-implicit Euler, sub-stepping so each step stays
+    /// inside the integrator's stability region (a single large `dt`, e.g. a
+    /// frame hitch, would otherwise diverge to infinity). Non-positive or
+    /// non-finite `dt` is a no-op. `zeta` and `omega` are clamped at use to
+    /// `[0.01, 100]` and `[0.01, 1000]`. At most 1024 stable sub-steps run per
+    /// call; for very large `dt` only that much simulated time elapses.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn step(&mut self, dt: f32) {
-        let accel =
-            -2.0 * self.zeta * self.omega * self.velocity - self.omega * self.omega * self.position;
-        self.velocity += accel * dt;
-        self.position += self.velocity * dt;
+        if !dt.is_finite() || dt <= 0.0 {
+            return;
+        }
+        let zeta = crate::types::clamp_or(self.zeta, 0.01, 100.0, 1.0);
+        let omega = crate::types::clamp_or(self.omega, 0.01, 1000.0, 1.0);
+        let h_max = 0.5 / (omega * zeta.max(1.0));
+        if dt <= h_max {
+            // Common per-frame case: one step is already stable.
+            let accel = -2.0 * zeta * omega * self.velocity - omega * omega * self.position;
+            self.velocity += accel * dt;
+            self.position += self.velocity * dt;
+            return;
+        }
+        let steps = (dt / h_max).ceil().clamp(1.0, MAX_SUBSTEPS as f32) as u32;
+        let h = (dt / steps as f32).min(h_max);
+        for _ in 0..steps {
+            let accel = -2.0 * zeta * omega * self.velocity - omega * omega * self.position;
+            self.velocity += accel * h;
+            self.position += self.velocity * h;
+        }
     }
 
     /// Whether the response has settled (position and velocity near zero).

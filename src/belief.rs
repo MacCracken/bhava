@@ -26,8 +26,28 @@
 //! # Tag Convention
 //!
 //! - `self:confident`, `self:warm` — map to [`TraitKind`] via string match
+//!   (canonical trait keywords plus the emotion-generated self tags, see below)
 //! - `world:safe`, `world:hostile`, `world:meaningful` — map to trust/meaning signals
 //! - `other:alice:trustworthy` — entity-specific beliefs
+//!
+//! World/other tags are matched on their **last** `:`-separated segment, exactly
+//! (case-insensitive), so `other:justin:harmful` does not match the keyword `just`.
+//!
+//! # Emotion-generated self tags
+//!
+//! [`apply_emotion_to_beliefs`] creates self tags that are not trait keywords.
+//! They map onto traits as follows (`direction` multiplies the belief valence,
+//! which is negative for painful emotions):
+//!
+//! | Tag | Emotion | Trait | Direction | Effect |
+//! |-----|---------|-------|-----------|--------|
+//! | `self:capable` | Pride (+) | Confidence | +1 | Confidence ↑ |
+//! | `self:flawed` | Shame (−) | Confidence | +1 | Confidence ↓ |
+//! | `self:vulnerable` | Fear (−) | RiskTolerance | +1 | RiskTolerance ↓ |
+//! | `self:blessed` | Joy (+) | Warmth | +1 | Warmth ↑ |
+//! | `self:suffering` | Distress (−) | Warmth | +1 | Warmth ↓ (withdrawal) |
+//! | `self:unlucky` | Disappointment (−) | Skepticism | −1 | Skepticism ↑ |
+//! | `self:appreciative` | aesthetic (+) | Empathy | +1 | Empathy ↑ |
 
 use std::collections::VecDeque;
 
@@ -156,11 +176,12 @@ impl Belief {
     #[must_use]
     #[inline]
     pub fn confidence(&self) -> f32 {
-        let total = self.supporting_evidence + self.contradicting_evidence;
+        // u64 so u32::MAX + u32::MAX cannot overflow.
+        let total = u64::from(self.supporting_evidence) + u64::from(self.contradicting_evidence);
         if total == 0 {
             return 0.0;
         }
-        self.conviction * (self.supporting_evidence as f32 / total as f32)
+        self.conviction * (self.supporting_evidence as f64 / total as f64) as f32
     }
 
     /// Seconds since this belief formed.
@@ -196,10 +217,29 @@ impl Belief {
 ///
 /// Beliefs are reinforced or created from emotional evidence. When capacity is
 /// reached, the belief with the lowest conviction is evicted.
+///
+/// Deserialization enforces capacity ≥ 1 and truncates beliefs beyond capacity.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "BeliefSystemRaw")]
 pub struct BeliefSystem {
     beliefs: Vec<Belief>,
     capacity: usize,
+}
+
+/// Unvalidated wire form of [`BeliefSystem`].
+#[derive(Deserialize)]
+struct BeliefSystemRaw {
+    beliefs: Vec<Belief>,
+    capacity: usize,
+}
+
+impl From<BeliefSystemRaw> for BeliefSystem {
+    fn from(raw: BeliefSystemRaw) -> Self {
+        let capacity = raw.capacity.max(1);
+        let mut beliefs = raw.beliefs;
+        beliefs.truncate(capacity);
+        Self { beliefs, capacity }
+    }
 }
 
 impl Default for BeliefSystem {
@@ -286,12 +326,17 @@ impl BeliefSystem {
     ///
     /// Shadow beliefs (high `suppression_depth`) decay at half rate —
     /// what you deny persists longer than what you acknowledge.
+    ///
+    /// `rate` and each belief's `suppression_depth` are clamped to `[0, 1]`
+    /// (NaN → 0) at use, and conviction is clamped to `[0, 1]` afterwards.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self, rate: f32) {
-        let rate = rate.clamp(0.0, 1.0);
+        use crate::types::clamp_or;
+        let rate = clamp_or(rate, 0.0, 1.0, 0.0);
         for belief in &mut self.beliefs {
-            let effective_rate = rate * (1.0 - belief.suppression_depth * 0.5);
-            belief.conviction *= 1.0 - effective_rate;
+            let depth = clamp_or(belief.suppression_depth, 0.0, 1.0, 0.0);
+            let effective_rate = rate * (1.0 - depth * 0.5);
+            belief.conviction = clamp_or(belief.conviction * (1.0 - effective_rate), 0.0, 1.0, 0.0);
         }
         self.beliefs
             .retain(|b| b.conviction >= 0.01 || b.supporting_evidence >= 2);
@@ -309,10 +354,11 @@ impl BeliefSystem {
         }
 
         // O(n) single-pass: count positive/negative/total per kind.
+        // u64 throughout: n·(n−1)/2 overflows u32 at n ≈ 92 682.
         const N_KINDS: usize = 4;
-        let mut kind_counts = [0u32; N_KINDS];
-        let mut pos_counts = [0u32; N_KINDS];
-        let mut neg_counts = [0u32; N_KINDS];
+        let mut kind_counts = [0u64; N_KINDS];
+        let mut pos_counts = [0u64; N_KINDS];
+        let mut neg_counts = [0u64; N_KINDS];
 
         for belief in &self.beliefs {
             let idx = match belief.kind {
@@ -329,22 +375,23 @@ impl BeliefSystem {
             }
         }
 
-        let mut contradictions = 0u32;
-        let mut total_pairs = 0u32;
+        let mut contradictions = 0u64;
+        let mut total_pairs = 0u64;
 
         for i in 0..N_KINDS {
             let n = kind_counts[i];
             if n < 2 {
                 continue;
             }
-            total_pairs += n * (n - 1) / 2;
-            contradictions += pos_counts[i] * neg_counts[i];
+            total_pairs = total_pairs.saturating_add(n.saturating_mul(n - 1) / 2);
+            contradictions =
+                contradictions.saturating_add(pos_counts[i].saturating_mul(neg_counts[i]));
         }
 
         if total_pairs == 0 {
             return 1.0;
         }
-        1.0 - (contradictions as f32 / total_pairs as f32).min(1.0)
+        1.0 - (contradictions as f64 / total_pairs as f64).min(1.0) as f32
     }
 
     /// Number of beliefs in the system.
@@ -439,11 +486,11 @@ impl SelfModel {
         let mut weight_sums = [0.0f32; TraitKind::COUNT];
 
         for belief in beliefs.beliefs_of_kind(BeliefKind::SelfBelief) {
-            if let Some(trait_kind) = tag_to_trait(&belief.tag) {
+            if let Some((trait_kind, direction)) = tag_to_trait(&belief.tag) {
                 let idx = trait_kind.index();
-                self.perceived_traits[idx] += belief.valence * belief.conviction;
+                self.perceived_traits[idx] += belief.valence * direction * belief.conviction;
                 weight_sums[idx] += belief.conviction;
-                self.evidence_counts[idx] += 1;
+                self.evidence_counts[idx] = self.evidence_counts[idx].saturating_add(1);
             }
         }
 
@@ -550,13 +597,26 @@ impl Default for WorldModel {
 }
 
 /// Keywords that map beliefs to the trust axis.
+///
+/// Matched exactly (case-insensitive) against the last `:`-separated segment
+/// of the tag. Includes the emotion-generated world tags `benevolent` (Joy),
+/// `hostile` (Distress), `dangerous` (Fear) and `survivable` (Relief).
 const TRUST_KEYWORDS: &[&str] = &[
     "trust",
+    "trusted",
+    "trusting",
+    "distrust",
     "safe",
+    "unsafe",
     "safety",
     "danger",
+    "dangerous",
     "threat",
+    "threatening",
     "hostile",
+    "benevolent",
+    "malevolent",
+    "survivable",
     "trustworthy",
     "untrustworthy",
     "reliable",
@@ -564,27 +624,49 @@ const TRUST_KEYWORDS: &[&str] = &[
     "secure",
     "insecure",
     "betrayal",
+    "betrayed",
     "loyal",
     "disloyal",
 ];
 
 /// Keywords that map beliefs to the meaning axis.
+///
+/// Matched exactly (case-insensitive) against the last `:`-separated segment
+/// of the tag. Includes the emotion-generated world tags `promising` (Hope)
+/// and `disappointing` (Disappointment) — whether the world fulfils
+/// expectations — and the aesthetic tag `ordered` (Harmony).
 const MEANING_KEYWORDS: &[&str] = &[
     "meaning",
     "meaningful",
+    "meaningless",
     "purpose",
     "purposeful",
+    "purposeless",
+    "promising",
+    "disappointing",
     "random",
     "chaos",
     "chaotic",
     "order",
+    "ordered",
     "orderly",
     "just",
     "unjust",
+    "justice",
+    "injustice",
     "fair",
     "unfair",
     "absurd",
 ];
+
+/// Whether the last `:`-separated segment of `tag` equals one of `keywords`
+/// (ASCII case-insensitive).
+#[inline]
+#[must_use]
+fn tag_matches_keywords(tag: &str, keywords: &[&str]) -> bool {
+    let last = tag.rsplit_once(':').map_or(tag, |(_, k)| k);
+    keywords.iter().any(|kw| last.eq_ignore_ascii_case(kw))
+}
 
 impl WorldModel {
     /// Create an empty world model with no signal.
@@ -610,12 +692,11 @@ impl WorldModel {
             .chain(beliefs.beliefs_of_kind(BeliefKind::OtherBelief));
 
         for belief in relevant {
-            let tag_lower = belief.tag.to_lowercase();
-            if TRUST_KEYWORDS.iter().any(|kw| tag_lower.contains(kw)) {
+            if tag_matches_keywords(&belief.tag, TRUST_KEYWORDS) {
                 trust_sum += belief.valence * belief.conviction;
                 trust_weight += belief.conviction;
             }
-            if MEANING_KEYWORDS.iter().any(|kw| tag_lower.contains(kw)) {
+            if tag_matches_keywords(&belief.tag, MEANING_KEYWORDS) {
                 meaning_sum += belief.valence * belief.conviction;
                 meaning_weight += belief.conviction;
             }
@@ -787,8 +868,8 @@ pub fn belief_trait_pressure(beliefs: &BeliefSystem) -> [f32; TraitKind::COUNT] 
     let mut pressure = [0.0f32; TraitKind::COUNT];
 
     for belief in beliefs.beliefs_of_kind(BeliefKind::SelfBelief) {
-        if let Some(trait_kind) = tag_to_trait(&belief.tag) {
-            let p = belief.valence * belief.conviction * TRAIT_PRESSURE_COEFF;
+        if let Some((trait_kind, direction)) = tag_to_trait(&belief.tag) {
+            let p = belief.valence * direction * belief.conviction * TRAIT_PRESSURE_COEFF;
             pressure[trait_kind.index()] += p;
         }
     }
@@ -814,6 +895,9 @@ pub fn appraisal_bias(world_model: &WorldModel) -> f32 {
 ///
 /// Checks if soul-layer content keywords match self-belief tags.
 /// Returns 0.0 (no alignment) to 1.0 (perfect alignment).
+///
+/// Requires the `archetype` feature.
+#[cfg(feature = "archetype")]
 #[must_use]
 pub fn identity_alignment(
     self_model: &SelfModel,
@@ -1112,19 +1196,39 @@ pub fn shadow_beliefs(beliefs: &BeliefSystem, threshold: f32) -> Vec<(String, f3
 // Tag-to-trait mapping helpers
 // ---------------------------------------------------------------------------
 
-/// Map a belief tag to a trait kind.
+/// Emotion-generated (and aesthetic) self tags that are not canonical trait
+/// keywords: `(keyword, trait, direction)`. See the module-level table.
+const SELF_TAG_ALIASES: &[(&str, TraitKind, f32)] = &[
+    ("capable", TraitKind::Confidence, 1.0),
+    ("flawed", TraitKind::Confidence, 1.0),
+    ("vulnerable", TraitKind::RiskTolerance, 1.0),
+    ("blessed", TraitKind::Warmth, 1.0),
+    ("suffering", TraitKind::Warmth, 1.0),
+    ("unlucky", TraitKind::Skepticism, -1.0),
+    ("appreciative", TraitKind::Empathy, 1.0),
+];
+
+/// Map a belief tag to a trait kind and a direction multiplier.
 ///
-/// Tags follow the convention `"self:<trait_keyword>"`, e.g., `"self:confident"`.
+/// Tags follow the convention `"self:<trait_keyword>"`, e.g., `"self:confident"`
+/// (direction `+1`), or one of the emotion-generated self tags in
+/// [`SELF_TAG_ALIASES`]. The trait signal is `valence × direction`.
 /// Returns `None` if the tag doesn't map to any known trait.
 #[must_use]
-fn tag_to_trait(tag: &str) -> Option<TraitKind> {
+fn tag_to_trait(tag: &str) -> Option<(TraitKind, f32)> {
     // Strip "self:" prefix if present
-    let keyword = tag.strip_prefix("self:").unwrap_or(tag).to_lowercase();
+    let keyword = tag.strip_prefix("self:").unwrap_or(tag);
 
     TraitKind::ALL
         .iter()
-        .find(|&&kind| keyword == trait_keyword(kind))
-        .copied()
+        .find(|&&kind| keyword.eq_ignore_ascii_case(trait_keyword(kind)))
+        .map(|&kind| (kind, 1.0))
+        .or_else(|| {
+            SELF_TAG_ALIASES
+                .iter()
+                .find(|(kw, _, _)| keyword.eq_ignore_ascii_case(kw))
+                .map(|&(_, kind, dir)| (kind, dir))
+        })
 }
 
 /// Canonical keyword for a trait kind, used in tag matching.
@@ -1696,6 +1800,7 @@ mod tests {
         assert!(appraisal_bias(&wm2) < 0.0);
     }
 
+    #[cfg(feature = "archetype")]
     #[test]
     fn test_identity_alignment_match() {
         let mut bs = BeliefSystem::new(32);
@@ -1716,6 +1821,7 @@ mod tests {
         assert!(alignment > 0.5, "Expected high alignment, got {alignment}");
     }
 
+    #[cfg(feature = "archetype")]
     #[test]
     fn test_identity_alignment_mismatch() {
         let mut bs = BeliefSystem::new(32);
@@ -1735,6 +1841,7 @@ mod tests {
         assert!(alignment < 0.5, "Expected low alignment, got {alignment}");
     }
 
+    #[cfg(feature = "archetype")]
     #[test]
     fn test_identity_alignment_no_soul() {
         let sm = SelfModel::new();
@@ -1806,9 +1913,15 @@ mod tests {
 
     #[test]
     fn test_tag_to_trait_valid() {
-        assert_eq!(tag_to_trait("self:confident"), Some(TraitKind::Confidence));
-        assert_eq!(tag_to_trait("self:warm"), Some(TraitKind::Warmth));
-        assert_eq!(tag_to_trait("self:brave"), Some(TraitKind::RiskTolerance));
+        assert_eq!(
+            tag_to_trait("self:confident"),
+            Some((TraitKind::Confidence, 1.0))
+        );
+        assert_eq!(tag_to_trait("self:warm"), Some((TraitKind::Warmth, 1.0)));
+        assert_eq!(
+            tag_to_trait("self:brave"),
+            Some((TraitKind::RiskTolerance, 1.0))
+        );
     }
 
     #[test]
@@ -1819,8 +1932,11 @@ mod tests {
 
     #[test]
     fn test_tag_to_trait_case_insensitive() {
-        assert_eq!(tag_to_trait("self:Confident"), Some(TraitKind::Confidence));
-        assert_eq!(tag_to_trait("self:WARM"), Some(TraitKind::Warmth));
+        assert_eq!(
+            tag_to_trait("self:Confident"),
+            Some((TraitKind::Confidence, 1.0))
+        );
+        assert_eq!(tag_to_trait("self:WARM"), Some((TraitKind::Warmth, 1.0)));
     }
 
     // ---- Emotion classification ----
@@ -2088,6 +2204,178 @@ mod tests {
         let json = serde_json::to_string(&b).unwrap();
         let b2: Belief = serde_json::from_str(&json).unwrap();
         assert!((b2.suppression_depth - 0.7).abs() < 0.001);
+    }
+
+    // ---- Audit regressions ----
+
+    #[test]
+    fn test_pride_chain_populates_self_model() {
+        use crate::appraisal::AppraisedEmotion;
+        let mut bs = BeliefSystem::new(32);
+        let t = now();
+        for _ in 0..50 {
+            apply_emotion_to_beliefs(&mut bs, AppraisedEmotion::Pride, 0.8, true, None, 0.0, t);
+        }
+        let mut sm = SelfModel::new();
+        sm.update_from_beliefs(&bs);
+        assert!(sm.self_clarity() > 0.0, "clarity {}", sm.self_clarity());
+        assert!(sm.perceived_trait(TraitKind::Confidence) > 0.0);
+        assert_eq!(sm.evidence_count(TraitKind::Confidence), 1);
+        let pressure = belief_trait_pressure(&bs);
+        assert!(pressure[TraitKind::Confidence.index()] > 0.0);
+    }
+
+    #[test]
+    fn test_emotion_self_tags_map_to_trait_directions() {
+        use crate::appraisal::AppraisedEmotion;
+        let cases = [
+            (AppraisedEmotion::Shame, TraitKind::Confidence, -1.0f32),
+            (AppraisedEmotion::Fear, TraitKind::RiskTolerance, -1.0),
+            (AppraisedEmotion::Joy, TraitKind::Warmth, 1.0),
+            (AppraisedEmotion::Distress, TraitKind::Warmth, -1.0),
+            (AppraisedEmotion::Disappointment, TraitKind::Skepticism, 1.0),
+        ];
+        for (emotion, kind, sign) in cases {
+            let mut bs = BeliefSystem::new(8);
+            apply_emotion_to_beliefs(&mut bs, emotion, 0.9, true, None, 0.0, now());
+            let mut sm = SelfModel::new();
+            sm.update_from_beliefs(&bs);
+            let p = sm.perceived_trait(kind);
+            assert!(p * sign > 0.0, "{emotion:?} → {kind:?}: {p}");
+        }
+        assert_eq!(
+            tag_to_trait("self:appreciative"),
+            Some((TraitKind::Empathy, 1.0))
+        );
+    }
+
+    #[test]
+    fn test_world_model_matches_last_segment_exactly() {
+        let mut bs = BeliefSystem::new(8);
+        let t = now();
+        // "justin" must not match the meaning keyword "just".
+        bs.reinforce_or_create(
+            BeliefKind::OtherBelief,
+            "other:justin:harmful",
+            -0.9,
+            "ev",
+            t,
+        );
+        let mut wm = WorldModel::new();
+        wm.update_from_beliefs(&bs);
+        assert!(!wm.has_meaning_evidence());
+        assert!(!wm.has_trust_evidence());
+
+        // Case-insensitive, last segment only.
+        bs.reinforce_or_create(
+            BeliefKind::OtherBelief,
+            "other:alice:Trustworthy",
+            0.7,
+            "ev",
+            t,
+        );
+        bs.reinforce_or_create(BeliefKind::WorldBelief, "world:dangerous", -0.5, "ev", t);
+        wm.update_from_beliefs(&bs);
+        assert!(wm.has_trust_evidence());
+    }
+
+    #[test]
+    fn test_world_model_positive_emotion_tags() {
+        use crate::appraisal::AppraisedEmotion;
+        let t = now();
+        for (emotion, trust_axis) in [
+            (AppraisedEmotion::Joy, true),    // world:benevolent
+            (AppraisedEmotion::Relief, true), // world:survivable
+            (AppraisedEmotion::Hope, false),  // world:promising
+        ] {
+            let mut bs = BeliefSystem::new(8);
+            let tag = apply_emotion_to_beliefs(&mut bs, emotion, 0.8, false, None, 0.0, t);
+            let mut wm = WorldModel::new();
+            wm.update_from_beliefs(&bs);
+            if trust_axis {
+                assert!(wm.world_trust() > 0.0, "{tag}");
+            } else {
+                assert!(wm.world_meaning() > 0.0, "{tag}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_confidence_no_overflow() {
+        let mut b = make_belief("x", BeliefKind::SelfBelief, 0.5, 0.8);
+        b.supporting_evidence = u32::MAX;
+        b.contradicting_evidence = u32::MAX;
+        let c = b.confidence();
+        assert!((c - 0.4).abs() < 1e-4, "confidence {c}");
+    }
+
+    #[test]
+    fn test_coherence_large_counts_no_overflow() {
+        // n·(n−1)/2 exceeds u32::MAX for n > 92 682.
+        let n = 93_000usize;
+        let mut bs = BeliefSystem::new(n);
+        let pos = make_belief("p", BeliefKind::SelfBelief, 0.5, 0.5);
+        let neg = make_belief("n", BeliefKind::SelfBelief, -0.5, 0.5);
+        for i in 0..n {
+            bs.beliefs
+                .push(if i % 2 == 0 { pos.clone() } else { neg.clone() });
+        }
+        let c = bs.coherence();
+        assert!((c - 0.5).abs() < 0.01, "coherence {c}");
+    }
+
+    #[test]
+    fn test_decay_clamps_suppression_and_conviction() {
+        let mut bs = BeliefSystem::new(8);
+        let mut high = make_belief("high", BeliefKind::SelfBelief, 0.5, 0.8);
+        high.suppression_depth = 5.0; // would give a negative effective rate
+        high.supporting_evidence = 5;
+        let mut low = make_belief("low", BeliefKind::SelfBelief, 0.5, 1.0);
+        low.suppression_depth = -3.0; // would give conviction < 0
+        low.supporting_evidence = 5;
+        let mut nan = make_belief("nan", BeliefKind::SelfBelief, 0.5, 0.8);
+        nan.suppression_depth = f32::NAN;
+        nan.supporting_evidence = 5;
+        bs.beliefs.extend([high, low, nan]);
+
+        bs.decay(0.9);
+        for b in &bs.beliefs {
+            assert!(
+                (0.0..=1.0).contains(&b.conviction),
+                "{}: {}",
+                b.tag,
+                b.conviction
+            );
+        }
+        // depth 5 → 1: effective rate 0.45 → 0.8 × 0.55
+        let high = bs.get("high").unwrap().conviction;
+        assert!((high - 0.44).abs() < 1e-4, "high {high}");
+        // depth −3 → 0: effective rate 0.9 → 1.0 × 0.1
+        let low = bs.get("low").unwrap().conviction;
+        assert!((low - 0.1).abs() < 1e-4, "low {low}");
+        // NaN depth → 0
+        let nan = bs.get("nan").unwrap().conviction;
+        assert!((nan - 0.08).abs() < 1e-4, "nan {nan}");
+
+        // NaN rate is a no-op.
+        bs.decay(f32::NAN);
+        assert!((bs.get("low").unwrap().conviction - 0.1).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_serde_enforces_capacity() {
+        let mut bs = BeliefSystem::new(32);
+        let t = now();
+        for i in 0..3 {
+            bs.reinforce_or_create(BeliefKind::SelfBelief, format!("self:t{i}"), 0.5, "ev", t);
+        }
+        let json = serde_json::to_string(&bs)
+            .unwrap()
+            .replace("\"capacity\":32", "\"capacity\":0");
+        let mut bs2: BeliefSystem = serde_json::from_str(&json).unwrap();
+        assert_eq!(bs2.len(), 1);
+        bs2.reinforce_or_create(BeliefKind::SelfBelief, "self:new", 0.5, "ev", t);
+        assert_eq!(bs2.len(), 1, "capacity 0 → 1 enforced on later inserts");
     }
 
     #[test]

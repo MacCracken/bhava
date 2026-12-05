@@ -15,11 +15,50 @@ pub struct EmotionalMemory {
     pub intensity: f32,
 }
 
+/// Default capacity for [`EmotionalMemoryBank::default`].
+pub const DEFAULT_MEMORY_CAPACITY: usize = 64;
+
 /// Bank of emotional memories — agents remember how things made them feel.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+///
+/// Deserialization enforces the same invariants as [`new`](Self::new):
+/// capacity is at least 1, excess memories are truncated, and non-finite
+/// intensities are reset to 0.0.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "EmotionalMemoryBankRaw")]
 pub struct EmotionalMemoryBank {
     memories: Vec<EmotionalMemory>,
     capacity: usize,
+}
+
+/// Unvalidated wire form of [`EmotionalMemoryBank`].
+#[derive(Deserialize)]
+struct EmotionalMemoryBankRaw {
+    memories: Vec<EmotionalMemory>,
+    capacity: usize,
+}
+
+impl From<EmotionalMemoryBankRaw> for EmotionalMemoryBank {
+    fn from(raw: EmotionalMemoryBankRaw) -> Self {
+        let capacity = raw.capacity.max(1);
+        let mut memories = raw.memories;
+        memories.truncate(capacity);
+        for m in &mut memories {
+            m.intensity = sanitize_intensity(m.intensity);
+        }
+        Self { memories, capacity }
+    }
+}
+
+impl Default for EmotionalMemoryBank {
+    fn default() -> Self {
+        Self::new(DEFAULT_MEMORY_CAPACITY)
+    }
+}
+
+/// Clamp an intensity to `[0, 1]`, mapping NaN to 0.0.
+#[inline]
+fn sanitize_intensity(x: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
 }
 
 impl EmotionalMemoryBank {
@@ -33,33 +72,34 @@ impl EmotionalMemoryBank {
     }
 
     /// Record an emotional memory. Overwrites if tag already exists.
+    ///
+    /// `intensity` is clamped to `[0, 1]`; NaN is stored as 0.0.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn record(&mut self, tag: impl Into<String>, mood: &MoodVector, intensity: f32) {
         let tag = tag.into();
+        let intensity = sanitize_intensity(intensity);
         if let Some(existing) = self.memories.iter_mut().find(|m| m.tag == tag) {
             existing.mood = mood.clone();
-            existing.intensity = intensity.clamp(0.0, 1.0);
+            existing.intensity = intensity;
         } else {
-            if self.memories.len() >= self.capacity {
+            let capacity = self.capacity.max(1);
+            while self.memories.len() >= capacity {
                 // Evict weakest memory
-                if let Some(weakest) = self
+                let Some(weakest) = self
                     .memories
                     .iter()
                     .enumerate()
-                    .min_by(|a, b| {
-                        a.1.intensity
-                            .partial_cmp(&b.1.intensity)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    })
+                    .min_by(|a, b| a.1.intensity.total_cmp(&b.1.intensity))
                     .map(|(i, _)| i)
-                {
-                    self.memories.swap_remove(weakest);
-                }
+                else {
+                    break;
+                };
+                self.memories.swap_remove(weakest);
             }
             self.memories.push(EmotionalMemory {
                 tag,
                 mood: mood.clone(),
-                intensity: intensity.clamp(0.0, 1.0),
+                intensity,
             });
         }
     }
@@ -78,8 +118,13 @@ impl EmotionalMemoryBank {
     }
 
     /// Decay all memory intensities.
+    ///
+    /// A NaN `rate` is ignored (no decay) rather than wiping the bank.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn decay(&mut self, rate: f32) {
+        if rate.is_nan() {
+            return;
+        }
         let r = rate.clamp(0.0, 1.0);
         self.memories.retain_mut(|m| {
             m.intensity *= 1.0 - r;
@@ -111,6 +156,9 @@ impl EmotionalMemoryBank {
         current_mood: &MoodVector,
         top_n: usize,
     ) -> Vec<&EmotionalMemory> {
+        if top_n == 0 {
+            return Vec::new();
+        }
         let mut scored: Vec<(&EmotionalMemory, f32)> = self
             .memories
             .iter()
@@ -120,7 +168,9 @@ impl EmotionalMemoryBank {
                 (m, score)
             })
             .collect();
-        scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+        // total_cmp gives a total order even if a score is NaN (sort_by may
+        // panic on an inconsistent comparator since Rust 1.81).
+        scored.sort_by(|a, b| b.1.total_cmp(&a.1));
         scored.into_iter().take(top_n).map(|(m, _)| m).collect()
     }
 
@@ -134,7 +184,7 @@ impl EmotionalMemoryBank {
         self.memories.iter().find(|m| m.tag == tag).map(|m| {
             let congruence = mood_cosine(current_mood, &m.mood);
             // Map congruence (-1..1) to amplification (0.5..1.5)
-            let amplifier = 0.5 + congruence.clamp(-1.0, 1.0) * 0.5;
+            let amplifier = 1.0 + congruence.clamp(-1.0, 1.0) * 0.5;
             let effective_intensity = (m.intensity * amplifier).clamp(0.0, 1.0);
             let mut recalled = m.mood.clone();
             for &e in Emotion::ALL {

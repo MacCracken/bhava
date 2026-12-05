@@ -56,8 +56,15 @@ pub struct Spirit {
     pub pains: Vec<Pain>,
 }
 
+/// Clamp to `[0, 1]`, mapping NaN to 0.0.
+#[inline]
+fn unit(x: f32) -> f32 {
+    if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) }
+}
+
 impl Spirit {
     /// Create an empty spirit.
+    #[must_use]
     pub fn new() -> Self {
         Self::default()
     }
@@ -73,7 +80,7 @@ impl Spirit {
         self.passions.push(Passion {
             name: name.into(),
             description: description.into(),
-            intensity: intensity.clamp(0.0, 1.0),
+            intensity: unit(intensity),
             is_active: true,
         });
     }
@@ -89,7 +96,7 @@ impl Spirit {
         self.inspirations.push(Inspiration {
             source: source.into(),
             description: description.into(),
-            impact: impact.clamp(0.0, 1.0),
+            impact: unit(impact),
             is_active: true,
         });
     }
@@ -105,12 +112,13 @@ impl Spirit {
         self.pains.push(Pain {
             trigger: trigger.into(),
             description: description.into(),
-            severity: severity.clamp(0.0, 1.0),
+            severity: unit(severity),
             is_active: true,
         });
     }
 
     /// Count of all active spirit elements.
+    #[must_use]
     pub fn active_count(&self) -> usize {
         self.passions.iter().filter(|p| p.is_active).count()
             + self.inspirations.iter().filter(|i| i.is_active).count()
@@ -118,6 +126,7 @@ impl Spirit {
     }
 
     /// Whether the spirit has any content.
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.passions.is_empty() && self.inspirations.is_empty() && self.pains.is_empty()
     }
@@ -126,6 +135,7 @@ impl Spirit {
     ///
     /// Generates markdown text suitable for the Spirit identity layer.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
+    #[must_use]
     pub fn compose_prompt(&self) -> String {
         if self.is_empty() {
             return String::new();
@@ -313,5 +323,17 @@ mod tests {
         let p2: Passion = serde_json::from_str(&json).unwrap();
         assert_eq!(p2.name, "test");
         assert!(p2.is_active);
+    }
+
+    // --- Audit regressions (2026-12) ---
+
+    #[test]
+    fn audit_nan_intensities_are_zeroed() {
+        let mut s = Spirit::new();
+        s.add_passion("p", "d", f32::NAN);
+        s.add_inspiration("i", "d", f32::NAN);
+        s.add_pain("x", "d", f32::NAN);
+        assert_eq!(s.passions[0].intensity, 0.0);
+        assert!(!s.compose_prompt().contains("NaN"));
     }
 }

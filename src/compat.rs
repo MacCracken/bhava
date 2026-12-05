@@ -51,6 +51,7 @@
 //! - [`mood_from_signal`] — received signal → mood shift
 
 use crate::mood::{Emotion, MoodVector};
+use crate::types::clamp_or;
 
 // ── Core bridges (v1.1.1) ──────────────────────────────────────────────
 
@@ -138,7 +139,7 @@ pub fn load_from_stress(stress: &jantu::stress::StressState) -> f32 {
     // acute stress contributes when resilience is low.
     let acute_contribution = stress.acute * (1.0 - stress.resilience) * 0.3;
     let chronic_contribution = stress.chronic * 0.7;
-    (acute_contribution + chronic_contribution).clamp(0.0, 1.0)
+    clamp_or(acute_contribution + chronic_contribution, 0.0, 1.0, 0.0)
 }
 
 /// Map a jantu instinct's urgency to a bhava emotion dimension and magnitude.
@@ -162,7 +163,7 @@ pub fn load_from_stress(stress: &jantu::stress::StressState) -> f32 {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn mood_shift_from_instinct(instinct: &jantu::Instinct) -> (Emotion, f32) {
-    let intensity = instinct.priority.clamp(0.0, 1.0);
+    let intensity = clamp_or(instinct.priority, 0.0, 1.0, 0.0);
     match instinct.instinct_type {
         jantu::InstinctType::Fear => (Emotion::Arousal, intensity),
         jantu::InstinctType::Aggression => (Emotion::Frustration, intensity),
@@ -181,6 +182,10 @@ pub fn mood_shift_from_instinct(instinct: &jantu::Instinct) -> (Emotion, f32) {
 
 /// Convert jantu hierarchy position to bhava dominance dimension.
 ///
+/// Maps rank `[0.0, 1.0]` linearly onto dominance `[-1.0, 1.0]`. The rank is
+/// re-clamped here because `HierarchyPosition`'s `Deserialize` impl bypasses
+/// its constructor clamp; a NaN rank maps to neutral dominance `0.0`.
+///
 /// ```
 /// use jantu::social::HierarchyPosition;
 /// use bhava::compat::dominance_from_rank;
@@ -193,9 +198,10 @@ pub fn mood_shift_from_instinct(instinct: &jantu::Instinct) -> (Emotion, f32) {
 /// ```
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
+#[inline]
 pub fn dominance_from_rank(position: jantu::HierarchyPosition) -> f32 {
     // Map [0.0, 1.0] rank to [-1.0, 1.0] dominance
-    position.value() * 2.0 - 1.0
+    clamp_or(position.value(), 0.0, 1.0, 0.5) * 2.0 - 1.0
 }
 
 /// Compute the instinct layer score for the intuition system.
@@ -222,7 +228,7 @@ pub fn dominance_from_rank(position: jantu::HierarchyPosition) -> f32 {
 #[must_use]
 pub fn instinct_layer_score(instincts: &[jantu::Instinct]) -> f32 {
     jantu::instinct::dominant_instinct(instincts)
-        .map(|i| i.priority.clamp(0.0, 1.0))
+        .map(|i| clamp_or(i.priority, 0.0, 1.0, 0.0))
         .unwrap_or(0.0)
 }
 
@@ -245,7 +251,7 @@ pub fn instinct_layer_score(instincts: &[jantu::Instinct]) -> f32 {
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn mood_from_contagion(state: jantu::contagion::EmotionalState, magnitude: f32) -> MoodVector {
-    let mag = magnitude.clamp(0.0, 1.0);
+    let mag = clamp_or(magnitude, 0.0, 1.0, 0.0);
     match state {
         jantu::contagion::EmotionalState::Fear => MoodVector {
             joy: -0.3 * mag,
@@ -313,7 +319,7 @@ pub fn mood_from_contagion(state: jantu::contagion::EmotionalState, magnitude: f
 pub fn trust_from_cohesion(cohesion: f32) -> f32 {
     // Map [0.0, 1.0] cohesion to [-0.5, 0.5] trust delta.
     // Midpoint at 0.5 cohesion → neutral.
-    cohesion.clamp(0.0, 1.0) - 0.5
+    clamp_or(cohesion, 0.0, 1.0, 0.5) - 0.5
 }
 
 /// Convert jantu territorial aggression response into a bhava mood shift.
@@ -335,7 +341,7 @@ pub fn trust_from_cohesion(cohesion: f32) -> f32 {
 #[must_use]
 #[inline]
 pub fn mood_from_territorial(response_intensity: f32) -> MoodVector {
-    let r = response_intensity.clamp(0.0, 1.0);
+    let r = clamp_or(response_intensity, 0.0, 1.0, 0.0);
     MoodVector {
         joy: -0.1 * r,
         arousal: 0.5 * r,
@@ -377,7 +383,7 @@ pub fn mood_from_territorial(response_intensity: f32) -> MoodVector {
 #[must_use]
 #[inline]
 pub fn reactivity_from_habituation(response: &jantu::habituation::StimulusResponse) -> f32 {
-    response.response_multiplier().clamp(0.0, 2.0)
+    clamp_or(response.response_multiplier(), 0.0, 2.0, 1.0)
 }
 
 /// Seed data from a jantu memory trace for bhava's ACT-R activation system.
@@ -404,8 +410,8 @@ pub fn reactivity_from_habituation(response: &jantu::habituation::StimulusRespon
 #[inline]
 pub fn actr_seed_from_memory(trace: &jantu::memory::MemoryTrace) -> (f32, f32) {
     (
-        trace.valence.clamp(-1.0, 1.0),
-        trace.strength.clamp(0.0, 1.0),
+        clamp_or(trace.valence, -1.0, 1.0, 0.0),
+        clamp_or(trace.strength, 0.0, 1.0, 0.0),
     )
 }
 
@@ -433,8 +439,8 @@ pub fn actr_seed_from_memory(trace: &jantu::memory::MemoryTrace) -> (f32, f32) {
 pub fn stress_from_landscape(perceived_risk: f32) -> f32 {
     // Nonlinear mapping: low risk is mostly ignored, high risk escalates fast.
     // Quadratic curve so background danger doesn't cause constant stress.
-    let r = perceived_risk.clamp(0.0, 1.0);
-    (r * r).clamp(0.0, 1.0)
+    let r = clamp_or(perceived_risk, 0.0, 1.0, 0.0);
+    r * r
 }
 
 /// Estimate bhava energy exertion from active jantu instinct drives.
@@ -472,7 +478,7 @@ pub fn energy_drain_from_drives(instincts: &[jantu::Instinct]) -> f32 {
     let mut total = 0.0_f32;
     let mut count = 0_u32;
     for inst in instincts {
-        let p = inst.priority.clamp(0.0, 1.0);
+        let p = clamp_or(inst.priority, 0.0, 1.0, 0.0);
         if matches!(inst.instinct_type, jantu::InstinctType::Rest) {
             // Rest reduces exertion — active rest drive means the creature
             // is trying to conserve energy.
@@ -509,7 +515,7 @@ pub fn energy_drain_from_drives(instincts: &[jantu::Instinct]) -> f32 {
 pub fn alertness_from_activity(activity_level: f32) -> f32 {
     // Direct mapping — jantu activity [0.0, 1.0] maps to bhava alertness [0.0, 1.0].
     // Apply a slight sigmoid to soften extremes.
-    let a = activity_level.clamp(0.0, 1.0);
+    let a = clamp_or(activity_level, 0.0, 1.0, 0.0);
     // Smoothstep: 3a² - 2a³ — keeps 0 and 1 fixed, smooths transitions.
     a * a * (3.0 - 2.0 * a)
 }
@@ -569,10 +575,10 @@ pub struct TraitSeeds {
 pub fn trait_seeds_from_genome(genome: &jantu::genetics::BehavioralGenome) -> TraitSeeds {
     // Use genotype values — the raw genetic potential, not environmentally expressed.
     // Normalize genome axes from [0.0, 1.0] to [-1.0, 1.0] for trait space.
-    let agg = genome.aggression.genotype.clamp(0.0, 1.0) * 2.0 - 1.0;
-    let bold = genome.boldness.genotype.clamp(0.0, 1.0) * 2.0 - 1.0;
-    let soc = genome.sociability.genotype.clamp(0.0, 1.0) * 2.0 - 1.0;
-    let expl = genome.exploration.genotype.clamp(0.0, 1.0) * 2.0 - 1.0;
+    let agg = clamp_or(genome.aggression.genotype, 0.0, 1.0, 0.5) * 2.0 - 1.0;
+    let bold = clamp_or(genome.boldness.genotype, 0.0, 1.0, 0.5) * 2.0 - 1.0;
+    let soc = clamp_or(genome.sociability.genotype, 0.0, 1.0, 0.5) * 2.0 - 1.0;
+    let expl = clamp_or(genome.exploration.genotype, 0.0, 1.0, 0.5) * 2.0 - 1.0;
 
     TraitSeeds {
         warmth: (soc * 0.8).clamp(-1.0, 1.0),
@@ -607,7 +613,12 @@ pub fn trait_seeds_from_genome(genome: &jantu::genetics::BehavioralGenome) -> Tr
 pub fn mood_from_signal(signal: &jantu::signals::Signal) -> MoodVector {
     // Effective intensity: raw intensity modulated by honesty.
     // Dishonest signals (bluffs, false alarms) have reduced impact.
-    let eff = (signal.intensity * (0.5 + signal.honesty * 0.5)).clamp(0.0, 1.0);
+    let eff = clamp_or(
+        signal.intensity * (0.5 + signal.honesty * 0.5),
+        0.0,
+        1.0,
+        0.0,
+    );
 
     match signal.function {
         jantu::signals::SignalFunction::Alarm => MoodVector {
@@ -761,6 +772,41 @@ mod tests {
     #[test]
     fn omega_negative_dominance() {
         assert!(dominance_from_rank(jantu::HierarchyPosition::new(0.1)) < 0.0);
+    }
+
+    #[test]
+    fn dominance_from_rank_clamped_and_nan_safe() {
+        // Regression: Deserialize bypasses HierarchyPosition's clamp, and
+        // f32::clamp passes NaN through, so the bridge must re-clamp.
+        let over: jantu::HierarchyPosition = serde_json::from_str("5.0").unwrap();
+        assert!((dominance_from_rank(over) - 1.0).abs() < f32::EPSILON);
+        let under: jantu::HierarchyPosition = serde_json::from_str("-3.0").unwrap();
+        assert!((dominance_from_rank(under) + 1.0).abs() < f32::EPSILON);
+        // jantu ≥ 1.2 sanitizes NaN in `new`; older versions passed it through.
+        // Either way the bridge must yield a finite dominance in [-1, 1].
+        let nan = jantu::HierarchyPosition::new(f32::NAN);
+        let d = dominance_from_rank(nan);
+        assert!(d.is_finite() && (-1.0..=1.0).contains(&d), "d={d}");
+    }
+
+    #[test]
+    fn bridges_map_nan_to_neutral() {
+        let mut stress = jantu::stress::StressState::new();
+        stress.chronic = f32::NAN;
+        assert!(load_from_stress(&stress).abs() < f32::EPSILON);
+        assert!(trust_from_cohesion(f32::NAN).abs() < f32::EPSILON);
+        assert!(stress_from_landscape(f32::NAN).abs() < f32::EPSILON);
+        assert!(alertness_from_activity(f32::NAN).abs() < f32::EPSILON);
+        let terr = mood_from_territorial(f32::NAN);
+        assert!(terr.arousal.abs() < f32::EPSILON && terr.frustration.abs() < f32::EPSILON);
+        let contagion = mood_from_contagion(jantu::contagion::EmotionalState::Fear, f32::NAN);
+        assert!(contagion.arousal.abs() < f32::EPSILON);
+        let mut nan_trace =
+            jantu::memory::MemoryTrace::new(jantu::memory::MemoryType::Threat, 0.5, 0.5);
+        nan_trace.valence = f32::NAN;
+        nan_trace.strength = f32::NAN;
+        let (v, st) = actr_seed_from_memory(&nan_trace);
+        assert!(v.abs() < f32::EPSILON && st.abs() < f32::EPSILON);
     }
 
     #[test]

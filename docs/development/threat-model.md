@@ -34,15 +34,17 @@ None. Zero `unsafe` blocks in the crate.
 
 ## Privilege Model
 
-Bhava requires no elevated privileges. It performs no I/O in core modules. The `ai` feature adds outbound HTTP only (via reqwest).
+Bhava requires no elevated privileges and performs no network I/O. The `ai` feature depends on `reqwest` (with default features disabled) solely so `BhavaError::Network` can wrap a consumer's `reqwest::Error`; bhava opens no connections. The `sqlite` feature performs local file I/O through `SqliteStore` only when the consumer constructs one.
 
 ## Design Principles
 
-- Zero `unsafe` code
-- No network I/O in core (ai feature opt-in)
-- All public types `Send + Sync` compatible
+- Zero `unsafe` code, enforced by `unsafe_code = "forbid"` in `Cargo.toml`
+- No network I/O anywhere in the crate
+- All public value types are `Send + Sync`; `SqliteStore` is `Send` but not `Sync` (it owns a `rusqlite::Connection`) — use one store per thread or wrap it in a `Mutex`
 - Minimal dependency surface (3 core deps: serde, thiserror, chrono; bridge deps are optional and feature-gated)
 - No secrets in logs or error messages
 - `#[non_exhaustive]` on all public enums for forward compatibility
-- `#[must_use]` on 37 pure functions to prevent accidental value drops
+- `#[must_use]` on pure functions to prevent accidental value drops
+- Non-finite inputs never persist: `MoodVector::set` rejects NaN, deserialization sanitizes mood vectors and store capacities, and bridge boundaries map NaN to neutral defaults (see [ADR-007](../adr/007-non-finite-input-policy.md))
+- Collections that grow implicitly on every call are capped (memory banks, active causes, regulation history, the monitor's unterminated-sentence buffer, preference/activation/belief stores). `SentimentMonitor` keeps every analyzed sentence in `results()` until `reset()` — long-lived streams should reset periodically
 - All mood/affinity/trust values clamped to safe ranges

@@ -41,9 +41,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::belief::{BeliefKind, BeliefSystem};
 use crate::eq::EqProfile;
-use crate::mood::MoodVector;
+use crate::mood::{Emotion, MoodVector};
 use crate::preference::{PreferenceBias, PreferenceStore};
 use crate::traits::TraitKind;
+use crate::types::clamp_or;
 
 /// Mere-exposure effect: aesthetic preferences decay at half the normal rate.
 const AESTHETIC_DECAY_FACTOR: f32 = 0.5;
@@ -224,10 +225,18 @@ impl AestheticProfile {
     ///
     /// The experience intensity is scaled by sensitivity — entities with
     /// higher aesthetic sensitivity register stronger responses.
+    ///
+    /// An exposure with non-finite intensity is ignored entirely (neither the
+    /// preference nor the exposure count changes).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn record_exposure(&mut self, exposure: &AestheticExposure, now: DateTime<Utc>) {
-        let scaled_intensity =
-            (exposure.intensity * (0.5 + self.sensitivity * 0.5)).clamp(-1.0, 1.0);
+        if !exposure.intensity.is_finite() {
+            #[cfg(feature = "tracing")]
+            tracing::warn!("ignoring aesthetic exposure with non-finite intensity");
+            return;
+        }
+        let sensitivity = clamp_or(self.sensitivity, 0.0, 1.0, 0.0);
+        let scaled_intensity = (exposure.intensity * (0.5 + sensitivity * 0.5)).clamp(-1.0, 1.0);
         let tag = exposure.dimension.tag_prefix();
         self.preferences.record_outcome(tag, scaled_intensity, now);
         self.exposure_counts[exposure.dimension.index()] =
@@ -250,11 +259,13 @@ impl AestheticProfile {
         self.exposure_counts[dimension.index()]
     }
 
-    /// Total aesthetic exposures across all dimensions.
+    /// Total aesthetic exposures across all dimensions (saturates at `u32::MAX`).
     #[must_use]
     #[inline]
     pub fn total_exposure(&self) -> u32 {
-        self.exposure_counts.iter().sum()
+        self.exposure_counts
+            .iter()
+            .fold(0u32, |acc, &c| acc.saturating_add(c))
     }
 
     /// Current aesthetic sensitivity.
@@ -398,28 +409,38 @@ pub fn aesthetic_trait_pressure(profile: &AestheticProfile) -> [f32; TraitKind::
 /// - Harmony -> Trust (coherence/safety) — negative intensity decreases trust
 /// - Sublimity -> Arousal (awe as high activation) — always activating regardless of sign
 /// - Meaning -> Joy + Interest blend — negative intensity decreases both
+///
+/// `sensitivity` is clamped to 0.0–1.0 (NaN → 0.0) and a non-finite
+/// intensity yields a neutral shift, so the result is always within
+/// ±0.3 per dimension.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn aesthetic_mood_shift(exposure: &AestheticExposure, sensitivity: f32) -> MoodVector {
-    let scale = exposure.intensity.clamp(-1.0, 1.0) * (0.5 + sensitivity * 0.5) * 0.3;
+    let sensitivity = clamp_or(sensitivity, 0.0, 1.0, 0.0);
+    let intensity = if exposure.intensity.is_finite() {
+        exposure.intensity.clamp(-1.0, 1.0)
+    } else {
+        0.0
+    };
+    let scale = intensity * (0.5 + sensitivity * 0.5) * 0.3;
     let mut mood = MoodVector::default();
 
     match exposure.dimension {
         AestheticDimension::Beauty => {
-            mood.joy = scale;
+            mood.set(Emotion::Joy, scale);
         }
         AestheticDimension::Novelty => {
-            mood.interest = scale;
+            mood.set(Emotion::Interest, scale);
         }
         AestheticDimension::Harmony => {
-            mood.trust = scale;
+            mood.set(Emotion::Trust, scale);
         }
         AestheticDimension::Sublimity => {
-            mood.arousal = scale.abs(); // Awe is always activating
+            mood.set(Emotion::Arousal, scale.abs()); // Awe is always activating
         }
         AestheticDimension::Meaning => {
-            mood.joy = scale * 0.5;
-            mood.interest = scale * 0.5;
+            mood.set(Emotion::Joy, scale * 0.5);
+            mood.set(Emotion::Interest, scale * 0.5);
         }
     }
 
@@ -451,7 +472,7 @@ pub fn aesthetic_intuition_signal(profile: &AestheticProfile) -> Option<(String,
 
     let dim = strongest_dim?;
     // Only surface as intuition if strong enough and entity is sensitive.
-    let signal_strength = strongest_val * profile.sensitivity;
+    let signal_strength = strongest_val * clamp_or(profile.sensitivity, 0.0, 1.0, 0.0);
     if signal_strength < 0.2 {
         return None;
     }
@@ -780,6 +801,40 @@ mod tests {
             high.joy > low.joy,
             "higher sensitivity should produce stronger mood shift"
         );
+    }
+
+    #[test]
+    fn test_mood_shift_sensitivity_clamped() {
+        let e = exposure(AestheticDimension::Beauty, 1.0);
+        let max = aesthetic_mood_shift(&e, 1.0);
+        let huge = aesthetic_mood_shift(&e, 1000.0);
+        assert!((huge.joy - max.joy).abs() < f32::EPSILON, "{}", huge.joy);
+        assert!(huge.joy <= 0.3 + f32::EPSILON);
+        let neg = aesthetic_mood_shift(&e, -50.0);
+        assert!(neg.joy >= 0.0, "negative sensitivity must not flip sign");
+        let nan = aesthetic_mood_shift(&e, f32::NAN);
+        let zero = aesthetic_mood_shift(&e, 0.0);
+        assert!((nan.joy - zero.joy).abs() < f32::EPSILON);
+        let bad = aesthetic_mood_shift(&exposure(AestheticDimension::Meaning, f32::NAN), 0.5);
+        assert!(bad.joy.abs() < f32::EPSILON && bad.interest.abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_record_exposure_ignores_non_finite() {
+        let mut p = AestheticProfile::new();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            p.record_exposure(&exposure(AestheticDimension::Beauty, bad), now());
+        }
+        assert_eq!(p.exposure_count(AestheticDimension::Beauty), 0);
+        assert_eq!(p.total_exposure(), 0);
+        assert!(p.preference(AestheticDimension::Beauty).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_total_exposure_saturates() {
+        let mut p = AestheticProfile::new();
+        p.exposure_counts = [u32::MAX; N_DIMENSIONS];
+        assert_eq!(p.total_exposure(), u32::MAX);
     }
 
     #[test]

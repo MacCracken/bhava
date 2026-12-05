@@ -190,3 +190,8 @@ pub mod store;
 pub mod storage;
 
 pub use error::BhavaError;
+
+// The `tracing` feature only instruments feature-gated modules; keep the
+// dependency "used" when it is enabled on its own.
+#[cfg(feature = "tracing")]
+use tracing as _;

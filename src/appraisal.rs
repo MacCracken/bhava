@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mood::{Emotion, MoodVector};
+use crate::types::clamp_or;
 
 /// An appraisal of an event — the agent's cognitive evaluation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,7 +83,11 @@ pub enum AppraisedEmotion {
     // Prospect emotions (desirability + likelihood)
     Hope,
     Fear,
+    /// Reserved: not yet produced by [`appraise`]. Requires tracking a prior
+    /// feared prospect that was disconfirmed.
     Relief,
+    /// Reserved: not yet produced by [`appraise`]. Requires tracking a prior
+    /// hoped-for prospect that was disconfirmed.
     Disappointment,
     // Attribution emotions (praiseworthiness of actions)
     Pride,
@@ -130,19 +135,26 @@ pub struct AppraisalResult {
 ///
 /// Optionally takes the relationship affinity toward the causal agent to
 /// modulate attribution emotions (gratitude/anger scale with affinity).
+///
+/// Events with `likelihood >= 0.7` are treated as confirmed (well-being
+/// emotions); `0.0 < likelihood < 0.7` produces prospect emotions.
+///
+/// Inputs are re-clamped to their documented ranges (the `Appraisal` fields
+/// are public and may bypass the builder): desirability, praiseworthiness
+/// and affinity to -1.0..=1.0, likelihood to 0.0..=1.0. NaN maps to 0.0.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn appraise(appraisal: &Appraisal, affinity_to_cause: Option<f32>) -> AppraisalResult {
-    let d = appraisal.desirability;
-    let p = appraisal.praiseworthiness;
-    let l = appraisal.likelihood;
-    let affinity = affinity_to_cause.unwrap_or(0.0);
+    let d = clamp_or(appraisal.desirability, -1.0, 1.0, 0.0);
+    let p = clamp_or(appraisal.praiseworthiness, -1.0, 1.0, 0.0);
+    let l = clamp_or(appraisal.likelihood, 0.0, 1.0, 0.0);
+    let affinity = clamp_or(affinity_to_cause.unwrap_or(0.0), -1.0, 1.0, 0.0);
 
     let mut emotions: Vec<(AppraisedEmotion, f32)> = Vec::new();
     let mut delta = MoodVector::neutral();
 
     // --- Well-being emotions (confirmed events) ---
-    if l > 0.7 {
+    if l >= 0.7 {
         if d > 0.1 {
             emotions.push((AppraisedEmotion::Joy, d));
             delta.joy += d * 0.6;
@@ -170,11 +182,8 @@ pub fn appraise(appraisal: &Appraisal, affinity_to_cause: Option<f32>) -> Apprai
     }
 
     // --- Confirmed prospect outcomes ---
-    if l >= 1.0 {
-        // If this was a previously feared event that didn't happen → relief
-        // If this was a previously hoped event that didn't happen → disappointment
-        // (caller signals this via desirability sign with likelihood=1.0)
-    }
+    // Relief (feared event didn't happen) and Disappointment (hoped-for event
+    // didn't happen) need prospect history and are reserved; not produced yet.
 
     // --- Attribution emotions (praiseworthiness) ---
     if p.abs() > 0.1 {
@@ -377,6 +386,70 @@ mod tests {
     fn test_appraised_emotion_display() {
         assert_eq!(AppraisedEmotion::Gratitude.to_string(), "gratitude");
         assert_eq!(AppraisedEmotion::Anger.to_string(), "anger");
+    }
+
+    #[test]
+    fn test_likelihood_boundary_is_confirmed() {
+        // Exactly 0.7 previously fell in neither the well-being (> 0.7) nor
+        // the prospect (< 0.7) branch.
+        let a = Appraisal::event("good news", 0.8).with_likelihood(0.7);
+        let r = appraise(&a, None);
+        assert!(r.emotions.iter().any(|(e, _)| *e == AppraisedEmotion::Joy));
+        assert!(!r.emotions.iter().any(|(e, _)| *e == AppraisedEmotion::Hope));
+
+        let a = Appraisal::event("bad news", -0.8).with_likelihood(0.7);
+        let r = appraise(&a, None);
+        assert!(
+            r.emotions
+                .iter()
+                .any(|(e, _)| *e == AppraisedEmotion::Distress)
+        );
+    }
+
+    #[test]
+    fn test_nan_inputs_are_neutral() {
+        let a = Appraisal {
+            event: "nan".into(),
+            desirability: f32::NAN,
+            praiseworthiness: f32::NAN,
+            likelihood: f32::NAN,
+            causal_agent: Some("x".into()),
+            is_self: false,
+        };
+        let r = appraise(&a, Some(f32::NAN));
+        assert!(r.emotions.is_empty());
+        for &e in Emotion::ALL {
+            assert!(r.mood_delta.get(e).is_finite(), "{e} not finite");
+        }
+    }
+
+    #[test]
+    fn test_out_of_range_fields_clamped() {
+        let a = Appraisal {
+            event: "huge".into(),
+            desirability: 50.0,
+            praiseworthiness: -50.0,
+            likelihood: 9.0,
+            causal_agent: Some("x".into()),
+            is_self: false,
+        };
+        let r = appraise(&a, Some(-10.0));
+        for &(_, intensity) in &r.emotions {
+            assert!((0.0..=1.0).contains(&intensity), "intensity {intensity}");
+        }
+        let joy = r
+            .emotions
+            .iter()
+            .find(|(e, _)| *e == AppraisedEmotion::Joy)
+            .map(|(_, i)| *i);
+        assert_eq!(joy, Some(1.0));
+        // Gratitude with affinity clamped to -1.0 → (1 + -1) * ... = 0.
+        let gratitude = r
+            .emotions
+            .iter()
+            .find(|(e, _)| *e == AppraisedEmotion::Gratitude)
+            .map(|(_, i)| *i);
+        assert_eq!(gratitude, Some(0.0));
     }
 
     #[test]

@@ -7,6 +7,14 @@
 use serde::{Deserialize, Serialize};
 
 use crate::mood::{Emotion, EmotionalState, MoodVector};
+use crate::types::clamp_or;
+
+/// Maximum number of strategies retained in [`RegulatedMood::strategies`].
+///
+/// Every [`RegulatedMood::regulate`] call appends the applied strategy; once
+/// this many are stored, the oldest entries are dropped so long-running
+/// agents that regulate every tick don't grow memory without bound.
+pub const MAX_STRATEGY_HISTORY: usize = 256;
 
 /// An emotion regulation strategy.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -31,7 +39,11 @@ pub struct RegulatedMood {
     pub felt: MoodVector,
     /// What the agent shows externally (may differ from felt).
     pub expressed: MoodVector,
-    /// Active regulation strategies.
+    /// Regulation strategies applied so far, oldest first.
+    ///
+    /// Capped at [`MAX_STRATEGY_HISTORY`] entries by [`regulate`](Self::regulate)
+    /// (the oldest are dropped). Parameters are stored as actually applied,
+    /// i.e. clamped to 0.0–1.0.
     pub strategies: Vec<RegulationStrategy>,
 }
 
@@ -50,34 +62,48 @@ impl RegulatedMood {
     ///
     /// Modifies the expressed mood (and felt mood for reappraisal).
     /// The `effectiveness` parameter (0.0–1.0) can be reduced by stress.
+    ///
+    /// `effectiveness` and the strategy's `strength` / `reduction` /
+    /// `decay_boost` are clamped to 0.0–1.0 (NaN → 0.0), so out-of-range
+    /// values can never invert an emotion's sign.
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn regulate(&mut self, strategy: RegulationStrategy, effectiveness: f32) {
-        let eff = effectiveness.clamp(0.0, 1.0);
-        match &strategy {
-            RegulationStrategy::Accept => {}
+        let eff = clamp_or(effectiveness, 0.0, 1.0, 0.0);
+        let strategy = match strategy {
+            RegulationStrategy::Accept => RegulationStrategy::Accept,
             RegulationStrategy::Suppress { target, strength } => {
-                let current = self.expressed.get(*target);
+                let strength = clamp_or(strength, 0.0, 1.0, 0.0);
+                let current = self.expressed.get(target);
                 let suppressed = current * (1.0 - strength * eff);
-                self.expressed.set(*target, suppressed);
+                self.expressed.set(target, suppressed);
                 // Suppression increases arousal (the effort of hiding)
                 let arousal_cost = strength * eff * 0.1;
                 self.felt
                     .set(Emotion::Arousal, self.felt.arousal + arousal_cost);
+                RegulationStrategy::Suppress { target, strength }
             }
             RegulationStrategy::Reappraise { target, reduction } => {
+                let reduction = clamp_or(reduction, 0.0, 1.0, 0.0);
                 let delta = reduction * eff;
                 // Reappraisal changes the actual feeling
-                let current = self.felt.get(*target);
+                let current = self.felt.get(target);
                 let reappraised = current * (1.0 - delta);
-                self.felt.set(*target, reappraised);
-                self.expressed.set(*target, reappraised);
+                self.felt.set(target, reappraised);
+                self.expressed.set(target, reappraised);
+                RegulationStrategy::Reappraise { target, reduction }
             }
             RegulationStrategy::Distract { decay_boost } => {
+                let decay_boost = clamp_or(decay_boost, 0.0, 1.0, 0.0);
                 let factor = decay_boost * eff;
                 // Distraction decays all non-baseline emotions
                 self.felt.decay(factor);
                 self.expressed.decay(factor);
+                RegulationStrategy::Distract { decay_boost }
             }
+        };
+        if self.strategies.len() >= MAX_STRATEGY_HISTORY {
+            let excess = self.strategies.len() + 1 - MAX_STRATEGY_HISTORY;
+            self.strategies.drain(..excess);
         }
         self.strategies.push(strategy);
     }
@@ -104,10 +130,13 @@ impl RegulatedMood {
 
 /// Derive a default regulation strategy from personality traits.
 ///
-/// - High openness/creativity → reappraisal (reframe the situation)
-/// - High formality/skepticism → suppression (hide emotions)
-/// - High patience → accept (tolerate the feeling)
-/// - Low patience + high arousal → distraction (redirect attention)
+/// Rules are checked in order (normalized trait level > 0.3 counts as high):
+/// 1. High patience → accept (tolerate the feeling)
+/// 2. High creativity (openness) → reappraisal (reframe the situation)
+/// 3. High formality → suppression (hide emotions)
+/// 4. Otherwise → distraction (redirect attention)
+///
+/// Only traits are consulted; the current arousal level is not considered.
 #[cfg(feature = "traits")]
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
@@ -229,6 +258,94 @@ mod tests {
         );
         // Full effectiveness should suppress more
         assert!(full.expressed.frustration < half.expressed.frustration);
+    }
+
+    #[test]
+    fn test_out_of_range_params_cannot_invert() {
+        let state = test_state();
+        let before = state.mood.frustration;
+        assert!(before > 0.0);
+
+        let mut reg = RegulatedMood::from_state(&state);
+        reg.regulate(
+            RegulationStrategy::Suppress {
+                target: Emotion::Frustration,
+                strength: 5.0,
+            },
+            1.0,
+        );
+        assert!(reg.expressed.frustration >= 0.0, "suppress must not invert");
+
+        let mut reg = RegulatedMood::from_state(&state);
+        reg.regulate(
+            RegulationStrategy::Reappraise {
+                target: Emotion::Frustration,
+                reduction: 3.0,
+            },
+            1.0,
+        );
+        assert!(reg.felt.frustration >= 0.0, "reappraise must not invert");
+        // Stored strategy reflects the clamped value.
+        assert!(matches!(
+            reg.strategies.last(),
+            Some(RegulationStrategy::Reappraise { reduction, .. }) if (*reduction - 1.0).abs() < f32::EPSILON
+        ));
+
+        let mut reg = RegulatedMood::from_state(&state);
+        reg.regulate(
+            RegulationStrategy::Suppress {
+                target: Emotion::Frustration,
+                strength: 0.5,
+            },
+            9.0,
+        );
+        assert!(reg.expressed.frustration >= 0.0);
+    }
+
+    #[test]
+    fn test_nan_params_are_noop() {
+        let state = test_state();
+        let mut reg = RegulatedMood::from_state(&state);
+        reg.regulate(
+            RegulationStrategy::Suppress {
+                target: Emotion::Frustration,
+                strength: f32::NAN,
+            },
+            1.0,
+        );
+        reg.regulate(
+            RegulationStrategy::Distract {
+                decay_boost: f32::NAN,
+            },
+            1.0,
+        );
+        reg.regulate(
+            RegulationStrategy::Reappraise {
+                target: Emotion::Frustration,
+                reduction: 0.5,
+            },
+            f32::NAN,
+        );
+        for &e in Emotion::ALL {
+            assert!(reg.felt.get(e).is_finite(), "felt {e} NaN");
+            assert!(reg.expressed.get(e).is_finite(), "expressed {e} NaN");
+        }
+        assert!((reg.expressed.frustration - state.mood.frustration).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_strategy_history_capped() {
+        let state = test_state();
+        let mut reg = RegulatedMood::from_state(&state);
+        for _ in 0..(MAX_STRATEGY_HISTORY + 50) {
+            reg.regulate(RegulationStrategy::Distract { decay_boost: 0.0 }, 1.0);
+        }
+        assert_eq!(reg.strategies.len(), MAX_STRATEGY_HISTORY);
+        // The initial Accept was the oldest entry and has been evicted.
+        assert!(matches!(
+            reg.strategies.first(),
+            Some(RegulationStrategy::Distract { .. })
+        ));
     }
 
     #[test]

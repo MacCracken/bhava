@@ -44,6 +44,10 @@ pub fn contagion_from_personality(profile: &crate::traits::PersonalityProfile) -
 /// Returns a mood delta to apply to the receiver's emotional state.
 /// The delta is modulated by sender expressiveness, receiver susceptibility,
 /// and the relationship affinity between them.
+///
+/// Expressiveness and susceptibility are clamped to `[0, 1]` and `affinity`
+/// to `[-1, 1]` at use (NaN → 0), so deserialized or caller-supplied values
+/// cannot amplify, invert, or NaN-poison the delta.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn compute_contagion(
@@ -52,7 +56,14 @@ pub fn compute_contagion(
     receiver_params: &ContagionParams,
     affinity: f32,
 ) -> MoodVector {
-    let strength = sender_params.expressiveness * receiver_params.susceptibility * affinity.abs();
+    let unit = |x: f32| if x.is_nan() { 0.0 } else { x.clamp(0.0, 1.0) };
+    let affinity = if affinity.is_nan() {
+        0.0
+    } else {
+        affinity.clamp(-1.0, 1.0)
+    };
+    let strength =
+        unit(sender_params.expressiveness) * unit(receiver_params.susceptibility) * affinity.abs();
     let sign = if affinity >= 0.0 { 1.0 } else { -1.0 }; // rivals invert
 
     let mut delta = MoodVector::neutral();
@@ -70,15 +81,18 @@ pub fn group_mood(members: &[&MoodVector]) -> MoodVector {
     if members.is_empty() {
         return MoodVector::neutral();
     }
-    let mut sum = MoodVector::neutral();
+    // Accumulate unclamped: clamping the running sum would saturate at ±1
+    // and bias the mean toward zero (e.g. 3 × 0.9 would average to 0.33).
+    let mut sum = [0.0f32; 6];
     for &m in members {
-        for &e in Emotion::ALL {
-            sum.set(e, sum.get(e) + m.get(e));
+        for (slot, (_, v)) in sum.iter_mut().zip(m.iter()) {
+            *slot += v;
         }
     }
     let n = members.len() as f32;
-    for &e in Emotion::ALL {
-        sum.set(e, sum.get(e) / n);
+    let mut avg = MoodVector::neutral();
+    for (&e, total) in Emotion::ALL.iter().zip(sum) {
+        avg.set(e, total / n);
     }
-    sum
+    avg
 }

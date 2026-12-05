@@ -14,20 +14,25 @@ use std::fmt;
 pub struct ActiveWindow {
     /// Start hour (0–23, inclusive).
     pub start_hour: u8,
-    /// End hour (0–23, exclusive). If end < start, wraps past midnight.
+    /// End hour (0–24, exclusive). If end < start, wraps past midnight.
+    /// `24` means "through the end of hour 23".
     pub end_hour: u8,
     /// Activation level during this window: 0.0 (dormant) to 1.0 (fully active).
     pub activation: f32,
 }
 
 impl ActiveWindow {
-    /// Create a new window (hours clamped to 0–23, activation to 0.0–1.0).
+    /// Create a new window.
+    ///
+    /// `start_hour` (inclusive) is clamped to 0–23; `end_hour` (exclusive) is
+    /// clamped to 0–24 so that `new(18, 24, …)` covers 18:00–23:59.
+    /// Activation is clamped to 0.0–1.0 (NaN → 0.0).
     #[must_use]
     pub fn new(start_hour: u8, end_hour: u8, activation: f32) -> Self {
         Self {
             start_hour: start_hour.min(23),
-            end_hour: end_hour.min(23),
-            activation: activation.clamp(0.0, 1.0),
+            end_hour: end_hour.min(24),
+            activation: crate::types::clamp_or(activation, 0.0, 1.0, 0.0),
         }
     }
 
@@ -226,8 +231,28 @@ mod tests {
     fn test_window_clamps() {
         let w = ActiveWindow::new(25, 30, 2.0);
         assert_eq!(w.start_hour, 23);
-        assert_eq!(w.end_hour, 23);
+        assert_eq!(w.end_hour, 24);
         assert!((w.activation - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_window_end_24_includes_hour_23() {
+        let w = ActiveWindow::new(18, 24, 1.0);
+        assert_eq!(w.end_hour, 24);
+        for h in 0..18 {
+            assert!(!w.contains_hour(h), "hour {h}");
+        }
+        for h in 18..24 {
+            assert!(w.contains_hour(h), "hour {h}");
+        }
+        let full = ActiveWindow::new(0, 24, 1.0);
+        assert!((0..24).all(|h| full.contains_hour(h)));
+    }
+
+    #[test]
+    fn test_window_nan_activation() {
+        let w = ActiveWindow::new(9, 17, f32::NAN);
+        assert!(w.activation.abs() < f32::EPSILON);
     }
 
     #[test]

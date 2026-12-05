@@ -13,15 +13,25 @@ use crate::archetype::{IdentityContent, compose_identity_prompt};
 use crate::mood::{EmotionalState, compose_mood_prompt};
 use crate::sentiment;
 use crate::traits::PersonalityProfile;
+use crate::types::clamp_or;
 
 /// Configuration for AI integration.
+///
+/// This is **consumer-side** configuration: no function in this module reads
+/// it. It exists so integrations (agnosai, hoosh clients, SecureYeoman) can
+/// persist and share their settings alongside bhava state, and then honor
+/// them when calling into bhava — e.g. pass `None` as the `mood` argument of
+/// [`compose_system_prompt`] when `inject_mood` is false, or skip
+/// [`apply_sentiment_feedback`] when `sentiment_feedback` is false.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AiConfig {
-    /// Hoosh inference endpoint.
+    /// Hoosh inference endpoint the consumer should send requests to.
+    /// bhava performs no network I/O with it.
     pub hoosh_endpoint: String,
-    /// Whether to inject mood context into system prompts.
+    /// Consumer hint: whether to inject mood context into system prompts.
+    /// Honor it by passing `mood: None` to [`compose_system_prompt`] when false.
     pub inject_mood: bool,
-    /// Whether to run sentiment feedback on responses.
+    /// Consumer hint: whether to run [`apply_sentiment_feedback`] on responses.
     pub sentiment_feedback: bool,
 }
 
@@ -43,8 +53,12 @@ impl Default for AiConfig {
 /// Sections included (in order):
 /// 1. Identity prompt (archetype preamble + layer content)
 /// 2. Personality disposition (trait behavioral instructions)
-/// 3. Current mood state + tone guide (if `inject_mood` is true)
-/// 4. Spirit content (if provided)
+/// 3. Current mood state + tone guide (only if `mood` is `Some`)
+/// 4. Spirit content (if `spirit` is `Some` and non-empty)
+///
+/// This function does not read [`AiConfig`]; the `mood` argument alone
+/// controls the mood section. Callers honoring [`AiConfig::inject_mood`]
+/// should pass `None` when it is false.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn compose_system_prompt(
@@ -83,7 +97,8 @@ pub fn compose_system_prompt(
 /// 3. Return the analysis result for logging/tracking
 ///
 /// The `scale` parameter controls how strongly the feedback affects mood
-/// (0.0 = no effect, 1.0 = full strength).
+/// (0.0 = no effect, 1.0 = full strength). It is clamped to that range and
+/// a NaN scale is treated as 0.0 (no effect).
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 pub fn apply_sentiment_feedback(
     response_text: &str,
@@ -91,7 +106,7 @@ pub fn apply_sentiment_feedback(
     scale: f32,
 ) -> sentiment::SentimentResult {
     let result = sentiment::analyze(response_text);
-    let scale = scale.clamp(0.0, 1.0);
+    let scale = clamp_or(scale, 0.0, 1.0, 0.0);
 
     for &(emotion, intensity) in &result.emotions {
         state.stimulate(emotion, intensity * scale);
@@ -284,6 +299,14 @@ mod tests {
     fn test_apply_sentiment_feedback_zero_scale() {
         let mut state = EmotionalState::new();
         apply_sentiment_feedback("Amazing wonderful fantastic!", &mut state, 0.0);
+        assert!(state.deviation() < f32::EPSILON);
+    }
+
+    #[test]
+    fn test_apply_sentiment_feedback_nan_scale_is_noop() {
+        let mut state = EmotionalState::new();
+        apply_sentiment_feedback("Amazing wonderful fantastic!", &mut state, f32::NAN);
+        assert!(state.mood.joy.is_finite());
         assert!(state.deviation() < f32::EPSILON);
     }
 

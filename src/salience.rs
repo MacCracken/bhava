@@ -125,14 +125,22 @@ pub fn classify_salience(
 /// Score salience of a stored emotional memory.
 ///
 /// Synthesizes urgency from arousal intensity and importance from
-/// the emotional magnitude of the stored mood.
+/// the strongest emotional dimension of the stored mood (max |value| over
+/// all six dimensions), both scaled by the memory's intensity.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn memory_salience(memory: &EmotionalMemory) -> SalienceScore {
-    let urgency = (memory.mood.arousal.abs() * memory.intensity).clamp(0.0, 1.0);
-    let importance =
-        (memory.mood.joy.abs().max(memory.mood.dominance.abs()) * memory.intensity).clamp(0.0, 1.0);
+    let intensity = crate::types::clamp_or(memory.intensity, 0.0, 1.0, 0.0);
+    let urgency = memory.mood.arousal.abs() * intensity;
+    let peak = memory
+        .mood
+        .iter()
+        .map(|(_, v)| v.abs())
+        .filter(|v| v.is_finite())
+        .fold(0.0f32, f32::max);
+    let importance = peak * intensity;
 
+    // `SalienceScore::new` clamps to [0, 1] and maps non-finite to 0.
     SalienceScore::new(urgency, importance)
 }
 
@@ -170,34 +178,43 @@ pub fn filter_salient<'a>(
 /// Compute a salience-weighted mood from a set of memories.
 ///
 /// More salient memories contribute more to the resulting mood vector.
+/// The result is the weighted average of the memories' moods, with each
+/// memory weighted by `salience magnitude × intensity` (the same weight in
+/// numerator and denominator), so N identical memories recall that same mood.
 /// Returns neutral if no memories exceed the threshold.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
 #[must_use]
 pub fn salience_weighted_mood(memories: &[&EmotionalMemory], threshold: f32) -> MoodVector {
-    let mut weighted_sum = MoodVector::neutral();
+    let emotions = crate::mood::Emotion::ALL;
+    // Accumulate unclamped; clamping per step would saturate the running sum.
+    let mut sums = [0.0f32; 6];
     let mut total_weight = 0.0f32;
 
     for &mem in memories {
-        let score = memory_salience(mem);
-        let weight = score.magnitude();
-        if weight < threshold {
+        let magnitude = memory_salience(mem).magnitude();
+        if magnitude < threshold {
             continue;
         }
-        for &e in crate::mood::Emotion::ALL {
-            let current = weighted_sum.get(e);
-            weighted_sum.set(e, current + mem.mood.get(e) * weight * mem.intensity);
+        let weight = magnitude * crate::types::clamp_or(mem.intensity, 0.0, 1.0, 0.0);
+        if weight <= 0.0 {
+            continue;
+        }
+        for (sum, &e) in sums.iter_mut().zip(emotions) {
+            let v = mem.mood.get(e);
+            if v.is_finite() {
+                *sum += v * weight;
+            }
         }
         total_weight += weight;
     }
 
+    let mut result = MoodVector::neutral();
     if total_weight > f32::EPSILON {
-        for &e in crate::mood::Emotion::ALL {
-            let v = weighted_sum.get(e) / total_weight;
-            weighted_sum.set(e, v);
+        for (&sum, &e) in sums.iter().zip(emotions) {
+            result.set(e, sum / total_weight);
         }
     }
-
-    weighted_sum
+    result
 }
 
 #[cfg(test)]
@@ -372,6 +389,96 @@ mod tests {
         let memories: Vec<&EmotionalMemory> = vec![&mem];
         let recalled = salience_weighted_mood(&memories, 0.0);
         assert!(recalled.joy > 0.0, "should recall positive joy");
+    }
+
+    #[test]
+    fn test_salience_weighted_mood_identical_memories_not_halved() {
+        let mut m = MoodVector::neutral();
+        m.set(Emotion::Joy, 1.0);
+        m.set(Emotion::Arousal, 1.0);
+        let a = EmotionalMemory {
+            tag: "a".into(),
+            mood: m.clone(),
+            intensity: 1.0,
+        };
+        let b = EmotionalMemory {
+            tag: "b".into(),
+            mood: m,
+            intensity: 1.0,
+        };
+        let memories: Vec<&EmotionalMemory> = vec![&a, &b];
+        let recalled = salience_weighted_mood(&memories, 0.0);
+        assert!((recalled.joy - 1.0).abs() < 1e-5, "joy={}", recalled.joy);
+        assert!((recalled.arousal - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_salience_weighted_mood_is_weighted_average() {
+        let mut pos = MoodVector::neutral();
+        pos.set(Emotion::Joy, 0.8);
+        pos.set(Emotion::Arousal, 0.8);
+        let mut neg = MoodVector::neutral();
+        neg.set(Emotion::Joy, -0.8);
+        neg.set(Emotion::Arousal, 0.8);
+        let a = EmotionalMemory {
+            tag: "a".into(),
+            mood: pos,
+            intensity: 1.0,
+        };
+        let b = EmotionalMemory {
+            tag: "b".into(),
+            mood: neg,
+            intensity: 1.0,
+        };
+        let memories: Vec<&EmotionalMemory> = vec![&a, &b];
+        let recalled = salience_weighted_mood(&memories, 0.0);
+        assert!(recalled.joy.abs() < 1e-5, "joy={}", recalled.joy);
+        assert!((recalled.arousal - 0.8).abs() < 1e-5);
+    }
+
+    #[test]
+    fn test_memory_salience_uses_all_dimensions() {
+        // Strong frustration memory with arousal: importance must not be zero
+        // just because joy/dominance are neutral.
+        let mut mood = MoodVector::neutral();
+        mood.set(Emotion::Frustration, 0.9);
+        mood.set(Emotion::Arousal, 0.5);
+        let mem = EmotionalMemory {
+            tag: "frustrating".into(),
+            mood,
+            intensity: 1.0,
+        };
+        let score = memory_salience(&mem);
+        assert!((score.importance.get() - 0.9).abs() < 1e-5);
+        assert!(score.magnitude() > 0.5);
+
+        for e in [Emotion::Trust, Emotion::Interest] {
+            let mut mood = MoodVector::neutral();
+            mood.set(e, -0.7);
+            let mem = EmotionalMemory {
+                tag: "x".into(),
+                mood,
+                intensity: 1.0,
+            };
+            assert!((memory_salience(&mem).importance.get() - 0.7).abs() < 1e-5);
+        }
+    }
+
+    #[test]
+    fn test_memory_salience_nan_intensity() {
+        let mut mood = MoodVector::neutral();
+        mood.set(Emotion::Arousal, 0.9);
+        mood.set(Emotion::Joy, 0.9);
+        let mem = EmotionalMemory {
+            tag: "nan".into(),
+            mood,
+            intensity: f32::NAN,
+        };
+        let score = memory_salience(&mem);
+        assert!(score.magnitude().abs() < f32::EPSILON);
+        let memories: Vec<&EmotionalMemory> = vec![&mem];
+        let recalled = salience_weighted_mood(&memories, 0.0);
+        assert!(recalled.joy.abs() < f32::EPSILON);
     }
 
     #[test]

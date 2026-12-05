@@ -298,6 +298,21 @@ fn sigmoid(x: f64) -> f32 {
     (1.0 / (1.0 + (-x).exp())) as f32
 }
 
+/// Validate a raw input strength: non-finite → dropped, otherwise clamped to
+/// `[0, 1]`; kept only if strictly positive and at or above `threshold`.
+///
+/// Guarantees every strength reaching the convergence rule is in `(0, 1]`,
+/// so the geometric mean never sees a negative base or NaN.
+#[inline]
+#[must_use]
+fn accept_strength(raw: f32, threshold: f32) -> Option<f32> {
+    if !raw.is_finite() {
+        return None;
+    }
+    let s = raw.clamp(0.0, 1.0);
+    (s > 0.0 && s >= threshold).then_some(s)
+}
+
 /// Synthesize intuitive signals from converging subsystem data.
 ///
 /// This is the core intuition algorithm. It collects signals by tag,
@@ -305,6 +320,11 @@ fn sigmoid(x: f64) -> f32 {
 /// - 1 source = noise (strength * 0.3)
 /// - 2 sources = coincidence (strength * 0.6)
 /// - 3+ sources = intuition (geometric mean of top 3, boosted)
+///
+/// Every raw input strength is clamped to `[0, 1]`; non-finite and
+/// non-positive inputs are dropped. Profile fields are clamped to `[0, 1]`
+/// at use, with NaN treated as 0 (so a NaN `trust_in_intuition` surfaces
+/// nothing).
 ///
 /// Returns intuitive signals sorted by strength descending.
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
@@ -322,11 +342,14 @@ pub fn synthesize_intuition(
     let mut signals: HashMap<String, Vec<(SignalSource, f32, f32)>> = HashMap::new();
     // (source, strength, valence_hint)
 
-    let threshold = (1.0 - profile.sensitivity) * 0.5;
+    use crate::types::clamp_or;
+    let sensitivity = clamp_or(profile.sensitivity, 0.0, 1.0, 0.0);
+    let integration_depth = clamp_or(profile.integration_depth, 0.0, 1.0, 0.0);
+    let trust = clamp_or(profile.trust_in_intuition, 0.0, 1.0, 0.0);
+    let threshold = (1.0 - sensitivity) * 0.5;
 
     for (tag, activation) in &activations.entries {
-        let strength = sigmoid(*activation);
-        if strength >= threshold {
+        if let Some(strength) = accept_strength(sigmoid(*activation), threshold) {
             signals.entry(tag.clone()).or_default().push((
                 SignalSource::MemoryActivation,
                 strength,
@@ -336,8 +359,7 @@ pub fn synthesize_intuition(
     }
 
     for (tag, score) in &salience.entries {
-        let strength = score.magnitude();
-        if strength >= threshold {
+        if let Some(strength) = accept_strength(score.magnitude(), threshold) {
             // Salience urgency suggests negative valence (threat), importance is neutral
             let valence_hint = if score.urgency > score.importance {
                 -0.5
@@ -353,7 +375,7 @@ pub fn synthesize_intuition(
     }
 
     for (tag, leak_ratio, emotion) in &micro_expressions.entries {
-        if *leak_ratio >= threshold {
+        if let Some(leak_ratio) = accept_strength(*leak_ratio, threshold) {
             let valence_hint = match emotion {
                 Emotion::Joy | Emotion::Trust | Emotion::Interest => 0.5,
                 Emotion::Frustration => -0.8,
@@ -362,37 +384,37 @@ pub fn synthesize_intuition(
             };
             signals.entry(tag.clone()).or_default().push((
                 SignalSource::MicroExpressionLeak,
-                *leak_ratio,
+                leak_ratio,
                 valence_hint,
             ));
         }
     }
 
     for (tag, anomaly) in &affective.entries {
-        if *anomaly >= threshold {
+        if let Some(anomaly) = accept_strength(*anomaly, threshold) {
             signals.entry(tag.clone()).or_default().push((
                 SignalSource::EmotionalComplexity,
-                *anomaly,
+                anomaly,
                 0.0,
             ));
         }
     }
 
     for (tag, strength) in &perception.entries {
-        if *strength >= threshold {
+        if let Some(strength) = accept_strength(*strength, threshold) {
             signals.entry(tag.clone()).or_default().push((
                 SignalSource::PerceptualSensitivity,
-                *strength,
+                strength,
                 0.0,
             ));
         }
     }
 
     for (tag, strength) in &aesthetic.entries {
-        if *strength >= threshold {
+        if let Some(strength) = accept_strength(*strength, threshold) {
             signals.entry(tag.clone()).or_default().push((
                 SignalSource::AestheticSensitivity,
-                *strength,
+                strength,
                 0.0,
             ));
         }
@@ -443,7 +465,7 @@ pub fn synthesize_intuition(
         let confidence_gap = (combined - max_single).max(0.0);
 
         // Step 5: Scale by integration depth
-        let final_strength = (combined * (0.5 + profile.integration_depth * 0.5)).clamp(0.0, 1.0);
+        let final_strength = clamp_or(combined * (0.5 + integration_depth * 0.5), 0.0, 1.0, 0.0);
 
         // Step 6: Derive valence
         let valence = if valence_weight > 0.0 {
@@ -453,7 +475,8 @@ pub fn synthesize_intuition(
         };
 
         // Step 7: Trust gate
-        if final_strength * profile.trust_in_intuition < TRUST_GATE_THRESHOLD {
+        // Both factors are finite and in [0, 1] here, so NaN cannot pass.
+        if final_strength * trust < TRUST_GATE_THRESHOLD {
             continue;
         }
 
@@ -958,6 +981,123 @@ mod tests {
         };
         // Strength > 0.7 → overrides even at low arousal
         assert!(should_override_reasoning(&signal, 0.2, 0.5));
+    }
+
+    // ---- Input / profile robustness ----
+
+    fn run(
+        micro: Vec<(String, f32, Emotion)>,
+        affective: Vec<(String, f32)>,
+        perception: Vec<(String, f32)>,
+        profile: &IntuitionProfile,
+    ) -> Vec<IntuitiveSignal> {
+        synthesize_intuition(
+            &ActivationSignals::default(),
+            &SalienceSignals::default(),
+            &MicroExpressionSignals { entries: micro },
+            &AffectiveSignals { entries: affective },
+            &PerceptionSignals {
+                entries: perception,
+            },
+            &AestheticSignals::default(),
+            profile,
+        )
+    }
+
+    #[test]
+    fn test_negative_input_strength_no_nan() {
+        // Two negative + one positive strength used to give a positive product
+        // from negative bases (or NaN from powf on a negative product).
+        let profile = IntuitionProfile {
+            // Unclamped, 3.0 gave threshold = -1.0, letting negative strengths in.
+            sensitivity: 3.0,
+            integration_depth: 1.0,
+            trust_in_intuition: 1.0,
+        };
+        let out = run(
+            vec![("x".to_owned(), -0.9, Emotion::Joy)],
+            vec![("x".to_owned(), -0.9)],
+            vec![("x".to_owned(), 0.9)],
+            &profile,
+        );
+        for s in &out {
+            assert!(s.strength.is_finite() && s.confidence_gap.is_finite());
+            assert_eq!(s.sources.len(), 1, "negatives must be dropped: {s:?}");
+        }
+    }
+
+    #[test]
+    fn test_non_finite_and_oversized_inputs() {
+        let profile = IntuitionProfile {
+            sensitivity: 1.0,
+            integration_depth: 1.0,
+            trust_in_intuition: 1.0,
+        };
+        let out = run(
+            vec![("x".to_owned(), f32::NAN, Emotion::Joy)],
+            vec![("x".to_owned(), f32::INFINITY)],
+            vec![("x".to_owned(), 50.0)],
+            &profile,
+        );
+        assert_eq!(out.len(), 1);
+        let s = &out[0];
+        assert_eq!(s.sources, vec![SignalSource::PerceptualSensitivity]);
+        // 50.0 is clamped to 1.0 → single source = 1.0 × 0.3
+        assert!((s.strength - 0.3).abs() < 1e-5, "{}", s.strength);
+
+        // NaN activation must not reach the synthesis.
+        let out = synthesize_intuition(
+            &ActivationSignals {
+                entries: vec![("y".to_owned(), f64::NAN)],
+            },
+            &SalienceSignals::default(),
+            &MicroExpressionSignals::default(),
+            &AffectiveSignals::default(),
+            &PerceptionSignals::default(),
+            &AestheticSignals::default(),
+            &profile,
+        );
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn test_nan_profile_fields_clamped() {
+        let strong = || {
+            (
+                vec![("x".to_owned(), 0.9, Emotion::Joy)],
+                vec![("x".to_owned(), 0.9)],
+                vec![("x".to_owned(), 0.9)],
+            )
+        };
+        // NaN trust must not pass the gate.
+        let (m, a, p) = strong();
+        let nan_trust = IntuitionProfile {
+            sensitivity: 0.5,
+            integration_depth: 0.5,
+            trust_in_intuition: f32::NAN,
+        };
+        assert!(run(m, a, p, &nan_trust).is_empty());
+
+        // NaN sensitivity / depth fall back to 0 — still finite output.
+        let (m, a, p) = strong();
+        let nan_other = IntuitionProfile {
+            sensitivity: f32::NAN,
+            integration_depth: f32::NAN,
+            trust_in_intuition: 1.0,
+        };
+        let out = run(m, a, p, &nan_other);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].strength.is_finite() && out[0].strength <= 1.0);
+
+        // Out-of-range trust is clamped to 1.0 (not amplifying the gate).
+        let (m, a, p) = strong();
+        let big = IntuitionProfile {
+            sensitivity: 0.5,
+            integration_depth: 5.0,
+            trust_in_intuition: 100.0,
+        };
+        let out = run(m, a, p, &big);
+        assert!(out.iter().all(|s| s.strength <= 1.0));
     }
 
     // ---- KnowingLayer serde ----

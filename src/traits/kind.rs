@@ -59,6 +59,7 @@ impl TraitKind {
 
     /// Array index for this trait kind (0–14, matches `ALL` order).
     #[inline]
+    #[must_use]
     pub fn index(self) -> usize {
         match self {
             Self::Formality => 0,
@@ -80,11 +81,13 @@ impl TraitKind {
     }
 
     /// The neutral/default level for this trait.
+    #[must_use]
     pub fn default_level(self) -> TraitLevel {
         TraitLevel::Balanced
     }
 
     /// Available levels for this trait (low → high).
+    #[must_use]
     pub fn levels(self) -> &'static [TraitLevel] {
         // All traits share the same 5-level spectrum
         &[
@@ -97,6 +100,7 @@ impl TraitKind {
     }
 
     /// Which group this trait belongs to.
+    #[must_use]
     pub fn group(self) -> TraitGroup {
         match self {
             Self::Warmth | Self::Empathy | Self::Humor | Self::Patience => TraitGroup::Social,
@@ -141,6 +145,7 @@ impl TraitGroup {
     ];
 
     /// Trait kinds belonging to this group.
+    #[must_use]
     pub fn traits(self) -> &'static [TraitKind] {
         match self {
             Self::Social => &[

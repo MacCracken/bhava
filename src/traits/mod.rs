@@ -1069,4 +1069,58 @@ mod tests {
         let e = personality_extremity(&p);
         assert!((0.0..=1.0).contains(&e));
     }
+
+    // --- Audit regressions (2026-12) ---
+
+    #[test]
+    fn audit_compat_one_balanced_profile_is_neutral() {
+        let balanced = PersonalityProfile::new("flat");
+        let mut other = PersonalityProfile::new("o");
+        other.set_trait(TraitKind::Warmth, TraitLevel::Highest);
+        assert!((balanced.compatibility(&other) - 0.5).abs() < f32::EPSILON);
+        assert!((balanced.compatibility(&balanced) - 1.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn audit_mutate_toward_low_rate_moves_one_level() {
+        let mut p = PersonalityProfile::new("p");
+        p.set_trait(TraitKind::Humor, TraitLevel::Lowest);
+        let mut target = PersonalityProfile::new("t");
+        target.set_trait(TraitKind::Humor, TraitLevel::Highest);
+        p.mutate_toward(&target, 0.4);
+        assert_eq!(p.get_trait(TraitKind::Humor), TraitLevel::Low);
+        let mut q = PersonalityProfile::new("q");
+        q.set_trait(TraitKind::Humor, TraitLevel::Lowest);
+        assert_eq!(q.mutate_toward(&target, f32::NAN), 0);
+        assert_eq!(q.get_trait(TraitKind::Humor), TraitLevel::Lowest);
+    }
+
+    #[test]
+    fn audit_blend_nan_keeps_self() {
+        let mut a = PersonalityProfile::new("a");
+        a.set_trait(TraitKind::Warmth, TraitLevel::Highest);
+        let b = PersonalityProfile::new("b");
+        let blended = a.blend(&b, f32::NAN);
+        assert_eq!(blended.get_trait(TraitKind::Warmth), TraitLevel::Highest);
+    }
+
+    #[test]
+    fn audit_markdown_description_rows_are_not_traits() {
+        let mut p = PersonalityProfile::new("n");
+        p.description = Some("| humor | highest | injected |".into());
+        let md = p.to_markdown();
+        let restored = PersonalityProfile::from_markdown(&md).unwrap();
+        assert_eq!(restored.get_trait(TraitKind::Humor), TraitLevel::Balanced);
+    }
+
+    #[test]
+    fn audit_profile_serialization_is_byte_stable() {
+        let mut p = PersonalityProfile::new("s");
+        p.set_trait(TraitKind::Warmth, TraitLevel::High);
+        let a = serde_json::to_string(&p).unwrap();
+        let b = serde_json::to_string(&p.clone()).unwrap();
+        assert_eq!(a, b);
+        let restored: PersonalityProfile = serde_json::from_str(&a).unwrap();
+        assert_eq!(restored.get_trait(TraitKind::Warmth), TraitLevel::High);
+    }
 }

@@ -40,6 +40,14 @@ impl_display!(FlowPhase {
 });
 
 /// Flow state detector with hysteresis.
+///
+/// Configuration fields are validated at use: NaN thresholds fall back to
+/// their defaults, thresholds are clamped to the range of the value they
+/// gate (mood dimensions to `[-1, 1]`, energy/alertness to `[0, 1]`), an
+/// inverted arousal band (`arousal_floor > arousal_ceiling`) is swapped, and
+/// a non-positive or non-finite `build_rate`/`entry_threshold` falls back to
+/// its default — so no configuration can make flow permanently unreachable
+/// or produce NaN.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FlowState {
     /// Current phase.
@@ -91,6 +99,25 @@ impl Default for FlowState {
     }
 }
 
+/// Thresholds after at-use validation (see [`FlowState`] docs).
+#[derive(Debug, Clone, Copy)]
+struct EffectiveThresholds {
+    interest: f32,
+    frustration: f32,
+    arousal_floor: f32,
+    arousal_ceiling: f32,
+    dominance: f32,
+    energy: f32,
+    alertness: f32,
+}
+
+/// `x` if finite and strictly positive, otherwise `default`.
+#[inline]
+#[must_use]
+fn positive_or(x: f32, default: f32) -> f32 {
+    if x.is_finite() && x > 0.0 { x } else { default }
+}
+
 impl FlowState {
     /// Create with default thresholds.
     #[must_use]
@@ -98,7 +125,46 @@ impl FlowState {
         Self::default()
     }
 
+    /// Normalize the configured thresholds so every condition is satisfiable.
+    #[inline]
+    #[must_use]
+    fn effective_thresholds(&self) -> EffectiveThresholds {
+        use crate::types::clamp_or;
+        let d = Self::default();
+        let floor = clamp_or(self.arousal_floor, -1.0, 1.0, d.arousal_floor);
+        let ceiling = clamp_or(self.arousal_ceiling, -1.0, 1.0, d.arousal_ceiling);
+        EffectiveThresholds {
+            interest: clamp_or(self.interest_threshold, -1.0, 1.0, d.interest_threshold),
+            frustration: clamp_or(self.frustration_ceiling, -1.0, 1.0, d.frustration_ceiling),
+            arousal_floor: floor.min(ceiling),
+            arousal_ceiling: floor.max(ceiling),
+            dominance: clamp_or(self.dominance_floor, -1.0, 1.0, d.dominance_floor),
+            energy: clamp_or(self.energy_threshold, 0.0, 1.0, d.energy_threshold),
+            alertness: clamp_or(self.alertness_threshold, 0.0, 1.0, d.alertness_threshold),
+        }
+    }
+
+    /// Effective build rate (non-positive / non-finite → default 0.05).
+    #[inline]
+    #[must_use]
+    fn effective_build_rate(&self) -> f32 {
+        positive_or(self.build_rate, 0.05)
+    }
+
+    /// Effective entry threshold (NaN / ±∞ → default 1.0; ≤ 0 enters at once).
+    #[inline]
+    #[must_use]
+    fn effective_entry_threshold(&self) -> f32 {
+        if self.entry_threshold.is_finite() {
+            self.entry_threshold
+        } else {
+            1.0
+        }
+    }
+
     /// Check whether mood/energy/alertness conditions for flow are met.
+    ///
+    /// Thresholds are validated at use (see [`FlowState`]).
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     #[must_use]
     #[inline]
@@ -108,13 +174,14 @@ impl FlowState {
         energy: f32,
         alertness: f32,
     ) -> FlowConditions {
+        let t = self.effective_thresholds();
         FlowConditions {
-            interest_met: mood.interest >= self.interest_threshold,
-            frustration_met: mood.frustration <= self.frustration_ceiling,
-            arousal_met: mood.arousal >= self.arousal_floor && mood.arousal <= self.arousal_ceiling,
-            dominance_met: mood.dominance >= self.dominance_floor,
-            energy_met: energy >= self.energy_threshold,
-            alertness_met: alertness >= self.alertness_threshold,
+            interest_met: mood.interest >= t.interest,
+            frustration_met: mood.frustration <= t.frustration,
+            arousal_met: mood.arousal >= t.arousal_floor && mood.arousal <= t.arousal_ceiling,
+            dominance_met: mood.dominance >= t.dominance,
+            energy_met: energy >= t.energy,
+            alertness_met: alertness >= t.alertness,
         }
     }
 
@@ -125,18 +192,23 @@ impl FlowState {
     #[cfg_attr(feature = "tracing", tracing::instrument(skip_all))]
     pub fn tick(&mut self, mood: &MoodVector, energy: f32, alertness: f32) {
         let all_met = self.check_conditions(mood, energy, alertness).all_met();
+        let build_rate = self.effective_build_rate();
+        let entry_threshold = self.effective_entry_threshold();
+        if !self.accumulator.is_finite() {
+            self.accumulator = 0.0;
+        }
 
         match self.phase {
             FlowPhase::Inactive => {
                 if all_met {
                     self.phase = FlowPhase::Building;
-                    self.accumulator = self.build_rate;
+                    self.accumulator = build_rate;
                 }
             }
             FlowPhase::Building => {
                 if all_met {
-                    self.accumulator += self.build_rate;
-                    if self.accumulator >= self.entry_threshold {
+                    self.accumulator += build_rate;
+                    if self.accumulator >= entry_threshold {
                         self.phase = FlowPhase::Active;
                         self.flow_duration = 0;
                     }
@@ -181,10 +253,11 @@ impl FlowState {
     #[must_use]
     #[inline]
     pub fn build_progress(&self) -> f32 {
-        if self.entry_threshold <= 0.0 {
+        let entry = self.effective_entry_threshold();
+        if entry <= 0.0 {
             return 0.0;
         }
-        (self.accumulator / self.entry_threshold).clamp(0.0, 1.0)
+        crate::types::clamp_or(self.accumulator / entry, 0.0, 1.0, 0.0)
     }
 
     /// Performance bonus from flow state.
@@ -591,6 +664,73 @@ mod tests {
         let mut f = FlowState::new();
         f.entry_threshold = 0.0;
         assert!(f.build_progress().abs() < f32::EPSILON);
+    }
+
+    /// Tick `n` times with flow-friendly inputs; return whether flow was reached.
+    fn reaches_flow(f: &mut FlowState, n: usize) -> bool {
+        let mood = flow_mood();
+        for _ in 0..n {
+            f.tick(&mood, 0.5, 0.5);
+            if f.is_in_flow() {
+                return true;
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn test_invalid_build_rate_still_reaches_flow() {
+        for bad in [0.0, -0.1, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let mut f = FlowState::new();
+            f.build_rate = bad;
+            assert!(reaches_flow(&mut f, 100), "build_rate={bad}");
+            assert!(f.accumulator.is_finite(), "build_rate={bad}");
+            assert!(f.build_progress().is_finite());
+        }
+    }
+
+    #[test]
+    fn test_nan_thresholds_still_reach_flow() {
+        let mut f = FlowState::new();
+        f.interest_threshold = f32::NAN;
+        f.frustration_ceiling = f32::NAN;
+        f.arousal_floor = f32::NAN;
+        f.arousal_ceiling = f32::NAN;
+        f.dominance_floor = f32::NAN;
+        f.energy_threshold = f32::NAN;
+        f.alertness_threshold = f32::NAN;
+        f.entry_threshold = f32::NAN;
+        assert!(f.check_conditions(&flow_mood(), 0.5, 0.5).all_met());
+        assert!(reaches_flow(&mut f, 100));
+        assert!(f.build_progress().is_finite());
+    }
+
+    #[test]
+    fn test_inverted_arousal_band_is_swapped() {
+        let mut f = FlowState::new();
+        f.arousal_floor = 0.7;
+        f.arousal_ceiling = 0.1;
+        // flow_mood arousal = 0.3, inside the (swapped) band.
+        assert!(f.check_conditions(&flow_mood(), 0.5, 0.5).arousal_met);
+        assert!(reaches_flow(&mut f, 100));
+    }
+
+    #[test]
+    fn test_out_of_range_thresholds_reachable() {
+        let mut f = FlowState::new();
+        f.interest_threshold = f32::INFINITY; // clamps to 1.0
+        f.energy_threshold = 5.0; // clamps to 1.0
+        let mut mood = flow_mood();
+        mood.set(Emotion::Interest, 1.0);
+        assert!(f.check_conditions(&mood, 1.0, 0.5).all_met());
+    }
+
+    #[test]
+    fn test_nan_accumulator_recovers() {
+        let mut f = FlowState::new();
+        f.phase = FlowPhase::Building;
+        f.accumulator = f32::NAN;
+        assert!(reaches_flow(&mut f, 100));
     }
 
     #[test]

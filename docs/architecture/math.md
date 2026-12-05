@@ -244,10 +244,12 @@ Affinity decays toward 0 (neutral). Trust decays toward 0.5 (uncertain).
 ### Reciprocity
 
 ```
-reciprocity = 1.0 - (|affinity_AB - affinity_BA| + |trust_AB - trust_BA|) / 4.0
+reciprocity = 1.0 - (|affinity_AB - affinity_BA| + |trust_AB - trust_BA|) / 3.0
 ```
 
-Range: 0.0 (completely asymmetric) to 1.0 (perfectly mutual).
+Range: 0.0 (completely asymmetric) to 1.0 (perfectly mutual). The divisor is
+the maximum possible sum of differences: `|Δaffinity| ≤ 2` (affinity ∈ [-1, 1])
+plus `|Δtrust| ≤ 1` (trust ∈ [0, 1]). The result is clamped to [0, 1].
 
 ## Energy / Fatigue (Banister)
 
@@ -281,19 +283,29 @@ Where N = number of emotion dimensions (6). Clamped to [0.0, 1.0].
 ### Dual-Cosine Alertness
 
 ```
-local_hour = (utc_hour + offset + chronotype_shift) mod 24
-primary = cos(2π(h - 10) / 24)         // peaks at hour 10
-secondary = -cos(2π(h - 14) / 12)      // dips at hour 14
+h = (utc_hour + clamp(offset, -14, 14) - chronotype_shift) mod 24
+primary = cos(2π(h - 10) / 24)         // centred on hour 10
+secondary = -cos(2π(h - 14) / 12)      // post-lunch term centred on hour 14
 alertness = clamp(0.5 + A₁×primary + A₂×secondary, 0, 1)
 ```
 
-A₁ = 0.3 (primary amplitude), A₂ = 0.1 (secondary amplitude).
+A₁ = 0.3 (primary amplitude), A₂ = 0.1 (secondary amplitude). A non-finite
+offset is treated as 0.
+
+With these defaults the combined curve (neutral chronotype) has a single
+trough of ≈0.19 at ≈00:10 and a single peak of ≈0.88 at ≈08:50. The 12-hour
+term does not produce a separate afternoon minimum — it pulls the peak earlier
+than 10:00 and flattens the afternoon decline (≈0.79 at 11:00, ≈0.55 at
+14:00, ≈0.45 at 16:00).
 
 ### Chronotype Phase Shifts
 
 ```
 EarlyBird: -2h, MorningLeaning: -1h, Neutral: 0, EveningLeaning: +1h, NightOwl: +2h
 ```
+
+The shift is subtracted, so a negative shift moves every feature of the curve
+earlier in local time: EarlyBird peaks ≈06:50, NightOwl ≈10:50.
 
 ## Flow State Detection
 
@@ -411,14 +423,16 @@ AppraisalDimensions:
 
 ### Gross Regulation Effectiveness (bodh::emotion)
 
-Meta-analytic coefficients from emotion regulation research:
+Meta-analytic coefficients from emotion regulation research (Webb, Miles, &
+Sheeran, 2012). Effectiveness = how well the strategy reduces negative affect;
+higher = more effective:
 
 | Strategy | bodh Mapping | Effectiveness |
 |----------|-------------|---------------|
+| Accept | (no regulation — affect not reduced) | 0.00 |
 | Suppress | ResponseModulation | 0.30 |
 | Distract | AttentionalDeployment | 0.45 |
 | Reappraise | CognitiveChange | 0.85 |
-| Accept | (no regulation) | 1.00 |
 
 ### ACT-R Base-Level Activation (bodh::memory)
 
@@ -434,7 +448,9 @@ Where t_j = time since j-th presentation, d = decay parameter (typically 0.5).
 P = 1 / (1 + e^((τ - A) / s))
 ```
 
-Where τ = threshold, A = activation, s = noise (default 0.4).
+Where τ = threshold, A = activation, s = noise (default 0.4). Non-finite inputs
+take the formula's limits: τ − A → −∞ gives 1, τ − A → +∞ gives 0; NaN (or ∞ − ∞)
+gives 0.
 
 ### Yerkes-Dodson Performance (bodh::emotion)
 

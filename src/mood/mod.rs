@@ -22,13 +22,15 @@ pub use self::contagion::contagion_from_personality;
 pub use self::contagion::{ContagionParams, compute_contagion, group_mood};
 pub use self::damping::DampedResponse;
 pub use self::history::{MoodHistory, MoodSnapshot};
-pub use self::memory::{EmotionalMemory, EmotionalMemoryBank};
+pub use self::memory::{DEFAULT_MEMORY_CAPACITY, EmotionalMemory, EmotionalMemoryBank};
 pub use self::plutchik::{CompoundEmotion, detect_compound_emotions};
 pub use self::prompt::{ActionTendency, action_tendency, compose_mood_prompt, mood_tone_guide};
 pub use self::triggers::{
     MoodTrigger, trigger_criticized, trigger_praised, trigger_surprised, trigger_threatened,
 };
-pub use self::types::{ActiveCause, Emotion, EmotionalState, MoodState, MoodVector};
+pub use self::types::{
+    ActiveCause, Emotion, EmotionalState, MAX_ACTIVE_CAUSES, MoodState, MoodVector,
+};
 
 #[cfg(test)]
 mod tests;
