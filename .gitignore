@@ -1,6 +1,9 @@
 # Build artifacts
 /target/
 
+# Library crate — consumers resolve their own lockfile
+Cargo.lock
+
 # Editor / IDE
 *.swp
 *.swo

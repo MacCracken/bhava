@@ -10,6 +10,8 @@ Bhava owns personality modeling, emotional state, and sentiment analysis for AGN
 
 **v2.1.0** (2026-12-04) — P(-1) hardening pass on top of v2.0.0 (2026-04-01). 44 modules, 1487 tests, 170 benchmarks, `forbid(unsafe_code)`, zero unwrap in library code, MSRV 1.100. Completed versions in [CHANGELOG.md](../../CHANGELOG.md).
 
+**Next: the Cyrius port.** 2.1.0 is the final Rust release. bhava ports to Cyrius as **3.0.0** (f32 tier), then **3.1.0** (f64 tier), under the [port plan](bhava-port-plan.md), accepted 2026-12-05. The port starts once sharira 2.0.0 is tagged. The breaking items in "v3.0 — Deferred" below fold into 3.0.0; the model-accuracy decisions move to 3.2.x (plan D15).
+
 ## Research
 
 ### Unified Consciousness Model Paper

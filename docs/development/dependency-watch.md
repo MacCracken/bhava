@@ -46,4 +46,4 @@ Status tracking for all direct dependencies. Last reviewed: 2026-12-04 (Rust 1.1
 - `rusqlite` uses the `bundled` feature — compiles SQLite from source, no system dependency
 - Core library (default features) has 3 runtime dependencies: serde, thiserror, chrono
 - `serde_json` appears in both optional and dev-dependencies — dev version used for tests, optional for `sqlite`
-- `Cargo.lock` is tracked in git; per CLAUDE.md, library crates should not commit it
+- `Cargo.lock` is not tracked (library crate; it is in `.gitignore`). CI resolves fresh each run, so `cargo audit` / `cargo deny` always check the latest semver-compatible versions; reproduce a local run with `cargo update` first
