@@ -9,6 +9,12 @@
 
 Shared personality and emotional state system for AI agents, game NPCs, and any entity that needs expressive behavior. Extracted from SecureYeoman's soul/brain architecture.
 
+> **Porting to Cyrius.** 2.1.0 is the final Rust release (crates.io, `bhava = "2"`). bhava is being ported to Cyrius
+> as **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier) under the [port plan](docs/development/bhava-port-plan.md)
+> ([ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md)); progress is in
+> [state.md](docs/development/state.md). Until 3.0.0 the sections below describe the Rust crate, frozen in
+> `rust-old/` as the port's functional spec.
+
 **15-trait personalities, PAD mood vectors, cosine similarity, sentiment analysis, identity archetypes, relationship graphs, energy/circadian/flow systems, EQ, cultural display rules, ACT-R activation, preference learning, belief system, intuition engine, aesthetic attribution, psychology math bridge (bodh), sociology math bridge (sangha), physiology bridge (sharira), microbiology bridge (jivanu)** — zero `unsafe` (`forbid(unsafe_code)`), 3 core deps, 1487 tests.
 
 ## Installation
@@ -152,8 +158,10 @@ let full_prompt = compose_identity_prompt(&identity);
 - [Architecture Overview](docs/architecture/overview.md) — module map, data flows, design principles
 - [Mathematical Reference](docs/architecture/math.md) — all algorithms and formulas
 - [Usage Guide](docs/guides/usage.md) — patterns, philosophy, code examples
-- [Testing Guide](docs/guides/testing.md) — 1487 tests, testing patterns
-- [Roadmap](docs/development/roadmap.md) — v1.0 status, future features
+- [Testing Guide (Rust 2.1.0)](rust-old/docs/guides/testing.md) — 1487 tests, testing patterns
+- [Roadmap](docs/development/roadmap.md) — the port (3.0.0, 3.1.0), then 3.x
+- [Port Plan](docs/development/bhava-port-plan.md) — the Rust → Cyrius plan of record
+- [Benchmarks: Rust vs Cyrius](docs/benchmarks-rust-v-cyrius.md) — the 2.1.0 record and each Cyrius twin
 - [Threat Model](docs/development/threat-model.md) — attack surface, mitigations, privilege model
 - [Dependency Watch](docs/development/dependency-watch.md) — dependency tracking and upgrade notes
 - [ADRs](docs/adr/) — architectural decision records

@@ -1,7 +1,14 @@
 # Build artifacts
-/target/
+/build/
 
-# Library crate — consumers resolve their own lockfile
+# The golden corpus is generated, never committed (port plan D2); scripts/oracle/digests.txt is.
+/tests/golden/
+
+# Python bytecode from the reference tooling
+**/__pycache__/
+
+# The frozen Rust crate (port plan §5 step 1): its lockfile and build output stay untracked
+/rust-old/target/
 Cargo.lock
 
 # Editor / IDE
@@ -11,23 +18,15 @@ Cargo.lock
 .idea/
 .vscode/
 *.iml
+.claude/worktrees/
 
 # OS files
 .DS_Store
 Thumbs.db
 
 # Debugging
-*.pdb
 core
 core.*
-
-# Coverage
-lcov.info
-tarpaulin-report.html
-coverage/
-
-# Benchmark output
-criterion/
 
 # Secrets
 .env

@@ -1,0 +1,80 @@
+[package]
+name = "bhava"
+version = "${file:VERSION}"
+description = "bhava — emotion and personality engine: traits, mood, archetypes, sentiment, relationships, appraisal"
+license = "GPL-3.0-only"
+repository = "https://github.com/MacCracken/bhava"
+language = "cyrius"
+cyrius = "6.7.18"
+
+[build]
+entry = "src/main.cyr"
+output = "build/bhava"
+# Dead-code elimination: a consumer that never calls a module carries none of it (port plan D5).
+dce = true
+
+# stdlib leaves, vendored into lib/ by `cyrius deps` and prepended to every compile. Only what 6.7.18 pins is used
+# (bayan 1.11.1, sakshi 2.5.10, patra 1.16.6, ganita 1.2.15); a newer upstream release reaches bhava only through a
+# toolchain pin move. The list grows as modules land (port plan §5 step 3): math, result / tagged, freelist and atomic
+# (owned record arrays, D14), bayan (JSON, D6), sakshi + log (D12).
+[deps]
+stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io"]
+
+# The bridge siblings (port plan D5, M10), each optional under its Rust feature name, never the dependency's own
+# name (I/2026-12-03: a feature named like its dependency never activates it). Only `cyrius deps --features <name>`
+# resolves one, and only that feature's bridge-only bundle (dist/bhava-<feature>.cyr, from M10) compiles against it.
+[deps.jantu]
+git = "https://github.com/MacCracken/jantu.git"
+tag = "2.0.1"
+modules = ["dist/jantu.cyr"]
+optional = true
+
+[deps.bodh]
+git = "https://github.com/MacCracken/bodh.git"
+tag = "2.0.1"
+modules = ["dist/bodh.cyr"]
+optional = true
+
+[deps.sangha]
+git = "https://github.com/MacCracken/sangha.git"
+tag = "2.0.1"
+modules = ["dist/sangha.cyr"]
+optional = true
+
+[deps.sharira]
+git = "https://github.com/MacCracken/sharira.git"
+tag = "2.1.1"
+modules = ["dist/sharira.cyr"]
+optional = true
+
+[deps.jivanu]
+git = "https://github.com/MacCracken/jivanu.git"
+tag = "2.0.2"
+modules = ["dist/jivanu.cyr"]
+optional = true
+
+[deps.mastishk]
+git = "https://github.com/MacCracken/mastishk.git"
+tag = "2.0.1"
+modules = ["dist/mastishk.cyr"]
+optional = true
+
+[deps.tanmatra]
+git = "https://github.com/MacCracken/tanmatra.git"
+tag = "2.0.2"
+modules = ["dist/tanmatra.cyr"]
+optional = true
+
+[features]
+default = []
+instinct = ["jantu"]
+psychology = ["bodh"]
+sociology = ["sangha"]
+physiology = ["sharira"]
+microbiology = ["jivanu"]
+neuroscience = ["mastishk"]
+atomic_time = ["tanmatra"]
+
+# Test / bench / fuzz compiles only. `bench` is here by hand: the port template leaves it out (I/2026-11-08).
+[test]
+stdlib = ["assert", "bench"]

@@ -1,0 +1,392 @@
+# Benchmarks: Rust 2.1.0 against the Cyrius port
+
+The Rust column is bhava 2.1.0's own record: 170 criterion benches, recorded 2026-12-04T19:42:37Z (label
+`46e5849-dirty`; the code is identical to the `2.1.0` tag, whose commit changed only version files), copied as text
+from `rust-old/bench-history.csv`. No Rust is built or run for this file (ADR 008). Each Cyrius twin lands with its
+module (port plan §9) in `tests/<module>.bcyr`, and from 3.1.0 `scripts/gen_f64.py` transforms each into `tests/f64/`,
+so the f64 tier is measured by the same code. Speed is measured, never gated; a claim of a speedup carries its numbers
+here and in the CHANGELOG.
+
+**The Rust column is indicative.** The host is shared and noisy: unchanged benches drift ±30–50 % between full runs
+(the port plan's header table; compare the 2026-12-04 runs in `rust-old/bench-history.csv`). `mood/stimulate`
+(1,845 ns) is mostly the `Utc::now()` clock read, so its twin is read against `stimulate_at` (plan §9).
+
+**Method for the twins** (from the first twin, M1a). A figure is the minimum of three runs on one core, read against a
+floor (the same loop with no call), and a speedup is an A/B of both forms in one run, alternating.
+
+Figures are ns per call. "—" is a twin not yet landed.
+
+## types (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `types/normalized01_new` | 0.54 | — | — |
+| `types/balanced11_new` | 0.55 | — | — |
+| `types/normalized01_get` | 0.50 | — | — |
+
+## zodiac (6)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `zodiac/sign_profile` | 22.4 | — | — |
+| `zodiac/sign_element` | 0.51 | — | — |
+| `zodiac/sign_modality` | 0.56 | — | — |
+| `zodiac/detect_aspects` | 1,138 | — | — |
+| `zodiac/manifest_full` | 1,946 | — | — |
+| `zodiac/manifest_sun_only` | 274 | — | — |
+
+## curves (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `curves/exponential_decay` | 9.40 | — | — |
+| `curves/logistic_evaluate` | 10.6 | — | — |
+
+## traits (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `traits/behavior_lookup` | 2.16 | — | — |
+| `traits/level_name` | 3.82 | — | — |
+| `traits/level_from_numeric` | 11.2 | — | — |
+
+## personality (9)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `personality/compose_prompt` | 123 | — | — |
+| `personality/behavioral_instructions` | 58.9 | — | — |
+| `personality/active_traits` | 23.0 | — | — |
+| `personality/distance` | 12.4 | — | — |
+| `personality/compatibility` | 16.8 | — | — |
+| `personality/blend` | 107 | — | — |
+| `personality/group_average` | 9.27 | — | — |
+| `personality/mutate_toward` | 90.5 | — | — |
+| `personality/group_compatibility` | 9.36 | — | — |
+
+## mood (23)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `mood/stimulate` | 1,845 | — | — |
+| `mood/intensity` | 6.15 | — | — |
+| `mood/blend` | 7.21 | — | — |
+| `mood/decay` | 5.62 | — | — |
+| `mood/dominant_emotion` | 3.53 | — | — |
+| `mood/nudge` | 1.66 | — | — |
+| `mood/deviation` | 2.30 | — | — |
+| `mood/apply_decay` | 50.8 | — | — |
+| `mood/classify` | 8.53 | — | — |
+| `mood/apply_trigger` | 1,446 | — | — |
+| `mood/snapshot` | 16.2 | — | — |
+| `mood/mood_trait_influence` | 3.83 | — | — |
+| `mood/history_record` | 81.7 | — | — |
+| `mood/history_deviation_trend` | 50.9 | — | — |
+| `mood/derive_baseline` | 67.0 | — | — |
+| `mood/compose_mood_prompt` | 277 | — | — |
+| `mood/mood_tone_guide` | 1.08 | — | — |
+| `mood/action_tendency` | 6.58 | — | — |
+| `mood/contagion` | 11.0 | — | — |
+| `mood/compound_emotions` | 26.6 | — | — |
+| `mood/damped_step` | 8.70 | — | — |
+| `mood/memory_recall` | 58.9 | — | — |
+| `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+
+## sentiment (8)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `sentiment/positive_short` | 191 | — | — |
+| `sentiment/negative_medium` | 499 | — | — |
+| `sentiment/neutral_long` | 664 | — | — |
+| `sentiment/mixed_emotions` | 688 | — | — |
+| `sentiment/keyword_dense` | 1,272 | — | — |
+| `sentiment/negation` | 371 | — | — |
+| `sentiment/intensifiers` | 959 | — | — |
+| `sentiment/sentences_3` | 857 | — | — |
+
+## archetype (7)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `archetype/compose_preamble` | 261 | — | — |
+| `archetype/compose_identity_2_layers` | 370 | — | — |
+| `archetype/compose_identity_5_layers` | 428 | — | — |
+| `archetype/validate` | 44.6 | — | — |
+| `archetype/template_apply` | 108 | — | — |
+| `archetype/crew_prompt_3` | 652 | — | — |
+| `archetype/merge` | 289 | — | — |
+
+## presets (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `presets/get_preset` | 62.5 | — | — |
+| `presets/list_presets` | 0.39 | — | — |
+| `presets/preset_full_prompt` | 599 | — | — |
+
+## appraisal (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `appraisal/positive_event` | 21.6 | — | — |
+| `appraisal/complex_appraisal` | 22.8 | — | — |
+
+## ocean (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `ocean/to_ocean` | 6.33 | — | — |
+| `ocean/from_ocean` | 61.8 | — | — |
+| `ocean/entropy` | 16.9 | — | — |
+
+## spirit (1)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `spirit/compose_prompt` | 239 | — | — |
+
+## relationship (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `relationship/record_interaction` | 41.2 | — | — |
+| `relationship/decay_10` | 313 | — | — |
+
+## markdown (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `markdown/to_markdown` | 762 | — | — |
+| `markdown/from_markdown` | 2,353 | — | — |
+
+## ai (5)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `ai/compose_system_prompt` | 579 | — | — |
+| `ai/compose_system_prompt_minimal` | 403 | — | — |
+| `ai/apply_sentiment_feedback` | 1,900 | — | — |
+| `ai/build_personality_metadata` | 244 | — | — |
+| `ai/feedback_from_outcome` | 1,494 | — | — |
+
+## monitor (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `monitor/feed_sentence` | 360 | — | — |
+| `monitor/feed_and_apply` | 1,885 | — | — |
+| `monitor/streaming_10_tokens` | 4,092 | — | — |
+
+## serde (6)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `serde/personality_serialize` | 481 | — | — |
+| `serde/personality_deserialize` | 1,278 | — | — |
+| `serde/mood_serialize` | 123 | — | — |
+| `serde/mood_deserialize` | 180 | — | — |
+| `serde/emotional_state_serialize` | 585 | — | — |
+| `serde/emotional_state_deserialize` | 628 | — | — |
+
+## rhythm (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `rhythm/ultradian_modulate` | 15.4 | — | — |
+| `rhythm/seasonal_modulate` | 17.1 | — | — |
+| `rhythm/biorhythm_modulate` | 57.9 | — | — |
+| `rhythm/apply_all_rhythms` | 111 | — | — |
+
+## energy (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `energy/tick_exertion` | 11.2 | — | — |
+| `energy/performance` | 2.77 | — | — |
+| `energy/exertion_from_mood` | 4.16 | — | — |
+
+## circadian (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `circadian/alertness` | 40.9 | — | — |
+| `circadian/mood_modulation` | 47.6 | — | — |
+| `circadian/decay_rate_modifier` | 40.9 | — | — |
+
+## flow (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `flow/tick` | 9.77 | — | — |
+| `flow/check_conditions` | 2.00 | — | — |
+
+## eq (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `eq/overall` | 0.63 | — | — |
+| `eq/compose_prompt` | 246 | — | — |
+
+## display_rules (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `display_rules/apply_professional` | 19.5 | — | — |
+| `display_rules/apply_celebration` | 19.9 | — | — |
+
+## microexpr (1)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `microexpr/detect` | 52.8 | — | — |
+
+## affective (3)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `affective/snapshot_complexity` | 2.94 | — | — |
+| `affective/snapshot_granularity` | 9.91 | — | — |
+| `affective/compute_metrics_50` | 1,433 | — | — |
+
+## proximity (1)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `proximity/evaluate_20_rules` | 226 | — | — |
+
+## reasoning (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `reasoning/select_strategy` | 6.68 | — | — |
+| `reasoning/all_scores` | 35.1 | — | — |
+
+## salience (1)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `salience/classify` | 3.60 | — | — |
+
+## actr (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `actr/rehearse_100` | 9,658 | — | — |
+| `actr/retrieve_above` | 618 | — | — |
+
+## preference (2)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `preference/record_100` | 12,073 | — | — |
+| `preference/top_preferences` | 181 | — | — |
+
+## belief (8)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `belief/reinforce_100` | 14,535 | — | — |
+| `belief/coherence_64` | 73.7 | — | — |
+| `belief/coherence_256` | 178 | — | — |
+| `belief/beliefs_of_kind_iterate` | 22.9 | — | — |
+| `belief/self_model_update` | 70.7 | — | — |
+| `belief/world_model_update` | 118 | — | — |
+| `belief/cosmic_understanding` | 2.06 | — | — |
+| `belief/decay_64` | 2,602 | — | — |
+
+## belief_emotion (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `belief_emotion/classify_emotion` | 0.51 | — | — |
+| `belief_emotion/apply_emotion_100` | 16,384 | — | — |
+| `belief_emotion/shadow_beliefs_query` | 515 | — | — |
+| `belief_emotion/decay_with_shadow` | 2,523 | — | — |
+
+## intuition (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `intuition/synthesize_5_tags_3_sources` | 1,073 | — | — |
+| `intuition/synthesize_20_tags` | 4,376 | — | — |
+| `intuition/profile_from_personality` | 6.33 | — | — |
+| `intuition/active_layer` | 4.64 | — | — |
+
+## aesthetic (5)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `aesthetic/record_exposure` | 1,442 | — | — |
+| `aesthetic/record_exposure_50` | 1,838 | — | — |
+| `aesthetic/crystallize_beliefs` | 653 | — | — |
+| `aesthetic/aesthetic_trait_pressure` | 13.5 | — | — |
+| `aesthetic/aesthetic_mood_shift` | 9.64 | — | — |
+
+## environment (7)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `environment/modifiers_indoor` | 17.4 | — | — |
+| `environment/modifiers_storm` | 24.1 | — | — |
+| `environment/modifiers_extreme` | 25.3 | — | — |
+| `environment/apply_environment` | 19.9 | — | — |
+| `environment/environment_adjusted` | 22.8 | — | — |
+| `environment/heat_index` | 2.92 | — | — |
+| `environment/wind_chill` | 6.63 | — | — |
+
+## psychology (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `psychology/affect_from_mood` | 4.18 | — | — |
+| `psychology/classify_mood` | 18.1 | — | — |
+| `psychology/base_level_activation` | 211 | — | — |
+| `psychology/yerkes_dodson_performance` | 5.31 | — | — |
+
+## sociology (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `sociology/hatfield_contagion_10` | 354 | — | — |
+| `sociology/shapley_4_players` | 164 | — | — |
+| `sociology/clustering_coefficient` | 406 | — | — |
+| `sociology/groupthink_risk` | 5.62 | — | — |
+
+## physiology (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `physiology/mood_from_fatigue` | 3.10 | — | — |
+| `physiology/anxiety_from_balance` | 3.92 | — | — |
+| `physiology/arousal_from_gait` | 3.61 | — | — |
+| `physiology/metabolic_load` | 15.5 | — | — |
+
+## microbiology (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `microbiology/sickness_mood` | 2.59 | — | — |
+| `microbiology/contagion_avoidance` | 10.2 | — | — |
+| `microbiology/drug_cognitive_effect` | 18.3 | — | — |
+| `microbiology/temperature_stress` | 7.55 | — | — |
+
+## atomic_time (4)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `atomic_time/simulation_seconds` | 0.52 | — | — |
+| `atomic_time/circadian_hour_of_day` | 4.35 | — | — |
+| `atomic_time/growth_rate_scale_sim` | 2.39 | — | — |
+| `atomic_time/delta_seconds` | 4.71 | — | — |
+
+## neuroscience (6)
+
+| Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
+|---|---:|---:|---:|
+| `neuroscience/mood_from_brain` | 9.84 | — | — |
+| `neuroscience/stress_from_brain` | 3.01 | — | — |
+| `neuroscience/energy_from_brain` | 3.91 | — | — |
+| `neuroscience/flow_from_brain` | 3.04 | — | — |
+| `neuroscience/apply_brain_state` | 22.5 | — | — |
+| `neuroscience/brain_adjusted` | 46.4 | — | — |

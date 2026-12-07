@@ -2,6 +2,41 @@
 
 ## [Unreleased]
 
+The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier), under the
+[port plan](docs/development/bhava-port-plan.md) and [ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md).
+`VERSION` stays at 2.1.0 until M11.
+
+### Added
+
+- **port: M0 part 1** (2026-12-07, cyrius 6.7.18) — the start gate (D18) is met: sharira's port shipped as 2.1.0 /
+  2.1.1. The Rust crate 2.1.0 moved to `rust-old/` by `cyrius port` (after `cargo clean`), with its workflows, bench
+  script, `BENCHMARKS.md` and testing guide moved by hand. `cyrius.cyml`: `version = "${file:VERSION}"`, `dce = true`,
+  the stdlib leaves, the seven sibling libraries as optional deps under their Rust feature names (D5), and `bench` in
+  `[test] stdlib`. The scaffold's `src/main.cyr` and test, bench and fuzz stubs are documented, so `cyrius audit`
+  passes.
+- **ADR 008** — the port: Rust 2.1.0 is the functional spec, accuracy is the reference, f32 first; D1–D19 as
+  accepted on 2026-12-05; the stdlib only at the toolchain's pin.
+- **`docs/benchmarks-rust-v-cyrius.md`** — the Rust column: 2.1.0's 170 benches as recorded 2026-12-04T19:42:37Z.
+
+### Changed
+
+- **CLAUDE.md** — rewritten for the port: this repo's process kept, the Rust rules in their Cyrius forms (plan §5
+  step 2), the f32 conventions, the toolchain facts at the pin, and two rules from the maintainer (2026-12-07): the
+  stdlib only as 6.7.18 vendors it, and every upstream draft checked against the target before it is filed.
+- **roadmap** — rewritten for 3.x (plan §12): the port's milestones and 3.0.0 criteria; 2.1.0's breaking deferrals
+  folded into 3.0.0; its model-accuracy backlog at 3.2.x; its future features kept under 3.3 onward.
+- **port plan** — the start gate met; sharira at 2.1.1; the stdlib's pinned versions; crates.io's reverse
+  dependencies; the §10 ledger re-checked against upstream: L1 (ganita 1.3.0), L6 (sakshi 2.6.0), L7 (bayan 1.11.2)
+  and the first half of L9 (patra 1.17.0) are resolved upstream but not in 6.7.18's pin, so they keep their
+  stand-ins and are not filed; every cyrius issue the ledger cites is still open.
+- **README**, **CONTRIBUTING**, `state.md`, `dependency-watch.md`, the ADR and architecture indexes and `.gitignore`
+  — for the Cyrius workflow.
+
+### Removed
+
+- The scaffold's getting-started guide and `docs/examples/.gitkeep` (not scaffolded empty: the migration guide and
+  the example land at M11).
+
 ## [2.1.0] — 2026-12-04
 
 P(-1) hardening pass: Rust 1.100 / dependency refresh, a full audit of all 44 modules, and repair of

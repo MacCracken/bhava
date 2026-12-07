@@ -1,8 +1,15 @@
 # bhava Rust → Cyrius port plan
 
-> **Plan of record.** The maintainer accepted D1–D19 (§0.2) on 2026-12-05 ("Accept all"). ADR 008 records them at
-> M0. **Nothing has started.** The port begins once sharira's port is complete, by the maintainer's instruction of
-> 2026-12-05: "We will wait until sharira is port complete before starting the port" (§5 step 0, D18).
+> **Plan of record.** The maintainer accepted D1–D19 (§0.2) on 2026-12-05 ("Accept all"). ADR 008 records them.
+> **M0 began 2026-12-07** on cyrius 6.7.18. The start gate (D18: "We will wait until sharira is port complete before
+> starting the port") is met: sharira's port completed as 2.1.0 (2026-12-05) and 2.1.1 (2026-12-06), both tiers at
+> once, with no 2.0.0 tag; every dependency is ported.
+>
+> **The stdlib at the pin.** The maintainer, 2026-12-07: "many of the stdlibs are being updated for future foldin -
+> only use what is currently pinned and insure any filings upstream are not already resolved." bhava uses the
+> libraries 6.7.18 vendors (bayan 1.11.1, sakshi 2.5.10, patra 1.16.6, ganita 1.2.15), never a newer upstream
+> release, and checks each upstream draft against the target's open and archived issues and CHANGELOG before filing
+> (§10).
 >
 > **Two references, each with its own job.** The maintainer, 2026-12-05: "Rust is Functionality and We are porting
 > away from the language, so don't force any dependency to it.... Accuracy is the oracle".
@@ -28,9 +35,9 @@
 | Rust's text and time | **Text:**<br>• sentiment and monitor tokenize with full Unicode `to_lowercase`, `split_whitespace`, `trim_matches(!is_alphanumeric)` and `char_indices`<br>• archetype validation counts chars<br>• profiles round-trip through Markdown (`lines`, `strip_prefix`, `split('\|')`)<br>• about 30 prompt and description builders use `write!` / `format!` with `{:.0}` / `{:.1}` / `{:.2}` on f32<br>**Time:**<br>• `chrono` 0.4.45 `DateTime<Utc>` in 6 serde structs, written as RFC 3339<br>• 15 `Utc::now()` sites<br>• `num_microseconds` / `num_milliseconds`, hour/minute/second, `timestamp()`, `ordinal0()`<br>• no weekday and no local time | language review (§1.2) |
 | Rust benchmark record | **170 criterion benches**, recorded 2026-12-04T19:42:37Z (`bench-history.csv`, label `46e5849-dirty`). The code is identical to the `2.1.0` tag, whose commit changed only version files.<br>• `mood/stimulate` 1,845 ns (mostly the `Utc::now()` syscall), `zodiac/manifest_full` 1,946 ns, `ai/compose_system_prompt` 579 ns, `sentiment/negation` 371 ns, `personality/compose_prompt` 123 ns, `belief/world_model_update` 118 ns, `mood/apply_decay` 51 ns, `mood/classify` 8.5 ns<br>• the host is shared and noisy: unchanged benches drift ±30–50% between full runs | `bench-history.csv`, `BENCHMARKS.md` |
 | Cyrius toolchain | **6.7.18** (installed; `~/.cyrius/current`) | `cyrius/VERSION` |
-| Cyrius libraries | **stdlib:**<br>• math, alloc, freelist, atomic, result, tagged, str, fmt, io<br>• **bayan** (JSON)<br>• **sakshi** + log<br>• **patra** (storage, D8)<br>**Vendored from the siblings:**<br>• correctly rounded `exp`, `ln`, `pow`, `sin`, `cos` (kimiya 2.0.1's, via sharira), narrowed to binary32 by `crf32.cyr`<br>• NaN-semantic `min` / `max` / `clamp`<br>• the shortest-digit and fixed-precision f32/f64 printers (`fmtf.cyr`, sharira's `_shar_text_fixed`)<br>• chrono 0.4.45's RFC 3339 reader and writer (selah's `rfc3339.cyr`)<br>• UCD range tables (jantu's `ucd.cyr` method) | sibling `cyrius.cyml` files, §1.2 |
-| Optional AGNOS dependencies (all Cyrius now) | bhava's bridges call each sibling as follows:<br>• **bodh 2.0.1** (f64, `bdh_`): `psychology`, 16 items<br>• **jantu 2.0.1** (f32; its f64 tier is unreleased, `jnt_`): `instinct`, through `compat.rs`<br>• **jivanu 2.0.2** (f64, `jvn_`): `microbiology`, 4 fns<br>• **sangha 2.0.1** (f64, `sng_`): `sociology`, 20 items<br>• **sharira 2.0.0** (f32, plus an f64 tier at 2.1.0, `shar_`; **M7 done 2026-12-05, not yet tagged**): `physiology`, 1 fn + `GaitType`<br>• **mastishk 2.0.1** (f64, `msk_`): `neuroscience`, `brain_mood_modifiers` + `MskBrainMoodEffect`<br>• **tanmatra 2.0.2** (f64, `Tm*`): `atomic_time`. **It has no `TimeContext` or `SimulationClock`**; tanmatra deferred both "until bhava ports" (D11) | sibling `VERSION`, `src/`, ADR 002s |
-| Dependents | • **agnosai 2.6.1** (Cyrius) is **waiting**: its `personality` field emits `null`, "DEFER, never DROP", and `agnosai_personality_score` is "the single function to fill" once bhava lands. It needs `PersonalityProfile`, `TraitKind`, `TraitGroup` and the profile's JSON (`agnosai/docs/development/cyrius-port-plan.md:297`, `src/orchestrator/scoring.cyr:13-20`).<br>• **secureyeoman 0.5.5** (Rust) uses `bhava = "2.0.0"` with 7 features and stores bhava state as JSON. It stays on crates.io 2.x until its own Cyrius port (D19).<br>• **hoosh 2.12.3** (Cyrius) is listed as the sentiment consumer. Its tree today carries only svara's dependency-free scalar bridge (arousal / valence → prosody).<br>• **joshua**: no local repo.<br>• The zugot recipe (`marketplace/bhava.cyml`) still names 2.0.0 as a `rust-crate`. `cyrius/docs/ecosystem.md` lists bhava as "In progress" | `~/Repos/*/Cargo.toml`, `cyrius.cyml`, port plans |
+| Cyrius libraries | **stdlib, as 6.7.18 vendors it** (never a newer upstream release):<br>• math, alloc, freelist, atomic, result, tagged, str, fmt, io<br>• **bayan 1.11.1** (JSON)<br>• **sakshi 2.5.10** + log<br>• **patra 1.16.6** (storage, D8)<br>• ganita 1.2.15 (not used: kimiya's correctly rounded set is vendored instead, L1)<br>Upstream has bayan 1.11.2, sakshi 2.6.2 (2.7.0 unreleased), patra 1.17.0 and ganita 1.3.0 (all 2026-12-07), held for a later fold-in.<br>**Vendored from the siblings:**<br>• correctly rounded `exp`, `ln`, `pow`, `sin`, `cos` (kimiya 2.0.1's, via sharira), narrowed to binary32 by `crf32.cyr`<br>• NaN-semantic `min` / `max` / `clamp`<br>• the shortest-digit and fixed-precision f32/f64 printers (`fmtf.cyr`, sharira's `_shar_text_fixed`)<br>• chrono 0.4.45's RFC 3339 reader and writer (selah's `rfc3339.cyr`)<br>• UCD range tables (jantu's `ucd.cyr` method) | sibling `cyrius.cyml` files, §1.2 |
+| Optional AGNOS dependencies (all Cyrius now) | bhava's bridges call each sibling as follows:<br>• **bodh 2.0.1** (f64, `bdh_`): `psychology`, 16 items<br>• **jantu 2.0.1** (f32; its f64 tier is unreleased, `jnt_`): `instinct`, through `compat.rs`<br>• **jivanu 2.0.2** (f64, `jvn_`): `microbiology`, 4 fns<br>• **sangha 2.0.1** (f64, `sng_`): `sociology`, 20 items<br>• **sharira 2.1.1** (f32 `shar_` and f64 `shar64_` tiers; tagged 2.1.0 2026-12-05 and 2.1.1 2026-12-06, no 2.0.0 tag): `physiology`, 1 fn + `GaitType`<br>• **mastishk 2.0.1** (f64, `msk_`): `neuroscience`, `brain_mood_modifiers` + `MskBrainMoodEffect`<br>• **tanmatra 2.0.2** (f64, `Tm*`): `atomic_time`. **It has no `TimeContext` or `SimulationClock`**; tanmatra deferred both "until bhava ports" (D11) | sibling `VERSION`, `src/`, ADR 002s |
+| Dependents | • **agnosai 2.6.1** (Cyrius) is **waiting**: its `personality` field emits `null`, "DEFER, never DROP", and `agnosai_personality_score` is "the single function to fill" once bhava lands. It needs `PersonalityProfile`, `TraitKind`, `TraitGroup` and the profile's JSON (`agnosai/docs/development/cyrius-port-plan.md:297`, `src/orchestrator/scoring.cyr:13-20`).<br>• **secureyeoman 0.5.5** (Rust) uses `bhava = "2.0.0"` with 7 features and stores bhava state as JSON. It stays on crates.io 2.x until its own Cyrius port (D19).<br>• **hoosh 2.12.3** (Cyrius) is listed as the sentiment consumer. Its tree today carries only svara's dependency-free scalar bridge (arousal / valence → prosody).<br>• **joshua**: no local repo.<br>• **crates.io reverse dependencies** (checked 2026-12-07), each a Rust release of a crate that has since ported or moved on: hoosh 1.3.0 (`^2.0.0`, optional, `sentiment`), dhvani 1.1.0 (`^2`, optional), agnosai 1.1.0 (`^2`), kiran 1.0.0 (`^2.0`, optional).<br>• The zugot recipe (`marketplace/bhava.cyml`) still names 2.0.0 as a `rust-crate`. `cyrius/docs/ecosystem.md` lists bhava as "In progress" | `~/Repos/*/Cargo.toml`, `cyrius.cyml`, port plans |
 | Target | bhava **3.0.0** (f32 tier), then **3.1.0** (f64 tier), in Cyrius | this document |
 
 ---
@@ -82,7 +89,7 @@ sangha, mastishk, jivanu), and the table names which. D1, D5, D8–D11, D13–D1
 | D15 | **2.1.0's "v3.0 deferred" list** (roadmap) | **Breaking API items fold into 3.0.** Most dissolve in Cyrius:<br>• chrono → `BhvTime`; reqwest gone<br>• `#[non_exhaustive]` → append-only integer members with the `_ =>` arm<br>• `ArchetypeTemplate` → generated static data, not deserializable<br>• storage not-found vs error → D8<br>• deprecated `apply_environment` / `apply_brain_state` not carried<br>• sociology's `method: &str` → `BHV_AGGREGATION_*`<br>• 144 missing docs → `cyrius doc --check` requires them<br>**Model-accuracy decisions do not fold in:** ACT-R's `ln(1/(1−d))` term, the circadian trough, flow hysteresis, intuition's noisy-OR, the preference α floor, granularity, OCC relief, and the rest. 3.0 matches 2.1.0's behavior, and each model change lands in 3.2.x with its own ADR and golden-row update. | Fold the model changes in: parity with 2.1.0 could then no longer prove the port. |
 | D16 | **Milestone order** | **Consumers first.**<br>• `traits` right after the foundation (M2): agnosai is waiting on `PersonalityProfile`.<br>• Then mood, then identity and sentiment (prompts, hoosh), then the rest of the library.<br>• Bridges last (M10), because they wait on sibling releases (sharira, and tanmatra per D11). | Module order as in `lib.rs`. |
 | D17 | **Freeze the spec's facts at M0** | `scripts/oracle/spec_facts.py` records every constant, default, signature and test name the tooling reads from `rust-old/`, so `rust-old/` can be deleted after 3.0 without breaking a script (jivanu ADR 008; mastishk `spec_values.py`). | Discover it at deletion time, as jantu's and mastishk's 2.0.1 audits did. |
-| D18 | **When to start** | **M0 begins after sharira 2.0.0 is tagged** (the maintainer's instruction). Only the physiology bridge (M10) actually calls sharira, so its f64 tier (2.1.0) does not gate the start. bhava's 3.1.0 f64 tier would like sharira 2.1.0 and jantu 2.1.0 for its f64 bridges. | Start now on everything except physiology. |
+| D18 | **When to start** | **M0 begins after sharira 2.0.0 is tagged** (the maintainer's instruction). *Met 2026-12-07: sharira shipped as 2.1.0 / 2.1.1 with no 2.0.0 tag.* Only the physiology bridge (M10) actually calls sharira, so its f64 tier (2.1.0) does not gate the start. bhava's 3.1.0 f64 tier would like sharira 2.1.0 and jantu 2.1.0 for its f64 bridges. | Start now on everything except physiology. |
 | D19 | **Rust users meanwhile** | secureyeoman stays on crates.io `bhava = "2"`. 2.1.0 is published there as the final Rust release. The zugot recipe moves to 2.1.0 now and to the Cyrius bundle at 3.0.0. A crates.io deprecation notice follows 3.0.0. | — |
 
 ---
@@ -257,7 +264,7 @@ Nothing observable is dropped except `BhavaError::Network` and the two deprecate
 ## 5. M0: prep, then initialize with `cyrius port`
 
 0. **Freeze the spec.** *Maintainer: git only.*
-   - **Start gate:** sharira 2.0.0 is tagged (D18).
+   - **Start gate:** sharira 2.0.0 is tagged (D18). *Met: sharira 2.1.0 (2026-12-05) and 2.1.1 (2026-12-06), no 2.0.0 tag.*
    - bhava 2.1.0 is tagged (`de03300`). Publish it to crates.io if that has not happened, so secureyeoman keeps
      building (D19). Move the zugot recipe to 2.1.0.
    - Commit the pending `Cargo.lock` untracking.
@@ -302,7 +309,7 @@ Nothing observable is dropped except `BhavaError::Network` and the two deprecate
      bayan, sakshi, log).
    - Optional deps, `git` + `tag` + `modules = ["dist/<name>.cyr"]`:
      - `[deps.bodh]` 2.0.1, `[deps.jantu]` 2.0.1, `[deps.jivanu]` 2.0.2, `[deps.sangha]` 2.0.1;
-     - `[deps.sharira]` 2.0.0, `[deps.mastishk]` 2.0.1, `[deps.tanmatra]` 2.0.2;
+     - `[deps.sharira]` 2.1.1 (no 2.0.0 tag exists), `[deps.mastishk]` 2.0.1, `[deps.tanmatra]` 2.0.2;
      - `[deps.patra]`.
    - `[features]` under the Rust names (D5).
    - `[lib]` in dependency order: no `src/` file includes another.
@@ -526,24 +533,26 @@ about half a day for the 3.0.1 audit, which every sibling needed, and M12.
 ## 10. Upstream requests and the ledger (seed)
 
 Each row gets a local stand-in marked `UPSTREAM(Ln)` and a drafted issue, or an addendum to an open one. None blocks
-the port.
+the port. **Before a draft is filed, the target is checked for the same ask** — its open and archived issues, its
+CHANGELOG (unreleased work included) and every sibling's pending drafts. A gap already resolved upstream but not in
+6.7.18's pin is not filed: its row names the release that fixes it, and the stand-in stays until the pin moves.
 
-| # | Upstream | Request | Existing issue | Stand-in |
-|---|---|---|---|---|
-| L1 | cyrius (ganita) | a correctly rounded math tier | 5 sibling addenda | vendored crmath + `crf32` |
-| L2 | cyrius (chrono) | RFC 3339 fractions and offsets; dates before 1970 | I/2026-11-14, I/2026-11-09 | `time.cyr` (selah) |
-| L3 | cyrius (unicode) | full lowercase (SpecialCasing, Final_Sigma); Alphabetic, Numeric, White_Space; a public UTF-8 decoder | new | `ucd.cyr`, `text.cyr` |
-| L4 | cyrius (fmt) | Rust's `{:.N}` | I/2026-12-03 | sharira's fixed printer |
-| L5 | cyrius | a stable sort | I/2026-11-11 | `_bhv_sort_stable` |
-| L6 | sakshi | a level check in `span_enter` | mastishk addendum | `_bhv_span` |
-| L7 | bayan | duplicate-key policy (serde's last-wins for maps) | bayan 2026-11-09 | refusal plus an ADR 009 row |
-| L8 | tanmatra | `SimulationClock` + `TimeContext` (2.1) | its roadmap row | `BhvTimeContext` (D11) |
-| L9 | patra | refuse instead of silently truncating STR columns; TEXT in WHERE | new | refuse ids over 255 bytes |
-| L10 | cyrius | the static-data advisory across bundles; crmath tables duplicated per bundle | sharira 2026-12-03 | accepted in `full` builds |
-| L11 | cyrius | generics accepting `f32` | jantu 2026-12-02 | `gen_f64.py` |
-| L12 | cyrius (str) | free the outgrown builder buffer | I/2026-11-13 | builders reused |
-| L13 | cyrius | `cyrius port` overwrites and `--dry-run` | I/2026-11-08 | §5 step 2 |
-| L14 | cyrius | a small-struct `Result` payload read as an address | I/2026-11-08 | records by pointer |
+| # | Upstream | Request | Existing issue | Stand-in | Upstream, re-checked 2026-12-07 |
+|---|---|---|---|---|---|
+| L1 | cyrius (ganita) | a correctly rounded math tier | 5 sibling addenda | vendored crmath + `crf32` | **resolved upstream, not in the pin:** ganita 1.3.0 (2026-12-07) adds an opt-in correctly rounded tier (its ADR 0006; issue 2026-11-09 archived); 6.7.18 vendors ganita 1.2.15. Not filed; kimiya's set stays vendored |
+| L2 | cyrius (chrono) | RFC 3339 fractions and offsets; dates before 1970 | I/2026-11-14, I/2026-11-09 | `time.cyr` (selah) | both open at 6.7.18 |
+| L3 | cyrius (unicode) | full lowercase (SpecialCasing, Final_Sigma); Alphabetic, Numeric, White_Space; a public UTF-8 decoder | new | `ucd.cyr`, `text.cyr` | no existing issue in cyrius (open or archived); new |
+| L4 | cyrius (fmt) | Rust's `{:.N}` | I/2026-12-03 | sharira's fixed printer | open at 6.7.18 |
+| L5 | cyrius | a stable sort | I/2026-11-11 | `_bhv_sort_stable` | open at 6.7.18 |
+| L6 | sakshi | a level check in `span_enter` | mastishk addendum | `_bhv_span` | **resolved upstream, not in the pin:** sakshi 2.6.0 (2026-12-07) adds `sakshi_span_enter_at(level, …)`; 6.7.18 vendors 2.5.10. Not filed; the stand-in stays until the pin moves |
+| L7 | bayan | duplicate-key policy (serde's last-wins for maps) | bayan 2026-11-09 | refusal plus an ADR 009 row | **resolved upstream, not in the pin:** bayan 1.11.2 (2026-12-07) adds `JSON_OPT_KEEP_DUPLICATES` (issue 2026-11-09 archived), and refuses invalid UTF-8 in strings; 6.7.18 vendors 1.11.1. Not filed |
+| L8 | tanmatra | `SimulationClock` + `TimeContext` (2.1) | its roadmap row | `BhvTimeContext` (D11) | open: tanmatra 2.0.2 has neither type; its roadmap row (`roadmap.md:75`) waits on bhava. File at step 10 |
+| L9 | patra | refuse instead of silently truncating STR columns; TEXT in WHERE | new | refuse ids over 255 bytes | **first half resolved upstream, not in the pin:** patra 1.17.0 (2026-12-07) refuses an over-length `STR` literal (issue 2026-11-05 archived); 6.7.18 vendors 1.16.6. TEXT in WHERE: re-check against 1.17.0 before filing (step 10) |
+| L10 | cyrius | the static-data advisory across bundles; crmath tables duplicated per bundle | sharira 2026-12-03 | accepted in `full` builds | sharira's draft is still waiting to be filed (`sharira/docs/development/issues/README.md`); bhava's numbers go with it, not as a second issue |
+| L11 | cyrius | generics accepting `f32` | jantu 2026-12-02 | `gen_f64.py` | open at 6.7.18 (I/2026-12-02) |
+| L12 | cyrius (str) | free the outgrown builder buffer | I/2026-11-13 | builders reused | open at 6.7.18 |
+| L13 | cyrius | `cyrius port` overwrites and `--dry-run` | I/2026-11-08 | §5 step 2 | open at 6.7.18; bhava hit items 1–5 again (state.md) |
+| L14 | cyrius | a small-struct `Result` payload read as an address | I/2026-11-08 | records by pointer | open at 6.7.18 |
 
 ---
 
@@ -559,7 +568,7 @@ the port.
 | **Tracing overhead** | D12: compiled out by default, level-gated when on |
 | **Determinism divergences** (HashMap ties, NaN sorts, duplicate keys) | ADR 009 rows written at M0, before the parity gates |
 | **Bundle size and the static-data advisory** | D5's bridge-only bundles; P9 |
-| **Dependency drift**: tanmatra's missing types; mastishk's f32 → f64 move; sharira still untagged | D11; class F (3); D18's start gate |
+| **Dependency drift**: tanmatra's missing types; mastishk's f32 → f64 move; stdlib libraries moving upstream ahead of the pin | D11; class F (3); the stdlib only at 6.7.18's pin (ADR 008) |
 | **Tooling breaks when `rust-old/` goes** | D17 from M0 |
 | **Gate gaps the siblings found late**: CI running a subset; grep-read lint; `main.cyr` including no module; push reading its argument after reserving; size arithmetic wrapping near 2⁶³ | gates.sh is CI; `main.cyr` includes every bundle; the owned-array tests cover aliasing; checked size arithmetic in `owned.cyr` |
 | **Benchmark noise on the shared host** | minimum of three; P7 run on a quiet host; the Rust column is indicative |
@@ -605,7 +614,7 @@ the port.
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | not started; waiting for sharira 2.0.0 (D18) | — | — | — | plan accepted 2026-12-05 (D1–D19) |
+| M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check) done 2026-12-07 | — | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07 |
 | M1a Foundation | not started | — | 0 of 59 | 0 of 5 | |
 | M1b Text, time, JSON, collections | not started | — | — | — | |
 | M2 Traits | not started | — | 0 of 105 | 0 of 17 | unblocks agnosai |

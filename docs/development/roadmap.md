@@ -8,51 +8,76 @@ Bhava owns personality modeling, emotional state, and sentiment analysis for AGN
 
 ## Status
 
-**v2.1.0** (2026-12-04) — P(-1) hardening pass on top of v2.0.0 (2026-04-01). 44 modules, 1487 tests, 170 benchmarks, `forbid(unsafe_code)`, zero unwrap in library code, MSRV 1.100. Completed versions in [CHANGELOG.md](../../CHANGELOG.md).
+**2.1.0** (tag `2.1.0`, `de03300`; on crates.io 2026-12-05) is the **final Rust release**: 44 modules, 1,487 tests,
+170 benchmarks, MSRV 1.100. Its history is in [CHANGELOG.md](../../CHANGELOG.md); the crate is frozen in `rust-old/`
+as the port's functional spec.
 
-**Next: the Cyrius port.** 2.1.0 is the final Rust release. bhava ports to Cyrius as **3.0.0** (f32 tier), then **3.1.0** (f64 tier), under the [port plan](bhava-port-plan.md), accepted 2026-12-05. The port starts once sharira 2.0.0 is tagged. The breaking items in "v3.0 — Deferred" below fold into 3.0.0; the model-accuracy decisions move to 3.2.x (plan D15).
+**Now: the Cyrius port.** bhava ports to Cyrius as **3.0.0** (the f32 tier), then **3.1.0** (the f64 tier), under the
+[port plan](bhava-port-plan.md) (D1–D19, accepted 2026-12-05; [ADR 008](../adr/008-cyrius-port-rust-spec-accuracy-reference.md)).
+M0 began 2026-12-07 on cyrius 6.7.18, once the start gate (sharira tagged, D18) was met. Live progress is in
+[state.md](state.md) and the plan's §13.
 
-## Research
+## 3.0.0 — the f32 tier (port plan §7)
 
-### Unified Consciousness Model Paper
-- **Outline**: `agnosticos/docs/development/paper-unified-consciousness-model.md`
-- **Thesis**: bhava demonstrates that "as above, so below; as within, so without" is a provable mathematical property of multi-scale modular systems — the fixed point at zero (Unity) emerges from the arithmetic, not as an axiom
-- **Dependency**: requires v3.0 (cosmic scales) for complete mathematical specification
-- **Target**: Nature Computational Science / PNAS after formal verification
+Each milestone splits into verified parts of about one module each, and ends with the full gate run.
 
-## v2.0.0 Scope
+| Milestone | Work |
+|---|---|
+| M0 | prep, `cyrius port` scaffold, the reference tooling (Python + MPFR), probes P0–P12, ADRs 008–014, upstream drafts |
+| M1a | foundation: correctly rounded primitives, NaN helpers, constants, `types`, `curves`, errors, logging |
+| M1b | text (UCD tables, full lowercase), time (`BhvTime`, RFC 3339), JSON on bayan, owned collections and the stable sort |
+| M2 | traits — **unblocks agnosai** (`PersonalityProfile`, `TraitKind`, `TraitGroup`, the profile's JSON) |
+| M3 | mood |
+| M4 | archetype, spirit, presets, sentiment, monitor, ai |
+| M5 | relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display rules |
+| M6 | energy, circadian, flow, salience, ACT-R, preference, active hours, environment |
+| M7 | belief, intuition, aesthetic |
+| M8 | zodiac |
+| M9 | storage: `trait BhvStore`, `BhvPatraStore`, the `.db` migration |
+| M10 | the bridges, each a bridge-only bundle: instinct, psychology, sociology, physiology, microbiology, neuroscience, atomic_time |
+| M11 | release 3.0.0 |
 
-### Infrastructure
-- ~~**Release benchmark artifacts**~~ ✓ — release workflow runs `bench-history.sh`, attaches CSV + MD as release assets
+### 3.0.0 criteria
 
-### Type Safety & Abstractions
-- ~~**Normalized number types**~~ ✓ — `Normalized01(f32)` and `Balanced11(f32)` in `types` module. Adopted in EnergyState, StressState, SalienceScore, EqProfile, PreferenceEntry. MoodVector fields deferred (360 touch points, already guarded by set/get API).
-- ~~**Generic capacity-bounded store**~~ ✓ — `evict_min()` helper function (not full trait — only 2 stores, insufficient justification for trait). Adopted in ActivationStore and PreferenceStore.
-- ~~**Threshold classifier**~~ ✓ — `ThresholdClassifier<L>` in `types` module. Adopted in EnergyLevel, SalienceLevel, EqLevel. StressLevel skipped (dynamic thresholds).
-- ~~**Enum display macro**~~ ✓ — `impl_display!` macro. 22 enum Display impls migrated.
-- ~~**Decay/recovery curve abstraction**~~ ✓ — `DecayCurve` trait + `ExponentialDecay` + `LogisticCurve` in `curves` module. Available for new modules; existing one-liner decay formulas left as-is.
-- ~~**MoodVector iterator**~~ ✓ — `iter()`, `dot()`, `magnitude()` added. `dominant_emotion()` refactored.
-- **State machine base trait** — deferred (only 1 implementor; CLAUDE.md rule of three)
+- [ ] Surface parity against `rust-old/src` at zero unexplained differences (every gap an ADR 009 row)
+- [ ] The Rust test ledger at 1,487 of 1,487 (unit, integration and doc), each ported or folded into named golden rows
+- [ ] The full f32 golden corpus green on x86_64 ELF, x86_64 PE and aarch64
+- [ ] 170 of 170 bench twins recorded against the Rust record (`docs/benchmarks-rust-v-cyrius.md`)
+- [ ] Every 2.x JSON document shape reads back byte-compatible (secureyeoman's saved state, P4)
+- [ ] `docs/guides/migration-3.0.md`; README, usage guide and architecture overview rewritten for Cyrius
+- [ ] agnosai's `agnosai_personality_score` filled against bhava (from M2)
+- [ ] `coverage --exec` at 80% or more; `fuzz` on every reader of untrusted input
 
-### Zodiac Manifestation Engine
-~~**Core engine**~~ ✓ — 12 signs, 4 elements, 3 modalities, 14 planets, 6 aspect types. `NatalChart` builder with `manifest()` producing full `ManifestedProfile`. 12 planetary modifier functions, aspect detection + cross-module effects. Sub-microsecond full chart manifestation (~923 ns). Pluto (appraisal) and Chiron (regulation) deferred — target modules lack config structs.
+### Folded into 3.0.0 (was "v3.0 — Deferred", the breaking API items; plan D15)
 
-See detailed design below for future extensions (houses, transits, Chinese zodiac, deep sky).
+- **chrono → jiff** → dissolves: `BhvTime {secs, nanos}` with chrono 0.4.45's RFC 3339 text (D9).
+- **Remove `BhavaError::Network(reqwest::Error)`** → not carried (D7); bhava performs no I/O.
+- **`#[non_exhaustive]`** on `TraitLevel`, `CosmicArchetype`, `IdentityLayer`, `ValidationError` → every enum is
+  append-only `BHV_*` integers with the `_ =>` arm.
+- **`ArchetypeTemplate`** deserializable only from `'static` input → generated static data, not deserializable.
+- **storage** `load_*` conflating "not found" with errors → `BhvPatraStore` keeps them distinct (D8). `delete_*` /
+  `prune_snapshots` stay in 3.3+ (`BhvStore` `delete` / `prune`).
+- **Deprecated** `apply_environment` / `apply_brain_state` → not carried; use `environment_adjusted` / `brain_adjusted`.
+- **sociology** `method: &str` → `BHV_AGGREGATION_*` members.
+- **144 missing docs** → `cyrius doc --check` requires every public fn documented.
 
-## v3.0 — Deferred from the 2026-12 Audit
+## 3.0.x — after the release (plan §12)
 
-Findings from the 2026-12 P(-1) audit that need a breaking change or a model decision. Everything
-non-breaking was fixed in v2.1.0 (see CHANGELOG).
+- The P(-1) audit → 3.0.1 (every sibling needed one).
+- The maintainer deletes `rust-old/`; `surface_parity.py` and `rust_test_ledger.py` retire (their records stay).
+- The zugot recipe moves to the Cyrius bundle; a crates.io deprecation notice for 2.x.
+- Follow the upstream drafts (plan §10).
 
-### Breaking API changes
-- **chrono → jiff** — chrono is unmaintained (RUSTSEC-2026-0543, ignored in `deny.toml`). `DateTime<Utc>` appears in public fields and signatures across mood, belief, preference, rhythm, circadian, active_hours, aesthetic, affective.
-- **Remove `BhavaError::Network(reqwest::Error)`** and the `reqwest` dependency — bhava performs no I/O; the variant is never produced.
-- **`#[non_exhaustive]`** on `TraitLevel`, `CosmicArchetype`, `IdentityLayer`, `ValidationError` (CLAUDE.md rule; adding it breaks exhaustive matches). `ValidationError` should also implement `std::error::Error`.
-- **`ArchetypeTemplate`** derives `Deserialize` with `&'static str` fields (only deserializable from `'static` input) → `Cow<'static, str>` or drop `Deserialize`.
-- **storage** — `load_*` return `Option<T>` and conflate "not found" with DB/decode errors → `Result<Option<T>>`; add `delete_*`/`prune_snapshots`; `PRAGMA user_version` migrations; document `SqliteStore: !Sync`.
-- **Remove deprecated** `environment::apply_environment` and `neuroscience::apply_brain_state` (compounding; replaced by `environment_adjusted` / `brain_adjusted`).
-- **sociology** — `method: &str` aggregation selector → enum (typos silently compute the mean).
-- **Missing docs** — 144 public items lack rustdoc; then enable `missing_docs = "warn"` in `[lints.rust]`.
+## 3.1.0 — the f64 tier (M12)
+
+Every module's `bhv64_*` twin, tests and benches generated by `scripts/gen_f64.py`; `[lib.f64]`, the f64 bridge-only
+bundles and `[lib.dual]`; the class F (2) drift report (P6) in `docs/guides/precision.md`. It wants jantu 2.1.0 for an
+f64 `instinct` bridge (sharira's f64 tier shipped in 2.1.0).
+
+## 3.2.x — the model-accuracy backlog (was "v3.0 — Deferred", plan D15)
+
+3.0 matches 2.1.0's behavior, so that parity proves the port. Each change below lands in 3.2.x with its own ADR and
+golden-row update, under a benchmark regression gate against the Cyrius record.
 
 ### Model-accuracy decisions (behavior changes)
 - **ACT-R** base-level activation omits the `ln(1/(1−d))` term of Anderson's optimized-learning equation (activations ~0.69 low at d = 0.5); Hebbian boost never decays; spreading activation is O(links × entries).
@@ -73,7 +98,19 @@ non-breaking was fixed in v2.1.0 (see CHANGELOG).
 - **ai** — untrusted `spirit` text is spliced into the system prompt without delimiting (threat model assigns sanitization to consumers; consider a fenced section).
 - **monitor** — `results()` retains every sentence until `reset()`; consider running aggregates.
 
-## Future Features (post-v2.0)
+## Research
+
+### Unified Consciousness Model Paper
+- **Outline**: `agnosticos/docs/development/paper-unified-consciousness-model.md`
+- **Thesis**: bhava demonstrates that "as above, so below; as within, so without" is a provable mathematical property of multi-scale modular systems — the fixed point at zero (Unity) emerges from the arithmetic, not as an axiom
+- **Dependency**: requires the cosmological scales (3.3+, the Rust-era "v3.0" below) for complete mathematical specification
+- **Target**: Nature Computational Science / PNAS after formal verification
+
+## 3.3 onward — Future Features (demand-gated)
+
+These are the Rust-era designs, kept as written. Their version labels (v1.x, v2.0, "v3.0") are the Rust crate's
+design labels, not release numbers: under the port each is a 3.3+ feature, built when a consumer asks (plan §12),
+renumbered then. Their API sketches are Rust; each becomes Cyrius when it is built.
 
 ### Neuroscience Bridge Expansion (Biochemistry Layer)
 
