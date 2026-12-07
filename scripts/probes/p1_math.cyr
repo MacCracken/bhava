@@ -1,0 +1,1320 @@
+# Probe 1 (port plan §5 step 4, P1): what Cyrius 6.7.18's operators and stdlib builtins do on the cases where bhava
+# 2.1.0 leans on Rust 1.100's float and integer semantics. It calls raw operators and builtins only: the helpers in
+# src/mathx.cyr and src/crf32.cyr are what these facts justify, never what this file calls. Each output line is
+#
+#   <id> <short description> = <value>
+#
+# <id> is P1-NN.nn: the P1 checklist's check P1-NN that the fact supports (the checks and these results are written up
+# in docs/development/port-parity.md, plan §5 step 9), and the fact's number within it. <value> is a signed decimal
+# integer, a binary64 result as 0x and 16 hex digits, a binary32 result as 0x and 8 hex digits, or the 0/1 flags the
+# description names.
+#
+# The comment column on each fact line says what Rust 1.100 gives for the operation the line stands for:
+#   =R          the same value (for a NaN result: Rust's is a NaN too, whose bits class A leaves open), then the
+#               helper or rule whose form relies on the fact;
+#   !R <value>  Rust gives <value>; the helper named after `->` (f32 `_bhv_*`, f64 `_bhv64_*`) or the rule gives it;
+#   ~R          Rust leaves these bits unspecified (a generated NaN's sign, the sign of a ±0 tie); the port's rule;
+#   -R          no Rust operation corresponds: a Cyrius representation fact or trap, and the rule that avoids it.
+#
+# NaN inputs are built from their bits (f32::NAN, f64::NAN, named payloads), so a line depends on the target only where
+# the hardware generates the NaN: P1-07.01-.10 (0/0, inf - inf, 0 * inf, inf / inf, sqrt of a negative). x86_64
+# generates the negative default NaN (0xfff8000000000000, 0xffc00000) and aarch64 the positive one (0x7ff8000000000000,
+# 0x7fc00000); Rust's generated NaNs follow the same split, so those lines are ~R. That is the one reason aarch64 has
+# its own pin, scripts/probes/p1_math.expected-aarch64, which differs from p1_math.expected in those ten lines only. PE
+# runs the x86_64 code under wine and shares p1_math.expected.
+#
+# Not here: positional literals longer than lint's 120 columns allow (f64::MAX, 1e308, 1e-300 and 5e-324 written out
+# take 302 to 326 characters), so generated code that needs one of those values writes its bit pattern instead: the f32
+# form is P1-39.29's and the f64 form P1-39.30's.
+#
+#   cyrius build scripts/probes/p1_math.cyr build/probes/p1_math && ./build/probes/p1_math
+#   bash scripts/probes/run.sh p1                 # the three targets, one at a time, against the pins
+
+# The line being built, `<id> <description> = <value>`, sent with one write, so a run that stops early (wine can stop
+# writing and still exit 0) loses whole lines, which run.sh counts.
+var BHV_P1_LINE[256];
+var BHV_P1_LEN = 0;
+
+# Returns its argument. A typed float local initialized from a call's result takes the word's bits as they are (the
+# boxed-float idiom), so this builds any f64 or f32 bit pattern, NaN payloads and subnormals included, with no literal
+# and no diagnostic.
+#must_use
+#pure
+fn _bhv_p1_w(bits): i64 {
+    return bits;
+}
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long description is cut, never overflows.
+fn _bhv_p1_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P1_LEN >= 200) { return 0; }
+        store8(&BHV_P1_LINE + BHV_P1_LEN, load8(s + i));
+        BHV_P1_LEN = BHV_P1_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `<id> <desc> = `.
+fn _bhv_p1_open(id, desc): i64 {
+    BHV_P1_LEN = 0;
+    _bhv_p1_put(id);
+    _bhv_p1_put(" ");
+    _bhv_p1_put(desc);
+    _bhv_p1_put(" = ");
+    return 0;
+}
+
+# Appends `0x` and the low 4 * nd bits of bits as nd lowercase hex digits.
+fn _bhv_p1_hex(bits, nd): i64 {
+    _bhv_p1_put("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        var nib = (bits >> (k * 4)) & 0xF;
+        var c = 48 + nib;
+        if (nib >= 10) { c = 87 + nib; }
+        store8(&BHV_P1_LINE + BHV_P1_LEN, c);
+        BHV_P1_LEN = BHV_P1_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p1_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p1_put(&tmp);
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhv_p1_close(): i64 {
+    store8(&BHV_P1_LINE + BHV_P1_LEN, 10);
+    print(&BHV_P1_LINE, BHV_P1_LEN + 1);
+    return 0;
+}
+
+# One binary64 result (an f64 travels as its bit pattern), as 0x and 16 hex digits.
+fn _bhv_p1_f(id, desc, bits): i64 {
+    _bhv_p1_open(id, desc);
+    _bhv_p1_hex(bits, 16);
+    _bhv_p1_close();
+    return 0;
+}
+
+# One binary32 result, as 0x and 8 hex digits.
+fn _bhv_p1_g(id, desc, v: f32): i64 {
+    _bhv_p1_open(id, desc);
+    _bhv_p1_hex(load32(&v), 8);
+    _bhv_p1_close();
+    return 0;
+}
+
+# One integer result (a conversion, a comparison, an integer operation), in signed decimal.
+fn _bhv_p1_i(id, desc, n): i64 {
+    _bhv_p1_open(id, desc);
+    _bhv_p1_dec(n);
+    _bhv_p1_close();
+    return 0;
+}
+
+# P1-06's line for one binary32 pattern: the flags [x != x, NaN by bits, finite by bits, infinite by bits].
+fn _bhv_p1_cls32(id, bits): i64 {
+    var x: f32 = bits;
+    var b = load32(&x);
+    BHV_P1_LEN = 0;
+    _bhv_p1_put(id);
+    _bhv_p1_put(" f32 ");
+    _bhv_p1_hex(b, 8);
+    _bhv_p1_put(" [x!=x nan finite infinite] = ");
+    _bhv_p1_dec(x != x);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7FFFFFFF) > 0x7F800000);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7F800000) != 0x7F800000);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7FFFFFFF) == 0x7F800000);
+    _bhv_p1_close();
+    return 0;
+}
+
+# P1-06's line for one binary64 pattern: the same four flags.
+fn _bhv_p1_cls64(id, bits): i64 {
+    var x: f64 = bits;
+    var b = load64(&x);
+    BHV_P1_LEN = 0;
+    _bhv_p1_put(id);
+    _bhv_p1_put(" f64 ");
+    _bhv_p1_hex(b, 16);
+    _bhv_p1_put(" [x!=x nan finite infinite] = ");
+    _bhv_p1_dec(x != x);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7FF0000000000000) != 0x7FF0000000000000);
+    _bhv_p1_put(" ");
+    _bhv_p1_dec((b & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000);
+    _bhv_p1_close();
+    return 0;
+}
+
+# Stores n in a u32 local and reads it back: Cyrius keeps the low 32 bits, zero-extended (a wrap, never a saturation).
+#must_use
+#pure
+fn _bhv_p1_u32(n): i64 {
+    var u: u32 = n;
+    return u;
+}
+
+# Stores n in an i8 local and reads it back: the low 8 bits, sign-extended.
+#must_use
+#pure
+fn _bhv_p1_i8(n): i64 {
+    var c: i8 = n;
+    return c;
+}
+
+# Stores n in a u8 local and reads it back: the low 8 bits, zero-extended.
+#must_use
+#pure
+fn _bhv_p1_u8(n): i64 {
+    var c: u8 = n;
+    return c;
+}
+
+# Stores n in an i32 local and reads it back: the low 32 bits, sign-extended.
+#must_use
+#pure
+fn _bhv_p1_i32(n): i64 {
+    var c: i32 = n;
+    return c;
+}
+
+# Stores n with store32 and reads it back with load32: the low 32 bits, zero-extended.
+#must_use
+#pure
+fn _bhv_p1_ld32(n): i64 {
+    var m = 0;
+    store32(&m, n);
+    return load32(&m);
+}
+
+# total_cmp's key for an f32's zero-extended bits, in core's form `left ^= (((left >> 31) as u32) >> 1) as i32`:
+# `(b << 32) >>> 32` sign-extends the i32, `>>>` copies its sign, and `& 0xFFFFFFFF` then `>> 1` are the u32 shift.
+#must_use
+#pure
+fn _bhv_p1_key32(b): i64 {
+    var k = (b << 32) >>> 32;
+    return k ^ (((k >>> 31) & 0xFFFFFFFF) >> 1);
+}
+
+# total_cmp's key for an f64's bits, in core's form `left ^= (((left >> 63) as u64) >> 1) as i64`.
+#must_use
+#pure
+fn _bhv_p1_key64(b): i64 {
+    return b ^ ((b >>> 63) >> 1);
+}
+
+# 1 when `if (x)` takes its branch: the test reads x's raw bits, not its value (the form CLAUDE.md forbids).
+#must_use
+#pure
+fn _bhv_p1_truthy(x: f64): i64 {
+    if (x) { return 1; }
+    return 0;
+}
+
+# copysign(m, s) written as a branch on `s < 0`, the form _bhv_copysign must not take.
+#must_use
+#pure
+fn _bhv_p1_branch_copysign(m: f32, s: f32): i64 {  # f32
+    var z: f32 = 0.0;
+    var r: f32 = m;
+    if (s < z) { r = -m; }
+    return r;
+}
+
+# active_hours.rs:89-97's hour of a local time of s seconds: (((s % 86400) + 86400) % 86400) / 3600.
+#must_use
+#pure
+fn _bhv_p1_hour(s): i64 {
+    return (((s % 86400) + 86400) % 86400) / 3600;
+}
+
+# P1-01 (min / max with a NaN): stdlib f64_max / f64_min with the NaN first or second (cyrius issue
+# 2026-11-11-f64-min-max-drop-nan-only-as-first-operand). Rust ignores a NaN on either side; the stdlib's
+# `a > b ? a : b` drops it only as the first operand. The f32 tier has no stdlib min / max.
+fn _bhv_p1_c01(): i64 {
+    var zero: f64 = 0.0;
+    var half: f64 = 0.5;
+    var one: f64 = 1.0;
+    var two: f64 = 2.0;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var m1: f64 = -one;
+    var m2: f64 = -two;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    var pnan: f64 = _bhv_p1_w(0x7FF8000000000001);
+    var nnan: f64 = _bhv_p1_w(0xFFF8000000000000);
+    var snan: f64 = _bhv_p1_w(0x7FF0000000000001);
+    _bhv_p1_f("P1-01.01", "f64_max(NaN, 1)", f64_max(nan, one));           # =R _bhv64_max
+    _bhv_p1_f("P1-01.02", "f64_max(1, NaN)", f64_max(one, nan));           # !R 0x3ff0000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.03", "f64_min(NaN, 1)", f64_min(nan, one));           # =R _bhv64_min
+    _bhv_p1_f("P1-01.04", "f64_min(1, NaN)", f64_min(one, nan));           # !R 0x3ff0000000000000 -> _bhv64_min
+    _bhv_p1_f("P1-01.05", "f64_max(NaN, NaN payload 1)", f64_max(nan, pnan));  # =R (a NaN) _bhv64_max
+    _bhv_p1_f("P1-01.06", "f64_max(-inf, NaN)", f64_max(ninf, nan));       # !R 0xfff0000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.07", "f64_max(NaN, -inf)", f64_max(nan, ninf));       # =R _bhv64_max
+    _bhv_p1_f("P1-01.08", "f64_max(sNaN, 1)", f64_max(snan, one));         # =R _bhv64_max
+    _bhv_p1_f("P1-01.09", "f64_min(-NaN, 0.5)", f64_min(nnan, half));      # =R _bhv64_min
+    _bhv_p1_f("P1-01.10", "f64_min(0.5, -NaN)", f64_min(half, nnan));      # !R 0x3fe0000000000000 -> _bhv64_min
+    _bhv_p1_f("P1-01.11", "f64_max(NaN, 0) (x.max(0.0))", f64_max(nan, zero));      # =R _bhv64_max
+    _bhv_p1_f("P1-01.12", "f64_max(0, NaN), a fold's NaN", f64_max(zero, nan));    # !R 0x0000000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.13", "f64_max(1, 2)", f64_max(one, two));             # =R
+    _bhv_p1_f("P1-01.14", "f64_min(-1, -2)", f64_min(m1, m2));             # =R
+    _bhv_p1_f("P1-01.15", "f64_max(+inf, 1)", f64_max(inf, one));          # =R
+    return 0;
+}
+
+# P1-02 (min / max on a ±0 tie): Rust 1.100 lets either operand come back; the stdlib returns b, the port's rule
+# (ADR 009 row 32) for _bhv_max / _bhv_min and their f64 twins.
+fn _bhv_p1_c02(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    _bhv_p1_f("P1-02.01", "f64_max(+0, -0)", f64_max(zero, nzero));       # ~R port: b (ADR 009 row 32) _bhv64_max
+    _bhv_p1_f("P1-02.02", "f64_max(-0, +0)", f64_max(nzero, zero));       # ~R port: b _bhv64_max
+    _bhv_p1_f("P1-02.03", "f64_min(+0, -0)", f64_min(zero, nzero));       # ~R port: b _bhv64_min
+    _bhv_p1_f("P1-02.04", "f64_min(-0, +0)", f64_min(nzero, zero));       # ~R port: b _bhv64_min
+    return 0;
+}
+
+# P1-03 (clamp): stdlib f64_clamp is Rust's clamp, NaN through. Rust 1.100 lets a zero result take either sign when
+# the three inputs mix ±0; the source's two comparisons keep self's, which the port pins (ADR 009 row 33).
+fn _bhv_p1_c03(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var two: f64 = 2.0;
+    var m1: f64 = -one;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var up: f64 = 1.0000000000000002;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    var npnan: f64 = _bhv_p1_w(0xFFF8000000000001);
+    var maxv: f64 = _bhv_p1_w(0x7FEFFFFFFFFFFFFF);
+    _bhv_p1_f("P1-03.01", "f64_clamp(NaN, 0, 1)", f64_clamp(nan, zero, one));          # =R (NaN through) _bhv64_clamp
+    _bhv_p1_f("P1-03.02", "f64_clamp(-NaN payload 1, 0, 1)", f64_clamp(npnan, zero, one));  # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.03", "f64_clamp(+inf, 0, 1)", f64_clamp(inf, zero, one));         # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.04", "f64_clamp(-inf, 0, 1)", f64_clamp(ninf, zero, one));        # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.05", "f64_clamp(-inf, -1, 1)", f64_clamp(ninf, m1, one));         # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.06", "f64_clamp(-0, +0, 1)", f64_clamp(nzero, zero, one));        # ~R port: self's sign
+    _bhv_p1_f("P1-03.07", "f64_clamp(+0, -0, 1)", f64_clamp(zero, nzero, one));        # ~R port: self's sign
+    _bhv_p1_f("P1-03.08", "f64_clamp(2, 0, 1)", f64_clamp(two, zero, one));            # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.09", "f64_clamp(-1, 0, 1)", f64_clamp(m1, zero, one));            # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.10", "f64_clamp(1 + ulp, 0, 1)", f64_clamp(up, zero, one));       # =R _bhv64_clamp
+    _bhv_p1_f("P1-03.11", "f64_clamp(+inf, 0, f64::MAX)", f64_clamp(inf, zero, maxv)); # =R psychology.rs:384
+    return 0;
+}
+
+# P1-04 (comparisons): NaN and ±0 in typed f64 and f32 comparisons, the builtins' compares, and the two forms that
+# silently go wrong: `if (x)` on a float, and an f64 literal on the right of an f32 comparison.
+fn _bhv_p1_c04(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var two: f64 = 2.0;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    var npnan: f64 = _bhv_p1_w(0xFFF8000000000001);
+    var snan: f64 = _bhv_p1_w(0x7FF0000000000001);
+    var sub: f64 = _bhv_p1_w(1);
+    var nmax: f64 = _bhv_p1_w(0xFFEFFFFFFFFFFFFF);
+    _bhv_p1_i("P1-04.01", "f64 NaN > 0.0", nan > 0.0);                    # =R the guards (P1-05)
+    _bhv_p1_i("P1-04.02", "f64 NaN < 0.0", nan < 0.0);                    # =R
+    _bhv_p1_i("P1-04.03", "f64 NaN >= 0.0", nan >= 0.0);                  # =R
+    _bhv_p1_i("P1-04.04", "f64 NaN <= 0.0", nan <= 0.0);                  # =R
+    _bhv_p1_i("P1-04.05", "f64 NaN == 0.0", nan == 0.0);                  # =R
+    _bhv_p1_i("P1-04.06", "f64 NaN != 0.0", nan != 0.0);                  # =R
+    _bhv_p1_i("P1-04.07", "f64 NaN == NaN", nan == nan);                  # =R
+    _bhv_p1_i("P1-04.08", "f64 NaN != NaN", nan != nan);                  # =R _bhv64_is_nan (x != x)
+    _bhv_p1_i("P1-04.09", "f64 sNaN != sNaN", snan != snan);              # =R _bhv64_is_nan
+    _bhv_p1_i("P1-04.10", "f64 -NaN payload 1 != itself", npnan != npnan); # =R _bhv64_is_nan
+    _bhv_p1_i("P1-04.11", "f64 -NaN < +inf", npnan < inf);                # =R
+    _bhv_p1_i("P1-04.12", "f64 +0 == -0", zero == nzero);                 # =R
+    _bhv_p1_i("P1-04.13", "f64 -0 < +0", nzero < zero);                   # =R (so copysign is a bit splice, P1-21)
+    _bhv_p1_i("P1-04.14", "f64 -0 <= +0", nzero <= zero);                 # =R (0.0..24.0).contains(-0.0)
+    _bhv_p1_i("P1-04.15", "f64 smallest subnormal > 0.0", sub > 0.0);     # =R (no DAZ)
+    _bhv_p1_i("P1-04.16", "f64 -inf < -f64::MAX", ninf < nmax);           # =R
+    _bhv_p1_i("P1-04.17", "f64_eq(NaN, NaN)", f64_eq(nan, nan));          # =R
+    _bhv_p1_i("P1-04.18", "f64_lt(NaN, 0)", f64_lt(nan, zero));           # =R
+    _bhv_p1_i("P1-04.19", "f64_gt(NaN, 0)", f64_gt(nan, zero));           # =R
+    _bhv_p1_i("P1-04.20", "f64_le(NaN, 0)", f64_le(nan, zero));           # =R
+    _bhv_p1_i("P1-04.21", "f64_ge(NaN, 0)", f64_ge(nan, zero));           # =R
+    _bhv_p1_i("P1-04.22", "f64_eq(+0, -0)", f64_eq(zero, nzero));         # =R
+    _bhv_p1_i("P1-04.23", "f64_lt(-0, +0)", f64_lt(nzero, zero));         # =R
+    _bhv_p1_i("P1-04.24", "f64_neg(+0) == +0, a builtin compared directly", f64_neg(zero) == zero);  # =R (IEEE now)
+    _bhv_p1_i("P1-04.25", "f64_neg(1) < f64_neg(2), builtins compared directly", f64_neg(one) < f64_neg(two)); # =R
+    _bhv_p1_i("P1-04.26", "if (x) takes the branch for x -0.0", _bhv_p1_truthy(nzero));  # -R never if (x) on a float
+    var fz: f32 = 0.0;
+    var fnz: f32 = -fz;
+    var fq: f32 = 0.25;
+    var fm1: f32 = -1.0;
+    var fnan: f32 = _bhv_p1_w(0x7FC00000);
+    var fsnan: f32 = _bhv_p1_w(0x7F800001);
+    var fsub: f32 = _bhv_p1_w(1);
+    _bhv_p1_i("P1-04.27", "f32 NaN > +0", fnan > fz);                     # =R
+    _bhv_p1_i("P1-04.28", "f32 NaN < +0", fnan < fz);                     # =R
+    _bhv_p1_i("P1-04.29", "f32 NaN >= +0", fnan >= fz);                   # =R
+    _bhv_p1_i("P1-04.30", "f32 NaN <= +0", fnan <= fz);                   # =R
+    _bhv_p1_i("P1-04.31", "f32 NaN == NaN", fnan == fnan);                # =R
+    _bhv_p1_i("P1-04.32", "f32 NaN != NaN", fnan != fnan);                # =R _bhv_is_nan (x != x)
+    _bhv_p1_i("P1-04.33", "f32 sNaN != sNaN", fsnan != fsnan);            # =R _bhv_is_nan
+    _bhv_p1_i("P1-04.34", "f32 +0 == -0", fz == fnz);                     # =R
+    _bhv_p1_i("P1-04.35", "f32 -0 < +0", fnz < fz);                       # =R
+    _bhv_p1_i("P1-04.36", "f32 -0 <= +0", fnz <= fz);                     # =R
+    _bhv_p1_i("P1-04.37", "f32 smallest subnormal > +0", fsub > fz);      # =R (no DAZ)
+    _bhv_p1_i("P1-04.38", "f32 0.25 < f32_from(0.5)", fq < f32_from(0.5));         # =R the f32 conventions
+    _bhv_p1_i("P1-04.39", "f32 f32_from(0.5) > 0.25, builtin on the left", f32_from(0.5) > fq);  # =R
+    _bhv_p1_i("P1-04.40", "f32 0.25 < 0.5, an f64 literal on the right (no warning)", fq < 0.5); # !R 1 -> f32_from
+    _bhv_p1_i("P1-04.41", "f32 -1.0 < 0.0, an f64 literal 0.0 on the right", fm1 < 0.0);         # =R (0.0's low bits)
+    return 0;
+}
+
+# P1-06 (is_nan / is_finite / is_infinite): typed `x != x` and the bit tests, on every class of pattern. The bit tests
+# read load32's zero-extended word for f32 and mask the sign for f64 (a signed compare of 0xfff8... is negative).
+fn _bhv_p1_c06(): i64 {
+    _bhv_p1_cls32("P1-06.01", 0x00000000);    # =R _bhv_is_nan, _bhv_is_finite, _bhv_is_infinite
+    _bhv_p1_cls32("P1-06.02", 0x80000000);    # =R
+    _bhv_p1_cls32("P1-06.03", 0x00000001);    # =R
+    _bhv_p1_cls32("P1-06.04", 0x007FFFFF);    # =R
+    _bhv_p1_cls32("P1-06.05", 0x00800000);    # =R
+    _bhv_p1_cls32("P1-06.06", 0x7F7FFFFF);    # =R
+    _bhv_p1_cls32("P1-06.07", 0xFF7FFFFF);    # =R
+    _bhv_p1_cls32("P1-06.08", 0x7F800000);    # =R
+    _bhv_p1_cls32("P1-06.09", 0xFF800000);    # =R
+    _bhv_p1_cls32("P1-06.10", 0x7F800001);    # =R
+    _bhv_p1_cls32("P1-06.11", 0x7FC00000);    # =R
+    _bhv_p1_cls32("P1-06.12", 0xFFC00000);    # =R
+    _bhv_p1_cls32("P1-06.13", 0x7FFFFFFF);    # =R
+    _bhv_p1_cls32("P1-06.14", 0xFFFFFFFF);    # =R
+    _bhv_p1_cls64("P1-06.15", 0x0000000000000000);  # =R _bhv64_is_nan, _bhv64_is_finite, _bhv64_is_infinite
+    _bhv_p1_cls64("P1-06.16", 0x8000000000000000);  # =R
+    _bhv_p1_cls64("P1-06.17", 0x0000000000000001);  # =R
+    _bhv_p1_cls64("P1-06.18", 0x0010000000000000);  # =R
+    _bhv_p1_cls64("P1-06.19", 0x7FEFFFFFFFFFFFFF);  # =R
+    _bhv_p1_cls64("P1-06.20", 0x7FF0000000000000);  # =R
+    _bhv_p1_cls64("P1-06.21", 0xFFF0000000000000);  # =R psychology.rs:351 is_infinite
+    _bhv_p1_cls64("P1-06.22", 0x7FF0000000000001);  # =R
+    _bhv_p1_cls64("P1-06.23", 0x7FF8000000000000);  # =R
+    _bhv_p1_cls64("P1-06.24", 0xFFF8000000000001);  # =R
+    return 0;
+}
+
+# P1-07 (NaN bits): generated NaNs (target-dependent: lines .01-.10, the aarch64 pin), propagated NaNs (payload kept,
+# a signaling one quieted), and the sign operations on a NaN.
+fn _bhv_p1_c07(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var half: f64 = 0.5;
+    var one: f64 = 1.0;
+    var m1: f64 = -one;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    var nnan: f64 = _bhv_p1_w(0xFFF8000000000000);
+    var pnan: f64 = _bhv_p1_w(0x7FF8000000000001);
+    var npnan: f64 = _bhv_p1_w(0xFFF8000000000001);
+    var snan: f64 = _bhv_p1_w(0x7FF0000000000001);
+    var t: f64 = zero / zero;
+    _bhv_p1_f("P1-07.01", "f64 0 / 0", t);                                # ~R target NaN; _bhv64_nan is f64::NAN
+    t = inf - inf;
+    _bhv_p1_f("P1-07.02", "f64 inf - inf", t);                            # ~R
+    t = zero * inf;
+    _bhv_p1_f("P1-07.03", "f64 0 * inf", t);                              # ~R
+    t = inf / inf;
+    _bhv_p1_f("P1-07.04", "f64 inf / inf", t);                            # ~R
+    _bhv_p1_f("P1-07.05", "f64_sqrt(-1)", f64_sqrt(m1));                  # ~R
+    _bhv_p1_f("P1-07.06", "f64_sqrt(-inf)", f64_sqrt(ninf));              # ~R
+    var fz: f32 = 0.0;
+    var fhalf: f32 = 0.5;
+    var fone: f32 = 1.0;
+    var finf: f32 = fone / fz;
+    var ft: f32 = fz / fz;
+    _bhv_p1_g("P1-07.07", "f32 0 / 0", ft);                               # ~R target NaN; _bhv_nan is f32::NAN
+    ft = finf - finf;
+    _bhv_p1_g("P1-07.08", "f32 inf - inf", ft);                           # ~R
+    ft = fz * finf;
+    _bhv_p1_g("P1-07.09", "f32 0 * inf", ft);                             # ~R
+    _bhv_p1_g("P1-07.10", "f32_from(f64_sqrt(-1)), _bhv_sqrt's form", f32_from(f64_sqrt(m1)));  # ~R
+    t = nan * half;
+    _bhv_p1_f("P1-07.11", "f64 NaN * 0.5", t);                            # =R (propagated)
+    t = nnan + one;
+    _bhv_p1_f("P1-07.12", "f64 -NaN + 1", t);                             # =R
+    t = pnan + one;
+    _bhv_p1_f("P1-07.13", "f64 NaN payload 1 + 1", t);                    # =R
+    t = one + pnan;
+    _bhv_p1_f("P1-07.14", "f64 1 + NaN payload 1", t);                    # =R
+    t = snan + zero;
+    _bhv_p1_f("P1-07.15", "f64 sNaN + 0 (quieted)", t);                   # =R
+    var fnan: f32 = _bhv_p1_w(0x7FC00000);
+    var fnnan: f32 = _bhv_p1_w(0xFFC00000);
+    var fpnan: f32 = _bhv_p1_w(0x7FC00001);
+    var fsnan: f32 = _bhv_p1_w(0x7F800001);
+    ft = fnan * fhalf;
+    _bhv_p1_g("P1-07.16", "f32 NaN * 0.5", ft);                           # =R
+    ft = fnnan + fone;
+    _bhv_p1_g("P1-07.17", "f32 -NaN + 1", ft);                            # =R
+    ft = fpnan + fone;
+    _bhv_p1_g("P1-07.18", "f32 NaN payload 1 + 1", ft);                   # =R
+    ft = fsnan + fz;
+    _bhv_p1_g("P1-07.19", "f32 sNaN + 0 (quieted)", ft);                  # =R
+    t = -nan;
+    _bhv_p1_f("P1-07.20", "f64 -x for x NaN (unary minus)", t);           # =R (Rust's neg flips the sign bit)
+    _bhv_p1_f("P1-07.21", "f64_neg(NaN payload 1)", f64_neg(pnan));       # =R
+    _bhv_p1_f("P1-07.22", "f64_abs(-NaN payload 1)", f64_abs(npnan));     # =R _bhv64_abs
+    ft = -fnan;
+    _bhv_p1_g("P1-07.23", "f32 -x for x NaN (unary minus)", ft);          # =R
+    _bhv_p1_f("P1-07.24", "f64_sqrt(-0)", f64_sqrt(nzero));               # =R _bhv_sqrt
+    _bhv_p1_f("P1-07.25", "f64_sqrt(NaN payload 1)", f64_sqrt(pnan));     # =R
+    _bhv_p1_f("P1-07.26", "f64_sqrt(-NaN payload 1)", f64_sqrt(npnan));   # =R
+    return 0;
+}
+
+# P1-08 (float -> integer): f64_to is Rust's `as i64` (truncating, saturating at the i64 range, NaN -> 0). Rust's
+# `as u32` and `as i8` saturate at their own range; a Cyrius u32 or i8 slot keeps the low bits of f64_to's i64.
+fn _bhv_p1_c08(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    var nnan: f64 = _bhv_p1_w(0xFFF8000000000001);
+    var p63: f64 = 9223372036854775808.0;
+    var b63: f64 = 9223372036854774784.0;
+    var m63: f64 = -9223372036854775808.0;
+    var mb63: f64 = -9223372036854777856.0;
+    var e21: f64 = 1000000000000000000000.0;
+    var me21: f64 = -e21;
+    var h: f64 = 0.5;
+    var mh: f64 = -0.5;
+    var h15: f64 = 1.5;
+    var mh15: f64 = -1.5;
+    var h25: f64 = 2.5;
+    var mh25: f64 = -2.5;
+    var nearly: f64 = 0.9999999999999999;
+    var f500: f32 = _bhv_p1_w(0x43F9FFFF);
+    _bhv_p1_i("P1-08.01", "f64_to(NaN)", f64_to(nan));                    # =R _bhv_to_u32, _bhv_to_i8
+    _bhv_p1_i("P1-08.02", "f64_to(-NaN payload 1)", f64_to(nnan));        # =R
+    _bhv_p1_i("P1-08.03", "f64_to(+inf)", f64_to(inf));                   # =R
+    _bhv_p1_i("P1-08.04", "f64_to(-inf)", f64_to(ninf));                  # =R
+    _bhv_p1_i("P1-08.05", "f64_to(2^63)", f64_to(p63));                   # =R
+    _bhv_p1_i("P1-08.06", "f64_to(2^63 - 1024)", f64_to(b63));            # =R
+    _bhv_p1_i("P1-08.07", "f64_to(-2^63)", f64_to(m63));                  # =R
+    _bhv_p1_i("P1-08.08", "f64_to(-2^63 - 2048)", f64_to(mb63));          # =R
+    _bhv_p1_i("P1-08.09", "f64_to(1e21)", f64_to(e21));                   # =R
+    _bhv_p1_i("P1-08.10", "f64_to(-1e21)", f64_to(me21));                 # =R
+    _bhv_p1_i("P1-08.11", "f64_to(0.5)", f64_to(h));                      # =R
+    _bhv_p1_i("P1-08.12", "f64_to(-0.5)", f64_to(mh));                    # =R
+    _bhv_p1_i("P1-08.13", "f64_to(1.5)", f64_to(h15));                    # =R
+    _bhv_p1_i("P1-08.14", "f64_to(-1.5)", f64_to(mh15));                  # =R
+    _bhv_p1_i("P1-08.15", "f64_to(2.5)", f64_to(h25));                    # =R
+    _bhv_p1_i("P1-08.16", "f64_to(-2.5)", f64_to(mh25));                  # =R
+    _bhv_p1_i("P1-08.17", "f64_to(-0)", f64_to(nzero));                   # =R
+    _bhv_p1_i("P1-08.18", "f64_to(0.9999999999999999)", f64_to(nearly));  # =R
+    _bhv_p1_i("P1-08.19", "f64_to(f32_to(0x43f9ffff)), 499.99997f", f64_to(f32_to(f500)));  # =R `as u32` damping
+    var m09: f64 = -0.9;
+    var m35: f64 = -3.5;
+    var c725: f64 = 72.5;
+    var c1024: f64 = 1024.0;
+    var p32: f64 = 4294967296.0;
+    var e10: f64 = 10000000000.0;
+    _bhv_p1_i("P1-08.20", "u32 local of f64_to(NaN)", _bhv_p1_u32(f64_to(nan)));      # =R _bhv_to_u32
+    _bhv_p1_i("P1-08.21", "u32 local of f64_to(+inf)", _bhv_p1_u32(f64_to(inf)));     # =R (low bits of i64::MAX)
+    _bhv_p1_i("P1-08.22", "u32 local of f64_to(-inf)", _bhv_p1_u32(f64_to(ninf)));    # =R (low bits of i64::MIN)
+    _bhv_p1_i("P1-08.23", "u32 local of f64_to(-0.9)", _bhv_p1_u32(f64_to(m09)));     # =R
+    _bhv_p1_i("P1-08.24", "u32 local of f64_to(-3.5)", _bhv_p1_u32(f64_to(m35)));     # !R 0 -> _bhv_to_u32
+    _bhv_p1_i("P1-08.25", "u32 local of f64_to(72.5)", _bhv_p1_u32(f64_to(c725)));    # =R
+    _bhv_p1_i("P1-08.26", "u32 local of f64_to(1024.0)", _bhv_p1_u32(f64_to(c1024))); # =R damping.rs:66
+    _bhv_p1_i("P1-08.27", "u32 local of f64_to(2^32)", _bhv_p1_u32(f64_to(p32)));     # !R 4294967295 -> _bhv_to_u32
+    _bhv_p1_i("P1-08.28", "u32 local of f64_to(1e10)", _bhv_p1_u32(f64_to(e10)));     # !R 4294967295 -> _bhv_to_u32
+    var c1275: f64 = 127.5;
+    var c128: f64 = 128.0;
+    var c256: f64 = 256.0;
+    var m1285: f64 = -128.5;
+    var m129: f64 = -129.0;
+    var m300: f64 = -300.0;
+    var m2: f64 = -2.0;
+    _bhv_p1_i("P1-08.29", "i8 local of f64_to(NaN)", _bhv_p1_i8(f64_to(nan)));        # =R _bhv_to_i8
+    _bhv_p1_i("P1-08.30", "i8 local of f64_to(127.5)", _bhv_p1_i8(f64_to(c1275)));    # =R
+    _bhv_p1_i("P1-08.31", "i8 local of f64_to(128.0)", _bhv_p1_i8(f64_to(c128)));     # !R 127 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.32", "i8 local of f64_to(256.0)", _bhv_p1_i8(f64_to(c256)));     # !R 127 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.33", "i8 local of f64_to(-128.5)", _bhv_p1_i8(f64_to(m1285)));   # =R
+    _bhv_p1_i("P1-08.34", "i8 local of f64_to(-129.0)", _bhv_p1_i8(f64_to(m129)));    # !R -128 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.35", "i8 local of f64_to(-300.0)", _bhv_p1_i8(f64_to(m300)));    # !R -128 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.36", "i8 local of f64_to(+inf)", _bhv_p1_i8(f64_to(inf)));       # !R 127 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.37", "i8 local of f64_to(-inf)", _bhv_p1_i8(f64_to(ninf)));      # !R -128 -> _bhv_to_i8
+    _bhv_p1_i("P1-08.38", "i8 local of f64_to(-0)", _bhv_p1_i8(f64_to(nzero)));       # =R
+    _bhv_p1_i("P1-08.39", "i8 local of f64_to(-2.0)", _bhv_p1_i8(f64_to(m2)));        # =R
+    return 0;
+}
+
+# P1-09 (capacities and wrapping): i64 `+` and `*` wrap to the low 64 bits. Rust's usize saturating_mul(4)
+# (actr.rs:111, 196) saturates at 2^64 - 1, which no i64 holds (ADR 009 row 34).
+fn _bhv_p1_c09(): i64 {
+    var p62 = 4611686018427387904;
+    var p61 = 2305843009213693952;
+    var imax = 9223372036854775807;
+    var imin = 0x8000000000000000;
+    var h = 0x9E3779B97F4A7C15;
+    _bhv_p1_i("P1-09.01", "2^62 * 4 (wrapping)", p62 * 4);               # !R 18446744073709551615 -> a saturating mul
+    _bhv_p1_i("P1-09.02", "2^61 * 4 (wrapping)", p61 * 4);               # !R 9223372036854775808 -> a saturating mul
+    _bhv_p1_i("P1-09.03", "i64::MAX + 1", imax + 1);                      # =R wrapping_add (a plain + panics in debug)
+    _bhv_p1_i("P1-09.04", "i64::MIN - 1", imin - 1);                      # =R wrapping_sub
+    _bhv_p1_f("P1-09.05", "0x9e3779b97f4a7c15 * 0x2545f4914f6cdd1d", h * 0x2545F4914F6CDD1D);  # =R wrapping_mul
+    _bhv_p1_f("P1-09.06", "0x9e3779b97f4a7c15 + itself", h + h);          # =R wrapping_add
+    return 0;
+}
+
+# P1-10 (clamp_or, ADR 007): the stdlib clamp lets NaN through where 2.1.0's clamp_or / clamp_or_f64 give the default.
+fn _bhv_p1_c10(): i64 {
+    var zero: f64 = 0.0;
+    var one: f64 = 1.0;
+    var nan: f64 = _bhv_p1_w(0x7FF8000000000000);
+    _bhv_p1_f("P1-10.01", "f64_clamp(NaN, 0, 1) for clamp_or_f64(NaN, 0, 1, 0.5)", f64_clamp(nan, zero, one));
+    # P1-10.01: !R 0x3fe0000000000000 -> _bhv64_clamp_or (and _bhv_clamp_or at f32)
+    return 0;
+}
+
+# P1-12 (round, half away from zero): stdlib f64_round rounds ties to even (x86 roundsd mode 0, aarch64 frintn), on
+# both tiers once the f32 tier widens.
+fn _bhv_p1_c12(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var h: f64 = 0.5;
+    var mh: f64 = -0.5;
+    var h15: f64 = 1.5;
+    var mh15: f64 = -1.5;
+    var h25: f64 = 2.5;
+    var mh25: f64 = -2.5;
+    var below: f64 = 0.49999999999999994;
+    var m04: f64 = -0.4;
+    var p52: f64 = 4503599627370497.0;
+    var pnan: f64 = _bhv_p1_w(0x7FF8000000000001);
+    _bhv_p1_f("P1-12.01", "f64_round(+0)", f64_round(zero));             # =R
+    _bhv_p1_f("P1-12.02", "f64_round(-0)", f64_round(nzero));            # =R
+    _bhv_p1_f("P1-12.03", "f64_round(0.5)", f64_round(h));               # !R 0x3ff0000000000000 -> _bhv_round
+    _bhv_p1_f("P1-12.04", "f64_round(-0.5)", f64_round(mh));             # !R 0xbff0000000000000 -> _bhv_round
+    _bhv_p1_f("P1-12.05", "f64_round(1.5)", f64_round(h15));             # =R
+    _bhv_p1_f("P1-12.06", "f64_round(-1.5)", f64_round(mh15));           # =R
+    _bhv_p1_f("P1-12.07", "f64_round(2.5)", f64_round(h25));             # !R 0x4008000000000000 -> _bhv_round
+    _bhv_p1_f("P1-12.08", "f64_round(-2.5)", f64_round(mh25));           # !R 0xc008000000000000 -> _bhv_round
+    _bhv_p1_f("P1-12.09", "f64_round(0.49999999999999994)", f64_round(below));  # =R
+    _bhv_p1_f("P1-12.10", "f64_round(-0.4)", f64_round(m04));            # =R
+    _bhv_p1_f("P1-12.11", "f64_round(2^52 + 1)", f64_round(p52));        # =R
+    _bhv_p1_f("P1-12.12", "f64_round(NaN payload 1)", f64_round(pnan));  # =R
+    var fh: f32 = 0.5;
+    var fh25: f32 = 2.5;
+    var fmh25: f32 = -2.5;
+    var ftie: f32 = _bhv_p1_w(0x4A800001);
+    var fbelow: f32 = _bhv_p1_w(0x3EFFFFFF);
+    var fodd: f32 = _bhv_p1_w(0x4B000001);
+    _bhv_p1_g("P1-12.13", "f32 0.5 via f64_round", f32_from(f64_round(f32_to(fh))));       # !R 0x3f800000 -> _bhv_round
+    _bhv_p1_g("P1-12.14", "f32 2.5 via f64_round", f32_from(f64_round(f32_to(fh25))));     # !R 0x40400000 -> _bhv_round
+    _bhv_p1_g("P1-12.15", "f32 -2.5 via f64_round", f32_from(f64_round(f32_to(fmh25))));   # !R 0xc0400000 -> _bhv_round
+    _bhv_p1_g("P1-12.16", "f32 0x4a800001 via f64_round", f32_from(f64_round(f32_to(ftie))));
+    # P1-12.16: !R 0x4a800002 -> _bhv_round
+    _bhv_p1_g("P1-12.17", "f32 0x3effffff via f64_round", f32_from(f64_round(f32_to(fbelow))));  # =R
+    _bhv_p1_g("P1-12.18", "f32 0x4b000001 via f64_round", f32_from(f64_round(f32_to(fodd))));    # =R
+    return 0;
+}
+
+# P1-14 (rem_euclid): circadian.rs:145 and atomic_time.rs:180 take `h.rem_euclid(24.0)`; `%` on the f64 values is the
+# integer remainder of the bit patterns (P1-23).
+fn _bhv_p1_c14(): i64 {
+    var m1: f64 = -1.0;
+    var d24: f64 = 24.0;
+    _bhv_p1_i("P1-14.01", "-1.0 % 24.0 on f64 values", m1 % d24);        # !R 0x4037000000000000 -> _bhv64_rem_euclid
+    return 0;
+}
+
+# P1-15 (ln of constants): 5.0f32.ln() and (1.0 + 5.0_f32).ln() narrowed from the stdlib's f64_ln (x87 on x86_64, the
+# fdlibm polyfill on aarch64, within 1 ulp on each). Each lies a quarter ulp or more from a binary32 rounding boundary,
+# so the narrowed bits are the correctly rounded binary32 values on every target. bhava computes them through
+# _bhv_cr_logf; these lines show the stdlib cannot disagree.
+fn _bhv_p1_c15(): i64 {
+    var five: f64 = 5.0;
+    var six: f64 = 6.0;
+    _bhv_p1_g("P1-15.01", "f32_from(f64_ln(5.0)), 5.0f32.ln()", f32_from(f64_ln(five)));  # =R _bhv_cr_logf
+    _bhv_p1_g("P1-15.02", "f32_from(f64_ln(6.0)), (1.0 + 5.0_f32).ln()", f32_from(f64_ln(six)));  # =R _bhv_cr_logf
+    return 0;
+}
+
+# P1-16 (total_cmp's order): load32 zero-extends; `<<` then `>>>` sign-extends; the keys come out in IEEE totalOrder.
+fn _bhv_p1_c16(): i64 {
+    var fm1: f32 = -1.0;
+    var b = load32(&fm1);
+    _bhv_p1_i("P1-16.01", "load32 of f32 -1.0 (zero-extended)", b);       # -R _bhv_total_key's sign test
+    _bhv_p1_i("P1-16.02", "(b << 32) >>> 32 of 0xbf800000", (b << 32) >>> 32);  # -R sign extension
+    _bhv_p1_i("P1-16.03", "f32 total_cmp key of 0xffc00000", _bhv_p1_key32(0xFFC00000));  # =R _bhv_total_key
+    _bhv_p1_i("P1-16.04", "f32 total_cmp key of 0xbf800000", _bhv_p1_key32(0xBF800000));  # =R
+    _bhv_p1_i("P1-16.05", "f32 total_cmp key of 0x80000000", _bhv_p1_key32(0x80000000));  # =R
+    _bhv_p1_i("P1-16.06", "f32 total_cmp key of 0x00000000", _bhv_p1_key32(0x00000000));  # =R
+    _bhv_p1_i("P1-16.07", "f32 total_cmp key of 0x7fc00000", _bhv_p1_key32(0x7FC00000));  # =R
+    _bhv_p1_i("P1-16.08", "f64 total_cmp key of 0xfff8000000000000", _bhv_p1_key64(0xFFF8000000000000));  # =R
+    _bhv_p1_i("P1-16.09", "f64 total_cmp key of 0xbff0000000000000", _bhv_p1_key64(0xBFF0000000000000));  # =R
+    _bhv_p1_i("P1-16.10", "f64 total_cmp key of 0x8000000000000000", _bhv_p1_key64(0x8000000000000000));  # =R
+    _bhv_p1_i("P1-16.11", "f64 total_cmp key of 0x0000000000000000", _bhv_p1_key64(0));                   # =R
+    _bhv_p1_i("P1-16.12", "f64 total_cmp key of 0x7ff8000000000000", _bhv_p1_key64(0x7FF8000000000000));  # =R
+    return 0;
+}
+
+# P1-18 (Sum's −0.0 seed): the seed literal and the zero signs of the first additions.
+fn _bhv_p1_c18(): i64 {
+    var seed: f32 = -0.0;
+    var fz: f32 = 0.0;
+    _bhv_p1_g("P1-18.01", "f32 literal -0.0 (Sum's seed)", seed);         # =R
+    var t: f32 = seed + seed;
+    _bhv_p1_g("P1-18.02", "f32 -0.0 + -0.0", t);                          # =R (Sum over [-0.0])
+    t = seed + fz;
+    _bhv_p1_g("P1-18.03", "f32 -0.0 + +0.0", t);                          # =R
+    t = fz + seed;
+    _bhv_p1_g("P1-18.04", "f32 +0.0 + -0.0 (an explicit +0.0 seed)", t); # =R
+    var seed64: f64 = -0.0;
+    _bhv_p1_f("P1-18.05", "f64 literal -0.0 (Sum's seed)", seed64);       # =R
+    var t64: f64 = seed64 + seed64;
+    _bhv_p1_f("P1-18.06", "f64 -0.0 + -0.0", t64);                        # =R
+    return 0;
+}
+
+# P1-19 (powi(2), mood/history.rs:164): one binary32 product per square, subnormal and overflow results included.
+fn _bhv_p1_c19(): i64 {
+    var a: f32 = 1.1;
+    var nz: f32 = -0.0;
+    var big: f32 = _bhv_p1_w(0x60AD78EC);
+    var tiny: f32 = _bhv_p1_w(0x19416D9A);
+    var tiny3: f32 = _bhv_p1_w(0x1A111234);
+    var up: f32 = _bhv_p1_w(0x3F800001);
+    var t: f32 = a * a;
+    _bhv_p1_g("P1-19.01", "f32 1.1 * 1.1", t);                            # =R _bhv_powi
+    t = nz * nz;
+    _bhv_p1_g("P1-19.02", "f32 -0.0 * -0.0", t);                          # =R
+    t = big * big;
+    _bhv_p1_g("P1-19.03", "f32 0x60ad78ec squared (1e20)", t);            # =R
+    t = tiny * tiny;
+    _bhv_p1_g("P1-19.04", "f32 0x19416d9a squared (1e-23)", t);           # =R
+    t = tiny3 * tiny3;
+    _bhv_p1_g("P1-19.05", "f32 0x1a111234 squared (3e-23)", t);           # =R
+    t = up * up;
+    _bhv_p1_g("P1-19.06", "f32 0x3f800001 squared", t);                   # =R
+    var d: f64 = 1.1;
+    var d2: f64 = d * d;
+    _bhv_p1_f("P1-19.07", "f64 1.1 * 1.1", d2);                           # =R _bhv64_powi
+    return 0;
+}
+
+# P1-20 (signed zeros): + - * / and negation on ±0, and Rust's `-x` against `0.0 - x`, at bhava's negations.
+fn _bhv_p1_c20(): i64 {
+    var fz: f32 = 0.0;
+    var fnz: f32 = -fz;
+    var fone: f32 = 1.0;
+    var fm1: f32 = -1.0;
+    var finf: f32 = fone / fz;
+    var fninf: f32 = -finf;
+    var f04: f32 = 0.4;
+    var fmh: f32 = -0.5;
+    var t: f32 = fnz + fnz;
+    _bhv_p1_g("P1-20.01", "f32 (-0) + (-0)", t);                          # =R
+    t = fnz + fz;
+    _bhv_p1_g("P1-20.02", "f32 (-0) + (+0)", t);                          # =R
+    t = fz - fz;
+    _bhv_p1_g("P1-20.03", "f32 (+0) - (+0)", t);                          # =R
+    t = fnz - fz;
+    _bhv_p1_g("P1-20.04", "f32 (-0) - (+0)", t);                          # =R
+    t = fz - fnz;
+    _bhv_p1_g("P1-20.05", "f32 (+0) - (-0)", t);                          # =R
+    t = -fz;
+    _bhv_p1_g("P1-20.06", "f32 -x for x +0 (unary minus)", t);            # =R Rust's -x
+    t = f32_from(0.0) - fz;
+    _bhv_p1_g("P1-20.07", "f32 f32_from(0.0) - x for x +0", t);           # !R 0x80000000 -> write -x (unary minus)
+    t = fnz * fone;
+    _bhv_p1_g("P1-20.08", "f32 (-0) * 1", t);                             # =R
+    t = fz * fm1;
+    _bhv_p1_g("P1-20.09", "f32 (+0) * -1", t);                            # =R
+    t = fnz * fnz;
+    _bhv_p1_g("P1-20.10", "f32 (-0) * (-0)", t);                          # =R
+    t = fz / fm1;
+    _bhv_p1_g("P1-20.11", "f32 (+0) / -1", t);                            # =R
+    t = fone / fninf;
+    _bhv_p1_g("P1-20.12", "f32 1 / -inf", t);                             # =R
+    var trust: f32 = 0.0;
+    t = -trust * f04;
+    _bhv_p1_g("P1-20.13", "f32 -trust * 0.4 for trust +0 (mood/prompt.rs:83)", t);  # =R
+    var k: f32 = fone - fone;
+    t = fmh * k;
+    _bhv_p1_g("P1-20.14", "f32 -0.5 * (1 - 1), decay(1) (P1-34)", t);    # =R
+    t = fone - fone;
+    _bhv_p1_g("P1-20.15", "f32 x - x for x 1", t);                        # =R
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var m1: f64 = -one;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var d: f64 = nzero + nzero;
+    _bhv_p1_f("P1-20.16", "f64 (-0) + (-0)", d);                          # =R
+    d = nzero + zero;
+    _bhv_p1_f("P1-20.17", "f64 (-0) + (+0)", d);                          # =R
+    d = -zero;
+    _bhv_p1_f("P1-20.18", "f64 -x for x +0 (unary minus)", d);            # =R Rust's -x
+    d = 0.0 - zero;
+    _bhv_p1_f("P1-20.19", "f64 0.0 - x for x +0", d);                     # !R 0x8000000000000000 -> write -x
+    _bhv_p1_f("P1-20.20", "f64_neg(+0)", f64_neg(zero));                  # =R
+    d = zero / m1;
+    _bhv_p1_f("P1-20.21", "f64 (+0) / -1", d);                            # =R
+    d = one / ninf;
+    _bhv_p1_f("P1-20.22", "f64 1 / -inf", d);                             # =R
+    var lambda: f64 = 0.5;
+    var elapsed: f64 = 0.0;
+    d = -lambda * elapsed;
+    _bhv_p1_f("P1-20.23", "f64 -lambda * elapsed for elapsed +0 (actr.rs:55)", d);  # =R
+    var el: f64 = 1.0;
+    d = -el / inf;
+    _bhv_p1_f("P1-20.24", "f64 -elapsed / h for h +inf (mood/types.rs:338)", d);    # =R
+    return 0;
+}
+
+# P1-21 (abs, copysign): f64_abs clears the sign bit; a copysign written as a branch on `s < 0` misses -0.0 and a
+# negative NaN, which is why _bhv_copysign splices the sign bit.
+fn _bhv_p1_c21(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var m15: f64 = -1.5;
+    _bhv_p1_f("P1-21.01", "f64_abs(-0)", f64_abs(nzero));                 # =R _bhv64_abs
+    _bhv_p1_f("P1-21.02", "f64_abs(-inf)", f64_abs(ninf));                # =R
+    _bhv_p1_f("P1-21.03", "f64_abs(-1.5)", f64_abs(m15));                 # =R
+    var m: f32 = 0.3;
+    var fz: f32 = 0.0;
+    var fnz: f32 = -fz;
+    var fnnan: f32 = _bhv_p1_w(0xFFC00000);
+    var c: f32 = _bhv_p1_branch_copysign(m, fnz);
+    _bhv_p1_g("P1-21.04", "f32 copysign(0.3, -0.0) as a branch on s < 0", c);   # !R 0xbe99999a -> _bhv_copysign
+    c = _bhv_p1_branch_copysign(m, fnnan);
+    _bhv_p1_g("P1-21.05", "f32 copysign(0.3, -NaN) as a branch on s < 0", c);   # !R 0xbe99999a -> _bhv_copysign
+    return 0;
+}
+
+# P1-22 (trunc, ceil, floor): IEEE on ±0, ±0.5, ±1.5, ±2.5 and the edges; then _bhv_ceil's f32 form (widen,
+# f64_ceil, narrow) on mood/damping.rs:66's inputs. Nothing in bhava calls floor; its lines complete the set.
+fn _bhv_p1_c22(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var h: f64 = 0.5;
+    var mh: f64 = -0.5;
+    var h15: f64 = 1.5;
+    var mh15: f64 = -1.5;
+    var h25: f64 = 2.5;
+    var mh25: f64 = -2.5;
+    var one: f64 = 1.0;
+    var inf: f64 = one / zero;
+    var ninf: f64 = -inf;
+    var big: f64 = 4503599627370495.5;
+    var up: f64 = 1.0000000000000002;
+    var pnan: f64 = _bhv_p1_w(0x7FF8000000000001);
+    var sub: f64 = _bhv_p1_w(1);
+    var msub: f64 = -sub;
+    _bhv_p1_f("P1-22.01", "f64_trunc(+0)", f64_trunc(zero));             # =R _bhv_round's base
+    _bhv_p1_f("P1-22.02", "f64_trunc(-0)", f64_trunc(nzero));            # =R
+    _bhv_p1_f("P1-22.03", "f64_trunc(0.5)", f64_trunc(h));               # =R
+    _bhv_p1_f("P1-22.04", "f64_trunc(-0.5)", f64_trunc(mh));             # =R
+    _bhv_p1_f("P1-22.05", "f64_trunc(1.5)", f64_trunc(h15));             # =R
+    _bhv_p1_f("P1-22.06", "f64_trunc(-1.5)", f64_trunc(mh15));           # =R
+    _bhv_p1_f("P1-22.07", "f64_trunc(2.5)", f64_trunc(h25));             # =R
+    _bhv_p1_f("P1-22.08", "f64_trunc(-2.5)", f64_trunc(mh25));           # =R
+    _bhv_p1_f("P1-22.09", "f64_trunc(2^52 - 0.5)", f64_trunc(big));      # =R
+    _bhv_p1_f("P1-22.10", "f64_trunc(+inf)", f64_trunc(inf));            # =R
+    _bhv_p1_f("P1-22.11", "f64_trunc(-inf)", f64_trunc(ninf));           # =R
+    _bhv_p1_f("P1-22.12", "f64_trunc(NaN payload 1)", f64_trunc(pnan));  # =R
+    _bhv_p1_f("P1-22.13", "f64_ceil(+0)", f64_ceil(zero));               # =R _bhv_ceil
+    _bhv_p1_f("P1-22.14", "f64_ceil(-0)", f64_ceil(nzero));              # =R
+    _bhv_p1_f("P1-22.15", "f64_ceil(0.5)", f64_ceil(h));                 # =R
+    _bhv_p1_f("P1-22.16", "f64_ceil(-0.5)", f64_ceil(mh));               # =R
+    _bhv_p1_f("P1-22.17", "f64_ceil(1.5)", f64_ceil(h15));               # =R
+    _bhv_p1_f("P1-22.18", "f64_ceil(-1.5)", f64_ceil(mh15));             # =R
+    _bhv_p1_f("P1-22.19", "f64_ceil(2.5)", f64_ceil(h25));               # =R
+    _bhv_p1_f("P1-22.20", "f64_ceil(-2.5)", f64_ceil(mh25));             # =R
+    _bhv_p1_f("P1-22.21", "f64_ceil(1 + ulp)", f64_ceil(up));            # =R
+    _bhv_p1_f("P1-22.22", "f64_ceil(smallest subnormal)", f64_ceil(sub));   # =R
+    _bhv_p1_f("P1-22.23", "f64_ceil(-smallest subnormal)", f64_ceil(msub)); # =R
+    _bhv_p1_f("P1-22.24", "f64_ceil(+inf)", f64_ceil(inf));              # =R
+    _bhv_p1_f("P1-22.25", "f64_ceil(NaN payload 1)", f64_ceil(pnan));    # =R
+    _bhv_p1_f("P1-22.26", "f64_floor(+0)", f64_floor(zero));             # =R
+    _bhv_p1_f("P1-22.27", "f64_floor(-0)", f64_floor(nzero));            # =R
+    _bhv_p1_f("P1-22.28", "f64_floor(0.5)", f64_floor(h));               # =R
+    _bhv_p1_f("P1-22.29", "f64_floor(-0.5)", f64_floor(mh));             # =R
+    _bhv_p1_f("P1-22.30", "f64_floor(1.5)", f64_floor(h15));             # =R
+    _bhv_p1_f("P1-22.31", "f64_floor(-1.5)", f64_floor(mh15));           # =R
+    _bhv_p1_f("P1-22.32", "f64_floor(2.5)", f64_floor(h25));             # =R
+    _bhv_p1_f("P1-22.33", "f64_floor(-2.5)", f64_floor(mh25));           # =R
+    var c1: f32 = _bhv_p1_w(0x3F800001);
+    var c2: f32 = 1024.0;
+    var c3: f32 = 1025.0;
+    var c4: f32 = 200000.0;
+    var c5: f32 = _bhv_p1_w(1);
+    var c6: f32 = -0.5;
+    var fz: f32 = 0.0;
+    var fone: f32 = 1.0;
+    var c7: f32 = fone / fz;
+    _bhv_p1_g("P1-22.34", "f32 ceil of 0x3f800001 (widen, f64_ceil, narrow)", f32_from(f64_ceil(f32_to(c1))));  # =R
+    _bhv_p1_g("P1-22.35", "f32 ceil of 1024.0", f32_from(f64_ceil(f32_to(c2))));          # =R _bhv_ceil
+    _bhv_p1_g("P1-22.36", "f32 ceil of 1025.0", f32_from(f64_ceil(f32_to(c3))));          # =R
+    _bhv_p1_g("P1-22.37", "f32 ceil of 200000.0", f32_from(f64_ceil(f32_to(c4))));        # =R
+    _bhv_p1_g("P1-22.38", "f32 ceil of 0x00000001", f32_from(f64_ceil(f32_to(c5))));      # =R
+    _bhv_p1_g("P1-22.39", "f32 ceil of -0.5", f32_from(f64_ceil(f32_to(c6))));            # =R
+    _bhv_p1_g("P1-22.40", "f32 ceil of +inf", f32_from(f64_ceil(f32_to(c7))));            # =R
+    return 0;
+}
+
+# P1-23 (`%` on float values): the integer remainder of the bit patterns, with no diagnostic.
+fn _bhv_p1_c23(): i64 {
+    var x: f64 = 7.5;
+    var y: f64 = 2.0;
+    _bhv_p1_i("P1-23.01", "7.5 % 2.0 on f64 values", x % y);              # !R 0x3ff8000000000000 -> _bhv64_fmod
+    var fx: f32 = 7.5;
+    var fy: f32 = 2.0;
+    _bhv_p1_i("P1-23.02", "7.5 % 2.0 on f32 values", fx % fy);            # !R 0x3fc00000 -> widen, _bhv64_fmod
+    return 0;
+}
+
+# P1-24 (f32_from narrows, f32_to widens): round to nearest even, overflow to ±inf, gradual underflow, NaN payloads;
+# then the two silent crossings by assignment.
+fn _bhv_p1_c24(): i64 {
+    var d: f64 = 0.1;
+    _bhv_p1_g("P1-24.01", "f32_from(0.1)", f32_from(d));                   # =R `as f32`, _bhv_narrow
+    d = _bhv_p1_w(0x47EFFFFFEFFFFFFF);
+    _bhv_p1_g("P1-24.02", "f32_from(0x47efffffefffffff)", f32_from(d));    # =R
+    d = _bhv_p1_w(0x47EFFFFFF0000000);
+    _bhv_p1_g("P1-24.03", "f32_from(f32::MAX + half an ulp, a tie)", f32_from(d));  # =R
+    d = _bhv_p1_w(0xC7EFFFFFF0000000);
+    _bhv_p1_g("P1-24.04", "f32_from(-(f32::MAX + half an ulp))", f32_from(d));      # =R
+    d = _bhv_p1_w(0xFFEFFFFFFFFFFFFF);
+    _bhv_p1_g("P1-24.05", "f32_from(-f64::MAX)", f32_from(d));             # =R
+    d = _bhv_p1_w(0x36A0000000000000);
+    _bhv_p1_g("P1-24.06", "f32_from(2^-149)", f32_from(d));                # =R (no flush)
+    d = _bhv_p1_w(0xB6A0000000000000);
+    _bhv_p1_g("P1-24.07", "f32_from(-2^-149)", f32_from(d));               # =R
+    d = _bhv_p1_w(0x36A8000000000000);
+    _bhv_p1_g("P1-24.08", "f32_from(1.5 * 2^-149, a tie)", f32_from(d));   # =R
+    d = _bhv_p1_w(0x3690000000000000);
+    _bhv_p1_g("P1-24.09", "f32_from(2^-150, a tie)", f32_from(d));         # =R
+    d = _bhv_p1_w(0x3690000000000001);
+    _bhv_p1_g("P1-24.10", "f32_from(2^-150 + ulp)", f32_from(d));          # =R
+    d = _bhv_p1_w(0x380FFFFFC0000000);
+    _bhv_p1_g("P1-24.11", "f32_from(the largest f32 subnormal)", f32_from(d));      # =R
+    d = _bhv_p1_w(0x380FFFFFE0000000);
+    _bhv_p1_g("P1-24.12", "f32_from(its midpoint to MIN_POSITIVE)", f32_from(d));   # =R
+    d = -0.0000000000000000000000000000000000000001;
+    _bhv_p1_g("P1-24.13", "f32_from(-1e-40)", f32_from(d));                # =R
+    d = -0.00000000000000000000000000000000000000000000000001;
+    _bhv_p1_g("P1-24.14", "f32_from(-1e-50)", f32_from(d));                # =R
+    d = -0.0;
+    _bhv_p1_g("P1-24.15", "f32_from(-0.0)", f32_from(d));                  # =R
+    d = _bhv_p1_w(0x7FF0000000000000);
+    _bhv_p1_g("P1-24.16", "f32_from(+inf)", f32_from(d));                  # =R
+    d = _bhv_p1_w(0x7FF8000000000000);
+    _bhv_p1_g("P1-24.17", "f32_from(f64::NAN)", f32_from(d));              # =R (a NaN)
+    d = _bhv_p1_w(0xFFF8000000000000);
+    _bhv_p1_g("P1-24.18", "f32_from(-NaN)", f32_from(d));                  # =R (a NaN; sign kept)
+    d = _bhv_p1_w(0x7FF8000000000001);
+    _bhv_p1_g("P1-24.19", "f32_from(NaN payload 1, low bits dropped)", f32_from(d));  # =R (a NaN)
+    d = _bhv_p1_w(0x7FF0000020000000);
+    _bhv_p1_g("P1-24.20", "f32_from(sNaN 0x7ff0000020000000)", f32_from(d));          # =R (a NaN; quieted)
+    var g: f32 = 0.1;
+    _bhv_p1_f("P1-24.21", "f32_to(0.1f)", f32_to(g));                      # =R `as f64`, _bhv_widen
+    g = _bhv_p1_w(1);
+    _bhv_p1_f("P1-24.22", "f32_to(0x00000001)", f32_to(g));                # =R
+    g = _bhv_p1_w(0x80000000);
+    _bhv_p1_f("P1-24.23", "f32_to(-0f)", f32_to(g));                       # =R
+    g = _bhv_p1_w(0x7F800000);
+    _bhv_p1_f("P1-24.24", "f32_to(+inf)", f32_to(g));                      # =R
+    g = _bhv_p1_w(0xFF7FFFFF);
+    _bhv_p1_f("P1-24.25", "f32_to(-f32::MAX)", f32_to(g));                 # =R
+    g = _bhv_p1_w(0x7FC00001);
+    _bhv_p1_f("P1-24.26", "f32_to(NaN payload 1)", f32_to(g));             # =R (a NaN; payload kept)
+    g = _bhv_p1_w(0x7F800001);
+    _bhv_p1_f("P1-24.27", "f32_to(sNaN 0x7f800001)", f32_to(g));           # =R (a NaN; quieted)
+    g = _bhv_p1_w(0xFFC00000);
+    _bhv_p1_f("P1-24.28", "f32_to(-NaN)", f32_to(g));                      # =R (a NaN)
+    var h: f32 = 0.1;
+    var silent: f64 = h;
+    _bhv_p1_f("P1-24.29", "f64 local assigned the f32 0.1f", silent);     # -R copies the bits; widen with _bhv_widen
+    var e: f64 = 0.1;
+    var narrowed: f32 = e;
+    _bhv_p1_g("P1-24.30", "f32 local assigned the f64 0.1", narrowed);    # =R (rounds, as f32_from)
+    e = _bhv_p1_w(0x380FFFFFE0000000);
+    narrowed = e;
+    _bhv_p1_g("P1-24.31", "f32 local assigned the f64 0x380fffffe0000000", narrowed);  # =R
+    return 0;
+}
+
+# P1-25 (integer -> float): f64_from is a signed conversion, rounded once to nearest even; the f32 tier narrows its
+# result, one rounding only below 2^53.
+fn _bhv_p1_c25(): i64 {
+    var p53 = 9007199254740993;
+    var i = 0;
+    _bhv_p1_f("P1-25.01", "f64_from(2^53 + 1)", f64_from(p53));          # =R `as f64`
+    i = 9007199254740995;
+    _bhv_p1_f("P1-25.02", "f64_from(2^53 + 3)", f64_from(i));             # =R
+    i = 0 - p53;
+    _bhv_p1_f("P1-25.03", "f64_from(-(2^53 + 1))", f64_from(i));          # =R
+    i = 9223372036854775807;
+    _bhv_p1_f("P1-25.04", "f64_from(2^63 - 1)", f64_from(i));             # =R
+    i = 0x8000000000000000;
+    _bhv_p1_f("P1-25.05", "f64_from(i64::MIN)", f64_from(i));             # =R
+    _bhv_p1_f("P1-25.06", "f64_from(the u64 2^63)", f64_from(i));         # !R 0x43e0000000000000 -> _bhv64_of_u64
+    i = 0x8000000000000401;
+    _bhv_p1_f("P1-25.07", "f64_from(the u64 2^63 + 1025)", f64_from(i)); # !R 0x43e0000000000001 -> _bhv64_of_u64
+    i = 0xFFFFFFFFFFFFFFFF;
+    _bhv_p1_f("P1-25.08", "f64_from(u64::MAX)", f64_from(i));             # !R 0x43f0000000000000 -> _bhv64_of_u64
+    i = 15;
+    _bhv_p1_g("P1-25.09", "f32_from(f64_from(15))", f32_from(f64_from(i)));          # =R `as f32`, _bhv_of_int
+    i = 16777217;
+    _bhv_p1_g("P1-25.10", "f32_from(f64_from(2^24 + 1))", f32_from(f64_from(i)));    # =R
+    i = 16777219;
+    _bhv_p1_g("P1-25.11", "f32_from(f64_from(2^24 + 3))", f32_from(f64_from(i)));    # =R
+    i = 4294967295;
+    _bhv_p1_g("P1-25.12", "f32_from(f64_from(u32::MAX))", f32_from(f64_from(i)));    # =R
+    i = 1024;
+    _bhv_p1_g("P1-25.13", "f32_from(f64_from(1024)), MAX_SUBSTEPS as f32", f32_from(f64_from(i)));  # =R
+    i = 0 - 2;
+    _bhv_p1_g("P1-25.14", "f32_from(f64_from(-2)), an i8 level as f32", f32_from(f64_from(i)));     # =R
+    i = 1152921573326323713;
+    _bhv_p1_g("P1-25.15", "f32_from(f64_from(2^60 + 2^36 + 1))", f32_from(f64_from(i)));  # !R 0x5d800001 -> _bhv_of_int
+    var n = _bhv_p1_w(15);
+    var y: f32 = n;
+    _bhv_p1_g("P1-25.16", "f32 local assigned the integer 15", y);       # !R 0x41700000 -> _bhv_of_int
+    var y64: f64 = n;
+    _bhv_p1_f("P1-25.17", "f64 local assigned the integer 15", y64);     # !R 0x402e000000000000 -> f64_from
+    return 0;
+}
+
+# P1-26 (u32 saturating counters): an i64 sum runs past u32::MAX; a u32 slot wraps to 0. Neither saturates.
+fn _bhv_p1_c26(): i64 {
+    var c = 4294967295;
+    _bhv_p1_i("P1-26.01", "4294967295 + 1 in an i64", c + 1);              # !R 4294967295 -> explicit saturation
+    _bhv_p1_i("P1-26.02", "u32 local of 4294967295 + 1", _bhv_p1_u32(c + 1));  # !R 4294967295 -> explicit saturation
+    return 0;
+}
+
+# P1-27 (u64 counts in belief): `>>` is logical (Rust's u64 >>) and `>>>` arithmetic (Rust's i64 >>); `/` and `<`
+# are signed, so a u64 at or above 2^63 needs `>> 1` and a biased compare.
+fn _bhv_p1_c27(): i64 {
+    var m9 = 0 - 9;
+    var m1 = 0 - 1;
+    _bhv_p1_i("P1-27.01", "-9 >> 1 (logical)", m9 >> 1);                 # =R u64 >>
+    _bhv_p1_i("P1-27.02", "-9 >>> 1 (arithmetic)", m9 >>> 1);            # =R i64 >>
+    _bhv_p1_i("P1-27.03", "-1 >> 63", m1 >> 63);                          # =R
+    _bhv_p1_i("P1-27.04", "-1 >>> 63", m1 >>> 63);                        # =R
+    var n = 3037000501;
+    var p = n * (n - 1);
+    _bhv_p1_f("P1-27.05", "3037000501 * 3037000500 (wrapping)", p);      # =R the u64 product's bits
+    _bhv_p1_i("P1-27.06", "that product / 2 (signed)", p / 2);           # !R 4611686020018625250 -> >> 1
+    _bhv_p1_i("P1-27.07", "that product >> 1", p >> 1);                   # =R u64 / 2
+    var big = 0x8000000000000000;
+    var bias = 0x8000000000000000;
+    _bhv_p1_i("P1-27.08", "2^63 > 1 (signed compare)", big > 1);         # !R 1 -> compare with the sign bit flipped
+    _bhv_p1_i("P1-27.09", "(2^63 ^ i64::MIN) > (1 ^ i64::MIN)", (big ^ bias) > (1 ^ bias));  # =R the biased compare
+    var pairs = 9223372034707292160;
+    _bhv_p1_f("P1-27.10", "f64_from(9223372034707292160), pairs at n 2^32", f64_from(pairs));  # =R
+    return 0;
+}
+
+# P1-28 (belief confidence, belief.rs:178-185): the count ratio in f64, narrowed once, against the same ratio in f32.
+fn _bhv_p1_c28(): i64 {
+    var s = 16777217;
+    var total = 16777218;
+    var ds: f64 = f64_from(s);
+    var dt: f64 = f64_from(total);
+    var r: f64 = ds / dt;
+    _bhv_p1_g("P1-28.01", "f32_from(16777217 / 16777218 in f64)", f32_from(r));   # =R `as f32` of the f64 ratio
+    var fs: f32 = f32_from(ds);
+    var ft: f32 = f32_from(dt);
+    var fr: f32 = fs / ft;
+    _bhv_p1_g("P1-28.02", "16777217 / 16777218 in f32", fr);             # !R 0x3f7fffff -> keep the f64 ratio
+    return 0;
+}
+
+# P1-29 (division by ±0 and by tiny values): ±inf with the xor of the signs, ±0 for a finite over ±inf.
+fn _bhv_p1_c29(): i64 {
+    var zero: f64 = 0.0;
+    var nzero: f64 = -zero;
+    var one: f64 = 1.0;
+    var m1: f64 = -one;
+    var inf: f64 = one / zero;
+    var sub: f64 = _bhv_p1_w(1);
+    var t: f64 = one / zero;
+    _bhv_p1_f("P1-29.01", "f64 1 / +0", t);                               # =R
+    t = one / nzero;
+    _bhv_p1_f("P1-29.02", "f64 1 / -0", t);                               # =R
+    t = m1 / zero;
+    _bhv_p1_f("P1-29.03", "f64 -1 / +0", t);                              # =R
+    t = m1 / nzero;
+    _bhv_p1_f("P1-29.04", "f64 -1 / -0", t);                              # =R
+    t = one / inf;
+    _bhv_p1_f("P1-29.05", "f64 1 / +inf", t);                             # =R
+    t = m1 / inf;
+    _bhv_p1_f("P1-29.06", "f64 -1 / +inf", t);                            # =R
+    t = m1 / sub;
+    _bhv_p1_f("P1-29.07", "f64 -1 / 5e-324", t);                          # =R
+    var fz: f32 = 0.0;
+    var fnz: f32 = -fz;
+    var fone: f32 = 1.0;
+    var fm1: f32 = -1.0;
+    var finf: f32 = fone / fz;
+    var fsub: f32 = _bhv_p1_w(1);
+    var fmax: f32 = _bhv_p1_w(0x7F7FFFFF);
+    var fhmax: f32 = _bhv_p1_w(0x36A7C5AC);
+    var ft: f32 = fone / fz;
+    _bhv_p1_g("P1-29.08", "f32 1 / +0", ft);                              # =R
+    ft = fone / fnz;
+    _bhv_p1_g("P1-29.09", "f32 1 / -0", ft);                              # =R
+    ft = fm1 / fz;
+    _bhv_p1_g("P1-29.10", "f32 -1 / +0", ft);                             # =R
+    ft = fm1 / fnz;
+    _bhv_p1_g("P1-29.11", "f32 -1 / -0", ft);                             # =R
+    ft = fone / finf;
+    _bhv_p1_g("P1-29.12", "f32 1 / +inf", ft);                            # =R
+    ft = fm1 / finf;
+    _bhv_p1_g("P1-29.13", "f32 -1 / +inf", ft);                           # =R
+    ft = fone / fsub;
+    _bhv_p1_g("P1-29.14", "f32 1 / 0x00000001", ft);                      # =R flow.rs:260
+    ft = fmax / fhmax;
+    _bhv_p1_g("P1-29.15", "f32 f32::MAX / 0x36a7c5ac (damping's h_max)", ft);  # =R
+    return 0;
+}
+
+# P1-36 (integer `/` and `%`): both truncate toward zero (the remainder takes the dividend's sign), on all three
+# targets; active_hours' local hour; the widths of 32- and 8-bit slots.
+fn _bhv_p1_c36(): i64 {
+    var m9 = 0 - 9;
+    var p9 = 9;
+    var m2 = 0 - 2;
+    var day = 86400;
+    var m1 = 0 - 1;
+    var mday = 0 - 86400;
+    var mday1 = 0 - 86401;
+    var i32min = 0 - 2147483648;
+    _bhv_p1_i("P1-36.01", "-9 / 2", m9 / 2);                              # =R
+    _bhv_p1_i("P1-36.02", "-9 % 2", m9 % 2);                              # =R
+    _bhv_p1_i("P1-36.03", "9 / -2", p9 / m2);                             # =R
+    _bhv_p1_i("P1-36.04", "9 % -2", p9 % m2);                             # =R
+    _bhv_p1_i("P1-36.05", "-9 / -2", m9 / m2);                            # =R
+    _bhv_p1_i("P1-36.06", "-9 % -2", m9 % m2);                            # =R
+    _bhv_p1_i("P1-36.07", "-1 % 86400", m1 % day);                        # =R
+    _bhv_p1_i("P1-36.08", "-86400 % 86400", mday % day);                  # =R
+    _bhv_p1_i("P1-36.09", "-86401 % 86400", mday1 % day);                 # =R
+    _bhv_p1_i("P1-36.10", "-2147483648 % 86400", i32min % day);           # =R
+    _bhv_p1_i("P1-36.11", "local hour of -1 s", _bhv_p1_hour(m1));        # =R active_hours.rs:95
+    _bhv_p1_i("P1-36.12", "local hour of -3600 s", _bhv_p1_hour(0 - 3600));  # =R
+    _bhv_p1_i("P1-36.13", "local hour of -2147483648 s", _bhv_p1_hour(i32min));  # =R
+    _bhv_p1_i("P1-36.14", "local hour of 86400 s", _bhv_p1_hour(day));    # =R
+    _bhv_p1_i("P1-36.15", "load32 of a stored -3600", _bhv_p1_ld32(0 - 3600));  # -R zero-extends; use an i32 slot
+    _bhv_p1_i("P1-36.16", "an i32 local holding -3600", _bhv_p1_i32(0 - 3600)); # =R `i32 as i64` sign-extends
+    _bhv_p1_i("P1-36.17", "a u8 local holding 300", _bhv_p1_u8(300));     # =R `as u8` keeps the low 8 bits
+    return 0;
+}
+
+# P1-37 (no fused multiply-add): a*b - 1 rounds the product first, written as one expression or through a local.
+fn _bhv_p1_c37(): i64 {
+    var a: f64 = 1.000000000931322574615478515625;
+    var b: f64 = 0.999999999068677425384521484375;
+    var r: f64 = a * b - 1.0;
+    _bhv_p1_f("P1-37.01", "f64 a * b - 1 for a 1 + 2^-30, b 1 - 2^-30", r);  # =R
+    var p: f64 = a * b;
+    r = p - 1.0;
+    _bhv_p1_f("P1-37.02", "f64 the same through a bound product", r);    # =R
+    var fa: f32 = 1.0001220703125;
+    var fb: f32 = 0.9998779296875;
+    var fone: f32 = 1.0;
+    var fr: f32 = fa * fb - fone;
+    _bhv_p1_g("P1-37.03", "f32 a * b - 1 for a 1 + 2^-13, b 1 - 2^-13", fr);  # =R
+    var fp: f32 = fa * fb;
+    fr = fp - fone;
+    _bhv_p1_g("P1-37.04", "f32 the same through a bound product", fr);   # =R
+    return 0;
+}
+
+# P1-38 (no flush to zero): subnormal operands and results, with round to nearest even at the bottom.
+fn _bhv_p1_c38(): i64 {
+    var fhalf: f32 = 0.5;
+    var ftwo: f32 = 2.0;
+    var fmin: f32 = _bhv_p1_w(0x00800000);
+    var fs1: f32 = _bhv_p1_w(1);
+    var fs3: f32 = _bhv_p1_w(3);
+    var t: f32 = fmin * fhalf;
+    _bhv_p1_g("P1-38.01", "f32 0x00800000 * 0.5", t);                     # =R
+    t = fs1 + fs1;
+    _bhv_p1_g("P1-38.02", "f32 0x00000001 + 0x00000001", t);              # =R
+    t = fs1 * fhalf;
+    _bhv_p1_g("P1-38.03", "f32 0x00000001 * 0.5 (a tie)", t);             # =R
+    t = fs3 * fhalf;
+    _bhv_p1_g("P1-38.04", "f32 0x00000003 * 0.5 (a tie)", t);             # =R
+    t = fs1 * ftwo;
+    _bhv_p1_g("P1-38.05", "f32 0x00000001 * 2", t);                       # =R (no DAZ)
+    var half: f64 = 0.5;
+    var two: f64 = 2.0;
+    var dmin: f64 = _bhv_p1_w(0x0010000000000000);
+    var ds1: f64 = _bhv_p1_w(1);
+    var nds1: f64 = -ds1;
+    var d: f64 = dmin * half;
+    _bhv_p1_f("P1-38.06", "f64 0x0010000000000000 * 0.5", d);             # =R
+    d = ds1 * half;
+    _bhv_p1_f("P1-38.07", "f64 5e-324 * 0.5 (a tie)", d);                 # =R
+    d = nds1 * half;
+    _bhv_p1_f("P1-38.08", "f64 -5e-324 * 0.5 (a tie)", d);                # =R
+    d = ds1 * two;
+    _bhv_p1_f("P1-38.09", "f64 5e-324 * 2", d);                           # =R (no DAZ)
+    return 0;
+}
+
+# Typed globals initialized from decimals: the form of the generated constants (src/constants.cyr).
+var BHV_P1_K32: f32 = 0.000003582;
+var BHV64_P1_K64: f64 = 0.000003582;
+
+# P1-39 (literals and constants): every literal form the generated and hand-written code uses, typed f32 arithmetic
+# with f32_from operands, and _bhv_sqrt's form (widen, f64_sqrt, narrow: correctly rounded, as 53 >= 2 * 24 + 2).
+fn _bhv_p1_c39(): i64 {
+    var d: f64 = 0.5;
+    _bhv_p1_f("P1-39.01", "f64 literal 0.5", d);                          # =R
+    var g: f32 = 0.5;
+    _bhv_p1_g("P1-39.02", "f32 literal 0.5", g);                          # =R
+    d = 0.1;
+    _bhv_p1_f("P1-39.03", "f64 literal 0.1", d);                          # =R
+    g = 0.1;
+    _bhv_p1_g("P1-39.04", "f32 literal 0.1", g);                          # =R
+    g = 0.15;
+    _bhv_p1_g("P1-39.05", "f32 literal 0.15", g);                         # =R
+    g = 1.3;
+    _bhv_p1_g("P1-39.06", "f32 literal 1.3", g);                          # =R
+    d = 0.000003582;
+    _bhv_p1_f("P1-39.07", "f64 literal 0.000003582", d);                  # =R environment.rs:213
+    g = 0.000003582;
+    _bhv_p1_g("P1-39.08", "f32 literal 0.000003582", g);                  # =R
+    _bhv_p1_g("P1-39.09", "f32_from(0.000003582)", f32_from(0.000003582)); # =R
+    _bhv_p1_g("P1-39.10", "typed f32 global 0.000003582", BHV_P1_K32);     # =R the generated constants' form
+    _bhv_p1_f("P1-39.11", "typed f64 global 0.000003582", BHV64_P1_K64);   # =R
+    d = 1000000.0;
+    _bhv_p1_f("P1-39.12", "f64 literal 1000000.0", d);                    # =R (1_000_000.0 without underscores)
+    g = 1000000.0;
+    _bhv_p1_g("P1-39.13", "f32 literal 1000000.0", g);                    # =R
+    d = 86400.0;
+    _bhv_p1_f("P1-39.14", "f64 literal 86400.0", d);                      # =R
+    d = 365.25;
+    _bhv_p1_f("P1-39.15", "f64 literal 365.25", d);                       # =R
+    g = 13.12;
+    _bhv_p1_g("P1-39.16", "f32 literal 13.12", g);                        # =R environment.rs:223
+    g = 0.6215;
+    _bhv_p1_g("P1-39.17", "f32 literal 0.6215", g);                       # =R
+    d = -0.3;
+    _bhv_p1_f("P1-39.18", "f64 literal -0.3", d);                         # =R
+    g = -0.3;
+    _bhv_p1_g("P1-39.19", "f32 literal -0.3", g);                         # =R
+    g = -1.0;
+    _bhv_p1_g("P1-39.20", "f32 literal -1.0", g);                         # =R
+    g = 0.00000011920929;
+    _bhv_p1_g("P1-39.21", "f32 literal 0.00000011920929 (f32::EPSILON)", g);   # =R
+    g = 340282350000000000000000000000000000000.0;
+    _bhv_p1_g("P1-39.22", "f32 literal 340282350000000000000000000000000000000.0 (f32::MAX)", g);  # =R
+    g = 0.000000000000000000000000000000000000011754944;
+    _bhv_p1_g("P1-39.23", "f32 literal of f32::MIN_POSITIVE's shortest text", g);  # =R
+    g = 0.000000000000000000000000000000000000000000001;
+    _bhv_p1_g("P1-39.24", "f32 literal 1e-45 written out", g);            # =R
+    d = 6.283185307179586;
+    _bhv_p1_f("P1-39.25", "f64 literal 6.283185307179586 (TAU)", d);      # =R
+    d = 0.6931471805599453;
+    _bhv_p1_f("P1-39.26", "f64 literal 0.6931471805599453 (LN_2)", d);    # =R
+    g = 1.0000000596046448;
+    _bhv_p1_g("P1-39.27", "f32 literal 1.0000000596046448 (a midpoint)", g);  # !R 0x3f800001 -> gen.py's literal
+    _bhv_p1_g("P1-39.28", "f32_from(1.0000000596046448)", f32_from(1.0000000596046448));  # !R 0x3f800001 -> gen.py
+    g = f32_to(0x3DCCCCCD);
+    _bhv_p1_g("P1-39.29", "f32 bit pattern 0x3dcccccd through f32_to", g);  # -R the generator's f32 bit-pattern form
+    d = 0x7FEFFFFFFFFFFFFF;
+    _bhv_p1_f("P1-39.30", "f64 local of hex 0x7fefffffffffffff (f64::MAX)", d);  # -R hex >= 2^52 keeps its bits
+    var a: f32 = 1.5;
+    var t: f32 = a * f32_from(0.1);
+    _bhv_p1_g("P1-39.31", "f32 1.5 * f32_from(0.1)", t);                  # =R the f32 conventions
+    var p1: f32 = 0.1;
+    t = p1 + f32_from(0.2);
+    _bhv_p1_g("P1-39.32", "f32 0.1 + f32_from(0.2)", t);                  # =R
+    var one: f32 = 1.0;
+    t = one / f32_from(3.0);
+    _bhv_p1_g("P1-39.33", "f32 1.0 / f32_from(3.0), intuition.rs:457", t);  # =R
+    var three: f32 = 3.0;
+    t = f32_from(2.0) * three;
+    _bhv_p1_g("P1-39.34", "f32 f32_from(2.0) * 3.0, builtin on the left", t);  # =R
+    t = -f32_from(0.5);
+    _bhv_p1_g("P1-39.35", "f32 -f32_from(0.5)", t);                       # =R
+    var zero: f64 = 0.0;
+    var one64: f64 = 1.0;
+    var inf: f64 = one64 / zero;
+    var two: f64 = 2.0;
+    var sub: f64 = _bhv_p1_w(1);
+    var maxv: f64 = _bhv_p1_w(0x7FEFFFFFFFFFFFFF);
+    _bhv_p1_f("P1-39.36", "f64_sqrt(+0)", f64_sqrt(zero));                # =R _bhv_sqrt
+    _bhv_p1_f("P1-39.37", "f64_sqrt(2)", f64_sqrt(two));                  # =R
+    _bhv_p1_f("P1-39.38", "f64_sqrt(+inf)", f64_sqrt(inf));               # =R
+    _bhv_p1_f("P1-39.39", "f64_sqrt(5e-324)", f64_sqrt(sub));             # =R
+    _bhv_p1_f("P1-39.40", "f64_sqrt(f64::MAX)", f64_sqrt(maxv));          # =R
+    var s6: f32 = 6.0;
+    var s2: f32 = 2.0;
+    var ssub: f32 = _bhv_p1_w(1);
+    var smax: f32 = _bhv_p1_w(0x7F7FFFFF);
+    _bhv_p1_g("P1-39.41", "f32 sqrt of 6.0, energy.rs:223 (widen, f64_sqrt, narrow)", f32_from(f64_sqrt(f32_to(s6))));
+    _bhv_p1_g("P1-39.42", "f32 sqrt of 2.0", f32_from(f64_sqrt(f32_to(s2))));              # =R _bhv_sqrt
+    _bhv_p1_g("P1-39.43", "f32 sqrt of 0x00000001", f32_from(f64_sqrt(f32_to(ssub))));     # =R
+    _bhv_p1_g("P1-39.44", "f32 sqrt of f32::MAX", f32_from(f64_sqrt(f32_to(smax))));       # =R
+    # P1-39.41: =R _bhv_sqrt (Rust's (Emotion::ALL.len() as f32).sqrt(): 0x401cc471)
+    return 0;
+}
+
+# Every fact, in checklist order.
+fn main(): i64 {
+    alloc_init();
+    _bhv_p1_c01();
+    _bhv_p1_c02();
+    _bhv_p1_c03();
+    _bhv_p1_c04();
+    _bhv_p1_c06();
+    _bhv_p1_c07();
+    _bhv_p1_c08();
+    _bhv_p1_c09();
+    _bhv_p1_c10();
+    _bhv_p1_c12();
+    _bhv_p1_c14();
+    _bhv_p1_c15();
+    _bhv_p1_c16();
+    _bhv_p1_c18();
+    _bhv_p1_c19();
+    _bhv_p1_c20();
+    _bhv_p1_c21();
+    _bhv_p1_c22();
+    _bhv_p1_c23();
+    _bhv_p1_c24();
+    _bhv_p1_c25();
+    _bhv_p1_c26();
+    _bhv_p1_c27();
+    _bhv_p1_c28();
+    _bhv_p1_c29();
+    _bhv_p1_c36();
+    _bhv_p1_c37();
+    _bhv_p1_c38();
+    _bhv_p1_c39();
+    return 0;
+}
+
+var BHV_P1_RC = main();
+sys_exit_group(BHV_P1_RC);

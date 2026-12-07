@@ -1,0 +1,286 @@
+# crf32.cyr — bhava's correctly rounded transcendentals for both tiers (ADR 010; the port plan's header row "Rust's
+# math").
+#
+# The f64 tier's `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos` are the vendored binary64 functions of
+# src/crmath.cyr (kimiya 2.0.1's), under the names the f64 tier calls. The f32 tier's f64 islands (ADR 012's Context
+# table: the f64 sides of the bridges to f64 siblings, actr, rhythm, circadian, curves, the decay half-life's
+# `2.0f64.powf` and smaller sites) call them by these same names: scripts/gen_f64.py's renaming never touches a
+# `_bhv64_` name, so an island reads the same in both tiers.
+#
+# The f32 tier's `_bhv_cr_expf`, `_logf` and `_powf` give the binary32 nearest the exact result, for every binary32
+# argument. This is sharira 2.1.1's src/crf32.cyr cut to those three, by soorat's method (soorat src/crf32.cyr,
+# `_sr_cr_cosf`; jantu's `_jnt_cr_*` and sharira's `_shar_cr_*` on the same helpers):
+# - The correctly rounded binary64 result y is within half a binary64 ulp of the exact value v, and every binary32
+#   midpoint is a binary64 value. So narrowing y to binary32 (`f32_from`, round to nearest even) gives the correctly
+#   rounded binary32, unless y is itself a binary32 midpoint.
+# - Then v lies on one side of y (or is y, a tie), and the function's triple-double accurate path, accurate to
+#   2^-135 or better, says which: `_bhv_*_side` returns the sign of v − y, and `_bhv_f32_pick` takes that neighbour.
+#   A tie keeps `f32_from`'s nearest even, which is right for an exact value.
+# - Exact values: e^x is transcendental at every algebraic x ≠ 0, and ln x at every algebraic x ≠ 1
+#   (Lindemann–Weierstrass), so v = y happens only at e^0 = 1 and ln 1 = 0, neither of them a midpoint. pow's exact
+#   cases come from kimiya's `_km_pow_exact` (see `_bhv_pow_side`).
+# An f64 island's `as f32` is not one of these three: the spec rounds to binary64 and then to binary32, and so does
+# the port. Which binary32 arguments reach the tie-break depends on the function, not on the code: sharira's probe P3
+# walked all 2^32 arguments through these same kimiya functions and found none for exp and 8 for ln (sharira
+# scripts/oracle/midpoints32.tsv). Re-run in this bundle, with powf scanned over every positive base at bhava's two
+# exponents (binary32 0.16 and 1/3: 5 bases each), they are scripts/oracle/midpoints32.tsv (probe P2's list), and each
+# is a class C row of tests/golden/midpoints.tsv; plain narrowing would misround 9 of the 18. Rust 2.1.0's glibc
+# `expf`, `logf` and `powf` are not correctly rounded everywhere (glibc 2.44 misrounded `logf` on 5 of sharira's 532
+# class C rows): class F, measured, not gated.
+# Signaling NaNs: MPFR and kimiya have none, but IEEE 754-2019 (§6.2: an sNaN operand signals invalid and delivers a
+# quiet NaN) and glibc's powf / pow, which 2.1.0 calls, do. Both pow wrappers return x + y, glibc's own expression
+# (the sNaN quieted, its sign and payload kept), for an sNaN operand before kimiya is called; where they differ from
+# the quiet-NaN result is pow(sNaN, ±0) and pow(+1, sNaN), which would otherwise be 1 (glibc 2.44 through ctypes: those
+# 12 of 176 sNaN pairs per width; e_powf.c, e_pow.c).
+#   UPSTREAM(L1): ganita:docs/development/issues/archived/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
+#     replace with ganita's `ganita_f32_<f>_cr` / `ganita_f64_<f>_cr` tier when the pin carries ganita >= 1.3.0
+#     (6.7.18 vendors 1.2.15); parity: every class C row at 0 ulp, P2's midpoint rows included
+
+# ── binary32 ordering and midpoints ──
+
+# A binary32 bit pattern as a signed integer in value order (−0 and +0 both 0), so ±1 steps to the next value.
+#must_use
+#pure
+fn _bhv_f32_ord(b): i64 {
+    var u = b & 0xFFFFFFFF;
+    if ((u & 0x80000000) != 0) { return 0 - (u & 0x7FFFFFFF); }
+    return u;
+}
+
+# The inverse of _bhv_f32_ord: the bit pattern (0 is +0).
+#must_use
+#pure
+fn _bhv_f32_unord(o): i64 {
+    if (o < 0) { return (0 - o) | 0x80000000; }
+    return o;
+}
+
+# A binary32 bit pattern's value as an f64, with ±inf as ±2^128: the next value past ±f32::MAX in the rounding grid.
+#must_use
+#pure
+fn _bhv_f32_val(b): f64 {
+    var u = b & 0xFFFFFFFF;
+    if ((u & 0x7FFFFFFF) == 0x7F800000) {
+        var big: f64 = 0x47F0000000000000;          # 2^128
+        if ((u & 0x80000000) != 0) { big = -big; }
+        return big;
+    }
+    var v: f64 = f32_to(u);
+    return v;
+}
+
+# 1 when the f64 y is exactly halfway between two adjacent binary32 values (normal, subnormal, or f32::MAX and the
+# overflow threshold 2^128), else 0, read off y's bits (sharira's P(-1) part 4: three times cheaper than rounding y to
+# binary32 and averaging its neighbours, which it replaced, with the same answer for every y). With e y's unbiased
+# exponent and M its 53-bit significand: for −126 ≤ e ≤ 127 a binary32 keeps M's top 24 bits, so y is a midpoint when
+# the 29 below them read exactly 1000…0; for −150 ≤ e < −126 the binary32 spacing is 2^−149, so y is a midpoint when
+# y·2^150 is an odd integer, M's low s + 1 bits reading 1 << s with s = −e − 98; anything else (NaN, ±∞, |y| ≥ 2^128,
+# below 2^−150, zero, an f64 subnormal) is no midpoint.
+#must_use
+#pure
+fn _bhv_f32_is_mid(y: f64): i64 {
+    var b = load64(&y);
+    var be = (b >> 52) & 0x7FF;
+    if (be == 0x7FF || be == 0) { return 0; }
+    var e = be - 1023;
+    if (e >= 128 || e < 0 - 150) { return 0; }
+    var m = b & 0xFFFFFFFFFFFFF;
+    if (e >= 0 - 126) {
+        if ((m & 0x1FFFFFFF) == 0x10000000) { return 1; }
+        return 0;
+    }
+    var s = 0 - e - 98;
+    var full = m | 0x10000000000000;
+    var mask = (1 << (s + 1)) - 1;
+    if ((full & mask) == (1 << s)) { return 1; }
+    return 0;
+}
+
+# The binary32 result for the midpoint y, given side, the sign of v − y: the neighbour above (side 1) or below
+# (side −1), or the nearest even (side 0, a tie). Returns the bits (+inf past f32::MAX).
+#must_use
+#pure
+fn _bhv_f32_pick(y: f64, side): i64 {
+    var c = f32_from(y);
+    if (side == 0) { return c; }
+    var cv: f64 = _bhv_f32_val(c);
+    if (side > 0) {
+        if (cv > y) { return c; }
+        return _bhv_f32_unord(_bhv_f32_ord(c) + 1);
+    }
+    if (cv < y) { return c; }
+    return _bhv_f32_unord(_bhv_f32_ord(c) - 1);
+}
+
+# −1, 0 or 1 by the sign of d.
+#must_use
+#pure
+fn _bhv_sign(d: f64): i64 {
+    if (d > 0.0) { return 1; }
+    if (d < 0.0) { return 0 - 1; }
+    return 0;
+}
+
+# The sign of T − y for a triple-double T = 2^e·(t0 + t1 + t2), normalised (t0 in [0.99, 2.01]), and a y within a
+# binary64 ulp of T. y·2^-e is exact (y is normal there), t0 − y·2^-e is exact (Sterbenz), and when it is non-zero it
+# outweighs t1 + t2, which is below half of t0's ulp.
+#must_use
+#pure
+fn _bhv_td_side(e, t0: f64, t1: f64, t2: f64, y: f64): i64 {
+    var s: f64 = _bhv_km_cr_pow2(0 - e);
+    var ys: f64 = y * s;
+    var d0: f64 = t0 - ys;
+    var tl: f64 = t1 + t2;
+    var d: f64 = d0 + tl;
+    return _bhv_sign(d);
+}
+
+# The sign of (t0 + t1 + t2) − y for a triple-double of the value itself, within a binary64 ulp of y: t0 − y is exact
+# (Sterbenz), and when it is non-zero it outweighs t1 + t2.
+#must_use
+#pure
+fn _bhv_td_side0(t0: f64, t1: f64, t2: f64, y: f64): i64 {
+    var d0: f64 = t0 - y;
+    var tl: f64 = t1 + t2;
+    var d: f64 = d0 + tl;
+    return _bhv_sign(d);
+}
+
+# ── the accurate paths, stopped before their rounding ──
+
+# The sign of e^x − y, by kimiya's accurate exp core (2^-135 or better). For |x| ≥ 2^-30 within exp's range; below
+# that e^x is within 2^-30 of 1, where no binary32 midpoint lies, so the narrowing never asks.
+#must_use
+fn _bhv_exp_side(x: f64, y: f64): i64 {
+    var buf: f64[3];
+    var e = _bhv_km_exp_acc_core(x, 0.0, 0.0, &buf);
+    var s = _bhv_td_side(e, buf[0], buf[1], buf[2], y);
+    return s;
+}
+
+# The sign of ln x − y for a finite x > 0 other than 1 (ln 1 = 0 is exact and no midpoint), by kimiya's accurate ln
+# (`_km_ln_acc_td`, the triple-double of ln x before its rounding). A binary32 x widens to a normal binary64.
+#must_use
+fn _bhv_ln_side(x: f64, y: f64): i64 {
+    var buf: f64[3];
+    _bhv_km_ln_acc_td(x, &buf);
+    var s = _bhv_td_side0(buf[0], buf[1], buf[2], y);
+    return s;
+}
+
+# The sign of x^y − r for x > 0 finite and 0 < |y| < 2^64, as kimiya's `_km_pow_pos_acc` computes x^y: an exact case
+# by `_km_pow_exact`, else e^(y·ln x) by the accurate ln and exp cores. r is the candidate for |x^y|. (sharira's
+# `_shar_pow_side`, jantu's `_jnt_pow_side` before it.) Exact cases: `_km_pow_exact` returns RN(x^y), which is x^y
+# itself whenever it could be a binary32 midpoint: an f64 midpoint x^y = a^p·2^n rounding onto one would need
+# a^p ≡ ±1 (mod 2^29), impossible for a binary32 x (a < 2^24) and p ≤ 34.
+#must_use
+fn _bhv_pow_side(ax: f64, y: f64, r: f64): i64 {
+    var found, rx = _bhv_km_pow_exact(ax, y);
+    if (found == 1) {
+        var dx: f64 = rx - r;
+        return _bhv_sign(dx);
+    }
+    var lb: f64[3];
+    _bhv_km_ln_acc_td(ax, &lb);
+    var z0, z1, z2 = _bhv_km_td_mul_d(lb[0], lb[1], lb[2], y);
+    var eb: f64[3];
+    var e = _bhv_km_exp_acc_core(z0, z1, z2, &eb);
+    var s = _bhv_td_side(e, eb[0], eb[1], eb[2], r);
+    return s;
+}
+
+# ── the f32 tier: correctly rounded binary32 ──
+
+# e^x, correctly rounded to binary32, as bits. Mirrors `f32::exp`.
+#must_use
+fn _bhv_cr_expf(x: f32): i64 {  # f32
+    var xd: f64 = f32_to(x);
+    var y: f64 = _bhv_km_cr_exp(xd);
+    if (_bhv_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _bhv_exp_side(xd, y);
+    return _bhv_f32_pick(y, s);
+}
+
+# ln x, correctly rounded to binary32, as bits. Mirrors `f32::ln` (`5.0f32.ln()` included).
+#must_use
+fn _bhv_cr_logf(x: f32): i64 {  # f32
+    var xd: f64 = f32_to(x);
+    var y: f64 = _bhv_km_cr_ln(xd);
+    if (_bhv_f32_is_mid(y) == 0) { return f32_from(y); }
+    var s = _bhv_ln_side(xd, y);
+    return _bhv_f32_pick(y, s);
+}
+
+# x^y, correctly rounded to binary32, as bits. A negative result (x < 0, y an odd integer) is −|x|^y, so the side is
+# taken on magnitudes. An sNaN operand gives x + y, a quiet NaN (the header's signaling NaNs), tested on the bits
+# before f32_to, which would quiet it: the common path pays one bit test, bit 31 of |x| + 0x7FFFFF or |y| + 0x7FFFFF,
+# set exactly when one of them is a NaN. Mirrors `f32::powf` (environment's wind chill, `wind_kmh.powf(0.16)`, and
+# intuition's geometric mean of three, `product.powf(1.0 / count as f32)`).
+#must_use
+fn _bhv_cr_powf(x: f32, y: f32): i64 {  # f32
+    var mx = load32(&x) & 0x7FFFFFFF;
+    var my = load32(&y) & 0x7FFFFFFF;
+    if ((((mx + 0x7FFFFF) | (my + 0x7FFFFF)) & 0x80000000) != 0) {
+        if ((mx > 0x7F800000 && mx < 0x7FC00000) || (my > 0x7F800000 && my < 0x7FC00000)) {
+            var q: f32 = x + y;
+            return q;
+        }
+    }
+    var xd: f64 = f32_to(x);
+    var yd: f64 = f32_to(y);
+    var r: f64 = _bhv_km_cr_pow(xd, yd);
+    if (_bhv_f32_is_mid(r) == 0) { return f32_from(r); }
+    var ax: f64 = f64_abs(xd);
+    var ar: f64 = f64_abs(r);
+    var s = _bhv_pow_side(ax, yd, ar);
+    if (r < 0.0) { s = 0 - s; }
+    return _bhv_f32_pick(r, s);
+}
+
+# ── the f64 tier and the f64 islands: correctly rounded binary64 ──
+
+# e^x, correctly rounded. Mirrors `f64::exp`.
+#must_use
+fn _bhv64_cr_exp(x: f64): f64 {
+    var r: f64 = _bhv_km_cr_exp(x);
+    return r;
+}
+
+# ln x, correctly rounded. Mirrors `f64::ln`.
+#must_use
+fn _bhv64_cr_log(x: f64): f64 {
+    var r: f64 = _bhv_km_cr_ln(x);
+    return r;
+}
+
+# sin x, correctly rounded. Mirrors `f64::sin`.
+#must_use
+fn _bhv64_cr_sin(x: f64): f64 {
+    var r: f64 = _bhv_km_cr_sin(x);
+    return r;
+}
+
+# cos x, correctly rounded. Mirrors `f64::cos`.
+#must_use
+fn _bhv64_cr_cos(x: f64): f64 {
+    var r: f64 = _bhv_km_cr_cos(x);
+    return r;
+}
+
+# x^y, correctly rounded. An sNaN operand gives x + y, a quiet NaN (the header's signaling NaNs): the common path pays
+# one bit test, bit 63 of |x| + 0xFFFFFFFFFFFFF or |y| + 0xFFFFFFFFFFFFF, set exactly when one of them is a NaN.
+# Mirrors `f64::powf` (the decay half-life's `2.0f64.powf`).
+#must_use
+fn _bhv64_cr_pow(x: f64, y: f64): f64 {
+    var mx = load64(&x) & 0x7FFFFFFFFFFFFFFF;
+    var my = load64(&y) & 0x7FFFFFFFFFFFFFFF;
+    if (((mx + 0xFFFFFFFFFFFFF) | (my + 0xFFFFFFFFFFFFF)) < 0) {
+        if ((mx > 0x7FF0000000000000 && mx < 0x7FF8000000000000)
+            || (my > 0x7FF0000000000000 && my < 0x7FF8000000000000)) {
+            var q: f64 = x + y;
+            return q;
+        }
+    }
+    var r: f64 = _bhv_km_cr_pow(x, y);
+    return r;
+}

@@ -1,0 +1,985 @@
+# parity_core.cyr — the golden-corpus replay machinery.
+#
+# bhava: sharira 2.1.1's copy (jantu's, mastishk's, rasayan 2.0.1's before it) of tests/parity_core.cyr (port plan
+# §5 step 7), with the binary32 token `g:<8 hex>` of the f32 tier (D1, ADR 012), parsed by _par_tokens, appended by
+# _par_got_g and compared by _par_compare with the same class rules in binary32 ulps (tests/ulp.cyr's ulp32_*).
+# bhava's changes (port plan §6.1, M0 part 2a):
+# - class B is gated at 0 ulp, like class C (bodh's narrowing of the siblings' <= 2 ulp), so the listing of class-B
+#   rows that passed within tolerance is gone;
+# - a pending row (a function with no dispatcher arm) or a measured one (class C with no bound) fails the run, as a
+#   failing module does (jivanu 2.0.1, audit T1);
+# - every _par_got_* checks the got list's capacity (_PAR_MAX tokens): past it, nothing is stored and the row fails
+#   (a long trajectory row can no longer write past the list);
+# - one file buffer is reused across modules (file_read_whole_into), so the harness's memory is the largest golden
+#   file, not their sum (I/2026-10-28: the bump heap frees nothing);
+# - a class F row (functional, measured, never gated) and a class D row (iterative, relative 1e-12: none is planned,
+#   and D would widen a row from 0 ulp to about 4,500) are refused when the row is read: this harness replays neither;
+# - classes A and T compare a NaN output's bits exactly (sign and payload) for the functions `_par_nan_exact` names,
+#   whose NaN bits Rust defines; every other row keeps "any NaN matches any NaN";
+# - the corrected-oracle path (rasayan's ADR 0003, `<module>.cr.tsv`) is gone: bhava's reference is accurate from the
+#   start (ADR 010), and a `tests/golden/<module>.cr.tsv` that exists fails its module;
+# - each golden file is held to the `# rows: N` line of its header (scripts/oracle/golden.py writes it): a module
+#   whose replayed row count differs, whose header has no such line, or which replays no rows fails, and so does a
+#   run that replays no module;
+# - the exit status is 1 on any failure and 0 only when every row of every module passes (a failure count would wrap
+#   to 0 at 256); the counts are in the summary line.
+#
+# Copied from ushma's tests/parity_core.cyr (kimiya's working copy, itself tanmatra's: same format, same outcomes),
+# with ushma's later fixes: a zero must carry the oracle's sign in every class (ushma M4b: +0 and -0 are one point on
+# the ulp line, so the distance alone passed a port that summed from +0.0 where Rust sums from -0.0), and the report's
+# name column. A zero of the other sign has its own histogram bucket (rasayan's), so a measured row (class C with no
+# bound yet) that has one is still measured but shows it, where a gated row fails.
+# tests/parity.tcyr includes the src modules it needs, then this file, and defines:
+# - `_par_error_name(code)`: the Rust variant name of a `BHV_ERR_*` code, as a C string;
+# - `_par_dispatch(mp, ml, fp, fl)`: fill the got list for one row (1 handled, 0 pending, -1 unusable);
+# - `_par_c_bound(fp, fl)`: a class-C function's ulp bound, or -1;
+# - `_par_nan_exact(fp, fl)`: 1 when a class-A or class-T row of the function compares a NaN output's bits exactly;
+# - `_par_accepted(fp, fl, ip, il)`: the ADR accepting a divergent row, or 0;
+# - `_par_accepted_quiet(adr)`: 1 when that ADR's accepted rows are counted (on their function's
+#   line, as "accepted") but not printed one by one — a mapped divergence with many rows;
+# - `_par_accepted_bits(adr)`: 1 when a printed accepted row also gets its got / want bit pair (a mapped row whose note
+#   already names both values doesn't need it);
+# - `_par_module_done(mp, ml)`: called after a module's report, for module-specific summary lines;
+# - `_par_skip(mp, ml)`: 1 for a module another harness replays;
+# - `_par_shadows(mp, ml, fp, fl, cls)`: optional extra, ungated comparisons of the same row
+#   against another Cyrius candidate, each recorded with `_par_shadow_record`.
+# It runs `_par_main()`, whose result is the exit status: 0 when every row of every module is ok (and at least one
+# module was replayed), else 1. Format and comparison rules: scripts/oracle/README.md.
+
+# ── tokens ──────────────────────────────────────────────────────────────────────────
+# Three token lists of up to _PAR_MAX tokens (kimiya's 8448): the row's inputs, its wanted outputs, and what the port
+# returned.
+# Each slot is a kind byte ('f' 'g' 'i' 'e' 's' 'n' 'E' 'v'), a value word (f64 or f32 bits, an
+# integer, or a pointer to text) and a text length.
+var _PAR_MAX = 8448;
+var _par_in_k = 0;
+var _par_in_v = 0;
+var _par_in_l = 0;
+var _par_in_n = 0;
+var _par_want_k = 0;
+var _par_want_v = 0;
+var _par_want_l = 0;
+var _par_want_n = 0;
+var _par_got_k = 0;
+var _par_got_v = 0;
+var _par_got_l = 0;
+var _par_got_n = 0;
+# The current row's note (its text and length; the harness ignores notes, but an ADR 0002 mapping whose exact value is
+# not derivable from the oracle's reads it from the note).
+var _par_note_p = 0;
+var _par_note_l = 0;
+# 1 when the dispatcher mapped the current row to an ADR's exact value that differs from the oracle's (an ADR 0002 note
+# names the port's value): the row is then an accepted divergence even where its class's tolerance would pass it (a
+# one-ulp class-B row), so it is reported as accepted, never as ok. Reset before each dispatch.
+var _par_force_map = 0;
+
+# 1 if text [p, p + len) equals the C string `s`.
+#must_use
+fn _par_eq(p, len, s): i64 {
+    if (len != strlen(s)) { return 0; }
+    return memeq(p, s, len);
+}
+
+# The value of hex digit byte `c`, or -1. Lowercase only: the format writes f64 bits in
+# lowercase, so an uppercase digit is a malformed token.
+#must_use
+fn _par_hex_digit(c): i64 {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 97 && c <= 102) { return c - 87; }
+    return 0 - 1;
+}
+
+# Parses [p, p + len) as unsigned hex. Returns the word; sets *ok to 0 on a bad digit.
+fn _par_parse_hex(p, len, ok) {
+    var v = 0;
+    var k = 0;
+    while (k < len) {
+        var d = _par_hex_digit(load8(p + k));
+        if (d < 0) { store64(ok, 0); return 0; }
+        v = (v << 4) | d;
+        k = k + 1;
+    }
+    return v;
+}
+
+# Parses [p, p + len) as a signed decimal. Sets *ok to 0 on a bad digit.
+fn _par_parse_int(p, len, ok) {
+    var k = 0;
+    var neg = 0;
+    if (len > 0 && load8(p) == 45) { neg = 1; k = 1; }
+    if (k >= len) { store64(ok, 0); return 0; }
+    var v = 0;
+    while (k < len) {
+        var c = load8(p + k);
+        if (c < 48 || c > 57) { store64(ok, 0); return 0; }
+        v = v * 10 + (c - 48);
+        k = k + 1;
+    }
+    if (neg == 1) { return 0 - v; }
+    return v;
+}
+
+# Parses the space-separated tokens of [p, p + len) into a token list. Returns the count,
+# or -1 on a malformed token. `-` is the empty list.
+fn _par_tokens(p, len, kinds, vals, lens): i64 {
+    if (len == 1 && load8(p) == 45) { return 0; }
+    var n = 0;
+    var at = 0;
+    while (at < len) {
+        var end = at;
+        while (end < len && load8(p + end) != 32) { end = end + 1; }
+        var tp = p + at;
+        var tl = end - at;
+        if (tl < 2 || load8(tp + 1) != 58 || n >= _PAR_MAX) { return 0 - 1; }
+        var kind = load8(tp);
+        var body = tp + 2;
+        var blen = tl - 2;
+        var okw[8];
+        store64(&okw, 1);
+        var v = 0;
+        if (kind == 102) {
+            if (blen != 16) { return 0 - 1; }
+            v = _par_parse_hex(body, blen, &okw);
+        } elif (kind == 103) {
+            if (blen != 8) { return 0 - 1; }
+            v = _par_parse_hex(body, blen, &okw);
+        } elif (kind == 105 || kind == 118) {
+            v = _par_parse_int(body, blen, &okw);
+        } elif (kind == 101 || kind == 115 || kind == 110 || kind == 69) {
+            v = body;
+        } else {
+            return 0 - 1;
+        }
+        if (load64(&okw) != 1) { return 0 - 1; }
+        store64(kinds + n * 8, kind);
+        store64(vals + n * 8, v);
+        store64(lens + n * 8, blen);
+        n = n + 1;
+        at = end + 1;
+    }
+    return n;
+}
+
+# Input token k as a word (f64 bits or integer).
+#must_use
+fn _par_in(k): i64 { return load64(_par_in_v + k * 8); }
+
+# The value of an uppercase hex digit byte `c` (the `%XX` escapes of `s:` tokens), or -1.
+#must_use
+fn _par_hex_upper(c): i64 {
+    if (c >= 48 && c <= 57) { return c - 48; }
+    if (c >= 65 && c <= 70) { return c - 55; }
+    return 0 - 1;
+}
+
+# Input token k, an `s:` token, as a fresh NUL-terminated C string with its `%XX` escapes
+# decoded. 0 if the token is no `s:` token, an escape is malformed, or the text holds a NUL
+# byte (which a C string can't).
+fn _par_in_cstr(k): i64 {
+    var at = k * 8;
+    if (k >= _par_in_n || load64(_par_in_k + at) != 115) { return 0; }
+    var p = load64(_par_in_v + at);
+    var len = load64(_par_in_l + at);
+    var out = alloc(len + 1);
+    if (out == 0) { return 0; }
+    var n = 0;
+    var j = 0;
+    while (j < len) {
+        var c = load8(p + j);
+        if (c == 37) {
+            if (j + 2 >= len) { return 0; }
+            var hi = _par_hex_upper(load8(p + j + 1));
+            var lo = _par_hex_upper(load8(p + j + 2));
+            if (hi < 0 || lo < 0) { return 0; }
+            c = hi * 16 + lo;
+            j = j + 3;
+        } else {
+            j = j + 1;
+        }
+        if (c == 0) { return 0; }
+        store8(out + n, c);
+        n = n + 1;
+    }
+    store8(out + n, 0);
+    return out;
+}
+
+# 1 when the got list passed _PAR_MAX tokens on the current row: nothing more was stored, and the row fails.
+var _par_got_over = 0;
+
+# 1 when the got list has room for one more token; else 0, with _par_got_over set.
+#must_use
+fn _par_got_room(): i64 {
+    if (_par_got_n < _PAR_MAX) { return 1; }
+    _par_got_over = 1;
+    return 0;
+}
+
+# Appends an f64 result word to the got list.
+fn _par_got_f(bits) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 102);
+    store64(_par_got_v + at, bits);
+    store64(_par_got_l + at, 16);
+    _par_got_n = _par_got_n + 1;
+}
+
+# 1 for a float token kind: `f` (binary64) or `g` (binary32).
+#must_use
+fn _par_is_float(kind): i64 {
+    if (kind == 102 || kind == 103) { return 1; }
+    return 0;
+}
+
+# Appends a binary32 result (its bits, from an f32-tier function) to the got list.
+fn _par_got_g(bits) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 103);
+    store64(_par_got_v + at, bits & 0xFFFFFFFF);
+    store64(_par_got_l + at, 8);
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends an integer result to the got list.
+fn _par_got_i(v) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 105);
+    store64(_par_got_v + at, v);
+    store64(_par_got_l + at, 0);
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends a sequence length (`v:`) to the got list.
+fn _par_got_seq(n) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 118);
+    store64(_par_got_v + at, n);
+    store64(_par_got_l + at, 0);
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends an enum result to the got list, as its golden text ("ElementCategory.Halogen").
+fn _par_got_e(name) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 101);
+    store64(_par_got_v + at, name);
+    store64(_par_got_l + at, strlen(name));
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends an error (`E:Variant`) to the got list, by its Rust variant name.
+fn _par_got_err(code) {
+    if (_par_got_room() == 0) { return 0; }
+    var name = _par_error_name(code);
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 69);
+    store64(_par_got_v + at, name);
+    store64(_par_got_l + at, strlen(name));
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends Option::None (`n:`) to the got list.
+fn _par_got_none() {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 110);
+    store64(_par_got_v + at, 0);
+    store64(_par_got_l + at, 0);
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends a text result (`s:`) to the got list.
+fn _par_got_s(p, len) {
+    if (_par_got_room() == 0) { return 0; }
+    var at = _par_got_n * 8;
+    store64(_par_got_k + at, 115);
+    store64(_par_got_v + at, p);
+    store64(_par_got_l + at, len);
+    _par_got_n = _par_got_n + 1;
+}
+
+# Appends text as a golden `s:` token: percent-encoded as scripts/oracle/src/tsv.rs does
+# (every byte outside 0x21..0x7e, and `%`, as %XX), since the harness compares the raw body.
+fn _par_got_text(p, len) {
+    var out = alloc(len * 3 + 8);
+    var n = 0;
+    var k = 0;
+    while (k < len) {
+        var c = load8(p + k);
+        if (c >= 33 && c <= 126 && c != 37) {
+            store8(out + n, c);
+            n = n + 1;
+        } else {
+            var hi = (c >> 4) & 15;
+            var lo = c & 15;
+            store8(out + n, 37);
+            if (hi < 10) { store8(out + n + 1, 48 + hi); } else { store8(out + n + 1, 55 + hi); }
+            if (lo < 10) { store8(out + n + 2, 48 + lo); } else { store8(out + n + 2, 55 + lo); }
+            n = n + 3;
+        }
+        k = k + 1;
+    }
+    _par_got_s(out, n);
+}
+
+# Reads `v:n` then n f64 tokens at token k into buf; returns n.
+fn _par_in_f64s(k, buf): i64 {
+    var n = _par_in(k);
+    var j = 0;
+    while (j < n) {
+        store64(buf + j * 8, _par_in(k + 1 + j));
+        j = j + 1;
+    }
+    return n;
+}
+
+# ── the got-list dump (sharira's, for class F (2)) ──────────────────────────────────
+# With BHAVA_PARITY_DUMP set, each row also prints `D <TAB> handled <TAB> got tokens` on stdout, in the golden token
+# format, in the golden file's order: a class F (2) tool can replay the f32 tier's rows through the f64 tier this way
+# and compare what the f64 tier got with the f32 tier's outputs (port plan §6.1). A gate run never sets it.
+var _par_dump = 0;
+
+# Prints the low `digits` hex digits of v, lowercase.
+fn _par_print_hex(v, digits) {
+    var b[16];
+    var k = 0;
+    while (k < digits) {
+        var d = (v >> ((digits - 1 - k) * 4)) & 15;
+        if (d < 10) { store8(&b + k, 48 + d); } else { store8(&b + k, 87 + d); }
+        k = k + 1;
+    }
+    print(&b, digits);
+    return 0;
+}
+
+# Prints the current row's dump line: its handled value and, for a handled row, its got list as golden tokens.
+fn _par_dump_row(handled) {
+    print("D\t", 2);
+    fmt_int(handled);
+    print("\t", 1);
+    if (handled != 1 || _par_got_n == 0) {
+        println("-");
+        return 0;
+    }
+    var j = 0;
+    while (j < _par_got_n) {
+        var at = j * 8;
+        var kind = load64(_par_got_k + at);
+        var v = load64(_par_got_v + at);
+        if (j > 0) { print(" ", 1); }
+        var kb[8];
+        store8(&kb, kind);
+        print(&kb, 1);
+        print(":", 1);
+        if (kind == 102) { _par_print_hex(v, 16); }
+        elif (kind == 103) { _par_print_hex(v, 8); }
+        elif (kind == 105 || kind == 118) { fmt_int(v); }
+        elif (kind != 110) { print(v, load64(_par_got_l + at)); }
+        j = j + 1;
+    }
+    println("");
+    return 0;
+}
+
+# ── per-function statistics ─────────────────────────────────────────────────────────
+# One slot per distinct fn name in the current module: name, class, row counts and an ulp
+# histogram over the float outputs (0, 1, 2, 3–16, >16, NaN/inf mismatch, and a zero of the
+# other sign: 0 ulp apart on the ulp line, but not the oracle's value). A shadow comparison
+# (`_par_shadow_record`) gets a slot of its own, named after the candidate.
+var _PAR_FN_MAX = 192;
+var _PAR_HB = 7;   # histogram buckets per fn
+var _par_fn_p = 0;
+var _par_fn_l = 0;
+var _par_fn_cls = 0;
+var _par_fn_rows = 0;
+var _par_fn_ok = 0;
+var _par_fn_fail = 0;
+var _par_fn_meas = 0;
+var _par_fn_pend = 0;
+var _par_fn_acc = 0;
+var _par_fn_diff = 0;  # shadow slots only: rows where the candidate differs
+var _par_fn_h = 0;     # _PAR_HB buckets per fn
+var _par_fn_max = 0;
+var _par_fn_n = 0;
+
+# The stats slot for fn [fp, fp + fl), created on first sight; -1 when the table is full.
+fn _par_fn_slot(fp, fl, cls): i64 {
+    var k = 0;
+    while (k < _par_fn_n) {
+        var at = k * 8;
+        if (load64(_par_fn_l + at) == fl && memeq(load64(_par_fn_p + at), fp, fl) == 1) { return k; }
+        k = k + 1;
+    }
+    if (_par_fn_n >= _PAR_FN_MAX) { return 0 - 1; }
+    var at = _par_fn_n * 8;
+    store64(_par_fn_p + at, fp);
+    store64(_par_fn_l + at, fl);
+    store64(_par_fn_cls + at, cls);
+    store64(_par_fn_rows + at, 0);
+    store64(_par_fn_ok + at, 0);
+    store64(_par_fn_fail + at, 0);
+    store64(_par_fn_meas + at, 0);
+    store64(_par_fn_pend + at, 0);
+    store64(_par_fn_acc + at, 0);
+    store64(_par_fn_diff + at, 0);
+    store64(_par_fn_max + at, 0);
+    var b = 0;
+    while (b < _PAR_HB) { store64(_par_fn_h + (_par_fn_n * _PAR_HB + b) * 8, 0); b = b + 1; }
+    _par_fn_n = _par_fn_n + 1;
+    return _par_fn_n - 1;
+}
+
+# Adds 1 to the i64 counter at `base + slot * 8`.
+fn _par_bump(base, slot) {
+    store64(base + slot * 8, load64(base + slot * 8) + 1);
+}
+
+# Records one float comparison's ulp distance in the slot's histogram and maximum. `zs` is 1 for a zero of the other
+# sign, which gets its own bucket rather than the 0-ulp one.
+fn _par_hist(slot, d, zs) {
+    var b = 5;
+    if (zs == 1) { b = 6; }
+    elif (d == 0) { b = 0; }
+    elif (d == 1) { b = 1; }
+    elif (d == 2) { b = 2; }
+    elif (d <= 16) { b = 3; }
+    elif (d < 0x7FFFFFFFFFFFFFFF) { b = 4; }
+    _par_bump(_par_fn_h, slot * _PAR_HB + b);
+    if (d > load64(_par_fn_max + slot * 8)) { store64(_par_fn_max + slot * 8, d); }
+}
+
+# ── row comparison ──────────────────────────────────────────────────────────────────
+# Compares the got list with the wanted outputs under class `cls` ('A' 'B' 'C' 'T'; B at 0 ulp, bhava's rule; T, a
+# trajectory script's end state, compares bit for bit as A does). Any other class fails: D and F are refused when
+# their row is read, so a D function needs an ADR and its rule back here first. A got list that passed _PAR_MAX
+# tokens fails.
+# Returns 1 ok, 0 failed, 2 measured (class C with no bound yet). Sets _par_outlier when a
+# float is more than 16 ulp off, or a NaN / infinity disagrees, and _par_row_ulp to the largest
+# ulp distance of the row's float outputs.
+#
+# A zero must carry the oracle's sign in every class (port plan §5). Class A's bit rule sees it;
+# for B and C it is checked on its own, since +0 and -0 are 0 ulp apart. A measured row with
+# one stays measured (no class-C bound is set yet), counted in its own histogram bucket.
+#
+# A NaN matches any NaN (Rust leaves an arithmetic NaN's sign and payload unspecified), except in a class-A or
+# class-T row of a function `_par_nan_exact` names: there a NaN output must have the wanted bits, and two NaNs that
+# differ count as a NaN mismatch (the histogram's nan/inf bucket).
+var _par_outlier = 0;
+var _par_row_ulp = 0;
+fn _par_compare(slot, cls, fp, fl): i64 {
+    _par_outlier = 0;
+    _par_row_ulp = 0;
+    if (_par_got_over == 1) { return 0; }
+    if (_par_got_n != _par_want_n) { return 0; }
+    var nan_exact = 0;
+    if (cls == 65 || cls == 84) { nan_exact = _par_nan_exact(fp, fl); }
+    var big = 0x7FFFFFFFFFFFFFFF;
+    var result = 1;
+    var k = 0;
+    while (k < _par_want_n) {
+        var at = k * 8;
+        var wk = load64(_par_want_k + at);
+        var wv = load64(_par_want_v + at);
+        var wl = load64(_par_want_l + at);
+        var gk = load64(_par_got_k + at);
+        var gv = load64(_par_got_v + at);
+        var gl = load64(_par_got_l + at);
+        if (wk != gk) { return 0; }
+        if (wk == 102) {
+            var d = ulp_distance(gv, wv);
+            # Two NaNs of different bits, where the row's NaN bits are exact: a NaN mismatch.
+            if (nan_exact == 1 && d == 0 && ulp_bits_exact(gv, wv) != 1 && ulp_is_nan(gv) == 1) { d = big; }
+            # A zero of the other sign: 0 ulp apart, but not the oracle's value.
+            var zs = 0;
+            if (d == 0 && gv != wv && ulp_is_nan(gv) == 0) { zs = 1; }
+            _par_hist(slot, d, zs);
+            if (d > _par_row_ulp) { _par_row_ulp = d; }
+            if (d > 16) { _par_outlier = 1; }
+            if (cls == 65 || cls == 84) {
+                if (nan_exact == 1) {
+                    if (ulp_bits_exact(gv, wv) != 1) { result = 0; }
+                } elif (ulp_bits_match(gv, wv) != 1) {
+                    result = 0;
+                }
+            } elif (cls == 66) {
+                if (d > 0 || zs == 1) { result = 0; }
+            } elif (cls == 67) {
+                var bound = _par_c_bound(fp, fl);
+                if (bound < 0) {
+                    if (result == 1) { result = 2; }
+                } elif (d > bound || zs == 1) {
+                    result = 0;
+                }
+            } else {
+                result = 0;
+            }
+        } elif (wk == 103) {
+            var d32 = ulp32_distance(gv, wv);
+            if (nan_exact == 1 && d32 == 0 && ulp32_bits_exact(gv, wv) != 1 && ulp32_is_nan(gv) == 1) { d32 = big; }
+            var zs32 = 0;
+            if (d32 == 0 && gv != wv && ulp32_is_nan(gv) == 0) { zs32 = 1; }
+            _par_hist(slot, d32, zs32);
+            if (d32 > _par_row_ulp) { _par_row_ulp = d32; }
+            if (d32 > 16) { _par_outlier = 1; }
+            if (cls == 65 || cls == 84) {
+                if (nan_exact == 1) {
+                    if (ulp32_bits_exact(gv, wv) != 1) { result = 0; }
+                } elif (ulp32_bits_match(gv, wv) != 1) {
+                    result = 0;
+                }
+            } elif (cls == 66) {
+                if (d32 > 0 || zs32 == 1) { result = 0; }
+            } elif (cls == 67) {
+                var bound32 = _par_c_bound(fp, fl);
+                if (bound32 < 0) {
+                    if (result == 1) { result = 2; }
+                } elif (d32 > bound32 || zs32 == 1) {
+                    result = 0;
+                }
+            } else {
+                result = 0;
+            }
+        } elif (wk == 105 || wk == 118) {
+            if (gv != wv) { result = 0; }
+        } elif (wk != 110) {
+            if (gl != wl || memeq(gv, wv, wl) != 1) { result = 0; }
+        }
+        k = k + 1;
+    }
+    return result;
+}
+
+# Records a shadow comparison: the got list (filled by the caller from another Cyrius
+# candidate for the same row) against the row's wanted outputs, under the row's class, in the
+# slot named `name`. Never gated: it reports how far the candidate is from the oracle
+# (bit-identical, differs, or measured for class C), e.g. a polyfill beside the builtin.
+fn _par_shadow_record(name, cls) {
+    var slot = _par_fn_slot(name, strlen(name), cls);
+    if (slot < 0) { return 0; }
+    _par_bump(_par_fn_rows, slot);
+    var r = _par_compare(slot, cls, name, strlen(name));
+    if (r == 1) { _par_bump(_par_fn_ok, slot); }
+    elif (r == 2) { _par_bump(_par_fn_meas, slot); }
+    else { _par_bump(_par_fn_diff, slot); }
+    return 0;
+}
+
+# ── report ──────────────────────────────────────────────────────────────────────────
+
+# Prints `n` right-aligned in a field of `width`.
+fn _par_print_num(n, width) {
+    var digits = 1;
+    var t = n;
+    while (t >= 10) { t = t / 10; digits = digits + 1; }
+    while (digits < width) { print(" ", 1); digits = digits + 1; }
+    fmt_int(n);
+}
+
+# Prints the text [p, p + len) padded to `width`, and at least one space after it.
+fn _par_print_pad(p, len, width) {
+    print(p, len);
+    var k = len;
+    while (k < width) { print(" ", 1); k = k + 1; }
+    if (len >= width) { print(" ", 1); }
+}
+
+# One line per function of the current module.
+fn _par_report_fns() {
+    var k = 0;
+    while (k < _par_fn_n) {
+        var at = k * 8;
+        print("  ", 2);
+        _par_print_pad(load64(_par_fn_p + at), load64(_par_fn_l + at), 43);
+        var cls = load64(_par_fn_cls + at);
+        var cb[8];
+        store8(&cb, cls);
+        print(&cb, 1);
+        _par_print_num(load64(_par_fn_rows + at), 7);
+        print(" rows: ", 7);
+        fmt_int(load64(_par_fn_ok + at));
+        print(" ok", 3);
+        var f = load64(_par_fn_fail + at);
+        if (f > 0) { print(", ", 2); fmt_int(f); print(" FAILED", 7); }
+        var m = load64(_par_fn_meas + at);
+        if (m > 0) { print(", ", 2); fmt_int(m); print(" measured", 9); }
+        var p = load64(_par_fn_pend + at);
+        if (p > 0) { print(", ", 2); fmt_int(p); print(" pending", 8); }
+        var acc = load64(_par_fn_acc + at);
+        if (acc > 0) { print(", ", 2); fmt_int(acc); print(" accepted", 9); }
+        var dif = load64(_par_fn_diff + at);
+        if (dif > 0) { print(", ", 2); fmt_int(dif); print(" differ (shadow)", 16); }
+        var hb = k * _PAR_HB;
+        var floats = 0;
+        var b = 0;
+        while (b < _PAR_HB) { floats = floats + load64(_par_fn_h + (hb + b) * 8); b = b + 1; }
+        if (floats > 0) {
+            print("  | ulp 0:", 10);
+            fmt_int(load64(_par_fn_h + hb * 8));
+            print(" 1:", 3);
+            fmt_int(load64(_par_fn_h + (hb + 1) * 8));
+            print(" 2:", 3);
+            fmt_int(load64(_par_fn_h + (hb + 2) * 8));
+            print(" 3-16:", 6);
+            fmt_int(load64(_par_fn_h + (hb + 3) * 8));
+            print(" >16:", 5);
+            fmt_int(load64(_par_fn_h + (hb + 4) * 8));
+            print(" nan/inf:", 9);
+            fmt_int(load64(_par_fn_h + (hb + 5) * 8));
+            var zsn = load64(_par_fn_h + (hb + 6) * 8);
+            if (zsn > 0) { print(" zero-sign:", 11); fmt_int(zsn); }
+            var mx = load64(_par_fn_max + at);
+            if (mx < 0x7FFFFFFFFFFFFFFF) { print(" max:", 5); fmt_int(mx); }
+        }
+        println("");
+        k = k + 1;
+    }
+}
+
+# ── driver ──────────────────────────────────────────────────────────────────────────
+var _par_rows_ok = 0;
+var _par_rows_fail = 0;
+var _par_rows_meas = 0;
+var _par_rows_pend = 0;
+var _par_rows_acc = 0;
+
+# The index of the next byte `c` in [p + at, p + end), or `end`.
+#must_use
+fn _par_find(p, at, end, c): i64 {
+    var k = at;
+    while (k < end && load8(p + k) != c) { k = k + 1; }
+    return k;
+}
+
+# The golden files' buffer, a { ptr, cap } pair (file_read_whole_into): one buffer, reused by every module and grown
+# to the largest file, since the bump heap frees nothing. A module's per-function names point into it, and are printed
+# by _par_report_fns before the next module's read.
+var _par_buf_rb[16];
+
+# [p, p + len) as a row count: 1 to 18 decimal digits and nothing else. -1 otherwise.
+#must_use
+fn _par_parse_count(p, len): i64 {
+    if (len < 1 || len > 18) { return 0 - 1; }
+    var v = 0;
+    var k = 0;
+    while (k < len) {
+        var c = load8(p + k);
+        if (c < 48 || c > 57) { return 0 - 1; }
+        v = v * 10 + (c - 48);
+        k = k + 1;
+    }
+    return v;
+}
+
+# The row count a golden file's header states: its `# rows: N` line, among the leading `#` lines
+# (scripts/oracle/golden.py writes it as the fifth). -1 when the header has none; -2 when it is malformed or there
+# are two.
+#must_use
+fn _par_header_rows(buf, len): i64 {
+    var n = 0 - 1;
+    var line = 0;
+    while (line < len && load8(buf + line) == 35) {
+        var eol = _par_find(buf, line, len, 10);
+        if (eol - line >= 8 && memeq(buf + line, "# rows: ", 8) == 1) {
+            if (n != 0 - 1) { return 0 - 2; }
+            n = _par_parse_count(buf + line + 8, eol - line - 8);
+            if (n < 0) { return 0 - 2; }
+        }
+        line = eol + 1;
+    }
+    return n;
+}
+
+# 1 when the NUL-terminated `path` opens, or fails to open for any reason but ENOENT; 0 when it does not exist.
+#must_use
+fn _par_exists(path): i64 {
+    var fd = file_open(path, 0, 0);
+    if (fd >= 0) {
+        file_close(fd);
+        return 1;
+    }
+    if (fd == 0 - 2) { return 0; }
+    return 1;
+}
+
+# Replays one module. Returns 1 if it has a failure (or can't be read), else 0.
+fn _par_module(mp, ml): i64 {
+    var path[128];
+    var pre = "tests/golden/";
+    var pl = strlen(pre);
+    print("=== parity: ", 12);
+    print(mp, ml);
+    # Room for the longer name below, `<module>.cr.tsv`, and its NUL.
+    if (pl + ml + 8 > 127) { println(" — the module name is too long"); return 1; }
+    memcpy(&path, pre, pl);
+    memcpy(&path + pl, mp, ml);
+    # bhava has no correction files (ADR 010; gen.py --check refuses one), and this harness has no corrected-oracle
+    # path: a `<module>.cr.tsv` that exists fails its module rather than being ignored.
+    memcpy(&path + pl + ml, ".cr.tsv", 7);
+    store8(&path + pl + ml + 7, 0);
+    if (_par_exists(&path) == 1) {
+        print(" — ", 5);
+        print(&path, pl + ml + 7);
+        println(" exists: bhava has no correction files");
+        return 1;
+    }
+    memcpy(&path + pl + ml, ".tsv", 4);
+    store8(&path + pl + ml + 4, 0);
+
+    var len = file_read_whole_into(&_par_buf_rb, &path, ALLOC_MAX - 1);
+    var buf = load64(&_par_buf_rb);
+    if (len < 0) { buf = 0; }
+    if (buf == 0) { println(" — cannot read the golden file"); return 1; }
+    println(" ===");
+
+    var want_rows = _par_header_rows(buf, len);
+    _par_fn_n = 0;
+    var fails_shown = 0;
+    var outliers_shown = 0;
+    var mod_fail = 0;
+    var mod_rows = 0;
+    var line = 0;
+    while (line < len) {
+        var eol = _par_find(buf, line, len, 10);
+        if (eol > line && load8(buf + line) != 35) {
+            mod_rows = mod_rows + 1;
+            # fn <TAB> class <TAB> inputs <TAB> outputs <TAB> note
+            var t1 = _par_find(buf, line, eol, 9);
+            var t2 = _par_find(buf, t1 + 1, eol, 9);
+            var t3 = _par_find(buf, t2 + 1, eol, 9);
+            var t4 = _par_find(buf, t3 + 1, eol, 9);
+            var fp = buf + line;
+            var fl = t1 - line;
+            _par_note_p = buf + t4 + 1;
+            _par_note_l = eol - t4 - 1;
+            if (_par_note_l < 0) { _par_note_l = 0; }
+            # The class letter; '?' when the row has no class field (the report prints it as the function's class).
+            var cls = 63;
+            if (t1 + 1 < eol) { cls = load8(buf + t1 + 1); }
+            var bad = 0;
+            var refused = 0;
+            if (t4 >= eol || t2 != t1 + 2) { bad = 1; }
+            # Class F (functional, measured, never gated) and class D (iterative, relative 1e-12; none is planned) are
+            # not replayed here: such a row is refused, never passed.
+            if (bad == 0 && (cls == 70 || cls == 68)) {
+                bad = 1;
+                refused = cls;
+            } elif (cls != 65 && cls != 66 && cls != 67 && cls != 84) {
+                bad = 1;
+            }
+            if (bad == 0) {
+                _par_in_n = _par_tokens(buf + t2 + 1, t3 - t2 - 1, _par_in_k, _par_in_v, _par_in_l);
+                _par_want_n = _par_tokens(buf + t3 + 1, t4 - t3 - 1, _par_want_k, _par_want_v, _par_want_l);
+                if (_par_in_n < 0 || _par_want_n < 0) { bad = 1; }
+            }
+            var slot = _par_fn_slot(fp, fl, cls);
+            if (slot < 0) { println("  too many functions in one module"); return 1; }
+            _par_bump(_par_fn_rows, slot);
+            var outcome = 0;
+            var handled = 0;
+            _par_force_map = 0;
+            _par_got_over = 0;
+            if (bad == 0) {
+                handled = _par_dispatch(mp, ml, fp, fl);
+                if (handled == 0) { outcome = 3; }
+                elif (handled == 1) { outcome = _par_compare(slot, cls, fp, fl); }
+            }
+            if (_par_dump == 1) { _par_dump_row(handled); }
+            if (outcome == 1 && _par_force_map == 1) { outcome = 0; }   # an ADR-mapped value: accepted, not ok
+            # The ADR accepting this row, asked only of a row that failed its comparison.
+            var adr = 0;
+            if (bad == 0 && outcome == 0) { adr = _par_accepted(fp, fl, buf + t2 + 1, t3 - t2 - 1); }
+            if (outcome == 1) {
+                _par_bump(_par_fn_ok, slot);
+                _par_rows_ok = _par_rows_ok + 1;
+            }
+            elif (outcome == 2) {
+                _par_bump(_par_fn_meas, slot);
+                _par_rows_meas = _par_rows_meas + 1;
+                if (_par_outlier == 1 && outliers_shown < 10) {
+                    print("  OUTLIER (measured, not gated): ", 33);
+                    print(buf + t4 + 1, eol - t4 - 1);
+                    println("");
+                    ulp_print_pair(load64(_par_got_v), load64(_par_want_v));
+                    outliers_shown = outliers_shown + 1;
+                }
+            }
+            elif (outcome == 3) {
+                _par_bump(_par_fn_pend, slot);
+                _par_rows_pend = _par_rows_pend + 1;
+            }
+            elif (adr > 0 && _par_accepted_quiet(adr) == 1) {
+                _par_bump(_par_fn_acc, slot);
+                _par_rows_acc = _par_rows_acc + 1;
+            }
+            elif (adr > 0) {
+                _par_bump(_par_fn_acc, slot);
+                _par_rows_acc = _par_rows_acc + 1;
+                print("  accepted (ADR ", 16);
+                fmt_int(adr);
+                print("): ", 3);
+                print(buf + t4 + 1, eol - t4 - 1);
+                println("");
+                # The bit pair only where both first outputs are floats and the ADR asks for it; a mapped Err ↔ NaN
+                # row has no float on the port's side, and some ADR notes name both values already.
+                if (_par_is_float(load64(_par_got_k)) == 1 && load64(_par_want_k) == load64(_par_got_k)
+                    && _par_accepted_bits(adr) == 1) {
+                    ulp_print_pair(load64(_par_got_v), load64(_par_want_v));
+                }
+            }
+            else {
+                _par_bump(_par_fn_fail, slot);
+                _par_rows_fail = _par_rows_fail + 1;
+                mod_fail = 1;
+                if (fails_shown < 10) {
+                    eprint("  FAIL: ", 8);
+                    if (refused == 70) {
+                        eprint("a class F row (measured, never gated) is refused: ", 50);
+                        eprint(buf + line, eol - line);
+                    } elif (refused == 68) {
+                        eprint("a class D row (relative 1e-12, none planned) is refused: ", 57);
+                        eprint(buf + line, eol - line);
+                    } elif (bad == 1) {
+                        eprint("malformed row: ", 15);
+                        eprint(buf + line, eol - line);
+                    } else {
+                        if (_par_got_over == 1) { eprint("the got list passed _PAR_MAX tokens: ", 37); }
+                        eprint(buf + t4 + 1, eol - t4 - 1);
+                    }
+                    eprint("\n", 1);
+                    if (bad == 0 && _par_got_n > 0) {
+                        ulp_print_pair(load64(_par_got_v), load64(_par_want_v));
+                    }
+                    fails_shown = fails_shown + 1;
+                }
+            }
+            if (bad == 0) {
+                _par_got_over = 0;
+                _par_shadows(mp, ml, fp, fl, cls);
+            }
+        }
+        line = eol + 1;
+    }
+    # The header's `# rows: N` (golden.py): a truncated file, a row commented out or a row added by hand changes the
+    # count. A module that replays no rows passes nothing, whatever its header says.
+    if (want_rows < 0 || mod_rows != want_rows || mod_rows == 0) {
+        mod_fail = 1;
+        eprint("  FAIL: ", 8);
+        eprint(&path, pl + ml + 4);
+        if (want_rows == 0 - 1) {
+            eprint(": the header has no '# rows: N' line", 36);
+        } elif (want_rows < 0) {
+            eprint(": the header's '# rows: N' line is malformed or repeated", 56);
+        } elif (mod_rows != want_rows) {
+            eprint(": replayed ", 11);
+            efmt_int(mod_rows);
+            eprint(" rows, but the header says ", 27);
+            efmt_int(want_rows);
+        } else {
+            eprint(": the module has no rows", 24);
+        }
+        if (mod_rows == 0 && want_rows < 0) { eprint(" (it replays no rows)", 21); }
+        eprint("\n", 1);
+    }
+    _par_report_fns();
+    _par_module_done(mp, ml);
+    return mod_fail;
+}
+
+# One heap buffer of `n` words, or 0 (reported) when memory is exhausted.
+fn _par_words(n): i64 {
+    var p = alloc(n * 8);
+    if (p == 0) { println("parity: out of memory"); }
+    return p;
+}
+
+# The token and statistics buffers live on the heap: as statics they would push the test
+# past the compiler's 128 KiB static-data advisory, and a warning fails the gate. Every
+# per-function table is sized from _PAR_FN_MAX (tanmatra's fixed 768-byte tables held only
+# 96 of its 192 slots).
+fn _par_alloc(): i64 {
+    _par_in_k = _par_words(_PAR_MAX);
+    _par_in_v = _par_words(_PAR_MAX);
+    _par_in_l = _par_words(_PAR_MAX);
+    _par_want_k = _par_words(_PAR_MAX);
+    _par_want_v = _par_words(_PAR_MAX);
+    _par_want_l = _par_words(_PAR_MAX);
+    _par_got_k = _par_words(_PAR_MAX);
+    _par_got_v = _par_words(_PAR_MAX);
+    _par_got_l = _par_words(_PAR_MAX);
+    _par_fn_p = _par_words(_PAR_FN_MAX);
+    _par_fn_l = _par_words(_PAR_FN_MAX);
+    _par_fn_cls = _par_words(_PAR_FN_MAX);
+    _par_fn_rows = _par_words(_PAR_FN_MAX);
+    _par_fn_ok = _par_words(_PAR_FN_MAX);
+    _par_fn_fail = _par_words(_PAR_FN_MAX);
+    _par_fn_meas = _par_words(_PAR_FN_MAX);
+    _par_fn_pend = _par_words(_PAR_FN_MAX);
+    _par_fn_acc = _par_words(_PAR_FN_MAX);
+    _par_fn_diff = _par_words(_PAR_FN_MAX);
+    _par_fn_h = _par_words(_PAR_FN_MAX * _PAR_HB);
+    _par_fn_max = _par_words(_PAR_FN_MAX);
+    if (_par_in_k == 0 || _par_in_v == 0 || _par_in_l == 0) { return 1; }
+    if (_par_want_k == 0 || _par_want_v == 0 || _par_want_l == 0) { return 1; }
+    if (_par_got_k == 0 || _par_got_v == 0 || _par_got_l == 0) { return 1; }
+    if (_par_fn_p == 0 || _par_fn_l == 0 || _par_fn_cls == 0 || _par_fn_rows == 0) { return 1; }
+    if (_par_fn_ok == 0 || _par_fn_fail == 0 || _par_fn_meas == 0 || _par_fn_pend == 0) { return 1; }
+    if (_par_fn_acc == 0 || _par_fn_diff == 0 || _par_fn_h == 0 || _par_fn_max == 0) { return 1; }
+    store64(&_par_buf_rb, 0);
+    store64(&_par_buf_rb + 8, 0);
+    return 0;
+}
+
+# Replays every module in tests/golden/modules.txt that this harness doesn't skip, and prints the summary. Returns the
+# exit status: 0 when at least one module was replayed and every row of every one is ok, else 1. A pending row (a
+# function with no dispatcher arm) or a measured one (class C with no bound) fails the run as a failing module does.
+# The counts are in the summary line, never in the status, which would wrap to 0 at 256.
+fn _par_main(): i64 {
+    if (_par_alloc() != 0) { return 1; }
+    if (getenv("BHAVA_PARITY_DUMP") != 0) { _par_dump = 1; }
+    var lenw[8];
+    var idx = file_read_whole("tests/golden/modules.txt", &lenw);
+    if (idx == 0) { println("parity: cannot read tests/golden/modules.txt"); return 1; }
+    var len = load64(&lenw);
+    var failing = 0;
+    var modules = 0;
+    var line = 0;
+    while (line < len) {
+        var eol = _par_find(idx, line, len, 10);
+        if (eol > line && load8(idx + line) != 35) {
+            if (_par_skip(idx + line, eol - line) == 1) {
+                print("=== parity: ", 12);
+                print(idx + line, eol - line);
+                println(" — replayed by another harness ===");
+            } else {
+                failing = failing + _par_module(idx + line, eol - line);
+                modules = modules + 1;
+            }
+        }
+        line = eol + 1;
+    }
+    print("=== parity summary: ", 20);
+    fmt_int(modules);
+    print(" modules, ", 10);
+    fmt_int(failing);
+    print(" failing | rows: ", 17);
+    fmt_int(_par_rows_ok);
+    print(" ok, ", 5);
+    fmt_int(_par_rows_fail);
+    print(" failed, ", 9);
+    fmt_int(_par_rows_meas);
+    print(" measured, ", 11);
+    fmt_int(_par_rows_pend);
+    print(" pending, ", 10);
+    fmt_int(_par_rows_acc);
+    println(" accepted ===");
+    if (modules == 0) { println("parity: no module replayed (tests/golden/modules.txt lists none)"); }
+    if (_par_rows_pend > 0) { println("parity: pending rows (no Cyrius code replays them)"); }
+    if (_par_rows_meas > 0) { println("parity: measured rows (class C with no bound)"); }
+    if (modules == 0 || failing > 0 || _par_rows_fail > 0 || _par_rows_pend > 0 || _par_rows_meas > 0) { return 1; }
+    return 0;
+}

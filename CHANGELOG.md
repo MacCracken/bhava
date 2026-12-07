@@ -18,8 +18,44 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   accepted on 2026-12-05; the stdlib only at the toolchain's pin.
 - **`docs/benchmarks-rust-v-cyrius.md`** — the Rust column: 2.1.0's 170 benches as recorded 2026-12-04T19:42:37Z.
 
+- **port: M0 part 2a** (2026-12-07) — the reference core, the math layer and the parity harness
+  ([port-parity.md](docs/development/port-parity.md)):
+  - **probe P1** (`scripts/probes/p1_math.cyr`, `run.sh`): 435 language and stdlib facts pinned on ELF, aarch64 and
+    PE; the nine places 6.7.18 differs from Rust and what covers each.
+  - **scripts/oracle/** — `golden.py` (format 1), `mpfr_ref.py` (MPFR at binary32 and binary64), `rustsrc.py` (the
+    spec's readers: modules by path, all 63 const items classified, every float literal and clamp pair), `gen.py`
+    (`--write` / `--check` / `--digests`; the Python models of Rust 1.100's exact operations), `midpoints32.tsv`.
+  - **src/crmath_data.cyr, src/crmath.cyr** — kimiya 2.0.1's correctly rounded exp, ln, pow, sin and cos, vendored by
+    `scripts/vendor_crmath.py` from kimiya's tag (48 functions, 47,056 B of tables; `UPSTREAM(L1)`).
+  - **src/crf32.cyr** — binary32 `expf`, `logf`, `powf` with the midpoint tie-break, and the binary64 wrappers; pow
+    with a signaling NaN gives a quiet NaN, as IEEE 754-2019 and glibc do.
+  - **src/mathx.cyr** — 47 Rust-semantics helpers at both precisions (NaN-ignoring min / max, `clamp`, `clamp_or`,
+    `round` half away from zero, saturating casts, `copysign`, `total_cmp`'s key, exact `fmod` / `rem_euclid`, …;
+    `UPSTREAM(L15)`, `UPSTREAM(L16)`).
+  - **src/constants.cyr** (generated) — the 27 scalar consts and 8 core constants, both tiers.
+  - **tests/parity.tcyr, parity_core.cyr, parity_const.cyr, ulp.cyr** — the harness: 23,849 golden rows at 0 ulp on
+    ELF, `--bounds`, aarch64 and PE; class B at 0 ulp; exit 1 on any failure; row-count headers; class D / F and
+    correction files refused; exact NaN bits for the bitwise and moving functions.
+  - **scripts/litlen.py** — every literal-plus-length call's length checked (found two `eprint`s writing a NUL).
+  - `[lib]` declared (constants, crmath_data, crmath, crf32, mathx); `math` in `[deps]`, `overflow` in `[test]`;
+    `dist/bhava.cyr`.
+- **ADRs 009–014** — the divergence register (34 rows), correct rounding at both precisions, JSON, the two tiers,
+  storage on patra, time and text; reviewed by skeptics and reconciled with each other and the plan. Three proposals
+  in them await the maintainer: items not carried (ADR 009), no in-memory store and no busy timeout (ADR 013
+  decision 9), f64 twins from M1a (ADR 012 Decision 3).
+- **docs/development/port-parity.md** — the measured record: P1, the math layer's MPFR sweeps (39.8 million records
+  per target, 0 mismatches), the helpers against an independent Rust-semantics model (47.4 million cases, 0
+  mismatches), the midpoint scans, the tamper and mutation suites.
+
 ### Changed
 
+- **port plan** (M0 part 2a) — facts corrected in place from the survey and the ADR reviews, each marked *corrected
+  2026-12-07*: 25 public constants (not 27), 128 serde types (121 public), the float-operation counts, patra 1.16.6's
+  real 255-byte behaviour, the clock's `_at` twins, the bridge crossings, class C at the precision the operation runs
+  in, the primitives' cost, no `as usize` from an f32; ledger rows L15–L17 added; the three proposals listed in its
+  header.
+- **CLAUDE.md** — an f32 compared with an f64 literal is silently misread (P1-04.40): every literal operand of an f32
+  comparison is `f32_from(…)` or a typed f32; the shared files gen_f64.py never transforms (ADR 012).
 - **CLAUDE.md** — rewritten for the port: this repo's process kept, the Rust rules in their Cyrius forms (plan §5
   step 2), the f32 conventions, the toolchain facts at the pin, and two rules from the maintainer (2026-12-07): the
   stdlib only as 6.7.18 vendors it, and every upstream draft checked against the target before it is filed.

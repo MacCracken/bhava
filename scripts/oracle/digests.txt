@@ -1,0 +1,8 @@
+# sha256 of each generated golden file (D2: the corpus is not committed). gen.py --check requires each one
+# on disk and the one it regenerates to match its line here, and this file to be exactly what --digests
+# writes. The golden files name no MPFR release, so the digests depend on the values alone.
+# MPFR 4.2.2 wrote these. Regenerate after a reviewed change only: python3 -I -B scripts/oracle/gen.py --digests .
+d80faee0c7cbe60383cad043adb795c6c6d7b419036a8ef44f40e37158959ee5  tests/golden/constants.tsv
+466235f096ff1d7df669f9183b27c1ef0452911940aba78b52a936d7eedb5380  tests/golden/math.tsv
+90df676aaca5f4a94680c8822ed4277052ef5ed994e37541b89860269928da73  tests/golden/midpoints.tsv
+bf441746202acca0f66108a72fa5b68ea675af7eeb80391d890389b09097adf5  tests/golden/modules.txt

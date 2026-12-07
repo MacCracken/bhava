@@ -16,7 +16,8 @@ just been through a full P(-1) audit, so the code to be ported is the corrected 
 - damping sub-steps capped at 1,024 per call; active causes capped at 64.
 
 It is the largest port in the family so far: 11,239 library code lines in 60 files, 549 public functions and
-methods, 121 serde types, 17 features, 1,487 tests and 170 benchmarks. Most of its risk is text, time and state, not
+methods, 121 public serde types (128 with the private `…Raw` helpers; *clarified 2026-12-07*), 17 features, 1,487
+tests and 170 benchmarks. Most of its risk is text, time and state, not
 numerics: Unicode tokenization in sentiment, prompt and description text built byte for byte, RFC 3339 timestamps in
 stored JSON, and SQLite storage.
 
@@ -26,18 +27,23 @@ force any dependency to it.... Accuracy is the oracle".
 
 Three things set bhava apart:
 
-- **Seven Cyrius dependencies at mixed precisions.** jantu and sharira are f32 with a generated f64 tier; bodh,
-  jivanu, sangha, mastishk and tanmatra are f64-only. bhava's bridges widen at five boundaries and narrow the results
-  back, as 2.1.0's `as f32` does.
+- **Seven Cyrius dependencies at mixed precisions.** jantu is f32 (its f64 tier is unreleased) and sharira ships an
+  f32 and an f64 tier; bodh is f64 except its psychometrics item matrix (f32); jivanu, sangha, mastishk and tanmatra
+  are f64. Of the five bridges to f64 siblings, bhava widens its f32 inputs at two (psychology, sociology) and
+  narrows results with `as f32` at four (those two, microbiology, neuroscience), as 2.1.0 does; atomic_time is f64
+  throughout, and physiology (sharira, f32) narrows only its own f64 `ln` (ADR 012; *clarified 2026-12-07*).
 - **Consumers wait on both sides.** agnosai (Cyrius) has a `null` hole shaped like bhava's traits; secureyeoman
   (Rust) persists bhava 2.x JSON, which 3.0 must read back.
-- **A wall clock inside the library.** 15 `Utc::now()` sites, each with an `_at` twin since 2.1.0.
+- **A wall clock inside the library.** 4 `Utc::now()` call sites in library code, all in mood/types.rs (15
+  occurrences in `src/`; *corrected 2026-12-07*). `stimulate` and `apply_trigger` have `_at` twins since
+  2.1.0; the constructors and five functions that reach the clock through them do not (ADR 014 tests each path by
+  structure).
 
 **The start gate (D18).** The maintainer set it on 2026-12-05: "We will wait until sharira is port complete before
 starting the port". sharira's port completed with both tiers released together, as **2.1.0** (2026-12-05) and then
-**2.1.1** (2026-12-06); no 2.0.0 tag was cut. Its f32 tier, which the `physiology` bridge calls, is in both, so the gate is met,
-and bhava's 3.1.0 f64 bridge has sharira's f64 tier already. On 2026-12-07 the maintainer confirmed every dependency
-ported and started the port on cyrius 6.7.18.
+**2.1.1** (2026-12-06); no 2.0.0 tag was cut. Its f32 tier, which the `physiology` bridge calls, is in both, so the
+gate is met, and bhava's 3.1.0 f64 bridge has sharira's f64 tier already. On 2026-12-07 the maintainer confirmed every
+dependency ported and started the port on cyrius 6.7.18.
 
 ## Decision
 
@@ -61,10 +67,11 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
   ledger note naming the release that fixes it; it is not filed again.
 - **Functional parity is gated four ways**, without running Rust:
   - surface parity: every public item and derive has a counterpart or an ADR 009 row;
-  - the Rust test ledger: 1,487 of 1,487 tests;
+  - the Rust test ledger: 1,487 of 1,487 tests (how the tests of items the port does not carry count is a proposal
+    awaiting the maintainer's confirmation: ADR 009, plan §6.2; *noted 2026-12-07*);
   - invariants checked in both implementations (plan §6.2): mood components finite and within [−1, 1], capacities
     never exceeded, decay monotone toward baseline, `DampedResponse` finite for any `dt`, JSON round trips to
-    identical bytes;
+    identical bytes for every value its reader keeps (ADR 011; *clarified 2026-12-07*);
   - the published reference scenarios (OCC, Plutchik, Big Five, ACT-R, Hatfield, Yerkes–Dodson, Kuppens) and the
     consumers' call shapes.
 - **The decisions D1–D19 (plan §0.2) are accepted as written.** In short:
@@ -78,7 +85,8 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
     codes and integer constants are shared as `BHV_*`. No identifier under `~/Repos` used any of them (2026-12-05).
   - **D5:** `[lib]` is the core bundle; each bridge is a bridge-only bundle under its Rust feature name; `[lib.store]`
     adds patra; `[lib.full]` takes everything; `tracing` is `-D BHV_TRACING`.
-  - **D6:** hand-written JSON codecs on bayan; the f32 tier byte-compatible with 2.x documents both ways. ADR 011.
+  - **D6:** hand-written JSON codecs on bayan; the f32 tier byte-compatible with 2.x documents both ways, for every
+    value its reader keeps (*clarified 2026-12-07*). ADR 011.
   - **D7:** `BHV_ERR_*` codes, append-only, and a `BhvError` record whose Display text matches 2.1.0 byte for byte.
     `Network(reqwest::Error)` is not carried.
   - **D8:** `trait BhvStore` (native `trait` + `dyn`) and `BhvPatraStore` on patra; a one-time `.db` migration through
@@ -90,16 +98,17 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
     `UPSTREAM(L8)` if tanmatra has not shipped them by M10.
   - **D12:** sakshi + `lib/log.cyr`, the variable `BHAVA_LOG`, 2.1.0's span names, and a level-gated `_bhv_span`.
   - **D13:** `_eq` for every `PartialEq` derive and `_clone` for every owner; `Debug` is not carried.
-  - **D14:** owned record arrays and arenas; a bitmask for `HashSet<TraitKind>`; insertion order for intuition's
-    scratch map; one stable merge sort with NaN keys in a specified order.
+  - **D14:** owned record arrays and arenas; insertion order for intuition's scratch map; one stable merge sort with
+    NaN keys in a specified order. (The plan's `HashSet<TraitKind>` occurs only in a test module, so no bitmask is
+    needed.)
   - **D15:** 2.1.0's breaking "v3.0 deferred" items fold into 3.0; its model-accuracy items wait for 3.2.x.
   - **D16:** consumers first: traits at M2 (agnosai), then mood, identity and sentiment; the bridges last (M10).
   - **D17:** `scripts/oracle/spec_facts.py` freezes every fact the tooling reads from `rust-old/` at M0.
   - **D18:** M0 begins once sharira is tagged (met; see Context).
   - **D19:** secureyeoman stays on crates.io `bhava = "2"`; 2.1.0 is the final Rust release.
-- **Parity classes** (plan §6.1): A exact; B arithmetic at 0 ulp; C transcendental at 0 ulp against MPFR at the tier's
-  precision; D iterative (none planned); T trajectory; F measured, not gated. A class is never widened to make a row
-  pass.
+- **Parity classes** (plan §6.1): A exact; B arithmetic at 0 ulp; C transcendental at 0 ulp against MPFR at the
+  precision the operation runs in (binary64 in an f64 island, in either tier; ADR 010); D iterative (none planned); T
+  trajectory; F measured, not gated. A class is never widened to make a row pass.
 - **The spec is frozen.** Where 2.1.0 is wrong, the port does it right, and an ADR 009 row records the divergence.
   There is no Rust 2.2.
 
@@ -120,10 +129,12 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
     writer, a stable sort, a vendored correctly rounded math layer, a level-gated span, and an f64-tier generator.
     Each is an `UPSTREAM(Ln)` stand-in that lasts until its upstream ships at the pin (plan §10).
   - Old `.db` files need a one-time migration (D8).
-  - Correctly rounded transcendentals are slower than glibc's (100–200 ns each in the siblings' records); measured,
-    not gated.
+  - Correctly rounded transcendentals cost more than the 6.7.18 builtins: 45–154 ns per call in sharira's M0 timing
+    (2026-12-02, cyrius 6.7.18), about 2.2–4× the builtins (ADR 010); measured, not gated.
 - **Neutral**
-  - secureyeoman and kiran stay on crates.io bhava 2.x until they port.
+  - secureyeoman stays on crates.io bhava 2.x until it ports (D19). The other crates.io dependents are Rust releases
+    of crates that have since ported or moved on (plan header; *corrected 2026-12-07: the first text kept kiran on
+    2.x as well*).
   - The roadmap's model-accuracy backlog moves to 3.2.x, and its future features to 3.3 onward.
   - ADRs 009–014 are written during M0.
 
@@ -132,7 +143,9 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
 - **f64 only** (mastishk's D1). Rejected: it suits the f64 dependencies and agnosai's f64 scoring, but changes every
   type bhava exchanges and every stored 2.x JSON document (secureyeoman's saved state). The f64 tier gives the same
   accuracy as an option.
-- **f32 only.** Rejected: long mood and rhythm simulations keep f32 drift, with no way out.
+- **f32 only.** Rejected: long mood and damping sessions keep f32 drift, with no way out. *Corrected 2026-12-07: D1's
+  first text, recorded here, said "mood and rhythm simulations"; 2.1.0's rhythm and circadian code keeps no f32 state
+  between calls (ADR 012).*
 - **A Rust oracle, retired later** (rasayan and pramana as they began). Rejected: both removed it, it defines correct
   as what Rust printed, and the maintainer ruled out Rust in the tooling.
 - **Start before sharira was tagged, everything but `physiology`.** Rejected by the maintainer (D18).

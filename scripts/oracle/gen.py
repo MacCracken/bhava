@@ -1,0 +1,1478 @@
+#!/usr/bin/env python3
+"""bhava's golden-row and data-file generator (port plan §5 steps 5–7; ADR 008, ADR 010, ADR 012).
+
+    python3 -I -B scripts/oracle/gen.py --write <root>     # write tests/golden/ (not committed) and the generated files
+    python3 -I -B scripts/oracle/gen.py --check <root>     # regenerate in memory: the files on disk, digests agree
+    python3 -I -B scripts/oracle/gen.py --digests <root>   # rewrite scripts/oracle/digests.txt, after a reviewed change
+
+`<root>` is the repo root (`.` from the repo): every path below is read and written under it, and rustsrc.py reads the
+spec at `<root>/rust-old/src`. Every generated file is written and compared as bytes, UTF-8 with LF line ends, never
+through a text-mode newline translation: `--check` reports a CR or CRLF in a generated file (one in a `.cyr` comment
+hides the next line from Cyrius), and `--write` repairs it, src/main.cyr's hand-written lines included.
+
+The reference is accuracy, at each value's precision (D1, ADR 010, ADR 012): an f32-tier row's outputs are its
+function with every f32 operation rounded to binary32 and every transcendental correctly rounded to binary32, and an
+f64-tier row's (and an f64 island's) the same in binary64 (MPFR, through mpfr_ref.py's binding), in the operation order
+of bhava 2.1.0's source. rust-old/ is the functional spec: rustsrc.py reads it as text; nothing here runs Rust (ADR
+008). The Cyrius port is the second implementation: tests/parity.tcyr replays every row against it.
+
+The golden corpus is not committed (D2): CI and local runs write it with `--write`, then run `--check`, then
+`cyrius test`. `scripts/oracle/digests.txt` (one sha256 per golden file) is committed. `--check` requires, for every
+golden file, the digest of the corpus regenerated in memory (model or reference drift), the digest of the file on disk
+(a missing, edited or stale file) and the digests.txt entry to be one value, and digests.txt to be exactly what
+`--digests` writes. The golden files name no MPFR release (digests.txt's comment records the one that wrote them), so
+the digests depend on the values alone: they are the same on every host whose MPFR 4.x and Python 3 give the same
+correctly rounded values, which is every correct MPFR (no host libm is read).
+
+Every mode first runs the self-checks: golden.py's codec, mpfr_ref.py's binding, rustsrc.py's readers against the
+spec's frozen facts, this file's models of Rust's exact operations against probe P1's checklist values, and the literal
+check (port plan §6.1's double-rounding branch point, probe P1-39, I/2026-11-12-no-f32-decimal-parse: no float literal
+of the spec rounds differently to binary32 through binary64, so none needs a bit pattern).
+
+This is sharira 2.1.1's generator frame (jantu's before it), with bhava's names, tiers and method set. What it writes
+at M0 part 2a:
+- `constants` (tests/golden/constants.tsv, src/constants.cyr, tests/parity_const.cyr): the 27 scalar consts of the
+  spec's library code (an f32 const in both tiers, an f64 const once at binary64, an integer once; class A) and the
+  core constants the library code names (`f32::EPSILON`, `f64::consts::TAU`, …, `i64::MAX`). The other 36 const items
+  (tables, newtypes, asserts, a duration, classifiers) are classified with the milestone that generates them, and the
+  63, by class, must be rustsrc's frozen SPEC_FACTS.
+- `math` (tests/golden/math.tsv): each Rust float method and float cast bhava's library code calls
+  (math-inventory: the f64 tier takes every f32 operation at binary64 too), over special values, bhava's ranges and
+  seeded draws (xorshift64*, seed 0x62686176 + width): classes A (exact), B (sqrt and powi, 0 ulp) and C (exp, ln,
+  powf, sin, cos: MPFR, 0 ulp).
+- `midpoints` (tests/golden/midpoints.tsv): every binary32 argument of the f32 tier's narrowed functions (`ln`, and
+  `powf` at bhava's two exponents) whose correctly rounded binary64 result is a binary32 midpoint, from
+  scripts/oracle/midpoints32.tsv (probe P2's list; `exp` has none), class C: the arguments src/crf32.cyr's tie-break
+  decides.
+- tests/golden/modules.txt (the harness's module list), and src/main.cyr's include block: [lib]'s list from
+  cyrius.cyml, between the generated markers.
+"""
+import collections
+import hashlib
+import math
+import pathlib
+import re
+import sys
+from fractions import Fraction
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import golden as g  # noqa: E402
+import mpfr_ref  # noqa: E402
+import rustsrc as rs  # noqa: E402
+
+MPFR = mpfr_ref.VERSION                # named in digests.txt's comment and the self-check line, never in a golden file
+REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
+DIGESTS_REL = "scripts/oracle/digests.txt"
+SEED = 0x62686176                      # "bhav"; a tier's draws use SEED + width, the once-only sections SEED + k
+NAN = math.nan
+INF = math.inf
+F32_MAX = 3.4028234663852886e38
+U32_MAX = 4294967295
+I64_MAX = 9223372036854775807
+U64_MAX = 18446744073709551615
+TWO63 = 1 << 63
+
+f32 = mpfr_ref.f32
+i = g.i
+
+
+# ── the two precisions ──
+
+class NaNBits(float):
+    """A NaN with a particular bit pattern (−qNaN, sNaN): a float NaN to the models, its own bits to its token and to
+    the bit-level models (`total_cmp`, `copysign`). Arithmetic on it gives a plain NaN."""
+
+    def __new__(cls, pattern, width):
+        obj = float.__new__(cls, NAN)
+        obj.pattern = pattern
+        obj.width = width
+        return obj
+
+
+def quiet(x):
+    """x with IEEE's quieting of a NaN (the quiet bit set, sign and payload kept): what an arithmetic operation returns
+    for one NaN operand. A plain NaN is already the canonical quiet NaN; any other value is returned as it is."""
+    if isinstance(x, NaNBits):
+        return NaNBits(x.pattern | (0x00400000 if x.width == 32 else 0x0008000000000000), x.width)
+    return x
+
+
+class Tier:
+    """One precision: its token, its rounding, its bit layout, its correctly rounded primitives and its specials."""
+
+    def __init__(self, width):
+        self.width = width
+        self.ty = f"f{width}"
+        self.rnd = f32 if width == 32 else (lambda x: x)
+        self.const_fn = "const" if width == 32 else "const64"
+        self.exp = mpfr_ref.expf if width == 32 else mpfr_ref.exp
+        self.log = mpfr_ref.logf if width == 32 else mpfr_ref.log
+        self.pow = mpfr_ref.powf if width == 32 else mpfr_ref.pow
+        self.sign = 1 << (width - 1)
+        self.mag = self.sign - 1
+        self.mant = 24 if width == 32 else 53
+        if width == 32:
+            self.max, self.tiny, self.sub = F32_MAX, 2.0 ** -126, 2.0 ** -149
+            self.qnan, self.qnan_neg, self.snan = (NaNBits(p, 32) for p in (g.G_QNAN, g.G_QNAN_NEG, g.G_SNAN))
+        else:
+            self.max, self.tiny, self.sub = sys.float_info.max, sys.float_info.min, 5e-324
+            self.qnan, self.qnan_neg, self.snan = (NaNBits(p, 64) for p in (g.F_QNAN, g.F_QNAN_NEG, g.F_SNAN))
+        self.maxsub = self.tiny - self.sub
+
+    def bits(self, x):
+        """x's bit pattern at this width: a NaNBits of this width keeps its own, any other NaN is the canonical one."""
+        if isinstance(x, NaNBits) and x.width == self.width:
+            return x.pattern
+        return g.bits32(x) if self.width == 32 else g.bits(x)
+
+    def from_bits(self, b):
+        """The value of a bit pattern; a NaN pattern becomes a NaNBits that keeps it."""
+        if (g.is_nan_bits32(b) if self.width == 32 else g.is_nan_bits(b)):
+            return NaNBits(b, self.width)
+        return g.from_bits32(b) if self.width == 32 else g.from_bits(b)
+
+    def tok(self, x):
+        """x's token (`g:` or `f:`), a NaNBits's own pattern included; any other NaN is the canonical one, marked so
+        (golden.NAN_EXACT's rows refuse it)."""
+        canonical = x != x and not (isinstance(x, NaNBits) and x.width == self.width)
+        b = self.bits(x)
+        return g.gbits(b, canonical) if self.width == 32 else g.fbits(b, canonical)
+
+    def is_snan(self, x):
+        """True when x is a signaling NaN of this width (a NaNBits whose quiet bit is clear)."""
+        if not (isinstance(x, NaNBits) and x.width == self.width):
+            return False
+        return not x.pattern & (0x00400000 if self.width == 32 else 0x0008000000000000)
+
+    def next_up(self, x):
+        if x != x or x == INF:
+            return x
+        if self.width == 64:
+            return math.nextafter(x, INF)
+        if x == 0:
+            return self.sub
+        b = g.bits32(x)
+        return g.from_bits32(b + 1 if x > 0 else b - 1)
+
+    def next_down(self, x):
+        return -self.next_up(-x)
+
+    def specials(self):
+        """±0, ±1, ±0.5, 2, the normal and subnormal ends, ±max, ±inf, and NaNs of both signs, quiet and signalling."""
+        return [0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 2.0, self.tiny, -self.tiny, self.sub, -self.sub, self.maxsub,
+                -self.maxsub, self.max, -self.max, INF, -INF, self.qnan, self.qnan_neg, self.snan]
+
+
+T32 = Tier(32)
+T64 = Tier(64)
+TIERS = (T32, T64)
+
+
+# ── Rust 1.100's exact operations (probe P1's checklist: scripts/probes/p1_math.cyr; mathx.cyr transcribes each) ──
+
+def rmin(a, b):
+    """`a.min(b)`: a NaN b gives a; otherwise the smaller, b when they compare equal (±0: the port's rule, ADR 009
+    row 32)."""
+    if b != b:
+        return a
+    return a if a < b else b
+
+
+def rmax(a, b):
+    """`a.max(b)`: a NaN b gives a; otherwise the larger, b when they compare equal (±0: the port's rule, ADR 009
+    row 32)."""
+    if b != b:
+        return a
+    return a if a > b else b
+
+
+def rclamp(x, lo, hi):
+    """`x.clamp(lo, hi)` (lo <= hi): core's two comparisons in core's order: a NaN x stays, a zero keeps its sign."""
+    if x < lo:
+        x = lo
+    if x > hi:
+        x = hi
+    return x
+
+
+def rclamp_or(x, lo, hi, d):
+    """2.1.0's `clamp_or` / `clamp_or_f64` (types.rs:277, :289): a NaN x gives d, else `x.clamp(lo, hi)`."""
+    return d if x != x else rclamp(x, lo, hi)
+
+
+def rabs(t, x):
+    """`x.abs()`: the sign bit cleared, every other bit kept."""
+    return t.from_bits(t.bits(x) & t.mag)
+
+
+def rcopysign(t, x, s):
+    """`x.copysign(s)`: x's bits but the sign, s's sign bit (a NaN s's too)."""
+    return t.from_bits((t.bits(x) & t.mag) | (t.bits(s) & t.sign))
+
+
+def rsqrt(t, x):
+    """`x.sqrt()`, correctly rounded (Python's sqrt is binary64's; narrowed once, it is binary32's, since
+    53 >= 2·24 + 2); -0 gives -0, a negative a NaN."""
+    if x != x or x < 0:
+        return NAN
+    return t.rnd(math.sqrt(x))
+
+
+def rceil(x):
+    """IEEE ceil, −0 kept: ceil(−0.5) is −0; a NaN quieted, its sign and payload kept (an sNaN 0x7F800001 gives
+    0x7FC00001), as the port's `_bhv_ceil` (through binary64) and `_bhv64_ceil` return it."""
+    if x != x:
+        return quiet(x)
+    if math.isinf(x) or x == 0:
+        return x
+    c = float(math.ceil(x))
+    return -0.0 if c == 0 and x < 0 else c
+
+
+def rround(x):
+    """`x.round()`: the nearest integer, half away from zero, exact (Fraction), the sign kept (round(−0.4) = −0); a NaN
+    quieted with its sign and payload, as the port's `_bhv_round_core` returns it."""
+    if x != x:
+        return quiet(x)
+    if math.isinf(x) or x == 0:
+        return x
+    a = Fraction(abs(x))
+    n = int(a)
+    if a - n >= Fraction(1, 2):
+        n += 1
+    return math.copysign(float(n), x)
+
+
+def rpow(t, a, b):
+    """`a.powf(b)`: the correctly rounded power (MPFR, `t.pow`) with IEEE 754-2019's signaling NaNs, which MPFR has
+    not: an sNaN operand signals invalid and gives a quiet NaN (§6.2), `x + y` as glibc's e_powf.c / e_pow.c return it
+    (the libm 2.1.0's `powf` calls), so the first NaN operand quieted (x86_64's and aarch64's propagation for one NaN
+    operand; for two NaNs class C matches any NaN). Through glibc 2.44 on every sNaN / qNaN pair with ±0, ±1, ±inf and
+    ordinary values, both widths, only pow(sNaN, ±0) and pow(+1, sNaN) differ from the same call with the sNaN quieted,
+    which gives 1; src/crf32.cyr's `_bhv_cr_powf` and `_bhv64_cr_pow` follow the same rule."""
+    if t.is_snan(a) or t.is_snan(b):
+        return quiet(a if a != a else b)
+    return t.pow(a, b)
+
+
+def powi(t, x, n):
+    """`x.powi(n)` in compiler-rt's `__powisf2` / `__powidf2` order: r = 1, then per bit of n from the lowest, r *= a
+    when set, then a *= a; 1/r for a negative n. Each product rounds in the tier's format (n = 2: 1·(x·x))."""
+    b, a, r = abs(n), x, 1.0
+    while True:
+        if b & 1:
+            r = t.rnd(r * a)
+        b //= 2
+        if b == 0:
+            break
+        a = t.rnd(a * a)
+    return t.rnd(1.0 / r) if n < 0 else r
+
+
+def total_key(t, x):
+    """`total_cmp`'s key (core: `left ^= (((left >> 31) as u32) >> 1) as i32`, f64 likewise): the bits as a signed
+    integer, every bit but the sign flipped when the sign is set; -0 is -1."""
+    b = t.bits(x)
+    s = b - (1 << t.width) if b & t.sign else b
+    return s ^ t.mag if s < 0 else s
+
+
+def total_cmp(t, a, b):
+    """`a.total_cmp(&b)` as -1, 0, 1."""
+    ka, kb = total_key(t, a), total_key(t, b)
+    return (ka > kb) - (ka < kb)
+
+
+def partial_cmp(a, b):
+    """`a.partial_cmp(&b)`: -1, 0 or 1, None when either is a NaN; -0 equals +0."""
+    if a != a or b != b:
+        return None
+    return (a > b) - (a < b)
+
+
+def as_int(x, lo, hi):
+    """Rust's saturating float → integer `as`: toward zero, NaN → 0, saturated at the type's range (infinities too)."""
+    if x != x:
+        return 0
+    if math.isinf(x):
+        return hi if x > 0 else lo
+    return max(lo, min(hi, int(x)))
+
+
+def int_to_float(n, width):
+    """Rust's `n as f32` / `n as f64`: the nearest value to the exact integer, ties to even, one rounding."""
+    if n == 0:
+        return 0.0
+    p = 24 if width == 32 else 53
+    a = abs(n)
+    shift = a.bit_length() - p
+    if shift > 0:
+        q, rem = a >> shift, a & ((1 << shift) - 1)
+        half = 1 << (shift - 1)
+        if rem > half or (rem == half and q & 1):
+            q += 1
+        a = q << shift
+    v = float(a)
+    return -v if n < 0 else v
+
+
+def fmod(x, y):
+    """C fmod, exact (Python's math.fmod is), with Annex F's specials: Rust's `x % y` on floats."""
+    if x != x or y != y or math.isinf(x) or y == 0:
+        return NAN
+    if math.isinf(y):
+        return x
+    return math.fmod(x, y)
+
+
+def rem_euclid(x, y):
+    """Rust 1.100's `x.rem_euclid(y)` for f64 (core): r = x % y; r < 0 gives r + |y|, rounded once."""
+    r = fmod(x, y)
+    if r < 0.0:
+        return r + abs(y)
+    return r
+
+
+def model_checks():
+    """The models against probe P1's checklist values (bits from the checklist; scripts/probes/p1_math.cyr reproduces
+    them on 6.7.18). Returns the number of checks."""
+    n = 0
+
+    def ok(cond, what):
+        nonlocal n
+        n += 1
+        if not cond:
+            raise SystemExit(f"gen: model check failed: {what}")
+
+    G, F = T32.from_bits, T64.from_bits
+    b32, b64 = T32.bits, T64.bits
+    isnan = math.isnan
+    # P1-01 / P1-02: min and max ignore a NaN operand; equal operands give b.
+    ok(b32(rmax(NAN, 1.0)) == 0x3F800000 and b32(rmax(1.0, NAN)) == 0x3F800000, "max NaN")
+    ok(b32(rmin(NAN, 1.0)) == 0x3F800000 and b32(rmin(1.0, NAN)) == 0x3F800000 and isnan(rmax(NAN, NAN)), "min NaN")
+    ok(b32(rmax(-INF, NAN)) == 0xFF800000 and b32(rmax(NAN, -INF)) == 0xFF800000, "max -inf NaN")
+    ok(b32(rmax(T32.snan, 1.0)) == 0x3F800000 and b32(rmin(T32.qnan_neg, 0.5)) == 0x3F000000, "max sNaN")
+    ok(b32(rmax(1.0, 2.0)) == 0x40000000 and b32(rmin(-1.0, -2.0)) == 0xC0000000 and rmax(INF, 1.0) == INF, "max")
+    ok(b32(rmax(0.0, -0.0)) == 0x80000000 and b32(rmax(-0.0, 0.0)) == 0 and b32(rmin(0.0, -0.0)) == 0x80000000
+       and b32(rmin(-0.0, 0.0)) == 0, "the ±0 tie gives b")
+    # P1-03: clamp passes NaN through, clamps infinities, keeps a zero's sign.
+    ok(isnan(rclamp(NAN, 0.0, 1.0)) and rclamp(INF, 0.0, 1.0) == 1.0 and b32(rclamp(-INF, 0.0, 1.0)) == 0, "clamp")
+    ok(b32(rclamp(-0.0, 0.0, 1.0)) == 0x80000000 and b32(rclamp(0.0, -0.0, 1.0)) == 0, "clamp zero signs")
+    ok(b32(rclamp(G(0x3F800001), 0.0, 1.0)) == 0x3F800000 and b32(rclamp(G(0x80000001), 0.0, 1.0)) == 0, "clamp edge")
+    ok(b64(rclamp(INF, 0.0, sys.float_info.max)) == 0x7FEFFFFFFFFFFFFF and rclamp(INF, 1.0, 1024.0) == 1024.0, "clamp")
+    # P1-10: clamp_or maps any NaN to the default, then clamps.
+    ok(b32(rclamp_or(T32.qnan_neg, 0.0, 1.0, 0.5)) == 0x3F000000 and b32(rclamp_or(-INF, -1.0, 1.0, 0.0))
+       == 0xBF800000 and b32(rclamp_or(-0.0, 0.0, 1.0, 0.0)) == 0x80000000, "clamp_or")
+    # P1-06: the bit tests.
+    for pat, nan_, fin, inf_ in ((0x7F800001, 1, 0, 0), (0xFFFFFFFF, 1, 0, 0), (0x7F800000, 0, 0, 1),
+                                 (0xFF800000, 0, 0, 1), (0x007FFFFF, 0, 1, 0), (0x7F7FFFFF, 0, 1, 0)):
+        x = G(pat)
+        ok((x != x, math.isfinite(x), math.isinf(x)) == (bool(nan_), bool(fin), bool(inf_)), f"bit tests {pat:#x}")
+    # P1-08: the saturating casts.
+    u32 = [as_int(x, 0, U32_MAX) for x in (NAN, INF, -INF, -0.0, f32(-0.9), -3.5, 72.5, G(0x43F9FFFF), 500.0,
+                                           1024.0, 2.0 ** 32, f32(1e10))]
+    ok(u32 == [0, U32_MAX, 0, 0, 0, 0, 72, 499, 500, 1024, U32_MAX, U32_MAX], f"as u32 {u32}")
+    i8s = [as_int(x, -128, 127) for x in (NAN, 127.5, 128.0, 256.0, -128.5, -129.0, -300.0, INF, -INF, -0.0, 2.0,
+                                          -2.0)]
+    ok(i8s == [0, 127, 127, 127, -128, -128, -128, 127, -128, 0, 2, -2], f"as i8 {i8s}")
+    # P1-12: round, half away from zero.
+    for xb, yb in ((0x3F000000, 0x3F800000), (0xBF000000, 0xBF800000), (0x3FC00000, 0x40000000),
+                   (0x40200000, 0x40400000), (0xC0200000, 0xC0400000), (0x3EFFFFFF, 0), (0xBEFFFFFF, 0x80000000),
+                   (0x3F000001, 0x3F800000), (0x3F7FFFFF, 0x3F800000), (0x4B000001, 0x4B000001),
+                   (0x4A800001, 0x4A800002), (0x00000001, 0), (0x80000001, 0x80000000), (0x7F7FFFFF, 0x7F7FFFFF)):
+        ok(b32(rround(G(xb))) == yb, f"round {xb:#x}")
+    # P1-14: rem_euclid(24.0).
+    for xb, yb in ((0x4039000000000000, 0x3FF0000000000000), (0xBFF0000000000000, 0x4037000000000000),
+                   (0xC038000000000000, 0x8000000000000000), (0x4048000000000000, 0), (0x8000000000000000,
+                   0x8000000000000000), (0xBCF0000000000000, 0x4037FFFFFFFFFFFF), (0xBCE0000000000000,
+                   0x4038000000000000), (0x8000000000000001, 0x4038000000000000), (0xBCB0000000000000,
+                   0x4038000000000000), (0x4037FFFFFFFFFFFF, 0x4037FFFFFFFFFFFF)):
+        ok(b64(rem_euclid(F(xb), 24.0)) == yb, f"rem_euclid {xb:#x}")
+    ok(isnan(rem_euclid(INF, 24.0)) and isnan(rem_euclid(NAN, 24.0)) and rem_euclid(-(2.0 ** -52), 3.0) == 3.0,
+       "rem_euclid specials")
+    # P1-16: total_cmp's keys.
+    keys = [total_key(T32, G(b)) for b in (0xFFC00000, 0xFF800000, 0xBF800000, 0x80000001, 0x80000000, 0, 1,
+                                           0x3F800000, 0x7F800000, 0x7F800001, 0x7FC00000)]
+    ok(keys == [-2143289345, -2139095041, -1065353217, -2, -1, 0, 1, 1065353216, 2139095040, 2139095041,
+                2143289344], f"total keys {keys}")
+    ok(total_cmp(T32, -0.0, 0.0) == -1 and total_cmp(T32, G(0x7FC00000), G(0x7FC00001)) == -1 and
+       total_cmp(T32, G(0x7FC00000), G(0x7FC00000)) == 0, "total_cmp")
+    ok(total_key(T64, -0.0) == -1 and total_key(T64, F(0xFFF8000000000000)) == -9221120237041090561 and
+       total_key(T64, F(0x7FF8000000000000)) == 0x7FF8000000000000, "total_cmp's f64 key")
+    ok(partial_cmp(NAN, 1.0) is None and partial_cmp(-0.0, 0.0) == 0 and partial_cmp(1.0, 2.0) == -1, "partial_cmp")
+    # P1-19: powi(2) is one rounded product.
+    for xb, yb in ((0x3F8CCCCD, 0x3F9AE148), (0x80000000, 0), (0x60AD78EC, 0x7F800000), (0x19416D9A, 0),
+                   (0x1A111234, 0x00000001), (0x3F800001, 0x3F800002)):
+        ok(b32(powi(T32, G(xb), 2)) == yb, f"powi {xb:#x}")
+    ok(b64(powi(T64, 1.1, 2)) == 0x3FF35C28F5C28F5D, "powi f64")
+    # P1-21: abs and copysign are bit operations.
+    ok(b32(rabs(T32, -0.0)) == 0 and b32(rabs(T32, G(0xFFC00001))) == 0x7FC00001 and rabs(T32, -INF) == INF, "abs")
+    p3 = G(0x3E99999A)
+    ok([b32(rcopysign(T32, p3, s)) for s in (-0.0, 0.0, -0.5, T32.qnan_neg, T32.qnan)] ==
+       [0xBE99999A, 0x3E99999A, 0xBE99999A, 0xBE99999A, 0x3E99999A], "copysign")
+    ok(b32(rcopysign(T32, T32.qnan, -1.0)) == 0xFFC00000, "copysign of a NaN")
+    # P1-22: ceil.
+    for xb, yb in ((0x3F800001, 0x40000000), (0x44800000, 0x44800000), (0x44802000, 0x44802000),
+                   (0x48435000, 0x48435000), (0x00000001, 0x3F800000), (0xBF000000, 0x80000000)):
+        ok(b32(rceil(G(xb))) == yb, f"ceil {xb:#x}")
+    # ceil and round quiet an sNaN, sign and payload kept (the port's quieting arithmetic; IEEE 754-2019 §6.2).
+    ok([b32(rceil(G(b))) for b in (0x7F800001, 0xFF800001, 0x7FC00000, 0xFFC00001)] ==
+       [0x7FC00001, 0xFFC00001, 0x7FC00000, 0xFFC00001], "ceil of a NaN")
+    ok(b32(rround(G(0x7F800001))) == 0x7FC00001 and b64(rround(F(0x7FF0000000000001))) == 0x7FF8000000000001 and
+       b64(rceil(F(0xFFF0000000000002))) == 0xFFF8000000000002, "round of a NaN")
+    # powf / pow with a signaling NaN, glibc 2.44's bits through ctypes (2026-12-07): pow(sNaN, ±0) and pow(+1, sNaN)
+    # are the sNaN quieted, where the quiet-NaN calls give 1; pow(-1, sNaN) and pow(sNaN, 2) are NaN either way.
+    ok([b32(rpow(T32, G(xb), G(yb))) for xb, yb in ((0x7F800001, 0), (0x7F800001, 0x80000000), (0xFF800001, 0),
+                                                   (0x3F800000, 0x7F800001), (0x3F800000, 0xFF800001),
+                                                   (0x7FA00000, 0), (0x7FC00000, 0), (0x3F800000, 0x7FC00000))] ==
+       [0x7FC00001, 0x7FC00001, 0xFFC00001, 0x7FC00001, 0xFFC00001, 0x7FE00000, 0x3F800000, 0x3F800000], "powf sNaN")
+    ok([b64(rpow(T64, F(xb), F(yb))) for xb, yb in ((0x7FF0000000000001, 0), (0xFFF0000000000001, 1 << 63),
+                                                   (0x3FF0000000000000, 0x7FF0000000000001),
+                                                   (0x3FF0000000000000, 0x7FF4000000000000),
+                                                   (0x7FF8000000000000, 0), (0x3FF0000000000000, 0xFFF8000000000000))]
+       == [0x7FF8000000000001, 0xFFF8000000000001, 0x7FF8000000000001, 0x7FFC000000000000, 0x3FF0000000000000,
+           0x3FF0000000000000], "pow sNaN")
+    ok(isnan(rpow(T32, -1.0, T32.snan)) and isnan(rpow(T32, T32.snan, 2.0)) and isnan(rpow(T64, -1.0, T64.snan))
+       and rpow(T64, -1.0, INF) == 1.0, "pow NaN")
+    # P1-24: narrowing (one rounding) and widening (exact).
+    for xb, yb in ((0x47EFFFFFEFFFFFFF, 0x7F7FFFFF), (0x47EFFFFFF0000000, 0x7F800000), (0x36A0000000000000, 1),
+                   (0x36A8000000000000, 2), (0x3690000000000000, 0), (0x380FFFFFC0000000, 0x007FFFFF),
+                   (0x380FFFFFE0000000, 0x00800000), (0x3FB999999999999A, 0x3DCCCCCD), (0x8000000000000000,
+                   0x80000000)):
+        ok(b32(f32(F(xb))) == yb, f"as f32 {xb:#x}")
+    ok(b32(f32(-1e-40)) == 0x800116C2 and b64(G(0x3DCCCCCD)) == 0x3FB99999A0000000, "as f32 / as f64")
+    # P1-25: integer → float, one rounding.
+    ok([b32(int_to_float(v, 32)) for v in (15, 1024, 16777217, 16777219, U32_MAX)] ==
+       [0x41700000, 0x44800000, 0x4B800000, 0x4B800002, 0x4F800000], "u32 as f32")
+    ok([b64(int_to_float(v, 64)) for v in ((1 << 53) + 1, (1 << 53) + 3, -((1 << 53) + 1), I64_MAX, -(1 << 63))] ==
+       [0x4340000000000000, 0x4340000000000002, 0xC340000000000000, 0x43E0000000000000, 0xC3E0000000000000], "i64")
+    ok([b64(int_to_float(v, 64)) for v in (TWO63, TWO63 + 1024, TWO63 + 1025, TWO63 - (1 << 31), U64_MAX)] ==
+       [0x43E0000000000000, 0x43E0000000000000, 0x43E0000000000001, 0x43DFFFFFFFE00000, 0x43F0000000000000], "u64")
+    ok(b32(int_to_float((1 << 60) + (1 << 36) + 1, 32)) == 0x5D800001, "u64 as f32, one rounding")
+    # P1-33: the decay factor's pow, at the checklist's (elapsed, half-life) pairs.
+    for el, h, pb in ((1.0, INF, 0x3FF0000000000000), (1.0, 5e-324, 0), (1e-6, 300.0, 0x3FEFFFFFFEC272D7),
+                      (300.0, 300.0, 0x3FE0000000000000), (600.0, 300.0, 0x3FD0000000000000),
+                      (322200.0, 300.0, 1), (322500.0, 300.0, 0)):
+        ok(b64(mpfr_ref.pow(2.0, -el / h)) == pb, f"decay pow ({el}, {h})")
+    ok(b32(f32(F(1))) == 0 and b32(f32(F(0x3FEFFFFFFEC272D7))) == 0x3F800000, "decay as f32")
+    return n
+
+
+# ── the grids' generator (rasayan's xorshift64*, as sharira's) ──
+
+LOG2_10 = 3.321928094887362
+
+
+class Rng:
+    def __init__(self, seed):
+        self.s = max(seed, 1)
+
+    def next(self):
+        x = self.s
+        x ^= x >> 12
+        x ^= (x << 25) & 0xFFFFFFFFFFFFFFFF
+        x ^= x >> 27
+        self.s = x
+        return (x * 0x2545F4914F6CDD1D) & 0xFFFFFFFFFFFFFFFF
+
+    def unit(self):
+        """Uniform in [0, 1): the top 53 bits as a fraction."""
+        return float(self.next() >> 11) * (1.0 / 9007199254740992.0)
+
+    def int(self, lo, hi):
+        return lo + self.next() % (hi - lo + 1)
+
+    def uniform(self, lo, hi):
+        return lo + (hi - lo) * self.unit()
+
+    def log_uniform(self, lo10, hi10):
+        """Roughly 10^u, u uniform in [lo10, hi10): a binary exponent drawn uniformly over the binades, times a
+        uniform mantissa in [1, 2); no transcendental."""
+        lo = math.floor(lo10 * LOG2_10)
+        hi = math.floor(hi10 * LOG2_10) - 1
+        k = self.int(max(lo, -1074), min(hi, 1023))
+        return (1.0 + self.unit()) * math.ldexp(1.0, k)
+
+    def pick(self, xs):
+        return xs[self.int(0, len(xs) - 1)]
+
+
+# ── constants ──
+
+def scalar_items():
+    """[(item, {32: value, 64: value})] of the 27 scalar consts (classes f32, f64, integer), after proving every const
+    item of the library code is covered: generated here (M0) or classified with the milestone that generates it."""
+    items = rs.all_items()
+    for it in items:
+        if it["class"] not in rs.CONST_CLASSES:
+            raise SystemExit(f"gen: {it['path']}: class {it['class']} is not one of {rs.CONST_CLASSES}")
+        if (it["class"] in rs.SCALAR_CLASSES) != (it["milestone"] == "M0"):
+            raise SystemExit(f"gen: {it['path']}: a {it['class']} item at milestone {it['milestone']}")
+        if it["static"]:
+            raise SystemExit(f"gen: {it['path']}: a static needs a rule")
+    scalars = [it for it in items if it["class"] in rs.SCALAR_CLASSES]
+    if scalars != rs.scalar_items():
+        raise SystemExit("gen: rustsrc.scalar_items disagrees with the classes")
+    vals = {w: rs.const_values(w) for w in (32, 64)}
+    out = []
+    for it in scalars:
+        v = {w: vals[w][it["path"]] for w in (32, 64)}
+        if isinstance(v[32], tuple):
+            raise SystemExit(f"gen: {it['path']}: a tuple const needs a rule")
+        out.append((it, v))
+    bases = [rs.cyr_base(it) for it, _ in out]
+    if len(set(bases)) != len(bases):
+        raise SystemExit("gen: two constants map to one Cyrius name")
+    by_class = collections.Counter(it["class"] for it in items)
+    if len(items) != rs.SPEC_FACTS["items"] or dict(by_class) != rs.SPEC_FACTS["classes"]:
+        raise SystemExit(f"gen: the spec's const items are {len(items)} by class {dict(by_class)}, not rustsrc's frozen "
+                         f"{rs.SPEC_FACTS['items']} by class {rs.SPEC_FACTS['classes']}")
+    return out
+
+
+def deferred_items():
+    """The const items generated with their modules (tables, newtypes, asserts, the duration, the classifiers), each
+    with its milestone."""
+    return [it for it in rs.all_items() if it["class"] not in rs.SCALAR_CLASSES]
+
+
+def core_items():
+    """The core constants the library code names (rustsrc.core_constants), then `i64::MAX`, as dicts: `rust`
+    ('f32::MAX'), `path` ('core::f32::MAX', the rows' key), `base` ('CORE_MAX'), `kind` ('float' or 'int'), `value`
+    and `bits` ({tier: …}: an f32 const has both tiers, its f64 tier's value being the f64 const of the same name; an
+    f64 const has 64 alone; an int has 32 alone, the value), `doc`."""
+    out = []
+    for c in rs.core_constants():
+        out.append({"rust": c["rust"], "path": c["path"], "base": c["cyr_base"], "kind": "float", "value": c["value"],
+                    "bits": c["bits"], "doc": c["doc"]})
+    ints = rs.core_int_constants()
+    if set(ints) != {"i64::MAX"}:
+        raise SystemExit(f"gen: core integer constants {sorted(ints)} need names")
+    out.append({"rust": "i64::MAX", "path": "core::i64::MAX", "base": "CORE_I64_MAX", "kind": "int",
+                "value": {32: ints["i64::MAX"]["value"]}, "bits": {}, "doc": "The largest value of an i64."})
+    return out
+
+
+def core_sites(rust):
+    """`file:line` of each library-code site naming a core constant, in order; a line naming it twice says so."""
+    sites = [s for c in rs.core_constants() if c["rust"] == rust for s in c["sites"]]
+    sites = sites or rs.core_int_constants().get(rust, {}).get("sites", [])
+    out = []
+    for m, ln in sites:
+        text = f"{rs.module_relpath(m)}:{ln}"
+        if out and out[-1][0] == text:
+            out[-1][1] += 1
+        else:
+            out.append([text, 1])
+    return ", ".join(t if n == 1 else f"{t} (x{n})" for t, n in out)
+
+
+def constants():
+    """tests/golden/constants.tsv: every scalar const and every core constant bhava names, class A: an f32 const once
+    per tier (`const` with a binary32 output, `const64` with a binary64 one), an f64 const (an f64 island) once at
+    binary64 (`const64`), an integer once (`const`)."""
+    m = g.Module("constants")
+    for it, vals in scalar_items():
+        vis = f"{it['vis']} {it['ty']}"
+        if it["class"] == "f32":
+            for t in TIERS:
+                m.row(t.const_fn, "A", [g.s(it["path"])], [t.tok(vals[t.width])], f"{vis}, {t.ty} tier")
+        elif it["class"] == "f64":
+            m.row("const64", "A", [g.s(it["path"])], [g.f(vals[64])], f"{vis}, both tiers (an f64 island)")
+        else:
+            m.row("const", "A", [g.s(it["path"])], [i(vals[32])], vis)
+    for c in core_items():
+        if c["kind"] == "int":
+            m.row("const", "A", [g.s(c["path"])], [i(c["value"][32])], f"Rust core's {c['rust']}")
+            continue
+        for w in sorted(c["bits"]):
+            tok = g.gbits(c["bits"][w]) if w == 32 else g.fbits(c["bits"][w])
+            fn_ = "const" if w == 32 else "const64"
+            m.row(fn_, "A", [g.s(c["path"])], [tok], f"Rust core's {c['rust']}, f{w} tier")
+    return m
+
+
+def f32_literal(v):
+    """A decimal whose Cyrius f32 initialization (the binary64 of the text, rounded to binary32: P1-39) is exactly v."""
+    if v != v or math.isinf(v):
+        raise SystemExit(f"gen: no f32 literal for {v!r} (a typed f32 global takes no bit pattern without a warning)")
+    for prec in range(1, 10):
+        text = f"{v:.{prec - 1}e}"
+        if g.bits32(f32(float(text))) == g.bits32(v):
+            return rs.positional_literal(float(text)) if float(text) != 0 else ("-0.0" if g.bits32(v) >> 31 else "0.0")
+    raise SystemExit(f"gen: no f32 literal for {v!r} (needs a bit pattern; port plan §6.1, P1-39)")
+
+
+def f64_literal(v, b):
+    """The shortest positional decimal that initializes v exactly, or, for a non-finite value or one whose decimal runs
+    past 40 characters (f64::MAX), its bit pattern (bodh's form: a hex word into a typed f64 global keeps its bits)."""
+    if v is not None and v == v and not math.isinf(v):
+        lit = rs.positional_literal(v)
+        if len(lit) <= 40:
+            return lit
+    return f"0x{b:016X}"
+
+
+def wrap(prefix, text, width=120):
+    """`text` as `#` comment lines of at most `width` columns: the first starts with `prefix`, the rest with `#   `."""
+    out, line, fresh = [], prefix, True
+    for word in text.split():
+        cand = f"{line} {word}"
+        if len(cand) > width and not fresh:
+            out.append(line)
+            line = f"#   {word}"
+        else:
+            line = cand
+        fresh = False
+    out.append(line)
+    return out
+
+
+def doc_lines(it):
+    """The item's Rust doc comment as `#` lines (its plain `//` comments when it has none)."""
+    lines = it["doc"] or it["comment"]
+    return [f"# {d}".rstrip() if d.strip() else "#" for d in lines]
+
+
+def constants_data():
+    """src/constants.cyr: every scalar const and every core constant bhava names (D4 names; D1 values, written by the
+    literal rule of port plan §6.1 and P1-39)."""
+    out = ["# constants.cyr — bhava's constants, at both precisions (port plan §5 step 6; D1; ADR 012).", "#",
+           "# GENERATED by scripts/oracle/gen.py from bhava 2.1.0's source (rust-old/, read as text). Do not edit.",
+           f"# Regenerate: {REGENERATE}", "#",
+           "# Every scalar const of the spec's library code, under its Rust doc comment. An f32 const has one value",
+           "# per precision tier (D1): the f32 tier's `BHV_<MODULE>_<SCOPE>_<NAME>` is the nearest binary32 of its",
+           "# decimal text (a typed f32 global, since Cyrius refuses `const K: f32`), and the f64 tier's `BHV64_…`",
+           "# the nearest binary64 of the same text. An f64 const belongs to an f64 island and is `BHV64_…` alone,",
+           "# which both tiers read. An integer const is precision-free: one `const BHV_…`. MODULE is the path under",
+           "# rust-old/src ('/' → '_', a directory's mod.rs its directory), SCOPE the impl type or fn, if any. Each",
+           "# float is written as the shortest decimal that initializes it exactly (Cyrius has no exponent literals),",
+           "# or as its bit pattern where it has no short decimal (f64::MAX, the infinities, NaN). A typed f32 global",
+           "# rounds its decimal to binary64 and then to binary32 (I/2026-11-12-no-f32-decimal-parse, probe P1-39),",
+           "# which differs from rustc's one rounding only where the binary64 is a binary32 midpoint; gen.py's literal",
+           "# check (port plan §6.1's double-rounding branch point) proves none of the spec's literals is one.",
+           "# tests/golden/constants.tsv pins every bit, and tests/parity_const.cyr replays it.", ""]
+    for it, vals in scalar_items():
+        out += doc_lines(it)
+        scope = f", local to fn {it['fn']}" if it["fn"] else ""
+        out.append(f"# Rust: {it['path']} ({it['vis']} {it['ty']}{scope}), rust-old/src/"
+                   f"{rs.module_relpath(it['module'])}:{it['line']}")
+        if it["class"] == "f32":
+            out.append(f"var {rs.cyr_name(it, 32)}: f32 = {f32_literal(vals[32])};")
+            out.append(f"var {rs.cyr_name(it, 64)}: f64 = {f64_literal(vals[64], g.bits(vals[64]))};")
+        elif it["class"] == "f64":
+            out.append(f"var {rs.cyr_name(it, 64)}: f64 = {f64_literal(vals[64], g.bits(vals[64]))};")
+        else:
+            out.append(f"const {rs.cyr_name(it, 32)} = {vals[32]};")
+        out.append("")
+    out += ["# Rust core's constants that the library code names, one per tier: the nearest binary32 and binary64 of",
+            "# core's own decimal text, as rustc rounds a literal (rustsrc.CORE_CONSTS; Rust 1.100.0's",
+            "# library/core/src/num/f32.rs and f64.rs). An f32 const's f64 tier is the f64 const of the same name, so",
+            "# `BHV64_CORE_MAX` is both f32::MAX's twin and f64::MAX.", ""]
+    groups = {}
+    for c in core_items():
+        groups.setdefault(c["base"], []).append(c)
+    for base, members in groups.items():
+        out.append(f"# {members[0]['doc']}")
+        for c in members:
+            out += wrap(f"# Rust: {c['rust']}, at", core_sites(c["rust"]))
+        if members[0]["kind"] == "int":
+            out.append(f"const BHV_{base} = 0x{members[0]['value'][32]:X};")
+            out.append("")
+            continue
+        b64 = {c["bits"][64] for c in members}
+        if len(b64) != 1:
+            raise SystemExit(f"gen: the core constants sharing BHV64_{base} differ")
+        f32s = [c for c in members if 32 in c["bits"]]
+        if f32s:
+            out.append(f"var BHV_{base}: f32 = {f32_literal(f32s[0]['value'][32])};")
+        out.append(f"var BHV64_{base}: f64 = {f64_literal(members[0]['value'][64], members[0]['bits'][64])};")
+        out.append("")
+    deferred = deferred_items()
+    out += [f"# The other {len(deferred)} const items are generated with their modules (all {len(rs.all_items())} "
+            "are proved covered), by milestone:"]
+    by_ms = {}
+    for it in deferred:
+        by_ms.setdefault(it["milestone"], []).append(f"{it['path']} ({it['class']})")
+    for ms in sorted(by_ms, key=lambda s: (int(re.match(r"M(\d+)", s).group(1)), s)):
+        out += wrap(f"# {ms}:", ", ".join(by_ms[ms]))
+    text = "\n".join(out).rstrip() + "\n"
+    for line in text.split("\n"):
+        if len(line) > 120:
+            raise SystemExit(f"gen: constants.cyr line over 120 columns: {line}")
+    return text
+
+
+def parity_const():
+    """tests/parity_const.cyr: the `const` / `const64` rows' dispatcher, one comparison per constant and tier."""
+    out = ["# parity_const.cyr — the `const` and `const64` rows of tests/golden/constants.tsv, answered from",
+           "# src/constants.cyr.", "#",
+           "# GENERATED by scripts/oracle/gen.py. Do not edit. Regenerate: " + REGENERATE, "",
+           "# 1 when the row named a constant and its outputs were filled, -1 for an unusable row, 0 for an unknown"
+           " name.",
+           "# tier is 32 (`const`: the f32 tier's float, or an integer) or 64 (`const64`: the f64 tier's float, or an",
+           "# f64 island's).",
+           "fn _par_const(tier): i64 {",
+           "    if (_par_in_n != 1 || load64(_par_in_k) != 115) { return 0 - 1; }",
+           "    var np = load64(_par_in_v);",
+           "    var nl = load64(_par_in_l);"]
+
+    def arm(tier, path, body):
+        out.append(f"    if (tier == {tier} && _par_eq(np, nl, \"{path}\") == 1) {{")
+        out.extend(f"        {b}" for b in body)
+        out.append("        return 1;")
+        out.append("    }")
+
+    for it, _ in scalar_items():
+        p = it["path"]
+        if it["class"] == "f32":
+            arm(32, p, [f"var c32: f32 = {rs.cyr_name(it, 32)};", "_par_got_g(load32(&c32));"])
+        if it["class"] in ("f32", "f64"):
+            arm(64, p, [f"var c64: f64 = {rs.cyr_name(it, 64)};", "_par_got_f(c64);"])
+        else:
+            arm(32, p, [f"_par_got_i({rs.cyr_name(it, 32)});"])
+    for c in core_items():
+        if c["kind"] == "int":
+            arm(32, c["path"], [f"_par_got_i(BHV_{c['base']});"])
+            continue
+        if 32 in c["bits"]:
+            arm(32, c["path"], [f"var c32: f32 = BHV_{c['base']};", "_par_got_g(load32(&c32));"])
+        arm(64, c["path"], [f"var c64: f64 = BHV64_{c['base']};", "_par_got_f(c64);"])
+    out += ["    return 0;", "}"]
+    for line in out:
+        if len(line) > 120:
+            raise SystemExit(f"gen: parity_const.cyr line over 120 columns: {line}")
+    return "\n".join(out) + "\n"
+
+
+# ── math ──
+
+LITERAL = re.compile(r"(-?)(\d[\d_]*\.\d[\d_]*)(?:_*f(?:32|64))?")
+
+
+def literal_text(arg):
+    """The decimal text of a float literal argument (`-0.3`, `1_000.0_f32` → `1000.0`), or None."""
+    m = LITERAL.fullmatch(arg.strip())
+    return (m.group(1) + m.group(2).replace("_", "")) if m else None
+
+
+def clamp_bounds():
+    """[(lo text, hi text, widths, note)] of the clamps the math rows cover: every literal float pair of the spec's
+    `.clamp(lo, hi)` calls (rustsrc.clamp_pairs; the reader does not infer the receiver's precision, so each pair runs
+    at both widths, as sharira's does), then the two bounds that are constants: damping's `MAX_SUBSTEPS as f32`
+    (1024.0, both tiers) and the bridges' `f64::MAX` (binary64 only). Each has lo <= hi: Rust panics otherwise."""
+    out = []
+    for (lo, hi, kind), sites in rs.clamp_pairs().items():
+        if kind != "float":
+            continue
+        out.append((lo, hi, (32, 64), f"{len(sites)} site{'s' if len(sites) > 1 else ''}"))
+    non = [c for c in rs.clamp_calls() if not c["literal"]]
+    want = {("1.0", "MAX_SUBSTEPS as f32"), ("0.0", "f64::MAX"), ("lo", "hi")}
+    if {tuple(c["args"]) for c in non} != want:
+        raise SystemExit(f"gen: non-literal clamp bounds {sorted({tuple(c['args']) for c in non})} need a rule")
+    substeps = [v for it, v in scalar_items() if it["path"] == "mood::damping::MAX_SUBSTEPS"][0][32]
+    out.append(("1.0", f"{substeps}.0", (32, 64), "mood/damping.rs:66, 1.0 .. MAX_SUBSTEPS as f32"))
+    out.append(("0.0", "f64::MAX", (64,), "psychology.rs:384, sociology.rs:201"))
+    for lo, hi, widths, _ in out:
+        for w in widths:
+            if not bound_value(lo, w) <= bound_value(hi, w):
+                raise SystemExit(f"gen: clamp({lo}, {hi}) has lo > hi")
+    return out
+
+
+def bound_value(text, width):
+    """A clamp bound's value at a width: a literal as rustc rounds it, or `f64::MAX`."""
+    if text == "f64::MAX":
+        return sys.float_info.max
+    return rs.decimal_to(text, width)
+
+
+def clamp_or_triples():
+    """[((lo, hi, default) texts, calls)] of the spec's `clamp_or(x, lo, hi, d)` and `clamp_or_f64(..)` calls
+    (types.rs:277, :289) whose three bounds are literals, most frequent first; each triple runs at both widths."""
+    counts = {}
+    for mod in rs.modules():
+        src, code = rs.module_src(mod), rs.module_code(mod)
+        for m in re.finditer(r"\bclamp_or(?:_f64)?\(", code):
+            op = m.end() - 1
+            args = rs.split_top(src[op + 1:rs.matching(code, op)])
+            if len(args) != 4:
+                raise SystemExit(f"gen: {mod}: clamp_or with {len(args)} arguments")
+            texts = tuple(literal_text(a) for a in args[1:])
+            if None not in texts:
+                counts[texts] = counts.get(texts, 0) + 1
+    order = sorted(counts, key=lambda k: (-counts[k], float(k[0]), float(k[1]), float(k[2])))
+    if not order:
+        raise SystemExit("gen: no clamp_or call with literal bounds")
+    return [(k, counts[k]) for k in order]
+
+
+# The library code's constant receivers (math-inventory): rustsrc finds the two literal ones; the other two are
+# constant expressions, (1.0 + 5.0_f32) and (Emotion::ALL.len() as f32), whose values are exact.
+CONST_RECEIVERS = {("traits/ocean", "5.0", "f32"), ("mood/types", "2.0", "f64")}
+
+
+def receiver_check():
+    """The spec's literal method receivers must be CONST_RECEIVERS, whose rows math_rows writes."""
+    found = {(lit.module, lit.text, lit.suffix) for lit in rs.float_literals() if lit.receiver}
+    if found != CONST_RECEIVERS:
+        raise SystemExit(f"gen: the spec's literal method receivers are {sorted(found)}, not {sorted(CONST_RECEIVERS)}")
+
+
+def math_rows():
+    """Each Rust float method and float cast bhava's library code calls (math-inventory), in both tiers, over special
+    values, bhava's ranges and seeded draws. Classes: A for the exact ones, B for sqrt and powi (one correctly rounded
+    operation each, 0 ulp), C for the correctly rounded transcendentals. The f64 islands' own methods (sin, cos,
+    rem_euclid, and the decay's 2.0f64.powf) are binary64 in both tiers and run once; the crossings `as f64` / `as f32`
+    run once, from one format to the other."""
+    receiver_check()
+    m = g.Module("math")
+    bounds = clamp_bounds()
+    triples = clamp_or_triples()
+    for t in TIERS:
+        rng = Rng(SEED + t.width)
+        R, T, w = t.rnd, t.tok, t.width
+        fn = lambda name: f"{t.ty}::{name}"  # noqa: E731
+        sp = t.specials()
+
+        def draw(lo, hi):
+            return R(rng.uniform(lo, hi))
+
+        def draw_log(lo10, hi10):
+            return R(rng.log_uniform(lo10, hi10))
+
+        def mood():
+            return draw(-1.5, 1.5) if rng.unit() < 0.8 else draw(-1.0, 1.0)
+
+        # Bit tests and abs (A): every special, P1-06's patterns, mood components.
+        extra = [t.from_bits(b) for b in ((0x7FFFFFFF, 0xFFFFFFFF, 0xFFC00001, 0x7F800002) if w == 32 else
+                                         (0x7FFFFFFFFFFFFFFF, 0xFFFFFFFFFFFFFFFF, 0xFFF8000000000001,
+                                          0x7FF0000000000002))]
+        xs = sp + extra + [mood() for _ in range(60)] + [-draw_log(-6, 6) for _ in range(40)]
+        for x in xs:
+            m.row(fn("abs"), "A", [T(x)], [T(rabs(t, x))])
+            m.row(fn("is_nan"), "A", [T(x)], [g.b(x != x)])
+            m.row(fn("is_finite"), "A", [T(x)], [g.b(math.isfinite(x))])
+            m.row(fn("is_infinite"), "A", [T(x)], [g.b(math.isinf(x))])
+
+        # min / max (A): every ordered pair of specials, `.max(0.0)` / `.max(0.01)` / `.min(1.0)` shapes, mood draws.
+        pairs = [(a, b) for a in sp for b in sp]
+        pairs += [(x, R(c)) for x in sp for c in (0.01, 0.1)]
+        pairs += [(mood(), mood()) for _ in range(250)] + [(mood(), R(rng.pick([0.0, 0.01, 1.0, 2.0])))
+                                                           for _ in range(50)]
+        for a, b in pairs:
+            m.row(fn("min"), "A", [T(a), T(b)], [T(rmin(a, b))])
+            m.row(fn("max"), "A", [T(a), T(b)], [T(rmax(a, b))])
+
+        # clamp (A): every bound pair, at its edges and over the specials, then mood-range draws.
+        mine = [(lo, hi, note) for lo, hi, ws, note in bounds if w in ws]
+        for lo_t, hi_t, note in mine:
+            lo, hi = bound_value(lo_t, w), bound_value(hi_t, w)
+            for x in sp + [lo, hi, t.next_down(lo), t.next_up(lo), t.next_down(hi), t.next_up(hi)]:
+                m.row(fn("clamp"), "A", [T(x), T(lo), T(hi)], [T(rclamp(x, lo, hi))], f"clamp({lo_t}, {hi_t}), {note}")
+        for _ in range(250):
+            lo_t, hi_t, note = rng.pick(mine)
+            lo, hi = bound_value(lo_t, w), bound_value(hi_t, w)
+            x = draw(lo - 0.25 * (hi - lo + 1), hi + 0.25 * (hi - lo + 1)) if hi_t != "f64::MAX" else draw(-2.0, 2.0)
+            m.row(fn("clamp"), "A", [T(x), T(lo), T(hi)], [T(rclamp(x, lo, hi))], f"clamp({lo_t}, {hi_t})")
+
+        # clamp_or (A): every literal (lo, hi, default) triple of the spec, over the specials and its edges, then draws.
+        for (lo_t, hi_t, d_t), count in triples:
+            lo, hi, d = (rs.decimal_to(x, w) for x in (lo_t, hi_t, d_t))
+            for x in sp + [lo, hi, t.next_down(lo), t.next_up(hi)]:
+                m.row(fn("clamp_or"), "A", [T(x), T(lo), T(hi), T(d)], [T(rclamp_or(x, lo, hi, d))],
+                      f"clamp_or(x, {lo_t}, {hi_t}, {d_t}), {count} site{'s' if count > 1 else ''}")
+        for _ in range(150):
+            (lo_t, hi_t, d_t), _ = rng.pick(triples)
+            lo, hi, d = (rs.decimal_to(x, w) for x in (lo_t, hi_t, d_t))
+            x = draw(lo - 0.5, hi + 0.5)
+            m.row(fn("clamp_or"), "A", [T(x), T(lo), T(hi), T(d)], [T(rclamp_or(x, lo, hi, d))],
+                  f"clamp_or(x, {lo_t}, {hi_t}, {d_t})")
+
+        # sqrt (B): vector lengths over mood sums of squares, energy's sqrt(Emotion::ALL.len() as f32) = sqrt(6.0).
+        xs = sp + [R(v) for v in (6.0, 3.0, 10.0, 1e6, 0.25, 2.0 ** -20)] + [t.next_up(1.0), t.next_down(1.0)]
+        for x in xs:
+            m.row(fn("sqrt"), "B", [T(x)], [T(rsqrt(t, x))], "sqrt(6.0): energy.rs:223" if x == 6.0 else None)
+        for _ in range(220):
+            x = draw(0.0, 6.0) if rng.unit() < 0.5 else draw_log(-8, 8)
+            m.row(fn("sqrt"), "B", [T(x)], [T(rsqrt(t, x))])
+
+        # ceil (A): damping's sub-step count, `(dt / h_max).ceil()` (mood/damping.rs:66), about whole numbers.
+        xs = list(sp)
+        for k in (0.0, 1.0, 2.0, 3.0, 1023.0, 1024.0, 1025.0, 2.0 ** 22, 2.0 ** 23, 2.0 ** 24):
+            xs += [R(k), t.next_up(R(k)), t.next_down(R(k)), R(k + 0.5), R(-k), t.next_down(R(-k)), R(-k - 0.5)]
+        xs += [draw(0.0, 1100.0) for _ in range(150)] + [draw_log(-3, 6) for _ in range(50)]
+        for x in xs:
+            m.row(fn("ceil"), "A", [T(x)], [T(rceil(x))])
+
+        # round (A): `(v * 2.0).round()` (traits/kind.rs:237) and `(diff as f32 * rate).round()` (profile.rs:266),
+        # about every half, and P1-12's values.
+        p12 = [t.from_bits(b) for b in (0x3EFFFFFF, 0xBEFFFFFF, 0x3F000001, 0x3F7FFFFF, 0x4B000001, 0x4A800001)] \
+            if w == 32 else [t.next_down(0.5), -t.next_down(0.5), t.next_up(0.5), 2.0 ** 52 + 1, 2.0 ** 51 + 0.5]
+        xs = sp + p12
+        for k in range(-5, 6):
+            h = R(k + 0.5)
+            xs += [h, t.next_up(h), t.next_down(h)]
+        xs += [R(mood() * 2.0) for _ in range(150)]
+        xs += [R(R(float(rng.int(-4, 4))) * draw(0.0, 1.0)) for _ in range(100)]
+        for x in xs:
+            m.row(fn("round"), "A", [T(x)], [T(rround(x))])
+
+        # copysign (A): microexpr's `leak_factor.copysign(felt)` (microexpr.rs:90), every sign source, NaN magnitudes.
+        mags = [R(0.3), 1.0, 0.0, -0.0, INF, t.qnan, t.qnan_neg, -1.5]
+        for x in mags:
+            for s in sp:
+                m.row(fn("copysign"), "A", [T(x), T(s)], [T(rcopysign(t, x, s))])
+        for _ in range(150):
+            x, s = draw(0.0, 1.0), draw(-1.0, 1.0)
+            m.row(fn("copysign"), "A", [T(x), T(s)], [T(rcopysign(t, x, s))])
+
+        # powi(2) (B): mood history's variance, `(s.deviation - mean).powi(2)` (mood/history.rs:164), P1-19's values.
+        p19 = [t.from_bits(b) for b in (0x3F8CCCCD, 0x60AD78EC, 0x19416D9A, 0x1A111234, 0x3F800001)] if w == 32 \
+            else [1.1, 1e160, 1e-170, 3e-162, t.next_up(1.0)]
+        for x in sp + p19 + [R(R(draw(0.0, 2.0)) - R(draw(0.0, 2.0))) for _ in range(150)] + \
+                [draw_log(-20, 20) * rng.pick([1.0, -1.0]) for _ in range(70)]:
+            m.row(fn("powi"), "B", [T(x), i(2)], [T(powi(t, x, 2))])
+
+        # total_cmp (A): its key order (P1-16's patterns) and the comparison (mood/memory.rs:92 and :173).
+        keyed = [t.from_bits(b) for b in ((0xFFC00000, 0xFF800000, 0xBF800000, 0x80000001, 0x7F800001, 0x7FC00001)
+                                          if w == 32 else (0xFFF8000000000000, 0xFFF0000000000000,
+                                                           0x8000000000000001, 0x7FF0000000000001, 0x7FF8000000000001))]
+        for x in sp + keyed + [mood() for _ in range(80)]:
+            m.row(fn("total_cmp_key"), "A", [T(x)], [i(total_key(t, x))])
+        for a, b in [(a, b) for a in sp for b in sp] + [(mood(), mood()) for _ in range(200)] + \
+                [(x, x) for x in keyed]:
+            m.row(fn("total_cmp"), "A", [T(a), T(b)], [i(total_cmp(t, a, b))])
+
+        # partial_cmp (A): the comparators' `partial_cmp(..).unwrap_or(Equal)` (None is `n:`; the call site maps it).
+        for a, b in [(a, b) for a in sp for b in sp] + [(mood(), mood()) for _ in range(200)]:
+            c = partial_cmp(a, b)
+            m.row(fn("partial_cmp"), "A", [T(a), T(b)], [g.NONE if c is None else i(c)])
+
+        # exp (C): energy's (-1/tau).exp() and performance, physiology's (-v·0.7).exp() and (-s·0.4).exp(), proximity's
+        # (-3·d/r).exp(); actr's (-lambda·elapsed).exp(), the logistic curve, intuition's sigmoid, microbiology's
+        # pressure (the f64 islands); the subnormal and overflow ends.
+        ends = ([-103.97208, -103.98, -87.33655, 88.72283, 88.7229, -1e-7, -2.0 ** -25, -2.0 ** -24] if w == 32 else
+                [-745.1332191019411, -745.2, -708.4, 709.78, 709.8, -1e-17, -6.43e-9, -1e-300])
+        xs = sp + [R(v) for v in ends]
+        xs += [R(-1.0 / R(tau)) for tau in (60.0, 15.0, 1.0, 7.0, 42.0)]
+        for _ in range(300):
+            k = rng.int(0, 5)
+            if k == 0:
+                x = R(-1.0 / draw(0.5, 120.0))
+            elif k == 1:
+                x = R(-4.0 * draw(-1.5, 1.5))
+            elif k == 2:
+                x = R(R(-draw(0.0, 10.0)) * R(rng.pick([0.7, 0.4])))
+            elif k == 3:
+                x = R(R(-3.0 * draw(0.0, 5.0)) / draw(0.1, 5.0))
+            elif k == 4:
+                x = R(-R(R(0.6931471805599453 / draw(1.0, 1e6)) * draw(0.0, 1e7)))
+            else:
+                x = R(-R(draw(0.1, 20.0) * R(draw(-10.0, 10.0) - draw(-10.0, 10.0))))
+            xs.append(x)
+        xs += [draw(-20.0, 20.0) for _ in range(200)] + [-draw_log(-8, 2.5) for _ in range(200)]
+        for x in xs:
+            m.row(fn("exp"), "C", [T(x)], [T(t.exp(x))])
+
+        # ln (C): the constant receivers 5.0f32.ln() (traits/ocean.rs:135) and (1.0 + 5.0_f32).ln() (physiology.rs:157),
+        # entropy's p.ln() over count ratios (affective.rs:91, traits/ocean.rs:132), (1.0 + v).ln(), actr's n.ln() and
+        # age.ln(), the heart rate's hr.ln() (the f64 islands).
+        xs = sp + [R(v) for v in (5.0, 6.0, 20.0, 1.0 + 2.0 ** -20, 1.0 - 2.0 ** -20, 0.1, 10.0, 1e-30, 1e30)]
+        notes = {5.0: "5.0f32.ln(): traits/ocean.rs:135", 6.0: "(1.0 + 5.0_f32).ln(): physiology.rs:157"}
+        xs += [R(R(float(c)) / R(float(n))) for n in (5, 15) for c in range(1, n + 1)]
+        for _ in range(250):
+            k = rng.int(0, 3)
+            if k == 0:
+                x = R(1.0 + draw(0.0, 10.0))
+            elif k == 1:
+                x = R(float(rng.int(1, 1000000)))
+            elif k == 2:
+                x = draw(20.0, 1000.0)
+            else:
+                x = draw(0.0, 1.0)
+            xs.append(x)
+        xs += [draw_log(-30, 30) for _ in range(250)] + [draw(0.5, 2.0) for _ in range(100)]
+        for x in xs:
+            m.row(fn("ln"), "C", [T(x)], [T(t.log(x))], notes.get(x) if not math.isnan(x) else None)
+
+        # powf (C): environment's `wind_kmh.powf(0.16)` (environment.rs:228, wind_kmh >= 4.8) and intuition's geometric
+        # mean `product.powf(1.0 / count as f32)` (intuition.rs:457, count 1 ... 3), with C99 Annex F's specials and
+        # IEEE 754-2019's signaling NaNs (rpow: pow(sNaN, ±0) and pow(+1, sNaN) are a quiet NaN, not 1); the f64 tier
+        # runs them at binary64.
+        p016 = R(rs.decimal_to("0.16", w))
+        recips = [R(1.0 / R(float(c))) for c in (1, 2, 3)]
+        exps = [0.0, -0.0, 0.5, 1.0, p016, recips[2], 2.0, -1.0, -0.5, 3.0, INF, -INF, t.qnan, t.snan]
+        bases = sp + [R(v) for v in (4.8, 10.0, 0.001, 0.2, 7.5, 100.0)]
+        for a in bases:
+            for b in exps:
+                m.row(fn("powf"), "C", [T(a), T(b)], [T(rpow(t, a, b))])
+        # The signaling rule on two more sNaN patterns, the negative one and the largest payload, so a port that
+        # handled only the +sNaN of the grid fails: pow(sNaN, ±0) and pow(+1, sNaN) for each (M0 part 2a re-verify).
+        for pat in ((0xFF800001, 0x7FBFFFFF) if t.width == 32 else (0xFFF0000000000001, 0x7FF7FFFFFFFFFFFF)):
+            s = NaNBits(pat, t.width)
+            for a, b in ((s, 0.0), (s, -0.0), (1.0, s)):
+                m.row(fn("powf"), "C", [T(a), T(b)], [T(rpow(t, a, b))], "pow with a signaling NaN")
+        for _ in range(300):
+            kmh = R(draw(0.0, 60.0) * R(3.6))
+            kmh = kmh if kmh >= R(4.8) else R(4.8)
+            m.row(fn("powf"), "C", [T(kmh), T(p016)], [T(rpow(t, kmh, p016))], "wind_kmh.powf(0.16)")
+        for _ in range(300):
+            count = rng.int(1, 3)
+            prod = 1.0
+            for _ in range(count):
+                prod = R(prod * draw(0.0, 1.0))
+            e = recips[count - 1]
+            m.row(fn("powf"), "C", [T(prod), T(e)], [T(rpow(t, prod, e))], f"product.powf(1.0 / {count})")
+
+        # Float → integer casts (A): `as i8` after round (traits/kind.rs:237, traits/profile.rs:266) and `as u32`
+        # (mood/damping.rs:66 after ceil and clamp, microexpr.rs:84), P1-08's values and the saturation ends.
+        p08 = [R(v) for v in (127.5, 128.0, 256.0, -128.5, -129.0, -300.0, 2.0, -2.0, -0.9, -3.5, 72.5, 500.0,
+                              1024.0, 2.0 ** 32, 1e10, 127.0, -128.0, 4294967040.0, 0.999)]
+        if w == 32:
+            p08.append(t.from_bits(0x43F9FFFF))
+        else:
+            p08 += [4294967295.0, 4294967295.5, 4294967296.0, 127.99999999999999, -128.99999999999997]
+        xs = sp + p08 + [draw(-300.0, 300.0) for _ in range(100)] + [draw_log(-2, 11) for _ in range(60)]
+        for x in xs:
+            m.row(fn("as_i8"), "A", [T(x)], [i(as_int(x, -128, 127))])
+            m.row(fn("as_u32"), "A", [T(x)], [i(as_int(x, 0, U32_MAX))])
+        for _ in range(120):
+            x = rround(R(mood() * 2.0)) if rng.unit() < 0.5 else rround(R(R(float(rng.int(-4, 4))) * draw(0.0, 1.0)))
+            m.row(fn("as_i8"), "A", [T(x)], [i(as_int(x, -128, 127))], "after round")
+        for _ in range(80):
+            x = rclamp(rceil(R(draw(0.0, 5000.0) / draw_log(-5, 1.7))), 1.0, 1024.0)
+            m.row(fn("as_u32"), "A", [T(x)], [i(as_int(x, 0, U32_MAX))], "damping's step count")
+
+        # Integer → float casts (A): `n as f32` in the f32 tier, `n as f64` in the f64 tier (whose twin it is): lengths
+        # and counts (usize, u32), i8 trait levels, i64 durations, u64 evidence counts; one rounding, ties to even. A
+        # usize or u64 count at or past 2^63 has no f32 helper (none in 2.1.0's library code), so its `as f32` rows stop
+        # below 2^63; `as f64` covers the whole range (_bhv64_of_u64).
+        edges = [0, 1, 2, 3, 15, 64, 1024, 2 ** 24 - 1, 2 ** 24, 2 ** 24 + 1, 2 ** 24 + 3, 2 ** 31, U32_MAX,
+                 2 ** 53 - 1, 2 ** 53, 2 ** 53 + 1, 2 ** 53 + 3, 2 ** 54 + 2 ** 30 + 1, 2 ** 60 + 2 ** 36 + 1, I64_MAX]
+        big = [TWO63, TWO63 + 1024, TWO63 + 1025, TWO63 - 2 ** 31, U64_MAX, U64_MAX - 2 ** 39]
+        for n in range(-128, 128):
+            m.row(f"i8::as_{t.ty}", "A", [i(n)], [T(int_to_float(n, w))])
+        for n in [e for e in edges if e <= U32_MAX] + [rng.int(0, U32_MAX) for _ in range(80)]:
+            m.row(f"u32::as_{t.ty}", "A", [i(n)], [T(int_to_float(n, w))])
+        for n in edges + [-e for e in edges] + [-(1 << 63)] + [rng.int(-(1 << 63), I64_MAX) for _ in range(80)] + \
+                [rng.int(-2 ** 45, 2 ** 45) for _ in range(40)]:
+            m.row(f"i64::as_{t.ty}", "A", [i(n)], [T(int_to_float(n, w))])
+        for ty in ("u64", "usize"):
+            hi = I64_MAX if w == 32 else U64_MAX
+            for n in edges + (big if w == 64 else []) + [rng.int(0, hi) for _ in range(80)] + \
+                    [rng.int(0, 100000) for _ in range(20)]:
+                m.row(f"{ty}::as_{t.ty}", "A", [i(n)], [T(int_to_float(n, w))])
+
+    # ── the f64 islands (binary64 in both tiers) ──
+    rng = Rng(SEED + 1)
+    F, sp = T64.tok, T64.specials()
+    tau = math.tau
+
+    # The decay half-life (C): `2.0f64.powf(-elapsed / self.decay_half_life_secs)` (mood/types.rs:338): elapsed from
+    # microseconds (`us as f64 / 1_000_000.0`), half-lives about the default 300 s, the guards' ends (h = +inf gives
+    # 2^-0 = 1, a subnormal h 2^-inf = +0), and the exponent's own ends; P1-33's pairs.
+    decay_out = []
+    exps = [0.0, -0.0, -1.0, -0.5, -1022.0, -1074.0, -1074.5, -1075.0, -1076.0, -INF, -2.0 ** -60, -5e-324]
+    for e in exps:
+        decay_out.append(rpow(T64, 2.0, e))
+        m.row("f64::powf", "C", [F(2.0), F(e)], [F(decay_out[-1])], "the decay factor 2^e")
+    pairs = [(1.0, INF), (1.0, 5e-324), (1e-6, 300.0), (300.0, 300.0), (600.0, 300.0), (322200.0, 300.0),
+             (322500.0, 300.0)]
+    for _ in range(400):
+        us = rng.int(1, 10 ** rng.int(1, 13))
+        h = rng.pick([300.0, 300.0, 1.0, 60.0, 86400.0, rng.log_uniform(0, 7)])
+        pairs.append((us / 1_000_000.0, h))
+    for el, h in pairs:
+        e = -el / h
+        decay_out.append(rpow(T64, 2.0, e))
+        m.row("f64::powf", "C", [F(2.0), F(e)], [F(decay_out[-1])], f"2.0f64.powf(-{el!r} / {h!r})")
+
+    # sin and cos (C): rhythm's TAU·t / period + offset with t a Unix timestamp (rhythm.rs:91-92), the biorhythm's
+    # TAU·elapsed / period (:239-240), the seasonal TAU·(day - peak) / year (:164-168), circadian's
+    # TAU·(h - 10) / 24 and TAU·(h - 14) / 12 (circadian.rs:162, :165); the specials, wide bands and large arguments.
+    trig_out = []
+    args = sp + [math.pi, math.pi / 2, math.pi / 4, tau, 1e6, 1e22, 2.0 ** 1023, 1e-300]
+    for _ in range(150):
+        t = float(rng.int(1_500_000_000, 2_000_000_000))
+        period = rng.pick([86400.0, 604800.0, 3600.0, 1.0, 60.0, 2592000.0, rng.log_uniform(0, 8)])
+        args.append(tau * t / period + rng.uniform(-math.pi, math.pi))
+        args.append(tau * (rng.int(0, 10 ** 12) / 1000.0) / max(period, 1.0))
+    for _ in range(100):
+        args.append(tau * (float(rng.int(0, 365)) - rng.uniform(0.0, 365.0)) / 365.25)
+        h = rng.uniform(0.0, 24.0)
+        args += [tau * (h - 10.0) / 24.0, tau * (h - 14.0) / 12.0]
+    args += [rng.uniform(-10.0, 10.0) for _ in range(150)] + [rng.log_uniform(-8, 12) * rng.pick([1.0, -1.0])
+                                                               for _ in range(100)]
+    for x in args:
+        s, c = mpfr_ref.sin(x), mpfr_ref.cos(x)
+        trig_out += [s, c]
+        m.row("f64::sin", "C", [F(x)], [F(s)])
+        m.row("f64::cos", "C", [F(x)], [F(c)])
+
+    # rem_euclid (A): circadian's shifted.rem_euclid(24.0) (circadian.rs:145) and atomic_time's
+    # hours.rem_euclid(24.0) (atomic_time.rs:180), P1-14's values; the specials against every divisor kind.
+    xs = sp + [T64.from_bits(b) for b in (0xBCF0000000000000, 0xBCE0000000000000, 0x8000000000000001,
+                                          0x4037FFFFFFFFFFFF, 0xC037FFFFFFFFFFFF)]
+    xs += [25.0, -1.0, -24.0, 48.0, -1e-300, -(2.0 ** -52), 24.0, 23.999999999999996, 1e300, -1e300]
+    xs += [rng.uniform(-16.0, 38.0) for _ in range(200)] + [rng.log_uniform(-6, 12) * rng.pick([1.0, -1.0])
+                                                             for _ in range(150)]
+    xs += [rng.int(-10 ** 12, 10 ** 12) / 1000.0 / 3600.0 for _ in range(100)]
+    for x in xs:
+        m.row("f64::rem_euclid", "A", [F(x), F(24.0)], [F(rem_euclid(x, 24.0))])
+    for x in sp[:16] + [T64.qnan, 5.5, -5.5, 1e300]:
+        for d in (0.0, -0.0, INF, -INF, T64.qnan, -24.0, 3.0, 1.0, 5e-324):
+            m.row("f64::rem_euclid", "A", [F(x), F(d)], [F(rem_euclid(x, d))])
+
+    # The crossings (A): Rust's `x as f64` / `f64::from(x)` from f32 (exact; circadian.rs:144, preference.rs:275, the
+    # bridges) and `x as f32` from f64 (one rounding to nearest even; 28 sites: the bridges, the decay factor, rhythm's
+    # and circadian's waves, belief's ratios), P1-24's values.
+    rng = Rng(SEED + 2)
+    for x in T32.specials() + [f32(0.1), f32(1.0 / 3.0), T32.from_bits(0x3DCCCCCD)] + \
+            [f32(rng.uniform(-1.5, 1.5)) for _ in range(100)] + [f32(rng.log_uniform(-40, 38)) for _ in range(60)]:
+        m.row("f32::as_f64", "A", [T32.tok(x)], [g.f(x) if x == x else T64.tok(NAN)])
+    xs = T64.specials() + [T64.from_bits(b) for b in (0x47EFFFFFEFFFFFFF, 0x47EFFFFFF0000000, 0xC7EFFFFFF0000000,
+                                                      0x36A0000000000000, 0xB6A0000000000000, 0x36A8000000000000,
+                                                      0x3690000000000000, 0x380FFFFFC0000000, 0x380FFFFFE0000000,
+                                                      0x3FB999999999999A)]
+    xs += [-1e300, -1e-50, -1e-40, 0.1, 1.0 / 3.0, F32_MAX, 3.4028235677973366e38, 3.402823669209385e38, 1e-46, 7e-46]
+    xs += decay_out[::3] + trig_out[::4]
+    xs += [rng.uniform(0.0, 1.0) / rng.uniform(0.5, 1.0) for _ in range(100)]
+    xs += [rng.log_uniform(-46, 39) * rng.pick([1.0, -1.0]) for _ in range(200)]
+    for x in xs:
+        m.row("f64::as_f32", "A", [F(x)], [T32.tok(f32(x))])
+    return m
+
+
+# ── midpoints: the binary32 arguments crf32's tie-break decides ──
+
+MIDPOINTS32 = HERE / "midpoints32.tsv"
+# name → (the row's fn, MPFR's name, the binary64 reference, the binary32 reference).
+MID_FNS = {"exp": ("f32::exp", "exp", mpfr_ref.exp, mpfr_ref.expf),
+           "ln": ("f32::ln", "log", mpfr_ref.log, mpfr_ref.logf),
+           "powf": ("f32::powf", "pow", mpfr_ref.pow, mpfr_ref.powf)}
+# Each scan's key (a function, or powf at one exponent's binary32 bits) and the arguments it walks: every finite binary32
+# for exp, every positive finite one (subnormals included, +0 not) for ln and for powf's base.
+MID_SCANS = {"exp": 2 * 255 * (1 << 23), "ln": 0x7F7FFFFF, "powf@0x3e23d70a": 0x7F7FFFFF,
+             "powf@0x3eaaaaab": 0x7F7FFFFF}
+
+
+def read_lf(path):
+    """A committed input's text: UTF-8, LF only (a CR is refused, never translated)."""
+    text = path.read_bytes().decode("utf-8")
+    if "\r" in text:
+        raise SystemExit(f"gen: {path} has a CR byte; its lines end in LF only")
+    return text
+
+
+def midpoints32():
+    """Probe P2's list (scripts/oracle/midpoints32.tsv), checked: [(name, [binary32 arguments], binary64 bits, binary32
+    bits, plain narrowing's bits, side)] for every binary32 argument of the f32 tier's narrowed functions whose correctly
+    rounded binary64 result is exactly a binary32 midpoint, the only arguments where src/crf32.cyr's narrowing takes its
+    accurate tie-break. For each row: the listed binary64 is MPFR's and a binary32 midpoint; the listed binary32 is
+    MPFR's correctly rounded binary32 and the midpoint's neighbour on the exact value's side, which the tiny quotient
+    (v − y) / ulp(y), at 512 and 256 bits, gives (non-zero, below one half, one sign at both precisions); and the listed
+    plain narrowing (`f32_from(y)`, ties to even, `right` or `wrong`) is what ties to even give. Each scan's row count
+    and argument count must match its `count` line, and powf's exponents must be bhava's (0.16 and 1/3 as binary32), so
+    a stale or mistyped list stops gen."""
+    out, counts = [], {}
+    p016, third = rs.decimal_to("0.16", 32), f32(1.0 / 3.0)
+    exps = {"0x3e23d70a": p016, "0x3eaaaaab": third}
+    if {k: g.bits32(v) for k, v in exps.items()} != {k: int(k, 16) for k in exps}:
+        raise SystemExit("gen: midpoints32.tsv: bhava's powf exponents are not 0x3e23d70a and 0x3eaaaaab")
+    for line in read_lf(MIDPOINTS32).split("\n"):
+        if not line or line.startswith("#"):
+            continue
+        f = line.split("\t")
+        if f[0] == "count":
+            if len(f) != 4 or f[1] in counts:
+                raise SystemExit(f"gen: midpoints32.tsv: bad count line {line!r}")
+            counts[f[1]] = (int(f[2]), int(f[3]))
+            continue
+        if len(f) != 5 or f[0] not in MID_FNS or f[4] not in ("right", "wrong"):
+            raise SystemExit(f"gen: midpoints32.tsv: bad row {line!r}")
+        name, argtext, ytext, rtext, plain_text = f
+        _, mname, ref64, ref32 = MID_FNS[name]
+        abits = [int(a, 16) for a in argtext.split(",")]
+        args = [g.from_bits32(b) for b in abits]
+        key = name if name != "powf" else f"powf@{argtext.split(',')[1]}"
+        if len(args) != (2 if name == "powf" else 1) or (name == "powf" and args[1] != exps.get(argtext.split(",")[1])):
+            raise SystemExit(f"gen: midpoints32.tsv: {line!r} is not one of bhava's calls")
+        if not all(math.isfinite(a) for a in args) or (name != "exp" and not args[0] > 0):
+            raise SystemExit(f"gen: midpoints32.tsv: {line!r} is outside its scan")
+        y, yb, rb = ref64(*args), int(ytext, 16), int(rtext, 16)
+        if g.bits(y) != yb:
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}) is 0x{g.bits(y):016x} at binary64, not {ytext}")
+        near = f32(y)  # a midpoint rounds to one of its two binary32 neighbours; the other is one step toward y
+        other = T32.next_up(near) if near < y else T32.next_down(near)
+        if near == y or Fraction(near) + Fraction(other) != 2 * Fraction(y):
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}) = {ytext} is not a binary32 midpoint")
+        r = ref32(*args)
+        if g.bits32(r) != rb:
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}) lists {rtext}, MPFR gives 0x{g.bits32(r):08x}")
+        q512, q256 = mpfr_ref.excess(mname, args, y, 512), mpfr_ref.excess(mname, args, y, 256)
+        if q512 == 0 or (q512 > 0) != (q256 > 0) or not abs(q512) < 0.5:
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}): the side (v - y) / ulp(y) = {q512!r} decides "
+                             f"nothing")
+        if (Fraction(r) > Fraction(y)) != (q512 > 0):
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}): 0x{rb:08x} is not the neighbour on the exact "
+                             f"value's side")
+        plain = g.bits32(near)
+        if (plain != rb) != (plain_text == "wrong"):
+            raise SystemExit(f"gen: midpoints32.tsv: {name}({argtext}): plain narrowing gives 0x{plain:08x}, so it is "
+                             f"{'wrong' if plain != rb else 'right'}, not {plain_text}")
+        out.append((name, key, args, yb, rb, plain, q512))
+    if set(counts) != set(MID_SCANS):
+        raise SystemExit(f"gen: midpoints32.tsv: count lines {sorted(counts)}, want {sorted(MID_SCANS)}")
+    for key, (n, scanned) in counts.items():
+        rows = sum(1 for row in out if row[1] == key)
+        if rows != n or scanned != MID_SCANS[key]:
+            raise SystemExit(f"gen: midpoints32.tsv: {key}: {rows} rows and {MID_SCANS[key]} arguments, count line "
+                             f"{n} and {scanned}")
+    return out
+
+
+def midpoint_rows():
+    """tests/golden/midpoints.tsv (jantu's form): every argument of midpoints32(), class C, its output MPFR's correctly
+    rounded binary32. The note gives the binary64 midpoint, the exact value's side and plain narrowing's result."""
+    m = g.Module("midpoints")
+    for name, _, args, yb, rb, plain, q in midpoints32():
+        side = "above" if q > 0 else "below"
+        verdict = "wrong" if plain != rb else "right"
+        m.row(MID_FNS[name][0], "C", [g.g(a) for a in args], [g.gbits(rb)],
+              f"binary64 result 0x{yb:016x} is a binary32 midpoint (P2); the exact value lies {side} it, so plain "
+              f"narrowing's 0x{plain:08x} is {verdict}")
+    return m
+
+
+MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows)]
+
+
+# ── src/main.cyr's include block ──
+
+MAIN_BEGIN = "# ── GENERATED by scripts/oracle/gen.py: [lib]'s list, in order. Do not edit between these lines. ──"
+MAIN_END = "# ── end of the generated list ──"
+
+
+def lf(text):
+    """text with every CRLF and lone CR made LF (a generated file's line ends)."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def main_text(root, files):
+    """src/main.cyr with its include block current: [lib]'s list between MAIN_BEGIN and MAIN_END, so `cyrius build
+    src/main.cyr` compiles every module of the library warning-free and `cyrius vet src/main.cyr` vets each. Each listed
+    file must exist, or be one this run generates (src/constants.cyr, before the first --write). The file is read as
+    bytes; its hand-written lines are kept, with LF line ends (a CR anywhere is reported by --check and repaired by
+    --write)."""
+    path = root / "src" / "main.cyr"
+    if not path.is_file():
+        raise SystemExit("gen: src/main.cyr is missing (it is hand-written outside its generated block; restore it)")
+    text = lf(path.read_bytes().decode("utf-8"))
+    if text.startswith("﻿"):
+        # A byte-order mark breaks the build while the block still compares equal: drop it, as a CR is dropped, so
+        # --check reports src/main.cyr as differing and --write repairs it.
+        text = text[1:]
+    if text.count(MAIN_BEGIN) != 1 or text.count(MAIN_END) != 1:
+        raise SystemExit("gen: src/main.cyr needs exactly one pair of generated-list markers")
+    head, rest = text.split(MAIN_BEGIN, 1)
+    tail = rest.split(MAIN_END, 1)[1]
+    paths = lib_paths(root)
+    for p in paths:
+        if not (root / p).is_file() and p not in files:
+            raise SystemExit(f"gen: [lib] lists {p}, which does not exist")
+    block = "\n".join(f'include "{p}"' for p in paths)
+    return head + MAIN_BEGIN + "\n" + block + "\n" + MAIN_END + tail
+
+
+def lib_paths(root):
+    """[lib]'s module list, in order, from cyrius.cyml (comments dropped; the list ends at the next section)."""
+    lines = (root / "cyrius.cyml").read_bytes().decode("utf-8").splitlines()
+    try:
+        start = next(k for k, ln in enumerate(lines) if ln.strip() == "[lib]")
+    except StopIteration:
+        raise SystemExit("gen: cyrius.cyml has no [lib] section") from None
+    body = []
+    for ln in lines[start + 1:]:
+        if re.match(r"\s*\[[\w.]+\]\s*(#.*)?$", ln):
+            break
+        code = ln.split("#", 1)[0].strip()
+        if code:
+            body.append(code)
+    m = re.match(r"modules\s*=\s*\[(.*)\]\s*$", " ".join(body), re.S)
+    paths = re.findall(r'"(src/[^"]+\.cyr)"', m.group(1)) if m else []
+    if not paths:
+        raise SystemExit("gen: cyrius.cyml's [lib] modules list is empty or unreadable")
+    return paths
+
+
+# ── the run ──
+
+def self_checks(root):
+    """Every self-check, before anything is generated: golden.py's, mpfr_ref.py's, rustsrc.py's (on this root's spec),
+    this file's models, and the literal check (port plan §6.1, P1-39). Returns the summary line, which names the host's
+    MPFR release."""
+    ng = g.self_test()
+    mpfr_ref.self_checks()
+    rs.set_root(root)
+    if not rs.SPEC.is_dir():
+        raise SystemExit(f"gen: no spec at {rs.SPEC}")
+    nr = rs.self_test()
+    nm = model_checks()
+    bad = rs.double_rounding_literals()
+    if bad:
+        raise SystemExit(f"gen: literal check (port plan §6.1, P1-39): literals that double-round through binary64 "
+                         f"need bit patterns: {bad}")
+    return (f"gen: self-checks pass (golden {ng}, mpfr_ref with MPFR {MPFR}, rustsrc {nr}, models {nm}); literal check "
+            f"(port plan §6.1, P1-39): {len(rs.literal_texts())} literal texts, none double-rounds through binary64")
+
+
+def outputs(root):
+    """{relative path: bytes} of every generated file: UTF-8, LF line ends."""
+    out = {}
+    for name, build in MODULES:
+        out[f"tests/golden/{name}.tsv"] = build().render(REGENERATE)
+    out["tests/golden/modules.txt"] = (
+        "# bhava golden corpus: one module per line; tests/parity.tcyr replays each\n"
+        + "".join(f"{name}\n" for name, _ in MODULES))
+    out["src/constants.cyr"] = constants_data()
+    out["tests/parity_const.cyr"] = parity_const()
+    out["src/main.cyr"] = main_text(root, out)
+    for p, text in out.items():
+        if "\r" in text:
+            raise SystemExit(f"gen: {p} would carry a CR byte")
+    return {p: text.encode("utf-8") for p, text in out.items()}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+DIGESTS_MPFR = re.compile(r"# MPFR (\d+\.\d+\.\d+[\w.-]*) wrote these\.")
+
+
+def read_digests(data):
+    """({path: sha256}, the MPFR release digests.txt's comment names, or None) of digests.txt's bytes."""
+    d, release = {}, None
+    for line in data.decode("utf-8").split("\n"):
+        m = DIGESTS_MPFR.match(line)
+        if m:
+            release = m.group(1)
+        if line and not line.startswith("#"):
+            parts = line.split("  ", 1)
+            if len(parts) == 2:
+                d[parts[1]] = parts[0]
+    return d, release
+
+
+def digests_text(files, release=None):
+    """digests.txt's bytes: the comment (naming the MPFR release that wrote it, the host's by default), then one sha256
+    per golden file."""
+    release = release or MPFR
+    lines = ["# sha256 of each generated golden file (D2: the corpus is not committed). gen.py --check requires each one",
+             "# on disk and the one it regenerates to match its line here, and this file to be exactly what --digests",
+             "# writes. The golden files name no MPFR release, so the digests depend on the values alone.",
+             f"# MPFR {release} wrote these. Regenerate after a reviewed change only: "
+             "python3 -I -B scripts/oracle/gen.py --digests ."]
+    lines += [f"{digest(data)}  {p}" for p, data in sorted(files.items()) if p.startswith("tests/golden/")]
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def row_counts(files):
+    """{(module, fn, class): rows} of the golden files."""
+    out = {}
+    for p, data in files.items():
+        if not p.endswith(".tsv"):
+            continue
+        mod = p.rsplit("/", 1)[1][:-4]
+        for line in data.decode("utf-8").split("\n"):
+            if line and not line.startswith("#"):
+                f = line.split("\t", 2)
+                out[(mod, f[0], f[1])] = out.get((mod, f[0], f[1]), 0) + 1
+    return out
+
+
+def check(root, files):
+    """--check: the number of differences, each printed. For every golden file, the corpus regenerated in memory, the
+    file on disk and digests.txt must give one digest (drift of the models or the reference; a missing, edited or stale
+    file); every other generated file must be byte-identical on disk; digests.txt must be exactly what --digests writes
+    (the MPFR release in its comment aside: another release that gives these digests gives the same values); and
+    tests/golden/ holds only what gen.py writes."""
+    path = root / DIGESTS_REL
+    if not path.is_file():
+        print(f"gen --check: {DIGESTS_REL} is missing (run --digests after review)")
+        return 1
+    raw = path.read_bytes()
+    want, release = read_digests(raw)
+    bad = 0
+    for p, data in sorted(files.items()):
+        disk = root / p
+        if p.startswith("tests/golden/"):
+            mem = digest(data)
+            if want.get(p) != mem:
+                print(f"gen --check: {p}: the regenerated file's digest differs from {DIGESTS_REL} (the models or the "
+                      f"reference changed: review, then --digests)")
+                bad += 1
+            if not disk.is_file():
+                print(f"gen --check: {p} is missing, run --write")
+                bad += 1
+            elif digest(disk.read_bytes()) != mem:
+                print(f"gen --check: {p} on disk is not what gen.py writes (edited or stale: run --write)")
+                bad += 1
+        elif not disk.is_file() or disk.read_bytes() != data:
+            print(f"gen --check: {p} is not current (run --write)")
+            bad += 1
+    for p in sorted(set(want) - set(files)):
+        print(f"gen --check: {DIGESTS_REL} lists {p}, which gen.py no longer writes")
+        bad += 1
+    if raw != digests_text(files, release):
+        print(f"gen --check: {DIGESTS_REL} is not exactly what --digests writes")
+        bad += 1
+    elif release != MPFR:
+        print(f"gen --check: note: {DIGESTS_REL} was written with MPFR {release}; this host has {MPFR}, and its digests "
+              f"agree")
+    golden_dir = root / "tests" / "golden"
+    if golden_dir.is_dir():
+        for p in sorted(golden_dir.iterdir()):
+            rel = f"tests/golden/{p.name}"
+            if rel not in files:
+                print(f"gen --check: {rel} is not a file gen.py writes (bhava's reference is accurate: no .cr.tsv)")
+                bad += 1
+    return bad
+
+
+def main(argv):
+    if len(argv) != 3 or argv[1] not in ("--write", "--check", "--digests"):
+        print(__doc__)
+        return 2
+    root = pathlib.Path(argv[2]).resolve()
+    if not (root / "cyrius.cyml").is_file() or not (root / "rust-old").is_dir():
+        print(f"gen: {root} is not bhava's repo root (no cyrius.cyml or rust-old/)", file=sys.stderr)
+        return 2
+    print(self_checks(root))
+    files = outputs(root)
+    rows = sum(row_counts(files).values())
+    if argv[1] == "--write":
+        changed = []
+        for p, data in files.items():
+            dst = root / p
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            if not dst.is_file() or dst.read_bytes() != data:
+                dst.write_bytes(data)
+                changed.append(p)
+        for p in changed:
+            print(f"gen: wrote {p}")
+        print(f"gen: {len(files)} files current, {len(changed)} rewritten ({rows} golden rows)")
+        return 0
+    if argv[1] == "--digests":
+        (root / DIGESTS_REL).write_bytes(digests_text(files))
+        print(f"gen: wrote {DIGESTS_REL} (MPFR {MPFR})")
+        return 0
+    bad = check(root, files)
+    print(f"gen --check: {len(files)} files, {rows} golden rows, {bad} differences")
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

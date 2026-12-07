@@ -1,0 +1,54 @@
+# Probe P2's binary32 midpoints (port plan §5 step 9; ADR 010): every binary32 argument of the f32 tier's narrowed
+# functions whose correctly rounded binary64 result is exactly a binary32 midpoint. These are the only arguments where
+# src/crf32.cyr's narrowing takes its accurate tie-break (`_bhv_f32_is_mid`, then `_bhv_*_side`). gen.py reads this
+# file, checks every column against MPFR, and writes each row as a class-C row of tests/golden/midpoints.tsv, so the
+# parity harness gates the tie-break on every target.
+#
+# Found 2026-12-07 on x86_64 ELF (Cyrius 6.7.18) by an exhaustive scan over this bundle's kimiya functions
+# (`_bhv_km_cr_exp`, `_bhv_km_cr_ln` and `_bhv_km_cr_pow` of src/crmath.cyr), one -D build per scan, the four run in
+# parallel. Each scan walked every argument of its domain, widened it with `f32_to`, and kept each argument whose
+# binary64 result `_bhv_f32_is_mid` flags. The scan program follows sharira's scripts/probes/p3_midpoints.cyr, with
+# bhava's names and the two powf scans added; probe P2 is to commit it.
+# - exp: all 4,278,190,080 finite binary32 arguments (122 s). There are no midpoints, so `_bhv_cr_expf` never needs
+#   its tie-break.
+# - ln: all 2,139,095,039 positive finite binary32 arguments, subnormals included (142 s). There are 8, the same 8 as
+#   sharira 2.1.1's probe P3 (sharira scripts/oracle/midpoints32.tsv).
+# - powf: bhava's two scanned exponents are binary32 0.16 (0x3E23D70A, environment.rs:228's `wind_kmh.powf(0.16)`) and
+#   binary32 1/3 (0x3EAAAAAB, intuition.rs:457's `powf(1.0 / count as f32)` with count 3). Each scan walked all
+#   2,139,095,039 positive finite bases (366 s each) and found 5. The other bases give no midpoints: a negative base
+#   with these exponents gives NaN, ±0 gives +0, and +inf gives +inf. intuition's counts 1 and 2 need no scan. x^1 is
+#   x, a binary32. x^(1/2) is the square root, which never lands on a binary32 midpoint in binary64, because
+#   53 >= 2·24 + 2.
+# - The f64 tier narrows nothing. An f64 island's `as f32` rounds twice in the spec too (src/crf32.cyr's header).
+# Re-verified with MPFR 4.2.2 (scratch, 2026-12-07). Each binary64 is MPFR's correctly rounded value and a binary32
+# midpoint. Each binary32 is MPFR's correctly rounded binary32, the midpoint's neighbour on the exact value's side. The
+# tiny quotient (v − y) / ulp(y), at 256, 512 and 1024 bits, has one sign at all three, is non-zero, and lies between
+# 0.030 and 0.499 in magnitude. gen.py re-derives all of this at 256 and 512 bits on every run.
+# Plain narrowing (`f32_from(y)`, ties to even) gives the wrong binary32 on 9 of the 18 rows: ln 5 of 8, powf 1 of 5
+# at 0.16, and 3 of 5 at 1/3. gen.py checks each `right` / `wrong` below.
+#
+# count lines: count <TAB> scan <TAB> midpoints <TAB> arguments scanned
+# rows: fn <TAB> argument (binary32 bits; powf: base,exponent) <TAB> binary64 result (bits, a binary32 midpoint)
+#       <TAB> binary32 result (correctly rounded) <TAB> plain narrowing of the binary64 (right or wrong)
+count	exp	0	4278190080
+count	ln	8	2139095039
+count	powf@0x3e23d70a	5	2139095039
+count	powf@0x3eaaaaab	5	2139095039
+ln	0x1f116ab8	0xc04676a7b0000000	0xc233b53e	right
+ln	0x3c413d3a	0xc011c2b1f0000000	0xc08e158f	wrong
+ln	0x41178feb	0x4001fcbcf0000000	0x400fe5e7	wrong
+ln	0x4c5d65a5	0x4031e06950000000	0x418f034b	wrong
+ln	0x4d604ebe	0x403346a570000000	0x419a352c	right
+ln	0x65d890d3	0x404a9a3f10000000	0x4254d1f9	wrong
+ln	0x66a8c860	0x404b2bc8b0000000	0x42595e46	right
+ln	0x6f31a8ec	0x40508b5110000000	0x42845a89	wrong
+powf	0x056a8b5e,0x3e23d70a	0x3ec5675f90000000	0x362b3afc	right
+powf	0x1416a3f7,0x3e23d70a	0x3f115bd9f0000000	0x388adecf	wrong
+powf	0x50d630a7,0x3e23d70a	0x404791c050000000	0x423c8e02	right
+powf	0x5ade2315,0x3e23d70a	0x407b3b7a50000000	0x43d9dbd2	right
+powf	0x5d1ab4d7,0x3e23d70a	0x40865fb510000000	0x4432fda8	right
+powf	0x13874d6d,0x3eaaaaab	0x3e19df5bb0000000	0x30cefadd	wrong
+powf	0x3ffd702c,0x3eaaaaab	0x3ff4175d50000000	0x3fa0baeb	wrong
+powf	0x46528e00,0x3eaaaaab	0x4037cbee50000000	0x41be5f73	wrong
+powf	0x5d283b84,0x3eaaaaab	0x412bd23010000000	0x495e9180	right
+powf	0x76dcf063,0x3eaaaaab	0x423e778490000000	0x51f3bc24	right

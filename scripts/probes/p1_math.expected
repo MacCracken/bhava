@@ -1,0 +1,435 @@
+P1-01.01 f64_max(NaN, 1) = 0x3ff0000000000000
+P1-01.02 f64_max(1, NaN) = 0x7ff8000000000000
+P1-01.03 f64_min(NaN, 1) = 0x3ff0000000000000
+P1-01.04 f64_min(1, NaN) = 0x7ff8000000000000
+P1-01.05 f64_max(NaN, NaN payload 1) = 0x7ff8000000000001
+P1-01.06 f64_max(-inf, NaN) = 0x7ff8000000000000
+P1-01.07 f64_max(NaN, -inf) = 0xfff0000000000000
+P1-01.08 f64_max(sNaN, 1) = 0x3ff0000000000000
+P1-01.09 f64_min(-NaN, 0.5) = 0x3fe0000000000000
+P1-01.10 f64_min(0.5, -NaN) = 0xfff8000000000000
+P1-01.11 f64_max(NaN, 0) (x.max(0.0)) = 0x0000000000000000
+P1-01.12 f64_max(0, NaN), a fold's NaN = 0x7ff8000000000000
+P1-01.13 f64_max(1, 2) = 0x4000000000000000
+P1-01.14 f64_min(-1, -2) = 0xc000000000000000
+P1-01.15 f64_max(+inf, 1) = 0x7ff0000000000000
+P1-02.01 f64_max(+0, -0) = 0x8000000000000000
+P1-02.02 f64_max(-0, +0) = 0x0000000000000000
+P1-02.03 f64_min(+0, -0) = 0x8000000000000000
+P1-02.04 f64_min(-0, +0) = 0x0000000000000000
+P1-03.01 f64_clamp(NaN, 0, 1) = 0x7ff8000000000000
+P1-03.02 f64_clamp(-NaN payload 1, 0, 1) = 0xfff8000000000001
+P1-03.03 f64_clamp(+inf, 0, 1) = 0x3ff0000000000000
+P1-03.04 f64_clamp(-inf, 0, 1) = 0x0000000000000000
+P1-03.05 f64_clamp(-inf, -1, 1) = 0xbff0000000000000
+P1-03.06 f64_clamp(-0, +0, 1) = 0x8000000000000000
+P1-03.07 f64_clamp(+0, -0, 1) = 0x0000000000000000
+P1-03.08 f64_clamp(2, 0, 1) = 0x3ff0000000000000
+P1-03.09 f64_clamp(-1, 0, 1) = 0x0000000000000000
+P1-03.10 f64_clamp(1 + ulp, 0, 1) = 0x3ff0000000000000
+P1-03.11 f64_clamp(+inf, 0, f64::MAX) = 0x7fefffffffffffff
+P1-04.01 f64 NaN > 0.0 = 0
+P1-04.02 f64 NaN < 0.0 = 0
+P1-04.03 f64 NaN >= 0.0 = 0
+P1-04.04 f64 NaN <= 0.0 = 0
+P1-04.05 f64 NaN == 0.0 = 0
+P1-04.06 f64 NaN != 0.0 = 1
+P1-04.07 f64 NaN == NaN = 0
+P1-04.08 f64 NaN != NaN = 1
+P1-04.09 f64 sNaN != sNaN = 1
+P1-04.10 f64 -NaN payload 1 != itself = 1
+P1-04.11 f64 -NaN < +inf = 0
+P1-04.12 f64 +0 == -0 = 1
+P1-04.13 f64 -0 < +0 = 0
+P1-04.14 f64 -0 <= +0 = 1
+P1-04.15 f64 smallest subnormal > 0.0 = 1
+P1-04.16 f64 -inf < -f64::MAX = 1
+P1-04.17 f64_eq(NaN, NaN) = 0
+P1-04.18 f64_lt(NaN, 0) = 0
+P1-04.19 f64_gt(NaN, 0) = 0
+P1-04.20 f64_le(NaN, 0) = 0
+P1-04.21 f64_ge(NaN, 0) = 0
+P1-04.22 f64_eq(+0, -0) = 1
+P1-04.23 f64_lt(-0, +0) = 0
+P1-04.24 f64_neg(+0) == +0, a builtin compared directly = 1
+P1-04.25 f64_neg(1) < f64_neg(2), builtins compared directly = 0
+P1-04.26 if (x) takes the branch for x -0.0 = 1
+P1-04.27 f32 NaN > +0 = 0
+P1-04.28 f32 NaN < +0 = 0
+P1-04.29 f32 NaN >= +0 = 0
+P1-04.30 f32 NaN <= +0 = 0
+P1-04.31 f32 NaN == NaN = 0
+P1-04.32 f32 NaN != NaN = 1
+P1-04.33 f32 sNaN != sNaN = 1
+P1-04.34 f32 +0 == -0 = 1
+P1-04.35 f32 -0 < +0 = 0
+P1-04.36 f32 -0 <= +0 = 1
+P1-04.37 f32 smallest subnormal > +0 = 1
+P1-04.38 f32 0.25 < f32_from(0.5) = 1
+P1-04.39 f32 f32_from(0.5) > 0.25, builtin on the left = 1
+P1-04.40 f32 0.25 < 0.5, an f64 literal on the right (no warning) = 0
+P1-04.41 f32 -1.0 < 0.0, an f64 literal 0.0 on the right = 1
+P1-06.01 f32 0x00000000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.02 f32 0x80000000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.03 f32 0x00000001 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.04 f32 0x007fffff [x!=x nan finite infinite] = 0 0 1 0
+P1-06.05 f32 0x00800000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.06 f32 0x7f7fffff [x!=x nan finite infinite] = 0 0 1 0
+P1-06.07 f32 0xff7fffff [x!=x nan finite infinite] = 0 0 1 0
+P1-06.08 f32 0x7f800000 [x!=x nan finite infinite] = 0 0 0 1
+P1-06.09 f32 0xff800000 [x!=x nan finite infinite] = 0 0 0 1
+P1-06.10 f32 0x7f800001 [x!=x nan finite infinite] = 1 1 0 0
+P1-06.11 f32 0x7fc00000 [x!=x nan finite infinite] = 1 1 0 0
+P1-06.12 f32 0xffc00000 [x!=x nan finite infinite] = 1 1 0 0
+P1-06.13 f32 0x7fffffff [x!=x nan finite infinite] = 1 1 0 0
+P1-06.14 f32 0xffffffff [x!=x nan finite infinite] = 1 1 0 0
+P1-06.15 f64 0x0000000000000000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.16 f64 0x8000000000000000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.17 f64 0x0000000000000001 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.18 f64 0x0010000000000000 [x!=x nan finite infinite] = 0 0 1 0
+P1-06.19 f64 0x7fefffffffffffff [x!=x nan finite infinite] = 0 0 1 0
+P1-06.20 f64 0x7ff0000000000000 [x!=x nan finite infinite] = 0 0 0 1
+P1-06.21 f64 0xfff0000000000000 [x!=x nan finite infinite] = 0 0 0 1
+P1-06.22 f64 0x7ff0000000000001 [x!=x nan finite infinite] = 1 1 0 0
+P1-06.23 f64 0x7ff8000000000000 [x!=x nan finite infinite] = 1 1 0 0
+P1-06.24 f64 0xfff8000000000001 [x!=x nan finite infinite] = 1 1 0 0
+P1-07.01 f64 0 / 0 = 0xfff8000000000000
+P1-07.02 f64 inf - inf = 0xfff8000000000000
+P1-07.03 f64 0 * inf = 0xfff8000000000000
+P1-07.04 f64 inf / inf = 0xfff8000000000000
+P1-07.05 f64_sqrt(-1) = 0xfff8000000000000
+P1-07.06 f64_sqrt(-inf) = 0xfff8000000000000
+P1-07.07 f32 0 / 0 = 0xffc00000
+P1-07.08 f32 inf - inf = 0xffc00000
+P1-07.09 f32 0 * inf = 0xffc00000
+P1-07.10 f32_from(f64_sqrt(-1)), _bhv_sqrt's form = 0xffc00000
+P1-07.11 f64 NaN * 0.5 = 0x7ff8000000000000
+P1-07.12 f64 -NaN + 1 = 0xfff8000000000000
+P1-07.13 f64 NaN payload 1 + 1 = 0x7ff8000000000001
+P1-07.14 f64 1 + NaN payload 1 = 0x7ff8000000000001
+P1-07.15 f64 sNaN + 0 (quieted) = 0x7ff8000000000001
+P1-07.16 f32 NaN * 0.5 = 0x7fc00000
+P1-07.17 f32 -NaN + 1 = 0xffc00000
+P1-07.18 f32 NaN payload 1 + 1 = 0x7fc00001
+P1-07.19 f32 sNaN + 0 (quieted) = 0x7fc00001
+P1-07.20 f64 -x for x NaN (unary minus) = 0xfff8000000000000
+P1-07.21 f64_neg(NaN payload 1) = 0xfff8000000000001
+P1-07.22 f64_abs(-NaN payload 1) = 0x7ff8000000000001
+P1-07.23 f32 -x for x NaN (unary minus) = 0xffc00000
+P1-07.24 f64_sqrt(-0) = 0x8000000000000000
+P1-07.25 f64_sqrt(NaN payload 1) = 0x7ff8000000000001
+P1-07.26 f64_sqrt(-NaN payload 1) = 0xfff8000000000001
+P1-08.01 f64_to(NaN) = 0
+P1-08.02 f64_to(-NaN payload 1) = 0
+P1-08.03 f64_to(+inf) = 9223372036854775807
+P1-08.04 f64_to(-inf) = -9223372036854775808
+P1-08.05 f64_to(2^63) = 9223372036854775807
+P1-08.06 f64_to(2^63 - 1024) = 9223372036854774784
+P1-08.07 f64_to(-2^63) = -9223372036854775808
+P1-08.08 f64_to(-2^63 - 2048) = -9223372036854775808
+P1-08.09 f64_to(1e21) = 9223372036854775807
+P1-08.10 f64_to(-1e21) = -9223372036854775808
+P1-08.11 f64_to(0.5) = 0
+P1-08.12 f64_to(-0.5) = 0
+P1-08.13 f64_to(1.5) = 1
+P1-08.14 f64_to(-1.5) = -1
+P1-08.15 f64_to(2.5) = 2
+P1-08.16 f64_to(-2.5) = -2
+P1-08.17 f64_to(-0) = 0
+P1-08.18 f64_to(0.9999999999999999) = 0
+P1-08.19 f64_to(f32_to(0x43f9ffff)), 499.99997f = 499
+P1-08.20 u32 local of f64_to(NaN) = 0
+P1-08.21 u32 local of f64_to(+inf) = 4294967295
+P1-08.22 u32 local of f64_to(-inf) = 0
+P1-08.23 u32 local of f64_to(-0.9) = 0
+P1-08.24 u32 local of f64_to(-3.5) = 4294967293
+P1-08.25 u32 local of f64_to(72.5) = 72
+P1-08.26 u32 local of f64_to(1024.0) = 1024
+P1-08.27 u32 local of f64_to(2^32) = 0
+P1-08.28 u32 local of f64_to(1e10) = 1410065408
+P1-08.29 i8 local of f64_to(NaN) = 0
+P1-08.30 i8 local of f64_to(127.5) = 127
+P1-08.31 i8 local of f64_to(128.0) = -128
+P1-08.32 i8 local of f64_to(256.0) = 0
+P1-08.33 i8 local of f64_to(-128.5) = -128
+P1-08.34 i8 local of f64_to(-129.0) = 127
+P1-08.35 i8 local of f64_to(-300.0) = -44
+P1-08.36 i8 local of f64_to(+inf) = -1
+P1-08.37 i8 local of f64_to(-inf) = 0
+P1-08.38 i8 local of f64_to(-0) = 0
+P1-08.39 i8 local of f64_to(-2.0) = -2
+P1-09.01 2^62 * 4 (wrapping) = 0
+P1-09.02 2^61 * 4 (wrapping) = -9223372036854775808
+P1-09.03 i64::MAX + 1 = -9223372036854775808
+P1-09.04 i64::MIN - 1 = 9223372036854775807
+P1-09.05 0x9e3779b97f4a7c15 * 0x2545f4914f6cdd1d = 0xfb04e8828c6a2f61
+P1-09.06 0x9e3779b97f4a7c15 + itself = 0x3c6ef372fe94f82a
+P1-10.01 f64_clamp(NaN, 0, 1) for clamp_or_f64(NaN, 0, 1, 0.5) = 0x7ff8000000000000
+P1-12.01 f64_round(+0) = 0x0000000000000000
+P1-12.02 f64_round(-0) = 0x8000000000000000
+P1-12.03 f64_round(0.5) = 0x0000000000000000
+P1-12.04 f64_round(-0.5) = 0x8000000000000000
+P1-12.05 f64_round(1.5) = 0x4000000000000000
+P1-12.06 f64_round(-1.5) = 0xc000000000000000
+P1-12.07 f64_round(2.5) = 0x4000000000000000
+P1-12.08 f64_round(-2.5) = 0xc000000000000000
+P1-12.09 f64_round(0.49999999999999994) = 0x0000000000000000
+P1-12.10 f64_round(-0.4) = 0x8000000000000000
+P1-12.11 f64_round(2^52 + 1) = 0x4330000000000001
+P1-12.12 f64_round(NaN payload 1) = 0x7ff8000000000001
+P1-12.13 f32 0.5 via f64_round = 0x00000000
+P1-12.14 f32 2.5 via f64_round = 0x40000000
+P1-12.15 f32 -2.5 via f64_round = 0xc0000000
+P1-12.16 f32 0x4a800001 via f64_round = 0x4a800000
+P1-12.17 f32 0x3effffff via f64_round = 0x00000000
+P1-12.18 f32 0x4b000001 via f64_round = 0x4b000001
+P1-14.01 -1.0 % 24.0 on f64 values = -4616189618054758400
+P1-15.01 f32_from(f64_ln(5.0)), 5.0f32.ln() = 0x3fce0210
+P1-15.02 f32_from(f64_ln(6.0)), (1.0 + 5.0_f32).ln() = 0x3fe55860
+P1-16.01 load32 of f32 -1.0 (zero-extended) = 3212836864
+P1-16.02 (b << 32) >>> 32 of 0xbf800000 = -1082130432
+P1-16.03 f32 total_cmp key of 0xffc00000 = -2143289345
+P1-16.04 f32 total_cmp key of 0xbf800000 = -1065353217
+P1-16.05 f32 total_cmp key of 0x80000000 = -1
+P1-16.06 f32 total_cmp key of 0x00000000 = 0
+P1-16.07 f32 total_cmp key of 0x7fc00000 = 2143289344
+P1-16.08 f64 total_cmp key of 0xfff8000000000000 = -9221120237041090561
+P1-16.09 f64 total_cmp key of 0xbff0000000000000 = -4607182418800017409
+P1-16.10 f64 total_cmp key of 0x8000000000000000 = -1
+P1-16.11 f64 total_cmp key of 0x0000000000000000 = 0
+P1-16.12 f64 total_cmp key of 0x7ff8000000000000 = 9221120237041090560
+P1-18.01 f32 literal -0.0 (Sum's seed) = 0x80000000
+P1-18.02 f32 -0.0 + -0.0 = 0x80000000
+P1-18.03 f32 -0.0 + +0.0 = 0x00000000
+P1-18.04 f32 +0.0 + -0.0 (an explicit +0.0 seed) = 0x00000000
+P1-18.05 f64 literal -0.0 (Sum's seed) = 0x8000000000000000
+P1-18.06 f64 -0.0 + -0.0 = 0x8000000000000000
+P1-19.01 f32 1.1 * 1.1 = 0x3f9ae148
+P1-19.02 f32 -0.0 * -0.0 = 0x00000000
+P1-19.03 f32 0x60ad78ec squared (1e20) = 0x7f800000
+P1-19.04 f32 0x19416d9a squared (1e-23) = 0x00000000
+P1-19.05 f32 0x1a111234 squared (3e-23) = 0x00000001
+P1-19.06 f32 0x3f800001 squared = 0x3f800002
+P1-19.07 f64 1.1 * 1.1 = 0x3ff35c28f5c28f5d
+P1-20.01 f32 (-0) + (-0) = 0x80000000
+P1-20.02 f32 (-0) + (+0) = 0x00000000
+P1-20.03 f32 (+0) - (+0) = 0x00000000
+P1-20.04 f32 (-0) - (+0) = 0x80000000
+P1-20.05 f32 (+0) - (-0) = 0x00000000
+P1-20.06 f32 -x for x +0 (unary minus) = 0x80000000
+P1-20.07 f32 f32_from(0.0) - x for x +0 = 0x00000000
+P1-20.08 f32 (-0) * 1 = 0x80000000
+P1-20.09 f32 (+0) * -1 = 0x80000000
+P1-20.10 f32 (-0) * (-0) = 0x00000000
+P1-20.11 f32 (+0) / -1 = 0x80000000
+P1-20.12 f32 1 / -inf = 0x80000000
+P1-20.13 f32 -trust * 0.4 for trust +0 (mood/prompt.rs:83) = 0x80000000
+P1-20.14 f32 -0.5 * (1 - 1), decay(1) (P1-34) = 0x80000000
+P1-20.15 f32 x - x for x 1 = 0x00000000
+P1-20.16 f64 (-0) + (-0) = 0x8000000000000000
+P1-20.17 f64 (-0) + (+0) = 0x0000000000000000
+P1-20.18 f64 -x for x +0 (unary minus) = 0x8000000000000000
+P1-20.19 f64 0.0 - x for x +0 = 0x0000000000000000
+P1-20.20 f64_neg(+0) = 0x8000000000000000
+P1-20.21 f64 (+0) / -1 = 0x8000000000000000
+P1-20.22 f64 1 / -inf = 0x8000000000000000
+P1-20.23 f64 -lambda * elapsed for elapsed +0 (actr.rs:55) = 0x8000000000000000
+P1-20.24 f64 -elapsed / h for h +inf (mood/types.rs:338) = 0x8000000000000000
+P1-21.01 f64_abs(-0) = 0x0000000000000000
+P1-21.02 f64_abs(-inf) = 0x7ff0000000000000
+P1-21.03 f64_abs(-1.5) = 0x3ff8000000000000
+P1-21.04 f32 copysign(0.3, -0.0) as a branch on s < 0 = 0x3e99999a
+P1-21.05 f32 copysign(0.3, -NaN) as a branch on s < 0 = 0x3e99999a
+P1-22.01 f64_trunc(+0) = 0x0000000000000000
+P1-22.02 f64_trunc(-0) = 0x8000000000000000
+P1-22.03 f64_trunc(0.5) = 0x0000000000000000
+P1-22.04 f64_trunc(-0.5) = 0x8000000000000000
+P1-22.05 f64_trunc(1.5) = 0x3ff0000000000000
+P1-22.06 f64_trunc(-1.5) = 0xbff0000000000000
+P1-22.07 f64_trunc(2.5) = 0x4000000000000000
+P1-22.08 f64_trunc(-2.5) = 0xc000000000000000
+P1-22.09 f64_trunc(2^52 - 0.5) = 0x432ffffffffffffe
+P1-22.10 f64_trunc(+inf) = 0x7ff0000000000000
+P1-22.11 f64_trunc(-inf) = 0xfff0000000000000
+P1-22.12 f64_trunc(NaN payload 1) = 0x7ff8000000000001
+P1-22.13 f64_ceil(+0) = 0x0000000000000000
+P1-22.14 f64_ceil(-0) = 0x8000000000000000
+P1-22.15 f64_ceil(0.5) = 0x3ff0000000000000
+P1-22.16 f64_ceil(-0.5) = 0x8000000000000000
+P1-22.17 f64_ceil(1.5) = 0x4000000000000000
+P1-22.18 f64_ceil(-1.5) = 0xbff0000000000000
+P1-22.19 f64_ceil(2.5) = 0x4008000000000000
+P1-22.20 f64_ceil(-2.5) = 0xc000000000000000
+P1-22.21 f64_ceil(1 + ulp) = 0x4000000000000000
+P1-22.22 f64_ceil(smallest subnormal) = 0x3ff0000000000000
+P1-22.23 f64_ceil(-smallest subnormal) = 0x8000000000000000
+P1-22.24 f64_ceil(+inf) = 0x7ff0000000000000
+P1-22.25 f64_ceil(NaN payload 1) = 0x7ff8000000000001
+P1-22.26 f64_floor(+0) = 0x0000000000000000
+P1-22.27 f64_floor(-0) = 0x8000000000000000
+P1-22.28 f64_floor(0.5) = 0x0000000000000000
+P1-22.29 f64_floor(-0.5) = 0xbff0000000000000
+P1-22.30 f64_floor(1.5) = 0x3ff0000000000000
+P1-22.31 f64_floor(-1.5) = 0xc000000000000000
+P1-22.32 f64_floor(2.5) = 0x4000000000000000
+P1-22.33 f64_floor(-2.5) = 0xc008000000000000
+P1-22.34 f32 ceil of 0x3f800001 (widen, f64_ceil, narrow) = 0x40000000
+P1-22.35 f32 ceil of 1024.0 = 0x44800000
+P1-22.36 f32 ceil of 1025.0 = 0x44802000
+P1-22.37 f32 ceil of 200000.0 = 0x48435000
+P1-22.38 f32 ceil of 0x00000001 = 0x3f800000
+P1-22.39 f32 ceil of -0.5 = 0x80000000
+P1-22.40 f32 ceil of +inf = 0x7f800000
+P1-23.01 7.5 % 2.0 on f64 values = 8444249301319680
+P1-23.02 7.5 % 2.0 on f32 values = 15728640
+P1-24.01 f32_from(0.1) = 0x3dcccccd
+P1-24.02 f32_from(0x47efffffefffffff) = 0x7f7fffff
+P1-24.03 f32_from(f32::MAX + half an ulp, a tie) = 0x7f800000
+P1-24.04 f32_from(-(f32::MAX + half an ulp)) = 0xff800000
+P1-24.05 f32_from(-f64::MAX) = 0xff800000
+P1-24.06 f32_from(2^-149) = 0x00000001
+P1-24.07 f32_from(-2^-149) = 0x80000001
+P1-24.08 f32_from(1.5 * 2^-149, a tie) = 0x00000002
+P1-24.09 f32_from(2^-150, a tie) = 0x00000000
+P1-24.10 f32_from(2^-150 + ulp) = 0x00000001
+P1-24.11 f32_from(the largest f32 subnormal) = 0x007fffff
+P1-24.12 f32_from(its midpoint to MIN_POSITIVE) = 0x00800000
+P1-24.13 f32_from(-1e-40) = 0x800116c2
+P1-24.14 f32_from(-1e-50) = 0x80000000
+P1-24.15 f32_from(-0.0) = 0x80000000
+P1-24.16 f32_from(+inf) = 0x7f800000
+P1-24.17 f32_from(f64::NAN) = 0x7fc00000
+P1-24.18 f32_from(-NaN) = 0xffc00000
+P1-24.19 f32_from(NaN payload 1, low bits dropped) = 0x7fc00000
+P1-24.20 f32_from(sNaN 0x7ff0000020000000) = 0x7fc00001
+P1-24.21 f32_to(0.1f) = 0x3fb99999a0000000
+P1-24.22 f32_to(0x00000001) = 0x36a0000000000000
+P1-24.23 f32_to(-0f) = 0x8000000000000000
+P1-24.24 f32_to(+inf) = 0x7ff0000000000000
+P1-24.25 f32_to(-f32::MAX) = 0xc7efffffe0000000
+P1-24.26 f32_to(NaN payload 1) = 0x7ff8000020000000
+P1-24.27 f32_to(sNaN 0x7f800001) = 0x7ff8000020000000
+P1-24.28 f32_to(-NaN) = 0xfff8000000000000
+P1-24.29 f64 local assigned the f32 0.1f = 0x000000003dcccccd
+P1-24.30 f32 local assigned the f64 0.1 = 0x3dcccccd
+P1-24.31 f32 local assigned the f64 0x380fffffe0000000 = 0x00800000
+P1-25.01 f64_from(2^53 + 1) = 0x4340000000000000
+P1-25.02 f64_from(2^53 + 3) = 0x4340000000000002
+P1-25.03 f64_from(-(2^53 + 1)) = 0xc340000000000000
+P1-25.04 f64_from(2^63 - 1) = 0x43e0000000000000
+P1-25.05 f64_from(i64::MIN) = 0xc3e0000000000000
+P1-25.06 f64_from(the u64 2^63) = 0xc3e0000000000000
+P1-25.07 f64_from(the u64 2^63 + 1025) = 0xc3dfffffffffffff
+P1-25.08 f64_from(u64::MAX) = 0xbff0000000000000
+P1-25.09 f32_from(f64_from(15)) = 0x41700000
+P1-25.10 f32_from(f64_from(2^24 + 1)) = 0x4b800000
+P1-25.11 f32_from(f64_from(2^24 + 3)) = 0x4b800002
+P1-25.12 f32_from(f64_from(u32::MAX)) = 0x4f800000
+P1-25.13 f32_from(f64_from(1024)), MAX_SUBSTEPS as f32 = 0x44800000
+P1-25.14 f32_from(f64_from(-2)), an i8 level as f32 = 0xc0000000
+P1-25.15 f32_from(f64_from(2^60 + 2^36 + 1)) = 0x5d800000
+P1-25.16 f32 local assigned the integer 15 = 0x0000000f
+P1-25.17 f64 local assigned the integer 15 = 0x000000000000000f
+P1-26.01 4294967295 + 1 in an i64 = 4294967296
+P1-26.02 u32 local of 4294967295 + 1 = 0
+P1-27.01 -9 >> 1 (logical) = 9223372036854775803
+P1-27.02 -9 >>> 1 (arithmetic) = -5
+P1-27.03 -1 >> 63 = 1
+P1-27.04 -1 >>> 63 = -1
+P1-27.05 3037000501 * 3037000500 (wrapping) = 0x80000000bdb0b5c4
+P1-27.06 that product / 2 (signed) = -4611686016836150558
+P1-27.07 that product >> 1 = 4611686020018625250
+P1-27.08 2^63 > 1 (signed compare) = 0
+P1-27.09 (2^63 ^ i64::MIN) > (1 ^ i64::MIN) = 1
+P1-27.10 f64_from(9223372034707292160), pairs at n 2^32 = 0x43dfffffffe00000
+P1-28.01 f32_from(16777217 / 16777218 in f64) = 0x3f7fffff
+P1-28.02 16777217 / 16777218 in f32 = 0x3f7ffffe
+P1-29.01 f64 1 / +0 = 0x7ff0000000000000
+P1-29.02 f64 1 / -0 = 0xfff0000000000000
+P1-29.03 f64 -1 / +0 = 0xfff0000000000000
+P1-29.04 f64 -1 / -0 = 0x7ff0000000000000
+P1-29.05 f64 1 / +inf = 0x0000000000000000
+P1-29.06 f64 -1 / +inf = 0x8000000000000000
+P1-29.07 f64 -1 / 5e-324 = 0xfff0000000000000
+P1-29.08 f32 1 / +0 = 0x7f800000
+P1-29.09 f32 1 / -0 = 0xff800000
+P1-29.10 f32 -1 / +0 = 0xff800000
+P1-29.11 f32 -1 / -0 = 0x7f800000
+P1-29.12 f32 1 / +inf = 0x00000000
+P1-29.13 f32 -1 / +inf = 0x80000000
+P1-29.14 f32 1 / 0x00000001 = 0x7f800000
+P1-29.15 f32 f32::MAX / 0x36a7c5ac (damping's h_max) = 0x7f800000
+P1-36.01 -9 / 2 = -4
+P1-36.02 -9 % 2 = -1
+P1-36.03 9 / -2 = -4
+P1-36.04 9 % -2 = 1
+P1-36.05 -9 / -2 = 4
+P1-36.06 -9 % -2 = -1
+P1-36.07 -1 % 86400 = -1
+P1-36.08 -86400 % 86400 = 0
+P1-36.09 -86401 % 86400 = -1
+P1-36.10 -2147483648 % 86400 = -11648
+P1-36.11 local hour of -1 s = 23
+P1-36.12 local hour of -3600 s = 23
+P1-36.13 local hour of -2147483648 s = 20
+P1-36.14 local hour of 86400 s = 0
+P1-36.15 load32 of a stored -3600 = 4294963696
+P1-36.16 an i32 local holding -3600 = -3600
+P1-36.17 a u8 local holding 300 = 44
+P1-37.01 f64 a * b - 1 for a 1 + 2^-30, b 1 - 2^-30 = 0x0000000000000000
+P1-37.02 f64 the same through a bound product = 0x0000000000000000
+P1-37.03 f32 a * b - 1 for a 1 + 2^-13, b 1 - 2^-13 = 0x00000000
+P1-37.04 f32 the same through a bound product = 0x00000000
+P1-38.01 f32 0x00800000 * 0.5 = 0x00400000
+P1-38.02 f32 0x00000001 + 0x00000001 = 0x00000002
+P1-38.03 f32 0x00000001 * 0.5 (a tie) = 0x00000000
+P1-38.04 f32 0x00000003 * 0.5 (a tie) = 0x00000002
+P1-38.05 f32 0x00000001 * 2 = 0x00000002
+P1-38.06 f64 0x0010000000000000 * 0.5 = 0x0008000000000000
+P1-38.07 f64 5e-324 * 0.5 (a tie) = 0x0000000000000000
+P1-38.08 f64 -5e-324 * 0.5 (a tie) = 0x8000000000000000
+P1-38.09 f64 5e-324 * 2 = 0x0000000000000002
+P1-39.01 f64 literal 0.5 = 0x3fe0000000000000
+P1-39.02 f32 literal 0.5 = 0x3f000000
+P1-39.03 f64 literal 0.1 = 0x3fb999999999999a
+P1-39.04 f32 literal 0.1 = 0x3dcccccd
+P1-39.05 f32 literal 0.15 = 0x3e19999a
+P1-39.06 f32 literal 1.3 = 0x3fa66666
+P1-39.07 f64 literal 0.000003582 = 0x3ece0c495349edcf
+P1-39.08 f32 literal 0.000003582 = 0x3670624b
+P1-39.09 f32_from(0.000003582) = 0x3670624b
+P1-39.10 typed f32 global 0.000003582 = 0x3670624b
+P1-39.11 typed f64 global 0.000003582 = 0x3ece0c495349edcf
+P1-39.12 f64 literal 1000000.0 = 0x412e848000000000
+P1-39.13 f32 literal 1000000.0 = 0x49742400
+P1-39.14 f64 literal 86400.0 = 0x40f5180000000000
+P1-39.15 f64 literal 365.25 = 0x4076d40000000000
+P1-39.16 f32 literal 13.12 = 0x4151eb85
+P1-39.17 f32 literal 0.6215 = 0x3f1f1aa0
+P1-39.18 f64 literal -0.3 = 0xbfd3333333333333
+P1-39.19 f32 literal -0.3 = 0xbe99999a
+P1-39.20 f32 literal -1.0 = 0xbf800000
+P1-39.21 f32 literal 0.00000011920929 (f32::EPSILON) = 0x34000000
+P1-39.22 f32 literal 340282350000000000000000000000000000000.0 (f32::MAX) = 0x7f7fffff
+P1-39.23 f32 literal of f32::MIN_POSITIVE's shortest text = 0x00800000
+P1-39.24 f32 literal 1e-45 written out = 0x00000001
+P1-39.25 f64 literal 6.283185307179586 (TAU) = 0x401921fb54442d18
+P1-39.26 f64 literal 0.6931471805599453 (LN_2) = 0x3fe62e42fefa39ef
+P1-39.27 f32 literal 1.0000000596046448 (a midpoint) = 0x3f800000
+P1-39.28 f32_from(1.0000000596046448) = 0x3f800000
+P1-39.29 f32 bit pattern 0x3dcccccd through f32_to = 0x3dcccccd
+P1-39.30 f64 local of hex 0x7fefffffffffffff (f64::MAX) = 0x7fefffffffffffff
+P1-39.31 f32 1.5 * f32_from(0.1) = 0x3e19999a
+P1-39.32 f32 0.1 + f32_from(0.2) = 0x3e99999a
+P1-39.33 f32 1.0 / f32_from(3.0), intuition.rs:457 = 0x3eaaaaab
+P1-39.34 f32 f32_from(2.0) * 3.0, builtin on the left = 0x40c00000
+P1-39.35 f32 -f32_from(0.5) = 0xbf000000
+P1-39.36 f64_sqrt(+0) = 0x0000000000000000
+P1-39.37 f64_sqrt(2) = 0x3ff6a09e667f3bcd
+P1-39.38 f64_sqrt(+inf) = 0x7ff0000000000000
+P1-39.39 f64_sqrt(5e-324) = 0x1e60000000000000
+P1-39.40 f64_sqrt(f64::MAX) = 0x5fefffffffffffff
+P1-39.41 f32 sqrt of 6.0, energy.rs:223 (widen, f64_sqrt, narrow) = 0x401cc471
+P1-39.42 f32 sqrt of 2.0 = 0x3fb504f3
+P1-39.43 f32 sqrt of 0x00000001 = 0x1a3504f3
+P1-39.44 f32 sqrt of f32::MAX = 0x5f7fffff

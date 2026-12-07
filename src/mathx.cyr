@@ -1,0 +1,654 @@
+# mathx.cyr — bhava's Rust-semantics float helpers, at both precisions (port plan §5 step 4, probe P1; ADR 010).
+#
+# What Rust 1.100.0's float methods and `as` casts do that no Cyrius builtin does the same way. Two tiers (D1, ADR 012):
+# - `_bhv_*` serve the f32 tier: each takes `: f32` parameters and returns a binary32 result as its bits in an i64
+#   (Cyrius refuses `: f32` return types; `# f32` ends each such signature), which a caller binds with
+#   `var r: f32 = _bhv_…(…)`;
+# - `_bhv64_*` serve the f64 tier, with the same names after the prefix, so scripts/gen_f64.py's transform of an f32
+#   module is a rename. The f32 tier's f64 islands (ADR 012's Context table: the f64 sides of
+#   the bridges to f64 siblings, actr, rhythm, circadian, curves, the decay half-life and smaller sites) call the
+#   `_bhv64_*` helpers by these names: the transform never renames a `_bhv64_` name;
+# - `_bhv_widen` / `_bhv_narrow` are the only f32 ↔ f64 crossings an f32-tier module may make (Rust's `as f64` and
+#   `as f32`); in the f64 tier both are the identity.
+# This file is hand-written for both tiers; gen_f64.py never transforms it.
+#
+# Lineage: sharira 2.1.1's src/mathx.cyr, whose `is_nan`, `is_finite`, `max`, `min` and `clamp` are rasayan 2.0.1's,
+# mastishk's and jantu's forms, with jantu 2.0.1's audit fixes: X1 (`of_int` rounds once past 2^53), X5 (a ±0 tie in
+# `min` / `max` is the port's rule, not Rust's), M6 (`nan` is Rust's NAN, not a target's default NaN) and the
+# `partial_cmp` pair. New here, for calls sharira does not make: `round`, `copysign`, `clamp_or`, `is_infinite`, the
+# saturating `as i8` / `as u32` casts and `u64 as f64`. Each helper quotes the Rust 1.100.0 documentation (core's
+# source where the documentation leaves a choice) that it transcribes. `_bhv_fmod_core` is the siblings' exact
+# remainder, transcribed from hisab 3.5.0's `f64_fmod` (`hisab/src/f64_util.cyr:76`, fdlibm's e_fmod on integer bit
+# operations).
+#   UPSTREAM(L15): cyrius:docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md
+#     `_bhv64_fmod` and `_bhv64_rem_euclid`: replace with an exact fmod / rem_euclid once the pin carries one
+#     (ganita 1.3.0's exact ganita_f64_fmod / ganita_f32_fmod, 2026-12-07, is resolved upstream but not in 6.7.18's
+#     pin, which vendors ganita 1.2.15); parity: the rem_euclid rows unchanged
+#   UPSTREAM(L16): cyrius:docs/development/issues/2026-11-11-f64-min-max-drop-nan-only-as-first-operand.md (bhava's
+#     part an addendum)
+#     the NaN-correct `min` / `max` and the other Rust-semantics helpers at both precisions (`is_nan`, `is_finite`,
+#     `is_infinite`, `clamp`, `clamp_or`, `abs`, `round`, `copysign`, `total_key`, `partial_cmp`, `to_i8`, `to_u32`,
+#     `of_int`, `of_u64`, `nan`): replace with the stdlib's Rust-shaped f32 and f64 surface once it ships; parity: the
+#     class A math rows unchanged
+# Never call the stdlib's f64_min / f64_max (a NaN second operand comes back) or f64_round (ties go to even), and never
+# use `%` on float values: it takes the integer remainder of the bit patterns, silently.
+# Every NaN a helper returns is the same bits on every target. A NaN argument comes back with its payload: quieted by
+# the arithmetic helpers (`sqrt`, `ceil`, `round`, `powi`, `widen`, `narrow`, `fmod`), as Rust's arithmetic returns
+# it, and unchanged by the ones that select a value or set a sign bit (`min`, `max`, `clamp`, `clamp_or`, `abs`,
+# `copysign`). A NaN made from no NaN has fixed bits, never the hardware's default NaN, whose sign differs between
+# x86_64 and aarch64: Rust's NAN for `sqrt` of a negative, and glibc's 0xFFF8000000000000 for `fmod`'s invalid cases.
+# The correctly rounded transcendentals are src/crmath.cyr (binary64) and src/crf32.cyr (binary32), ADR 010.
+
+# ── binary32: the f32 tier ──
+
+# Rust's `x.is_nan()`: "Returns true if this value is NaN." 1 if x is a NaN, else 0: `x != x`, which is 1 exactly for
+# every NaN pattern, signaling ones included.
+#must_use
+#pure
+#inline
+fn _bhv_is_nan(x: f32): i64 {
+    return x != x;
+}
+
+# Rust's `x.is_finite()`: "Returns true if this number is neither infinite nor NaN." 1 if x's exponent bits are not
+# all ones, else 0.
+#must_use
+#pure
+#inline
+fn _bhv_is_finite(x: f32): i64 {
+    return (load32(&x) & 0x7F800000) != 0x7F800000;
+}
+
+# Rust's `x.is_infinite()`: "Returns true if this value is positive infinity or negative infinity, and false
+# otherwise." 1 if x's bits less the sign are +inf's, else 0.
+#must_use
+#pure
+#inline
+fn _bhv_is_infinite(x: f32): i64 {
+    return (load32(&x) & 0x7FFFFFFF) == 0x7F800000;
+}
+
+# Rust's `a.max(b)`: "Returns the maximum of the two numbers, ignoring NaN. If exactly one of the arguments is NaN
+# (quiet or signaling), then the other argument is returned. If both arguments are NaN, the return value is NaN … If
+# the inputs compare equal (such as for the case of +0.0 and -0.0), either input may be returned
+# non-deterministically." Rust leaves the ±0 tie unspecified, and rustc's lowerings differ by target and by whether an
+# operand is a constant, so the port fixes its own rule: equal operands, +0 and -0 included, give b, and two NaNs give
+# a, unchanged. Returns the bits.
+#must_use
+#pure
+fn _bhv_max(a: f32, b: f32): i64 {  # f32
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# Rust's `a.min(b)`: "Returns the minimum of the two numbers, ignoring NaN", with the same NaN rules as `max` and the
+# port's rule for equal operands: b (+0 and -0 included); two NaNs give a, unchanged. Returns the bits.
+#must_use
+#pure
+fn _bhv_min(a: f32, b: f32): i64 {  # f32
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# Rust's `x.clamp(lo, hi)`: "Restrict a value to a certain interval unless it is NaN. Returns max if self is greater
+# than max, and min if self is less than min. Otherwise this returns self. Note that this function returns NaN if the
+# initial value was NaN as well." Rust's documentation leaves the sign of a zero result open when the inputs mix
+# zeros of both signs (ADR 009 row 33); the port runs core's two comparisons in core's order (`if self < min
+# { self = min }; if self > max { self = max }`), so a zero x keeps its sign. Rust panics "if min > max, min is NaN,
+# or max is NaN"; every bhava f32 bound is a constant with lo <= hi (literals and `MAX_SUBSTEPS as f32`), so there is
+# no such branch (no abort path). Returns the bits.
+#must_use
+#pure
+fn _bhv_clamp(x: f32, lo: f32, hi: f32): i64 {  # f32
+    var r: f32 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# 2.1.0's `clamp_or(x, lo, hi, nan_default)` (types.rs:277, ADR 007): "Clamp `x` into `[lo, hi]`, mapping NaN to
+# `nan_default`. `f32::clamp` passes NaN through, which lets a single bad input poison persistent state … Infinities
+# clamp to the bounds." `if x.is_nan() { nan_default } else { x.clamp(lo, hi) }`, the clamp's two comparisons in
+# core's order, with no panic branch: lo and hi are parameters, but every caller passes literal bounds with lo <= hi.
+# Returns the bits.
+#must_use
+#pure
+fn _bhv_clamp_or(x: f32, lo: f32, hi: f32, nan_default: f32): i64 {  # f32
+    if (x != x) { return nan_default; }
+    var r: f32 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# Rust's `x.abs()`: "Computes the absolute value of self." The sign bit cleared and every other bit kept, a NaN's
+# payload and signaling bit included (abs is a sign-bit operation in Rust's NaN rules, as copysign and `-x` are).
+# Returns the bits.
+#must_use
+#pure
+#inline
+fn _bhv_abs(x: f32): i64 {  # f32
+    return load32(&x) & 0x7FFFFFFF;
+}
+
+# Rust's `x.sqrt()`: "Returns the square root of a number. Returns NaN if self is a negative number other than -0.0 …
+# The result of this operation is guaranteed to be the rounded infinite-precision result." The correctly rounded
+# binary64 square root of the widened x, narrowed: double rounding is harmless because 53 ≥ 2·24 + 2, so this is the
+# correctly rounded binary32 root; √-0 = -0, √+inf = +inf, and a NaN passes through quieted. For a negative x (-inf
+# included) it is Rust's NAN (_bhv_nan), the same bits on every target, where the hardware would give its default NaN
+# (x86_64 0xFFC00000, aarch64 0x7FC00000). Returns the bits.
+#must_use
+#pure
+fn _bhv_sqrt(x: f32): i64 {  # f32
+    var d: f64 = f32_to(x);
+    if (d < 0.0) { return _bhv_nan(); }
+    var s: f64 = f64_sqrt(d);
+    return f32_from(s);
+}
+
+# Rust's `x.ceil()`: "Returns the smallest integer greater than or equal to self. This function always returns the
+# precise result." Exact through binary64, where every binary32 value and its ceiling are exact: ceil(-0.5) = -0,
+# ±inf unchanged, a NaN quieted with its payload. bhava's one call is damping's sub-step count (mood/damping.rs:66).
+# Returns the bits.
+#must_use
+#pure
+fn _bhv_ceil(x: f32): i64 {  # f32
+    var d: f64 = f32_to(x);
+    var c: f64 = f64_ceil(d);
+    return f32_from(c);
+}
+
+# Rust's `x.round()`: "Returns the nearest integer to self. If a value is half-way between two integers, round away
+# from 0.0. This function always returns the precise result." Exact on x's bits (_bhv_round_core): ±0.5 → ±1,
+# 2.5 → 3, -0.4 → -0, ±inf unchanged, a NaN quieted with its payload. Never the stdlib's f64_round, which rounds ties
+# to even (2.5 → 2, 0.5 → 0). bhava's calls: traits/kind.rs:237 and traits/profile.rs:266, each then `as i8`.
+# Returns the bits.
+#must_use
+#pure
+fn _bhv_round(x: f32): i64 {  # f32
+    return _bhv_round_core(load32(&x), 23, 8);
+}
+
+# Rust's `x.copysign(sign)`: "Returns a number composed of the magnitude of self and the sign of sign … If self is a
+# NaN, then a NaN with the same payload as self and the sign bit of sign is returned. If sign is a NaN, then this
+# operation will still carry over its sign into the result." A bit splice: x's bits but the sign, sign's sign bit.
+# bhava's call: microexpr.rs:90. Returns the bits.
+#must_use
+#pure
+fn _bhv_copysign(x: f32, sign: f32): i64 {  # f32
+    return (load32(&x) & 0x7FFFFFFF) | (load32(&sign) & 0x80000000);
+}
+
+# Rust's `x.powi(n)`: "Raises a number to an integer power … The precision of this function is non-deterministic."
+# The port's order is compiler-rt's `__powisf2`: r = 1; per bit of |n| from the lowest, r *= x when the bit is set,
+# then x *= x; 1/r for a negative n; every step one binary32 multiplication. bhava's one call, `powi(2)`
+# (mood/history.rs:164), is then 1·(x·x), the one rounded product that LLVM's constant expansion `x * x` also gives.
+# Returns the bits.
+#must_use
+#pure
+fn _bhv_powi(x: f32, n): i64 {  # f32
+    var b = n;
+    var a: f32 = x;
+    var r: f32 = f32_from(1.0);
+    loop {
+        if ((b & 1) != 0) { r = r * a; }
+        b = b / 2;
+        if (b == 0) { break; }
+        a = a * a;
+    }
+    if (n < 0) {
+        var one: f32 = f32_from(1.0);
+        var q: f32 = one / r;
+        return q;
+    }
+    return r;
+}
+
+# The key under which signed integer order is Rust's `x.total_cmp(&y)`: "this comparison always produces an ordering
+# in accordance to the totalOrder predicate as defined in the IEEE 754 (2008 revision) … negative quiet NaN, negative
+# signaling NaN, negative infinity, negative numbers, negative subnormal numbers, negative zero, positive zero, …
+# positive signaling NaN, positive quiet NaN." core computes it as `left ^= (((left >> 31) as u32) >> 1) as i32`: x's
+# bits as an i32, every bit but the sign flipped when the sign is set, so -0 (key -1) sorts before +0 (key 0).
+# total_cmp(x, y) is the comparison of the two keys. bhava's calls: mood/memory.rs:92 and :173.
+#must_use
+#pure
+fn _bhv_total_key(x: f32): i64 {
+    var b = load32(&x);
+    if (b >= 0x80000000) { return (b - 0x100000000) ^ 0x7FFFFFFF; }
+    return b;
+}
+
+# What Rust's `a.partial_cmp(&b)` gives when either operand is a NaN: `None`, no ordering. The orderings are −1, 0 and
+# 1 (`Less`, `Equal`, `Greater`).
+const BHV_CMP_UNORDERED = 2;
+
+# Rust's `a.partial_cmp(&b)` for f32: "This method returns an ordering between self and other values if one exists."
+# −1, 0 or 1, or BHV_CMP_UNORDERED when either is a NaN; -0 equals +0. bhava's comparators all write
+# `partial_cmp(…).unwrap_or(Equal)` (the sorts of ADR 009 row 14, and `max_by` / `min_by`), so a caller maps
+# BHV_CMP_UNORDERED to 0 at the call site, as the source does.
+#must_use
+#pure
+fn _bhv_partial_cmp(a: f32, b: f32): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    if (a == b) { return 0; }
+    return BHV_CMP_UNORDERED;
+}
+
+# Rust's `x as i8` from an f32: "Casting from a float to an integer will round the float towards zero; NaN will return
+# 0; Values larger than the maximum integer value, including INFINITY, will saturate to the maximum value of the
+# integer type; Values smaller than the minimum integer value, including NEG_INFINITY, will saturate to the minimum
+# value of the integer type." -128 … 127 in the port's i64: x widened (exactly), then _bhv64_to_i8. bhava's calls:
+# traits/kind.rs:237 and traits/profile.rs:266, each after `round`.
+#must_use
+#pure
+fn _bhv_to_i8(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    return _bhv64_to_i8(d);
+}
+
+# Rust's `x as u32` from an f32, by the same rule as `as i8`: 0 … 4294967295 in the port's i64, NaN and every x below
+# 1 (-0.9, -inf) giving 0 and every x at or past 4294967296 (+inf included) giving 4294967295. bhava's calls:
+# mood/damping.rs:66 and microexpr.rs:84.
+#must_use
+#pure
+fn _bhv_to_u32(x: f32): i64 {
+    var d: f64 = f32_to(x);
+    return _bhv64_to_u32(d);
+}
+
+# Rust's `n as f32` for an integer n (an i8, u32, usize or i64 held in the port's i64): "Casting from an integer to
+# float will produce the closest possible float … rounding is according to roundTiesToEven mode." One rounding. Below
+# 2^53 `f64_from` is exact, so the rounding is `f32_from`'s (every bhava count and length). From 2^53 on `f64_from`
+# would round first (2^54 + 2^30 + 1 gave 0x5A800000, not 0x5A800001; jantu 2.0.1 audit X1), so the magnitude keeps
+# its top 32 bits with a sticky bit for the rest, which binary64 holds exactly, and is narrowed once. i64::MIN's
+# magnitude, 2^63, is read unsigned. Returns the bits.
+#must_use
+#pure
+fn _bhv_of_int(n): i64 {  # f32
+    var a = n;
+    if (n < 0) { a = 0 - n; }
+    if (a >= 0 && a < 9007199254740992) {
+        var d: f64 = f64_from(n);
+        return f32_from(d);
+    }
+    var sh = 0;
+    # The smallest shift that leaves 32 bits; 32 at most, since a shift by 64 would be taken as one by 0.
+    while (sh < 32 && (a >> (sh + 32)) != 0) { sh = sh + 1; }
+    var q = a >> sh;
+    if ((a & ((1 << sh) - 1)) != 0) { q = q | 1; }
+    var scale: f64 = f64_from(1 << sh);
+    var m: f64 = f64_from(q);
+    var big: f64 = m * scale;
+    if (n < 0) { big = -big; }
+    return f32_from(big);
+}
+
+# Rust's `x as f64` for an f32: "Casting from an f32 to an f64 is perfect and lossless." The only widening an f32-tier
+# module may write: an f32 copied into an f64 otherwise keeps its bits silently. A NaN keeps its sign and payload,
+# quieted.
+#must_use
+#pure
+fn _bhv_widen(x: f32): f64 {
+    var d: f64 = f32_to(x);
+    return d;
+}
+
+# Rust's `x as f32` for an f64: "Casting from an f64 to an f32 will produce the closest possible f32 … rounding is
+# according to roundTiesToEven mode … on overflow, infinity (of the same sign as the input) is produced." One rounding
+# to nearest even, subnormals kept (no flush to zero); a NaN keeps its sign and the top of its payload, quieted. The
+# only narrowing an f32-tier module may write. Returns the bits.
+#must_use
+#pure
+fn _bhv_narrow(x: f64): i64 {  # f32
+    return f32_from(x);
+}
+
+# Rust's `f32::NAN` (0x7FC00000), the NaN the port returns for an argument outside a function's domain (`sqrt` of a
+# negative). Rust: "This constant isn't guaranteed to equal to any specific NaN bitpattern"; 0x7FC00000 is its value
+# on every target today. `0.0 / 0.0` instead gives the target's default NaN, whose sign differs (x86_64 0xFFC00000,
+# aarch64 0x7FC00000; jantu 2.0.1 audit M6). Returns the bits.
+#must_use
+#pure
+fn _bhv_nan(): i64 {  # f32
+    return 0x7FC00000;
+}
+
+# ── binary64: the f64 tier, and the f32 tier's f64 islands ──
+
+# Rust's `x.is_nan()` for f64, as _bhv_is_nan. 1 if x is a NaN, else 0.
+#must_use
+#pure
+#inline
+fn _bhv64_is_nan(x: f64): i64 {
+    return x != x;
+}
+
+# Rust's `x.is_finite()` for f64, as _bhv_is_finite: 1 if x's exponent bits are not all ones, else 0.
+#must_use
+#pure
+#inline
+fn _bhv64_is_finite(x: f64): i64 {
+    return (load64(&x) & 0x7FF0_0000_0000_0000) != 0x7FF0_0000_0000_0000;
+}
+
+# Rust's `x.is_infinite()` for f64, as _bhv_is_infinite: 1 for +inf and -inf, else 0. bhava's call:
+# psychology.rs:351.
+#must_use
+#pure
+#inline
+fn _bhv64_is_infinite(x: f64): i64 {
+    return (load64(&x) & 0x7FFF_FFFF_FFFF_FFFF) == 0x7FF0_0000_0000_0000;
+}
+
+# Rust's `a.max(b)` for f64, with _bhv_max's NaN rules and the port's rule for equal operands (b; two NaNs give a).
+#must_use
+#pure
+fn _bhv64_max(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a > b) { return a; }
+    return b;
+}
+
+# Rust's `a.min(b)` for f64, with _bhv_min's NaN rules and the port's rule for equal operands (b; two NaNs give a).
+#must_use
+#pure
+fn _bhv64_min(a: f64, b: f64): f64 {
+    if (b != b) { return a; }
+    if (a < b) { return a; }
+    return b;
+}
+
+# Rust's `x.clamp(lo, hi)` for f64, as _bhv_clamp: a NaN x passes through, a zero x keeps its sign, and no panic
+# branch (bhava's f64 bounds are constants with lo <= hi, `f64::MAX` among them).
+#must_use
+#pure
+fn _bhv64_clamp(x: f64, lo: f64, hi: f64): f64 {
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# 2.1.0's `clamp_or_f64(x, lo, hi, nan_default)` (types.rs:289), "`f64` counterpart of `clamp_or`", as
+# _bhv_clamp_or: nan_default for a NaN x, else x.clamp(lo, hi).
+#must_use
+#pure
+fn _bhv64_clamp_or(x: f64, lo: f64, hi: f64, nan_default: f64): f64 {
+    if (x != x) { return nan_default; }
+    var r: f64 = x;
+    if (r < lo) { r = lo; }
+    if (r > hi) { r = hi; }
+    return r;
+}
+
+# Rust's `x.abs()` for f64, as _bhv_abs: the sign bit cleared and every other bit kept, NaN payloads included.
+#must_use
+#pure
+fn _bhv64_abs(x: f64): f64 {
+    var b = load64(&x) & 0x7FFF_FFFF_FFFF_FFFF;
+    var r: f64 = b;
+    return r;
+}
+
+# Rust's `x.sqrt()` for f64: the correctly rounded square root (`f64_sqrt`); for a negative x (-inf included) Rust's
+# NAN (_bhv64_nan) on every target, as _bhv_sqrt.
+#must_use
+#pure
+fn _bhv64_sqrt(x: f64): f64 {
+    if (x < 0.0) {
+        var n: f64 = _bhv64_nan();
+        return n;
+    }
+    var s: f64 = f64_sqrt(x);
+    return s;
+}
+
+# Rust's `x.ceil()` for f64, exact (`f64_ceil`), as _bhv_ceil.
+#must_use
+#pure
+fn _bhv64_ceil(x: f64): f64 {
+    var c: f64 = f64_ceil(x);
+    return c;
+}
+
+# Rust's `x.round()` for f64, as _bhv_round: half away from zero, exact, the sign kept; never f64_round.
+#must_use
+#pure
+fn _bhv64_round(x: f64): f64 {
+    var r: f64 = _bhv_round_core(load64(&x), 52, 11);
+    return r;
+}
+
+# Rust's `x.copysign(sign)` for f64, as _bhv_copysign: x's bits but the sign, sign's sign bit.
+#must_use
+#pure
+fn _bhv64_copysign(x: f64, sign: f64): f64 {
+    var b = (load64(&x) & 0x7FFF_FFFF_FFFF_FFFF) | (load64(&sign) & 0x8000_0000_0000_0000);
+    var r: f64 = b;
+    return r;
+}
+
+# Rust's `x.powi(n)` for f64, in compiler-rt's `__powidf2` order, as _bhv_powi: one binary64 multiplication per step.
+#must_use
+#pure
+fn _bhv64_powi(x: f64, n): f64 {
+    var b = n;
+    var a: f64 = x;
+    var r: f64 = 1.0;
+    loop {
+        if ((b & 1) != 0) { r = r * a; }
+        b = b / 2;
+        if (b == 0) { break; }
+        a = a * a;
+    }
+    if (n < 0) {
+        var q: f64 = 1.0 / r;
+        return q;
+    }
+    return r;
+}
+
+# The key of Rust's `x.total_cmp(&y)` for f64, as _bhv_total_key: x's bits as an i64, every bit but the sign flipped
+# when the sign is set (`left ^= (((left >> 63) as u64) >> 1) as i64`).
+#must_use
+#pure
+fn _bhv64_total_key(x: f64): i64 {
+    var b = load64(&x);
+    if (b < 0) { return b ^ 0x7FFF_FFFF_FFFF_FFFF; }
+    return b;
+}
+
+# Rust's `a.partial_cmp(&b)` for f64, as _bhv_partial_cmp: −1, 0 or 1, or BHV_CMP_UNORDERED when either is a NaN
+# (actr.rs:204 and :239).
+#must_use
+#pure
+fn _bhv64_partial_cmp(a: f64, b: f64): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    if (a == b) { return 0; }
+    return BHV_CMP_UNORDERED;
+}
+
+# Rust's `x as i8` from an f64, by the float-to-integer cast rule quoted at _bhv_to_i8: NaN → 0, toward zero, and
+# saturated at -128 and 127 (every x at or past 127 gives 127: 127.99999 truncates to it and 128 saturates to it; every
+# x at or below -128 gives -128: -128.5 truncates to it and -129 saturates to it). `f64_to` truncates but saturates
+# only at the i64 range, so the bounds come first.
+#must_use
+#pure
+fn _bhv64_to_i8(x: f64): i64 {
+    if (x != x) { return 0; }
+    if (x >= 127.0) { return 127; }
+    var lo: f64 = -128.0;
+    if (x <= lo) { return 0 - 128; }
+    return f64_to(x);
+}
+
+# Rust's `x as u32` from an f64, by the same rule: NaN and every x at or below 0 give 0 (an x in (-1, 0) truncates to
+# 0 and the rest saturate to it); every x at or past 4294967295 gives 4294967295.
+#must_use
+#pure
+fn _bhv64_to_u32(x: f64): i64 {
+    if (x != x) { return 0; }
+    if (x >= 4294967295.0) { return 4294967295; }
+    if (x <= 0.0) { return 0; }
+    return f64_to(x);
+}
+
+# Rust's `n as f64` for an integer n held in the port's i64 (a u32, usize or i64): the closest binary64, ties to even,
+# in one rounding (`f64_from`: exact below 2^53, the hardware's round-to-nearest-even conversion past it). A u64 at or
+# past 2^63 is _bhv64_of_u64's.
+#must_use
+#pure
+fn _bhv64_of_int(n): f64 {
+    var d: f64 = f64_from(n);
+    return d;
+}
+
+# Rust's `n as f64` for a u64 n: "the closest possible float", ties to even. `f64_from` reads the word as signed, so a
+# u64 at or past 2^63 would come back negative (u64::MAX as -1.0). Below 2^63 it is `f64_from`; from 2^63 on the word
+# is halved with the dropped bit kept as a sticky bit (the half has 63 significant bits, so that bit lies below
+# binary64's rounding point and the one rounding is the right one), converted, and doubled (exactly). bhava's calls:
+# belief.rs:184 and :394 (saturating u64 counts).
+#must_use
+#pure
+fn _bhv64_of_u64(n): f64 {
+    if (n >= 0) {
+        var d: f64 = f64_from(n);
+        return d;
+    }
+    var h = (n >> 1) | (n & 1);
+    var hd: f64 = f64_from(h);
+    var r: f64 = hd * 2.0;
+    return r;
+}
+
+# The f64 tier's _bhv_widen: the identity.
+#must_use
+#pure
+fn _bhv64_widen(x: f64): f64 {
+    return x;
+}
+
+# The f64 tier's _bhv_narrow: the identity.
+#must_use
+#pure
+fn _bhv64_narrow(x: f64): f64 {
+    return x;
+}
+
+# Rust's `f64::NAN` (0x7FF8000000000000), as _bhv_nan.
+#must_use
+#pure
+fn _bhv64_nan(): f64 {
+    var n: f64 = 0x7FF8000000000000;
+    return n;
+}
+
+# Rust's `x % y` on f64: "The remainder from the division of two floats. The remainder has the same sign as the
+# dividend" (core's `Rem`), which LLVM's `frem` computes as C's fmod(x, y), exact (_bhv_fmod_core): x for y = ±inf and
+# a finite x; NaN for x = ±inf, y = ±0 or a NaN operand. UPSTREAM(L15).
+#must_use
+#pure
+fn _bhv64_fmod(x: f64, y: f64): f64 {
+    var r: f64 = _bhv_fmod_core(load64(&x), load64(&y));
+    return r;
+}
+
+# Rust's `x.rem_euclid(rhs)` for f64: "Calculates the least nonnegative remainder of self (mod rhs) … the return value
+# r satisfies 0.0 <= r < rhs.abs() in most cases. However, due to a floating point round-off error it can result in
+# r == rhs.abs() … if self is much smaller than rhs.abs() in magnitude and self < 0.0." core's body, transcribed:
+# `let r = self % rhs; if r < 0.0 { r + rhs.abs() } else { r }`, the addition one binary64 rounding. A -0 remainder
+# stays -0 (-0 < 0 is false), and (-2^-49).rem_euclid(24.0) is 24.0, which atomic_time.rs:183 guards against.
+# bhava's calls: atomic_time.rs:180 and circadian.rs:145. UPSTREAM(L15).
+#must_use
+#pure
+fn _bhv64_rem_euclid(x: f64, rhs: f64): f64 {
+    var r: f64 = _bhv64_fmod(x, rhs);
+    if (r < 0.0) {
+        var a: f64 = _bhv64_abs(rhs);
+        var s: f64 = r + a;
+        return s;
+    }
+    return r;
+}
+
+# ── shared ──
+
+# Rust's `round` on the bits b of a binary format with mb fraction bits and eb exponent bits (binary32: 23 and 8, its
+# bits in the low 32 of the word; binary64: 52 and 11): half away from zero, on the bits alone, so the result is exact
+# and the same on every target. |x| at or past 2^mb is already an integer (or ±inf: unchanged; a NaN comes back with
+# its quiet bit set, as Rust's roundf / frinta return it); |x| below 1 gives ±1 from 0.5 up and a zero of x's sign
+# below; otherwise adding half a unit at the units place to the magnitude and clearing the fraction bits rounds half
+# away from zero (a carry runs into the exponent: 1.5 → 2). The argument and the result travel as untyped words.
+#must_use
+#pure
+fn _bhv_round_core(b, mb, eb) {
+    var emax = (1 << eb) - 1;
+    var bias = emax >> 1;
+    var be = (b >> mb) & emax;
+    var frac = (1 << mb) - 1;
+    if (be >= bias + mb) {
+        if (be == emax && (b & frac) != 0) { return b | (1 << (mb - 1)); }
+        return b;
+    }
+    var s = b & (1 << (mb + eb));
+    if (be < bias) {
+        if (be == bias - 1) { return s | (bias << mb); }
+        return s;
+    }
+    var m = frac >> (be - bias);
+    if ((b & m) == 0) { return b; }
+    return (b + ((1 << (mb - 1)) >> (be - bias))) & ~m;
+}
+
+# C's fmod(x, y), exact, on f64 bit patterns: x − n·y for the integer n that truncates x / y, with x's sign. NaN for
+# x = ±inf, y = ±0 or a NaN operand (glibc's bits: x's NaN quieted, else y's NaN quieted, else 0xFFF8000000000000);
+# x for y = ±inf. Transcribed from hisab 3.5.0's `f64_fmod` (as mastishk's `_msk_fmod`, jantu's `_jnt_fmod_core` and
+# sharira's `_shar_fmod_core`): integer bit operations only, so the bits are the same on every target and toolchain.
+# The arguments and the result travel as untyped words. UPSTREAM(L15).
+#must_use
+#pure
+fn _bhv_fmod_core(x, y) {
+    var hy = y & 0x7FFF_FFFF_FFFF_FFFF;
+    var sx = x & 0x8000_0000_0000_0000;
+    var hx = x & 0x7FFF_FFFF_FFFF_FFFF;
+    if (hy == 0) {
+        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
+        return 0xFFF8_0000_0000_0000;
+    }
+    if (hx >= 0x7FF0_0000_0000_0000 || hy > 0x7FF0_0000_0000_0000) {
+        if (hx > 0x7FF0_0000_0000_0000) { return x | 0x0008_0000_0000_0000; }
+        if (hy > 0x7FF0_0000_0000_0000) { return y | 0x0008_0000_0000_0000; }
+        return 0xFFF8_0000_0000_0000;
+    }
+    if (hx < hy) { return x; }
+    # Each magnitude is m * 2^(e - 1075): the implicit bit joins a normal mantissa, and a subnormal takes e = 1
+    # without it. y is normalised, so the loop's mx < 2*my holds from the start.
+    var ex = hx >> 52;
+    var mx = hx & 0x000F_FFFF_FFFF_FFFF;
+    if (ex == 0) { ex = 1; } else { mx = mx | 0x0010_0000_0000_0000; }
+    var ey = hy >> 52;
+    var my = hy & 0x000F_FFFF_FFFF_FFFF;
+    if (ey == 0) {
+        ey = 1;
+        while (my < 0x0010_0000_0000_0000) { my = my << 1; ey = ey - 1; }
+    } else { my = my | 0x0010_0000_0000_0000; }
+    # One step per binade of exponent gap: subtract my when it fits, then double (branchless: t's sign bit chooses).
+    var n = ex - ey;
+    var t = 0;
+    while (n > 0) {
+        t = mx - my;
+        mx = (t + (my & (0 - (t >> 63)))) << 1;
+        n = n - 1;
+    }
+    t = mx - my;
+    mx = t + (my & (0 - (t >> 63)));
+    if (mx == 0) { return sx; }
+    # Renormalise. The remainder is a whole multiple of y's quantum, so a subnormal result drops only zero bits.
+    while (mx < 0x0010_0000_0000_0000) { mx = mx << 1; ey = ey - 1; }
+    if (ey >= 1) { return sx | (ey << 52) | (mx & 0x000F_FFFF_FFFF_FFFF); }
+    return sx | (mx >> (1 - ey));
+}

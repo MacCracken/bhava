@@ -1,0 +1,308 @@
+# 014 — Time and text: BhvTime, RFC 3339, generated Unicode tables
+
+## Status: Accepted
+
+**Date:** 2026-12-07. Records D9 and D10, which the maintainer accepted with the port plan on 2026-12-05 ("Accept
+all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). The facts below were checked on 2026-12-07 against
+`rust-old/src` (library code: without its `#[cfg(test)]` modules and `src/mood/tests.rs`), chrono 0.4.45's source
+(`chrono-0.4.45/src/` in the cargo registry), the stdlib cyrius 6.7.18 vendors, and the sibling files named. None of
+the probes this ADR relies on (P4, P5 and P9) has run: they run at M0 part 3 (plan §5 step 9), so every timing quoted
+here is the named sibling's. The host checks (Python's and perl's Unicode data) were made for this ADR on 2026-12-07.
+
+## Context
+
+Most of bhava's risk is text and time, not numerics ([plan](../development/bhava-port-plan.md) §2). In Rust, chrono
+0.4.45 and the compiler's own Unicode tables carried both. Neither exists at the pin.
+
+**Time in 2.1.0.** `DateTime<Utc>` is a field of five serde structs, six fields in all: `EmotionalState.last_updated`,
+`MoodSnapshot.timestamp`, `Belief.formed_at` and `.last_updated`, `PreferenceEntry.last_exposure` and
+`BiorhythmSet.epoch`. chrono's serde writes them as RFC 3339, and secureyeoman stores those documents (D6, D19). Apart
+from the derived `Debug`, which the port does not carry (D13; ADR 009 row 30), nothing else turns a `DateTime<Utc>` into
+text. The SQLite store keeps a time of its own: every save writes SQLite's `datetime('now')` text into an `updated_at`
+or `created_at` column (`storage.rs:178`, `:237`, `:264`, `:294`, `:350`, `:376`), which no method reads back
+([ADR 013](013-storage-on-patra.md)). The simulation-clock functions take `now: DateTime<Utc>` and use only this:
+
+| Operation | 2.1.0 sites |
+|---|---|
+| `now - then`, then `num_microseconds()`, falling back to `num_milliseconds()` | `EmotionalState::apply_decay` (`mood/types.rs:328`) |
+| `now - then`, then `num_milliseconds()` | `Belief::age_seconds`, `staleness_seconds` (`belief.rs:192`, `:200`); `BiorhythmSet::modulate` (`rhythm.rs:232`) |
+| `hour()`, `minute()`, `second()` | `CircadianRhythm::local_hour` (`circadian.rs:138`) |
+| `timestamp()` | `ActiveHoursSchedule::local_hour` (`active_hours.rs:92`); `UltradianRhythm::modulate` (`rhythm.rs:90`) |
+| `ordinal0()` | `SeasonalRhythm::modulate` (`rhythm.rs:163`) |
+
+Besides the store's saves, the wall clock is read by `Utc::now()` at four call sites, all in `mood/types.rs`:
+`EmotionalState::new` (`:289`), `with_baseline` (`:301`), `stimulate` (`:354`) and `apply_trigger` (`:415`). Only the
+last two have `_at` twins (`stimulate_at`, `apply_trigger_at`). `Default` calls `new`. Five more public functions reach
+the clock through `stimulate` or `apply_trigger`, one clock read per stimulus, and have no twin:
+`ai::apply_sentiment_feedback` (`ai.rs:112`), `ai::feedback_from_outcome` (`ai.rs:173–176`),
+`appraisal::apply_appraisal` (`appraisal.rs:240`), `SentimentMonitor::apply_to_mood` (`monitor.rs:133`) and
+`SentimentMonitor::feed_and_apply` (`monitor.rs:101`, through `apply_to_mood` at `:104`). ADR 008, plan §2 and plan D9
+say so now; their first text gave every site a twin, and D9's accepted test ("equal its `_at` twin") assumed one
+(corrected 2026-12-07; Decision, Time 6). The plan's first count, "15 `Utc::now()` sites", counted every occurrence
+in `src/` (corrected 2026-12-07 to these 4): the other 11 are in tests (8), doc comments (2) and the `rhythm.rs`
+doctest (1).
+
+**Text in 2.1.0.** Sentiment, monitor, identity and Markdown-profile text go through Rust 1.100's Unicode tables:
+- full lowercase: `str::to_lowercase` (`sentiment.rs:196`, `:377`, `:524`; `belief.rs:907`) and `char::to_lowercase`
+  (`sentiment.rs:190`);
+- `split_whitespace` (`sentiment.rs:394`) and `trim` (`sentiment.rs:545`, `:590`, `:598`; `monitor.rs:113`, `:118`,
+  `:200`, `:219`; `traits/profile.rs:316`, `:317`, `:328`, `:332`, `:347`), both on White_Space. The last five are
+  `PersonalityProfile::from_markdown`'s, so M2's Markdown reader needs M1b's `_bhv_is_ws`;
+- `trim_matches(|c| !c.is_alphanumeric())` and `trim_end_matches` likewise (`sentiment.rs:396`, `:399`).
+
+The same text is also decoded by scalar value, which reads no table: `chars()` (`sentiment.rs:189`; `chars().count()`
+at `archetype.rs:154`, `:168`) and `char_indices` (`sentiment.rs:588`). `lines` (`traits/profile.rs:313`) and
+`eq_ignore_ascii_case` (`belief.rs:668`, `:1224`, `:1229`) are ASCII only.
+
+Eight `format!` / `write!` sites use a fixed precision: `{:.0}` twice (`active_hours.rs:145`, `eq.rs:279`), `{:.1}`
+five times (`display_rules.rs:48`, `:49`; `spirit.rs:153`, `:166`, `:179`) and `{:.2}` once (`display_rules.rs:59`).
+Every token and every prompt byte is class A (plan §6.1).
+
+**What 6.7.18 offers.** Issue files are in `cyrius/docs/development/issues/`.
+
+| Need | At the pin | Why it falls short |
+|---|---|---|
+| a time type | `lib/chrono.cyr`: a DateTime is one i64 of epoch nanoseconds | overflows about 2262 (its note, `lib/chrono.cyr:511`); every date before 1970 is wrong, silently (`2026-11-09-chrono-dates-before-1970-silently-wrong.md`) |
+| RFC 3339 | `iso8601` / `iso8601_parse` | whole seconds and `Z` only (`2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md`) |
+| lowercase | `str_lower_unicode` (`lib/unicode/casefold.cyr:200`) | maps each code point through the simple 1:1 `unicode_to_lower`, so U+0130 becomes `69` and Σ is always σ. Rust writes `69 CC 87` (SpecialCasing's unconditional row) and ends "ΑΣ" in ς (Final_Sigma). Both follow from the mapping and `SpecialCasing.txt`; P5 records them at M0 part 3 (plan D10's first text credited them to a probe that never ran; corrected 2026-12-07) |
+| properties | `unicode_category` (`lib/unicode/categories.cyr:80`) | general category only: no Alphabetic, White_Space, Cased or Case_Ignorable; about 0.9 µs a lookup (jantu's measurement, cyrius 6.7.18, 2026-12-02: `jantu/docs/development/issues/2026-12-02-unicode-has-no-grapheme-extend.addendum.md`) |
+| the version | `lib/unicode` is Unicode 17.0.0 (the header of every file but `_decode.cyr`) | Rust 1.100 is 18.0.0 (below) |
+| a UTF-8 decoder | `_uc_decode_utf8` (`lib/unicode/_decode.cyr:91`) | private, and accepts overlong forms, surrogates and values past U+10FFFF |
+| `{:.N}` | `fmt_float_buf` | not Rust's text: 2.5 at 0 decimals is `2.0` (Rust `2`), 0/0 is `-nan` (Rust `NaN`), digits past the 18th are zeros (`2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md`). Two unfiled addenda to that issue measured wrong values inside its range: jantu's, 1.5 at 0 decimals is `1.0` (Rust `2`; cyrius 6.7.18, 2026-12-03), and mastishk's, 0.15 at 1 decimal is `0.2` (Rust `0.1`) and 0.025 at 2 is `0.02` (Rust `0.03`), about half of the short decimals ending in 5 (cyrius 6.7.18, 2026-12-04) |
+
+Both chrono issues are open at 6.7.18 (ledger L2, re-checked 2026-12-07): each file is in the open directory with
+status OPEN, neither is archived, and cyrius has not changed `lib/chrono.cyr` since 6.7.18 (2026-10-23).
+
+**Rust 1.100's Unicode version is 18.0.0.** The spec's MSRV is `rust-version = "1.100"` (`rust-old/Cargo.toml:5`),
+and its release run used rustc 1.100 (plan header, "Rust health, 2026-12-04"; the toolchain file says `stable`, which
+was 1.100 until 1.101). Two
+siblings name the version from their Rust oracles: selah (`docs/development/port-parity.md` §4: "rustc 1.100's `char`
+methods are **Unicode 18.0.0**"; `src/ai_data.cyr`, `is_alphanumeric` as 858 ranges) and pravash (`port-parity.md`
+§31: 1.100.0, 2026-11-09, Unicode 18.0.0; its `src/str_debug_data.cyr:6` records rustc 1.99.1 as 17.0.0). bijli saw
+the same move (`port-parity.md` §78: 916 escape ranges on 1.100.0 against 910 on 1.99.1, "a Unicode update"). Each
+of these records Rust's output from a sibling's Rust oracle, read from the sibling's checkout as evidence that never
+gates; no Rust is built or run (ADR 008). Python's `unicodedata` on the build host is 16.0.0.
+
+**How jantu pinned its version.** jantu's `src/ucd.cyr` is generated by `scripts/oracle/gen.py` from a committed
+extract, `scripts/oracle/ucd/GraphemeExtend-17.0.0.txt`, copied byte for byte from mastishk's (mastishk commit
+`93715b2`). The extract keeps its source header and names its URL, line range and whole-file sha256
+(`jantu/scripts/oracle/ucd/README.md`), and `rustsrc.py:537` refuses a file that is not 419 ranges and 2,232 code
+points. The version, 17.0.0, matches `lib/unicode` and pravash's rustc 1.99.1 recording, although jantu's own spec
+also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its version.
+
+## Decision
+
+### Time (D9)
+
+1. **`BhvTime { secs: i64, nanos: i64 }`**, selah's layout (`selah/src/history.cyr`, `SlHistoryEntry.secs` and
+   `.nanos`): Unix seconds and nanoseconds with chrono's leap-second rule. `nanos` is below 2·10⁹, and 10⁹ or more
+   only at second 59 (`naive/time/mod.rs:478–483`). It holds no float.
+2. **RFC 3339 text is chrono 0.4.45's**, the version locked by both `rust-old/Cargo.lock` and selah's. `src/time.cyr`
+   transcribes selah's `src/rfc3339.cyr` (identical in selah 1.0.0–1.0.2, and pinned against chrono 0.4.45 by
+   selah's 1,169 rows), with bhava's names and one change: selah's `_sl_ws_len` hard-codes the 25 White_Space code
+   points (`selah/src/rfc3339.cyr:125–146`), where bhava's reader decodes with `_bhv_utf8_next` and asks
+   `_bhv_is_ws` (Text 2, 3), so `time.cyr` holds no UCD data of its own (D10). The parts:
+   - **writer:** chrono's `Serialize`, `write_rfc3339(…, SecondsFormat::AutoSi, true)` (`datetime/serde.rs:45`):
+     `YYYY-MM-DDTHH:MM:SS`, the shortest of 0, 3, 6 or 9 fraction digits, then `Z`; a year outside 0–9999 carries
+     its sign;
+   - **reader:** chrono's `Deserialize`, which is `DateTime<FixedOffset>::from_str` (`parse_rfc3339_relaxed`,
+     `format/parse.rs:585–607`) then `with_timezone(&Utc)` (`datetime/serde.rs:93–99`). selah's header lists the
+     grammar item by item. Years run from −262,143 to 262,142 (`MIN_YEAR`, `MAX_YEAR`,
+     `naive/date/mod.rs:2446–2451`), and second 60 reads as a leap second;
+   - **civil dates** by Hinnant's `days_from_civil` and `civil_from_days` (selah's `_sl_days_from_civil`,
+     `_sl_civil_from_days`), valid for every year, before 1970 included.
+3. **Fields by Euclidean split.** `days = secs` div_euclid 86,400 and `sod = secs` rem_euclid 86,400. `hour` is
+   `sod / 3600`, `minute` is `sod / 60 % 60`, `second` is `sod % 60` (59 during a leap second, as in chrono).
+   `ordinal0` comes from the civil date of `days`, and `timestamp()` is `secs`.
+4. **Differences are chrono's.** `now - then` is `signed_duration_since`, its leap-second rule included
+   (`naive/time/mod.rs:741–766`, `naive/datetime/mod.rs:818–825`). `num_microseconds` and `num_milliseconds` truncate
+   toward zero, and `num_microseconds` has no value when the whole microseconds fall outside the i64 range, about
+   ±292,277 years (`time_delta.rs:311–377`). Both are transcribed, so `apply_decay`'s millisecond fallback exists in the
+   port too.
+5. **The wall clock** is `bhv_time_now()` (plan §8). It reads the realtime clock, which is what `Utc::now()` reads
+   (`SystemTime::now()` since the Unix epoch, `offset/utc.rs:95–99`), through the stdlib's `clock_epoch_ns()`
+   (`lib/chrono.cyr:190`), the call selah makes (`selah/src/annotate.cyr:346`). selah splits the result by truncation
+   (`ns / 1000000000`, `ns % 1000000000`); bhava splits it by Euclidean division, so a time before 1970 keeps `nanos`
+   in [0, 10⁹). That one call is all bhava takes from `lib/chrono.cyr`, so `chrono` joins `[deps] stdlib` when
+   `time.cyr` lands at M1b (plan §5 step 3, added 2026-12-07). Its i64 nanoseconds end about 2262, which bounds the
+   clock read, not `BhvTime`. With the system clock before 1970, `Utc::now()` panics ("system time before Unix
+   epoch", `offset/utc.rs:97`) and `bhv_time_now()` returns that time: [ADR 009](009-port-api-divergences.md) row 18.
+6. **Golden rows never depend on the clock.** Every function that takes a time carries the golden rows. A function that
+   reads the clock carries none and is tested by structure, called between two clock reads `t0` and `t1`. D9's first
+   test, "equal its `_at` twin", fits only `stimulate` and `apply_trigger`; the constructors and the five indirect
+   callers have no twin, so they get the weaker tests below, to which plan D9 and ADR 009 row 17 now point.
+   `apply_decay` moves `last_updated` only after a whole elapsed microsecond and with a positive half-life
+   (`mood/types.rs:327–346`). A half-life of +∞ counts: it is accepted and disables decay (`set_decay_half_life`,
+   `:306–318`), since the factor is 1 − 2⁻⁰ = 0, yet `last_updated` still moves. So each test of a function that takes a
+   state builds it with a positive, non-NaN half-life (+∞ included) and a `last_updated` at least 1 µs before `t0`, and
+   the first clock read then moves `last_updated`:
+   - `bhv_emotional_state_stimulate` and `_apply_trigger` must set `last_updated` to some `t` in [`t0`, `t1`] and
+     equal `_stimulate_at` and `_apply_trigger_at` run at that `t` on a second copy. An extra case: with a NaN or
+     non-positive half-life, `last_updated` is unchanged and the state equals the `_at` form run at any `t`;
+   - `bhv_emotional_state_new`, `_with_baseline` and `_default` must set `last_updated` in [`t0`, `t1`], and every
+     other field as `new` / `with_baseline(b)` sets it (`mood/types.rs:284–304`);
+   - the five indirect callers, on an input that yields at least one stimulus. After the call only the last clock read
+     that moved `last_updated` is visible; the reads before it are not, and at a finite half-life each one changes the
+     decay factor. So the exact test runs at a half-life of +∞, where a decay at factor 0 does not depend on the time
+     and changes nothing after its first application (`blend` at factor 0, then `set`'s clamp, `mood/types.rs:125–129`,
+     `:231–241`), so the comparison holds for any state: `last_updated` must lie in [`t0`, `t1`], and the state must
+     equal the sequence of `stimulate_at` calls (`apply_trigger_at` for `feedback_from_outcome`) run at that
+     `last_updated` on a second copy. At a finite half-life the test asserts only that `last_updated` lies in [`t0`,
+     `t1`]; the decay between stimuli is `stimulate_at`'s, which carries golden rows. That the port reads the clock once
+     per stimulus, as 2.1.0 does (`ai.rs:111–113`, `appraisal.rs:237–242`, `monitor.rs:128–134`), is checked in review,
+     since a test sees only the last read. An input with no stimulus (`InteractionOutcome::Neutral`, a text with no
+     emotion) reads no clock and leaves the state unchanged.
+
+   The five keep 2.1.0's clock read per stimulus, under ADR 009 row 17. Whether Cyrius adds an `_at` form for each,
+   to carry golden rows, is decided when its module lands (`ai` and `monitor` at M4, `appraisal` at M5).
+
+   ADR 013 leaves to M9 whether `BhvPatraStore` carries `updated_at` / `created_at`. If it does and fills them from
+   `bhv_time_now()`, its saves read the clock and fall under this rule: those columns get no golden rows, only a
+   structural test.
+
+### Text (D10)
+
+1. **Unicode 18.0.0**, Rust 1.100's version, for all of 3.x: the spec is frozen. The UCD files are committed under
+   `scripts/oracle/ucd/` by jantu's method: each keeps its source header and names its URL
+   (`https://www.unicode.org/Public/18.0.0/ucd/…`), the whole file's sha256 and what it keeps.
+   - jantu's extract is one section of its file, named by line range. That fits White_Space (`PropList.txt`),
+     Alphabetic, Cased and Case_Ignorable (`DerivedCoreProperties.txt`), and Nd, Nl and No
+     (`extracted/DerivedGeneralCategory.txt`).
+   - `SpecialCasing.txt` is committed whole, since `gen_ucd.py` checks every row of it.
+   - The simple lowercase mapping (field 13) is spread over all of `UnicodeData.txt`, so its extract is the rows with
+     that field set, unchanged and in order, and its header states the filter.
+
+   `gen_ucd.py` refuses an extract whose counts (ranges and code points, or rows) are not the recorded ones, as
+   jantu's `rustsrc.py` does. Python's `unicodedata` is never read: it is 16.0.0 on this host, and it varies by host.
+2. **`scripts/oracle/gen_ucd.py`** (plan §5 step 5) writes `src/ucd.cyr`. Its GENERATED header names the files, the
+   version and the command, and `--check` in the gates catches a drift. The tables:
+
+   | Table | Source file | Read by |
+   |---|---|---|
+   | lowercase: the simple mapping, plus SpecialCasing's unconditional rows | `UnicodeData.txt` (field 13), `SpecialCasing.txt` | `_bhv_lower` (`char::to_lowercase`, `str::to_lowercase`) |
+   | Cased, Case_Ignorable | `DerivedCoreProperties.txt` | Final_Sigma's context |
+   | Alphabetic | `DerivedCoreProperties.txt` | `_bhv_is_alnum` |
+   | general category N (Nd, Nl, No) | `extracted/DerivedGeneralCategory.txt` | `_bhv_is_alnum` (Rust's `is_numeric`) |
+   | White_Space | `PropList.txt` | `_bhv_is_ws` (`split_whitespace`, `trim`, the RFC 3339 reader) |
+
+   D10 lists Alphabetic, Numeric and White_Space. Cased and Case_Ignorable are added because Final_Sigma cannot be
+   decided without them (shabdakosh states Rust's rule: "a cased letter before it and none after it, skipping
+   case-ignorable code points", `shabdakosh/src/error.cyr:232`). In Unicode 17.0.0's `SpecialCasing.txt` (perl's
+   copy on the build host, `/usr/share/perl5/core_perl/unicore/`), U+0130 → `0069 0307` is the only unconditional
+   lowercase longer than one code point, and Final_Sigma is the only condition with no language tag. The `lt`, `tr`
+   and `az` rows are not Rust's, which takes U+0130's unconditional row (as shabdakosh records Rust's rule,
+   `shabdakosh/src/error.cyr:261–262`). `gen_ucd.py` asserts the same of the 18.0.0 file. Beyond plan §5 step 5, this
+   ADR adds a non-gating cross-check of Alphabetic plus N against selah's `src/ai_data.cyr`, rustc 1.100.0's own
+   `is_alphanumeric` (Consequences).
+3. **`src/text.cyr`**, written by hand at M1b:
+   - **ASCII fast path:** a byte below 0x80 never reaches a table. A–Z lowercase by +32; alphanumeric is 0–9, A–Z
+     and a–z; whitespace is 0x09–0x0D and 0x20. For Final_Sigma's context, Cased is A–Z and a–z, and Case_Ignorable
+     is 0x27, 0x2E, 0x3A, 0x5E and 0x60 (`'`, `.`, `:`, `^`, `` ` ``); perl's Unicode 17.0.0 properties on the
+     build host agree, and `gen_ucd.py` asserts it of 18.0.0. P5 checks all five answers against the tables for all
+     128 values.
+   - **`_bhv_utf8_next`** is the siblings' decoder (`sharira/src/error.cyr:175`, `_shar_utf8_next`, after mastishk's
+     `_msk_utf8_next`), transcribed by hand: a decoder encodes no UCD data (D10, as clarified 2026-12-07). It decodes
+     what `str::from_utf8` accepts. For an ill-formed sequence (an overlong form, a surrogate, a value past
+     U+10FFFF, a truncated sequence) it reports −1 and the length of the maximal subpart. A Rust `&str` cannot hold
+     such bytes. Whether bhava's text functions refuse them (bijli's ADR 0002 row 38) or read them as
+     `String::from_utf8_lossy` does (mastishk's ADR 002 row 16) is decided at M1b, under ADR 009 row 15. bayan
+     1.11.1 accepts invalid UTF-8 in strings, so bhava's JSON readers check it themselves (plan §1.2 row 8,
+     [ADR 011](011-json-byte-compatible-with-2x.md)).
+   - **Final_Sigma:** Σ (U+03A3) lowercases to ς (U+03C2) when a Cased code point comes before it and none comes
+     after it, skipping Case_Ignorable code points in both directions, over the whole input. Otherwise it becomes σ.
+     This is `str::to_lowercase`'s rule only: `char::to_lowercase` has no context and maps Σ to σ, and `lower_cow`'s
+     already-lowercase test uses that form (`sentiment.rs:189–191`).
+4. **Number text comes from sharira's printers.** `{:.N}` is `_shar_text_fixed` and `_shar64_text_fixed`
+   (`sharira/src/logging.cyr:459`, `:471`), as `_bhv_text_fixed` and `_bhv64_text_fixed`. They write the exact value
+   rounded half to even, with `-` before every negative value (−0 included), `NaN`, `inf` and `-inf`, and no point at 0
+   decimals. They stand in for `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md` (`UPSTREAM(L4)`). The shortest
+   text (Rust's `{}` and serde_json's float text, f32 and f64) is sharira's vendored `src/fmtf.cyr` (selah 1.0.1's,
+   through `scripts/vendor_fmtf.py`), shared with JSON (ADR 011, D6). It stands in for
+   `2026-11-13-derive-debug-and-shortest-float-digits.md`, which has no plan §10 row yet: ADR 011 gives it one when
+   `json.cyr` lands at M1b.
+5. **Two models, not one.** `scripts/oracle/text_ref.py` models `to_lowercase` (Final_Sigma included),
+   `is_alphanumeric`, `split_whitespace`, `trim` and `{:.N}` from the same extracts, independently of
+   `gen_ucd.py`'s encoding. `rfc3339_ref.py` models chrono's writer and reader (plan §5 step 5). P4 and P5 check them
+   at M0 part 3; M1b's grid sweeps every scalar value, and RFC 3339 over 10⁵ instants, dates before 1970 included
+   (plan §7).
+6. **Upstream.** L2 is an addendum to `2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md` (plan §1.2 row 1).
+   L3 is a new draft: cyrius has no open or archived issue for full lowercase, these properties or a public decoder
+   (checked 2026-12-07). The nearest sibling ask, mastishk's Grapheme_Extend draft, was withdrawn unfiled
+   (`mastishk/docs/development/issues/README.md`) and asks for a different property. jantu's addendum to that draft
+   is still listed as not yet filed (`jantu/docs/development/issues/README.md`), with no draft left to attach to; it
+   asks for Grapheme_Extend and a faster category lookup. L3's draft cites it, so cyrius gets one request for
+   `lib/unicode` properties, not two. L4 is an addendum to `2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md`,
+   which cites the two sibling addenda still listed as not yet filed, jantu's and mastishk's
+   (`jantu/docs/development/issues/README.md`, `mastishk/docs/development/issues/README.md`). All three are drafted
+   at M0 step 10.
+
+## Consequences
+
+- **Positive**
+  - A 2.x document's timestamps read and write as 2.x reads and writes them, byte for byte (class A): fractions,
+    offsets, signed years, leap seconds, and dates before 1970. An input with an offset is written back with `Z`, as
+    2.x writes it.
+  - Time is integer arithmetic and text is table lookups, so all three targets give the same bytes.
+  - Text follows Rust 1.100's tables, which the stdlib's 17.0.0 and Python's 16.0.0 cannot match.
+  - Recorded data can cross-check the models without running Rust: selah's `src/ai_data.cyr` (rustc 1.100.0's
+    `is_alphanumeric`, 858 ranges) and the 25 White_Space values in bijli's `src/touchstone_data.cyr` for
+    `gen_ucd.py`, and selah's `tests/golden/rfc3339.tsv` (1,169 rows from chrono 0.4.45: 1,140 writes, 29 reads) for
+    `rfc3339_ref.py`. Each is Rust's output from a sibling's Rust oracle: selah's is still in its tree
+    (`selah/scripts/oracle/`), and bijli's generator was retired with its Rust tree. A script in `scripts/oracle/`
+    reads them from the sibling's checkout, as sharira's `json_xcheck.py` reads recorded serde_json output, and reports
+    a sibling that is not checked out as unverified. They never gate and never become golden values; no Rust is built
+    or run, and ADR 008's rule stands.
+- **Negative**
+  - bhava owns `time.cyr` (`UPSTREAM(L2)`), `ucd.cyr` and `text.cyr`'s decoder, lowercase and properties
+    (`UPSTREAM(L3)`), and `text.cyr`'s fixed-precision printers `_bhv_text_fixed` / `_bhv64_text_fixed`
+    (`UPSTREAM(L4)`), each a stand-in until the pinned stdlib carries it. The vendored shortest printer's ledger row
+    comes with `json.cyr` (ADR 011).
+  - As i64 arrays the generated tables would be static data and count toward the compiler's advisory (L10). As hex
+    string literals, the encoding `lib/unicode` uses (`lib/unicode/_decode.cyr:1–7`), they would not: bijli measured
+    that a string literal is not static data and keeps its 916 ranges in one (`bijli/src/touchstone_data.cyr:6–10`;
+    `port-parity.md` §78). The encoding is chosen at M1b, when `ucd.cyr` is generated, and measured then by re-running
+    P9's bundle measurement on the core with it. No size is claimed here.
+  - A function that reads the clock has no golden rows. Its structural test fails if the realtime clock steps between
+    the two reads; Rust's `Utc::now()` reads the same clock. A clock behind `last_updated` makes decay a no-op
+    ([ADR 007](007-non-finite-input-policy.md), rule 4).
+  - Moving past Unicode 18.0.0 is a change in behavior, with its own ADR and regenerated tables.
+- **Neutral**
+  - `BhvTime` can hold instants chrono cannot, outside the years −262,143 to 262,142. The reader refuses them as
+    chrono does; the writer prints any year. How subtraction behaves near the i64 limits is part of M1b's range-edge
+    sweep, and ADR 009 row 16 records the outcome.
+  - `time.cyr`, `ucd.cyr` and `text.cyr` are shared files under [ADR 012](012-two-precision-tiers-f32-first.md)'s
+    shared-files clause, which extends D4's shared names (enum members, error codes, integer constants) as sharira's
+    `SHARED` list does (`sharira/scripts/gen_f64.py:43–44`, `:62`). `gen_f64.py` never transforms them, so `BhvTime`,
+    `bhv_time_now`, `_bhv_utf8_next`, `_bhv_is_ws` and every other name they define keep one form in both tiers,
+    except their one float pair: `_bhv_text_fixed` and `_bhv64_text_fixed`, both written by hand in `text.cyr`, as
+    sharira's `logging.cyr` holds both of its printers.
+  - The clock's two divergences are ADR 009 rows 17 (the five callers without twins; Decision, Time 6) and 18 (a
+    system clock before 1970; Time 5).
+
+## Alternatives considered
+
+- **`lib/chrono.cyr`'s DateTime.** Rejected: one i64 of nanoseconds overflows about 2262 and cannot hold a leap
+  second as chrono does; dates before 1970 are wrong; RFC 3339 is whole seconds with `Z` only. Both issues are open at
+  6.7.18.
+- **One i64 of microseconds or milliseconds.** Rejected: it loses the nanoseconds that chrono's text writes and
+  reads, and a leap second.
+- **A strict RFC 3339 reader.** Rejected: 2.x reads chrono's relaxed form (`UTC`, `t`, a space separator, an offset
+  without its colon, padding-free fields). D6 asks for 2.x's documents both ways.
+- **The stdlib's Unicode** (`str_lower_unicode`, `unicode_to_lower`, `unicode_fold`, `categories.cyr`). Rejected:
+  `str_lower_unicode` and `unicode_to_lower` are a simple 1:1 lowercase, and `unicode_fold` is full case folding, not
+  lowercase: ß becomes "ss" and ς becomes σ (`lib/unicode/casefold.cyr:9–14`, and the fold records in
+  `_casefold_data.cyr`). There are no derived properties, the version is Unicode 17.0.0, and a lookup takes about
+  0.9 µs (jantu's measurement).
+- **selah's hand-written whitespace set in `time.cyr`** (`_sl_ws_len`). Rejected: it is a second, hand-written copy
+  of the White_Space data, beside the table D10 generates from the UCD files.
+- **shabdakosh's text primitives** (`shabdakosh/src/error.cyr`). They follow Rust's lowercase, U+0130 and Final_Sigma
+  included, on the stdlib's tables. Rejected: Cased is approximated as Lu, Ll or Lt (`:216`), Case_Ignorable as a
+  list plus five categories (`:224`), at Unicode 17.0.0.
+- **jantu's version, Unicode 17.0.0.** Rejected: it matches the stdlib, not Rust 1.100.
+- **Vendoring selah's `src/ai_data.cyr`.** It is exact for `is_alphanumeric`, but a Rust oracle generated it, and it
+  covers one property. Kept as a non-gating cross-check.
+- **Python's `unicodedata` as the generator's source.** Rejected: its version is the host's (16.0.0 here), and it has
+  no Cased, Case_Ignorable or Alphabetic.
+- **`fmt_float_buf` for `{:.N}`.** Rejected: it writes a point at 0 decimals, a signed `nan`, and zeros past the
+  18th digit (the issue's measured rows, in Context), and jantu measured 1.5 at 0 decimals as `1.0` and mastishk 0.15 at
+  1 decimal as `0.2`. sharira's printer works from the float's exact value.
