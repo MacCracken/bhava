@@ -5,16 +5,20 @@
     python3 -I -B scripts/oracle/gen.py --check <root>     # regenerate in memory: the files on disk, digests agree
     python3 -I -B scripts/oracle/gen.py --digests <root>   # rewrite scripts/oracle/digests.txt, after a reviewed change
 
-`<root>` is the repo root (`.` from the repo): every path below is read and written under it, and rustsrc.py reads the
-spec at `<root>/rust-old/src`. Every generated file is written and compared as bytes, UTF-8 with LF line ends, never
-through a text-mode newline translation: `--check` reports a CR or CRLF in a generated file (one in a `.cyr` comment
-hides the next line from Cyrius), and `--write` repairs it, src/main.cyr's hand-written lines included.
+`<root>` is the repo root (`.` from the repo): every path below is read and written under it. rustsrc.py answers from
+the spec's recorded facts (scripts/oracle/spec_facts.txt; D17), so `<root>` needs no rust-old/; under BHAVA_SPEC=check
+it reads `<root>/rust-old/` and requires the record's answers. Every generated file is written and compared as bytes,
+UTF-8 with LF line ends, never through a text-mode newline translation: `--check` reports a CR or CRLF in a generated
+file, and `--write` repairs it, src/main.cyr's hand-written lines included (measured at cyrius 6.7.18: a CRLF hides
+nothing, but a CR with no LF after it ends no line, so after a `#` comment it hides the code that follows it up to the
+next LF, a declaration included).
 
 The reference is accuracy, at each value's precision (D1, ADR 010, ADR 012): an f32-tier row's outputs are its
 function with every f32 operation rounded to binary32 and every transcendental correctly rounded to binary32, and an
 f64-tier row's (and an f64 island's) the same in binary64 (MPFR, through mpfr_ref.py's binding), in the operation order
-of bhava 2.1.0's source. rust-old/ is the functional spec: rustsrc.py reads it as text; nothing here runs Rust (ADR
-008). The Cyrius port is the second implementation: tests/parity.tcyr replays every row against it.
+of bhava 2.1.0's source. rust-old/ is the functional spec: rustsrc.py reads it as text and spec_facts.txt keeps the
+answers (D17); nothing here runs Rust (ADR 008). The Cyrius port is the second implementation: tests/parity.tcyr
+replays every row against it.
 
 The golden corpus is not committed (D2): CI and local runs write it with `--write`, then run `--check`, then
 `cyrius test`. `scripts/oracle/digests.txt` (one sha256 per golden file) is committed. `--check` requires, for every
@@ -109,6 +113,10 @@ class Tier:
         self.exp = mpfr_ref.expf if width == 32 else mpfr_ref.exp
         self.log = mpfr_ref.logf if width == 32 else mpfr_ref.log
         self.pow = mpfr_ref.powf if width == 32 else mpfr_ref.pow
+        # sin and cos run in binary64 only (rhythm's and circadian's f64 islands): bhava calls no binary32 sin or cos.
+        # libm_model.py swaps every hook for glibc's (class F (1)).
+        self.sin = mpfr_ref.sin if width == 64 else None
+        self.cos = mpfr_ref.cos if width == 64 else None
         self.sign = 1 << (width - 1)
         self.mag = self.sign - 1
         self.mant = 24 if width == 32 else 53
@@ -526,8 +534,8 @@ def scalar_items():
         raise SystemExit("gen: two constants map to one Cyrius name")
     by_class = collections.Counter(it["class"] for it in items)
     if len(items) != rs.SPEC_FACTS["items"] or dict(by_class) != rs.SPEC_FACTS["classes"]:
-        raise SystemExit(f"gen: the spec's const items are {len(items)} by class {dict(by_class)}, not rustsrc's frozen "
-                         f"{rs.SPEC_FACTS['items']} by class {rs.SPEC_FACTS['classes']}")
+        raise SystemExit(f"gen: the spec's const items are {len(items)} by class {dict(by_class)}, not rustsrc's "
+                         f"frozen {rs.SPEC_FACTS['items']} by class {rs.SPEC_FACTS['classes']}")
     return out
 
 
@@ -792,16 +800,12 @@ def clamp_or_triples():
     """[((lo, hi, default) texts, calls)] of the spec's `clamp_or(x, lo, hi, d)` and `clamp_or_f64(..)` calls
     (types.rs:277, :289) whose three bounds are literals, most frequent first; each triple runs at both widths."""
     counts = {}
-    for mod in rs.modules():
-        src, code = rs.module_src(mod), rs.module_code(mod)
-        for m in re.finditer(r"\bclamp_or(?:_f64)?\(", code):
-            op = m.end() - 1
-            args = rs.split_top(src[op + 1:rs.matching(code, op)])
-            if len(args) != 4:
-                raise SystemExit(f"gen: {mod}: clamp_or with {len(args)} arguments")
-            texts = tuple(literal_text(a) for a in args[1:])
-            if None not in texts:
-                counts[texts] = counts.get(texts, 0) + 1
+    for c in rs.clamp_or_calls():
+        if len(c["args"]) != 4:
+            raise SystemExit(f"gen: {c['module']}:{c['line']}: clamp_or with {len(c['args'])} arguments")
+        texts = tuple(literal_text(a) for a in c["args"][1:])
+        if None not in texts:
+            counts[texts] = counts.get(texts, 0) + 1
     order = sorted(counts, key=lambda k: (-counts[k], float(k[0]), float(k[1]), float(k[2])))
     if not order:
         raise SystemExit("gen: no clamp_or call with literal bounds")
@@ -1106,7 +1110,7 @@ def math_rows():
     args += [rng.uniform(-10.0, 10.0) for _ in range(150)] + [rng.log_uniform(-8, 12) * rng.pick([1.0, -1.0])
                                                                for _ in range(100)]
     for x in args:
-        s, c = mpfr_ref.sin(x), mpfr_ref.cos(x)
+        s, c = T64.sin(x), T64.cos(x)
         trig_out += [s, c]
         m.row("f64::sin", "C", [F(x)], [F(s)])
         m.row("f64::cos", "C", [F(x)], [F(c)])
@@ -1152,8 +1156,8 @@ MIDPOINTS32 = HERE / "midpoints32.tsv"
 MID_FNS = {"exp": ("f32::exp", "exp", mpfr_ref.exp, mpfr_ref.expf),
            "ln": ("f32::ln", "log", mpfr_ref.log, mpfr_ref.logf),
            "powf": ("f32::powf", "pow", mpfr_ref.pow, mpfr_ref.powf)}
-# Each scan's key (a function, or powf at one exponent's binary32 bits) and the arguments it walks: every finite binary32
-# for exp, every positive finite one (subnormals included, +0 not) for ln and for powf's base.
+# Each scan's key (a function, or powf at one exponent's binary32 bits) and the arguments it walks: every finite
+# binary32 for exp, every positive finite one (subnormals included, +0 not) for ln and for powf's base.
 MID_SCANS = {"exp": 2 * 255 * (1 << 23), "ln": 0x7F7FFFFF, "powf@0x3e23d70a": 0x7F7FFFFF,
              "powf@0x3eaaaaab": 0x7F7FFFFF}
 
@@ -1168,14 +1172,14 @@ def read_lf(path):
 
 def midpoints32():
     """Probe P2's list (scripts/oracle/midpoints32.tsv), checked: [(name, [binary32 arguments], binary64 bits, binary32
-    bits, plain narrowing's bits, side)] for every binary32 argument of the f32 tier's narrowed functions whose correctly
-    rounded binary64 result is exactly a binary32 midpoint, the only arguments where src/crf32.cyr's narrowing takes its
-    accurate tie-break. For each row: the listed binary64 is MPFR's and a binary32 midpoint; the listed binary32 is
-    MPFR's correctly rounded binary32 and the midpoint's neighbour on the exact value's side, which the tiny quotient
-    (v − y) / ulp(y), at 512 and 256 bits, gives (non-zero, below one half, one sign at both precisions); and the listed
-    plain narrowing (`f32_from(y)`, ties to even, `right` or `wrong`) is what ties to even give. Each scan's row count
-    and argument count must match its `count` line, and powf's exponents must be bhava's (0.16 and 1/3 as binary32), so
-    a stale or mistyped list stops gen."""
+    bits, plain narrowing's bits, side)] for every binary32 argument of the f32 tier's narrowed functions whose
+    correctly rounded binary64 result is exactly a binary32 midpoint, the only arguments where src/crf32.cyr's
+    narrowing takes its accurate tie-break. For each row: the listed binary64 is MPFR's and a binary32 midpoint; the
+    listed binary32 is MPFR's correctly rounded binary32 and the midpoint's neighbour on the exact value's side, which
+    the tiny quotient (v − y) / ulp(y), at 512 and 256 bits, gives (non-zero, below one half, one sign at both
+    precisions); and the listed plain narrowing (`f32_from(y)`, ties to even, `right` or `wrong`) is what ties to even
+    give. Each scan's row count and argument count must match its `count` line, and powf's exponents must be bhava's
+    (0.16 and 1/3 as binary32), so a stale or mistyped list stops gen."""
     out, counts = [], {}
     p016, third = rs.decimal_to("0.16", 32), f32(1.0 / 3.0)
     exps = {"0x3e23d70a": p016, "0x3eaaaaab": third}
@@ -1310,14 +1314,12 @@ def lib_paths(root):
 # ── the run ──
 
 def self_checks(root):
-    """Every self-check, before anything is generated: golden.py's, mpfr_ref.py's, rustsrc.py's (on this root's spec),
+    """Every self-check, before anything is generated: golden.py's, mpfr_ref.py's, rustsrc.py's (the spec's facts),
     this file's models, and the literal check (port plan §6.1, P1-39). Returns the summary line, which names the host's
     MPFR release."""
     ng = g.self_test()
     mpfr_ref.self_checks()
     rs.set_root(root)
-    if not rs.SPEC.is_dir():
-        raise SystemExit(f"gen: no spec at {rs.SPEC}")
     nr = rs.self_test()
     nm = model_checks()
     bad = rs.double_rounding_literals()
@@ -1370,11 +1372,12 @@ def digests_text(files, release=None):
     """digests.txt's bytes: the comment (naming the MPFR release that wrote it, the host's by default), then one sha256
     per golden file."""
     release = release or MPFR
-    lines = ["# sha256 of each generated golden file (D2: the corpus is not committed). gen.py --check requires each one",
-             "# on disk and the one it regenerates to match its line here, and this file to be exactly what --digests",
-             "# writes. The golden files name no MPFR release, so the digests depend on the values alone.",
-             f"# MPFR {release} wrote these. Regenerate after a reviewed change only: "
-             "python3 -I -B scripts/oracle/gen.py --digests ."]
+    lines = [
+        "# sha256 of each generated golden file (D2: the corpus is not committed). gen.py --check requires each one",
+        "# on disk and the one it regenerates to match its line here, and this file to be exactly what --digests",
+        "# writes. The golden files name no MPFR release, so the digests depend on the values alone.",
+        f"# MPFR {release} wrote these. Regenerate after a reviewed change only: "
+        "python3 -I -B scripts/oracle/gen.py --digests ."]
     lines += [f"{digest(data)}  {p}" for p, data in sorted(files.items()) if p.startswith("tests/golden/")]
     return ("\n".join(lines) + "\n").encode("utf-8")
 
@@ -1430,8 +1433,8 @@ def check(root, files):
         print(f"gen --check: {DIGESTS_REL} is not exactly what --digests writes")
         bad += 1
     elif release != MPFR:
-        print(f"gen --check: note: {DIGESTS_REL} was written with MPFR {release}; this host has {MPFR}, and its digests "
-              f"agree")
+        print(f"gen --check: note: {DIGESTS_REL} was written with MPFR {release}; this host has {MPFR}, and its "
+              f"digests agree")
     golden_dir = root / "tests" / "golden"
     if golden_dir.is_dir():
         for p in sorted(golden_dir.iterdir()):
@@ -1447,8 +1450,8 @@ def main(argv):
         print(__doc__)
         return 2
     root = pathlib.Path(argv[2]).resolve()
-    if not (root / "cyrius.cyml").is_file() or not (root / "rust-old").is_dir():
-        print(f"gen: {root} is not bhava's repo root (no cyrius.cyml or rust-old/)", file=sys.stderr)
+    if not (root / "cyrius.cyml").is_file():
+        print(f"gen: {root} is not bhava's repo root (no cyrius.cyml)", file=sys.stderr)
         return 2
     print(self_checks(root))
     files = outputs(root)

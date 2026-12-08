@@ -10,7 +10,8 @@ bhava has two precision tiers (port plan D1, ADR 012), and both are gated at 0 u
 - **binary32** (the f32 tier): the same at 24 bits with binary32's range (emin = -148, emax = 128). A binary32 row's
   reference is the correctly rounded binary32 result, which the port's `src/crf32.cyr` (`_bhv_cr_expf`,
   `_bhv_cr_logf`, `_bhv_cr_powf`) must reach exactly (ADR 010). Rust 2.1.0's glibc `expf` / `logf` / `powf` / `exp` /
-  `log` / `pow` / `sin` / `cos` are measured against it (class F (1)), never gated.
+  `log` / `sin` / `cos`, and `exp2` (`pow` at opt-level 0) for the decay, are measured against it (class F (1),
+  libm_model.py), never gated.
 
 The core is sharira 2.1.1's scripts/oracle/mpfr_ref.py (jantu's, mastishk's, rasayan 2.0.1's, ushma's and kimiya's
 before it), cut to the primitives bhava's library calls (ADR 010's table): binary64 exp, log, pow, sin and cos

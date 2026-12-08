@@ -112,16 +112,22 @@ and integer constants are shared by both, and so is every file that holds no sin
    transform, never in the output (`CLAUDE.md`, "The two tiers").
    - The transform relies on the conventions of Decision 4. It refuses code outside them instead of guessing, as
      sharira's does (`sharira/scripts/gen_f64.py`).
-   - Every milestone's gate runs `gen_f64.py --check` from M1a (plan §7). As accepted, it checks only the conventions
-     until the twins are generated at M12. sharira's (`sharira/scripts/gen_f64.py`, `main`) also fails when a
-     generated file is missing or differs from a fresh transform. **Proposed, awaiting the maintainer's
-     confirmation:** each module's twin is therefore generated and committed with the module from M1a, as jantu's
-     and sharira's were from their M1 (each one's ADR 005, Decision 3: "From M1, every gate run checks
-     `gen_f64.py --check` and that the generated files compile"). Plan §4.1, §7's M12 row and the roadmap's 3.1.0
-     entry date the twins to M12, as accepted, and name this proposal; they are amended if it is confirmed. Until
-     then, or if the maintainer keeps M12, `--check` checks only the conventions. Plan §7 leaves open whether the
-     gates also compile the twins before M12, as the siblings' did (the same Decision 3; sharira's
-     `gen_f64.py --build`); that is settled with `gen_f64.py`.
+   - Every gate runs `gen_f64.py --check` from M0 part 3 (plan §7). As accepted, it requires no twin until the twins are
+     generated at M12: it checks the conventions, the bundle listing, the shared files' pairs and the freshness of any
+     twin that exists (corrected 2026-12-07, M0 part 2b's review: the first text said from M1a, and the conventions
+     only). sharira's (`sharira/scripts/gen_f64.py`, `main`) also fails when a generated file is missing or differs from
+     a fresh transform. **Proposed, awaiting the maintainer's confirmation:** each module's twin is therefore generated
+     and committed with the module from M1a, as jantu's and sharira's were from their M1 (each one's ADR 005, Decision
+     3: "From M1, every gate run checks `gen_f64.py --check` and that the generated files compile"). Plan §4.1, §7's M12
+     row and the roadmap's 3.1.0 entry date the twins to M12, as accepted, and name this proposal; they are amended if
+     it is confirmed. Until then, or if the maintainer keeps M12, `--check` requires no twin (`TWINS_REQUIRED` is empty)
+     and checks the rest.
+   - **The gates compile the twins before M12 either way** (corrected 2026-12-07, M0 part 2b: the first text left
+     this open, to be settled with `gen_f64.py`). `gen_f64.py --build`, in the gates from M0 part 3 with `--self-test`
+     and `--check` (plan §7), compiles three programs in `build/gen-f64/` with no warning: `[lib]` with its sample
+     module (the f32 tier), `[lib]` with a fresh twin of every tier module and of the sample (the f64 tier), and both
+     (`[lib.dual]`). It compiles fresh transforms, never `src/f64/`, so it runs the same before and after twins are
+     committed, as the siblings' `--build` did from their M1 (the same Decision 3).
    - The shared files' f64 rows are gated from M0 part 2a: `tests/parity.tcyr` replays `constants.cyr`'s `BHV64_*`
      and the binary64 functions of `mathx.cyr` and `crf32.cyr`. The module twins' golden rows are gated at M12
      (plan §7: "the full f64 corpus green on three targets"), as jantu's and sharira's were at their f64 milestone
@@ -142,6 +148,11 @@ and integer constants are shared by both, and so is every file that holds no sin
    | a transcendental | the correctly rounded binary32 wrapper (`crf32.cyr`) | its binary64 twin | ADR 010 |
    | a name | `bhv_`, `Bhv`, `_bhv_`, float `BHV_` | `bhv64_`, `Bhv64`, `_bhv64_`, `BHV64_` | one global namespace; the last definition wins (D4) |
    | a crossing to f64 code | only through the math shims `_bhv_widen` / `_bhv_narrow`: Rust's `as f64` and `f64::from` are an exact widen, `as f32` a round-to-nearest narrow | the identities `_bhv64_widen` / `_bhv64_narrow` | an f32 copied into an f64 keeps its bits silently |
+
+   A float literal, as `gen_f64.py` holds it (clarified 2026-12-07, M0 part 2b): a bare decimal may initialize, be
+   assigned to or be passed for a typed f32, which the compiler rounds through binary64 as `f32_from` does; right of
+   an operator, or returned by an `# f32` fn, it is `f32_from(<decimal>)`; a bit pattern is generated
+   (`src/constants.cyr`), never a hex literal in a tier module or its suite.
 
    The transform tells a float constant from a shared integer `BHV_*` name by its declaration: a `var BHV_<NAME>: f32`
    in `src/constants.cyr` or a generated `_data.cyr` file is renamed, and every other `BHV_*` name is kept, as
@@ -165,6 +176,19 @@ and integer constants are shared by both, and so is every file that holds no sin
      `FORBIDDEN`).
    - Generated data (`src/<module>_data.cyr`) is not transformed either, as in sharira (its `gen_f64.py` docstring):
      its generator writes what both tiers read, as `gen.py` writes `constants.cyr`'s `BHV_` / `BHV64_` pairs.
+   - **A module's precision-free part is `src/<module>_shared.cyr`**, a shared file beside its `_data.cyr`: its
+     enums, their codecs and names, and its integer constants, as jantu and sharira keep them (added 2026-12-07, M0
+     part 2b). A tier module declares no `const`, `enum` or `#define`, and `gen_f64.py` refuses one: its twin would
+     declare the `const` again, which cyrius 6.7.18 refuses (`const … is declared twice`), and enum members are
+     defined once (D4).
+   - **Every tier module, its `_shared.cyr` and its `_data.cyr` is listed in some `[lib…]` bundle** of `cyrius.cyml`
+     (added 2026-12-07, M0 part 2b). `gen_f64.py --check` refuses one that no bundle lists, and `--build` compiles
+     `[lib]`'s tier modules; one that only a bridge bundle takes is listed and not compiled until M10.
+   - **A shared name that holds or takes f32 comes with its `_bhv64_` twin** (added 2026-12-07, M0 part 2b). The
+     transform keeps a shared name that has no twin as it is, so in the f64 tier it would still hold or take f32;
+     `gen_f64.py` refuses such a name in tier code (a global, a struct with an f32 field, a fn whose parameter or
+     return is f32). M1b's `fmtf.cyr`, `json.cyr` and `text.cyr` give each f32 printer or reader a module calls as a
+     `_bhv_` / `_bhv64_` pair, as ADR 014's `_bhv_text_fixed` / `_bhv64_text_fixed` already does.
 6. **The f64 islands stay f64 in both tiers.**
    - An island is written in f64 from the start. For its primitives and constants it calls the f64 tier's own names
      (`BHV64_*` among them), which the transform never renames (`CLAUDE.md`), so it computes the same binary64 values
@@ -241,7 +265,10 @@ and integer constants are shared by both, and so is every file that holds no sin
     (`docs/guides/migration-3.0.md`, M11) and every example bind `var r: f32`.
   - The two tiers' signatures differ: an f32-tier function returns an `i64`, and its f64 twin a `: f64`.
   - The compiler does not check the conventions. `gen_f64.py --check` refuses code outside them, and the gates'
-    warning-free builds (plan §7) catch the misread f64 literal the compiler warns about.
+    warning-free builds (plan §7) catch the misread f64 literal the compiler warns about. Most mixed-precision forms
+    compile with no warning at all (of 18 measured at M0 part 2b, only 3 warn; `docs/development/port-parity.md` §9),
+    so `gen_f64.py`'s type-aware check, which types each expression as 6.7.18 does, is what catches them (added
+    2026-12-07).
   - `f32_from(<decimal>)` rounds twice, decimal to f64 to f32. It misses the nearest f32 only when the decimal's f64
     is exactly an f32 midpoint (I/2026-11-12-no-f32-decimal-parse). None of the 123 distinct float literal texts in
     2.1.0's library code (2,289 literals) is such a decimal: `gen.py`'s self-check counts them on every run and stops

@@ -40,6 +40,24 @@ and float → integer casts (`as u32` at `mood/damping.rs:66` and `microexpr.rs:
 and `traits/profile.rs:266`). There is no `tanh`, `atan2`, `hypot`, `exp_m1`, `mul_add`, `sin_cos` or `acos`, and no
 binary32 `sin` or `cos`.
 
+**How those calls lower** (added 2026-12-07, M0 part 2b: `scripts/oracle/libm_model.py`, from LLVM 23.1.5's
+`opt -O3` and `llc -mcpu=x86-64`, at -O3 and -O0, on the intrinsic calls rustc emits for each site, written as IR by
+hand; no Rust was compiled or run). On x86_64 Linux each row of the table is a glibc call: `expf`, `logf` and `powf`
+for f32; `exp`, `log`, `sin` and `cos` for f64. Three sites differ by the build:
+- the f64 `powf` row (`mood/types.rs:338`) has the literal base 2.0, so at opt-level ≥ 1 LLVM rewrites it to
+  glibc's `exp2`; at opt-level 0 it is `pow`. 2.1.0 makes no other binary64 `pow` call;
+- at opt-level ≥ 1 LLVM folds `5.0f32.ln()` and `(1.0 + 5.0_f32).ln()` at compile time (the build host's binary64
+  `log`, narrowed: 0x3fce0210 and 0x3fe55860, the correctly rounded values); at opt-level 0 they are `logf` calls,
+  which give the same bits on glibc 2.44.
+
+`environment.rs:228`'s literal exponent 0.16 is not rewritten in any build: it stays a `powf` call.
+
+Of the rest, `powi(2)` is an inline `x·x` at opt-level ≥ 1 and, at opt-level 0, a call of compiler-builtins'
+`__powisf2`, the same product; `sqrt` is `sqrtss`; `ceil`, `round` and `rem_euclid` are `ceilf`, `roundf` and `fmod`
+libcalls (`rem_euclid` then adds `|rhs|` in IEEE arithmetic). Those three are exact, so they give the reference's bits
+whether the link takes glibc's or the weak copies in Rust's compiler_builtins, which it probably does (the link line
+was not observed). `libm_model.py --lowerings` holds the spec's 50 sites to this reading.
+
 **What the pin offers is not correctly rounded.**
 - cyrius 6.7.18's `f64_exp` and `f64_ln` are x87 instructions on x86 and fdlibm ports on aarch64. Their contract is
   "within 1 ulp of the correctly rounded value", and their results "are NOT promised bit-identical across targets"
@@ -167,7 +185,11 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
    - There is no "accepted where glibc misrounds" category. A port value that matches glibc's misrounding on a row is a
      failure.
    - Class F (1) measures the f32 tier against 2.1.0's bits as `scripts/oracle/libm_model.py` models glibc: the
-     largest error per row family and every discrete flip, never gated. Its report goes into ADR 012 at M11.
+     largest error per row family and every discrete flip, never gated. Its report goes into ADR 012 at M11. Those
+     bits depend on more than glibc's version (added 2026-12-07, M0 part 2b): on the build's opt-level (the decay's
+     `exp2` and the constant folds, Context) and on glibc's ifunc variant, which picks FMA or SSE2 builds of `exp`,
+     `log`, `pow`, `sin` and `cos` by CPU, with different bits on some arguments. The report measures both
+     variants, with the release build as its headline and the debug build's differences beside it.
    - Functional parity is unchanged: results, error codes, check order and branches follow the spec. If a correctly
      rounded value takes another branch than glibc's would (a clamp edge, a `classify` threshold), the reference takes
      it, and so must the port.
@@ -190,10 +212,29 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
    - Plan §5 step 9's P2 row first named sharira's midpoint results for `exp`, `ln`, `pow`, `sin` and `cos`. sharira
      has none for `pow`, and bhava narrows no `sin` or `cos`, so P2 is the `ln` and `powf` scans; the row
      was corrected on 2026-12-07 to say so.
-   - bhava's own numbers (the scans' write-up, `cr_verify.py`'s argument counts and results, and the eight primitives' per-call
-     costs) go into `docs/development/port-parity.md` when they are measured, from M0 part 3. This ADR quotes none of
+   - bhava's own numbers (the scans' write-up, `cr_verify.py`'s argument counts and results, and the eight primitives'
+     per-call costs) go into `docs/development/port-parity.md` when they are measured. `cr_verify.py`'s were measured at
+     M0 part 2b (`port-parity.md` §5), with class F (1)'s (§6); the scans' write-up (P2) and the per-call costs (P7)
+     follow at M0 part 3 (corrected 2026-12-07: the first text dated them all to M0 part 3). This ADR quotes none of
      them. It adds the per-call costs to P7, beside its library paths, as plan §5 step 9's P7 row now lists them (added
      2026-12-07).
+   - **Signaling NaNs** (added 2026-12-07, M0 part 2b). kimiya's `exp`, `ln`, `sin` and `cos` return a signaling-NaN
+     argument unchanged, where IEEE 754-2019 (§6.2) and glibc 2.44, which 2.1.0 calls, give it quieted. So
+     `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` return `x + x` for a NaN x before calling kimiya: a signaling NaN
+     quieted with its sign and payload kept, which are glibc's bits, and a quiet NaN unchanged. The pow wrappers
+     return `x + y` for a signaling operand (M0 part 2a), and the binary32 functions already return quiet NaNs,
+     because `f32_to` quiets a binary32 signaling NaN as it widens (probe P1-24.27). `cr_verify.py` gates the quiet
+     bit of every NaN result of the f64 tier's names and the three binary32 functions, on every target; the vendored
+     `_bhv_km_` names, which no module calls, are counted and not gated, and so are NaN payloads that differ between
+     targets. For a NaN argument, the one NaN the port gives differently from glibc 2.44 is the sign of pow(−NaN, y)
+     for an odd-integer y, which glibc clears and the port keeps. An invalid operation on non-NaN arguments (log of a
+     negative or of −∞, sin or cos of ±∞, pow of a negative base with a non-integer exponent, and their binary32
+     forms) gives the positive default NaN on every target (0x7ff8000000000000 / 0x7fc00000), where glibc on x86_64
+     gives x86's negative one (0xfff8000000000000 / 0xffc00000), on all 133 such arguments of `cr_verify.py`'s
+     special section, which reports them on every run (corrected 2026-12-07, M0 part 2b's review: the first text
+     called pow(−NaN, y) the only difference). Rust leaves a NaN's sign unspecified and the harness accepts any NaN,
+     so both are reported, not gated. `src/crf32.cyr`'s header has the rule, and `port-parity.md` §5 the
+     measurements and the test's cost.
 
 6. **Upstream (L1, L15, L16).**
    - The vendored files and `src/crf32.cyr` carry `UPSTREAM(L1)`. ganita 1.3.0's tier is the replacement, but 6.7.18

@@ -38,7 +38,7 @@
 
 | Thing | Value | Source |
 |---|---|---|
-| Rust source (spec) | bhava **2.1.0** (tag `2.1.0`, `de03300`)<br>• **11,239** library code lines (no tests, comments or blanks) in 60 files<br>• **549** public functions and methods; 90 public structs; 36 public enums, 5 of them carrying data (`BhavaError`, `ValidationError`, `DisplayRule`, `ActionTendency`, `RegulationStrategy`); **25** public constants (63 `const` items in all, no `static`)<br>• **128** serde types: 121 public plus 7 private `…Raw` helpers; six with sanitizing `#[serde(from = "…Raw")]` readers, and 3 hand-written `Deserialize` impls<br>• 2 traits (`DecayCurve`, and `BhavaStore` with 14 methods); 8 type-generic fns (serde helpers and `evict_min<T>`) plus the lifetime-only `filter_salient<'a>`; no `dyn`, no `Box`<br>• 17 features (default `traits`, `mood`, `archetype`, `sentiment`); in library code 128 `#[cfg]` sites (42 in lib.rs, 86 in modules, 50 of those in zodiac.rs) and 268 `#[cfg_attr(feature = "tracing", …)]`<br>*Counts corrected 2026-12-07 by the M0 part 2a survey (the plan's first figures counted 2 `pub const fn`s as constants, only the public serde types, and test-code `cfg` sites).* | `Cargo.toml`, `src/`, the counts in §4.1 |
+| Rust source (spec) | bhava **2.1.0** (tag `2.1.0`, `de03300`)<br>• **11,237** library code lines (no tests, comments or blanks) in 60 files (*corrected 2026-12-07 at M0 part 2b: the first figure, 11,239, counted mood/mod.rs's `#[cfg(test)]` and `mod tests;`, which belong to the test part; `rustsrc.py --report`*)<br>• **549** public functions and methods; 90 public structs; 36 public enums, 5 of them carrying data (`BhavaError`, `ValidationError`, `DisplayRule`, `ActionTendency`, `RegulationStrategy`); **25** public constants (63 `const` items in all, no `static`)<br>• **128** serde types: 121 public plus 7 private `…Raw` helpers; six with sanitizing `#[serde(from = "…Raw")]` readers, and 3 hand-written `Deserialize` impls<br>• 2 traits (`DecayCurve`, and `BhavaStore` with 14 methods); 8 type-generic fns (serde helpers and `evict_min<T>`) plus the lifetime-only `filter_salient<'a>`; no `dyn`, no `Box`<br>• 17 features (default `traits`, `mood`, `archetype`, `sentiment`); in library code 128 `#[cfg]` sites (42 in lib.rs, 86 in modules, 50 of those in zodiac.rs) and 268 `#[cfg_attr(feature = "tracing", …)]`<br>*Counts corrected 2026-12-07 by the M0 part 2a survey (the plan's first figures counted 2 `pub const fn`s as constants, only the public serde types, and test-code `cfg` sites).* | `Cargo.toml`, `src/`, the counts in §4.1 |
 | Rust health, 2026-12-04 (rustc 1.100) | **1,487 tests**: 1,362 unit, 35 integration, 90 doc (89 plus 1 `no_run`; *the first text said about 90, corrected 2026-12-07*). `fmt --check`, clippy `-D warnings` (default and all features, and each feature on its own), rustdoc `-D warnings`, `cargo audit` and `cargo deny` all clean | the 2.1.0 release run, `docs/guides/testing.md` |
 | Correctness baseline | the **2.1.0** P(-1) audit:<br>• ADR 007's non-finite input policy (`clamp_or`, NaN-rejecting `set`, NaN-safe decay and blend)<br>• invariants enforced on deserialization (capacity ≥ 1, oversized collections truncated, values sanitized)<br>• `_at` simulation-clock variants that apply owed decay first<br>• non-compounding `environment_adjusted` / `brain_adjusted`<br>• damping sub-steps capped at 1,024 per call, with a stable step bound<br>• active causes capped at 64; ties in `dominant_emotion` go to the first emotion | `CHANGELOG.md` 2.1.0, `docs/adr/007-non-finite-input-policy.md` |
 | Rust's math | **f32, with f64 islands**: about 600 `f32` against 190 `f64` annotations in library code. The f64 islands are actr, the bridges, rhythm, circadian, curves and the decay half-life, and also belief's evidence ratios and `age_seconds` / `staleness_seconds` (belief.rs:184, :191–200, :394), intuition's `ActivationSignals` entries and `sigmoid` (intuition.rs:253, :297), types.rs's `evict_min` score and `clamp_or_f64` (:251–260, :289), and zodiac's `actr_decay` / `actr_recency_half_life` (zodiac.rs:799–802, :1273) (*corrected 2026-12-07: the first list stopped at the decay half-life*).<br>Transcendental call sites:<br>• f32: `exp` 6, `ln` 5 (some on constants, e.g. `5.0f32.ln()`), `powf` 2 (intuition, environment), `sqrt` 14<br>• f64: `exp` 6, `ln` 3, `powf` 1 (`2.0f64.powf`, the decay half-life), `sin` 2, `cos` 3 (rhythm, circadian)<br>• other: `powi(2)` 1 (f32), `rem_euclid` 2 (f64), `round` 2 (f32, each then `as i8`), `ceil` 1 (f32, damping), `copysign` 1 (f32), `is_infinite` 1 (f64), float `sum` 15 (one f64, sociology.rs:141) and `product` 1 (intuition.rs:456), whose −0.0 seed and iterator order §5 step 4 checks (*sum and product added 2026-12-07*)<br>No `tanh`, `atan2`, `hypot`, `exp_m1`, `mul_add`, `floor` or `trunc`.<br>NaN-sensitive code: `clamp` 193 (165 f32 + 28 f64; 188 with literal bounds) / `max` 44 / `min` 10, 2 `fold(…, f32::max)`, the 9 stable `sort_by(partial_cmp…unwrap_or(Equal))` calls (8 f32 + 1 f64) and 1 `sort_by(total_cmp)`, `total_cmp` 2, `max_by` 3 / `min_by` 2 (one on `total_cmp`)<br>Float `as` casts: 93; no float-to-`usize` cast<br>*Counts corrected 2026-12-07: the first text had 8 sorts, 1 `total_cmp` and 5 `max_by` / `min_by`, and listed no `ceil`, `copysign`, `is_infinite` or casts.* | `grep` of non-test `src/` |
@@ -103,7 +103,7 @@ sangha, mastishk, jivanu), and the table names which. D1, D5, D8–D11, D13–D1
 | D14 | **Collections and determinism** | • `Vec`-of-struct fields become owned record arrays plus name arenas (sharira ADR 007), with fallible growth.<br>• `HashSet<TraitKind>` becomes a bitmask. *2026-12-07, for the maintainer: library code has no `HashSet`; the only two are in traits/mod.rs's `#[cfg(test)]` module (:423, :436), so there is nothing to turn into a bitmask (ADR 008 notes the same). The decision stands as accepted.*<br>• intuition's scratch `HashMap` becomes an insertion-ordered array. Its tie order becomes first-seen, where 2.1.0's is random per process (an ADR 009 row).<br>• One stable merge sort over index arrays, with each comparator transcribed. NaN keys get a specified order where Rust's is unspecified (an ADR 009 row). | `hashmap.cyr`: its seeded iteration order changes between runs. |
 | D15 | **2.1.0's "v3.0 deferred" list** (roadmap) | **Breaking API items fold into 3.0.** Most dissolve in Cyrius:<br>• chrono → `BhvTime`; reqwest gone<br>• `#[non_exhaustive]` → append-only integer members with the `_ =>` arm<br>• `ArchetypeTemplate` → generated static data, not deserializable<br>• storage not-found vs error → D8 *(clarified 2026-12-07: 2.1.0's roadmap item has four parts; D8 covers not-found vs error, `delete_*` / `prune_snapshots` go to 3.3+ (§12; in Cyrius a trait member with a default body is not a breaking addition, ADR 013), `PRAGMA user_version` becomes a schema version left to M9, and "document `SqliteStore: !Sync`" becomes the one-thread handle rule; ADR 013)*<br>• deprecated `apply_environment` / `apply_brain_state` not carried<br>• sociology's `method: &str` → `BHV_AGGREGATION_*`<br>• 144 missing docs → `cyrius doc --check` requires them<br>**Model-accuracy decisions do not fold in:** ACT-R's `ln(1/(1−d))` term, the circadian trough, flow hysteresis, intuition's noisy-OR, the preference α floor, granularity, OCC relief, and the rest. 3.0 matches 2.1.0's behavior, and each model change lands in 3.2.x with its own ADR and golden-row update. | Fold the model changes in: parity with 2.1.0 could then no longer prove the port. |
 | D16 | **Milestone order** | **Consumers first.**<br>• `traits` right after the foundation (M2): agnosai is waiting on `PersonalityProfile`.<br>• Then mood, then identity and sentiment (prompts, hoosh), then the rest of the library.<br>• Bridges last (M10), because they wait on sibling releases (sharira, and tanmatra per D11). | Module order as in `lib.rs`. |
-| D17 | **Freeze the spec's facts at M0** | `scripts/oracle/spec_facts.py` records every constant, default, signature and test name the tooling reads from `rust-old/`, so `rust-old/` can be deleted after 3.0 without breaking a script (jivanu ADR 008; mastishk `spec_values.py`). | Discover it at deletion time, as jantu's and mastishk's 2.0.1 audits did. |
+| D17 | **Freeze the spec's facts at M0** | `scripts/oracle/spec_facts.py` records every constant, default, signature and test name the tooling reads from `rust-old/`, so `rust-old/` can be deleted after 3.0 without breaking a script (jivanu ADR 008; mastishk `spec_values.py`). *Done at M0 part 2b (2026-12-07): the record, `scripts/oracle/spec_facts.txt`, holds 373 facts from `rustsrc.py`'s 25 readers, and the tooling reads the spec only through it; `BHAVA_SPEC=check` reads `rust-old/` and requires the record's answers, and `spec_facts.py --check` runs the tools without `rust-old/` (`port-parity.md` §7).* | Discover it at deletion time, as jantu's and mastishk's 2.0.1 audits did. |
 | D18 | **When to start** | **M0 begins after sharira 2.0.0 is tagged** (the maintainer's instruction). *Met 2026-12-07: sharira shipped as 2.1.0 / 2.1.1 with no 2.0.0 tag.* Only the physiology bridge (M10) actually calls sharira, so its f64 tier (2.1.0) does not gate the start. bhava's 3.1.0 f64 tier would like sharira 2.1.0 and jantu 2.1.0 for its f64 bridges. *2026-12-07: sharira 2.1.0 has shipped its f64 tier, so only jantu 2.1.0 is still wanted (§12).* | Start now on everything except physiology. |
 | D19 | **Rust users meanwhile** | secureyeoman stays on crates.io `bhava = "2"`. 2.1.0 is published there as the final Rust release. The zugot recipe moves to 2.1.0 now and to the Cyrius bundle at 3.0.0. A crates.io deprecation notice follows 3.0.0. | — |
 
@@ -160,10 +160,10 @@ Below is only what bhava needs beyond those. Paths starting `I/` are `cyrius/doc
 
 ## 2. What is different about bhava
 
-- **The largest port in the family so far.** It is 11,239 lines, against 2,617 for sharira and 4,628 for mastishk.
-  It has 1,487 tests (3.5–5.7× theirs), 170 benches (5–10×) and 121 public serde types (128 with the private `…Raw`
-  helpers). Every milestone splits into module-sized parts (CLAUDE.md task sizing). §7 estimates 125–200 verified
-  parts.
+- **The largest port in the family so far.** It is 11,237 lines (*corrected 2026-12-07 from 11,239*), against 2,617 for
+  sharira and 4,628 for mastishk. It has 1,487 tests (3.5–5.7× theirs), 170 benches (5–10×) and 121 public serde types
+  (128 with the private `…Raw` helpers). Every milestone splits into module-sized parts (CLAUDE.md task sizing). §7
+  estimates 125–200 verified parts.
 - **Mostly text, time and state, not numerics.** The math is bounded arithmetic on six-component mood vectors and
   five-level traits, plus a handful of transcendentals (§1.2 row 10). Most of the risk is elsewhere:
   - sentiment tokenization under full Unicode rules (D10);
@@ -199,11 +199,20 @@ Below is only what bhava needs beyond those. Paths starting `I/` are `cyrius/doc
     (*corrected 2026-12-07: the first text said "the tier's precision"*);
   - every transcendental is evaluated in MPFR and rounded once;
   - Rust's operation order is kept, with no regrouping.
-- **Where Cyrius beats 2.1.0.** Rust calls glibc's `expf` / `logf` / `powf` / `sin` / `cos`, which misround a small
-  fraction of arguments. On sharira's class C rows (`libm_model.py`, 2026-12-02), glibc 2.44 misrounded `logf` on 5
-  of 532 and none of the `expf` (825), `powf` (765) or binary64 `pow` (982) rows; bhava calls no binary32 `cos`
-  (*corrected 2026-12-07: the first text quoted soorat's `cosf` figure, 1 in 75, as sharira's `cr_verify.py`*). The
-  port is correctly rounded on all three targets. Class F (1) lists every row where 2.1.0's modelled bits differ.
+- **Where Cyrius beats 2.1.0.** On x86_64 Linux, 2.1.0 calls glibc's binary32 `expf` / `logf` / `powf` and binary64
+  `exp` / `log` / `sin` / `cos`, which misround a small fraction of arguments. The decay's `2.0f64.powf` is glibc's
+  `exp2` in a release build, where LLVM rewrites pow(2.0, y), and `pow` at opt-level 0; 2.1.0 makes no other binary64
+  `pow` call (*corrected 2026-12-07 at M0 part 2b: the first text listed `expf` / `logf` / `powf` / `sin` / `cos`;
+  ADR 010, "What 2.1.0 calls" and "How those calls lower"*).
+  - **bhava's figures** (`libm_model.py --report`, M0 part 2b, glibc 2.44; `port-parity.md` §6; *added 2026-12-07*):
+    glibc misrounds 9 of the 5,907 class C rows that model 2.1.0's calls in its FMA variant and 8 in its SSE2
+    variant, each by 1 ulp, and 10 of the 18 binary32 midpoint arguments.
+  - **sharira's** (its `libm_model.py`, 2026-12-02): glibc 2.44 misrounded `logf` on 5 of 532 class C rows and none
+    of the `expf` (825), `powf` (765) or binary64 `pow` (982) rows; bhava calls no binary32 `cos` (*corrected
+    2026-12-07: the first text quoted soorat's `cosf` figure, 1 in 75, as sharira's `cr_verify.py`*).
+
+  The port is correctly rounded on all three targets (`cr_verify.py`, `port-parity.md` §5). Class F (1) lists every
+  row where 2.1.0's modelled bits differ.
 - **Where accuracy costs.** A correctly rounded primitive costs 45–154 ns per call in sharira's M0 timing (its P9,
   2026-12-02, cyrius 6.7.18), about 2.2–4× the 6.7.18 builtins (x87 `exp` and `ln`; fdlibm polyfills for `sin` and
   `cos`); bhava's P7 measures its own (*corrected 2026-12-07: the first text gave 100–200 ns from
@@ -221,13 +230,17 @@ Below is only what bhava needs beyond those. Paths starting `I/` are `cyrius/doc
 
 ### 4.1 Everything, by milestone
 
-Each f32 module gets a generated f64 twin at M12, as accepted (§7). Until then `gen_f64.py --check`, which runs in
-every milestone's gate from M1a (§7), checks the conventions only. **Proposed, awaiting the maintainer's
-confirmation (ADR 012, Decision 3):** each twin is generated and committed with its module from M1a, as jantu's and
-sharira's were from their M1, so `--check` also fails on a missing or stale twin; the twins' golden rows, bundles and
-release still wait for M12, and whether the gates also compile the twins before M12 (sharira's `--build` from its M1)
-is settled with `gen_f64.py`. *(2026-12-07: this paragraph's first edit gave the M1a timing as a correction; it is
-ADR 012's proposal, and the accepted M12 stands until the maintainer confirms it.)*
+Each f32 module gets a generated f64 twin at M12, as accepted (§7). Until then `gen_f64.py --check`, which runs in every
+gate from M0 part 3 (§7), requires no twin: it checks the conventions, the bundle listing, the shared files' pairs and
+the freshness of any twin that exists (*corrected 2026-12-07 at M0 part 2b's review: the first text said from M1a, and
+the conventions only*). **Proposed, awaiting the maintainer's confirmation (ADR 012, Decision 3):** each twin is
+generated and committed with its module from M1a, as jantu's and sharira's were from their M1, so `--check` also fails
+on a missing or stale twin; the twins' golden rows, bundles and release still wait for M12. The gates compile fresh
+twins before M12 either way: `gen_f64.py --build` compiles the f32 tier, a fresh twin of every tier module and
+`[lib.dual]` in `build/gen-f64/`, warning-free, from M0 part 3, as sharira's `--build` did from its M1 (*corrected
+2026-12-07 at M0 part 2b: the first text left this open, to be settled with `gen_f64.py`; §7*). *(2026-12-07: this
+paragraph's first edit gave the M1a timing as a correction; it is ADR 012's proposal, and the accepted M12 stands until
+the maintainer confirms it.)*
 
 **Shared files are never transformed** (ADR 012, Decision 5; *added 2026-12-07*). They hold precision-free code or
 both tiers' pairs, written by hand or by their own generator (`vendor_crmath.py`, `gen.py`): `crmath_data.cyr`,
@@ -236,6 +249,14 @@ both tiers' pairs, written by hand or by their own generator (`vendor_crmath.py`
 So `BhvTime`, `bhv_time_now`, `_bhv_utf8_next`, `_bhv64_cr_*` and the `_bhv_km_` names are shared, never produced by
 `gen_f64.py`.
 
+**A module's precision-free part is `src/<module>_shared.cyr`**, a shared file beside its generated
+`src/<module>_data.cyr`: its enums, their codecs and names, and its integer constants, as in jantu and sharira
+(*added 2026-12-07 at M0 part 2b*; ADR 012 Decision 5). A tier module declares no `const`, `enum` or `#define`:
+its twin would declare a `const` again, which cyrius 6.7.18 refuses (`const … is declared twice`), and enum members
+are defined once (D4). Every tier module, its `_shared.cyr` and its `_data.cyr` must be listed in some `[lib…]`
+bundle of `cyrius.cyml`; `gen_f64.py --check` refuses one that no bundle lists, and `--build` compiles `[lib]`'s
+(a module that only a bridge bundle takes is listed, not compiled, until M10).
+
 Doc tests are 90 in all, attributed by the ledger at M0 (M1a 6, M4 1, M5 1, M6 5, M8 3, M10 74).
 
 | Milestone | Rust modules | Code lines | Unit tests | Benches | Cyrius module(s) (f32 tier) |
@@ -243,7 +264,7 @@ Doc tests are 90 in all, attributed by the ledger at M0 (M1a 6, M4 1, M5 1, M6 5
 | M1a | *(primitives, NaN helpers, constants)*, `types.rs`, `curves.rs`, `error.rs`, `macros.rs` | 268 | 59 | 5 | `crmath*.cyr` (vendored), `crf32.cyr`, `mathx.cyr`, `constants.cyr`, `types.cyr`, `curves.cyr`, `error.cyr`, `logging.cyr` |
 | M1b | *(JSON, text, time, collections)* | — | — | — | `fmtf.cyr` (vendored), `json.cyr`, `ucd.cyr` (generated), `text.cyr`, `time.cyr` (`BhvTime`, rfc3339), `owned.cyr` (record arrays, arenas, stable sort) |
 | M2 | `traits/{kind, profile, ocean, descriptions, mod}.rs` | 918 | 105 | 17 | `traits.cyr`, `traits_data.cyr` (generated descriptions) |
-| M3 | `mood/{types, baseline, memory, history, prompt, contagion, plutchik, damping, triggers, mod}.rs` | 1,286 | 144 | 23 | `mood*.cyr` |
+| M3 | `mood/{types, baseline, memory, history, prompt, contagion, plutchik, damping, triggers, mod}.rs` | 1,284 (*corrected 2026-12-07 from 1,286: mood/mod.rs's `#[cfg(test)]` / `mod tests;` are test wiring*) | 144 | 23 | `mood*.cyr` |
 | M4 | `archetype`, `spirit`, `presets`, `sentiment`, `monitor`, `ai` | 1,322 | 169 | 27 | one `.cyr` each; `sentiment_data.cyr` (generated keyword tables) |
 | M5 | `relationship`, `appraisal`, `stress`, `regulation`, `growth`, `rhythm`, `microexpr`, `affective`, `proximity`, `reasoning`, `eq`, `display_rules` | 1,768 | 232 | 19 | one `.cyr` each |
 | M6 | `energy`, `circadian`, `flow`, `salience`, `actr`, `preference`, `active_hours`, `environment` | 1,629 | 195 | 20 | one `.cyr` each |
@@ -253,11 +274,11 @@ Doc tests are 90 in all, attributed by the ledger at M0 (M1a 6, M4 1, M5 1, M6 5
 | M10 | `psychology`, `sociology`, `physiology`, `microbiology`, `atomic_time`, `neuroscience`, `compat` | 1,068 | 208 | 26 | one bridge-only bundle each (D5) |
 | M11 | `tests/integration.rs`, `examples/npc_personality.rs`, the `serde` bench group | — | 35 integration | 6 | `docs/examples/npc_personality.cyr` + `.expected` |
 
-**Totals:** 11,239 lines, 549 of 549 public functions and methods accounted for (ported, or mapped to an ADR 009 row:
-29 for the two deprecated functions, and 23 for `open_in_memory` if ADR 013's proposal is confirmed), 1,362 unit
-tests, 35 integration tests, 90 doc tests and 170 of 170 benches (*how the 7 tests and 2 benches of items not
-carried, and `test_busy_timeout_set` as an 8th test, count is a proposal awaiting the maintainer's confirmation,
-§6.2*). `lib.rs` (95 lines of module wiring) becomes the bundle lists. Each module's JSON
+**Totals:** 11,237 lines (*corrected 2026-12-07 from 11,239*), 549 of 549 public functions and methods accounted for
+(ported, or mapped to an ADR 009 row: 29 for the two deprecated functions, and 23 for `open_in_memory` if ADR 013's
+proposal is confirmed), 1,362 unit tests, 35 integration tests, 90 doc tests and 170 of 170 benches (*how the 7 tests
+and 2 benches of items not carried, and `test_busy_timeout_set` as an 8th test, count is a proposal awaiting the
+maintainer's confirmation, §6.2*). `lib.rs` (95 lines of module wiring) becomes the bundle lists. Each module's JSON
 codecs, `_eq` and `_clone` land in that module's part.
 
 ### 4.2 Rust features → Cyrius
@@ -407,14 +428,17 @@ and 22). *Corrected 2026-12-07: the first text named only `Network` and the depr
    - from the siblings: `golden.py` (TSV format 1, `g:` / `f:` hex tokens), `mpfr_ref.py` (24 and 53 bits),
      `rustsrc.py`, `gen.py` (`--write` / `--check` / `--digests`, both tiers in one run, as the siblings'; *corrected
      2026-12-07: the first text gave it a `--prec 32|64` switch, which no sibling's `gen.py` takes, ADR 012 Decision
-     9*), `libm_model.py` (class F), `cr_verify.py`, `digests.txt`, and `spec_facts.py` (D17);
+     9*), `libm_model.py` (class F), `cr_verify.py`, `digests.txt`, and `spec_facts.py` (D17); *M0 part 2b
+     (2026-12-07): `cr_verify.py`, `libm_model.py`, and `spec_facts.py` with its record `spec_facts.txt`, landed
+     (`port-parity.md` §5–§7)*;
    - bhava's own:
      - `gen_ucd.py`: tables from the UCD text files of Rust 1.100's Unicode version;
      - `text_ref.py`: Rust's `to_lowercase`, `is_alphanumeric`, `split_whitespace` and `{:.N}` semantics, as a model;
      - `rfc3339_ref.py`: chrono 0.4.45's writer and relaxed reader, as a model.
 6. **Generated code:** constants, the `<module>_data.cyr` tables (descriptions, presets, archetypes, sentiment
-   keywords, zodiac), `vendor_crmath.py --check` and `gen_f64.py`. `crf32.cyr` is not generated: it is transcribed by
-   hand from sharira 2.1.1's (ADR 010; *corrected 2026-12-07*).
+   keywords, zodiac), `vendor_crmath.py --check` and `gen_f64.py` (*landed at M0 part 2b, 2026-12-07:
+   `port-parity.md` §8*). `crf32.cyr` is not generated: it is transcribed by hand from sharira 2.1.1's (ADR 010;
+   *corrected 2026-12-07*).
 7. **The parity harness:** `tests/parity.tcyr`, `parity_core.cyr`, `ulp.cyr`.
 8. **`scripts/gates.sh`** on the three targets, one at a time. Wine truncates output and still exits 0, so the gate
    reads the summary lines. CI runs the same script with warnings counted (jantu T1, jivanu T7, mastishk T3).
@@ -555,10 +579,21 @@ This proves "Rust is the functionality" without running Rust.
 - `coverage --exec` at 80% or more;
 - `fuzz --poison=ab --bounds` on every reader of untrusted input: JSON, Markdown, sentiment text, `BHAVA_LOG`, the
   store;
-- `distlib --all` and `--check`; `deps --locked`; the vendor checks; `gen_f64.py --check` from M1a, which checks
-  the conventions only until M12, as accepted (§4.1). Under ADR 012 Decision 3's proposal, awaiting the maintainer's
-  confirmation, it also checks each twin generated with its module, and whether the gates also compile the twins
-  before M12, as sharira's did from its M1, is settled with `gen_f64.py` (*clarified 2026-12-07*);
+- `distlib --all` and `--check`; `deps --locked`; the vendor checks;
+- `gen_f64.py --self-test`, `--check` and `--build` from M0 part 3. `--check` checks the conventions, the bundle
+  listing, the shared files' pairs and the freshness of any twin that exists, and, as accepted (§4.1), requires no
+  twin until M12; under ADR 012 Decision 3's proposal, awaiting the maintainer's confirmation, it also requires each
+  twin generated with its module (*clarified 2026-12-07; corrected 2026-12-07 at M0 part 2b's review: the first
+  text ran `--check` from M1a and said it checks the conventions only*). `--build` compiles fresh twins of every
+  `[lib]` tier module, with the shared files, in `build/gen-f64/`: the f32 tier, the f64 tier and `[lib.dual]`,
+  warning-free, whether or not twins are committed, so the gates compile the twins before M12 whichever way ADR 012
+  Decision 3 is decided, as sharira's did from its M1 (*corrected 2026-12-07 at M0 part 2b: the first text left this
+  open*);
+- while `rust-old/` exists, `spec_facts.py --check` (D17), after `gen.py --write`; and `cr_verify.py --quick` on the
+  three targets (*added 2026-12-07 at M0 part 2b*). `spec_facts.py --check` is what runs `libm_model.py --report`
+  and `--lowerings` today; whether those two run in the default mode once `rust-old/` is gone (their refusals would
+  gate; glibc's values are measured, never gated) is open, the maintainer's call with `scripts/gates.sh` at M0
+  part 3 (*added 2026-12-07 at M0 part 2b's review*);
 - surface parity and the test ledger;
 - the milestone's range-edge sweep;
 - the CHANGELOG and `state.md`.
@@ -589,9 +624,9 @@ This proves "Rust is the functionality" without running Rust.
   further (tokenizer / scoring / monitor; self-model / world model / insight; signs / aspects / manifestation).
 
 **Estimate.** The siblings took 22–71 wall-clock hours from plan to the 2.0.0 tag, at 11–32 commits per 1,000 Rust
-lines. Six of them ran in parallel on 2026-12-02, which flatters the hours. Scaled to bhava's 11,239 lines and 1,487
-tests, that is about **125–200 verified parts**: roughly 6–9 working days for 3.0.0 at the siblings' cadence. Add
-about half a day for the 3.0.1 audit, which every sibling needed, and M12.
+lines. Six of them ran in parallel on 2026-12-02, which flatters the hours. Scaled to bhava's 11,237 lines (*corrected
+2026-12-07 from 11,239*) and 1,487 tests, that is about **125–200 verified parts**: roughly 6–9 working days for 3.0.0
+at the siblings' cadence. Add about half a day for the 3.0.1 audit, which every sibling needed, and M12.
 
 ---
 
@@ -742,7 +777,7 @@ row then:
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check) and part 2a (step 4's P1, step 5's oracle core, step 6's math layer and constants, step 7's harness, ADRs 009–014) done 2026-12-07 | 23,849 (constants 50, math 23,781, midpoints 18) | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07; proposals (a)–(c) await the maintainer |
+| M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check), part 2a (step 4's P1, step 5's oracle core, step 6's math layer and constants, step 7's harness, ADRs 009–014) and part 2b (step 5's `cr_verify.py`, `libm_model.py` and `spec_facts.py` with its record, D17; step 6's `gen_f64.py`; `port-parity.md` §5–§9) done 2026-12-07; part 2c (the text and time oracles) next | 23,849 (constants 50, math 23,781, midpoints 18) | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07; proposals (a)–(c) await the maintainer |
 | M1a Foundation | not started | — | 0 of 59; 0 of 6 doc | 0 of 5 | |
 | M1b Text, time, JSON, collections | not started | — | — | — | |
 | M2 Traits | not started | — | 0 of 105 | 0 of 17 | unblocks agnosai |

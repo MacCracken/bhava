@@ -47,8 +47,62 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   per target, 0 mismatches), the helpers against an independent Rust-semantics model (47.4 million cases, 0
   mismatches), the midpoint scans, the tamper and mutation suites.
 
+- **port: M0 part 2b** (2026-12-07) — the rest of the reference tooling
+  ([port-parity.md](docs/development/port-parity.md) §5–§9; [scripts/oracle/README.md](scripts/oracle/README.md)):
+  - **scripts/oracle/cr_verify.py** — the dense MPFR sweep of the eight correctly rounded primitives on ELF, aarch64 and
+    PE (ADR 010 Decision 5; sharira 2.1.1's, cut to bhava's set): 1.28–1.54 million arguments per binary64 function and
+    0.21–0.28 million per binary32 function, every result correctly rounded and the same on every target but for 14 NaN
+    payloads (not gated). New: CORE-MATH's round-to-nearest worst cases, re-measured every run; the f64 tier's names;
+    every call site of the spec; a gate on the quiet bit of NaN results; glibc's NaN bits on NaN arguments and on
+    invalid operations, reported; `--tamper` as its self-test.
+  - **scripts/oracle/libm_model.py** — class F (1): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through
+    ctypes (the one file that binds glibc). glibc 2.44 misrounds 9 (FMA variant) / 8 (SSE2) of the 5,907 class-C rows
+    of 2.1.0's calls and 10 of the 18 binary32 midpoint arguments, each by 1 ulp. `as_2_1_0()` gives gen.py's models
+    glibc's transcendentals, and its hook check refuses any MPFR transcendental they call outside the tier's hooks;
+    `--lowerings` holds the spec's float-method calls to a frozen table.
+  - **scripts/oracle/spec_facts.py**, **spec_facts.txt** — D17: every reader of `rust-old/` is a recorded fact (373
+    facts from 25 readers), so the tooling runs once `rust-old/` is gone. `BHAVA_SPEC=check` reads the spec and
+    requires the record's answers; `--check` proves the record current and runs the tools without `rust-old/`.
+  - **scripts/gen_f64.py** — the f64 tier's generator (ADR 012 Decisions 3–6; sharira 2.1.1's, jantu's before it). It
+    rewrites the f32 tier's modules, suites, benches and fuzz harnesses into `src/f64/` and `tests/f64/`, leaving
+    strings and the shared files (`src/*_data.cyr` and `src/*_shared.cyr` included) untouched, and refuses, with the
+    file and line, code outside CLAUDE.md's f32 conventions. A type-aware check, typing expressions as cyrius 6.7.18
+    does, catches the mixed-precision forms the compiler compiles with no warning. `--check` holds every existing twin
+    current and every module in a bundle; `--build` compiles both tiers and `[lib.dual]` warning-free in
+    `build/gen-f64/`. `UPSTREAM(L11)`.
+  - **docs/development/port-parity.md** §5–§9 — the sweep, class F (1), D17, the generator, and the compiler facts
+    measured at part 2b (of 18 mixed-precision forms in one probe only 3 warn; a CR with no LF after it hides code
+    after a comment); §10 (§5 before) lists what is not yet measured.
+
 ### Changed
 
+- **src/crf32.cyr** — `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` now quiet a signaling-NaN argument (`x + x`: sign and
+  payload kept), as glibc 2.44, which 2.1.0 calls, does; they returned it unchanged, as the vendored kimiya code does.
+  A quiet NaN is returned unchanged. Cost on finite arguments, interleaved A/B on x86_64 over ten runs on a shared
+  host: exp +0.76 ns per call (median, +1.7%), sin +2.4 ns (+2.6%); the run medians spread from +0.6 to +1.1 ns and
+  from +1.3 to +3.3 ns. `scripts/oracle/cr_verify.py` gates the quiet bit on every target.
+- **scripts/oracle/rustsrc.py** — every reader of `rust-old/` is a spec fact that answers from `spec_facts.txt` (D17).
+  New readers: the public surface, the tests, the benches, the example, `Cargo.toml` and 2.1.0's bench runs. Its
+  self-test has 194 checks (was 161).
+- **scripts/oracle/gen.py** — reads the spec only through rustsrc's facts (`clamp_or_triples` asks `clamp_or_calls()`),
+  and its root check needs only `cyrius.cyml`, so `--write` and `--check` run without `rust-old/`, with byte-identical
+  output. `Tier` gains binary64 `sin` / `cos` hooks. The corpus and its digests are unchanged.
+- **port plan** (M0 part 2b) — corrected in place, each marked *corrected* or *added 2026-12-07*: §3's "Where
+  Cyrius beats 2.1.0" (2.1.0's binary64 calls, the decay's `exp2` in a release build, bhava's own class F figures);
+  the library code lines (11,237; M3 1,284) wherever they appear; `src/<module>_shared.cyr` and the bundle listing
+  as shared-file rules (§4.1); §7's open question settled (`gen_f64.py --build` in the gates from M0 part 3), and
+  what `gen_f64.py --check` checks before M12, from M0 part 3 (§4.1, §7); the libm_model gates once `rust-old/` is
+  gone, left to the maintainer (§7); §13's M0 row.
+- **ADRs 008, 010 and 012** — D17's record and `BHAVA_SPEC`; what 2.1.0 calls (`exp2` and the constant folds at
+  opt-level ≥ 1, `__powisf2` at opt-level 0, the exact libcalls) and class F (1)'s dependence on the build and glibc's
+  ifunc variant; Decision 5's measurements, the signaling-NaN quieting and the NaN bits that differ from glibc's
+  (pow(−NaN, odd y)'s sign, and the default NaN of an invalid operation); ADR 012 Decision 3's `--build` question
+  settled (its M1a proposal still awaits the maintainer) and Decision 5 (`_shared.cyr`, the bundle listing).
+- **CLAUDE.md** — the measured silent mixed-precision forms, which `gen_f64.py --check` refuses; the rule on builtin
+  and `# f32` call results as operands; `# f32` on suite helpers too; sizes as `sizeof(…)` and floats in element-typed
+  arrays; bitwise float equality in suites through `_bhv_total_key`; `BHAVA_SPEC` and the spec's facts.
+- **scripts/oracle/README.md** — the four new tools: their commands, sections and file-table rows; glibc in
+  `libm_model.py` only.
 - **port plan** (M0 part 2a) — facts corrected in place from the survey and the ADR reviews, each marked *corrected
   2026-12-07*: 25 public constants (not 27), 128 serde types (121 public), the float-operation counts, patra 1.16.6's
   real 255-byte behaviour, the clock's `_at` twins, the bridge crossings, class C at the precision the operation runs
@@ -67,6 +121,19 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   stand-ins and are not filed; every cyrius issue the ledger cites is still open.
 - **README**, **CONTRIBUTING**, `state.md`, `dependency-watch.md`, the ADR and architecture indexes and `.gitignore`
   — for the Cyrius workflow.
+
+### Fixed
+
+- **scripts/oracle/gen.py**, **scripts/oracle/README.md** — they said a CR at the end of a `.cyr` comment line hides
+  the next line from Cyrius. Measured at 6.7.18: a CRLF hides nothing, and a CR with no LF after it hides the code that
+  follows it up to the next LF. Both now say so; `--check` already reported any CR in a generated file.
+- **scripts/oracle/gen.py** — `math_rows` called MPFR's `sin` and `cos` directly instead of the tier's hooks, so
+  `libm_model.py` could not put glibc's in their place (its hook check had to allow them as a known bypass). It calls
+  `T64.sin` / `T64.cos`, and KNOWN_BYPASS is empty. The hook check also swaps `mpfr_ref._call` for a tripwire during
+  its rerun, so any MPFR transcendental the model calls outside a hook stops it, one that feeds only a downstream row
+  included (port-parity.md §6).
+- **port plan**, **ADR 008**, `state.md` — 2.1.0's library code is 11,237 lines (M3 1,284), not 11,239 (1,286): the
+  first count took mood/mod.rs's `#[cfg(test)]` and `mod tests;` for library code (D17's inventory).
 
 ### Removed
 

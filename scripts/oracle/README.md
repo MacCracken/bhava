@@ -7,9 +7,12 @@ of bhava 2.1.0's source:
 - in binary64 for the f64 tier and for the f32 tier's f64 islands (`f:` tokens): actr, the bridges, rhythm,
   circadian, curves and the decay half-life.
 
-`rust-old/` is the **functional spec**: these tools read it as text and never compile or run Rust. The parity harness
+`rust-old/` is the **functional spec**: these tools read it as text and never compile or run Rust. What they read is
+kept as data in `spec_facts.txt` (D17, below), so they run once `rust-old/` is gone. The parity harness
 (`tests/parity.tcyr`) replays every row against the Cyrius port, which is the second implementation. The tooling needs
-Python 3 (standard library only) and MPFR (`libmpfr.so.6`, MPFR 4.x, through ctypes).
+Python 3 (standard library only) and MPFR (`libmpfr.so.6`, MPFR 4.x, through ctypes), and, in `libm_model.py` only,
+glibc's libm through ctypes. `cr_verify.py` reaches glibc through `libm_model.call_bits`. glibc's results are measured
+and reported, never gated.
 
 ```sh
 python3 -I -B scripts/oracle/gen.py --write .        # write tests/golden/ (never committed) and the generated files
@@ -17,17 +20,40 @@ python3 -I -B scripts/oracle/gen.py --check .        # self-checks, then regener
 python3 -I -B scripts/oracle/gen.py --digests .      # rewrite digests.txt, after a reviewed change only
 python3 -I -B scripts/oracle/mpfr_ref.py             # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against MPFR, at its precision (6,897 rows)
-python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (161 checks)
+python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (194 checks)
 python3 -I -B scripts/oracle/rustsrc.py --report .   # what the readers find in the spec
 python3 -I -B scripts/oracle/golden.py               # format 1's codec self-test (61 checks)
 python3 -I -B scripts/vendor_crmath.py --check       # src/crmath*.cyr against kimiya's 2.0.1 tag
 cyrius test tests/parity.tcyr                        # the replay (also --bounds, --aarch64, --win)
 ```
 
+M0 part 2b's tools (sections below):
+
+```sh
+python3 -I -B scripts/oracle/spec_facts.py --check .      # rust-old/ present: the record is current (D17)
+python3 -I -B scripts/oracle/spec_facts.py --freeze .     # rust-old/ present: rewrite it, after a reviewed change
+python3 -I -B scripts/oracle/spec_facts.py --stats        # the record's facts and bytes, by reader
+python3 -I -B scripts/oracle/spec_facts.py --self-test    # codec, record format, guard and judge (67 checks)
+python3 -I -B scripts/oracle/cr_verify.py --quick         # the primitives against MPFR, three targets, 1/10 (~40 s)
+python3 -I -B scripts/oracle/cr_verify.py                 # the full sweep, for the record (~3.5 min)
+python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln   # its self-test: must exit 1
+python3 -I -B scripts/oracle/libm_model.py --self-test    # ctypes wiring, report arithmetic, hook rules (739 checks)
+python3 -I -B scripts/oracle/libm_model.py --lowerings .  # the recorded float-method calls against SITES_TEXT (50)
+python3 -I -B scripts/oracle/libm_model.py --report .     # class F (1): every class-C row against glibc (measured)
+BHAVA_SPEC=check python3 -I -B scripts/oracle/libm_model.py --lowerings .   # rust-old/ present: also SPEC_SHA256
+python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 127 refused and 14 accepted forms
+python3 -I -B scripts/gen_f64.py . --check                # the conventions, the bundles, every existing twin current
+python3 -I -B scripts/gen_f64.py . --build                # both tiers and [lib.dual], warning-free (build/gen-f64/)
+python3 -I -B scripts/gen_f64.py .                        # write src/f64/ and tests/f64/ (M12, or per ADR 012 D3)
+python3 -I -B scripts/gen_f64.py . --file IN OUT          # one f32-tier file to its twin, rules checked (P11)
+```
+
 `gen.py` takes the repo root as its argument and reads and writes everything under it. Every mode first runs the
 self-checks below, so a broken reader or model stops it before anything is written.
 
 The order for CI and for the gates is `gen.py --write .`, then `gen.py --check .`, then `cyrius test`.
+`spec_facts.py --check .`, `libm_model.py --report .` and `cr_verify.py` read the corpus, so they too come after
+`--write` (`spec_facts.py --check` runs `libm_model.py --report`, which refuses a missing or stale corpus).
 - `--write` writes only the files whose bytes differ, and names each one it rewrites. In CI, where the committed
   generated files (`src/constants.cyr`, `tests/parity_const.cyr`, src/main.cyr's block) must already be current, a
   rewritten committed file shows in `git status`.
@@ -46,8 +72,10 @@ newline translation: `tests/golden/*`, `src/constants.cyr`, `tests/parity_const.
 - `--check` reports a CR or CRLF in any of them.
 - `--write` repairs it, including in src/main.cyr's hand-written lines, which `gen.py` reads as bytes and writes back
   with LF line ends.
-- A CR at the end of a `.cyr` comment line hides the next line from Cyrius, a declaration included. The text-mode
-  comparison this replaced let that pass.
+- At cyrius 6.7.18 a CRLF hides nothing, but a CR with no LF after it ends no line. After a `#` comment it therefore
+  hides the code that follows it, up to the next LF, a declaration included (measured, M0 part 2b: `# c\rvv_a = 7;`
+  leaves `vv_a` at 1, and a declaration hidden that way is an undefined variable). A lone CR outside a comment acts as
+  whitespace. The text-mode comparison this replaced let a CR pass.
 
 **MPFR releases.** The golden files name no MPFR release, so their digests depend on the values alone. `digests.txt`'s
 comment records the release that wrote them, and the self-check line names the host's.
@@ -59,7 +87,11 @@ comment records the release that wrote them, and the self-check line names the h
 |---|---|
 | `golden.py` | Format 1: the token codec and the file writer (sharira 2.1.1's; jantu's, mastishk's and rasayan 2.0.1's before it). bhava's changes: its header and reference text (no library release), `E:` naming `BhavaError`, every NaN token built from integer bits (`fbits` / `gbits`, never through struct's packing of a NaN), and `NAN_EXACT`: a row of a NaN-exact function refuses a NaN output the codec canonicalized. Its self-test has 61 checks |
 | `mpfr_ref.py` | The MPFR binding: correctly rounded binary64 `exp`, `log`, `pow`, `sin` and `cos`, and binary32 `expf`, `logf` and `powf`. `from_decimal` gives rustc's literal rounding, subnormals rounded once. `excess` gives a value's distance from a binary64, in its ulps, at 256 to 1024 bits (the midpoint rows' side). The self-checks include an independent Decimal reference at bhava's own arguments. `--check` recomputes every class-C and class-T row whose function has a model, and counts the rest by function. MPFR has no signaling NaN, so `--check` applies IEEE 754-2019's rule itself: a row with an sNaN input wants a NaN |
-| `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). `SPEC_FACTS` freezes the spec's counts |
+| `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). From M0 part 2b also the inventories the surface-parity tool, the Rust-test ledger and the bench record need (every public item with its normalized signature, every unit, integration and doc test, every bench id, 2.1.0's bench runs). Each reader of `rust-old/` is a spec fact (D17) that answers from `spec_facts.txt`. `SPEC_FACTS` freezes the spec's counts. Its self-test has 194 checks |
+| `spec_facts.py` | The spec's facts (D17, below): the fact machinery (jivanu 2.0.2's `spec.py`, with domains, a codec exact for NaN and signed zero, a whole-record `--freeze`, a guard on every read of `rust-old/`, and a `--check` that runs the tools without `rust-old/`). Its self-test has 67 checks |
+| `spec_facts.txt` | The record: 373 facts from 25 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
+| `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the vendored binary64 `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (full, fast and accurate paths), the f64 tier's `_bhv64_cr_*`, and the binary32 `_bhv_cr_expf`, `_logf` and `_powf` with their narrowing and midpoint tie-break, on x86_64 ELF, aarch64 and PE. NaN payloads and the vendored code's signaling-NaN results are reported, not gated; the f64 tier's names and the binary32 functions must return quiet NaNs (gated). glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
+| `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 737 checks |
 | `gen.py` | The generator: each module's input vectors, the accurate outputs in both tiers, and the generated files. It holds the Python models of Rust 1.100's exact operations, which its self-check holds to probe P1's checklist values and glibc's signaling-NaN pow (91 checks) |
 | `midpoints32.tsv` | Probe P2's list of the binary32 midpoint arguments, with provenance comments (below). `gen.py` checks every column against MPFR on every run |
 | `digests.txt` | One sha256 per golden file (D2), and a comment naming the MPFR release that wrote them. `--check` requires the corpus on disk and the regenerated corpus to match it, and the file to be exactly what `--digests` writes |
@@ -69,7 +101,7 @@ comment records the release that wrote them, and the self-check line names the h
 1. `golden.py`'s codec (61 checks).
 2. `mpfr_ref.py`'s binding, against exact ties, Annex F's specials, an independent Decimal reference, the sNaN token
    test and `excess`'s sides.
-3. `rustsrc.py`'s readers against the spec's frozen facts (161 checks).
+3. `rustsrc.py`'s readers against the spec's frozen facts (194 checks), answering from `spec_facts.txt` (D17).
 4. `gen.py`'s models of Rust's exact operations (91 checks). Against probe P1's values: `min` and `max` with NaN and ±0,
    `clamp`, `clamp_or`, the bit tests, the saturating casts, `round` half away from zero, `rem_euclid(24.0)`,
    `total_cmp`'s keys, `powi(2)`, `abs`, `copysign`, `ceil`, narrowing, integer → float, and the decay factor's pow.
@@ -260,3 +292,187 @@ midpoint argument.
 Rust 1.100's semantics for these operations are probe P1's (`scripts/probes/p1_math.cyr`, with its checklist). The
 port's helpers in `src/mathx.cyr` and `src/crf32.cyr` transcribe them, and `gen.py`'s models reproduce the checklist's
 values.
+
+## The dense sweep (`cr_verify.py`, M0 part 2b)
+
+The golden corpus pins the primitives at a few thousand chosen arguments. `cr_verify.py` checks them bit for bit
+against MPFR on 1.28–1.54·10⁶ arguments per binary64 function and 2.1–2.8·10⁵ per binary32 function, on x86_64 ELF,
+aarch64 (qemu-aarch64) and x86_64 PE (wine), one target at a time. For each function it generates seeded arguments,
+builds a Cyrius driver in `--work` (`build/cr-verify` by default; `cyrius build`, `--aarch64` and `--win`, any warning
+failing the build), runs it on each target and compares every result word with MPFR:
+- binary64: the vendored `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (the full result; the fast path wherever
+  its rounding test passes; the accurate path forced on about 10⁵ arguments), and the f64 tier's `_bhv64_cr_*` names
+  on every argument;
+- binary32: `_bhv_cr_expf`, `_logf` and `_powf`, the binary64 each one narrows, the driver's midpoint test against the
+  script's, and the target's plain narrowing (`f32_from`) against round to nearest even.
+
+The arguments:
+- kimiya 2.0.1's families, drawn with bhava's own seeds (8001–8402, a range no sibling's sweep uses);
+- round-to-nearest worst cases from CORE-MATH's `src/binary64/<f>/<f>.wc` lists (MIT licence; Lefèvre's hard-to-round
+  cases and BaCSeL runs; fetched 2026-12-07 from gitlab.inria.fr/core-math/core-math), 80 to 128 per function, run
+  whole in `--quick` and through the accurate path too. Each run measures them again with MPFR (at 600 bits) and fails
+  unless all lie within 2^-40 ulp of a binary64 midpoint, so a fast path whose rounding test never fails cannot pass;
+- every library call site of the spec (ADR 010's table: 28 calls on 26 lines) over its range, the f32 tier's sites at
+  both widths;
+- the golden corpus's class-C rows, and `midpoints32.tsv`'s rows with their neighbours.
+
+A seed draws the same arguments on every host: the generators' powers and logarithms are fixed binary64 polynomials
+(`_exp2`, `_ln`, `_p10`), held to MPFR by a self-check. Only the near-midpoint screens read the host libm.
+
+What fails the run (exit 1): a result that is not correctly rounded; a fast result that differs from the full one; a
+disagreement in the midpoint test or the plain narrowing; a P2 row not as `midpoints32.tsv` says; a bit or a flag that
+differs between targets; a listed worst case that is not within 2^-40 ulp; a signaling NaN from `_bhv64_cr_*`,
+`_bhv_cr_expf`, `_logf` or `_powf` (every NaN result of those must be quiet); a failing self-check. Reported, not
+gated:
+- a NaN whose payload or sign differs between targets: `x + y` of a quiet and a signaling NaN, in pow's and powf's
+  sNaN branch, keeps x86's first operand and aarch64's quieted second;
+- the vendored `_bhv_km_cr_*` code's signaling-NaN results (kimiya returns a signaling argument as it is; no module
+  calls those names);
+- glibc's results on the special values, hard cases and worst cases (through `libm_model.call_bits`).
+
+Results are read from the driver's result file, which ends in a trailer and must have its exact size, never from
+wine's exit status or stdout. `--tamper <fn>` flips the last bit of one result per driver run, and the run must exit 1.
+Exit 2 is a usage error, a missing runner, a missing or malformed input (MPFR, the golden corpus, `midpoints32.tsv`),
+a run under `python3 -O` (which would drop the self-checks' asserts), or a build or run failure. port-parity.md §5 has
+the numbers.
+
+## Class F (1): `libm_model.py` (M0 part 2b)
+
+2.1.0 runs on x86_64 Linux with its transcendentals in glibc, so its bits are the reference formula with glibc's
+functions in place of the correctly rounded ones. `libm_model.py` calls those functions through ctypes on exact bit
+patterns: a signaling NaN reaches glibc unquieted, and a NaN result keeps its sign and payload. Three things beyond
+glibc's version decide the bits:
+- **The build.** At opt-level ≥ 1, LLVM rewrites the decay's `2.0f64.powf(..)` (mood/types.rs:338) to glibc's `exp2`
+  and folds `5.0f32.ln()` and `(1.0 + 5.0_f32).ln()` at compile time; at opt-level 0 they are `pow` and `logf` calls.
+  The lowerings were read off LLVM 23.1.5's `opt -O3` and `llc -mcpu=x86-64` (at -O3 and -O0), on the intrinsic calls
+  rustc emits for each site, written as IR by hand; no Rust was compiled or run.
+- **glibc's ifunc variant.** glibc 2.44 picks FMA builds of its binary64 `exp`, `log`, `pow`, `sin` and `cos` when
+  FMA and AVX2 are active, and SSE2 builds otherwise, and the two give different bits on some arguments. `--report`
+  measures the host's variant, then SSE2 in a child run under `GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4`; a
+  child whose glibc does not report the SSE2 variant fails the run (exit 2).
+- **The call.** gen.py's `Tier` has `exp`, `log`, `pow`, `sin` and `cos` hooks. `as_2_1_0()` puts glibc's in their
+  place and restores gen's own on exit, so a model run inside it gives 2.1.0's values. From M1a, a module's class-C
+  rows are measured that way.
+
+What it reports and checks:
+- `--report` holds the corpus to `digests.txt`, then recomputes every class-C row with the call 2.1.0 makes and
+  compares it with the reference by the harness's ulp rule, flips and NaN payloads apart. It reports three parts
+  apart: 2.1.0's calls (the headline), the 18 binary32 midpoint arguments, and the f64 tier's rows with no 2.1.0
+  counterpart (reference only). Then the exact lowerings (`ceilf`, `ceil`, `roundf`, `round`, and `fmod` with
+  rem_euclid's add) on their class-A rows, and the hook check. A class-C row whose function is not one libm call stops
+  the report.
+- `--lowerings` holds the spec's calls of 47 float methods and every `%` (50 sites) to the frozen table SITES_TEXT,
+  reading rustsrc's recorded fact `float_method_sites()`, so it runs without `rust-old/`. Each site's width was read
+  by hand. Under `BHAVA_SPEC=check` it also scans `rust-old/src` afresh and holds it to SPEC_SHA256, the digest of the
+  text the widths were read from, so any edit to the spec stops it until the widths are read again.
+- **The hook check** runs gen.py's math model twice. With gen's own hooks it must write math.tsv exactly. Under
+  `as_2_1_0()`, row by row: a row whose inputs are kept must carry the direct recomputation's bits; a row whose input
+  changes must be a DOWNSTREAM function's (`f64::as_f32`), its new input one of the results the rerun's glibc hooks
+  returned (each hook call is logged) and its output that function of it. A class-C row the rerun leaves at the
+  reference where the direct recomputation differs is a bypass, model code calling MPFR instead of the tier's hook;
+  KNOWN_BYPASS is empty, so a bypass stops the report. For the rerun `mpfr_ref._call` is also a tripwire: an MPFR
+  transcendental called outside a hook is a bypass too, so one that feeds only a downstream row, or meets no row where
+  glibc differs from MPFR, stops the report as well (M0 part 2b's review). The self-test makes each rule refuse on a
+  model and a model libm of its own.
+
+Exit 0 whatever it measures; 1 for a refusal (a missing, unlisted, stale or malformed corpus, an unmapped row, a model
+that disagrees, the spec off SITES_TEXT or SPEC_SHA256, a failed self-test); 2 for a usage error, a host whose C
+library is not glibc, or a failed child run. Class F is measured, never gated (plan §6.1). port-parity.md §6 has the
+numbers.
+
+## The spec's facts (D17): `spec_facts.py` and `spec_facts.txt` (M0 part 2b)
+
+`rust-old/` goes after 3.0, and the tooling must outlive it. Every reader of `rustsrc.py` that reads `rust-old/` is a
+**spec fact** (`@spec_facts.fact`), and its answers are kept in `spec_facts.txt`, one line a call:
+`<reader>(<arguments>)<TAB><answer>`.
+- An answer is a canonical Python literal: a dict in its order, a set sorted, a float by `repr` or, for a NaN or an
+  infinity, `f64(0x<bits>)`. It is data (names, numbers, attributes, normalized signatures, test and bench names,
+  2.1.0's bench numbers, a constant's initializer as its exact text), never a file's text.
+- Each fact declares its domain, so `--freeze` records every call the tools will ask, those of the surface-parity tool,
+  the Rust-test ledger and the bench record included (port plan §6.2, §9).
+- The readers that only transform an answer run live on the record: classification, constant values, the literal
+  check, clamp pairs, reachability, doc-test names and the inventories.
+- **Only a fact reads `rust-old/`.** Every read goes through `spec_facts.need_text`, which without `rust-old/` raises
+  `SpecTextError` naming the tool line that asked. The one exception is `libm_model.py --lowerings` under
+  `BHAVA_SPEC=check`, which digests `rust-old/src` for SPEC_SHA256, behind the same guard.
+
+**`BHAVA_SPEC`:** unset (the default), a fact answers from the record, and a call the record does not hold raises;
+this is the only mode that runs once `rust-old/` is gone. `check` reads `rust-old/` and requires the record's answer.
+Any other value is refused. Only `--freeze` writes the record, whole. `BHAVA_SPEC_TRACE=<file>` logs every call a
+process asks.
+
+**`--check`** (while `rust-old/` exists) checks four things:
+1. every fact equals a fresh reading of `rust-old/`: DIFFERS, MISSING and STALE are reported;
+2. the record's bytes are exactly what `--freeze` writes;
+3. each tool runs from the record in a view of the tree without `rust-old/`, to its end, asking only recorded facts:
+   `gen.py --check`, `rustsrc.py --self-test`, `rustsrc.py --report`, `libm_model.py --report` and
+   `libm_model.py --lowerings` (the libm_model tools need the corpus written and glibc);
+4. `BHAVA_SPEC=check libm_model.py --lowerings` runs in the tree itself, holding `rust-old/src` to SPEC_SHA256, which
+   no fact records.
+
+It exits 0 with no difference, 1 with any, and 2 without `rust-old/` or the record; `--check` and `--freeze` act only
+on the tree they are in. A tool written later (the surface-parity tool, the Rust-test ledger) asks only facts and joins
+TOOLS. port-parity.md §7 has the numbers.
+
+## The f64 tier's generator (`scripts/gen_f64.py`, M0 part 2b)
+
+`gen_f64.py` writes the f64 tier (3.1.0, `bhv64_*`) from the hand-written f32 tier, mechanically (ADR 012 Decisions
+3–6). It is sharira 2.1.1's script (jantu's before it) with bhava's names; its module docstring has the rule table.
+- A `# f32`-marked `fn …(…): i64 {` becomes `fn …(…): f64 {`; `: f32`, `*f32`, `f32[N]` and `sizeof(f32)` become the
+  f64 forms; `f32_from(<decimal>)` becomes the decimal; `_bhv_cr_expf` / `_logf` / `_powf` become `_bhv64_cr_exp` /
+  `_log` / `_pow`; every `bhv_` / `_bhv_` / `Bhv` name becomes its `bhv64_` / `_bhv64_` / `Bhv64` twin, the shims
+  `_bhv_widen` / `_bhv_narrow` their identities; a float constant `BHV_<NAME>` becomes `BHV64_<NAME>`.
+- Kept as they are: every other `BHV_*`, every `_bhv64_` / `BHV64_` name (the f64 islands'), every name a shared file
+  defines with no twin, and every string literal (text is byte for byte).
+- Never transformed: the shared files (`crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr` and `constants.cyr`
+  today; `time`, `ucd`, `text`, `fmtf`, `error`, `logging`, `json` and `owned` as they land), `src/main.cyr`, every
+  `src/<module>_data.cyr`, and every `src/<module>_shared.cyr`, a module's precision-free part (its enums, their codecs
+  and names, its integer constants). A tier module, its `_shared.cyr` and its `_data.cyr` must each be listed in some
+  `[lib…]` bundle of `cyrius.cyml`.
+- A tier module's `tests/<module>.tcyr`, `.bcyr` and `.fcyr` go to `tests/f64/`, their includes of tier modules
+  pointed at the twins. The parity harness and `tests/bhava.*` are not transformed.
+
+**Every mode refuses**, as `<file>:<line>: <what>`:
+- what the transform cannot carry: `f32_to` and the other `f32_*` builtins, `load32` / `store32`, a hex literal, a
+  non-literal `f32_from`, an exponent literal, an f32 const, a stray `# f32` marker, a `#assert`;
+- the text: a CR, non-ASCII code (a byte-order mark included), a line whose twin would pass cyrius lint's 120
+  characters (each rename adds 2);
+- vendored and crf32.cyr internals, a shared name the transform keeps that holds or takes f32, and jantu's and
+  sharira's names (their renaming is M10's);
+- stdlib transcendentals and `f64_min` / `f64_max` / `f64_round`;
+- in a tier module, a `const` (a twin would declare it again, a compile error), an `enum` (D4: defined once), a
+  `#define`, or any module-level name both tiers would define; a module that no bundle lists.
+
+**The type-aware check** types each expression as cyrius 6.7.18 does (measured: port-parity.md §8 and §9) and refuses
+what the compiler compiles with no warning or the twin would get wrong:
+- a bare literal right of an f32 operator, an integer literal right of an f64 one, a float literal left of an f32
+  operand, an integer literal left of any float;
+- an f32 and an f64, or an integer and a float, in one operator; a float deref `*p` as an operand;
+- an `# f32` fn's bits as an operand or bound untyped, and a builtin's result as a comparison's whole left operand;
+- an f32 expression into an f64 slot or the reverse, and wrong-typed returns;
+- a bit operation or `%` on a float; a float tested for truth (an `if`, `while` or `for` condition, `!x`, an operand
+  of `&&` or `||`, chains included); a float bound untyped where the compiler makes the variable an integer.
+
+It cannot see a literal byte size (`n * 4`, `alloc(n * 4)`, a raw `var buf[N]` reached through a `*f32`), an untyped
+parameter, an unmarked fn's float result, an untyped operand leading a chain, or a lib/ fn's float result: review
+those by hand.
+
+**The modes:**
+- `--check`: the conventions; every twin that exists byte-identical to a fresh transform (a module's twins all or
+  none); every file under `src/f64/` and `tests/f64/` with a source; a twin required only for the modules in
+  `TWINS_REQUIRED`, empty until ADR 012 Decision 3 is decided; the shared files' pairs (each float constant's
+  `BHV64_` twin, mathx.cyr's shims and their identities, each `_bhv_cr_*f`'s `_bhv64_cr_*`).
+- `--build`: three programs in `build/gen-f64/`, compiled with `cyrius build`, each with no warning: `[lib]` with the
+  self-test's sample module (the f32 tier); `[lib]` with every tier module replaced by a fresh twin, and the sample's
+  twin (the f64 tier); and both (`[lib.dual]`). It compiles fresh transforms, never `src/f64/`, so it runs the same
+  before and after any twin is committed. A tier module that only a bridge bundle takes is listed, not compiled (M10).
+- `--self-test`: the sample module against its expected f64 text and that text's fixpoint, each refused form's exact
+  refusals and each accepted form's none, the shared names of this checkout, doctored shared files, and `--check` and
+  write steps on a scratch tree (`build/gen-f64/selftest/`, removed afterwards).
+- Write mode writes only the twins whose bytes differ, with LF line ends, and never deletes; `--file IN OUT` (jantu's)
+  transforms one file, for probe P11.
+
+Exit 0 ok; 1 a failed check, a self-test mismatch or a warning; 2 a usage error, an unreadable root, manifest or file,
+a file that cannot be written, or a compile that fails or times out. `UPSTREAM(L11)`: the script, `src/f64/` and
+`tests/f64/` retire once generics take `f32`, fns return `: f32` and a constant can be chosen by the type argument,
+all at the pin. port-parity.md §8 has the numbers.

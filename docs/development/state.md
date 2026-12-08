@@ -18,10 +18,75 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 |---|---|
 | M0 part 1: steps 0–3 (freeze checks, scaffold, repairs, ADR 008, manifest), the §10 ledger re-checked | done 2026-12-07 |
 | M0 part 2a: P1, the oracle core (golden, mpfr_ref, rustsrc, gen), the math layer, constants, the parity harness, ADRs 009–014 | done 2026-12-07 |
-| M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | next |
-| M0 part 2c: the text and time oracles (`gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | — |
+| M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
+| M0 part 2c: the text and time oracles (`gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | next |
 | M0 part 3: steps 8–10 (three-target gates, probes P0 and P2–P12, upstream drafts) | — |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+
+**M0 part 2b, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §5–§9; the commands and rules:
+`scripts/oracle/README.md`):
+- **`scripts/oracle/cr_verify.py`**, the dense MPFR sweep (ADR 010 Decision 5): 1.28–1.54 million arguments per
+  binary64 function and 0.21–0.28 million per binary32 function, on ELF, aarch64 and PE. Every result is correctly
+  rounded, with the same bits on every target but 14 NaN payloads (not gated). Beyond sharira's sweep: CORE-MATH's
+  round-to-nearest worst cases (80–128 per function, re-measured every run), which catch three fast-path faults the
+  old families missed or caught only at 2^-53; the f64 tier's names; bhava's 28 call sites; a quiet-NaN gate. The full
+  run takes 200–235 s, `--quick` 36–37 s.
+- **`src/crf32.cyr`**: `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` quiet a signaling-NaN argument (`x + x`), which gives
+  glibc 2.44's bits on all three targets. Cost: about +0.8 ns (exp) and +2.4 ns (sin) per call, the medians of ten
+  interleaved A/B runs on this shared host.
+- **`scripts/oracle/libm_model.py`**, class F (1) on glibc 2.44: glibc misrounds 9 (FMA variant) / 8 (SSE2) of the
+  5,907 class-C rows that model 2.1.0's calls, each by 1 ulp, with no flips, and 10 of the 18 binary32 midpoint
+  arguments. The f64-tier rows with no 2.1.0 counterpart: 1 / 2 of 972. The exact lowerings: 0 of 1,862. 2.1.0's decay
+  runs glibc `exp2` in a release build (LLVM rewrites `2.0f64.powf`) and `pow` at opt-level 0.
+- **`scripts/oracle/spec_facts.py`** and its record **`spec_facts.txt`** (D17): 373 facts from `rustsrc.py`'s 25
+  readers, 506,511 bytes. `gen.py`, `rustsrc.py` and `libm_model.py` read the spec through the record: on a copy without
+  `rust-old/`, `gen.py --write` and `--check` give byte-identical files and digests, and the class F report is the same.
+  `spec_facts.py --check` exits 0. `rustsrc.py` gained the inventories (the public surface, the tests, the benches,
+  2.1.0's bench runs); its self-test has 194 checks.
+- **`scripts/gen_f64.py`**, the f64 tier's generator (ADR 012 Decisions 3–6), with a type-aware check of the
+  mixed-precision forms cyrius 6.7.18 compiles silently. `--self-test` (127 refused and 14 accepted forms), `--check`
+  (no tier module yet) and `--build` (both tiers and `[lib.dual]`, 0 warnings) pass. Its transform reproduces sharira's
+  committed twins on every code and string line of 16 modules, and its check found a latent bug in sharira's suites
+  (tests/gait.tcyr:365).
+- **Compiler facts** (port-parity.md §9): of 18 mixed-precision forms in one probe only 3 warn, and no comparison
+  with an f32 left operand warned in any probe; a CR with no LF after it hides the code after a `#` comment, a CRLF
+  does not (`gen.py`'s docstring and the oracle README had said otherwise).
+- **The docs:** the plan corrected in place (*corrected 2026-12-07*: §3's glibc calls and bhava's figures, the code
+  lines 11,237 and M3 1,284, `src/<module>_shared.cyr`, §7's `--build` question settled); ADRs 008, 010 and 012;
+  CLAUDE.md's float rules.
+- **Open:**
+  - the third review's findings, not yet fixed (a fix pass was stopped unverified; its partial scripts are in
+    `build/round4-partial/`, uncommitted):
+    - `libm_model.py`'s tripwire misses an MPFR value cached across the two runs, one computed at import, and a
+      `_call` bound before the swap (or `mpfr_ref.excess`), so "a bypass is refused where it happens" overclaims. The
+      proposed fixes are a nudged rerun (every hook one ulp up) and counting at `mpfr_ref._m`. Its labels name the
+      function MPFR computed, not always the bypassed row. Its self-test never checks that `_call` is restored, and
+      pins only one of `MPFR_ROW`'s eight entries. The README's tool table still says 737 checks (739);
+    - `gen_f64.py`: a 1,000-term chain, which cyrius compiles, ends in a RecursionError after minutes (cubic typing).
+      `--self-test` exits 2 and drops its failures when the sample is refused on the scratch tree. A raw control byte
+      is silently dropped by the transform. No self-test form pins the brackets fix, and three truth-rule mutants
+      survive (`!` on a field, call or parenthesis; a builtin's result tested; `]` after `&&`). port-parity §8's line
+      count is stale (2,714 lines);
+    - `cr_verify.py`: the special section runs on the first target only, so the per-target claim for invalid
+      operations rests on the review's measurement (all 133 identical on all three targets). A gated MPFR mismatch on
+      an invalid-operation argument is printed as a non-gated NaN difference. 133 counts rows; there are 129 distinct
+      arguments. ADR 010's "the one NaN-argument difference" holds on x86_64 only (aarch64 adds the quiet/signaling
+      pow pairs);
+  - pow and powf keep a negative NaN's sign for an odd-integer y, where glibc 2.44 clears it (2 of 116 and 2 of 113
+    special cases), and an invalid operation on non-NaN arguments (log of a negative, sin or cos of ±∞, pow of a
+    negative base with a non-integer exponent, and the binary32 forms) gives the positive default NaN where glibc on
+    x86_64 gives the negative one (all 133 such special arguments, which `cr_verify.py` now reports on every run);
+    reported, not gated (port-parity.md §5); an ADR 009 note if the maintainer wants one;
+  - for `scripts/gates.sh` (part 3): `gen.py --write .` before `spec_facts.py --check .`, which runs
+    `libm_model.py --report` (it needs the corpus and glibc); then `cr_verify.py --quick`, and `gen_f64.py`'s
+    `--self-test`, `--check` and `--build`. Once `rust-old/` is gone `spec_facts.py --check` no longer runs, so
+    nothing runs `libm_model.py --lowerings .` and `--report .`; whether they then run in the default mode (their
+    refusals gating, glibc's values never gated) is the maintainer's call (plan §7).
+- **Checks:** `gen.py --check` (7 files, 23,849 rows, 0 differences); `mpfr_ref.py --check` (6,897 rows, 0 failed);
+  `rustsrc.py` (194 checks); `spec_facts.py --check` (0 differences); `libm_model.py --self-test` (739 checks),
+  `--lowerings` and `--report`; `cr_verify.py` and `--quick` on three targets; `gen_f64.py --self-test`, `--check` and
+  `--build`; `cyrius test tests/parity.tcyr` on ELF, `--bounds`, aarch64 and PE; `cyrius distlib --check`;
+  `cyrius audit`.
 
 **M0 part 2a, 2026-12-07** (the details and every measurement: [`port-parity.md`](port-parity.md)):
 - **Survey first.** Independent inventories of 2.1.0's library code, kept as cross-checks of the generator: every float
@@ -77,8 +142,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   - `cargo clean` removed the 5.8 GB `target/` first, so the scaffold did not move it.
   - `cyrius port .` moved the crate into `rust-old/`: sources, tests, benches, the example, `Cargo.toml` and
     `Cargo.lock`, `Makefile`, `deny.toml`, `codecov.yml`, `rust-toolchain.toml` and `bench-history.csv`. It wrote
-    `rust-old/LINES_OF_SOURCE.txt` (33,903: every `.rs` line, tests and comments included). It moves with a plain
-    rename, so nothing was staged.
+    `rust-old/LINES_OF_SOURCE.txt` (33,903: every `.rs` line under `src/`, unit tests and comments included). It
+    moves with a plain rename, so nothing was staged.
   - Moved by hand into `rust-old/`: the Rust CI and release workflows (`rust-old/.github/workflows/`, restored from
     `HEAD`, since the scaffold overwrote them in place), `scripts/bench-history.sh`, `scripts/version-bump.sh`,
     `BENCHMARKS.md` and `docs/guides/testing.md`.
@@ -133,11 +198,13 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 - **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`). Its vendored stdlib libraries: bayan 1.11.1, sakshi
   2.5.10, patra 1.16.6, ganita 1.2.15. Newer upstream releases (bayan 1.11.2, sakshi 2.6.x and 2.7.0, patra 1.17.0,
   ganita 1.3.0, all 2026-12-07) are not used until the pin moves.
-- **Reference tooling**: Python 3 (stdlib) plus MPFR 4.2.2 (`libmpfr.so.6`) through ctypes. No Rust.
+- **Reference tooling**: Python 3 (stdlib) plus MPFR 4.2.2 (`libmpfr.so.6`) through ctypes, and glibc's libm (2.44
+  here) through ctypes in `libm_model.py` only, measured and never gated. No Rust.
 
 ## Source
 
-- **Rust spec:** 33,903 lines at `rust-old/`, of which 11,239 are library code; frozen and read as text.
+- **Rust spec:** 33,903 lines in `rust-old/src/`, of which 11,237 are library code; frozen and read as text, with what
+  the tooling reads recorded in `scripts/oracle/spec_facts.txt` (373 facts, D17).
 - **Cyrius port:** the shared math layer and constants ([lib]: `constants`, `crmath_data`, `crmath`, `crf32`,
   `mathx`); no library module yet (M1a is the first).
 
@@ -163,13 +230,14 @@ The parity corpus has 23,849 golden rows in three modules, all passing at 0 ulp 
 
 ## Next
 
-M0 part 2b:
-- `scripts/oracle/cr_verify.py`: the dense MPFR sweep of the vendored primitives on three targets (the part 2a
-  verifiers' scratch drivers are its base).
-- `scripts/oracle/libm_model.py`: 2.1.0's glibc bits for class F (1).
-- `scripts/oracle/spec_facts.py` (D17): the facts the tooling reads from `rust-old/`, frozen, so `gen.py --check`
-  survives the deletion of `rust-old/` after 3.0.
-- `scripts/gen_f64.py` (P11 runs it at part 3), excluding `src/main.cyr` and the shared files.
+M0 part 2c, the text and time oracles (`scripts/oracle/`, Python only; plan §5 step 5):
+- `gen_ucd.py`: the case and property tables from the UCD text files of Rust 1.100's Unicode version (D10, ADR 014);
+- `text_ref.py`: Rust's `to_lowercase`, `is_alphanumeric`, `split_whitespace` and `{:.N}` semantics, as a model;
+- `rfc3339_ref.py`: chrono 0.4.45's RFC 3339 writer and relaxed reader, as a model (D9).
 
-Then M0 part 2c (the text and time oracles) and part 3 (gates, probes, upstream drafts: among them a cyrius request for
-the arithmetic warning on f32 comparisons, P1-04.40, after a duplicate check).
+Any of them that reads the spec reads it through `spec_facts.txt` (a new fact is frozen while `rust-old/` exists)
+and joins `spec_facts.py`'s TOOLS (D17).
+
+Then M0 part 3: steps 8–10 (`scripts/gates.sh` on three targets, probes P0 and P2–P12, the upstream drafts: among them
+a cyrius request for the arithmetic warning on f32 comparisons, P1-04.40, and the silent forms of port-parity.md §9,
+after a duplicate check).

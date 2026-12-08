@@ -19,7 +19,7 @@ What 6.7.18 does differently from Rust, and what corrects it:
 
 | Fact (probe ids) | 6.7.18 | Rust | Corrected by |
 |---|---|---|---|
-| an f32 compared with an f64 literal (P1-04.40) | compares against the literal's low 32 bits, **with no warning** (arithmetic warns) | compares values | CLAUDE.md's f32 hygiene: every literal operand of an f32 comparison is `f32_from(…)` or a typed f32 |
+| an f32 compared with an f64 literal (P1-04.40) | compares against the literal's low 32 bits, **with no warning** (arithmetic warns) | compares values | CLAUDE.md's f32 hygiene: every literal operand of an f32 comparison is `f32_from(…)` or a typed f32; `gen_f64.py --check` refuses the form, and the other silent ones of §9 (M0 part 2b) |
 | `f64_max` / `f64_min` with a NaN second operand (P1-01) | return the NaN | ignore it | `_bhv_max` / `_bhv_min` (L16) |
 | `f64_clamp` (P1-03, P1-10) | Rust's `clamp` | `clamp`; 2.1.0's `clamp_or` maps NaN to a default | `_bhv_clamp_or` |
 | `f64_round` (P1-12) | ties to even | half away from zero | `_bhv_round` on `f64_trunc` (L16) |
@@ -95,9 +95,340 @@ B 986, C 6,897, in both tiers. `tests/parity.tcyr` replays every row at 0 ulp:
 - `scripts/litlen.py` checks every literal-plus-length call: the harness fix found two `eprint` lengths that counted
   the literal's NUL; 62 calls in 14 files are now clean.
 
-## 5. Not yet measured
+## 5. The dense sweep: `cr_verify.py` (M0 part 2b, 2026-12-07)
 
-Probes P0 and P2–P12 (M0 part 3): the language facts re-checked, the midpoint scan committed, the memory soak, JSON,
-Unicode, the f32 drift (P6, its table into ADR 012), the cost of the library paths and the eight primitives (P7), the
-three-target gates (`scripts/gates.sh`), the bundle sizes and the static-data advisory (P9), `dyn BhvStore` (P10),
-`gen_f64.py` (P11) and the seven dependency bundles (P12).
+`scripts/oracle/cr_verify.py` checks the correctly rounded primitives bit for bit against MPFR 4.2.2 (ADR 010
+Decision 5) on x86_64 ELF, aarch64 and x86_64 PE, one target at a time. It is sharira 2.1.1's sweep, cut to bhava's
+eight functions, with round-to-nearest worst cases, the f64 tier's names, bhava's call sites and a quiet-NaN gate added
+(`scripts/oracle/README.md` lists what it checks and what fails a run). Its arguments come from kimiya 2.0.1's
+families under bhava's own seeds (8001–8402), CORE-MATH's round-to-nearest worst cases (below), every library call
+site of the spec (ADR 010's table: 28 calls on 26 lines; the f32 tier's sites at both widths), the golden corpus's
+class-C rows and the P2 midpoints with their neighbours. A seed draws the same arguments on every host: the
+generators' powers and logarithms are fixed binary64 polynomials, and only the near-midpoint screens read the host
+libm.
+
+The full run exits 0. Over six runs on this shared host it took 200–235 s, most of it argument generation and MPFR,
+with a peak of 486–488 MB; `--quick` (a fixed tenth of each sampled section, the forced sections whole, all three
+targets) took 36–37 s. **Every result is correctly rounded on all three targets, and every bit and fast-path flag is
+identical across targets, apart from 14 NaN payloads (below).**
+
+| Function | Arguments | Accurate path forced | Fast path fell back | Round-to-nearest worst cases (fast test failed; farthest from a midpoint) | Mismatches | Fast/full differ |
+|---|---|---|---|---|---|---|
+| exp | 1,442,299 | 100,874 | 394 (2.73e-4) | 91 (75; 7.23e-13 ulp) | 0 | 0 |
+| ln | 1,276,823 | 100,783 | 203 (1.59e-4) | 90 (90; 5.88e-15 ulp) | 0 | 0 |
+| pow | 1,539,645 | 102,076 | 356 (2.31e-4) | 80 (80; 1.78e-15 ulp) | 0 | 0 |
+| sin | 1,430,816 | 101,236 | 223 (1.56e-4) | 128 (128; 8.47e-13 ulp) | 0 | 0 |
+| cos | 1,463,982 | 101,236 | 236 (1.61e-4) | 128 (128; 5.58e-14 ulp) | 0 | 0 |
+
+"Mismatches" counts the vendored function's full result, the f64 tier's `_bhv64_cr_*` name and the forced accurate
+path, on each target. No `_bhv64_cr_*` result was a signaling NaN.
+
+| binary32 | Arguments | Mismatches | Narrowed binary64: mismatches | Midpoints tie-broken | Plain narrowing would misround | Screened near-midpoint arguments |
+|---|---|---|---|---|---|---|
+| expf | 209,408 | 0 | 0 | 0 | 0 | 2,010 |
+| logf | 218,741 | 0 | 0 | 16 | 10 | 1,946 |
+| powf | 277,580 | 0 | 0 | 133 | 8 | 1,937 at 0.16, 2,035 at 1/3 |
+
+No binary32 result was a signaling NaN, and the driver's midpoint test agreed with the script's everywhere.
+
+- **Round-to-nearest worst cases.** kimiya's HARD_EXP and HARD_LN, which the siblings' sweeps also use, are
+  directed-rounding worst cases (the exact value within 2^-58 ulp of a binary64), but for two of HARD_LN's. So without
+  them no exp or ln argument but 2^-53 tested whether the fast path's rounding test sends a hard argument to the
+  accurate path.
+  - The sweep takes 80 to 128 round-to-nearest worst cases per function from CORE-MATH's
+    `src/binary64/<f>/<f>.wc` lists (MIT licence; Lefèvre's hard-to-round cases and BaCSeL runs; fetched 2026-12-07
+    from gitlab.inria.fr/core-math/core-math), at a fixed stride through each path of the entry point that ends in a
+    rounding test or a shortcut. Every run measures each again with MPFR at 600 bits and fails unless all lie within
+    2^-40 ulp of a binary64 midpoint.
+  - exp's fast test failed on 75 of its 91 because the 16 with |x| < 2^-54 take no rounding test.
+  - Three faults made in a scratch copy of `src/crmath.cyr`:
+    - ln's rounding test made to always pass: the sweep without these cases passed `--quick` (exit 0); with them, 32
+      mismatches each in `_bhv_km_cr_ln` and `_bhv64_cr_log`;
+    - exp's rounding test made to always pass: caught before only at 2^-53; now 30 + 30;
+    - ln's subnormal branch skipping its fallback: passed the old `--quick` and full run; now 26 + 26.
+- **The P2 rows.** All 18 rows of `scripts/oracle/midpoints32.tsv` come back flagged as midpoints, with the file's
+  binary64 and binary32 bits, on every target. Plain narrowing is wrong on exactly the 9 rows the file marks `wrong`.
+  Their golden-corpus copies make up the rest of logf's 16 midpoints and 10 of powf's 133.
+- **powf's other 113 midpoints** are exact cases that land on a true binary32 tie, where nearest even is right and plain
+  narrowing agrees.
+- **The near-midpoint screens** (arguments within 2^16 binary64 ulps of a binary32 midpoint, from seeded pools of
+  8·10^6 screened with the host libm) found no midpoint beyond P2's.
+- **NaN payloads.** `_bhv64_cr_pow` and `_bhv_cr_powf` return `x + y` for a signaling operand, glibc's expression. With
+  one quiet and one signaling NaN the bits are the hardware's: x86 (ELF and PE) keeps the first operand, aarch64 the
+  quieted signaling one. `_bhv64_cr_pow(7ff8000000000001, fff0000000000001)` gives `7ff8000000000001` on ELF and
+  `fff8000000000001` on aarch64. That is 7 pairs per function. Rust leaves these bits unspecified and the corpus
+  accepts any NaN, so the sweep reports them and does not gate them.
+- **Signaling NaNs.** kimiya's vendored exp, ln, sin and cos return a signaling-NaN argument unchanged. The f64 tier's
+  `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` quiet a NaN argument before calling them (`x + x` sets the quiet bit and
+  keeps the sign and payload), which gives glibc 2.44's bits. Every run gates the quiet bit of every NaN result of
+  `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, on every target. The binary32 functions needed no change:
+  `f32_to` quiets a binary32 sNaN as it widens (probe P1-24.27), and `_bhv_cr_powf` returns the binary32 `x + y` for a
+  signaling operand.
+  - **Not gated.** The vendored code's signaling-NaN results are counted, not gated: 252 per target, 4 per region for
+    exp, ln, sin and cos, and 67, 67 and 70 for pow's full, fast and accurate paths.
+  - **Against glibc on x86_64.** For every NaN argument of the special sections the port has glibc's exact bits: 6 of
+    6 for exp, ln, sin, cos, expf and logf, and the one-argument functions give the same bits on aarch64 and PE. The
+    exceptions are 2 of pow's 116 and 2 of powf's 113: pow(−NaN, 1.0), where glibc clears a negative NaN's sign for
+    an odd-integer y and the port keeps it. This is reported, not gated, because Rust leaves a NaN's sign unspecified.
+  - **Invalid operations against glibc.** An invalid operation on non-NaN arguments (the log of a negative or of −∞,
+    sin and cos of ±∞, pow of a negative base with a non-integer exponent, and logf and powf likewise) gives the
+    positive default NaN (0x7ff8000000000000, 0x7fc00000); glibc 2.44 on x86_64 gives x86's negative one
+    (0xfff8000000000000, 0xffc00000). `cr_verify.py`'s special section reports it on every run: on ELF, 0 of the 133
+    such arguments have glibc's bits (log 15, pow 49, sin 2, cos 2, logf 15, powf 50), each differing in the sign
+    only. M0 part 2b's review measured 17 of them on aarch64 and PE too, with the same positive NaN. Reported, not
+    gated, for the same reason.
+  - **Cost.** Interleaved A/B on finite arguments, x86_64 ELF, this shared host, ten runs of 15 to 31 rounds by three
+    runners. The run medians were exp +0.6 to +1.1 ns per call (+1.4 to +2.5%), median +0.76 ns (+1.7%), on calls of
+    about 42–46 ns; sin +1.3 to +3.3 ns (+1.4 to +3.6%), median +2.4 ns (+2.6%), on about 90–98 ns. The spread is the
+    host's noise: the paired medians held at +0.5 to +0.9 ns and +1.9 to +2.7 ns. Of three forms timed in one 4-way
+    run, the `x != x` test before the call was the cheapest (exp +2.0%, sin +1.4%); a bit test before the call cost
+    +3.7% / +3.9%, and a test of the result after the call +6.6% / +3.2%.
+- **glibc** (2.1.0's libm, reached through `libm_model.py`; reported, not gated) differs from MPFR on the special,
+  hard and round-to-nearest worst-case arguments: exp 35, ln 44, pow 47, sin 72, cos 59, and none of the binary32
+  ones. On the special values and kimiya's hard cases alone the counts are 1, 0, 2, 2 and 3 (exp's is exp(2^-53),
+  where glibc returns 1.0). The port equals MPFR on all of them.
+- **The self-test.** `--tamper` flips the last bit of one result per driver run, and the run must exit 1. In M0 part
+  2b's runs it did for `ln`, `pow`, `logf`, `expf`, `powf`, `exp_fast`, `pow_fast` and the f64 tier's `bhv64_exp`,
+  `_log`, `_pow`, `_sin` and `_cos`, each naming the flipped result on every target it ran on; `logf`, `bhv64_sin`,
+  `exp_fast` and `powf` were run again on all three targets for this record. A failing self-check exits 1 with a named
+  line, and a run under `python3 -O` exits 2; a `libm_model.py` that fails to load drops the glibc column with a notice.
+
+## 6. Class F (1): 2.1.0's bits, modelled with glibc (M0 part 2b, 2026-12-07)
+
+`scripts/oracle/libm_model.py --report .` models bhava 2.1.0's bits on x86_64 Linux without Rust. On that target
+2.1.0's transcendental float methods lower to glibc's libm, and its `+ − × ÷ √` are IEEE, so its bits are the
+reference formula with glibc's functions in place of the correctly rounded ones. Measured with glibc 2.44 on this
+host (AMD Ryzen 7 5800H: FMA and AVX2 active, so glibc's FMA variant), release build unless a line says otherwise.
+
+What 2.1.0 runs, read off LLVM 23.1.5's `opt -O3` and `llc -mcpu=x86-64` (at -O3 and -O0) on the intrinsic calls rustc
+emits for each site, written as IR by hand; no Rust was compiled or run. `--lowerings` holds the spec's calls of 47
+float methods and every `%` (50 sites) to that table:
+- f32 `exp` / `ln` / `powf` → glibc `expf` / `logf` / `powf`. environment.rs:228's literal exponent 0.16 is not
+  rewritten (LLVM has no rewrite of it without fast-math flags).
+- f64 `exp` / `ln` / `sin` / `cos` → `exp` / `log` / `sin` / `cos`.
+- The decay's `2.0f64.powf(-elapsed / h)` (mood/types.rs:338) → `exp2` at opt-level ≥ 1, because LLVM rewrites
+  pow(2.0, y); `pow` at opt-level 0.
+- `5.0f32.ln()` and `(1.0 + 5.0_f32).ln()` → folded at compile time at opt-level ≥ 1, to 0x3fce0210 and 0x3fe55860,
+  the correctly rounded values; `logf` gives the same bits.
+- `powi(2)` → `x·x` inline (`mulss`) at opt-level ≥ 1, and a call of compiler-builtins' `__powisf2` at opt-level 0,
+  the same product.
+- `sqrt` → `sqrtss`.
+- `ceil`, `round` and `rem_euclid` → `ceilf`, `roundf` and `fmod` libcalls, which are exact. The compiler_builtins
+  rlibs of the Rust 1.89.0, 1.99.1 and 1.100.0 toolchains define weak `ceil`, `ceilf`, `round`, `roundf` and `fmod` and
+  none of the transcendentals (`nm --defined-only`), so a Rust link probably resolves these three to compiler-builtins'
+  copies; the link line was not observed. They give the same bits from either library.
+
+No other float method that lowers to libm is called, and the only `%` (active_hours.rs:95) is on i64.
+
+**The ifunc variant.** On 200,000 seeded arguments per function, glibc 2.44's FMA and SSE2 variants differ on 143
+`exp`, 11 `log`, 143 `pow`, 140 `sin` and 118 `cos` arguments, and on no `expf`, `logf`, `powf` or `exp2` argument.
+The report measures the host's variant, then SSE2 in a child run under
+`GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2,-FMA,-FMA4`.
+
+The report splits the 6,897 class-C rows into three parts.
+
+**2.1.0's calls: 5,907 rows.** These are the binary32 rows but the midpoints, the f64 islands' `exp`, `ln`, `sin` and
+`cos` rows, and the decay. glibc misrounds 9 rows in the FMA variant and 8 in SSE2, each by 1 ulp, with no flip of
+NaN-ness, infinity or zero sign. 62 rows differ only in a NaN's sign or payload, which Rust leaves unspecified and the
+harness matches. The variants disagree on one row, `cos(7.616945862216596)`: FMA is 1 ulp off and SSE2 is correctly
+rounded.
+
+| glibc | Rust | Rows | Misrounded (FMA / SSE2) | NaN payload only |
+|---|---|---:|---:|---:|
+| `expf` | `f32::exp` | 733 | 1 / 1 | 2 |
+| `logf` | `f32::ln` | 647 | 0 / 0 | 9 |
+| `log`, folded to binary32 | `f32::ln` of the two constants | 2 | 0 / 0 | 0 |
+| `powf` | `f32::powf` | 970 | 1 / 1 (`product.powf(1.0 / count)`, intuition.rs:457) | 32 |
+| `exp` | `f64::exp` | 733 | 0 / 0 | 2 |
+| `log` | `f64::ln` | 647 | 0 / 0 | 9 |
+| `exp2` | the decay's `2.0f64.powf` | 419 | 0 / 0 | 0 |
+| `sin` | `f64::sin` | 878 | 4 / 4 | 4 |
+| `cos` | `f64::cos` | 878 | 3 / 2 | 4 |
+| **all** | | **5,907** | **9 / 8** | **62** |
+
+The decay's 419 rows are correctly rounded under both `exp2` (release) and `pow` (debug), and the two constant `ln`
+receivers under both the fold and `logf`.
+
+**The 18 binary32 midpoint arguments** (calls 2.1.0's `logf` and `powf` make, at the hardest arguments to round, so
+outside the headline). glibc returns the correctly rounded binary32 on 8 in both variants (`logf` 5 of 8, `powf` 3 of
+10), and plain narrowing on 9. glibc and plain narrowing miss different sets. Both miss 5 arguments, and there glibc
+returns exactly plain narrowing's wrong value (`logf` 0x41178feb and 0x4c5d65a5; `powf` 0x1416a3f7 at 0.16, 0x13874d6d
+and 0x3ffd702c at 1/3). glibc alone misses 5, where narrowing is right, and narrowing alone misses 4.
+
+**972 f64-tier rows with no 2.1.0 counterpart**: the f64 twins of 2.1.0's binary32 sites (environment.rs:228,
+intuition.rs:457, traits/ocean.rs:135, physiology.rs:157) and the `f64::powf` rows other than the decay's. They are
+measured for reference only: `pow` misrounds 1 (FMA) / 2 (SSE2) of 956, and `exp2` (14 rows) and `log` (2) none. The
+pow variant split, `pow(f64::MAX, 0.5)`, belongs here, not to 2.1.0.
+
+**The exact lowerings** (`ceilf`, `ceil`, `roundf`, `round`, and `fmod` with rem_euclid's add) differ on 0 of 1,862
+class-A rows; 48 `rem_euclid` rows differ in a NaN's payload only.
+
+**The hook check.** gen.py's math model, rerun under `as_2_1_0()`, against math.tsv's 23,781 rows: 23,673 unchanged; 104
+changed with their inputs kept, each to the direct recomputation's exact bits (94 of them differing from the reference
+in a NaN's payload only); 4 changed downstream (`f64::as_f32`), each new input a result the rerun's glibc hooks
+returned; 0 bypassed; 0 MPFR calls outside the tier's hooks. gen.py's `math_rows` calls `T64.sin` / `T64.cos` since
+M0 part 2b, so KNOWN_BYPASS is empty. For the rerun, `mpfr_ref._call` is swapped for a tripwire that counts every MPFR
+transcendental called outside a hook, so a bypass is refused where it happens: M0 part 2b's review found that one
+feeding only a downstream row passed when the check read bypasses from glibc's bits alone (a scratch gen.py feeding
+MPFR's sin and cos into the `f64::as_f32` rows gave 0 differences and "the hook check agrees"); with the tripwire that
+copy exits 1 (`f64::sin` and `f64::cos` called 878 times each outside the hooks). The self-test (739 checks) makes each
+of the check's rules refuse on a model and a model libm of its own, the tripwire's on a bypass that feeds only
+downstream rows and on one where glibc agrees with MPFR.
+
+**For the port.** The port is gated at 0 ulp against MPFR, so on these rows its bits differ from 2.1.0's exactly where
+glibc misrounds: 9 (FMA) or 8 (SSE2) of 2.1.0's calls and 10 of the 18 midpoint arguments, besides the 62 rows whose
+NaN payloads differ and which the harness matches. Class F is measured, never gated (plan §6.1); its report goes into
+ADR 012 at M11. Not modelled: glibc's FMA4 variants (no FMA4 host), other glibc versions, a consumer build that inlines
+a 2.1.0 call with a constant argument and folds it, and the siblings' own libm calls behind the bridges.
+
+`--report` takes about 1.4 s and runs without `rust-old/` (§7).
+
+## 7. D17, the spec's facts (M0 part 2b, 2026-12-07)
+
+`scripts/oracle/spec_facts.txt` holds 373 facts from `rustsrc.py`'s 25 readers, 506,511 bytes. The largest readers
+are `public_items` (229,661 bytes over 58 facts), `rust_tests` (81,741) and `float_literal_sites` (66,894)
+(`spec_facts.py --stats`). By reader: `rust_tests` 61 facts, `doc_fences` 60, `const_items`, `float_literal_sites`,
+`clamp_call_sites` and `public_items` 58 each, `bench_run` 2, and one each for the other 18 readers. The facts are:
+- the layout, the 63 const items, float literals, clamps, core constants, `clamp_or` calls, float-method sites and
+  code lines;
+- every public item, with its normalized signature, attributes, cfg chain and owner, plus the private types and fields
+  serde needs;
+- every unit, integration and doc test, with its cfg and attributes;
+- every criterion bench id, with its fn, cfg and modules;
+- the example, `Cargo.toml`, and 2.1.0's two bench runs from `bench-history.csv`.
+
+**`spec_facts.py --check .`** recomputes every fact from `rust-old/` and exits 0 in about 5 s: 0 differences, and the
+record byte-exact. Its tools, run from the record without `rust-old/`, ask only recorded facts: `gen.py --check` 371,
+`rustsrc.py --self-test` 371, `--report` 367, `libm_model.py --report` 177 and `--lowerings` 2; together 372 of the
+373. `BHAVA_SPEC=check libm_model.py --lowerings` asks 3. The self-test has 67 checks.
+
+**Without `rust-old/`** (a copy of the tree without `rust-old/`, `build/` and `.git`, with `tests/golden/` removed):
+- `gen.py --write .` then `--check .`: 0 differences, and the 4 golden files, `src/constants.cyr`, `src/main.cyr`,
+  `tests/parity_const.cyr` and `digests.txt` are byte-identical to the real tree's;
+- `rustsrc.py`'s self-test (194 checks) passes, and `libm_model.py --lowerings .` and `--report .` run, the report
+  byte-identical to the real tree's;
+- `spec_facts.py --check .` refuses (exit 2), and `BHAVA_SPEC=check libm_model.py --lowerings .` refuses (exit 1).
+
+**`--check` catches the tampering tried** on copies with `rust-old/` copied:
+- a record line changed, deleted or added (DIFFERS, MISSING, STALE), with the tools that then fail named; a CRLF or a
+  byte-order mark in the record;
+- a spec edit that changes a fact: `DEFAULT_MEMORY_CAPACITY` 64 → 999 (DIFFERS `const_items('mood/memory')`), a renamed
+  zodiac test (DIFFERS `rust_tests('src/zodiac.rs')`), actr.rs:55's `.exp()` → `.exp2()` (DIFFERS
+  `float_method_sites()`, and check-mode `--lowerings` fails);
+- a spec edit that changes no fact, such as intuition.rs:456's `let product: f32` → `f64` or a comment appended to a
+  file: `--check`'s step 4 (`BHAVA_SPEC=check libm_model.py --lowerings`, which holds `rust-old/src` to
+  SPEC_SHA256; `scripts/oracle/README.md` lists the four steps) fails on the digest (before step 4 existed, the
+  receiver change passed);
+- a tool that reads `rust-old/` outside a fact, located to its line; a tool that fails partway; a missing required
+  tool.
+
+**The inventory against the plan.** Every count agrees but the code lines: 11,237 library code lines, M3 1,284, two
+fewer than the plan's first 11,239 and 1,286, which counted mood/mod.rs's `#[cfg(test)]` and `mod tests;` (test
+wiring). The rest: 1,487 tests (1,362 unit, 35 integration, 90 doc: 89 plus 1 `no_run`; macros.rs's `ignore` fence and
+8 `text` fences are not tests); 170 benches, the exact ids of the 2026-12-04T19:42:37Z run; 549 public functions and
+methods, 90 structs, 36 enums, 25 constants; 128 serde types, 121 public and 7 private. The bench attribution needs
+glob imports scoped to their block (`use bhava::intuition::*;` in `bench_intuition`): without that, M2, M6 and M7
+read 19 / 22 / 18 instead of the plan's 17 / 20 / 21.
+
+## 8. The f64 tier's generator: `gen_f64.py` (M0 part 2b, 2026-12-07)
+
+`scripts/gen_f64.py` (2,705 lines; `scripts/oracle/README.md` has its rules in full):
+- **Rules and refusals.** ADR 012 Decision 4's line rules (the `# f32` signature, `: f32`, `f32_from(<decimal>)`, the
+  `crf32` wrappers, the names, float `BHV_` constants), with strings, the shared files, `src/main.cyr` and every
+  `_data.cyr` and `_shared.cyr` left untransformed. Every mode refuses what the transform cannot carry, a CR or
+  non-ASCII code, a line whose twin passes 120 characters, vendored and f32-only shared names, the stdlib's
+  transcendentals and `f64_min` / `f64_max` / `f64_round`, a `const`, `enum` or `#define` in a tier module, a module
+  in no bundle, and, through the type-aware check, the silent forms of §9.
+- **`--self-test`** passes, two runs byte-identical: the sample's 160 lines and their fixpoint, 127 refused, 4 suite
+  and 14 accepted forms, strings and includes, this checkout's 214 shared names, 4 doctored shared files, 15 `--check`
+  and write steps on a scratch tree, and 5 compiler outputs.
+- **`--check .`** passes: 0 tier modules, 6 shared files, 0 twins (`TWINS_REQUIRED` is empty: ADR 012 Decision 3).
+- **`--build`** compiles the f32 tier, the f64 tier and `[lib.dual]` with the sample, 65,552 bytes each, 0 warnings,
+  in about 0.6 s.
+- **Against sharira's twins.** On sharira 2.1.1's 16 tier modules (10,208 lines, prefixes renamed), the transform
+  reproduces sharira's committed `src/f64/` twins on every code and string line. 53 comment lines differ, where bhava's
+  policy also renames type and helper names (rerun for this record).
+- **A probe module** of five 2.1.0 transcriptions (`apply_decay`'s factor and blend, `wind_chill`, circadian
+  `alertness`, intuition's geometric mean, an f64 island) and its generated twin compile warning-free and give MPFR's
+  bits in both tiers, 14 of 14, identically on ELF, aarch64 and PE; the island gives the same bits in both tiers. In a
+  scratch tree with it as a tier module and a suite, write mode, `--check`, `--build` and both suites under
+  `cyrius test` pass, and every failure path (a stale, CRLF, orphaned or missing required twin, a P1-04.40 form, a
+  broken shared pair) exits 1.
+- **The audit.** On jantu 2.0.1's 23 and sharira 2.1.1's 16 tier modules with their suites (prefixes renamed), the
+  type-aware check refuses nothing in library code. In sharira's suites it found a latent bug, tests/gait.tcyr:365's
+  `assert(f32_from(0.0) < glh && …)`: an integer comparison of bit patterns in the f32 tier, so a negative `glh`
+  passes. Stripping `f32_from` from each of 595 literal right operands of an f32 operator, one at a time, the check
+  catches 593 (jantu 413 of 413, sharira 180 of 182; both misses follow sharira's unmarked `_shar_to_radians`). On
+  1,395 sibling `src/**/*.cyr` files with float code, the truth rule adds no refusal.
+- **Mutations.** The self-test fails on each of 40 mutations of the first script and 58 of the second; of 33 more on
+  the whole-operand and truth rules, 31 fail it and the 2 that pass are equivalent on valid code. A review's 20 further
+  mutants left 5 that change a verdict on valid code (the truth rule's f32-fn, additive-chain, `,` and `;` terminator
+  and f64 `!` cases); four self-test forms now pin them (127 refused). Mismatched brackets, which do not compile,
+  ended in a Python traceback: `brackets()` now maps every opener a closer skips over to itself, as its docstring
+  says, so the check reads past them.
+
+## 9. Compiler facts measured at M0 part 2b (2026-12-07)
+
+Scratch probes on cyrius 6.7.18, x86_64, compiled and run (not committed; P0 re-checks the language facts at M0
+part 3). `gen_f64.py --check` refuses each mixed-precision form below in tier code.
+
+**Mixed precision.** Of 18 mixed-precision forms in one probe (`x`, `y`: f32, `d: f64`, `f` an `# f32` fn), only three
+warn: `d < 1` and `0.5 < x` ("comparison mixes f64 and integer operands") and `x + 0.25` ("f32 arithmetic with a
+non-f32 right operand"). The other 15 compile with no warning:
+- comparisons: `x < 0.5`, `x == 0.5`, `x < 1`, `x < 0`, `d < 0` and `x < d`;
+- an `# f32` fn's bits as an operand: `f(x) < f32_from(0.5)`, `f(x) > y`, and `m * x` with `var m = f(x);`;
+- `x % x` and `if (x)`;
+- slot crossings: `var e: f64 = x` and `var f: f32 = d`;
+- returns: a `: i64` fn returning an f64 local, and a `: f64` fn returning an f32 local.
+
+Run on discriminating values, ten of them give a wrong value: `x < 0.5`, `x == 0.5`, `x < 1` and `x < d`;
+`f(x) < f32_from(0.5)` and `f(x) > y` (integer comparisons of the bits); `m * x`; `if (x)` at −0.0 (true);
+`var e: f64 = x` and the `: f64` fn returning an f32 (the bits copied). `x % x` is the integer remainder of the bits
+(P1-14). `x < 0` and `d < 0` happen to be right (an integer 0's bits are +0.0), `var f: f32 = d` rounds correctly, and a
+`: i64` fn's f64 bits bound to an f64 read back as the value. Duplicate enum members, globals and structs also compile
+silently; a duplicate fn warns ("last definition wins") and a duplicate `const` is an error.
+
+`gen_f64.py`'s own probes measured more, each silent unless noted:
+- `x < n` (n: i64), `x > K` (an integer const), `(a + b) < 0.5` and `*v < 0.5` (v: `*f32`) compare with the wrong
+  value; `n * 2 < x` and `n & 1 < x` are wrong integer comparisons;
+- `f32_from(0.0) < g`, `(f32_from(0.5)) < x` and `-f32_from(0.5) < x` are integer comparisons, while
+  `a * f32_from(2.0) < b`, `a - f32_from(1.0) >= b` and `f32_from(0.5) * a < b` compare floats: inside a chain a
+  builtin's result is a float operand;
+- each of 19 f64 builtins but `f64_from` compares as its argument is typed: on an untyped `u`, `f64_floor(u) < e`
+  compares integers, with a "mixes f64 and integer" warning; `f64_from(n) < e` compares floats;
+- a chain tested for truth tests its bits (−0.0 is true): `if (a * b)`, `while (a - b)`, a `for` condition,
+  `a * b && n > 0`, `n > 0 && -x`;
+- `var w: f64 = a * b` (f32 operands), a `: f64` fn returning `a * b` and an `# f32` fn returning `d * e` copy the bits;
+- `var u = -x;`, `(x)`, `v[i]`, `*v` and `f64_sqrt(d)` make an untyped `u` an integer (a name, a field, a float const
+  and a `: f64` call keep their type);
+- `*v` of a `*f64` is an integer operand (`*v < h` is wrong, with a warning; `*v < 0.5` warns too), and `*v += a`
+  through a `*f64` is integer arithmetic (with a warning); `v[0]`, and loads and stores through `*v`, are exact;
+- the operator levels, loosest first: `||`; `&&`; one comparison; `+ - & | ^`; `* / % << >> >>>`; the unary
+  prefixes (`n & 2 == 2` is `(n & 2) == 2`, `a + b << c` is `a + (b << c)`).
+
+At the review (M0 part 2b), more forms, in scratch probes compiled the same way (`n`: i64, `a`: f32, `h`: f64, `v`:
+`*f64`):
+- arithmetic warns when its right operand's type is not its left's: `x + n`, `x + d`, `x * f(x)` ("f32 arithmetic
+  with a non-f32 right operand"), `d + n`, `d * x`, `0.5 * a` ("f64 arithmetic with a non-f64 right operand"),
+  `n + d`, `*v + h` ("integer arithmetic with an f64 right operand"); an integer left of an f32 (`n * x`) is silent;
+- a comparison warns when an f64 stands left of a non-f64 (`d < x`, `d > n`; `d < 1` and `0.5 < x` above, but not
+  `d < 0`) or an integer left of an f64 (`n < d`, `n == d`, `*v < h`, `*v < 0.5` through a `*f64`); `x == d` and
+  `n < x` are silent. No comparison with an f32 left operand warned in any of these probes.
+
+**Line ends.** A CRLF after a `#` comment hides nothing, but a CR with no LF after it ends no line, so after a comment
+it hides the code that follows it, up to the next LF: `# c\rvv_a = 7;` leaves `vv_a` at 1, and a declaration hidden that
+way is an undefined variable. A lone CR outside a comment acts as whitespace. Measured by several independent probes
+(this record's gave exit codes 7, 1 and 7). `gen.py`'s docstring and the oracle README said a CR at the end of a comment
+line hides the next line; both are corrected.
+
+**Also:** a per-item `private fn` does not compile (`public fn` does), and `cyrius lint` counts a line's characters,
+not its bytes.
+
+## 10. Not yet measured
+
+Probes P0 and P2–P12 (M0 part 3): the language facts re-checked (§9's forms with them), the midpoint scan committed,
+the memory soak, JSON, Unicode, the f32 drift (P6, its table into ADR 012), the cost of the library paths and the
+eight primitives (P7; §5 has only the cost of the NaN test), the three-target gates (`scripts/gates.sh`), the bundle
+sizes and the static-data advisory (P9), `dyn BhvStore` (P10), `gen_f64.py` on curves.cyr (P11) and the seven
+dependency bundles (P12). Class F (1) of each module's rows is measured from M1a, by running its model under
+`as_2_1_0()`.

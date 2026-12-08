@@ -1,10 +1,34 @@
-"""The functional spec, read as text: bhava 2.1.0's Rust source (rust-old/src), parsed for the generators.
+"""The functional spec, read as text: bhava 2.1.0's Rust source (rust-old/), parsed for the tooling.
 
     python3 -I -B scripts/oracle/rustsrc.py                  # the self-test (also --self-test)
     python3 -I -B scripts/oracle/rustsrc.py --report .       # what the readers find in the spec
 
 Nothing here compiles or runs Rust (ADR 008). The readers are sharira 2.1.1's scripts/oracle/rustsrc.py (jantu's,
-mastishk's and rasayan 2.0.1's validate.py before it), adapted to bhava's spec (the survey of M0 part 2a):
+mastishk's and rasayan 2.0.1's validate.py before it), adapted to bhava's spec (the survey of M0 part 2a), plus the
+readers of the surface, the tests, the benches, the example and the bench record that sharira's surface_parity.py and
+rust_test_ledger.py (jantu's before them) keep in their own scripts (M0 part 2b).
+
+**The spec's facts (D17).** Every reader that reads rust-old/ is a spec fact (`@fact`, spec_facts.py): by default it
+answers from the record, scripts/oracle/spec_facts.txt, so the tooling runs once rust-old/ is gone; BHAVA_SPEC=check
+reads rust-old/ and requires the record's answer, and `spec_facts.py --check` / `--freeze` check and rewrite the whole
+record. A fact answers with data (names, numbers, small texts: an attribute, a normalized signature, a constant's
+initializer, kept exact because the table and classifier readers split it), never a file's text. The readers that
+only transform an answer are not facts and run live: classification and milestones (scan_items), constant values
+(const_values), the literal check, clamp bounds and pairs, core constants' values, reachability (public_surface),
+doc-test names, the inventories. The 25 facts are `modules`, `module_files`, `lib_wiring`, `public_modules`,
+`cargo_features`, `const_items`, `float_literal_sites`, `clamp_call_sites`, `clamp_or_calls`, `float_method_sites`,
+`core_const_sites`, `core_int_sites`, `code_lines`, `lib_code_lines`, `test_modules`, `public_items`, `rust_files`,
+`rust_tests`, `doc_fences`, `benches`, `bench_harness`, `examples`, `cargo_toml`, `bench_runs` and `bench_run`.
+
+**Text access.** The text accessors module_file, rust_text, module_src, module_code and doc_comment (and the private
+_source_files, _file_text and _bench_csv) read rust-old/ itself, through _spec_text and _spec_rs, which
+spec_facts.need_text guards. Only a fact's body calls them; a tool asks a fact instead. Without rust-old/ a read raises
+spec_facts.SpecTextError, naming the tool's line that asked; while rust-old/ exists it succeeds, and
+`spec_facts.py --check` finds it by running the tools without rust-old/. No tool calls them: gen.py's clamp_or_triples
+asks clamp_or_calls(), and libm_model.py's --lowerings asks float_method_sites(); only under BHAVA_SPEC=check does
+--lowerings read rust-old/ itself, for SPEC_SHA256's digest of its source, behind need_text. gen.py --check, this file's
+self-test and --report, and libm_model.py's --report and --lowerings (that one also under BHAVA_SPEC=check) are
+--check's tools.
 
 - **Modules are named by their path under src**, the directory kept: `mood/types`, `traits/kind`. A directory's
   `mod.rs` is its module (`mood/mod.rs` → `mood`, `traits/mod.rs` → `traits`), whose library part is wiring only.
@@ -38,36 +62,42 @@ mastishk's and rasayan 2.0.1's validate.py before it), adapted to bhava's spec (
 rustfmt's layout is assumed where noted, and every reader fails loudly (ValueError) on a shape it does not model, so a
 change in the spec cannot pass silently.
 
-Interface (gen.py's and the other tools'):
+Interface (gen.py's and the other tools'; [fact] marks a recorded reader):
 
-    ROOT, SPEC                    the repo root and rust-old/src; set_root(root) re-points both (and clears caches)
+    ROOT, RUST, SPEC              the repo root, rust-old/ and rust-old/src; set_root(root) re-points them (and
+                                  spec_facts's reading of rust-old/), and clears the caches
     decimal_to(text, width)       the nearest binary32 (32) or binary64 (64) of a decimal text, ties to even, through
                                   MPFR's mpfr_strtofr (mpfr_ref.from_decimal: rustc's literal rounding); a Python
                                   float
     f32(x), bits(x), bits32(x)    mpfr_ref's rounding; the bit patterns of a non-NaN value
 
   layout
-    modules()                     library module names in path order ('active_hours', …, 'mood', 'mood/baseline', …)
-    module_file(m), module_relpath(m)   the .rs file ('mood' → rust-old/src/mood/mod.rs) and its path under src
+    modules() [fact]              library module names in path order ('active_hours', …, 'mood', 'mood/baseline', …)
+    module_file(m), module_relpath(m)   the .rs file ('mood' → rust-old/src/mood/mod.rs; text access: a fact's body
+                                  only) and its path under src (module_files() [fact]: {module: path})
     module_kind(m)                'library', 'wiring' (mood, traits: mod.rs) or 'macro' (macros)
     modpath(m)                    the Rust path of the module ('mood/types' → 'mood::types')
     public_module(m)              the path its pub items are reached by ('mood/types' → 'mood': private submodules
-                                  re-exported by mod.rs; 'macros' → None)
+                                  re-exported by mod.rs; 'macros' → None; public_modules() [fact]: the table)
     milestone(m)                  the port milestone that ports it ('M1a' … 'M10'; plan §4.1)
-    rust_text(m)                  the raw file text (UTF-8)
+    rust_text(m)                  the raw file text (UTF-8; text access)
     library_part(text)            the text up to the test module
     strip_comments(src)           comments removed, literals intact, newlines kept
     mask_literals(src)            the comment-free text with literal contents blanked (same length, newlines kept)
-    module_src(m), module_code(m) a module's library part: comment-free / with literals blanked (cached)
-    lib_wiring()                  lib.rs: {'mods': [{'name', 'vis', 'gate', 'macro_use'}], 'uses': [text],
+    module_src(m), module_code(m) a module's library part: comment-free / with literals blanked (cached; text
+                                  access)
+    lib_wiring() [fact]           lib.rs: {'mods': [{'name', 'vis', 'gate', 'macro_use'}], 'uses': [text],
                                   'crate_attrs': [text]}
     module_gate(m)                its lib.rs cfg predicate, normalized ('feature = "mood"', 'all(feature = "mood",
                                   feature = "traits")'), or None when ungated
-    cargo_features()              rust-old/Cargo.toml's [features]: {name: [entries]}
+    cargo_features() [fact]       rust-old/Cargo.toml's [features]: {name: [entries]}
     feature_closure(names)        the features enabled by names (implications followed; `dep:` entries dropped)
     cfg_holds(pred, features)     a cfg predicate (feature = "x", all, any, not, test) under a feature set
 
   constants
+    const_items(m) [fact]         a module's const / static items as read (the dicts below without pub, gate,
+                                  class, milestone and expr, which scan_items derives from src; `tuple_ty` for a
+                                  `Self` item of a one-field tuple struct)
     scan_items(m)                 every const / static item of a module, in source order (dicts, below)
     all_items()                   every item of the library code, in module order (classified)
     CONST_CLASSES, SCALAR_CLASSES the classes; the three generated at M0
@@ -79,7 +109,7 @@ Interface (gen.py's and the other tools'):
     newtype_values(width)         {path: value} of the `Self(lit)` newtype consts, at their field type's precision
     table_elements(item)          the top-level element texts of a table const
     check_asserts()               [(path, holds)] of the `const _: () = assert!(X::ALL.len() == X::COUNT)` items
-    doc_comment(m, line)          (doc lines, plain-comment lines) above the item at that line
+    doc_comment(m, line)          (doc lines, plain-comment lines) above the item at that line (text access)
     upper_snake(name), cyr_base(item), cyr_name(item, width)
                                   generated names: 'TraitKind' → 'TRAIT_KIND'; 'traits::kind::TraitKind::COUNT' →
                                   'TRAITS_KIND_TRAIT_KIND_COUNT'; with 'BHV_' (an f32 at width 32, an integer) or
@@ -90,15 +120,16 @@ Interface (gen.py's and the other tools'):
                   'traits::kind::TraitKind::COUNT', 'belief::coherence::N_KINDS'); a repeated path gets '#2', '#3'
                   (only zodiac's two `const _`)
       module, mods ('mood/memory'; inline mod names, outer first), name, ty (whitespace-normalized), expr
-      (whitespace-normalized initializer), src (its exact text), vis ('pub', 'pub(crate)', 'pub(super)' or
-      'private'), pub (vis == 'pub'), static, scope ('module', 'impl <Type>' or 'fn <name>'), impl (the enclosing
-      impl's type, also for a fn-local item, or None), fn (the enclosing fn or None), line (1-based), gate
-      (module_gate), doc and comment (lists of lines), class (CONST_CLASSES), milestone ('M0' for a scalar,
+      (the initializer whitespace-normalized: derived from src), src (its exact text), vis ('pub', 'pub(crate)',
+      'pub(super)' or 'private'), pub (vis == 'pub'), static, scope ('module', 'impl <Type>' or 'fn <name>'), impl
+      (the enclosing impl's type, also for a fn-local item, or None), fn (the enclosing fn or None), line (1-based),
+      gate (module_gate), doc and comment (lists of lines), class (CONST_CLASSES), milestone ('M0' for a scalar,
       generated at M0; else the module's), and per class: newtype {'newtype', 'inner', 'inner_ty'}, table
       {'element', 'shape' ('slice' or 'array'), 'len'}, assert {'refs'}, duration {'secs'}, classifier
       {'label_ty', 'thresholds' [(text, label)], 'default'}
 
   literals (the literal check: port plan §6.1, P1-39)
+    float_literal_sites(m) [fact] [(line, raw, receiver, range)] of a module's float literals
     float_literals()              [Lit] of the library code in module order: module, line, raw ('0.0_f32'), text
                                   (suffix and separators removed: '0.0'), suffix ('f32', 'f64' or None), sep (a
                                   digit separator), receiver (a method is called on it), range (a `..` bound)
@@ -107,6 +138,11 @@ Interface (gen.py's and the other tools'):
                                   through binary64 (the literal check; empty for bhava 2.1.0)
 
   clamps
+    clamp_call_sites(m) [fact]    [{line, fn, impl, args}] of a module's `.clamp(` calls
+    clamp_or_calls() [fact]       [{module, line, fn, impl, name, args}] of every `clamp_or(` / `clamp_or_f64(` call
+                                  (gen.py's clamp_or triples; the two definitions are not calls)
+    FLOAT_METHODS, float_method_sites() [fact]   [(name, module, line)] of the library code's calls of the float
+                                  methods libm_model.py accounts for, and of every `%` (its --lowerings scan)
     clamp_calls()                 every `.clamp(` call: {module, line, fn, impl, args [text, text], lo, hi (each
                                   {'text' ('-1.0', '2'), 'kind' ('float' or 'int'), 'suffix'} or None when not a
                                   literal), literal (both bounds literals), kind ('float', 'int' or None)}
@@ -127,6 +163,52 @@ Interface (gen.py's and the other tools'):
                                   (the f64 tier's types are f64; sharira's CORE_CONSTS rule), so `BHV64_CORE_MAX` is
                                   both f32::MAX's twin and f64::MAX
     core_int_constants()          {'i64::MAX': {'value', 'sites'}}
+    core_const_sites(), core_int_sites() [facts]   the sites the two read: [(width, name, consts, [(module, line)])]
+                                  and [(type, name, module, line)]
+
+  layout facts (the self-test's)
+    code_lines(), lib_code_lines(), test_modules() [facts]   {module: non-blank comment-free library lines}, lib.rs's,
+                                  {module: its test module is its last item and the library part leaves it out}
+
+  the surface (D17; surface_parity.py's input, port plan §6.2)
+    public_items(m) [fact]        the items of a module's library part that make or shape the public API, in source
+                                  order: {kind, name, line, owner (a member's type or trait), sig (normalized: _norm),
+                                  attrs (outer attributes but cfg, normalized), cfg (its own and its enclosing mods',
+                                  impl's or trait's predicates), mods (inline mods), …}. kind is 'fn', 'method',
+                                  'const' (not private), 'struct', 'union', 'enum', 'trait', 'type' (any visibility),
+                                  'field' and 'variant' (theirs; a tuple field is named '0', '1'), 'trait_fn'
+                                  (provided: it has a body), 'impl' (a trait impl: name is the trait's last segment,
+                                  trait its text, fns the fns it defines, a Default impl's default {'fields':
+                                  [(field, value)]} or {'expr': text}, and `impl_display!`'s via and display
+                                  [(variant, literal)]), 'use' (a pub use: name is its tree), 'mod', 'macro',
+                                  'inner_attrs'; a type declared in a fn body, and its members, have in_fn
+                                  ('ExponentialDecay::deserialize')
+    item_vis(item)                'pub', 'pub(crate)', 'pub(super)' or 'private' (a variant, trait fn, impl: 'pub')
+    public_surface()              the public API: the public_items a user can name, each with module, path
+                                  ('mood::Emotion::Joy'), gate (every cfg predicate it needs: lib.rs's, a pub use's,
+                                  its own, its owner's) and alias (a root re-export: 'BhavaError')
+    use_paths(tree)               [(path, name)] of a use tree's leaves
+    _norm(src)                    a signature's text, whitespace normalized outside literals (one text for rustfmt's
+                                  horizontal and vertical layouts)
+
+  the tests, the benches, the example and the record (D17; rust_test_ledger.py's and the bench record's input)
+    rust_files() [fact]           every .rs below rust-old/ (src/, tests/, benches/, examples/), sorted
+    rust_tests(rel) [fact]        [{name, line, attrs, cfg, mods, modules}] of a file's #[test] fns (modules: the
+                                  bhava modules an integration test's body names)
+    doc_fences(rel) [fact]        [(item, line, info)] of a src file's doc-comment fences; is_doc_test(info) and
+                                  doc_tests(rel) [(name, line, info)] (`doc <item>[ #k]`: sharira's naming, k
+                                  counted per item over the file) derive
+    test_inventory()              every Rust test: {file, name, kind (unit, integration, doc), module, milestone, …}
+    benches() [fact]              [{id ('mood/classify'), fn, line, cfg, modules}] of every criterion bench
+    bench_harness() [fact]        {fns: {fn: {line, cfg, modules}}, groups (criterion_group!), mains
+                                  (criterion_main!)}; bench_milestone(bench) derives a bench's milestone
+    examples() [fact]             [{name, path, code_lines, fns, modules}] of rust-old/examples/
+    cargo_toml() [fact]           rust-old/Cargo.toml as data (tomllib)
+    bench_runs() [fact]           [(timestamp, commit, branch, benches)] of rust-old/bench-history.csv
+    bench_run(ts) [fact]          [(bench id, estimate_ns text)] of a run: 2.1.0's runs (BENCH_COMMIT) are recorded;
+                                  RUST_BENCH_RUN is the bench record's Rust column
+    inventory()                   the counts (files, code lines, tests, doc tests, benches by milestone, the
+                                  surface by kind, serde types, …) that SPEC_FACTS['inventory'] freezes
 
   other readers (sharira's, for the module milestones)
     matching(text, at), split_top(text, sep=",", angles=False), block(src, head), fn_body(src, name),
@@ -140,7 +222,8 @@ Interface (gen.py's and the other tools'):
     report()                      the --report text (lines): const items by class (63, 25 pub), every non-scalar
                                   item, the scalar consts' values per tier and generated names, the newtype values,
                                   the compile-time asserts, the float literals by form, the literal check, the
-                                  clamp pairs with counts, the non-literal clamps, the core constants
+                                  clamp pairs with counts, the non-literal clamps, the core constants, the
+                                  inventories
     SPEC_FACTS, self_test()       the spec's counts the self-test holds the readers to (bhava 2.1.0)
 """
 import ast
@@ -155,17 +238,22 @@ HERE = pathlib.Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 import mpfr_ref  # noqa: E402
+import spec_facts  # noqa: E402
 
+fact = spec_facts.fact
 ROOT = HERE.parents[1]
-SPEC = ROOT / "rust-old" / "src"
+RUST = ROOT / "rust-old"
+SPEC = RUST / "src"
 _CACHE = {}
 
 
 def set_root(root):
-    """Read the spec under another repo root (its rust-old/src and rust-old/Cargo.toml)."""
-    global ROOT, SPEC
+    """Read the spec under another repo root (its rust-old/); the recorded facts are this file's (spec_facts)."""
+    global ROOT, RUST, SPEC
     ROOT = pathlib.Path(root).resolve()
-    SPEC = ROOT / "rust-old" / "src"
+    RUST = ROOT / "rust-old"
+    SPEC = RUST / "src"
+    spec_facts.set_root(ROOT)
     _CACHE.clear()
 
 
@@ -195,6 +283,21 @@ def decimal_to(text, width):
     return mpfr_ref.from_decimal(text, mpfr_ref._F32 if width == 32 else mpfr_ref._F64)
 
 
+# ── the spec's text: every read of rust-old/ (a fact's body only) ──
+
+def _spec_text(path):
+    """The text of a file under rust-old/ (UTF-8). Every reader's read of a file goes through here, guarded by
+    spec_facts.need_text: without rust-old/ it raises SpecTextError, naming the tool's line that asked."""
+    spec_facts.need_text(path)
+    return path.read_text(encoding="utf-8")
+
+
+def _spec_rs(directory):
+    """The .rs files below a directory of rust-old/ (guarded as _spec_text)."""
+    spec_facts.need_text(directory)
+    return directory.rglob("*.rs")
+
+
 # ── layout: modules, files, milestones ──
 
 TEST_FILES = ("mood/tests",)          # whole-file test modules (`#[cfg(test)] mod tests;` in mood/mod.rs)
@@ -220,20 +323,22 @@ _MILESTONE_OF = {m: ms for ms, mods in MILESTONES.items() for m in mods}
 
 def _source_files():
     """Every .rs file under src, as a path without the suffix ('mood/mod'), in path order."""
-    return sorted(p.relative_to(SPEC).with_suffix("").as_posix() for p in SPEC.rglob("*.rs"))
+    return sorted(p.relative_to(SPEC).with_suffix("").as_posix() for p in _spec_rs(SPEC))
 
 
 def _module_of_file(rel):
     return rel[: -len("/mod")] if rel.endswith("/mod") else rel
 
 
+@fact("rustsrc.modules")
 def modules():
     """The spec's library modules, by name, in path order (lib.rs and the test file mood/tests.rs left out)."""
-    return _cached("modules", lambda: sorted(_module_of_file(r) for r in _source_files()
-                                             if r not in WIRING_FILES and r not in TEST_FILES))
+    return sorted(_module_of_file(r) for r in _source_files() if r not in WIRING_FILES and r not in TEST_FILES)
 
 
 def module_file(module):
+    """The module's .rs file under rust-old/src (a path: the readers' text access, never a fact)."""
+    spec_facts.need_text(SPEC, f"rust-old/src's file of module {module!r}")
     p = SPEC / f"{module}.rs"
     if p.is_file():
         return p
@@ -243,15 +348,24 @@ def module_file(module):
     raise ValueError(f"no file for module {module!r}")
 
 
+@fact("rustsrc.module_files")
+def module_files():
+    """{module: its file under src} ('mood' → 'mood/mod.rs'), in module order."""
+    return {m: module_file(m).relative_to(SPEC).as_posix() for m in modules()}
+
+
 def module_relpath(module):
     """The module's file under src ('mood' → 'mood/mod.rs')."""
-    return module_file(module).relative_to(SPEC).as_posix()
+    files = _cached("module_files", module_files)
+    if module not in files:
+        raise ValueError(f"no file for module {module!r}")
+    return files[module]
 
 
 def module_kind(module):
     """'wiring' for a directory's mod.rs (its library part is `mod` and `pub use` only), 'macro' for macros.rs,
     'library' for the rest."""
-    if module_file(module).name == "mod.rs":
+    if module_relpath(module).split("/")[-1] == "mod.rs":
         return "wiring"
     if module == "macros":
         return "macro"
@@ -269,7 +383,7 @@ def milestone(module):
 
 
 def rust_text(module):
-    return _cached(("text", module), lambda: module_file(module).read_text(encoding="utf-8"))
+    return _cached(("text", module), lambda: _spec_text(module_file(module)))
 
 
 _TEST_MOD = re.compile(r"\n#\[cfg\(test\)\][ \t]*\n[ \t]*mod tests\b")
@@ -438,11 +552,12 @@ def _norm_pred(text):
     return re.sub(r",?\s*\)", ")", t)
 
 
+@fact("rustsrc.lib_wiring")
 def lib_wiring():
     """lib.rs's library part, read as wiring: every `mod` (with its visibility, its cfg predicate and #[macro_use]),
     every `use`, and the crate attributes. Anything else in it is refused."""
     def make():
-        src = strip_comments(library_part((SPEC / "lib.rs").read_text(encoding="utf-8")))
+        src = strip_comments(library_part(_spec_text(SPEC / "lib.rs")))
         code = mask_literals(src)
         out = {"mods": [], "uses": [], "crate_attrs": []}
         attrs, pos = [], 0
@@ -484,24 +599,25 @@ def lib_wiring():
                 continue
             raise ValueError(f"lib.rs: unmodelled wiring at {code[pos:pos + 40]!r}")
         return out
-    return _cached("lib_wiring", make)
+    return make()
+
+
+def _wiring():
+    return _cached("lib_wiring", lib_wiring)
 
 
 def module_gate(module):
     """The lib.rs cfg predicate of a module's top-level `mod` (normalized), or None when it is ungated."""
     top = module.split("/")[0]
-    hits = [m for m in lib_wiring()["mods"] if m["name"] == top]
+    hits = [m for m in _wiring()["mods"] if m["name"] == top]
     if len(hits) != 1:
         raise ValueError(f"lib.rs declares {top!r} {len(hits)} times")
     return hits[0]["gate"]
 
 
-def public_module(module):
-    """The Rust path a module's pub items are reached by: the module itself when every `mod` on its path is pub, else
-    the nearest pub ancestor that re-exports it (mood/mod.rs and traits/mod.rs declare their submodules private and
-    `pub use` them); None for a private top-level module (macros)."""
+def _public_module(module):
     parts = module.split("/")
-    top = [m for m in lib_wiring()["mods"] if m["name"] == parts[0]][0]
+    top = [m for m in _wiring()["mods"] if m["name"] == parts[0]][0]
     if top["vis"] != "pub":
         return None
     path = parts[0]
@@ -517,24 +633,36 @@ def public_module(module):
     return path.replace("/", "::")
 
 
+@fact("rustsrc.public_modules")
+def public_modules():
+    """{module: the Rust path its pub items are reached by, or None}, in module order (public_module)."""
+    return {m: _public_module(m) for m in modules()}
+
+
+def public_module(module):
+    """The Rust path a module's pub items are reached by: the module itself when every `mod` on its path is pub, else
+    the nearest pub ancestor that re-exports it (mood/mod.rs and traits/mod.rs declare their submodules private and
+    `pub use` them); None for a private top-level module (macros)."""
+    return _cached("public_modules", public_modules)[module]
+
+
+@fact("rustsrc.cargo_features")
 def cargo_features():
     """rust-old/Cargo.toml's [features]: {name: [entries]} (`dep:x` entries kept as written)."""
-    def make():
-        text = (SPEC.parent / "Cargo.toml").read_text(encoding="utf-8")
-        m = re.search(r"(?ms)^\[features\]\s*$(.*?)(?=^\[)", text + "\n[end]")
-        if not m:
-            raise ValueError("Cargo.toml has no [features]")
-        out = {}
-        for name, body in re.findall(r"(?ms)^([\w-]+)\s*=\s*\[(.*?)\]", m.group(1)):
-            out[name] = re.findall(r'"([^"]+)"', body)
-        return out
-    return _cached("features", make)
+    text = _spec_text(RUST / "Cargo.toml")
+    m = re.search(r"(?ms)^\[features\]\s*$(.*?)(?=^\[)", text + "\n[end]")
+    if not m:
+        raise ValueError("Cargo.toml has no [features]")
+    out = {}
+    for name, body in re.findall(r"(?ms)^([\w-]+)\s*=\s*\[(.*?)\]", m.group(1)):
+        out[name] = re.findall(r'"([^"]+)"', body)
+    return out
 
 
 def feature_closure(names):
     """The set of features enabled by `names`, every implication followed (`default` only when named; `dep:` and
     `crate/feature` entries are dependencies, not features, and are dropped)."""
-    feats, out, stack = cargo_features(), set(), list(names)
+    feats, out, stack = _cached("features", cargo_features), set(), list(names)
     while stack:
         f = stack.pop()
         if f in out:
@@ -719,37 +847,61 @@ def doc_comment(module, line):
     return docs[::-1], comments[::-1]
 
 
+@fact("rustsrc.const_items", over=lambda: [(m,) for m in modules()])
+def const_items(module):
+    """The const / static items of a module's library part as read, in source order: each item's fields from the text
+    (see the module docstring's item; `tuple_ty`, set for a `Self`-typed item of an impl whose type is a one-field
+    tuple struct of this module, is that field's type). The initializer is recorded once, as its exact text (`src`);
+    scan_items derives `expr` from it and adds the rest."""
+    src, code = module_src(module), module_code(module)
+    blocks = _blocks(code)
+    items, seen = [], {}
+    for m in ITEM.finditer(code):
+        name = m.group(4)
+        eq, semi = _item_extent(code, m.end())
+        ty = " ".join(src[m.end():eq].split())
+        expr_src = src[eq + 1:semi].strip()
+        mods, impl, fn = _scope_at(blocks, m.start(3))
+        if fn:
+            scope, owner = f"fn {fn}", fn
+        elif impl:
+            scope, owner = f"impl {impl}", impl
+        else:
+            scope, owner = "module", None
+        segs = [modpath(module)] + mods + ([owner] if owner else []) + [name]
+        base = "::".join(segs)
+        seen[base] = seen.get(base, 0) + 1
+        line = code.count("\n", 0, m.start()) + 1
+        vis = m.group(2).strip() or "private"
+        doc, comment = doc_comment(module, line)
+        it = {"path": base if seen[base] == 1 else f"{base}#{seen[base]}", "module": module, "mods": mods,
+              "name": name, "ty": ty, "src": expr_src, "vis": vis,
+              "static": m.group(3) == "static", "scope": scope, "impl": impl, "fn": fn, "line": line, "doc": doc,
+              "comment": comment}
+        if ty == "Self" and impl:
+            sm = re.search(rf"\bstruct\s+{re.escape(impl)}\s*\(\s*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*\)\s*;", code)
+            if sm:
+                it["tuple_ty"] = sm.group(1)
+        items.append(it)
+    return items
+
+
 def scan_items(module):
-    """Every const / static item of a module's library part, in source order (see the module docstring)."""
+    """Every const / static item of a module's library part, in source order (see the module docstring): the read
+    fields (const_items, with `expr` derived from `src` after `ty`), then `pub`, `gate`, the class, its fields and the
+    milestone."""
     def make():
-        src, code = module_src(module), module_code(module)
-        blocks = _blocks(code)
-        items, seen = [], {}
-        for m in ITEM.finditer(code):
-            name = m.group(4)
-            eq, semi = _item_extent(code, m.end())
-            ty = " ".join(src[m.end():eq].split())
-            expr_src = src[eq + 1:semi].strip()
-            mods, impl, fn = _scope_at(blocks, m.start(3))
-            if fn:
-                scope, owner = f"fn {fn}", fn
-            elif impl:
-                scope, owner = f"impl {impl}", impl
-            else:
-                scope, owner = "module", None
-            segs = [modpath(module)] + mods + ([owner] if owner else []) + [name]
-            base = "::".join(segs)
-            seen[base] = seen.get(base, 0) + 1
-            line = code.count("\n", 0, m.start()) + 1
-            vis = m.group(2).strip() or "private"
-            doc, comment = doc_comment(module, line)
-            items.append({
-                "path": base if seen[base] == 1 else f"{base}#{seen[base]}", "module": module, "mods": mods,
-                "name": name, "ty": ty, "expr": " ".join(expr_src.split()), "src": expr_src, "vis": vis,
-                "pub": vis == "pub", "static": m.group(3) == "static", "scope": scope, "impl": impl, "fn": fn,
-                "line": line, "gate": module_gate(module), "doc": doc, "comment": comment,
-            })
+        items = []
+        for read in const_items(module):
+            it = {}
+            for k, v in read.items():
+                it[k] = v
+                if k == "ty":
+                    it["expr"] = " ".join(read["src"].split())
+            items.append(it)
         for it in items:
+            it["pub"] = it["vis"] == "pub"
+            it["gate"] = module_gate(module)
             _classify(it)
         return items
     return _cached(("items", module), make)
@@ -768,11 +920,9 @@ def _classify(it):
         cls = "newtype"
         it["newtype"] = it["impl"]
         it["inner"] = re.fullmatch(r"Self\((.+)\)", expr).group(1).strip()
-        sm = re.search(rf"\bstruct\s+{re.escape(it['impl'])}\s*\(\s*(?:pub(?:\([^)]*\))?\s+)?(\w+)\s*\)\s*;",
-                       module_code(it["module"]))
-        if not sm:
+        if "tuple_ty" not in it:
             raise ValueError(f"{it['path']}: no tuple struct {it['impl']}(T)")
-        it["inner_ty"] = sm.group(1)
+        it["inner_ty"] = it["tuple_ty"]
     elif name == "_" and ty == "()" and re.fullmatch(r"assert!\((.*)\)", expr):
         cls = "assert"
         it["refs"] = [f"{a}::{b}" for a, b in re.findall(r"\b([A-Z]\w*)::([A-Z_][A-Z0-9_]*)\b", expr)]
@@ -1035,28 +1185,36 @@ def _lit_parts(raw):
     return text, ("f" + sm.group(1)) if sm else None, "_" in digits
 
 
+@fact("rustsrc.float_literal_sites", over=lambda: [(m,) for m in modules()])
+def float_literal_sites(module):
+    """[(line, raw, receiver, range)] of every float literal in a module's library code, in source order: the
+    literal's raw text, whether a method is called on it, whether it bounds a `..` range (strings and comments never
+    scanned; a digit run this reader does not model raises)."""
+    code = module_code(module)
+    out, starts = [], set()
+    for m in FLOAT_LIT.finditer(code):
+        after = code[m.end():m.end() + 2]
+        before = code[max(0, m.start() - 3):m.start()]
+        out.append((code.count("\n", 0, m.start()) + 1, m.group(0), bool(re.match(r"\.[A-Za-z_]", after)),
+                    after == ".." or bool(re.search(r"\.\.=?\s*$", before))))
+        starts.add(m.start())
+    for m in _FLOAT_START.finditer(code):
+        if m.start() not in starts:
+            line = code.count("\n", 0, m.start()) + 1
+            raise ValueError(f"{module}:{line}: a float literal this reader does not model "
+                             f"({code[m.start():m.start() + 16]!r})")
+    return out
+
+
 def float_literals():
-    """[Lit] of every float literal in the spec's library code, in module and source order (strings and comments
-    never scanned)."""
+    """[Lit] of every float literal in the spec's library code, in module and source order (float_literal_sites, with
+    each raw text's decimal text, suffix and separator flag)."""
     def make():
         out = []
         for mod in modules():
-            code = module_code(mod)
-            starts = set()
-            for m in FLOAT_LIT.finditer(code):
-                raw = m.group(0)
+            for line, raw, receiver, rng in float_literal_sites(mod):
                 text, suffix, sep = _lit_parts(raw)
-                after = code[m.end():m.end() + 2]
-                before = code[max(0, m.start() - 3):m.start()]
-                out.append(Lit(mod, code.count("\n", 0, m.start()) + 1, raw, text, suffix, sep,
-                               bool(re.match(r"\.[A-Za-z_]", after)),
-                               after == ".." or bool(re.search(r"\.\.=?\s*$", before))))
-                starts.add(m.start())
-            for m in _FLOAT_START.finditer(code):
-                if m.start() not in starts:
-                    line = code.count("\n", 0, m.start()) + 1
-                    raise ValueError(f"{mod}:{line}: a float literal this reader does not model "
-                                     f"({code[m.start():m.start() + 16]!r})")
+                out.append(Lit(mod, line, raw, text, suffix, sep, receiver, rng))
         return out
     return _cached("float_literals", make)
 
@@ -1100,30 +1258,82 @@ def _bound(arg):
     return {"text": text, "kind": "float" if is_float else "int", "suffix": suffix}
 
 
+def _call_sites(module, pattern, nargs):
+    """[{'line', 'fn', 'impl', ['name',] 'args'}] of the calls matching `pattern` (a regex ending at the call's `(`;
+    its group 1, if it has one, is the `name`) in a module's library code, each argument's text whitespace-normalized;
+    a call with another argument count raises."""
+    src, code = module_src(module), module_code(module)
+    blocks = _blocks(code)
+    out = []
+    for m in re.finditer(pattern, code):
+        op = m.end() - 1
+        args = split_top(src[op + 1:matching(code, op)])
+        if len(args) != nargs:
+            raise ValueError(f"{module}: {m.group(0)} with {len(args)} arguments")
+        _, impl, fn = _scope_at(blocks, m.start())
+        site = {"line": code.count("\n", 0, m.start()) + 1, "fn": fn, "impl": impl}
+        if m.groups():
+            site["name"] = m.group(1)
+        site["args"] = [" ".join(a.split()) for a in args]
+        out.append(site)
+    return out
+
+
+@fact("rustsrc.clamp_call_sites", over=lambda: [(m,) for m in modules()])
+def clamp_call_sites(module):
+    """[{'line', 'fn', 'impl', 'args'}] of every `.clamp(` call of a module's library code, in source order."""
+    return _call_sites(module, r"\.clamp\(", 2)
+
+
+@fact("rustsrc.clamp_or_calls")
+def clamp_or_calls():
+    """[{'module', 'line', 'fn', 'impl', 'name', 'args'}] of every `clamp_or(` and `clamp_or_f64(` call of the library
+    code (types.rs:277, :289's helpers, whose definitions are not calls; four arguments each), in module and source
+    order: gen.py's clamp_or rows."""
+    return [{"module": mod, **c} for mod in modules() for c in _call_sites(mod, r"(?<!fn )\b(clamp_or(?:_f64)?)\(", 4)]
+
+
+# The float methods whose calls libm_model.py's lowerings table accounts for (its SCANNED; class F (1)): every Rust
+# f32 / f64 method that lowers to a libm call or needs a model of its own. libm_model.py requires SCANNED ⊆ this.
+FLOAT_METHODS = ("exp", "exp2", "exp_m1", "ln", "log", "log2", "log10", "ln_1p", "powf", "powi", "sqrt", "cbrt",
+                 "hypot", "sin", "cos", "tan", "sin_cos", "asin", "acos", "atan", "atan2", "sinh", "cosh", "tanh",
+                 "asinh", "acosh", "atanh", "mul_add", "floor", "ceil", "round", "round_ties_even", "trunc", "fract",
+                 "rem_euclid", "div_euclid", "gamma", "ln_gamma", "erf", "erfc", "recip", "to_degrees", "to_radians",
+                 "signum", "abs_sub", "midpoint", "lerp")
+
+
+@fact("rustsrc.float_method_sites")
+def float_method_sites():
+    """[(name, module, line)] of the library code's calls of FLOAT_METHODS (`.name(`, and a `f32::name` / `f64::name`
+    path), then of every `%` (name '%': a float `%` is fmod; the operands' type is not read), per module in module
+    order: the calls libm_model.py's --lowerings holds to its SITES_TEXT."""
+    call = re.compile(r"\.\s*(" + "|".join(FLOAT_METHODS) + r")\s*\(")
+    path = re.compile(r"\b(?:f32|f64)::(" + "|".join(FLOAT_METHODS) + r")\b")
+    out = []
+    for mod in modules():
+        code = module_code(mod)
+        for mt in list(call.finditer(code)) + list(path.finditer(code)):
+            out.append((mt.group(1), mod, code.count("\n", 0, mt.start()) + 1))
+        out += [("%", mod, code.count("\n", 0, k) + 1) for k, ch in enumerate(code) if ch == "%"]
+    return out
+
+
 def clamp_calls():
-    """Every `.clamp(` call of the library code, in module and source order (see the module docstring)."""
+    """Every `.clamp(` call of the library code, in module and source order (see the module docstring): the sites
+    (clamp_call_sites), each bound read as a literal where it is one."""
     def make():
         out = []
         for mod in modules():
-            src, code = module_src(mod), module_code(mod)
-            blocks = _blocks(code)
-            for m in re.finditer(r"\.clamp\(", code):
-                op = m.end() - 1
-                cl = matching(code, op)
-                args = split_top(src[op + 1:cl])
-                if len(args) != 2:
-                    raise ValueError(f"{mod}: .clamp with {len(args)} arguments")
-                _, impl, fn = _scope_at(blocks, m.start())
-                lo, hi = _bound(args[0]), _bound(args[1])
+            for c in clamp_call_sites(mod):
+                lo, hi = _bound(c["args"][0]), _bound(c["args"][1])
                 literal = lo is not None and hi is not None
                 kind = None
                 if literal:
                     if lo["kind"] != hi["kind"]:
-                        raise ValueError(f"{mod}: .clamp({args[0]}, {args[1]}) mixes kinds")
+                        raise ValueError(f"{mod}: .clamp({c['args'][0]}, {c['args'][1]}) mixes kinds")
                     kind = lo["kind"]
-                out.append({"module": mod, "line": code.count("\n", 0, m.start()) + 1, "fn": fn, "impl": impl,
-                            "args": [" ".join(a.split()) for a in args], "lo": lo, "hi": hi, "literal": literal,
-                            "kind": kind})
+                out.append({"module": mod, "line": c["line"], "fn": c["fn"], "impl": c["impl"], "args": c["args"],
+                            "lo": lo, "hi": hi, "literal": literal, "kind": kind})
         return out
     return _cached("clamp_calls", make)
 
@@ -1199,19 +1409,27 @@ def _core_value(width, name):
     return v, bits32(v) if width == 32 else bits(v)
 
 
+@fact("rustsrc.core_const_sites")
+def core_const_sites():
+    """[(width, name, consts, [(module, line)])] of the `f32::` / `f64::` constants the library code names (`consts`:
+    named through `consts::`), by name then width; a `use …::consts` import (bare names) raises."""
+    sites = {}
+    for mod in modules():
+        code = module_code(mod)
+        if re.search(r"\buse\s+(?:std|core)::f(?:32|64)::consts\b", code):
+            raise ValueError(f"{mod}: a `use …::consts` import (bare constant names) is not modelled")
+        for m in _CORE_REF.finditer(code):
+            key = (int(m.group(1)[1:]), m.group(3), bool(m.group(2)))
+            sites.setdefault(key, []).append((mod, code.count("\n", 0, m.start()) + 1))
+    return [(w, n, c, where) for (w, n, c), where in sorted(sites.items(), key=lambda kv: (kv[0][1], kv[0][0]))]
+
+
 def core_constants():
-    """The core float constants the library code names, in name order (see the module docstring)."""
+    """The core float constants the library code names, in name order (see the module docstring): the sites
+    (core_const_sites), each with Rust core's value per tier."""
     def make():
-        sites = {}
-        for mod in modules():
-            code = module_code(mod)
-            if re.search(r"\buse\s+(?:std|core)::f(?:32|64)::consts\b", code):
-                raise ValueError(f"{mod}: a `use …::consts` import (bare constant names) is not modelled")
-            for m in _CORE_REF.finditer(code):
-                key = (int(m.group(1)[1:]), m.group(3), bool(m.group(2)))
-                sites.setdefault(key, []).append((mod, code.count("\n", 0, m.start()) + 1))
         out = []
-        for (width, name, consts), where in sorted(sites.items(), key=lambda kv: (kv[0][1], kv[0][0])):
+        for width, name, consts, where in core_const_sites():
             tiers = (32, 64) if width == 32 else (64,)
             vals = {t: _core_value(t, name) for t in tiers}
             rust = f"f{width}::{'consts::' if consts else ''}{name}"
@@ -1223,19 +1441,856 @@ def core_constants():
     return _cached("core", make)
 
 
-def core_int_constants():
-    """{'i64::MAX': {'value', 'sites'}} of the integer bounds the library code names."""
-    out = {}
+@fact("rustsrc.core_int_sites")
+def core_int_sites():
+    """[(type, name, module, line)] of each integer bound (`i64::MAX`, `u32::BITS`, …) the library code names, in
+    module and source order."""
+    out = []
     for mod in modules():
         code = module_code(mod)
         for m in _CORE_INT_REF.finditer(code):
-            ty, nm = m.group(1), m.group(2)
-            bits_n = {"isize": 64, "usize": 64}.get(ty, int(ty[1:]))
-            signed = ty.startswith("i")
-            val = {"MAX": (1 << (bits_n - signed)) - 1, "MIN": -(1 << (bits_n - 1)) if signed else 0,
-                   "BITS": bits_n}[nm]
-            e = out.setdefault(f"{ty}::{nm}", {"value": val, "sites": []})
-            e["sites"].append((mod, code.count("\n", 0, m.start()) + 1))
+            out.append((m.group(1), m.group(2), mod, code.count("\n", 0, m.start()) + 1))
+    return out
+
+
+def core_int_constants():
+    """{'i64::MAX': {'value', 'sites'}} of the integer bounds the library code names (core_int_sites, each bound's
+    value computed)."""
+    out = {}
+    for ty, nm, mod, line in core_int_sites():
+        bits_n = {"isize": 64, "usize": 64}.get(ty, int(ty[1:]))
+        signed = ty.startswith("i")
+        val = {"MAX": (1 << (bits_n - signed)) - 1, "MIN": -(1 << (bits_n - 1)) if signed else 0, "BITS": bits_n}[nm]
+        e = out.setdefault(f"{ty}::{nm}", {"value": val, "sites": []})
+        e["sites"].append((mod, line))
+    return out
+
+
+# ── the layout the self-test holds (facts: the text is gone with rust-old/) ──
+
+@fact("rustsrc.code_lines")
+def code_lines():
+    """{module: its library part's non-blank lines, comments stripped}, in module order (port plan §4.1's counts)."""
+    return {m: sum(1 for ln in module_src(m).split("\n") if ln.strip()) for m in modules()}
+
+
+@fact("rustsrc.lib_code_lines")
+def lib_code_lines():
+    """lib.rs's library part's non-blank lines, comments stripped."""
+    lib = strip_comments(library_part(_spec_text(SPEC / "lib.rs")))
+    return sum(1 for ln in lib.split("\n") if ln.strip())
+
+
+@fact("rustsrc.test_modules")
+def test_modules():
+    """{module: ok} of each module with a test module (a column-0 `#[cfg(test)]`, then `mod tests`): ok when it is the
+    file's last item and the library part leaves it out."""
+    out = {}
+    for m in modules():
+        tail = _test_module_tail(m)
+        if tail is not None:
+            out[m] = tail == "" and not re.search(r"\bmod\s+tests\b", module_code(m))
+    return out
+
+
+# ── the item walker: the surface, the tests, the benches (D17; port plan §6.2) ──
+
+def _norm(src, code=None):
+    """A span of comment-free source, its whitespace normalized outside literals: one space between tokens, none inside
+    `()`, `[]` or `{}` next to the bracket, none before `,` or `;`, none after a `<` or before a `>` where the line
+    breaks (rustfmt's vertical generic list; a comparison keeps its spaces), and a trailing comma before a closing
+    bracket dropped, so rustfmt's horizontal and vertical layouts of one signature or use list give one text
+    (`Self {a: 1}`, `use a::{b, c}`). String and char literals are kept byte for byte. `code` is src with its literal
+    contents masked (mask_literals(src) by default)."""
+    if code is None:
+        code = mask_literals(src)
+    s, pend, nl, i, n = "", False, False, 0, len(src)
+    while i < n:
+        c = code[i]
+        if c.isspace():
+            pend, nl, i = True, nl or c == "\n", i + 1
+            continue
+        if c == '"':
+            j = code.index('"', i + 1)
+        elif c == "'" and i + 1 < n and code[i + 1] == " ":
+            j = code.index("'", i + 1)
+        else:
+            j = i
+        if c in ")]}>":
+            t = s.rstrip(" ")
+            comma = t.endswith(",")
+            if comma:
+                s = t[:-1]
+            if c in ")]}" or nl:
+                s, pend = s.rstrip(" "), False
+        elif c in ",;":
+            s, pend = s.rstrip(" "), False
+        if pend and s and s[-1] not in "([{" and not (nl and s[-1] == "<"):
+            s += " "
+        s += src[i:j + 1]
+        pend, nl, i = False, False, j + 1
+    return s
+
+
+def _skip_ws(code, pos, hi):
+    while pos < hi and code[pos].isspace():
+        pos += 1
+    return pos
+
+
+def _split_spans(code, lo, hi, angles):
+    """[(a, b)] of code[lo:hi]'s parts between its top-level commas (brackets `([{`, and `<>` with angles, the `>` of
+    `->` and `=>` not counted), each without its surrounding whitespace; an empty last part (a trailing comma)
+    dropped."""
+    parts, depth, start = [], 0, lo
+    for k in range(lo, hi):
+        c = code[k]
+        if c in "([{" or (angles and c == "<"):
+            depth += 1
+        elif c in ")]}" or (angles and c == ">" and code[k - 1] not in "-="):
+            depth -= 1
+        elif c == "," and depth == 0:
+            parts.append((start, k))
+            start = k + 1
+    parts.append((start, hi))
+    out = []
+    for a, b in parts:
+        a = _skip_ws(code, a, b)
+        while b > a and code[b - 1].isspace():
+            b -= 1
+        out.append((a, b))
+    if out and out[-1][0] == out[-1][1]:
+        out.pop()
+    return out
+
+
+def _attrs_at(src, code, pos, hi):
+    """(outer, inner, pos): the normalized texts of the `#[…]` and `#![…]` attributes from pos on, and the position
+    after them (whitespace skipped)."""
+    outer, inner = [], []
+    pos = _skip_ws(code, pos, hi)
+    while pos < hi and (code.startswith("#[", pos) or code.startswith("#![", pos)):
+        ob = pos + (2 if code[pos + 1] == "!" else 1)
+        cb = matching(code, ob)
+        (inner if code[pos + 1] == "!" else outer).append(_norm(src[ob + 1:cb], code[ob + 1:cb]))
+        pos = _skip_ws(code, cb + 1, hi)
+    return outer, inner, pos
+
+
+_CFG_ATTR = re.compile(r"cfg\((.*)\)", re.S)
+_ITEM_KW = re.compile(r"(pub(?:\s*\([^)]*\))?\s+)?((?:(?:const|async|unsafe|default)\s+|extern\s+(?:\"\s*\"\s+)?)*)"
+                      r"(fn|struct|enum|union|trait|impl|mod|type|const|static|use)\b")
+_MACRO_DEF = re.compile(r"macro_rules!\s*(\w+)\s*([({\[])")
+_LOCAL_TYPE = re.compile(r"(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?(?<![\w.])(?:struct|enum|union)\s+\w+")
+_MACRO_CALL = re.compile(r"(\w+(?:::\w+)*)\s*!\s*([({\[])")
+
+
+def _end_semi(code, pos, hi):
+    """The `;` ending an item at depth 0, every bracket counted (`use a::{b, c};`, `const X: T = T { … };`)."""
+    depth = 0
+    for k in range(pos, hi):
+        c = code[k]
+        if c in "([{":
+            depth += 1
+        elif c in ")]}":
+            depth -= 1
+        elif c == ";" and depth == 0:
+            return k
+    raise ValueError(f"no `;` ends the item at {code[pos:pos + 40]!r}")
+
+
+def _end_head(code, pos, hi):
+    """(index, char) of the `{` or `;` ending an item's header: the first at parenthesis and bracket depth 0."""
+    depth = 0
+    for k in range(pos, hi):
+        c = code[k]
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif depth == 0 and c in "{;":
+            return k, c
+    raise ValueError(f"no `{{` or `;` ends the header at {code[pos:pos + 40]!r}")
+
+
+def _impl_parts(hdr):
+    """(trait text or None, the self type's name) of a normalized impl header."""
+    t = re.sub(r"^(?:unsafe\s+)?impl\b", "", hdr).strip()
+    if t.startswith("<"):
+        depth = 0
+        for k, c in enumerate(t):
+            if c == "<":
+                depth += 1
+            elif c == ">" and t[k - 1] not in "-=":
+                depth -= 1
+            if depth == 0:
+                t = t[k + 1:].strip()
+                break
+    t = re.split(r"\bwhere\b", t)[0].strip()
+    parts = re.split(r"\s+for\s+", t, maxsplit=1)
+    return (parts[0].strip() if len(parts) == 2 else None), _impl_type(hdr[hdr.index("impl") + 4:])
+
+
+def _line_index(code):
+    starts = [0] + [k + 1 for k, c in enumerate(code) if c == "\n"]
+    import bisect
+    return lambda pos: bisect.bisect_right(starts, pos)
+
+
+def _walk(src, code, lo, hi, ctx, out, line_of):
+    """Appends the items of the item list code[lo:hi] to out, recursing into inline mods, impls and traits (never into
+    a fn body). Each item: kind ('use', 'const', 'static', 'type', 'fn', 'struct', 'union', 'enum', 'trait', 'impl',
+    'mod', 'macro', 'macro_call', 'inner_attrs'), name, vis, sig (its normalized header), attrs (the outer attributes
+    other than cfg), cfg (the cfg predicates of the item and its enclosing mods, impl or trait), mods, impl ((type,
+    trait) of the enclosing impl), trait (the enclosing trait), line (its keyword's), start (its first attribute's
+    offset), at (its keyword's), body ((open, close) of its braces, or None). Refuses an item it does not model."""
+    pos = lo
+    while True:
+        start = _skip_ws(code, pos, hi)
+        attrs, inner, pos = _attrs_at(src, code, start, hi)
+        if inner:
+            out.append({"kind": "inner_attrs", "name": None, "attrs": inner, "line": line_of(start), "start": start,
+                        "at": start, "body": None, "cfg": list(ctx["cfg"]), "mods": ctx["mods"], "impl": ctx["impl"],
+                        "trait": ctx["trait"], "vis": "private", "sig": ""})
+        if pos >= hi:
+            if attrs:
+                raise ValueError(f"attributes with no item at line {line_of(start)}")
+            return
+        if code[pos] == ";":
+            pos += 1
+            continue
+        own = [_norm_pred(_CFG_ATTR.fullmatch(a).group(1)) for a in attrs if _CFG_ATTR.fullmatch(a)]
+        it = {"line": line_of(pos), "start": start, "at": pos,
+              "attrs": [a for a in attrs if not _CFG_ATTR.fullmatch(a)], "cfg": ctx["cfg"] + own, "mods": ctx["mods"],
+              "impl": ctx["impl"], "trait": ctx["trait"], "body": None}
+        m = _ITEM_KW.match(code, pos)
+        if m:
+            kw = m.group(3)
+            it["kind"], it["vis"] = kw, re.sub(r"\s+", "", m.group(1) or "") or "private"
+            if kw in ("use", "const", "static", "type"):
+                end = _end_semi(code, pos, hi)
+                cut = end
+                if kw in ("const", "static"):
+                    cut = _item_extent(code, code.index(":", m.end()) + 1)[0]
+                    if cut > end:
+                        raise ValueError(f"line {line_of(pos)}: a {kw} without an initializer")
+                it["sig"] = _norm(src[pos:cut], code[pos:cut])
+                nm = re.match(r"\s*(?:mut\s+)?(\w+)", code[m.end():end])
+                it["name"] = re.sub(r"^(?:pub(?:\([^)]*\))? )?use ", "", it["sig"]) if kw == "use" else nm.group(1)
+                pos = end + 1
+                out.append(it)
+                continue
+            k, ch = _end_head(code, m.end(), hi)
+            it["head_end"] = k
+            it["sig"] = _norm(src[pos:k], code[pos:k]).rstrip(",").rstrip()
+            nm = re.match(r"\s*(\w+)", code[m.end():k])
+            it["name"] = nm.group(1) if kw != "impl" and nm else None
+            if ch == "{":
+                it["body"] = (k, matching(code, k))
+                pos = it["body"][1] + 1
+            else:
+                pos = k + 1
+            out.append(it)
+            if it["body"] and kw in ("mod", "impl", "trait"):
+                sub = dict(ctx, cfg=it["cfg"])
+                if kw == "mod":
+                    sub["mods"] = ctx["mods"] + [it["name"]]
+                elif kw == "impl":
+                    it["trait_text"], it["name"] = _impl_parts(it["sig"])
+                    sub["impl"] = (it["name"], it["trait_text"])
+                else:
+                    sub["trait"] = it["name"]
+                _walk(src, code, it["body"][0] + 1, it["body"][1], sub, out, line_of)
+            continue
+        m = _MACRO_DEF.match(code, pos) or _MACRO_CALL.match(code, pos)
+        if m:
+            close = matching(code, m.end() - 1)
+            it.update({"kind": "macro" if m.re is _MACRO_DEF else "macro_call", "name": m.group(1), "vis": "private",
+                       "sig": f"macro_rules! {m.group(1)}" if m.re is _MACRO_DEF else f"{m.group(1)}!",
+                       "body": (m.end() - 1, close)})
+            pos = close + 1
+            out.append(it)
+            continue
+        raise ValueError(f"an item this reader does not model at line {line_of(pos)}: {code[pos:pos + 40]!r}")
+
+
+def _items(src, code):
+    """Every item of a comment-free text (see _walk), in source order."""
+    out = []
+    _walk(src, code, 0, len(code), {"cfg": [], "mods": [], "impl": None, "trait": None}, out, _line_index(code))
+    return out
+
+
+def _rec(kind, it, name, sig, owner=None, line=None, attrs=None, cfg=None, **extra):
+    """A recorded item: kind, name, line, owner (when it has one), sig, and attrs, cfg and mods when not empty."""
+    r = {"kind": kind, "name": name, "line": it["line"] if line is None else line}
+    if owner is not None:
+        r["owner"] = owner
+    r["sig"] = sig
+    for k, v in (("attrs", it["attrs"] if attrs is None else attrs), ("cfg", it["cfg"] if cfg is None else cfg),
+                 ("mods", it["mods"])):
+        if v:
+            r[k] = list(v)
+    r.update(extra)
+    return r
+
+
+def _members(src, code, lo, hi, angles, line_of, parent, kind, owner, tuple_fields=False):
+    """The fields (kind 'field') or variants (kind 'variant') between lo and hi: each its attributes, cfg (the
+    parent's and its own) and normalized text; a tuple field is named by its index."""
+    out = []
+    for k, (a, b) in enumerate(_split_spans(code, lo, hi, angles)):
+        attrs, _, p = _attrs_at(src, code, a, b)
+        own = [_norm_pred(_CFG_ATTR.fullmatch(x).group(1)) for x in attrs if _CFG_ATTR.fullmatch(x)]
+        rest = [x for x in attrs if not _CFG_ATTR.fullmatch(x)]
+        sig = _norm(src[p:b], code[p:b])
+        if tuple_fields:
+            name = str(k)
+        else:
+            m = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?(\w+)", code[p:b])
+            if not m:
+                raise ValueError(f"{owner}: member {sig!r} is not modelled")
+            name = m.group(1)
+        out.append(_rec(kind, parent, name, sig, owner=owner, line=line_of(p), attrs=rest, cfg=parent["cfg"] + own))
+    return out
+
+
+def _default_value(src, code, fn_item):
+    """A `fn default()` body's value: {'fields': [(field, value)]} for `Self { … }`, else {'expr': text}; a body with a
+    statement before its value is refused."""
+    o, c = fn_item["body"]
+    a, b = _skip_ws(code, o + 1, c), c
+    while b > a and code[b - 1].isspace():
+        b -= 1
+    if _end_semi_or_none(code, a, b) is not None:
+        raise ValueError(f"line {fn_item['line']}: a Default body with statements is not modelled")
+    m = re.match(r"Self\s*\{", code[a:b])
+    if m and matching(code, a + m.end() - 1) == b - 1:
+        fields = []
+        for fa, fb in _split_spans(code, a + m.end(), b - 1, False):
+            fm = re.match(r"(\w+)\s*(:(?!:))?", code[fa:fb])
+            if not fm or code[fa:fb].startswith(".."):
+                raise ValueError(f"line {fn_item['line']}: Default field {src[fa:fb]!r} is not modelled")
+            fields.append((fm.group(1), _norm(src[fa + fm.end():fb], code[fa + fm.end():fb]) if fm.group(2)
+                           else fm.group(1)))
+        return {"fields": fields}
+    return {"expr": _norm(src[a:b], code[a:b])}
+
+
+def _end_semi_or_none(code, lo, hi):
+    try:
+        return _end_semi(code, lo, hi)
+    except ValueError:
+        return None
+
+
+def _display_table(src, code, it):
+    """[(variant, its text's literal)] of an `impl_display!(Type { Variant => "text", … })` call, and the type."""
+    o, c = it["body"]
+    m = re.match(r"\s*(\w+)\s*\{", code[o + 1:c])
+    if not m:
+        raise ValueError(f"line {it['line']}: impl_display! of an unmodelled shape")
+    bo = o + 1 + m.end() - 1
+    bc = matching(code, bo)
+    table = []
+    for a, b in _split_spans(code, bo + 1, bc, False):
+        vm = re.fullmatch(r"(\w+)\s*=>\s*(\"\s*\")", code[a:b])
+        if not vm:
+            raise ValueError(f"line {it['line']}: impl_display! arm {src[a:b]!r}")
+        table.append((vm.group(1), src[a + vm.start(2):a + vm.end(2)]))
+    return m.group(1), table
+
+
+@fact("rustsrc.public_items", over=lambda: [(m,) for m in modules()])
+def public_items(module):
+    """The items of a module's library part that make or shape its public surface, in source order (dicts; see the
+    module docstring): every fn, method and const that is not private (a const's sig stops before its `=`:
+    const_items holds the initializer), every struct, union, enum, trait and type alias (private too: serde's `…Raw`
+    helpers), their fields and variants, every trait impl (the fns it defines; a Default impl's value;
+    `impl_display!`'s table), every `pub use`, inline mod, macro and trait fn. A struct or enum declared in a fn body
+    (curves.rs's `Raw`, in ExponentialDecay's hand-written Deserialize) is recorded too, with `in_fn` naming the fn
+    (`ExponentialDecay::deserialize`)."""
+    src, code = module_src(module), module_code(module)
+    raw = _items(src, code)
+    line_of = _line_index(code)
+    for fn in [x for x in raw if x["kind"] == "fn" and x["body"]]:
+        o, c = fn["body"]
+        for m in _LOCAL_TYPE.finditer(code, o + 1, c):
+            k, ch = _end_head(code, m.end(), c)
+            local = []
+            _walk(src, code, m.start(), matching(code, k) + 1 if ch == "{" else k + 1,
+                  {"cfg": fn["cfg"], "mods": fn["mods"], "impl": None, "trait": None}, local, line_of)
+            for it in local:
+                it["in_fn"] = f"{fn['impl'][0]}::{fn['name']}" if fn["impl"] else fn["name"]
+            raw += local
+    out = []
+    for it in raw:
+        kind, vis, impl, trait = it["kind"], it["vis"], it["impl"], it["trait"]
+        if kind == "use":
+            if vis != "private":
+                out.append(_rec("use", it, it["name"], it["sig"]))
+        elif kind == "fn":
+            if impl is not None:
+                if impl[1] is None and vis != "private":
+                    out.append(_rec("method", it, it["name"], it["sig"], owner=impl[0]))
+            elif trait is not None:
+                out.append(_rec("trait_fn", it, it["name"], it["sig"], owner=trait, provided=it["body"] is not None))
+            elif vis != "private":
+                out.append(_rec("fn", it, it["name"], it["sig"]))
+        elif kind in ("const", "static"):
+            if trait is not None:
+                out.append(_rec(kind, it, it["name"], it["sig"], owner=trait))
+            elif impl is not None:
+                if impl[1] is None and vis != "private":
+                    out.append(_rec(kind, it, it["name"], it["sig"], owner=impl[0]))
+            elif vis != "private":
+                out.append(_rec(kind, it, it["name"], it["sig"]))
+        elif kind == "type":
+            if trait is not None:
+                out.append(_rec("type", it, it["name"], it["sig"], owner=trait))
+            elif impl is None:
+                out.append(_rec("type", it, it["name"], it["sig"]))
+        elif kind in ("struct", "union", "enum", "trait", "mod", "macro"):
+            local = {"in_fn": it["in_fn"]} if "in_fn" in it else {}
+            first = len(out)
+            out.append(_rec(kind, it, it["name"], it["sig"], **local))
+            if kind in ("struct", "union") and it["body"]:
+                out += _members(src, code, it["body"][0] + 1, it["body"][1], True, line_of, it, "field", it["name"])
+            elif kind in ("struct", "union"):
+                po = code.find("(", it["at"], it["head_end"])
+                if po >= 0:
+                    out += _members(src, code, po + 1, matching(code, po), True, line_of, it, "field", it["name"],
+                                    tuple_fields=True)
+            elif kind == "enum":
+                out += _members(src, code, it["body"][0] + 1, it["body"][1], False, line_of, it, "variant",
+                                it["name"])
+            for r in out[first + 1:]:
+                r.update(local)
+        elif kind == "impl":
+            if it["trait_text"] is None:
+                continue
+            fns = [x for x in raw if x["kind"] == "fn" and it["body"][0] < x["at"] < it["body"][1]]
+            extra = {"trait": it["trait_text"], "fns": [x["name"] for x in fns]}
+            if re.sub(r"<.*", "", it["trait_text"]).split("::")[-1] == "Default":
+                d = [x for x in fns if x["name"] == "default"]
+                if len(d) != 1:
+                    raise ValueError(f"{module}:{it['line']}: impl Default without one fn default")
+                extra["default"] = _default_value(src, code, d[0])
+            out.append(_rec("impl", it, re.sub(r"<.*", "", it["trait_text"]).split("::")[-1], it["sig"],
+                            owner=it["name"], **extra))
+        elif kind == "macro_call":
+            if it["name"] != "impl_display":
+                raise ValueError(f"{module}:{it['line']}: item macro {it['name']}! is not modelled")
+            ty, table = _display_table(src, code, it)
+            out.append(_rec("impl", it, "Display", f"impl_display!({ty})", owner=ty, trait="core::fmt::Display",
+                            via="impl_display!", display=table))
+        elif kind == "inner_attrs":
+            out.append(_rec("inner_attrs", it, None, ""))
+    return sorted(out, key=lambda r: r["line"])
+
+
+def item_vis(item):
+    """A recorded item's visibility, from its sig: 'pub', 'pub(crate)', 'pub(super)' or 'private'; a variant, a trait
+    fn and an impl are as visible as their owner ('pub')."""
+    if item["kind"] in ("variant", "trait_fn", "impl"):
+        return "pub"
+    m = re.match(r"(pub(?:\([^)]*\))?)[ (]", item["sig"] + " ")
+    return m.group(1) if m else "private"
+
+
+TYPE_KINDS = ("struct", "union", "enum", "trait", "type")
+
+
+def public_surface():
+    """Every item of 2.1.0's public API, in module and source order: the public_items entries a user of the crate can
+    name (live: a transform of the recorded facts). Each is its public_items dict plus 'module', 'path' (the Rust path
+    it is reached by: `mood::Emotion`, `mood::Emotion::Joy`, `traits::PersonalityProfile::compose_prompt`; a root
+    re-export adds 'alias', `BhavaError`) and 'gate' (every cfg predicate it needs: its module's lib.rs gate, a
+    re-export's cfg, its own and its owner's). An item of a module whose path is public is reached when it is `pub`;
+    one of a private submodule (mood/types, traits/kind) when its parent's `pub use` names it (a glob names all);
+    a member (a method, an associated const, a variant, a pub field, a trait fn, an impl) when its owner is reached,
+    the owner looked up in its own module first, else by a crate-wide unique name."""
+    def make():
+        roots = {}
+        for u in _wiring()["uses"]:
+            m = re.fullmatch(r"pub use (\w+)::(\w+);", u)
+            if m:
+                roots[(m.group(1), m.group(2))] = m.group(2)
+        reached, out = {}, []
+        for mod in modules():
+            pm = public_module(mod)
+            if pm is None:
+                continue
+            items = public_items(mod)
+            exported = {}
+            if pm == modpath(mod):
+                for it in items:
+                    if "owner" not in it and "mods" not in it and it["kind"] not in ("use", "impl", "mod", "macro",
+                                                                                       "inner_attrs") \
+                            and item_vis(it) == "pub":
+                        exported[it["name"]] = []
+            else:
+                parent, sub = mod.rsplit("/", 1)
+                for u in public_items(parent):
+                    if u["kind"] != "use" or item_vis(u) != "pub":
+                        continue
+                    for path, name in use_paths(re.sub(r"^self::", "", u["name"])):
+                        segs = path.split("::")
+                        if segs[0] != sub:
+                            continue
+                        hits = [it["name"] for it in items if "owner" not in it and item_vis(it) == "pub" and
+                                (segs[1] == "*" or it["name"] == segs[1])]
+                        for h in hits:
+                            exported[h] = list(u.get("cfg", []))
+            gate0 = [module_gate(mod)] if module_gate(mod) else []
+            for it in items:
+                if "owner" in it or it["name"] not in exported or it["kind"] in ("use", "impl", "mod", "macro"):
+                    continue
+                r = dict(it, module=mod, path=f"{pm}::{it['name']}",
+                         gate=gate0 + exported[it["name"]] + list(it.get("cfg", [])))
+                if (mod.split("/")[0], it["name"]) in roots:
+                    r["alias"] = it["name"]
+                out.append(r)
+                if it["kind"] in TYPE_KINDS:
+                    reached.setdefault(it["name"], []).append(r)
+        for mod in modules():
+            for it in public_items(mod):
+                if "owner" not in it or item_vis(it) != "pub" and it["kind"] != "field":
+                    continue
+                if it["kind"] == "field" and not it["sig"].startswith("pub "):
+                    continue
+                owners = [o for o in reached.get(it["owner"], []) if o["module"] == mod] or reached.get(it["owner"], [])
+                if len(owners) != 1:
+                    continue
+                o = owners[0]
+                gate = list(o["gate"]) + [c for c in it.get("cfg", []) if c not in o["gate"]]
+                if module_gate(mod) and module_gate(mod) not in gate:
+                    gate.insert(0, module_gate(mod))
+                out.append(dict(it, module=mod, path=f"{o['path']}::{it['name']}", gate=gate))
+        return out
+    return _cached("public_surface", make)
+
+
+# ── the tests, the doc tests, the benches and the example ──
+
+@fact("rustsrc.rust_files")
+def rust_files():
+    """Every .rs file of the crate below rust-old/ (src/, tests/, benches/, examples/), sorted."""
+    return sorted(p.relative_to(RUST).as_posix() for d in ("src", "tests", "benches", "examples")
+                  for p in _spec_rs(RUST / d))
+
+
+def _files(prefix):
+    return [f for f in _cached("rust_files", rust_files) if f.startswith(prefix)]
+
+
+def _crate_exports():
+    """{name: module} of lib.rs's root re-exports (`pub use error::BhavaError;`)."""
+    out = {}
+    for u in _wiring()["uses"]:
+        m = re.fullmatch(r"pub use (\w+)::(\w+);", u)
+        if m:
+            out[m.group(2)] = m.group(1)
+    return out
+
+
+def use_paths(tree):
+    """[(path, name)] of a use tree's leaves (`a::{b, c::{d as e}, f::*}` → ('a::b', 'b'), ('a::c::d', 'e'),
+    ('a::f::*', '*')); `self` names its parent path."""
+    tree = " ".join(tree.split())
+    m = re.match(r"(.*?)\{(.*)\}$", tree)
+    if not m:
+        am = re.fullmatch(r"(.+?)(?: as (\w+))?", tree)
+        path, alias = am.group(1).strip(), am.group(2)
+        last = path.split("::")[-1]
+        if last == "self":
+            path = path[: -len("::self")]
+            last = path.split("::")[-1]
+        return [(path, alias or last)]
+    prefix = m.group(1)
+    out = []
+    for part in split_top(m.group(2)):
+        out += use_paths(prefix + part if part != "self" else prefix.rstrip(":") + "::self")
+    return out
+
+
+def _imports(src, code):
+    """A file's `use bhava::…` statements, anywhere in it (a fn's or a closure's included): {'names': {name: module},
+    'aliases': {module}, 'globs': [(module, lo, hi)]}: each imported name with the top-level bhava module it comes
+    from, the modules imported as such, and each glob import (`use bhava::intuition::*;`) with the span of the
+    innermost block it sits in (the whole file at the top level)."""
+    mods = {m["name"] for m in _wiring()["mods"]}
+    exports = _crate_exports()
+    out = {"names": {}, "aliases": set(), "globs": []}
+    blocks = None
+    for m in re.finditer(r"\buse\s+bhava::([^;]+);", code):
+        tree = src[m.start(1):m.end(1)]
+        for path, name in use_paths("bhava::" + tree):
+            segs = path.split("::")
+            if len(segs) == 2 and segs[1] in mods:
+                out["aliases"].add(segs[1])
+            elif segs[1] in mods and name == "*":
+                blocks = blocks if blocks is not None else _blocks(code)
+                inner = [(o, c) for o, c, _, _ in blocks if o < m.start() < c]
+                lo, hi = max(inner) if inner else (0, len(code))
+                out["globs"].append((segs[1], lo, hi))
+            elif segs[1] in mods:
+                out["names"][name] = segs[1]
+            elif segs[1] in exports:
+                out["names"][name] = exports[segs[1]]
+            else:
+                raise ValueError(f"`use {path}` names no bhava module")
+    return out
+
+
+def _modules_named(code, lo, hi, imp):
+    """The bhava modules code[lo:hi] (masked) names: a `bhava::<module>::` path or a root re-export, an imported
+    module's `<module>::`, an imported name, or a glob import whose block holds the span."""
+    mods = {m["name"] for m in _wiring()["mods"]}
+    span = code[lo:hi]
+    used = {m for m in re.findall(r"\bbhava::(\w+)", span) if m in mods}
+    used |= {_crate_exports()[n] for n in re.findall(r"\bbhava::(\w+)", span) if n in _crate_exports()}
+    used |= {m for m in re.findall(r"(?<![\w:])(\w+)::", span) if m in imp["aliases"]}
+    used |= {mod for name, mod in imp["names"].items() if re.search(rf"\b{re.escape(name)}\b", span)}
+    used |= {mod for mod, glo, ghi in imp["globs"] if glo <= lo and hi <= ghi}
+    return sorted(used)
+
+
+def _file_text(rel):
+    text = _spec_text(RUST / rel)
+    src = strip_comments(text)
+    return text, src, mask_literals(src)
+
+
+@fact("rustsrc.rust_tests", over=lambda: [(f,) for f in _files(("src/", "tests/"))])
+def rust_tests(rel):
+    """[{'name', 'line', ['attrs'], ['cfg'], ['mods'], ['modules']}] of each `#[test]` fn of rust-old/<rel>, in source
+    order: its line (the `fn`'s), its other attributes (`ignore`, `should_panic`, `allow(…)`), its cfg predicates
+    (its own and its enclosing mods', `test` left out), the inline mods it sits in below the file's `mod tests`, and
+    for a file of tests/ the bhava modules its body names (sharira's ledger reads them to know when an integration
+    test is due)."""
+    _, src, code = _file_text(rel)
+    imp = _imports(src, code) if rel.startswith("tests/") else None
+    out = []
+    for it in _items(src, code):
+        if it["kind"] != "fn" or "test" not in it["attrs"]:
+            continue
+        r = {"name": it["name"], "line": it["line"]}
+        attrs = [a for a in it["attrs"] if a != "test"]
+        cfg = [c for c in it["cfg"] if c != "test"]
+        mods = it["mods"][1:] if it["mods"][:1] == ["tests"] else it["mods"]
+        for k, v in (("attrs", attrs), ("cfg", cfg), ("mods", mods)):
+            if v:
+                r[k] = list(v)
+        if rel.startswith("tests/"):
+            r["modules"] = _modules_named(code, it["body"][0], it["body"][1], imp)
+        out.append(r)
+    return out
+
+
+@fact("rustsrc.doc_fences", over=lambda: [(f,) for f in _files("src/")])
+def doc_fences(rel):
+    """[(item, line, info)] of every fenced block in a doc comment of rust-old/<rel>, in source order: the item the
+    comment documents (`Type::fn` for a method or trait fn, the module's name for `//!` docs), the opening fence's
+    line, and its info string (what follows the ```, stripped). doc_tests names the ones rustdoc runs."""
+    text, src, code = _file_text(rel)
+    module = _module_of_file(rel[len("src/"):-len(".rs")])
+    raw = [it for it in _items(src, code) if it["kind"] != "inner_attrs"]
+    lines, clines = text.split("\n"), code.split("\n")
+    starts = sorted((it["start"], it) for it in raw)
+    line_of = _line_index(code)
+    fences, open_fence = [], None
+    for n, (ln, cl) in enumerate(zip(lines, clines), 1):
+        s = ln.strip()
+        m = re.match(r"(///|//!)(?!/)\s?(.*)$", s)
+        if not m or cl.strip():
+            continue
+        body = m.group(2).strip()
+        if body.startswith("```"):
+            if open_fence is None:
+                open_fence = (n, body[3:].strip(), m.group(1))
+            else:
+                fences.append(open_fence + (n,))
+                open_fence = None
+    if open_fence is not None:
+        raise ValueError(f"{rel}:{open_fence[0]}: an unclosed doc fence")
+    out = []
+    for line, info, marker, close in fences:
+        if marker == "//!":
+            item = module
+        else:
+            nxt = [it for s, it in starts if line_of(s) > close]
+            if not nxt:
+                raise ValueError(f"{rel}:{line}: a doc fence documents no item")
+            it = nxt[0]
+            owner = it["impl"][0] if it["impl"] else it["trait"]
+            item = f"{owner}::{it['name']}" if owner and it["kind"] != "impl" else (it["name"] or "?")
+        out.append((item, line, info))
+    return out
+
+
+# rustdoc's attributes of a code block it compiles as a test (sharira's ledger); `ignore`, `text` or another
+# language makes it no test. `no_run` is compiled, not run, and counts.
+RUSTDOC = {"rust", "should_panic", "no_run", "compile_fail", "test_harness", "standalone_crate", "edition2015",
+           "edition2018", "edition2021", "edition2024"}
+
+
+def is_doc_test(info):
+    """Whether a fence with this info string is a doc test rustdoc compiles."""
+    return all(w.strip() in RUSTDOC for w in info.split(",") if w.strip())
+
+
+def doc_tests(rel):
+    """[(name, line, info)] of the doc tests of rust-old/<rel>: `doc <item>`, and ` #k` after the k-th (k ≥ 2) of one
+    item. These are sharira's ledger's names with two changes: a trait's provided fn is `Trait::fn` (sharira's leaves
+    it bare), and k counts an item's doc tests over the whole file (sharira's counts within one doc comment, so two
+    items of one name there share a name). In 2.1.0 no item has two doc tests and no trait fn has one: the 90 names
+    are the same either way."""
+    seen, out = {}, []
+    for item, line, info in doc_fences(rel):
+        if not is_doc_test(info):
+            continue
+        seen[item] = seen.get(item, 0) + 1
+        out.append((f"doc {item}" + (f" #{seen[item]}" if seen[item] > 1 else ""), line, info))
+    return out
+
+
+def _rust_string(src_text):
+    """The value of a plain Rust string literal without escapes (`"traits"`), or ValueError."""
+    m = re.fullmatch(r'"([^"\\]*)"', src_text.strip())
+    if not m:
+        raise ValueError(f"not a plain string literal: {src_text!r}")
+    return m.group(1)
+
+
+def _bench_file():
+    files = _files("benches/")
+    if files != ["benches/benchmarks.rs"]:
+        raise ValueError(f"bench files {files}: one, benches/benchmarks.rs, is modelled")
+    return files[0]
+
+
+@fact("rustsrc.benches")
+def benches():
+    """[{'id', 'fn', 'line', ['cfg'], 'modules'}] of every criterion bench of rust-old/benches/benchmarks.rs, in source
+    order: its id `<group>/<name>` (the `benchmark_group("…")` its bench fn last opened, then `bench_function("…",
+    …)`'s name; the ids bench-history.csv records), its bench fn, the call's line, the fn's cfg predicates and the bhava
+    modules the bench's closure names (with its own `use`s)."""
+    rel = _bench_file()
+    _, src, code = _file_text(rel)
+    imp = _imports(src, code)
+    line_of = _line_index(code)
+    out = []
+    for it in _items(src, code):
+        if it["kind"] != "fn" or not it["body"]:
+            continue
+        o, c = it["body"]
+        group = None
+        calls = [(o + m.start(), m.group(1), o + m.end() - 1)
+                 for m in re.finditer(r"\.(benchmark_group|bench_function)\(", code[o:c])]
+        for at, what, op in calls:
+            args = _split_spans(code, op + 1, matching(code, op), False)
+            if what == "benchmark_group":
+                group = _rust_string(src[args[0][0]:args[0][1]])
+                continue
+            if group is None or len(args) != 2:
+                raise ValueError(f"{rel}:{line_of(at)}: a bench_function outside a group, or not (name, closure)")
+            r = {"id": f"{group}/{_rust_string(src[args[0][0]:args[0][1]])}", "fn": it["name"], "line": line_of(at)}
+            if it["cfg"]:
+                r["cfg"] = list(it["cfg"])
+            r["modules"] = _modules_named(code, args[1][0], args[1][1], imp)
+            out.append(r)
+    return out
+
+
+@fact("rustsrc.bench_harness")
+def bench_harness():
+    """{'fns': {fn: {'line', ['cfg'], 'modules'}}, 'groups': [{'name', 'fns', ['cfg']}], 'mains': [{'groups', ['cfg']}]}
+    of rust-old/benches/benchmarks.rs: every fn (its line, cfg predicates and the bhava modules its body names), every
+    `criterion_group!` and every `criterion_main!`, in source order."""
+    rel = _bench_file()
+    _, src, code = _file_text(rel)
+    imp = _imports(src, code)
+    out = {"fns": {}, "groups": [], "mains": []}
+    for it in _items(src, code):
+        if it["kind"] == "fn":
+            f = {"line": it["line"]}
+            if it["cfg"]:
+                f["cfg"] = list(it["cfg"])
+            f["modules"] = _modules_named(code, it["body"][0], it["body"][1], imp)
+            out["fns"][it["name"]] = f
+        elif it["kind"] == "macro_call" and it["name"] in ("criterion_group", "criterion_main"):
+            o, c = it["body"]
+            args = [_norm(src[a:b], code[a:b]) for a, b in _split_spans(code, o + 1, c, False)]
+            r = {"name": args[0], "fns": args[1:]} if it["name"] == "criterion_group" else {"groups": args}
+            if it["cfg"]:
+                r["cfg"] = list(it["cfg"])
+            out["groups" if it["name"] == "criterion_group" else "mains"].append(r)
+        elif it["kind"] not in ("use",):
+            raise ValueError(f"{rel}:{it['line']}: a {it['kind']} item is not modelled")
+    return out
+
+
+@fact("rustsrc.examples")
+def examples():
+    """[{'name', 'path', 'code_lines', 'fns', 'modules'}] of rust-old/examples/*.rs: the example's name, its file, its
+    non-blank code lines (comments stripped), its fns, and the bhava modules it names."""
+    out = []
+    for rel in _files("examples/"):
+        _, src, code = _file_text(rel)
+        imp = _imports(src, code)
+        out.append({"name": rel[len("examples/"):-len(".rs")], "path": rel,
+                    "code_lines": sum(1 for ln in src.split("\n") if ln.strip()),
+                    "fns": [it["name"] for it in _items(src, code) if it["kind"] == "fn"],
+                    "modules": _modules_named(code, 0, len(code), imp)})
+    return out
+
+
+@fact("rustsrc.cargo_toml")
+def cargo_toml():
+    """rust-old/Cargo.toml as data (tomllib): the package, the features, the dependencies with their versions and
+    features, and the bench, test and example targets with their required features."""
+    import tomllib
+    return tomllib.loads(_spec_text(RUST / "Cargo.toml"))
+
+
+# 2.1.0's own benchmark record: the runs of the 2.1.0 tag's code (46e5849; the tag's commit changed only version
+# files) in rust-old/bench-history.csv. RUST_BENCH_RUN is the Rust column of docs/benchmarks-rust-v-cyrius.md (port
+# plan §5 step 0). BENCHMARKS.md is bench-history.sh's table of the CSV's last three runs, not another record.
+BENCH_COMMIT = "46e5849"
+RUST_BENCH_RUN = "2026-12-04T19:42:37Z"
+
+
+def _bench_csv():
+    import csv
+    import io
+    rows = list(csv.reader(io.StringIO(_spec_text(RUST / "bench-history.csv"))))
+    if rows[0] != ["timestamp", "commit", "branch", "benchmark", "estimate_ns"]:
+        raise ValueError(f"bench-history.csv's header is {rows[0]}")
+    return rows[1:]
+
+
+@fact("rustsrc.bench_runs")
+def bench_runs():
+    """[(timestamp, commit, branch, benches)] of every run in rust-old/bench-history.csv, in file order."""
+    out = []
+    for ts, commit, branch, _, _ in _bench_csv():
+        if out and out[-1][0] == ts:
+            out[-1] = (ts, commit, branch, out[-1][3] + 1)
+        elif any(r[0] == ts for r in out):
+            raise ValueError(f"bench-history.csv: run {ts} is not contiguous")
+        else:
+            out.append((ts, commit, branch, 1))
+    return out
+
+
+@fact("rustsrc.bench_run", over=lambda: [(r[0],) for r in bench_runs() if r[1].startswith(BENCH_COMMIT)])
+def bench_run(timestamp):
+    """[(bench id, estimate_ns as recorded)] of one run of rust-old/bench-history.csv, in its order (the estimate is
+    the CSV's text, exact). Only 2.1.0's runs (BENCH_COMMIT) are recorded."""
+    out = [(b, ns) for ts, _, _, b, ns in _bench_csv() if ts == timestamp]
+    if not out:
+        raise ValueError(f"bench-history.csv has no run {timestamp}")
     return out
 
 
@@ -1412,6 +2467,98 @@ def display_float(x, width):
     return sign + positional(d, k, False)
 
 
+# ── the inventories (live, from the facts): what the ledger, surface parity and the bench record count ──
+
+MILESTONE_ORDER = ("M0", "M1a", "M1b", "M2", "M3", "M4", "M5", "M6", "M7", "M8", "M9", "M10", "M11")
+
+
+def _latest(milestones):
+    return max(milestones, key=MILESTONE_ORDER.index)
+
+
+def file_module(rel):
+    """The library module a file under src/ belongs to ('src/mood/tests.rs' → 'mood', 'src/mood/mod.rs' → 'mood'), or
+    None for lib.rs and the files outside src/."""
+    if not rel.startswith("src/") or rel == "src/lib.rs":
+        return None
+    m = _module_of_file(rel[len("src/"):-len(".rs")])
+    return {t: t.rsplit("/", 1)[0] for t in TEST_FILES}.get(m, m)
+
+
+def test_inventory():
+    """Every Rust test of 2.1.0, in file and source order: {'file', 'name', 'kind' ('unit', 'integration' or 'doc'),
+    'module', 'milestone', 'line', and 'cfg', 'attrs', 'modules' where recorded}. A unit or doc test's milestone is its
+    file's module's; an integration test's is M11 (port plan §4.1, §7)."""
+    out = []
+    for rel in _files(("src/", "tests/")):
+        mod = file_module(rel)
+        for t in rust_tests(rel):
+            out.append(dict(t, file=rel, kind="unit" if mod else "integration", module=mod,
+                            milestone=milestone(mod) if mod else "M11"))
+        if rel.startswith("src/"):
+            for name, line, info in doc_tests(rel):
+                if mod is None:
+                    raise ValueError(f"{rel}: a doc test outside a module")
+                out.append({"name": name, "line": line, "info": info, "file": rel, "kind": "doc", "module": mod,
+                            "milestone": milestone(mod)})
+    return out
+
+
+def bench_milestone(bench):
+    """The milestone a bench's twin lands at: M11 for the `serde` group (port plan §4.1), else the latest milestone of
+    the modules its closure names (its bench fn's when the closure names none)."""
+    if bench["id"].split("/")[0] == "serde":
+        return "M11"
+    mods = bench["modules"] or _cached("bench_harness", bench_harness)["fns"][bench["fn"]]["modules"]
+    if not mods:
+        raise ValueError(f"bench {bench['id']} names no bhava module")
+    return _latest(milestone(m) for m in mods)
+
+
+def inventory():
+    """The spec's counts, from the facts: {'files', 'code_lines' (by milestone, lib.rs apart), 'tests' (by kind),
+    'unit_tests', 'doc_tests' and 'benches' (by milestone), 'doc_fences' (doc tests and other fences), 'surface' (the
+    public API by kind, and fns + methods), 'serde_types' (public, private), 'examples', 'bench_runs',
+    'rust_bench_run' (the benches of RUST_BENCH_RUN)}; SPEC_FACTS['inventory'] holds 2.1.0's."""
+    def by_ms(pairs):
+        c = collections.Counter()
+        for ms, n in pairs:
+            c[ms] += n
+        return {ms: c[ms] for ms in MILESTONE_ORDER if c[ms]}
+
+    tests = test_inventory()
+    surface = public_surface()
+    kinds = collections.Counter(x["kind"] for x in surface)
+    serde = []
+    for mod in modules():
+        items = public_items(mod)
+        for it in items:
+            if it["kind"] in ("struct", "union", "enum"):
+                derives = " ".join(a for a in it.get("attrs", []) if a.startswith("derive("))
+                manual = any(x["kind"] == "impl" and x["owner"] == it["name"] and x["name"] in ("Serialize",
+                                                                                                "Deserialize")
+                             for x in items)
+                if re.search(r"\b(?:Serialize|Deserialize)\b", derives) or manual:
+                    serde.append(item_vis(it) == "pub")
+    fences = [info for rel in _files("src/") for _, _, info in doc_fences(rel)]
+    runs = bench_runs()
+    return {
+        "files": len(_files("")),
+        "code_lines": dict(by_ms((milestone(m), n) for m, n in code_lines().items()), lib=lib_code_lines()),
+        "tests": dict(collections.Counter(t["kind"] for t in tests)),
+        "unit_tests": by_ms((t["milestone"], 1) for t in tests if t["kind"] == "unit"),
+        "doc_tests": by_ms((t["milestone"], 1) for t in tests if t["kind"] == "doc"),
+        "doc_fences": {"doc tests": sum(map(is_doc_test, fences)),
+                       "other": dict(collections.Counter(f for f in fences if not is_doc_test(f)))},
+        "benches": by_ms((bench_milestone(b), 1) for b in benches()),
+        "surface": dict(sorted(kinds.items()), **{"fn+method": kinds["fn"] + kinds["method"]}),
+        "serde_types": {"public": sum(serde), "private": len(serde) - sum(serde)},
+        "examples": [e["name"] for e in examples()],
+        "bench_runs": len(runs),
+        "rust_bench_run": len(bench_run(RUST_BENCH_RUN)),
+    }
+
+
 # ── --report ──
 
 def _vfmt(v, width):
@@ -1429,7 +2576,7 @@ def report():
     items = all_items()
     counts = collections.Counter(it["class"] for it in items)
     pubs = collections.Counter(it["class"] for it in items if it["pub"])
-    out.append(f"rustsrc --report: {SPEC}")
+    out.append(f"rustsrc --report: bhava 2.1.0's spec ({SPEC}), answered from {spec_facts.source()}")
     kinds = collections.Counter(module_kind(m) for m in modules())
     out.append(f"modules: {len(modules())} ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})")
     out.append("")
@@ -1514,6 +2661,24 @@ def report():
         out.append(f"  {c['rust']:<22} x{len(c['sites']):<3} {vals}  ({c['cyr_base']})")
     ints = core_int_constants()
     out.append("integer bounds: " + (", ".join(f"{k} x{len(v['sites'])}" for k, v in sorted(ints.items())) or "none"))
+    out.append("")
+    inv = inventory()
+
+    def ms(d):
+        return ", ".join(f"{k} {v:,}" for k, v in d.items())
+
+    out.append(f"inventories (D17): {inv['files']} .rs files; library code lines {sum(inv['code_lines'].values()):,}"
+               f" ({ms(inv['code_lines'])})")
+    out.append(f"  tests {sum(inv['tests'].values()):,}: {ms(inv['tests'])}")
+    out.append(f"  unit tests by milestone: {ms(inv['unit_tests'])}")
+    out.append(f"  doc tests by milestone: {ms(inv['doc_tests'])}; other doc fences: {ms(inv['doc_fences']['other'])}")
+    out.append(f"  integration tests (M11): {inv['tests']['integration']}; examples: {', '.join(inv['examples'])}")
+    out.append(f"  benches {sum(inv['benches'].values())} by milestone: {ms(inv['benches'])}")
+    out.append(f"  public surface: {ms(inv['surface'])}")
+    out.append(f"  serde types: {inv['serde_types']['public']} public, {inv['serde_types']['private']} private")
+    out.append(f"  bench-history.csv: {inv['bench_runs']} runs; {RUST_BENCH_RUN} (the bench record's Rust column) "
+               f"{inv['rust_bench_run']} benches; 2.1.0's runs recorded: "
+               + ", ".join(f"{r[0]} ({r[1]}, {r[3]})" for r in bench_runs() if r[1].startswith(BENCH_COMMIT)))
     return out
 
 
@@ -1531,11 +2696,33 @@ SPEC_FACTS = {
     "clamp_calls": 198, "literal_clamps": 193, "float_literal_clamps": 188, "int_literal_clamps": 5,
     "core": ["f32::EPSILON", "f32::MAX", "f64::INFINITY", "f64::consts::LN_2", "f64::MAX", "f64::NAN",
              "f64::consts::TAU"],
+    # The inventories (D17; port plan header table, §4.1 and §6.2), as inventory() counts them. The plan's code lines
+    # are 2 more at M3 (1,286) and in all (11,239): it counts mood/mod.rs's `#[cfg(test)]` / `mod tests;` lines, which
+    # the library part leaves out.
+    "inventory": {
+        "files": 63,
+        "code_lines": {"M1a": 268, "M2": 918, "M3": 1284, "M4": 1322, "M5": 1768, "M6": 1629, "M7": 1463, "M8": 1055,
+                       "M9": 367, "M10": 1068, "lib": 95},
+        "tests": {"unit": 1362, "doc": 90, "integration": 35},
+        "unit_tests": {"M1a": 59, "M2": 105, "M3": 144, "M4": 169, "M5": 232, "M6": 195, "M7": 140, "M8": 93, "M9": 17,
+                       "M10": 208},
+        "doc_tests": {"M1a": 6, "M4": 1, "M5": 1, "M6": 5, "M8": 3, "M10": 74},
+        "doc_fences": {"doc tests": 90, "other": {"text": 8, "ignore": 1}},
+        "benches": {"M1a": 5, "M2": 17, "M3": 23, "M4": 27, "M5": 19, "M6": 20, "M7": 21, "M8": 6, "M10": 26,
+                    "M11": 6},
+        "surface": {"const": 25, "enum": 36, "field": 292, "fn": 190, "impl": 73, "method": 359, "struct": 90,
+                    "trait": 2, "trait_fn": 15, "type": 1, "variant": 214, "fn+method": 549},
+        "serde_types": {"public": 121, "private": 7},
+        "examples": ["npc_personality"],
+        "bench_runs": 42,
+        "rust_bench_run": 170,
+    },
 }
 
 
 def self_test():
-    """The readers' unit checks, then the spec's facts (when rust-old/src is present); returns the number of checks."""
+    """The readers' unit checks, then the spec's facts (SPEC_FACTS) against the readers' answers: from the record by
+    default, from rust-old/ under BHAVA_SPEC=check; returns the number of checks."""
     n = 0
 
     def ok(cond, what):
@@ -1632,9 +2819,57 @@ def self_test():
     ok(_core_value(64, "INFINITY")[0] == math.inf and _core_value(32, "NEG_INFINITY")[0] == -math.inf, "INFINITY")
     ok(_core_value(64, "MIN_POSITIVE")[0] == sys.float_info.min and _core_value(32, "MIN_POSITIVE")[1] == 0x00800000,
        "MIN_POSITIVE")
-    if not SPEC.is_dir():
-        print(f"rustsrc: no {SPEC}: the spec's facts are not checked")
-        return n
+    # The D17 readers' pieces: the normalizer, use trees, rustdoc's fence rule, the item walker on a snippet.
+    ok(_norm("fn f(\n    a: f32,\n    b: Vec<(u8, f64)>,\n) -> f32") == "fn f(a: f32, b: Vec<(u8, f64)>) -> f32" and
+       _norm("use a::{\n    b, c,\n}") == "use a::{b, c}" and _norm('Self { a: 1,  s: "x  ,  y" }') ==
+       'Self {a: 1, s: "x  ,  y"}' and _norm("a < b && c > d") == "a < b && c > d" and
+       _norm("Vec<\n    T,\n>") == "Vec<T>", "_norm")
+    ok(use_paths("a::{b, c::{d as e}, f::*, g::{self}}") == [("a::b", "b"), ("a::c::d", "e"), ("a::f::*", "*"),
+                                                            ("a::g", "g")], "use_paths")
+    ok(is_doc_test("") and is_doc_test("no_run") and is_doc_test("rust, should_panic") and not is_doc_test("text")
+       and not is_doc_test("ignore"), "is_doc_test")
+    snip = ('#[derive(Debug, Serialize)]\n#[non_exhaustive]\npub enum E {\n    #[cfg(feature = "x")]\n    A(u8),\n'
+            '    B { s: String },\n}\nimpl Default for S {\n    fn default() -> Self {\n        Self { a: 0.5, b: '
+            'Vec::new() }\n    }\n}\nimpl S {\n    #[must_use]\n    pub fn get(&self) -> f32 {\n        self.a\n'
+            '    }\n    fn hidden() {}\n}\nimpl_display!(E { A => "a", B => "b" });\n#[cfg(test)]\nmod tests {\n'
+            '    #[test]\n    #[ignore]\n    fn t() {}\n}\n')
+    code = mask_literals(snip)
+    raw = _items(snip, code)
+    ok([(x["kind"], x["name"]) for x in raw] == [("enum", "E"), ("impl", "S"), ("fn", "default"), ("impl", "S"),
+                                                ("fn", "get"), ("fn", "hidden"), ("macro_call", "impl_display"),
+                                                ("mod", "tests"), ("fn", "t")], "the item walker")
+    ok(raw[0]["attrs"] == ["derive(Debug, Serialize)", "non_exhaustive"] and raw[4]["impl"] == ("S", None) and
+       raw[2]["impl"] == ("S", "Default") and raw[8]["cfg"] == ["test"] and raw[8]["attrs"] == ["test", "ignore"],
+       "the walker's context")
+    ok(_default_value(snip, code, raw[2]) == {"fields": [("a", "0.5"), ("b", "Vec::new()")]}, "a Default's value")
+    ok(_display_table(snip, code, raw[6]) == ("E", [("A", '"a"'), ("B", '"b"')]), "impl_display!'s table")
+    members = _members(snip, code, raw[0]["body"][0] + 1, raw[0]["body"][1], False, _line_index(code), raw[0],
+                       "variant", "E")
+    ok([(v["name"], v["sig"], v.get("cfg")) for v in members] == [("A", "A(u8)", ['feature = "x"']),
+                                                                  ("B", "B {s: String}", None)], "variants")
+    raises(lambda: _items("pub fn f() {}\nmacro_x!();\nwhat is this", mask_literals("pub fn f() {}\nmacro_x!();\n"
+                                                                                      "what is this")),
+           "the walker refuses an unmodelled item")
+    # The text guard (D17): every read of rust-old/ is _spec_text's or _spec_rs's, and without rust-old/ each text
+    # accessor raises SpecTextError (spec_facts.need_text) instead of reading.
+    own = pathlib.Path(__file__).read_text(encoding="utf-8")
+    ok(own.count(".read" + "_text(") == 2 and own.count(".rg" + "lob(") == 1 and own.count("op" + "en(") == 0,
+       "rust-old/ is read in _spec_text and _spec_rs only (and this file by this check)")
+    saved = spec_facts.RUST
+    try:
+        spec_facts.RUST = ROOT / "no-rust-old"
+        for name, fn in (("module_file", lambda: module_file("types")), ("rust_text", lambda: rust_text("no/such")),
+                         ("module_code", lambda: module_code("no/such")), ("doc_comment", lambda: doc_comment("x", 1)),
+                         ("_file_text", lambda: _file_text("src/x.rs")), ("_bench_csv", _bench_csv),
+                         ("_source_files", _source_files)):
+            try:
+                fn()
+            except spec_facts.SpecTextError:
+                ok(True, name)
+                continue
+            ok(False, f"{name} reads without rust-old/")
+    finally:
+        spec_facts.RUST = saved
     _spec_facts(ok)
     return n
 
@@ -1649,15 +2884,13 @@ def _spec_facts(ok):
        "module kinds")
     ok(public_module("mood/types") == "mood" and public_module("traits/kind") == "traits" and
        public_module("zodiac") == "zodiac" and public_module("macros") is None, "public modules")
-    for mod in mods:
-        tail = _test_module_tail(mod)
-        ok(tail is None or tail == "", f"{mod}: code follows its test module")
-    ok(_test_module_tail("mood") == "" and "mod tests" not in module_src("mood"), "mood/mod.rs's `mod tests;`")
-    ok(sum(_test_module_tail(m) is not None for m in mods) == SPEC_FACTS["test_modules"], "test modules")
-    ok(sum(sum(1 for ln in module_src(m).split("\n") if ln.strip()) for m in mods) == SPEC_FACTS["code_lines"],
-       "library code lines")
-    lib = strip_comments(library_part((SPEC / "lib.rs").read_text(encoding="utf-8")))
-    ok(sum(1 for ln in lib.split("\n") if ln.strip()) == SPEC_FACTS["lib_code_lines"], "lib.rs code lines")
+    tm = test_modules()
+    for mod, last in tm.items():
+        ok(last, f"{mod}: code follows its test module, or the library part keeps it")
+    ok(tm.get("mood") is True, "mood/mod.rs's `mod tests;`")
+    ok(len(tm) == SPEC_FACTS["test_modules"], "test modules")
+    ok(sum(code_lines().values()) == SPEC_FACTS["code_lines"], "library code lines")
+    ok(lib_code_lines() == SPEC_FACTS["lib_code_lines"], "lib.rs code lines")
     wiring = lib_wiring()
     ok(len(wiring["mods"]) == 45 and sum(m["gate"] is None for m in wiring["mods"]) == 4, "lib.rs mods")
     ok([m["name"] for m in wiring["mods"] if m["macro_use"]] == ["macros"], "macro_use")
@@ -1721,6 +2954,51 @@ def _spec_facts(ok):
     ok(sum(len(v) for v in clamp_pairs().values()) == len(lit_calls), "clamp pairs")
     ok(sorted(c["rust"] for c in core_constants()) == sorted(SPEC_FACTS["core"]), "core constants")
     ok(set(core_int_constants()) == {"i64::MAX"}, "integer bounds")
+    ok([c["name"] for c in clamp_or_calls()] and {c["name"] for c in clamp_or_calls()} <= {"clamp_or", "clamp_or_f64"}
+       and all(len(c["args"]) == 4 for c in clamp_or_calls()), "clamp_or calls")
+    # The inventories (D17): the surface, the tests, the benches, the example, the bench record.
+    inv = inventory()
+    for k, want in SPEC_FACTS["inventory"].items():
+        ok(inv[k] == want, f"inventory {k}: {inv[k]} (frozen: {want})")
+    surface = public_surface()
+    paths = [x["path"] for x in surface]
+    spaces = [(x["path"], x["kind"] == "field", x["kind"] == "impl" and x["name"]) for x in surface]
+    ok(len(set(spaces)) == len(spaces), "public paths are distinct in each namespace (Appraisal::event: a field and "
+                                        "a method)")
+    ok({"mood::Emotion", "mood::Emotion::Joy", "traits::PersonalityProfile::compose_prompt", "error::BhavaError",
+        "curves::DecayCurve::decay_factor"} <= set(paths), "public paths")
+    ok([x.get("alias") for x in surface if x["path"] == "error::BhavaError"] == ["BhavaError"], "the root re-export")
+    dmb = [x for x in surface if x["path"] == "mood::derive_mood_baseline"]
+    ok(len(dmb) == 1 and dmb[0]["gate"][:2] == ['feature = "mood"', 'feature = "traits"'], "a re-export's gate")
+    ok(sorted(x["path"] for x in surface if any(a.startswith("deprecated") for a in x.get("attrs", []))) ==
+       ["environment::apply_environment", "neuroscience::apply_brain_state"], "the deprecated fns")
+    ok(not any(x["module"] == "traits/profile" and x["name"] in ("serialize", "deserialize") for x in surface),
+       "trait_array_serde's fns are private")
+    raw_local = [it for it in public_items("curves") if it.get("in_fn") == "ExponentialDecay::deserialize"]
+    ok([(it["kind"], it["name"]) for it in raw_local] == [("struct", "Raw"), ("field", "half_life")], "a fn-local Raw")
+    defaults = [it for m in modules() for it in public_items(m) if it["kind"] == "impl" and it["name"] == "Default"]
+    ok(len(defaults) == 25 and sum("fields" in d["default"] for d in defaults) == 20, "the Default impls")
+    ok(sum(1 for m in modules() for it in public_items(m) if it.get("via") == "impl_display!") == 27, "impl_display!")
+    tests = test_inventory()
+    ok(len({(t["file"], t["name"]) for t in tests}) == len(tests), "test names are distinct per file")
+    ok([t["attrs"] for t in tests if t.get("attrs")] == [["allow(deprecated)"]] * 4, "the tests' attributes")
+    ok(not any("ignore" in t.get("attrs", []) or "should_panic" in t.get("attrs", []) for t in tests),
+       "no #[ignore] or #[should_panic] test")
+    ok({(t["file"], t["line"]) for t in tests if t["name"] in ("test_error_is_send_sync", "test_busy_timeout_set")} ==
+       {("src/error.rs", 125), ("src/storage.rs", 632)}, "the plan's cited test lines")
+    ids = [b["id"] for b in benches()]
+    ok(len(set(ids)) == len(ids) == 170 and set(ids) == {b for b, _ in bench_run(RUST_BENCH_RUN)},
+       "every bench is in 2.1.0's record, and only those")
+    ok({b["line"] for b in benches() if b["id"] in ("environment/apply_environment", "neuroscience/apply_brain_state")}
+       == {1690, 1801}, "the plan's cited bench lines")
+    harness = bench_harness()
+    grouped = {f for g in harness["groups"] for f in g["fns"]}
+    ok(grouped == {b["fn"] for b in benches()}, "every bench fn is in a criterion_group!")
+    ok(dict(bench_run(RUST_BENCH_RUN))["mood/classify"] == "8.5284" and
+       [r for r in bench_runs() if r[0] == RUST_BENCH_RUN] == [(RUST_BENCH_RUN, "46e5849-dirty", "main", 170)],
+       "the bench record's run")
+    ok(cargo_toml()["package"]["version"] == "2.1.0" and cargo_toml()["features"] == cargo_features(),
+       "Cargo.toml's two readings agree")
 
 
 def main(argv):
