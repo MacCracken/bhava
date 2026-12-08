@@ -20,7 +20,7 @@ python3 -I -B scripts/oracle/gen.py --check .        # self-checks, then regener
 python3 -I -B scripts/oracle/gen.py --digests .      # rewrite digests.txt, after a reviewed change only
 python3 -I -B scripts/oracle/mpfr_ref.py             # the MPFR binding's self-checks
 python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against MPFR, at its precision (6,897 rows)
-python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (194 checks)
+python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (267 checks)
 python3 -I -B scripts/oracle/rustsrc.py --report .   # what the readers find in the spec
 python3 -I -B scripts/oracle/golden.py               # format 1's codec self-test (61 checks)
 python3 -I -B scripts/vendor_crmath.py --check       # src/crmath*.cyr against kimiya's 2.0.1 tag
@@ -33,7 +33,7 @@ M0 part 2b's tools (sections below):
 python3 -I -B scripts/oracle/spec_facts.py --check .      # rust-old/ present: the record is current (D17)
 python3 -I -B scripts/oracle/spec_facts.py --freeze .     # rust-old/ present: rewrite it, after a reviewed change
 python3 -I -B scripts/oracle/spec_facts.py --stats        # the record's facts and bytes, by reader
-python3 -I -B scripts/oracle/spec_facts.py --self-test    # codec, record format, guard and judge (67 checks)
+python3 -I -B scripts/oracle/spec_facts.py --self-test    # codec, record format, guard and judge (72 checks)
 python3 -I -B scripts/oracle/cr_verify.py --quick         # the primitives against MPFR, three targets, 1/10 (~40 s)
 python3 -I -B scripts/oracle/cr_verify.py                 # the full sweep, for the record (~3.5 min)
 python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln   # its self-test: must exit 1
@@ -46,6 +46,22 @@ python3 -I -B scripts/gen_f64.py . --check                # the conventions, the
 python3 -I -B scripts/gen_f64.py . --build                # both tiers and [lib.dual], warning-free (build/gen-f64/)
 python3 -I -B scripts/gen_f64.py .                        # write src/f64/ and tests/f64/ (M12, or per ADR 012 D3)
 python3 -I -B scripts/gen_f64.py . --file IN OUT          # one f32-tier file to its twin, rules checked (P11)
+```
+
+M0 part 2c's tools, the text and time oracles (ADR 014; sections below):
+
+```sh
+python3 -I -B scripts/oracle/gen_ucd.py --check .         # the UCD 18.0.0 extracts, the tables, ADR 014's assertions
+python3 -I -B scripts/oracle/gen_ucd.py --self-test       # parser, merger, tamper and dump checks (239 checks)
+python3 -I -B scripts/oracle/gen_ucd.py --stats .         # table sizes, for M1b's choice of ucd.cyr's encoding
+python3 -I -B scripts/oracle/gen_ucd.py --dump PATH .     # the tables as canonical text (never into src/, scripts/)
+python3 -I -B scripts/oracle/text_ref.py --self-test      # Rust 1.100's text semantics, one process (~14 s of CPU)
+python3 -I -B scripts/oracle/text_ref.py --full           # the exhaustive sweeps, for the record (≤ 8 workers, ~40 s)
+python3 -I -B scripts/oracle/text_ref.py --sites .        # the text, pattern and format facts against its tables
+python3 -I -B scripts/oracle/text_ref.py --agree .        # P5's Python half: both models over every scalar value
+python3 -I -B scripts/oracle/rfc3339_ref.py --self-test   # chrono 0.4.45's writer, reader, fields, TimeDelta (~7 s)
+python3 -I -B scripts/oracle/rfc3339_ref.py --sites .     # the chrono, DateTime-operation and field facts
+python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck      # selah's 1,169 recorded chrono rows (never gates)
 ```
 
 `gen.py` takes the repo root as its argument and reads and writes everything under it. Every mode first runs the
@@ -87,13 +103,17 @@ comment records the release that wrote them, and the self-check line names the h
 |---|---|
 | `golden.py` | Format 1: the token codec and the file writer (sharira 2.1.1's; jantu's, mastishk's and rasayan 2.0.1's before it). bhava's changes: its header and reference text (no library release), `E:` naming `BhavaError`, every NaN token built from integer bits (`fbits` / `gbits`, never through struct's packing of a NaN), and `NAN_EXACT`: a row of a NaN-exact function refuses a NaN output the codec canonicalized. Its self-test has 61 checks |
 | `mpfr_ref.py` | The MPFR binding: correctly rounded binary64 `exp`, `log`, `pow`, `sin` and `cos`, and binary32 `expf`, `logf` and `powf`. `from_decimal` gives rustc's literal rounding, subnormals rounded once. `excess` gives a value's distance from a binary64, in its ulps, at 256 to 1024 bits (the midpoint rows' side). The self-checks include an independent Decimal reference at bhava's own arguments. `--check` recomputes every class-C and class-T row whose function has a model, and counts the rest by function. MPFR has no signaling NaN, so `--check` applies IEEE 754-2019's rule itself: a row with an sNaN input wants a NaN |
-| `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). From M0 part 2b also the inventories the surface-parity tool, the Rust-test ledger and the bench record need (every public item with its normalized signature, every unit, integration and doc test, every bench id, 2.1.0's bench runs). Each reader of `rust-old/` is a spec fact (D17) that answers from `spec_facts.txt`. `SPEC_FACTS` freezes the spec's counts. Its self-test has 194 checks |
-| `spec_facts.py` | The spec's facts (D17, below): the fact machinery (jivanu 2.0.2's `spec.py`, with domains, a codec exact for NaN and signed zero, a whole-record `--freeze`, a guard on every read of `rust-old/`, and a `--check` that runs the tools without `rust-old/`). Its self-test has 67 checks |
-| `spec_facts.txt` | The record: 373 facts from 25 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
+| `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). From M0 part 2b also the inventories the surface-parity tool, the Rust-test ledger and the bench record need (every public item with its normalized signature, every unit, integration and doc test, every bench id, 2.1.0's bench runs). From M0 part 2c the text and time sites (below). Each reader of `rust-old/` is a spec fact (D17) that answers from `spec_facts.txt`. `SPEC_FACTS` freezes the spec's counts. Its self-test has 267 checks |
+| `spec_facts.py` | The spec's facts (D17, below): the fact machinery (jivanu 2.0.2's `spec.py`, with domains, a codec exact for NaN and signed zero, a whole-record `--freeze`, a guard on every read of `rust-old/`, and a `--check` that runs the tools without `rust-old/`). Its self-test has 72 checks |
+| `spec_facts.txt` | The record: 380 facts from 32 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
 | `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the vendored binary64 `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (full, fast and accurate paths), the f64 tier's `_bhv64_cr_*`, and the binary32 `_bhv_cr_expf`, `_logf` and `_powf` with their narrowing and midpoint tie-break, on x86_64 ELF, aarch64 and PE. NaN payloads and the vendored code's signaling-NaN results are reported, not gated; the f64 tier's names and the binary32 functions must return quiet NaNs (gated). glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
-| `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 737 checks |
+| `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 739 checks |
 | `gen.py` | The generator: each module's input vectors, the accurate outputs in both tiers, and the generated files. It holds the Python models of Rust 1.100's exact operations, which its self-check holds to probe P1's checklist values and glibc's signaling-NaN pow (91 checks) |
 | `midpoints32.tsv` | Probe P2's list of the binary32 midpoint arguments, with provenance comments (below). `gen.py` checks every column against MPFR on every run |
+| `ucd/` | The Unicode 18.0.0 extracts (Rust 1.100's version; ADR 014 Text 1), jantu's method: 7 sections (White_Space, Alphabetic, Cased, Case_Ignorable, Nd, Nl, No), `SpecialCasing.txt` whole, and `UnicodeData.txt`'s 1,508 rows with a simple lowercase. Each keeps its source header and names its URL, line range and the whole source's sha256; `ucd/README.md` lists them. `.gitattributes` marks them `-text`: they are held byte for byte |
+| `gen_ucd.py` | The Unicode table generator (ADR 014 Text 2), at M0 scope: verifies the extracts and builds the tables (below). It writes no `src/ucd.cyr` until M1b chooses the encoding. Its self-test has 239 checks |
+| `text_ref.py` | The second, independent model of Rust 1.100's text (ADR 014 Text 3–5; below): the char predicates, `to_lowercase` with Final_Sigma, the trims, splits and patterns, `{:.N}`, `{:0N}`, the `{}` of floats and integers, and the UTF-8 decoder; `--sites` holds the spec's text and format facts to its hand-read tables |
+| `rfc3339_ref.py` | chrono 0.4.45's `DateTime<Utc>` as 2.1.0 uses it (ADR 014 Time 1–4; below): the RFC 3339 writer and relaxed reader, the fields, `signed_duration_since` and `TimeDelta`; `--sites` holds the chrono, DateTime-operation and field facts to its tables |
 | `digests.txt` | One sha256 per golden file (D2), and a comment naming the MPFR release that wrote them. `--check` requires the corpus on disk and the regenerated corpus to match it, and the file to be exactly what `--digests` writes |
 
 ## Self-checks (every `gen.py` run)
@@ -101,7 +121,7 @@ comment records the release that wrote them, and the self-check line names the h
 1. `golden.py`'s codec (61 checks).
 2. `mpfr_ref.py`'s binding, against exact ties, Annex F's specials, an independent Decimal reference, the sNaN token
    test and `excess`'s sides.
-3. `rustsrc.py`'s readers against the spec's frozen facts (194 checks), answering from `spec_facts.txt` (D17).
+3. `rustsrc.py`'s readers against the spec's frozen facts (267 checks), answering from `spec_facts.txt` (D17).
 4. `gen.py`'s models of Rust's exact operations (91 checks). Against probe P1's values: `min` and `max` with NaN and ±0,
    `clamp`, `clamp_or`, the bit tests, the saturating casts, `round` half away from zero, `rem_euclid(24.0)`,
    `total_cmp`'s keys, `powi(2)`, `abs`, `copysign`, `ceil`, narrowing, integer → float, and the decay factor's pow.
@@ -393,8 +413,9 @@ numbers.
 - The readers that only transform an answer run live on the record: classification, constant values, the literal
   check, clamp pairs, reachability, doc-test names and the inventories.
 - **Only a fact reads `rust-old/`.** Every read goes through `spec_facts.need_text`, which without `rust-old/` raises
-  `SpecTextError` naming the tool line that asked. The one exception is `libm_model.py --lowerings` under
-  `BHAVA_SPEC=check`, which digests `rust-old/src` for SPEC_SHA256, behind the same guard.
+  `SpecTextError` naming the tool line that asked. The exceptions are `libm_model.py --lowerings`,
+  `text_ref.py --sites` and `rfc3339_ref.py --sites` under `BHAVA_SPEC=check`, which digest `rust-old/src` for
+  SPEC_SHA256, behind the same guard.
 
 **`BHAVA_SPEC`:** unset (the default), a fact answers from the record, and a call the record does not hold raises;
 this is the only mode that runs once `rust-old/` is gone. `check` reads `rust-old/` and requires the record's answer.
@@ -405,10 +426,12 @@ process asks.
 1. every fact equals a fresh reading of `rust-old/`: DIFFERS, MISSING and STALE are reported;
 2. the record's bytes are exactly what `--freeze` writes;
 3. each tool runs from the record in a view of the tree without `rust-old/`, to its end, asking only recorded facts:
-   `gen.py --check`, `rustsrc.py --self-test`, `rustsrc.py --report`, `libm_model.py --report` and
-   `libm_model.py --lowerings` (the libm_model tools need the corpus written and glibc);
-4. `BHAVA_SPEC=check libm_model.py --lowerings` runs in the tree itself, holding `rust-old/src` to SPEC_SHA256, which
-   no fact records.
+   `gen.py --check`, `rustsrc.py --self-test`, `rustsrc.py --report`, `libm_model.py --report`,
+   `libm_model.py --lowerings` (the libm_model tools need the corpus written and glibc), and from M0 part 2c
+   `gen_ucd.py --check`, `text_ref.py --sites` and `rfc3339_ref.py --sites`;
+4. `BHAVA_SPEC=check` `libm_model.py --lowerings`, `text_ref.py --sites` and `rfc3339_ref.py --sites` run in the tree
+   itself, holding `rust-old/src` to SPEC_SHA256, which no fact records (their tables were read off that text by
+   hand).
 
 It exits 0 with no difference, 1 with any, and 2 without `rust-old/` or the record; `--check` and `--freeze` act only
 on the tree they are in. A tool written later (the surface-parity tool, the Rust-test ledger) asks only facts and joins
@@ -476,3 +499,59 @@ Exit 0 ok; 1 a failed check, a self-test mismatch or a warning; 2 a usage error,
 a file that cannot be written, or a compile that fails or times out. `UPSTREAM(L11)`: the script, `src/f64/` and
 `tests/f64/` retire once generics take `f32`, fns return `: f32` and a constant can be chosen by the type argument,
 all at the pin. port-parity.md §8 has the numbers.
+
+## The text and time oracles (M0 part 2c)
+
+Most of bhava's risk is text and time (port plan §2). ADR 014 decides the forms; these three tools are the reference
+M1b's `ucd.cyr`, `text.cyr` and `time.cyr` are checked against. Each answers from the spec's facts only, runs without
+`rust-old/` (`spec_facts.py --check` runs it so), and reads Rust 1.100.0's and chrono 0.4.45's behavior off their source
+text, cited line by line in its docstring: nothing is built or run (ADR 008). port-parity.md §10–§12 has the numbers.
+
+**The Unicode version.** Rust 1.100's `char` and `str` methods are Unicode **18.0.0**: `core::char::UNICODE_VERSION`
+is `(18, 0, 0)` at the tag `1.100.0`. `gen_ucd.py` ties it to the spec through the fact `rustsrc.cargo_toml()`
+(`rust-version = "1.100"`, RUST_UNICODE) and refuses an MSRV it does not name. The stdlib's `lib/unicode` (17.0.0) and
+Python's `unicodedata` (16.0.0 here) are never read.
+
+**`gen_ucd.py`** reads `ucd/`'s nine extracts and refuses (a difference, exit 1) any whose bytes, provenance lines,
+counts or `# Total code points` line are not the recorded ones; every extract's sha256 is pinned, and `ucd/README.md`
+is checked against them. It builds, encoding-free:
+- White_Space, Alphabetic, N (Nd ∪ Nl ∪ No) and its parts, Cased, Case_Ignorable as merged ranges (1,564 in the five
+  tables M1b emits);
+- the lowercase map (1,508 entries) by Rust 1.100's table generator's rule (`unicode-table-generator/src/main.rs`):
+  field 13 where it differs from the code point, then an unconditional `SpecialCasing.txt` row in its place only when
+  the row's lowercase is not the code point itself; conditional rows skipped.
+
+Eight assertions hold the data to what ADR 014 and Rust's code assume: U+0130 → `0069 0307` the only lowercase longer
+than one code point; Final_Sigma the only language-free condition; every other unconditional row equal to field 13
+(the case where the two readings of the rule would differ is named); the ASCII facts; Rust's fast paths (through
+U+00A9, U+00B1, U+0084, and to_lower's Latin-1 rule) consistent with the tables; Cased defined as Lowercase ∪ Uppercase
+∪ Lt, as Rust's `is_cased` computes it; no surrogate or value past U+10FFFF; Σ's two lowercases. Reported, never gating
+(ADR 008): Rust 1.100's own table header counts, selah's recorded `is_alphanumeric` (858 ranges) and bijli's 25
+White_Space values. `--stats` gives the sizes M1b's encoding choice needs (ADR 014 Consequences: i64 arrays count as
+static data, string literals do not). `--write` and `src/ucd.cyr` land at M1b.
+
+**`text_ref.py`** is the second model (ADR 014 Text 5): it parses the same extracts with its own reader into per-code-
+point sets, never through `gen_ucd.py`. It transcribes, with their fast paths: the six char predicates;
+`char::to_lowercase` and `str::to_lowercase` (convert_while_ascii's chunks, then map_uppercase_sigma: skip every
+case-ignorable code point, then ask whether the next is cased, in both directions over the original text);
+`split_whitespace`, the trims, `lines`, `char_indices` and the pattern searchers (a char, a `[char; N]`, a `&str`, a
+closure); `{:.N}` (`fixed`: to_exact_fixed_str and dragon's format_exact), `{:0N}` (`pad_int`), the `{}` of a float
+(`display(x, width)`: to_shortest_str and dragon's format_shortest; the width is required, since an f32's digits differ
+at 64) and of an integer (`int_display`); and the UTF-8 decoder (`utf8_next`, one Utf8Chunks step: a code point, or −1
+and the maximal subpart's length; `from_utf8`, `from_utf8_lossy`, `utf8_error`).
+- `--sites` holds `rustsrc.text_method_sites()` and `str_pattern_sites()` (79 sites, 44 on text) and
+  `format_placeholders()` (74 placeholders, 21 numeric) to TEXT_SITES and FORMAT_SITES, each row's receiver or argument
+  type read by hand off `rust-old/src`, and requires each text row's model to exist; under `BHAVA_SPEC=check` it holds
+  `rust-old/src` to SPEC_SHA256.
+- `--agree` is probe P5's Python half: for every scalar value, the six predicates and the lowercase of both models.
+- The default self-test (806,576 checks, one process) samples the exhaustive sweeps; `--full` (22.4 million checks)
+  runs them on at most min(8, half the CPUs this process may use) workers, for the record.
+
+**`rfc3339_ref.py`** models chrono 0.4.45's `DateTime<Utc>` (ADR 014 Time 1–4) on `(secs, nanos)`, nanos in
+[0, 2·10⁹) and 10⁹ or more only at a second :59: Hinnant's civil dates; the writer (`write_rfc3339` with AutoSi and
+`Z`, any year); the relaxed reader item by item (chrono's scan helpers, Parsed's setters and builders, the offset's
+UTC range check selah leaves out), returning chrono's `ParseErrorKind` in chrono's check order with its Display text;
+the fields; `sub` (`signed_duration_since` with the leap-second rule, refusing in chrono's order) and `TimeDelta`'s
+`num_*`. White_Space comes from `ucd/WhiteSpace-18.0.0.txt`. `--sites` holds `rustsrc.chrono_sites()` (33),
+`datetime_ops()` (4) and `datetime_fields()` (6) to CHRONO_SITES, DATETIME_OPS and DATETIME_FIELDS. `--xcheck` compares
+selah 1.0.2's 1,169 recorded rows (chrono's own output from selah's Rust oracle), reported, never gating.

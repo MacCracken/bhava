@@ -104,8 +104,8 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
   - **D15:** 2.1.0's breaking "v3.0 deferred" items fold into 3.0; its model-accuracy items wait for 3.2.x.
   - **D16:** consumers first: traits at M2 (agnosai), then mood, identity and sentiment; the bridges last (M10).
   - **D17:** `scripts/oracle/spec_facts.py` freezes every fact the tooling reads from `rust-old/` at M0. *Done at M0
-    part 2b (2026-12-07): the record is `scripts/oracle/spec_facts.txt` (373 facts), which the tooling reads by
-    default; `BHAVA_SPEC=check` reads `rust-old/` instead and requires the record's answers, and
+    part 2b (2026-12-07): the record is `scripts/oracle/spec_facts.txt` (373 facts; 380 from 32 readers after M0
+    part 2c added the text and time sites), which the tooling reads by default; `BHAVA_SPEC=check` reads `rust-old/` instead and requires the record's answers, and
     `spec_facts.py --check` proves the record current while `rust-old/` exists.*
   - **D18:** M0 begins once sharira is tagged (met; see Context).
   - **D19:** secureyeoman stays on crates.io `bhava = "2"`; 2.1.0 is the final Rust release.

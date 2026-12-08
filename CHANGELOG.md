@@ -72,10 +72,42 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     `build/gen-f64/`. `UPSTREAM(L11)`.
   - **docs/development/port-parity.md** §5–§9 — the sweep, class F (1), D17, the generator, and the compiler facts
     measured at part 2b (of 18 mixed-precision forms in one probe only 3 warn; a CR with no LF after it hides code
-    after a comment); §10 (§5 before) lists what is not yet measured.
+    after a comment); §10 (§5 before; §13 since part 2c) lists what is not yet measured.
+
+- **port: M0 part 2c** (2026-12-07) — the text and time oracles (plan §5 step 5; ADR 014;
+  [port-parity.md](docs/development/port-parity.md) §10–§12; [scripts/oracle/README.md](scripts/oracle/README.md)):
+  - **scripts/oracle/ucd/** — Unicode **18.0.0**, Rust 1.100's version (confirmed from Rust 1.100.0's own library text:
+    `UNICODE_VERSION = (18, 0, 0)`, and its table generator's rules on these files give exactly the tables it ships):
+    nine extracts by jantu's method (White_Space, Alphabetic, Cased, Case_Ignorable, Nd, Nl, No; `SpecialCasing.txt`
+    whole; `UnicodeData.txt`'s 1,508 simple-lowercase rows), each naming its source's URL, line range and sha256.
+    `UPSTREAM(L3)`.
+  - **scripts/oracle/gen_ucd.py** — the Unicode table generator at M0 scope: verifies every extract byte for byte,
+    builds the White_Space, Alphabetic, N, Cased and Case_Ignorable ranges (1,564) and the lowercase map (1,508
+    entries) by Rust's generator's rule, and asserts the facts ADR 014 and Rust's fast paths rely on. `src/ucd.cyr`
+    comes at M1b, when its encoding is chosen from `--stats`.
+  - **scripts/oracle/text_ref.py** — the second, independent model of Rust 1.100's text: the char predicates,
+    `to_lowercase` with Final_Sigma, `split_whitespace`, the trims, `lines` and the pattern searchers, `{:.N}` and the
+    `{}` of floats (dragon's exact and shortest modes, transcribed), `{:0N}`, the integer `{}`, and the UTF-8 decoder.
+    `--sites` holds the spec's 79 text sites and 74 format placeholders to hand-read tables; `--agree` (P5's Python
+    half) compares both models over every scalar value.
+  - **scripts/oracle/rfc3339_ref.py** — chrono 0.4.45's `DateTime<Utc>` as 2.1.0 uses it: the RFC 3339 writer, the
+    relaxed reader with chrono's error kinds and check order, the fields, `signed_duration_since` with its leap-second
+    rule, and `TimeDelta`; `--sites` holds the spec's chrono sites, DateTime subtractions and fields; `--xcheck`
+    compares selah's 1,169 recorded chrono rows (all agree; never gating).
+  - **scripts/oracle/rustsrc.py** — seven new spec facts (text methods, text patterns, format specs, every format
+    placeholder with its argument, chrono sites, DateTime operations, DateTime fields); `spec_facts.txt` is 380 facts
+    from 32 readers, and `spec_facts.py --check` runs the three new tools without `rust-old/`.
+  - Verified adversarially against Rust 1.100.0's decoded tables (every scalar value, 0 differences), Rust's `flt2dec`
+    (`{:.N}`: 101 million calls; `{}`: 16.9 million values), its UTF-8 validator (every sequence up to 4 bytes), and
+    chrono's source (2,533 hand-derived reader inputs, 1.1 million fuzzed, the writer over the whole i64).
 
 ### Changed
 
+- **ADR 014** (M0 part 2c) — `time.cyr` takes two changes from selah's RFC 3339 reader, not one: selah accepts an
+  instant that an offset moves past chrono's range (`+262142-12-31T23:59:59-00:01`), which chrono refuses as
+  `Impossible`. Also the exact lowercase rule (Rust's table generator), `is_cased` as Lowercase ∪ Uppercase ∪ Lt, the
+  Final_Sigma skip rule, Rust's other fast paths, an open question on leap seconds after a second other than :59, and
+  corrected citations; ADR 009 row 16 to match.
 - **src/crf32.cyr** — `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` now quiet a signaling-NaN argument (`x + x`: sign and
   payload kept), as glibc 2.44, which 2.1.0 calls, does; they returned it unchanged, as the vendored kimiya code does.
   A quiet NaN is returned unchanged. Cost on finite arguments, interleaved A/B on x86_64 over ten runs on a shared

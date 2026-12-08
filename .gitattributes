@@ -1,3 +1,5 @@
 # cyrius.lock records the exact bytes of every lib/ file, so git must not convert their line
 # endings on checkout (core.autocrlf): `cyrius deps --verify` and `--locked` fail on a CRLF copy.
 lib/** -text
+# The Unicode extracts are held byte for byte to their sha256s (gen_ucd.py, text_ref.py): a CRLF copy fails.
+scripts/oracle/ucd/** -text

@@ -424,11 +424,153 @@ line hides the next line; both are corrected.
 **Also:** a per-item `private fn` does not compile (`public fn` does), and `cyrius lint` counts a line's characters,
 not its bytes.
 
-## 10. Not yet measured
+## 10. The Unicode tables: `gen_ucd.py` and the UCD 18.0.0 extracts (M0 part 2c, 2026-12-07)
 
-Probes P0 and P2–P12 (M0 part 3): the language facts re-checked (§9's forms with them), the midpoint scan committed,
-the memory soak, JSON, Unicode, the f32 drift (P6, its table into ADR 012), the cost of the library paths and the
+**The version.** Rust 1.100.0's library text (the `rust-lang/rust` tag `1.100.0`, fetched and read as text, never built)
+sets `core::char::UNICODE_VERSION` to `(18, 0, 0)` (`unicode_data.rs:148`, through `unicode/mod.rs:40` and
+`char/methods.rs:110`). The UCD 18.0.0 files (final, `https://www.unicode.org/Public/18.0.0/ucd/`, dated 2026-05-19 to
+2026-08-07) are the data that tag was built from: run through its table generator's rules
+(`src/tools/unicode-table-generator/src/main.rs:150–225`), they give exactly the tables `unicode_data.rs` ships, for
+Alphabetic, Case_Ignorable, Lowercase, Uppercase, Lt, N and White_Space, and the 1,482 non-ASCII entries of its
+`to_lower` map (a verifier's decoder of `skip_search`, `bitset_search`, the white_space map and `LOWERCASE_LUT`,
+transcribed in Python from the text, reproduces the file's own header counts first).
+
+**The extracts** (`scripts/oracle/ucd/`; jantu's method, ADR 014 Text 1). Each section keeps its source's lines 1–8 and
+names its section, line range, URL and the whole source's sha256; an independent check found every body byte-identical
+to its named range and every data line of the property anywhere in the source inside it:
+
+| Extract | Source, lines | Data lines | Code points |
+|---|---|---|---|
+| `WhiteSpace-18.0.0.txt` | `PropList.txt` 10–24 | 11 | 25 |
+| `Alphabetic-18.0.0.txt` | `DerivedCoreProperties.txt` 267–1491 | 1,220 | 160,254 |
+| `Cased-18.0.0.txt` | `DerivedCoreProperties.txt` 2900–3085 | 180 | 4,797 |
+| `CaseIgnorable-18.0.0.txt` | `DerivedCoreProperties.txt` 3089–3620 | 524 | 2,890 |
+| `Nd-18.0.0.txt` / `Nl-…` / `No-…` | `extracted/DerivedGeneralCategory.txt` 3371–3446 / 3450–3468 / 3472–3547 | 72 / 15 / 72 | 770 / 562 / 915 |
+| `SpecialCasing-18.0.0.txt` | the whole file, byte-identical | 120 rows (104 unconditional) | — |
+| `UnicodeDataLower-18.0.0.txt` | `UnicodeData.txt`'s rows with field 13 set | 1,508 rows (of 41,341) | — |
+
+**The tables** (`gen_ucd.py --check`, 0 differences; `--stats`): White_Space 10 merged ranges, Alphabetic 775, N 148
+(2,247 code points; equal to `UnicodeData.txt`'s Nd | Nl | No with its First/Last ranges expanded, as Rust's generator
+reads N), Cased 163, Case_Ignorable 468: 1,564 ranges in the five tables M1b emits, 25,024 B as i64 pairs; Alphabetic ∪
+N is 858 ranges, 161,939 code points. The lowercase map has 1,508 entries (1,482 above ASCII), one of them longer than
+one code point (U+0130 → `0069 0307`); as runs of one delta it is 194 runs.
+
+**What the data says** (each an assertion of `gen_ucd.py`, all true on 18.0.0):
+- SpecialCasing has 104 unconditional rows; U+0130's is the only one whose lowercase is longer than one code point, and
+  every other one equals field 13 (or the code point, where field 13 is empty). Its 16 conditional rows use After_I,
+  After_Soft_Dotted, Final_Sigma, More_Above and Not_Before_Dot, tagged `lt` 7, `tr` 4, `az` 4; Final_Sigma (U+03A3,
+  line 224) is the only language-free one. So the two readings of the lowercase rule ("the special row where there is
+  one", ADR 014's first text, and the generator's "only when it is not the code point itself") give the same map on
+  18.0.0.
+- Cased is Lowercase (2,740) ∪ Uppercase (2,026) ∪ Lt (31), pairwise disjoint: Rust's `is_cased` computes exactly that
+  union. 330 code points are both Cased and Case_Ignorable, in 27 ranges, 329 of them Lm and U+0345: Rust's Final_Sigma
+  skips them as case-ignorable, so none counts as cased.
+- No lowercase has three code points, so `str::to_lowercase`'s `[a, b, c]` arm (`alloc/src/str.rs:464`) is unreachable
+  at 18.0.0. Three lowercases grow from 2 to 3 UTF-8 bytes (U+0130, U+023A, U+023E); 25 shrink from 3 to 2 bytes and
+  U+212A from 3 to 1.
+- Rust's fast paths below U+0100 agree with the tables for all six predicates and `to_lower`.
+
+**Cross-checks** (all agree; none gates): selah's `src/ai_data.cyr` (rustc 1.100.0's `is_alphanumeric`, 858 ranges,
+161,939 code points), bijli's 25 White_Space values, and Rust 1.100's own table header counts (non-ASCII: White_Space 19
+in 8 ranges, Alphabetic 160,202 in 773, N 2,237 in 147, Case_Ignorable 2,885 in 463, Lowercase 2,714, Uppercase 2,000,
+Lt 31, `to_lower` 1,482). Over every scalar value (1,112,064), `gen_ucd.load()` and `text_ref.py` each give 0
+differences from Rust 1.100's decoded tables under its char methods' fast paths, and a third model built from the full
+UCD files agrees with both.
+
+**Hardening** (M0 part 2c's review): a byte changed anywhere in an extract or the README, a dropped or moved line, a
+wrong total, a CRLF, a BOM, a symlink or an extra file is refused; `--dump` refuses `src/`, `lib/`, `rust-old/`,
+`scripts/` and any file that is not an earlier dump; the parsers are ASCII-only (`re.A`), so Python's own Unicode tables
+decide nothing. The self-test has 239 checks; 17 single-fix reverts each fail it. `.gitattributes` marks
+`scripts/oracle/ucd/**` `-text`, since a CRLF checkout would fail every pinned sha256.
+
+## 11. Rust 1.100's text: `text_ref.py` (M0 part 2c, 2026-12-07)
+
+**Agreement.** `text_ref.py --agree`: `gen_ucd.py` and `text_ref.py`, built independently from the extracts, agree on
+every scalar value for the six predicates and the lowercase (0 differences, about 13 s in one process).
+`str_to_lowercase` against a transcription of `alloc/src/str.rs:441–473` and `:215–228` on Rust's decoded tables:
+3,336,192 strings, 0 differences. 2,692 hand-made edge cases, each decided from Rust's text (several Σ, Σ after ASCII
+prefixes of 0–40 bytes across the 16-byte chunks, every one of the 330 Cased ∩ Case_Ignorable code points in six Σ
+contexts, U+0130 in strings, the 25 White_Space values and their look-alikes, `[char; N]` and `&str` patterns, the empty
+needle, `lines` on bare `\r`): 0 failures. 1.5 million random comparisons against independent char-level models: 0
+differences.
+
+**Number text.**
+- `{:.N}` (`fixed`): Rust's output is the exact value rounded half to even (dragon's `format_exact`; Grisu's
+  `format_exact_opt` gives dragon's answer or none, and none on every exact tie). 101,376,238 calls (10⁶ uniform f64 and
+  f32 bit patterns, subnormals, 72,510 constructed ties, the specials, each at precisions 0..40, and the specials up to
+  65,535) against an integer exact model, a `decimal.Decimal` model and sharira's `rust_fixed` (Python's `%.*f` with the
+  sign kept): 0 mismatches. A negative value that rounds to zero keeps its `-`; every NaN is `NaN`.
+- `{}` of a float (`display`): dragon's `format_shortest` over decode's interval (inclusive for an even mantissa); an
+  exact tie goes to the larger digits (`dragon.rs:279`), where Python's `repr` goes to even (4,206 such f64 values
+  differ from `repr`, all ties). 16.9 million values (all f32 subnormals, every binade × trailing-zero count, 766,394
+  values whose interval ends on a short decimal) against an exact interval model: 0 differences; a transcription of
+  Grisu's `format_shortest_opt` agrees whenever it answers and gives up on all 2,310 ties tried. `rustsrc.display_float`
+  (MPFR read-back, M0 part 2a) agrees on 406,117 values and is compared on every self-test run. Exact ties of `display`
+  fall in the binades 2^-12..2^21 (f32) and 2^-25..2^50 (f64). bhava's four `{}` float sites are all f32.
+- `{:0N}` (`pad_int`): 1,047,306 checks against a transcription of `pad_integral` and Python's `0Nd`: 0 mismatches.
+
+**UTF-8.** `utf8_next`, `utf8_chunks`, `from_utf8_lossy`, `utf8_error` and `from_utf8` against transcriptions of
+`Utf8Chunks::next` (`str/lossy.rs`), `String::from_utf8_lossy` and `run_utf8_validation` (with its word-aligned ASCII
+path) and against Python's codec: every sequence of 1–3 bytes (16,843,008), every 4-byte sequence with lead F0–F4
+(83,886,080), 2.1 million random 4–8-byte ones and 60,000 longer ones at every alignment: 0 mismatches. Rust's
+maximal-subpart replacement is Python's `'replace'` everywhere tested. sharira's `_shar_utf8_next`, transcribed, equals
+`utf8_next` on 17,498,368 windows, as ADR 014 Text 3 assumes.
+
+**Sites.** `--sites`: 79 text sites (44 on text: str 35, String 5, char 4; the other 35 are `Iterator::find` 24, slice
+`contains` 6, Vec 4, a Range 1) and 74 format placeholders (text 34, a type's own Display 18, `fixed` 8, `int_display`
+7, `display` 4, `pad_int` 2, and macros.rs:23's `{:?}`, which no input reaches: all 27 `impl_display!` invocations list
+every variant). Every row was re-read by hand by a verifier; one receiver (sentiment.rs:394, `&str`, not `String`) was
+corrected.
+
+**Cost.** The default self-test is one process, about 14 s of CPU (806,576 checks); `--full` is 22,433,692 checks, 271 s
+of CPU in 39 s on 8 workers. The first version forked one worker per host CPU (16 here), ignoring the affinity mask; the
+pool is now min(8, half the CPUs this process may use).
+
+## 12. chrono 0.4.45: `rfc3339_ref.py` (M0 part 2c, 2026-12-07)
+
+**The reader.** 2,533 inputs, each with the result derived by hand from chrono's text (every White_Space code point and
+22 look-alikes at 33 positions, separators, 1–4-digit and signed years, year 0 and the range ends ±1, field limits, Feb
+29 in century years, leap seconds with offsets, fractions of 0–30 digits, `Z` / `z` / `UTC` in any case, offsets with
+and without colons, U+2212, out-of-range offsets, trailing input, non-ASCII digits): 0 differences. Expected: 752
+accepted, 1,357 Invalid, 192 OutOfRange, 138 TooLong, 98 TooShort, 11 Impossible. A second transcription of chrono on
+`str` slices agrees on 900,000 seeded grammar and mutation inputs and 200,000 raw strings. Only five kinds come out of
+`read()`: NotEnough and BadFormat cannot. chrono checks in this order: a setter's OutOfRange at its item, then TooLong,
+then the date's OutOfRange, then the offset's, then Impossible.
+
+**selah's reader differs from chrono in one class:** it accepts the 11 Impossible inputs, the instants an offset moves
+past chrono's range (`+262142-12-31T23:59:59-00:01`, `-262143-01-01T00:00:00+00:01`), and nothing else in the 2,533 or
+the 900,000. ADR 014 Time 2 now has `time.cyr` add that check.
+
+**The writer and civil dates.** An independent writer (from `formatting.rs`, civil dates from Python's ordinals):
+300,000 instants in years 1–9999 (also against `datetime.isoformat`), 300,000 leap seconds, 200,000 over chrono's range
+and 200,000 over the whole i64, and named years from −10,001 to +2³¹: byte-identical. All 1,140 of selah's recorded
+writes re-derived independently match. `civil_from_days` / `days_from_civil`: 7,300,003 days exhaustively near the edges
+and 2.2 million sampled, 0 failures. `MIN_SECS` −8,334,601,228,800 is −262143-01-01, `MAX_SECS` 8,210,266,876,799 is
+262142-12-31T23:59:59.
+
+**Differences.** `sub` against an independent model: 150,000 pairs over chrono's range (a leap second on either side in
+40% each), exact away from leap seconds and antisymmetric; chrono's own leap cases, its 7-row Time − Time table, and
+constructed ones hold. One quirk M1b must keep: `00:00:00.5` minus the previous day's `23:59:60.5` is 0 s, since the
+leap adjustment does not fire across midnight, so `apply_decay` sees no elapsed time there. Over the whole i64 some
+differences inside `TimeDelta`'s bounds are refused, because chrono first requires the days' part alone to fit
+`try_days`. `num_microseconds` is None past ±(2⁶³ − 1) µs, about 292,277 years, which is inside chrono's 524,285-year
+span: `apply_decay`'s millisecond fallback (mood/types.rs:329–330) is reachable between two valid times (MAX − MIN gives
+ms 16,544,868,105,599,000).
+
+**Sites and cross-check.** `--sites`: 33 chrono sites (18 imports, 4 `Utc::now` clock reads, 11 methods), 4 DateTime
+subtractions, 6 DateTime fields in 5 structs, each re-read by hand. `--xcheck`: selah 1.0.2's 1,169 recorded rows (1,140
+writes, 19 reads, 8 ParseError refusals, 2 non-string refusals) all agree; the file is identical at selah 1.0.0–1.0.2.
+The self-test has 1,581,446 checks (about 7 s).
+
+**Open for M1b and the maintainer.** chrono's type can hold a leap second after a second other than :59
+(`with_nanosecond`, or `from_local_datetime` at an offset that is not whole minutes); 2.1.0 never makes one, but a
+caller could pass one to an `_at` function, and `BhvTime` cannot hold it (ADR 014 Time 1, ADR 009 row 16's open items).
+
+## 13. Not yet measured
+
+Probes P0 and P2–P12 (M0 part 3): the language facts re-checked (§9's forms with them), the midpoint scan committed, the
+memory soak, JSON, Unicode (P5's Python half runs from M0 part 2c, §11: `text_ref.py --agree`; its Cyrius half comes
+with `ucd.cyr` and `text.cyr` at M1b), the f32 drift (P6, its table into ADR 012), the cost of the library paths and the
 eight primitives (P7; §5 has only the cost of the NaN test), the three-target gates (`scripts/gates.sh`), the bundle
-sizes and the static-data advisory (P9), `dyn BhvStore` (P10), `gen_f64.py` on curves.cyr (P11) and the seven
-dependency bundles (P12). Class F (1) of each module's rows is measured from M1a, by running its model under
-`as_2_1_0()`.
+sizes and the static-data advisory (P9), `dyn BhvStore` (P10), `gen_f64.py` on curves.cyr (P11) and the seven dependency
+bundles (P12). Class F (1) of each module's rows is measured from M1a, by running its model under `as_2_1_0()`.

@@ -6,7 +6,8 @@
 Nothing here compiles or runs Rust (ADR 008). The readers are sharira 2.1.1's scripts/oracle/rustsrc.py (jantu's,
 mastishk's and rasayan 2.0.1's validate.py before it), adapted to bhava's spec (the survey of M0 part 2a), plus the
 readers of the surface, the tests, the benches, the example and the bench record that sharira's surface_parity.py and
-rust_test_ledger.py (jantu's before them) keep in their own scripts (M0 part 2b).
+rust_test_ledger.py (jantu's before them) keep in their own scripts (M0 part 2b), and the text and time sites the text
+and RFC 3339 oracles account for (M0 part 2c; ADR 014).
 
 **The spec's facts (D17).** Every reader that reads rust-old/ is a spec fact (`@fact`, spec_facts.py): by default it
 answers from the record, scripts/oracle/spec_facts.txt, so the tooling runs once rust-old/ is gone; BHAVA_SPEC=check
@@ -15,10 +16,12 @@ record. A fact answers with data (names, numbers, small texts: an attribute, a n
 initializer, kept exact because the table and classifier readers split it), never a file's text. The readers that
 only transform an answer are not facts and run live: classification and milestones (scan_items), constant values
 (const_values), the literal check, clamp bounds and pairs, core constants' values, reachability (public_surface),
-doc-test names, the inventories. The 25 facts are `modules`, `module_files`, `lib_wiring`, `public_modules`,
+doc-test names, the inventories. The 32 facts are `modules`, `module_files`, `lib_wiring`, `public_modules`,
 `cargo_features`, `const_items`, `float_literal_sites`, `clamp_call_sites`, `clamp_or_calls`, `float_method_sites`,
 `core_const_sites`, `core_int_sites`, `code_lines`, `lib_code_lines`, `test_modules`, `public_items`, `rust_files`,
-`rust_tests`, `doc_fences`, `benches`, `bench_harness`, `examples`, `cargo_toml`, `bench_runs` and `bench_run`.
+`rust_tests`, `doc_fences`, `benches`, `bench_harness`, `examples`, `cargo_toml`, `bench_runs`, `bench_run`, and the
+text and time facts (M0 part 2c) `text_method_sites`, `str_pattern_sites`, `format_spec_sites`,
+`format_placeholders`, `chrono_sites`, `datetime_fields` and `datetime_ops`.
 
 **Text access.** The text accessors module_file, rust_text, module_src, module_code and doc_comment (and the private
 _source_files, _file_text and _bench_csv) read rust-old/ itself, through _spec_text and _spec_rs, which
@@ -58,6 +61,23 @@ self-test and --report, and libm_model.py's --report and --lowerings (that one a
   with its site, for gen.py's math rows.
 - **Core constants**: the `f32::` / `f64::` constants and `consts::` values the library code names, each with Rust
   core's own decimal text (or bit pattern, for NaN and the infinities) and its value per tier.
+- **Text and time** (M0 part 2c; ADR 014, D9, D10): the sites text_ref.py and rfc3339_ref.py account for, each a
+  (name, module, line), a placeholder or a field, so a tool's hand-read table can be held to them once rust-old/ is
+  gone. Name scans over module_code, which read no receiver's type: every call of a Unicode, UTF-8, char-boundary,
+  whitespace, line, case or number-text method (TEXT_METHODS; [u8] and BufRead share a few names, so the tool's
+  table classifies each receiver), `.name(` or a path (`str::trim`, `<str>::trim`); every call of a pattern-taking
+  str or String method (STR_PATTERN_METHODS: `find`, `contains`, `split`, … are Vec, iterator and Option methods
+  too, so the tool classifies each by hand); every import, path and CHRONO_METHODS call of chrono's API (`use
+  chrono::…`, `Utc::now`, `.num_milliseconds(`). Over module_src: every placeholder of a format string, escapes
+  decoded, with its spec (format_spec_sites: those with one, `{:.1}`, `{:02}`, `{:?}`) and the argument it formats
+  (format_placeholders: `{}` too, `self.0`, `.value`), and every struct field whose type mentions DateTime, with its
+  serde attributes and its struct's derives. Over module_code again: every operator, format use and non-chrono
+  method a DateTime operand meets (datetime_ops: `now - then`, `now < then`, `now.to_string()`). Refused: a macro
+  the format reader cannot classify, a placeholder with no argument, an unbound `Duration::` path, a renamed chrono
+  import, a chrono path through another prefix than chrono's root and modules (`prelude::Utc::now()` after `use
+  chrono::prelude;`) or a qualified path naming chrono's items (`<chrono::Utc as chrono::TimeZone>::…`), a
+  DateTime in an enum variant or a type alias, and any DateTime the code names that is no field, no parameter or
+  local typed `DateTime<…>`, and no path (a fn returning one, an `Option<DateTime<Utc>>` local).
 
 rustfmt's layout is assumed where noted, and every reader fails loudly (ValueError) on a shape it does not model, so a
 change in the spec cannot pass silently.
@@ -210,6 +230,40 @@ Interface (gen.py's and the other tools'; [fact] marks a recorded reader):
     inventory()                   the counts (files, code lines, tests, doc tests, benches by milestone, the
                                   surface by kind, serde types, …) that SPEC_FACTS['inventory'] freezes
 
+  text and time (D9, D10; ADR 014: text_ref.py's and rfc3339_ref.py's input). Each site answer is in module order,
+  then source order; a name scan reads no receiver's type
+    TEXT_METHODS, text_method_sites() [fact]   [(name, module, line)] of every call of a str / char / String / u8
+                                  / [u8] method whose result depends on Unicode tables, UTF-8 or UTF-16 decoding, a
+                                  char boundary, or whitespace, line, case, digit or number-text rules, by name
+                                  (`.name(`, `.name::<T>(`, and a `char::` / `str::` / `String::` / `u8::` path, or
+                                  `<str>::` / `<[u8]>::`: `.map(str::trim)`; a [u8] or BufRead call of a shared name
+                                  is recorded too): ('trim', 'monitor', 113)
+    STR_PATTERN_METHODS, str_pattern_sites() [fact]   [(name, module, line)] of every call of a pattern-taking str or
+                                  String method, by name only (`.find(` on an iterator is recorded too: the tool's
+                                  table classifies): ('rsplit_once', 'belief', 667)
+    FORMAT_MACROS, PLAIN_MACROS, format_spec_sites() [fact]   [(spec, module, line)] of every placeholder with a spec
+                                  in a format string: the format-string argument of a FORMAT_MACROS macro (std's;
+                                  tracing's message), in a macro_rules body too, and thiserror's `#[error("…")]`;
+                                  escapes decoded, `{{` / `}}` text, the line the placeholder's `{`'s: ('.1',
+                                  'spirit', 153). A macro in neither table is refused
+    format_placeholders() [fact]  [(spec, arg, module, line)] of every placeholder of those format strings, a spec or
+                                  not: the argument it formats as Rust resolves it (a positional or named argument's
+                                  text, an inline capture's name, a thiserror field '.value'): ('', '.value', 'error',
+                                  13), ('', 'self.0', 'types', 87); its rows with a spec are format_spec_sites'
+    CHRONO_METHODS, chrono_sites() [fact]   [(name, module, line)] of every import, path and CHRONO_METHODS call of
+                                  chrono's API: 'use:<leaf>' per `use chrono::…` leaf, '<Type>::<name>' per path
+                                  ('Utc::now'), '<name>' per method call ('num_milliseconds'; generic names such as
+                                  'timestamp' and 'second' by name). std::time::Duration's paths (storage.rs) are not
+                                  sites; a path through another prefix, or a qualified one naming chrono, is refused
+    datetime_fields() [fact]      [(module, struct, field, type_text, serde_attrs, derives)] of every struct field
+                                  whose type mentions DateTime: ('mood/types', 'EmotionalState', 'last_updated',
+                                  'DateTime<Utc>', '', 'Debug, Clone, Serialize, Deserialize'); serde_attrs is the
+                                  field's `#[serde(…)]` attributes, space-separated, '' if none
+    datetime_ops() [fact]         [(op, module, line)] of every operator, format use ('fmt') and method outside
+                                  CHRONO_METHODS ('to_string') applied to a DateTime operand (a parameter or local
+                                  typed `DateTime<…>`, a DateTime field's access or name, `Utc::now()`): ('-',
+                                  'belief', 192); any other DateTime the code names is refused
+
   other readers (sharira's, for the module milestones)
     matching(text, at), split_top(text, sep=",", angles=False), block(src, head), fn_body(src, name),
     struct_fields(body), struct_names(src, ty), default_fields(src, ty, names)
@@ -223,8 +277,10 @@ Interface (gen.py's and the other tools'; [fact] marks a recorded reader):
                                   item, the scalar consts' values per tier and generated names, the newtype values,
                                   the compile-time asserts, the float literals by form, the literal check, the
                                   clamp pairs with counts, the non-literal clamps, the core constants, the
-                                  inventories
-    SPEC_FACTS, self_test()       the spec's counts the self-test holds the readers to (bhava 2.1.0)
+                                  inventories, the text and time sites (per name; the placeholders per spec; the
+                                  DateTime fields and operations whole)
+    SPEC_FACTS, self_test()       the spec's counts the self-test holds the readers to (bhava 2.1.0); main prints
+                                  `rustsrc: self-test passes (<n> checks)` (267 at M0 part 2c)
 """
 import ast
 import collections
@@ -1348,6 +1404,996 @@ def clamp_pairs():
             groups.setdefault(key, []).append((c["module"], c["line"], c["fn"]))
     order = sorted(groups, key=lambda k: (-len(groups[k]), k[2], float(k[0]), float(k[1])))
     return {k: groups[k] for k in order}
+
+
+# ── text and time: the sites text_ref.py and rfc3339_ref.py account for (M0 part 2c; ADR 014, D9, D10) ──
+
+# The str, char, String, u8 and [u8] methods whose result depends on Unicode tables, UTF-8 (or UTF-16) decoding, a
+# char boundary, or the whitespace, line, case, digit or number-text rules, read off Rust 1.100.0's library text
+# (core/src/char/methods.rs and mod.rs, core/src/str/mod.rs and lossy.rs, core/src/slice/ascii.rs, alloc/src/str.rs and
+# string.rs; every `pub fn` of those files was diffed against this list and STR_PATTERN_METHODS, and the rest read no
+# text rule: pointers, lengths, capacity, unchecked slices, byte ranges, conversions that keep the bytes; core::str's
+# from_utf8 family, in converts.rs, is here by name). text_method_sites records each call by name, and no receiver is
+# read. Other types share some of these names ([u8]'s is_ascii,
+# eq_ignore_ascii_case, make_ascii_*, trim_ascii*, escape_ascii and as_ascii; BufRead's lines; a slice's split_at and
+# split_at_checked): such a call is recorded too, and text_ref.py's hand-read table classifies each site's receiver.
+# 1.100's unstable case and property names (to_titlecase, is_titlecase, case, is_cased, is_case_ignorable,
+# to_casefold_unnormalized, eq_ignore_case_unnormalized, is_assigned, …) are in it, so a use would be seen; Rust has no
+# stable case folding. Left out, as names every collection shares (a name scan would record every HashMap and Vec
+# call): a str's get, get_mut and get_unchecked (a slice by range, like `text[a..b]`, which str_pattern_sites' docstring
+# leaves out too), and String's char-boundary edits drain, truncate, insert, remove, pop, retain and split_off (Vec's
+# names; monitor.rs:209's `drain(..start)` cuts just after an ASCII terminator). Byte views (bytes, as_bytes, len) and
+# repeat read no text rule.
+TEXT_METHODS = (
+    "to_lowercase", "to_uppercase", "to_titlecase", "to_ascii_lowercase", "to_ascii_uppercase", "make_ascii_lowercase",
+    "make_ascii_uppercase", "eq_ignore_ascii_case", "to_casefold_unnormalized", "eq_ignore_case_unnormalized",
+    "is_alphanumeric", "is_alphabetic", "is_numeric", "is_whitespace", "is_lowercase", "is_uppercase", "is_titlecase",
+    "case", "is_cased", "is_case_ignorable", "is_control", "is_digit", "is_assigned", "is_default_ignorable",
+    "is_private_use",
+    "is_ascii", "is_ascii_alphabetic", "is_ascii_uppercase", "is_ascii_lowercase", "is_ascii_alphanumeric",
+    "is_ascii_digit", "is_ascii_octdigit", "is_ascii_hexdigit", "is_ascii_punctuation", "is_ascii_graphic",
+    "is_ascii_whitespace", "is_ascii_control", "as_ascii",
+    "split_whitespace", "split_ascii_whitespace", "trim", "trim_start", "trim_end", "trim_left", "trim_right",
+    "trim_ascii", "trim_ascii_start", "trim_ascii_end", "trim_matches", "trim_start_matches", "trim_end_matches",
+    "trim_left_matches", "trim_right_matches", "lines", "lines_any",
+    "chars", "char_indices", "into_chars", "len_utf8", "len_utf16", "encode_utf8", "encode_utf16", "is_char_boundary",
+    "floor_char_boundary", "ceil_char_boundary", "split_at", "split_at_checked", "split_at_mut",
+    "split_at_mut_checked", "to_digit", "from_digit", "from_u32", "from_u32_unchecked", "decode_utf16", "from_utf8",
+    "from_utf8_mut", "from_utf8_lossy", "from_utf8_lossy_owned", "into_utf8_lossy", "from_utf8_unchecked",
+    "from_utf8_unchecked_mut", "utf8_chunks", "from_utf16", "from_utf16_lossy", "from_utf16le", "from_utf16le_lossy",
+    "from_utf16be", "from_utf16be_lossy", "parse",
+    "escape_debug", "escape_default", "escape_unicode", "escape_ascii",
+)
+_TEXT_OWNERS = ("char", "str", "String", "u8", "[u8]")
+
+# The str and String methods that take a pattern (Rust 1.100.0: every `pub fn … <P: Pattern>` of core/src/str/mod.rs,
+# alloc/src/str.rs and alloc/src/string.rs; trim_matches and its kin are text only, in TEXT_METHODS), whose names Vec,
+# slice, iterator, Option and range methods share (`find`, `contains`, `split`, `starts_with`, …): str_pattern_sites
+# records every call by name, and text_ref.py's hand-read table says which are on text.
+STR_PATTERN_METHODS = ("contains", "starts_with", "ends_with", "find", "rfind", "matches", "rmatches", "match_indices",
+                       "rmatch_indices", "split", "rsplit", "split_inclusive", "split_terminator", "rsplit_terminator",
+                       "splitn", "rsplitn", "split_once", "rsplit_once", "strip_prefix", "strip_suffix",
+                       "strip_circumfix", "trim_prefix", "trim_suffix", "replace", "replacen", "remove_matches",
+                       "replace_first", "replace_last")
+_STR_OWNERS = ("str", "String")
+
+# chrono 0.4.45's methods (src/time_delta.rs, datetime/mod.rs, traits.rs, offset/mod.rs, offset/utc.rs, round.rs;
+# every `pub fn` of those files was diffed against this list): TimeDelta's readers, constructors and std conversions,
+# Timelike and Datelike, DateTime's own, TimeZone's, MappedLocalTime's (single, earliest, latest, and_*), and the
+# SubsecRound and DurationRound traits (round.rs; SubsecRound is in chrono::prelude). Left out are the names Rust's own
+# types share and that say nothing of time (abs, new, zero, checked_add, checked_sub, checked_mul, checked_div, from,
+# map, unwrap, offset, date, fmt, sum), and the operator and derive traits' methods (add, sub, add_assign, sub_assign,
+# mul, div, neg, cmp, partial_cmp, eq, hash, default, from_str, serialize, deserialize): an operator on a DateTime is
+# datetime_ops', and a derive is datetime_fields'. Several names are generic (timestamp, hour, second, time, format,
+# day, year, seconds, single, is_zero, fix): chrono_sites records them by name, and rfc3339_ref.py's hand-read table
+# says which are chrono's.
+CHRONO_METHODS = (
+    "num_weeks", "num_days", "num_hours", "num_minutes", "num_seconds", "num_milliseconds", "num_microseconds",
+    "num_nanoseconds", "subsec_nanos", "subsec_micros", "subsec_millis", "as_seconds_f32", "as_seconds_f64",
+    "weeks", "days", "hours", "minutes", "seconds", "milliseconds", "microseconds", "nanoseconds",
+    "try_weeks", "try_days", "try_hours", "try_minutes", "try_seconds", "try_milliseconds", "is_zero", "to_std",
+    "from_std", "max_value", "min_value",
+    "hour", "hour12", "minute", "second", "nanosecond", "num_seconds_from_midnight", "year", "year_ce", "month",
+    "month0", "day", "day0", "ordinal", "ordinal0", "weekday", "iso_week", "num_days_from_ce", "num_days_in_month",
+    "quarter", "years_since", "with_year", "with_month", "with_month0", "with_day", "with_day0", "with_ordinal",
+    "with_ordinal0", "with_hour", "with_minute", "with_second", "with_nanosecond", "with_time",
+    "timestamp", "timestamp_millis", "timestamp_micros", "timestamp_nanos", "timestamp_nanos_opt",
+    "timestamp_subsec_millis", "timestamp_subsec_micros", "timestamp_subsec_nanos", "signed_duration_since",
+    "with_timezone", "timezone", "naive_utc", "naive_local", "date_naive", "time", "fixed_offset", "to_utc",
+    "checked_add_signed", "checked_sub_signed", "checked_add_days", "checked_sub_days", "checked_add_months",
+    "checked_sub_months", "to_rfc3339", "to_rfc3339_opts", "to_rfc2822", "format", "format_with_items",
+    "format_localized", "format_localized_with_items", "parse_from_rfc3339", "parse_from_rfc2822", "parse_from_str",
+    "parse_and_remainder", "from_timestamp", "from_timestamp_opt", "from_timestamp_millis", "from_timestamp_micros",
+    "from_timestamp_nanos", "from_timestamp_secs", "from_naive_utc_and_offset", "from_utc", "from_local",
+    "timestamp_opt", "timestamp_millis_opt", "with_ymd_and_hms", "from_utc_datetime", "from_local_datetime",
+    "from_utc_date", "from_local_date", "datetime_from_str", "ymd", "ymd_opt", "yo", "yo_opt", "isoywd", "isoywd_opt",
+    "from_offset", "offset_from_utc_date", "offset_from_utc_datetime", "offset_from_local_date",
+    "offset_from_local_datetime", "fix", "single", "earliest", "latest", "and_time", "and_hms_opt",
+    "and_hms_milli_opt", "and_hms_micro_opt", "and_hms_nano_opt",
+    "trunc_subsecs", "round_subsecs", "duration_round", "duration_trunc", "duration_round_up",
+)
+# chrono's types and traits a path names (`Utc::now`, `chrono::Duration::hours`, `Datelike::ordinal0`): a path of one
+# of them names a CHRONO_METHODS name, `now` or `today`, or chrono_sites refuses it. `Duration` is chrono's (TimeDelta's
+# alias) or std::time's, told apart by its path (`std::time::Duration::from_secs`) or by the module's own `use`
+# (storage.rs's `use std::time::Duration;`: its paths are std's, never sites).
+_CHRONO_TYPES = ("Utc", "Local", "FixedOffset", "DateTime", "NaiveDateTime", "NaiveDate", "NaiveTime", "TimeDelta",
+                 "Duration", "Timelike", "Datelike", "TimeZone", "SubsecRound", "DurationRound")
+_CHRONO_TYPE_RE = re.compile(r"(?<![\w$])(" + "|".join(_CHRONO_TYPES) + r")\s*::")
+# The prefixes a chrono type's path may carry, whitespace removed: none (the module's `use`), the crate's root, and its
+# offset, naive and prelude modules. std's and core's `time::` mark std::time::Duration. Any other prefix (`prelude::`
+# after `use chrono::prelude;`, `crate::mood::`, `self::`) is refused: the path is not chrono's by its text.
+_CHRONO_PREFIXES = ("", "chrono::", "chrono::offset::", "chrono::naive::", "chrono::prelude::")
+_STD_TIME_PREFIXES = ("std::time::", "core::time::")
+_CHRONO_WORD = re.compile(r"\b(?:chrono|" + "|".join(_CHRONO_TYPES) + r")\b")
+# A field type naming another chrono type than DateTime: datetime_fields does not model it. A `chrono::` path to
+# DateTime or Utc (chrono::DateTime<chrono::offset::Utc>) is the modelled type and is read without its prefix first
+# (_CHRONO_QUALIFIED); any other `chrono` left is another chrono item.
+_OTHER_CHRONO = re.compile(r"\b(?:NaiveDateTime|NaiveDate|NaiveTime|TimeDelta|FixedOffset|Local|chrono)\b")
+_CHRONO_QUALIFIED = re.compile(r"(?<![\w$])(?:::\s*)?chrono\s*::\s*(?:(?:offset|prelude)\s*::\s*)?"
+                               r"(?=(?:DateTime|Utc)\b)")
+
+
+def _alt(names):
+    """A regex alternation of names, longest first (deterministic)."""
+    return "|".join(sorted(names, key=lambda s: (-len(s), s)))
+
+
+def _name_sites(code, names, owners=()):
+    """[(name, offset)] of code's calls of `names`: `.name(` (`.name::<T>(` too) and, for each of `owners`, a path
+    `owner::name` or `<owner>::name` (`<&owner>`, `<&mut owner>` too: a call or a fn value: `char::from_u32(..)`,
+    `.map(str::trim)`, `<str>::to_lowercase(s)`, `<[u8]>::is_ascii(b)`; `std::str::from_utf8` reads as
+    `str::from_utf8`), in source order; a range's end (`a..find(x)`) is no method call. code is masked (mask_literals),
+    so text inside a literal is never a site."""
+    alt = _alt(names)
+    found = [(m.group(1), m.start()) for m in re.finditer(rf"(?<!\.)\.\s*({alt})\s*(?:::\s*<[^<>()]*>\s*)?\(",
+                                                            code)]
+    if owners:
+        own = "|".join(re.escape(o) for o in sorted(owners, key=lambda s: (-len(s), s)))
+        path = rf"(?:(?<![\w$])(?:{own})|<\s*(?:&\s*(?:mut\s+)?)?(?:{own})\s*>)\s*::\s*({alt})\b"
+        found += [(m.group(1), m.start()) for m in re.finditer(path, code)]
+    return sorted(found, key=lambda x: x[1])
+
+
+def _sites_per_module(scan):
+    """[(name, module, line)] of scan(module) ([(name, offset)] in module_code's offsets) over every module, in module
+    order."""
+    out = []
+    for mod in modules():
+        code = module_code(mod)
+        out += [(name, mod, code.count("\n", 0, at) + 1) for name, at in scan(mod)]
+    return out
+
+
+@fact("rustsrc.text_method_sites")
+def text_method_sites():
+    """[(name, module, line)] of the library code's calls of TEXT_METHODS (`.name(`, and a `char::`, `str::`,
+    `String::`, `u8::` or `[u8]` path, `<str>::name` too), per module in module order, each in source order: the text
+    sites text_ref.py accounts for (ADR 014, D10). A name scan over module_code, which reads no receiver: a name that
+    [u8] or BufRead shares (is_ascii, trim_ascii, lines, split_at) is recorded on them too, and text_ref.py's table
+    classifies each receiver. A str's get and String's Vec-named edits are not recorded (TEXT_METHODS' comment)."""
+    return _sites_per_module(lambda mod: _name_sites(module_code(mod), TEXT_METHODS, _TEXT_OWNERS))
+
+
+@fact("rustsrc.str_pattern_sites")
+def str_pattern_sites():
+    """[(name, module, line)] of every call of STR_PATTERN_METHODS (`.name(`, and a `str::` or `String::` path,
+    `<str>::name` too), per module in module order, each in source order. A pure name scan over module_code: Vec,
+    slice, iterator, Option and range methods share these names, so most sites are not on text, and text_ref.py's
+    hand-read table classifies each. Byte slicing at a char boundary (`text[start..i]` after char_indices, and a str's
+    `get(range)`, a name every map and Vec shares) is not recorded."""
+    return _sites_per_module(lambda mod: _name_sites(module_code(mod), STR_PATTERN_METHODS, _STR_OWNERS))
+
+
+# The macros whose argument is a format string, with that argument's index (std's macros; tracing's take the first
+# argument that is a string literal, after their fields: 'tracing'). Every other macro the library code calls must be
+# in PLAIN_MACROS, which take none, or format_spec_sites refuses it.
+FORMAT_MACROS = {"format": 0, "format_args": 0, "print": 0, "println": 0, "eprint": 0, "eprintln": 0, "panic": 0,
+                 "unreachable": 0, "todo": 0, "unimplemented": 0, "write": 1, "writeln": 1, "assert": 1,
+                 "debug_assert": 1, "assert_eq": 2, "assert_ne": 2, "debug_assert_eq": 2, "debug_assert_ne": 2,
+                 "trace": "tracing", "debug": "tracing", "info": "tracing", "warn": "tracing", "error": "tracing"}
+PLAIN_MACROS = ("vec", "matches", "params", "impl_display", "concat", "stringify", "include_str", "env", "cfg", "line",
+                "file", "column", "module_path")
+_MACRO_USE = re.compile(r"(?<![\w$:])((?:::\s*)?(?:\w+\s*::\s*)*\w+)!\s*([({\[])")
+_ERROR_ATTR = re.compile(r"#\[\s*error\s*\(")
+_LIT_CODE = re.compile(r'r(#*)"[ \n]*"\1|"[ \n]*"')
+_TRACING_FIELD = re.compile(r"(?:[?%]\s*)?[\w.]+(?:\s*=\s*.+)?|(?:target|parent|name)\s*:.+", re.S)
+_ESCAPES = {"n": "\n", "r": "\r", "t": "\t", "\\": "\\", "0": "\0", "'": "'", '"': '"'}
+_FMT_ARG = re.compile(r"(?:\d+|[^\W\d]\w*)?")
+_FMT_SPEC = re.compile(r"(?:[^{}][<^>]|[<^>])?[+-]?#?0?(?:\d+\$?|[^\W\d]\w*\$)?"
+                       r"(?:\.(?P<prec>\d+\$?|[^\W\d]\w*\$|\*))?(?:\?|[xX]\?|[^\W\d]\w*)?", re.S)
+_NAMED_ARG = re.compile(r"([^\W\d]\w*)\s*=(?![=>])")
+
+
+def _str_units(lit):
+    """[(char, offset)] of a string literal's value, each char with the offset in `lit` (the literal's source text,
+    quotes included) of the text that wrote it: a raw string's contents as written; a string's escapes decoded (\\n,
+    \\r, \\t, \\\\, \\0, \\', \\", \\xNN up to 0x7F, \\u{…}; a backslash before a newline skips the newline and the
+    whitespace after it). A byte string, or any other escape, raises ValueError."""
+    m = re.fullmatch(r'r(#*)"(.*)"\1', lit, re.S)
+    if m:
+        return [(c, m.start(2) + k) for k, c in enumerate(m.group(2))]
+    if len(lit) < 2 or lit[0] != '"' or lit[-1] != '"':
+        raise ValueError(f"not a string literal: {lit[:40]!r}")
+    out, i, n = [], 1, len(lit) - 1
+    while i < n:
+        c = lit[i]
+        if c != "\\":
+            out.append((c, i))
+            i += 1
+            continue
+        e = lit[i + 1]
+        if e in _ESCAPES:
+            out.append((_ESCAPES[e], i))
+            i += 2
+        elif e == "x" and re.fullmatch(r"[0-7][0-9a-fA-F]", lit[i + 2:i + 4]):
+            out.append((chr(int(lit[i + 2:i + 4], 16)), i))
+            i += 4
+        elif e == "u" and re.match(r"\{[0-9a-fA-F][0-9a-fA-F_]*\}", lit[i + 2:]):
+            u = re.match(r"\{([0-9a-fA-F][0-9a-fA-F_]*)\}", lit[i + 2:])
+            digits = u.group(1).replace("_", "")
+            cp = int(digits, 16)
+            if len(digits) > 6 or cp > 0x10FFFF or 0xD800 <= cp <= 0xDFFF:
+                raise ValueError(f"escape \\u{{{u.group(1)}}} is no scalar value")
+            out.append((chr(cp), i))
+            i += 2 + u.end()
+        elif e in "\r\n":
+            i += 1
+            while i < n and lit[i] in " \t\r\n":
+                i += 1
+        else:
+            raise ValueError(f"escape \\{e} in {lit[:40]!r} is not modelled")
+    return out
+
+
+def _placeholders(units):
+    """[(argument, spec, star, offset)] of a format string's placeholders, from its units (_str_units): `{{` and `}}`
+    are escapes, a placeholder is `{` [argument] [`:` spec] `}`; argument is '' (implicit), an integer or an identifier
+    as written, spec the text after `:` ('' when none), star whether its precision is `.*` (it takes the next implicit
+    argument too), offset its `{`'s. A spec outside Rust's grammar (std::fmt: [[fill]align][sign]['#']['0'][width]
+    ['.' precision][type]), an argument that is not an integer or an identifier, and an unmatched `{` or `}` raise
+    ValueError."""
+    out, i, n = [], 0, len(units)
+    while i < n:
+        c = units[i][0]
+        if c in "{}" and i + 1 < n and units[i + 1][0] == c:
+            i += 2
+            continue
+        if c == "}":
+            raise ValueError("an unmatched `}` in a format string")
+        if c == "{":
+            j = i + 1
+            while j < n and units[j][0] not in "{}":
+                j += 1
+            if j >= n or units[j][0] != "}":
+                raise ValueError("an unterminated placeholder in a format string")
+            body = "".join(u[0] for u in units[i + 1:j])
+            arg, _, spec = body.partition(":")
+            sm = _FMT_SPEC.fullmatch(spec)
+            if not _FMT_ARG.fullmatch(arg) or not sm:
+                raise ValueError(f"placeholder {{{body}}} is outside Rust's format grammar")
+            out.append((arg, spec, sm.group("prec") == "*", units[i][1]))
+            i = j + 1
+            continue
+        i += 1
+    return out
+
+
+def _format_specs(units):
+    """[(spec, offset)] of a format string's placeholders that carry a spec (the text after `:`, non-empty): the
+    _placeholders with a spec, which raises on what it does not model."""
+    return [(spec, at) for _, spec, _, at in _placeholders(units) if spec]
+
+
+def _format_args(code, at, name, args):
+    """The span (a, b) of a macro call's format string among its argument spans, or None when it has none (writeln!(s),
+    assert!(c), a tracing event of fields only); a format-string position holding no string literal raises."""
+    rule = FORMAT_MACROS[name]
+    if rule == "tracing":
+        for a, b in args:
+            if _LIT_CODE.fullmatch(code[a:b]):
+                return a, b
+            if not _TRACING_FIELD.fullmatch(code[a:b]):
+                raise ValueError(f"{name}!'s argument {code[a:b][:40]!r} before its message is not a field")
+        return None
+    if len(args) <= rule:
+        return None
+    a, b = args[rule]
+    if not _LIT_CODE.fullmatch(code[a:b]):
+        raise ValueError(f"{name}!'s format string at offset {at} is not a string literal: {code[a:b][:40]!r}")
+    return a, b
+
+
+def _format_strings(src, code):
+    """[(a, b, rest, attr_end)] of one module's format strings, in source order: the string literal's span (a, b), the
+    spans of the arguments after it (rest), and, for a thiserror attribute, the offset after its `]` (else None).
+    Every call of a FORMAT_MACROS macro (path-qualified too: `tracing::warn!`; in a macro_rules body too) and every
+    thiserror `#[error("…")]` attribute, whose first argument is a format string. A macro in neither FORMAT_MACROS nor
+    PLAIN_MACROS raises."""
+    out = []
+    for m in _MACRO_USE.finditer(code):
+        name = re.sub(r"\s+", "", m.group(1)).split("::")[-1]
+        if name in PLAIN_MACROS:
+            continue
+        if name not in FORMAT_MACROS:
+            raise ValueError(f"macro {m.group(1)}! is in neither FORMAT_MACROS nor PLAIN_MACROS")
+        op = m.end() - 1
+        args = _split_spans(code, op + 1, matching(code, op), False)
+        span = _format_args(code, m.start(), name, args)
+        if span:
+            out.append((span[0], span[1], args[args.index(span) + 1:], None))
+    for m in _ERROR_ATTR.finditer(code):
+        op = m.end() - 1
+        args = _split_spans(code, op + 1, matching(code, op), False)
+        if not args or code[args[0][0]:args[0][1]] == "transparent":
+            continue
+        a, b = args[0]
+        if not _LIT_CODE.fullmatch(code[a:b]):
+            raise ValueError(f"#[error(…)] at offset {m.start()} has no format string: {code[a:b][:40]!r}")
+        out.append((a, b, args[1:], matching(code, m.start() + 1) + 1))
+    return sorted(out, key=lambda x: x[0])
+
+
+def _format_sites(src, code):
+    """[(spec, offset)] of one module's placeholders with a spec (format_spec_sites), in source order, over
+    _format_strings."""
+    out = [(spec, a + k) for a, b, _, _ in _format_strings(src, code)
+           for spec, k in _format_specs(_str_units(src[a:b]))]
+    return sorted(out, key=lambda x: x[1])
+
+
+_ERROR_OWNER = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:(struct|enum|union)\s+)?(\w+)\s*(?:<[^{(;]*>\s*)?")
+
+
+def _error_members(code, pos):
+    """The members of the variant or struct a thiserror attribute ending at pos is on (its other attributes,
+    visibility and `struct` keyword skipped): {'0', '1', …} of a tuple, its field names for braces, none for a unit
+    variant. An attribute on an enum or union, or on nothing a variant's grammar reads, raises."""
+    _, _, p = _attrs_at(code, code, pos, len(code))
+    m = _ERROR_OWNER.match(code, p)
+    if not m or m.group(1) in ("enum", "union"):
+        raise ValueError(f"#[error(…)] before offset {p} is on no variant or struct: {code[p:p + 40]!r}")
+    q = _skip_ws(code, m.end(), len(code))
+    if q >= len(code) or code[q] not in "({":
+        return set()
+    spans = _split_spans(code, q + 1, matching(code, q), True)
+    if code[q] == "(":
+        return {str(k) for k in range(len(spans))}
+    names = set()
+    for a, b in spans:
+        _, _, f = _attrs_at(code, code, a, b)
+        fm = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?(\w+)\s*:(?!:)").match(code, f, b)
+        if not fm:
+            raise ValueError(f"#[error(…)]'s field {code[a:b][:40]!r} is not modelled")
+        names.add(fm.group(1))
+    return names
+
+
+def _format_placeholders(src, code):
+    """[(spec, arg, offset, how)] of one module's placeholders (format_placeholders), in source order: the argument
+    each formats, as Rust's format_args! and thiserror resolve it. Implicit (`{}`) and indexed (`{0}`) placeholders
+    take the positional arguments after the format string, a `.*` precision the next implicit one first (a `N$` or
+    `name$` width or precision is the spec's text, no row); a name takes the named argument `name = expr` when there
+    is one, else it is an inline capture of that name. In a thiserror attribute, an index or a name that is a member
+    of its variant or struct is that field, written with thiserror's shorthand ('.0', '.value'). arg is the text,
+    normalized (_norm), and how says which: an argument's ('arg'), the captured name ('capture') or the field
+    ('field'). A placeholder with no argument to take raises."""
+    out = []
+    for a, b, rest, attr_end in _format_strings(src, code):
+        pos, named = [], {}
+        for sa, sb in rest:
+            nm = _NAMED_ARG.match(code, sa, sb)
+            if nm:
+                va = _skip_ws(code, nm.end(), sb)
+                named[nm.group(1)] = _norm(src[va:sb], code[va:sb])
+            else:
+                pos.append(_norm(src[sa:sb], code[sa:sb]))
+        members = set() if attr_end is None else _error_members(code, attr_end)
+        k = 0
+        for arg, spec, star, at in _placeholders(_str_units(src[a:b])):
+            if star:
+                if k >= len(pos):
+                    raise ValueError(f"placeholder {{{arg}:{spec}}} at offset {a + at}: no argument for its precision")
+                k += 1
+            how = "arg"
+            if arg == "":
+                if k >= len(pos):
+                    raise ValueError(f"placeholder {{:{spec}}} at offset {a + at}: no argument left for it")
+                value, k = pos[k], k + 1
+            elif arg in members and arg not in named:
+                value, how = "." + arg, "field"
+            elif arg.isdigit():
+                if int(arg) >= len(pos):
+                    raise ValueError(f"placeholder {{{arg}:{spec}}} at offset {a + at}: no argument {arg}")
+                value = pos[int(arg)]
+            elif arg in named:
+                value = named[arg]
+            else:
+                value, how = arg, "capture"
+            out.append((spec, value, a + at, how))
+    return sorted(out, key=lambda x: x[2])
+
+
+@fact("rustsrc.format_spec_sites")
+def format_spec_sites():
+    """[(spec, module, line)] of every placeholder with a format spec (`{:.1}` → '.1', `{x:02}` → '02', `{:?}` → '?')
+    in the library code's format strings: the string literal a format!, write!, writeln!, print!, println!, eprint!,
+    eprintln!, panic!, format_args!, assert! (and kin) or tracing macro takes as its format string, in a macro_rules
+    body too, and thiserror's `#[error("…")]`; read from module_src (literals intact, escapes decoded), per module in
+    module order, each in source order. `{{` and `}}` are escapes; a placeholder without a spec is not recorded here
+    (format_placeholders records every placeholder, with its argument). The line is the placeholder's `{`.
+    text_ref.py's {:.N} printer accounts for these sites (ADR 014, Text 4)."""
+    return _sites_per_module(lambda mod: _format_sites(module_src(mod), module_code(mod)))
+
+
+@fact("rustsrc.format_placeholders")
+def format_placeholders():
+    """[(spec, arg, module, line)] of every placeholder in the library code's format strings (format_spec_sites'
+    strings), with or without a spec: spec '' for Display (`{}`, `{name}`, `{0}`), and arg the argument it formats as
+    _format_placeholders resolves it: the expression's text ('self.0', 'members.len()', 'p.intensity'), an inline
+    capture's name ('layer'), or a thiserror field ('.value', '.0'). Per module in module order, each in source order;
+    the line is the placeholder's `{`. Its rows with a spec are format_spec_sites' (the self-test holds the two
+    together). The type of each argument is read by hand where a tool accounts for the text: an f32 or f64 `{}` is the
+    shortest form (display_float; fmtf.cyr), an integer's `{}` its decimal text (ADR 014, Text 4). tracing's fields
+    (`k = v`, `?v`, `%v`) are no placeholders and are not recorded: their text is the log's (D12)."""
+    out = []
+    for mod in modules():
+        code = module_code(mod)
+        out += [(spec, arg, mod, code.count("\n", 0, at) + 1)
+                for spec, arg, at, _ in _format_placeholders(module_src(mod), code)]
+    return out
+
+
+def _use_leaves(code, lo, hi, prefix=""):
+    """[(path, alias or None, offset)] of the leaves of the use tree code[lo:hi] (the text after `use`, without its
+    `;`): `a::{b, c::d as e}` → a::b, a::c::d as e; the path's whitespace removed, a leading `::` dropped."""
+    a = _skip_ws(code, lo, hi)
+    k = code.find("{", a, hi)
+    if k >= 0:
+        head = re.sub(r"\s+", "", code[a:k])
+        close = matching(code, k)
+        if code[close + 1:hi].strip() or not re.fullmatch(r"(?:::)?(?:\w+::)*", head):
+            raise ValueError(f"use tree {code[a:hi][:60]!r} is not modelled")
+        out = []
+        for sa, sb in _split_spans(code, k + 1, close, False):
+            out += _use_leaves(code, sa, sb, prefix + head)
+        return out
+    m = re.fullmatch(r"((?:::\s*)?(?:\w+\s*::\s*)*(?:\w+|\*))(?:\s+as\s+(\w+))?\s*", code[a:hi])
+    if not m:
+        raise ValueError(f"use tree {code[a:hi][:60]!r} is not modelled")
+    return [(re.sub(r"\s+", "", prefix + m.group(1)).removeprefix("::"), m.group(2), a)]
+
+
+def _uses(code):
+    """[(path, alias, offset, (start, end))] of every leaf of every `use` declaration in code (at any depth: a fn's own
+    `use` too), with its declaration's span."""
+    out = []
+    for m in re.finditer(r"(?<![\w$])use\s", code):
+        end = _end_semi(code, m.end(), len(code))
+        out += [(p, al, at, (m.start(), end)) for p, al, at in _use_leaves(code, m.end(), end)]
+    return out
+
+
+def _chrono_sites(code):
+    """[(name, offset)] of one module's uses of chrono's API (chrono_sites), in source order."""
+    uses = _uses(code)
+    found = []
+    for path, alias, at, _ in uses:
+        if path == "chrono" or path.startswith("chrono::"):
+            if alias:
+                raise ValueError(f"`use {path} as {alias}` at offset {at}: a renamed chrono item would hide its path "
+                                 f"calls from the scan")
+            found.append(("use:" + (path[len("chrono::"):] if path != "chrono" else "self"), at))
+    bound = {("std" if p in ("std::time::Duration", "core::time::Duration") else "chrono")
+             for p, al, _, _ in uses if (al or p.split("::")[-1]) == "Duration"
+             and p in ("std::time::Duration", "core::time::Duration", "chrono::Duration", "chrono::TimeDelta")}
+    spans = [s for _, _, _, s in uses]
+    for ty, name, at, prefix in _chrono_paths(code, spans):
+        if ty == "Duration" and prefix in _STD_TIME_PREFIXES:
+            continue
+        if prefix not in _CHRONO_PREFIXES:
+            raise ValueError(f"path {prefix}{ty}::{name} at offset {at}: the prefix `{prefix}` is not chrono's by its "
+                             f"text (one of {', '.join(repr(p) for p in _CHRONO_PREFIXES)}), so the path is not "
+                             f"modelled")
+        if ty == "Duration" and not prefix:
+            if len(bound) != 1:
+                raise ValueError(f"`Duration::{name}` at offset {at}: the module's `use` binds Duration to "
+                                 f"{sorted(bound) or 'nothing'}, not to one of std's or chrono's")
+            if bound == {"std"}:
+                continue
+        if name not in CHRONO_METHODS and name not in ("now", "today"):
+            raise ValueError(f"chrono path {ty}::{name} at offset {at} is not modelled")
+        found.append((f"{ty}::{name}", at))
+    found += _name_sites(code, CHRONO_METHODS)
+    return sorted(found, key=lambda x: x[1])
+
+
+def _angle_close(code, lt):
+    """The index of the `>` closing the `<` at lt (the `>` of `->` and `=>` not counted), or None when a `;`, `{` or
+    `}` comes first."""
+    depth = 0
+    for k in range(lt, len(code)):
+        c = code[k]
+        if c == "<":
+            depth += 1
+        elif c == ">" and code[k - 1] not in "-=":
+            depth -= 1
+            if depth == 0:
+                return k
+        elif c in ";{}":
+            return None
+    return None
+
+
+def _angle_start(code, gt):
+    """The index of the `<` the `>` at gt closes (as _angle_close, backwards), or None."""
+    depth = 0
+    for k in range(gt, -1, -1):
+        c = code[k]
+        if c == ">" and (k == 0 or code[k - 1] not in "-="):
+            depth += 1
+        elif c == "<":
+            depth -= 1
+            if depth == 0:
+                return k
+        elif c in ";{}":
+            return None
+    return None
+
+
+def _path_prefix(code, at):
+    """(start, prefix) of the path segments ending at `at`: ('chrono::offset::' with its whitespace removed, a leading
+    `::` dropped when a segment follows it), '' when none. A segment after a `>` (`<T as U>::`, `Vec<T>::`) or a lone
+    leading `::` gives the prefix `<…>::` or `::`, which no table holds."""
+    k, segs = at, ""
+    while True:
+        j = k
+        while j > 0 and code[j - 1].isspace():
+            j -= 1
+        if j < 2 or code[j - 2:j] != "::":
+            return k, segs
+        e = j - 2
+        while e > 0 and code[e - 1].isspace():
+            e -= 1
+        i = e
+        while i > 0 and (code[i - 1].isalnum() or code[i - 1] in "_$"):
+            i -= 1
+        if i == e:
+            if e > 0 and code[e - 1] == ">":
+                return e - 1, "<…>::" + segs
+            return (j - 2, segs) if segs else (j - 2, "::")
+        segs = code[i:e] + "::" + segs
+        k = i
+
+
+def _chrono_paths(code, spans):
+    """[(type, name, offset, prefix)] of every path of a chrono type or trait (_CHRONO_TYPES) in masked code outside
+    the `use` declarations' spans, in source order: `Utc::now` → ('Utc', 'now', its offset, ''),
+    `::chrono::offset::Utc::now` → ('Utc', 'now', the offset of its first `::`, 'chrono::offset::'), a turbofish
+    skipped (`DateTime::<Utc>::from_timestamp`); the offset is the path's first segment's. A type followed by `::` and
+    no name raises. So does a qualified or generic path whose angle brackets name a chrono item (`<chrono::Utc as
+    chrono::TimeZone>::timestamp_opt`, `<DateTime<Utc>>::from`, `DateTime<Utc>::MIN_UTC`): its type is not read from
+    its text. A turbofish of another type (`Vec::<DateTime<Utc>>::new`) only mentions one."""
+    out = []
+    for m in _CHRONO_TYPE_RE.finditer(code):
+        if any(a <= m.start() < b for a, b in spans):
+            continue
+        ty = m.group(1)
+        p = _skip_ws(code, m.end(), len(code))
+        if p < len(code) and code[p] == "<":
+            close = _angle_close(code, p)
+            nm = None if close is None else re.compile(r"\s*::\s*(\w+)\b").match(code, close + 1)
+        else:
+            nm = re.compile(r"(\w+)\b").match(code, p)
+        if not nm:
+            raise ValueError(f"path {ty}::{code[p:p + 20]!r} at offset {m.start()} is not modelled")
+        start, prefix = _path_prefix(code, m.start())
+        out.append((ty, nm.group(1), start, prefix))
+    for m in re.finditer(r">\s*::\s*\w", code):
+        gt = m.start()
+        if (gt > 0 and code[gt - 1] in "-=") or any(a <= gt < b for a, b in spans):
+            continue
+        lt = _angle_start(code, gt)
+        if lt is None or not _CHRONO_WORD.search(code, lt + 1, gt):
+            continue
+        j = lt
+        while j > 0 and code[j - 1].isspace():
+            j -= 1
+        if code[j - 2:j] == "::":
+            continue
+        i = j
+        while i > 0 and (code[i - 1].isalnum() or code[i - 1] == "_"):
+            i -= 1
+        if i < j and code[i:j] not in _CHRONO_TYPES:
+            continue
+        at = i if i < j else lt
+        raise ValueError(f"path `{_norm(code[at:gt + 1])}::…` at offset {at}: a qualified or generic path naming "
+                         f"chrono's items is not modelled")
+    return sorted(out, key=lambda x: x[2])
+
+
+@fact("rustsrc.chrono_sites")
+def chrono_sites():
+    """[(name, module, line)] of every import, path and CHRONO_METHODS call of chrono's API in the library code, per
+    module in module order, each in source order: each leaf of a `use chrono::…` declaration ('use:DateTime',
+    'use:Timelike'; a rename is refused, since it would hide its paths), every path of a chrono type or trait
+    ('Utc::now', 'Duration::hours', 'DateTime::from_timestamp', 'Datelike::ordinal0'; with no prefix, or through
+    `chrono::`, `::chrono::` or chrono's offset, naive or prelude module), and every `.name(` call of CHRONO_METHODS
+    ('num_milliseconds', 'timestamp', 'ordinal0'), by name: generic names (timestamp, hour, second, format, time,
+    single, is_zero) are recorded too, for rfc3339_ref.py's hand-read table. A type mention (`DateTime<Utc>`) is not a
+    site: a field's type is datetime_fields'. `Duration::` paths through std::time or core::time, or in a module whose
+    `use` binds Duration to std::time's (storage.rs's `Duration::from_secs`), are std's and not recorded; an unbound or
+    doubly bound `Duration::` path raises. Refused (unmodelled): a path of a chrono type through any other prefix
+    (`prelude::Utc::now()` after `use chrono::prelude;`, `crate::mood::Utc::now()`), a qualified or generic path whose
+    angle brackets name a chrono item (`<chrono::Utc as chrono::TimeZone>::timestamp_opt`), and a path to a name
+    outside CHRONO_METHODS, `now` and `today`. What a DateTime value meets beyond these (an operator, a format argument,
+    a method outside CHRONO_METHODS: `now - then`, `now < then`, `now.to_string()`) is datetime_ops'."""
+    return _sites_per_module(lambda mod: _chrono_sites(module_code(mod)))
+
+
+def _items_with_locals(src, code):
+    """The items of a module (_items), with the structs, enums and unions declared in its fns' bodies (walked as
+    items: kind, name, attrs, body, …)."""
+    raw = _items(src, code)
+    line_of = _line_index(code)
+    for fn in [x for x in raw if x["kind"] == "fn" and x["body"]]:
+        o, c = fn["body"]
+        for m in _LOCAL_TYPE.finditer(code, o + 1, c):
+            k, ch = _end_head(code, m.end(), c)
+            _walk(src, code, m.start(), matching(code, k) + 1 if ch == "{" else k + 1,
+                  {"cfg": fn["cfg"], "mods": fn["mods"], "impl": None, "trait": None}, raw, line_of)
+    return raw
+
+
+def _datetime_fields(module, src, code):
+    """[(module, struct, field, type_text, serde_attrs, derives)] of one module's struct fields whose type mentions
+    DateTime (datetime_fields), in source order."""
+    raw = _items_with_locals(src, code)
+    line_of = _line_index(code)
+    chrono_duration = any(p in ("chrono::Duration", "chrono::TimeDelta", "chrono::*", "chrono::prelude::*")
+                          for p, _, _, _ in _uses(code))
+    out = []
+    for it in sorted(raw, key=lambda x: x["at"]):
+        kind = it["kind"]
+        if kind == "type" and re.search(r"\bDateTime\b", it["sig"]):
+            raise ValueError(f"{module}:{it['line']}: a type alias of DateTime is not modelled")
+        if kind == "enum" and it["body"]:
+            for v in _members(src, code, it["body"][0] + 1, it["body"][1], False, line_of, it, "variant", it["name"]):
+                if re.search(r"\bDateTime\b", v["sig"]):
+                    raise ValueError(f"{module}:{v['line']}: a DateTime in enum variant {it['name']}::{v['name']} is "
+                                     f"not modelled")
+        if kind not in ("struct", "union"):
+            continue
+        if it["body"]:
+            fields = _members(src, code, it["body"][0] + 1, it["body"][1], True, line_of, it, "field", it["name"])
+        else:
+            po = code.find("(", it["at"], it["head_end"])
+            fields = [] if po < 0 else _members(src, code, po + 1, matching(code, po), True, line_of, it, "field",
+                                                it["name"], tuple_fields=True)
+        for f in fields:
+            named = r"\w+\s*:\s*" if not f["name"].isdigit() else ""
+            ty = re.fullmatch(r"(?:pub(?:\([^)]*\))?\s+)?" + named + r"(.+)", f["sig"], re.S).group(1)
+            bare = _CHRONO_QUALIFIED.sub("", ty)
+            if _OTHER_CHRONO.search(bare) or (chrono_duration and re.search(r"\bDuration\b", ty)):
+                raise ValueError(f"{module}:{f['line']}: field {it['name']}.{f['name']}: {ty} is not modelled")
+            if not re.search(r"\bDateTime\b", ty):
+                continue
+            if f.get("cfg"):
+                raise ValueError(f"{module}:{f['line']}: a cfg-gated DateTime field is not modelled")
+            sattrs = it["attrs"]
+            if any(a.startswith("serde(") or ("derive" in a and not a.startswith("derive(")) or
+                   ("serde" in a and not a.startswith("derive(")) for a in sattrs):
+                raise ValueError(f"{module}:{it['line']}: struct {it['name']}'s attributes {sattrs} are not modelled "
+                                 f"(a struct-level serde attribute or a cfg_attr derive)")
+            fattrs = f.get("attrs", [])
+            if any("serde" in a and not a.startswith("serde(") for a in fattrs):
+                raise ValueError(f"{module}:{f['line']}: field {it['name']}.{f['name']}'s attributes {fattrs} are not "
+                                 f"modelled")
+            derives = ", ".join(a[len("derive("):-1] for a in sattrs if a.startswith("derive("))
+            serde = " ".join(f"#[{a}]" for a in fattrs if a.startswith("serde("))
+            out.append((module, it["name"], f["name"], ty, serde, derives))
+    return out
+
+
+@fact("rustsrc.datetime_fields")
+def datetime_fields():
+    """[(module, struct, field, type_text, serde_attrs, derives)] of every struct field of the library code whose type
+    mentions DateTime (`DateTime<Utc>`, `Option<DateTime<Utc>>`, `Vec<…>`; a struct declared in a fn body too), per
+    module in module order, each in source order: type_text normalized (_norm), serde_attrs the field's `#[serde(…)]`
+    attributes as written, normalized ('' if none), derives its struct's derive list, normalized ('Debug, Clone,
+    Serialize, Deserialize'). chrono's serde writes and reads these fields as RFC 3339 (ADR 014, Time 2), so
+    rfc3339_ref.py accounts for each. A `chrono::` path to DateTime or Utc (`chrono::DateTime<chrono::Utc>`, through
+    chrono's offset or prelude module too) is the modelled type, recorded as written. Refused (unmodelled): a DateTime
+    in an enum variant or a type alias, a field of another chrono type (NaiveDateTime, NaiveDate, NaiveTime, TimeDelta,
+    chrono's Duration, FixedOffset, Local, or any other `chrono::` path), a cfg-gated DateTime field, a struct-level
+    serde attribute or a cfg_attr derive on a struct holding one. A DateTime outside a field (a parameter, a local) is
+    not a field: datetime_ops reads those."""
+    return [row for mod in modules() for row in _datetime_fields(mod, module_src(mod), module_code(mod))]
+
+
+
+
+# ── DateTime operations: what a DateTime value meets beyond chrono's API ──
+
+_DT_PATH = r"(?:(?:::\s*)?chrono\s*::\s*(?:(?:offset|prelude)\s*::\s*)?)?"
+# A binding typed as a DateTime: a fn parameter, a `let` or a closure parameter, `name: DateTime<…>` (by reference
+# too; through a chrono:: path too). Group 2 is its `DateTime`.
+_DT_BIND = re.compile(r"(?<![\w$.])(?:mut\s+)?([^\W\d]\w*)\s*:(?!:)\s*(?:&\s*(?:'\w+\s+)?(?:mut\s+)?)?" + _DT_PATH
+                      + r"(DateTime)\s*<[^<>]*>(?![\w<>])")
+_UTC_NOW = re.compile(r"(?<![\w$:])" + _DT_PATH + r"Utc\s*::\s*now\s*\(\s*\)")
+_FN_ITEM = re.compile(r"(?<![\w$])fn\s+([^\W\d]\w*)")
+_LET = re.compile(r"(?<![\w$])let\s+(?:mut\s+)?([^\W\d]\w*)\s*=(?![=>])")
+_METHOD_AFTER = re.compile(r"\s*\.\s*([^\W\d]\w*)\s*(?:::\s*<[^<>]*>\s*)?\(")
+# Longest first, so `..=` is never read as `..` and `<=` never as `<`.
+_DT_OPERATORS = ("..=", "..", "<=", ">=", "==", "!=", "+=", "-=", "<", ">", "+", "-")
+_KEYWORDS = ("if", "while", "match", "return", "in", "else", "let", "move", "break", "for", "loop", "await", "yield",
+             "as", "mut", "ref", "where", "unsafe")
+
+
+def _open_of(code, close):
+    """The index of the bracket the `)`, `]` or `}` at close closes (masked code), scanning back."""
+    pair = {")": "(", "]": "[", "}": "{"}[code[close]]
+    depth = 0
+    for k in range(close, -1, -1):
+        if code[k] == code[close]:
+            depth += 1
+        elif code[k] == pair:
+            depth -= 1
+            if depth == 0:
+                return k
+    raise ValueError("unbalanced bracket")
+
+
+def _back_ws(code, k):
+    while k > 0 and code[k - 1].isspace():
+        k -= 1
+    return k
+
+
+def _word_before(code, k):
+    """The identifier ending at k (whitespace before k skipped), or ''."""
+    j = _back_ws(code, k)
+    i = j
+    while i > 0 and (code[i - 1].isalnum() or code[i - 1] in "_$"):
+        i -= 1
+    return code[i:j]
+
+
+def _chain_start(code, dot):
+    """The start of the postfix chain (`self.beliefs[i]`, `f(x)`, `b`) whose member the `.` at dot reads."""
+    k = dot
+    while True:
+        j = _back_ws(code, k)
+        if j > 0 and code[j - 1] in ")]":
+            k = _open_of(code, j - 1)
+            continue
+        i = j
+        while i > 0 and (code[i - 1].isalnum() or code[i - 1] in "_$"):
+            i -= 1
+        if i == j:
+            return k
+        k = i
+        h = _back_ws(code, k)
+        if h > 0 and code[h - 1] == ".":
+            k = h - 1
+        elif h > 1 and code[h - 2:h] == "::":
+            k = h - 2
+        else:
+            return k
+
+
+def _op_after(code, e):
+    """(operator, offset) of the binary operator after an operand ending at e (whitespace skipped), or None: `->`,
+    `=>`, `<<`, `>>`, `<<=`, `>>=` and `=` are none."""
+    k = _skip_ws(code, e, len(code))
+    for op in _DT_OPERATORS:
+        if code.startswith(op, k):
+            nxt = code[k + len(op):k + len(op) + 1]
+            if (op in ("<", ">") and nxt in ("<", ">")) or (op == "-" and nxt == ">"):
+                return None
+            return op, k
+    return None
+
+
+def _op_before(code, s):
+    """(operator, offset) of the binary operator before an operand starting at s, or None: a unary `-`, `->`, `=>`
+    and a shift are none; `..` and `..=` count with no left operand (`..now`)."""
+    j = _back_ws(code, s)
+    for op in _DT_OPERATORS:
+        k = j - len(op)
+        if k < 0 or code[k:j] != op:
+            continue
+        prev = code[k - 1] if k > 0 else ""
+        if (op in ("<", ">") and prev in ("<", ">", "-", "=")) or (op == "<=" and prev == "<") or \
+                (op == ">=" and prev == ">") or (op == ".." and prev == "."):
+            return None
+        if op not in ("..", "..="):
+            h = _back_ws(code, k)
+            if h == 0 or not (code[h - 1].isalnum() or code[h - 1] in "_)]'\"") or \
+                    _word_before(code, h) in _KEYWORDS:
+                return None
+        return op, k
+    return None
+
+
+def _format_values(code):
+    """{(a, b)} of the spans of the values one module's format macros format (masked code): each argument after a
+    format string (a named one's value), and each field value of a tracing event (`k = v`, `?v`, `%v`, `v`), with a
+    leading `&`, `*`, `?`, `%` or `mut` skipped."""
+    out = set()
+    for m in _MACRO_USE.finditer(code):
+        name = re.sub(r"\s+", "", m.group(1)).split("::")[-1]
+        if name not in FORMAT_MACROS:
+            continue
+        op = m.end() - 1
+        args = _split_spans(code, op + 1, matching(code, op), False)
+        span = _format_args(code, m.start(), name, args)
+        k = args.index(span) if span else len(args)
+        vals = list(args[k + 1:])
+        if FORMAT_MACROS[name] == "tracing":
+            vals += [s for s in args[:k] if not re.match(r"(?:target|parent|name)\s*:(?!:)", code[s[0]:s[1]])]
+        for a, b in vals:
+            nm = _NAMED_ARG.match(code, a, b)
+            if nm:
+                a = nm.end()
+            while True:
+                a = _skip_ws(code, a, b)
+                if a < b and code[a] in "&*?%":
+                    a += 1
+                elif re.match(r"mut\s", code[a:a + 4]):
+                    a += 3
+                else:
+                    break
+            out.add((a, b))
+    return out
+
+
+def _dt_names(code, lo, hi, skip):
+    """{name: [offsets of their `DateTime`]} of the bindings typed as a DateTime in code[lo:hi] (_DT_BIND), the spans
+    in `skip` (struct and union declarations) left out."""
+    names = {}
+    for m in _DT_BIND.finditer(code, lo, hi):
+        if not any(a <= m.start() < b for a, b in skip):
+            names.setdefault(m.group(1), []).append(m.start(2))
+    return names
+
+
+def _dt_operand(text, names, fields):
+    """Whether an expression's masked text is a DateTime operand: a name typed as one, a field access whose last member
+    is a DateTime field's name, or `Utc::now()` (a leading `&`, `*` or `mut` and a trailing `.clone()` dropped)."""
+    t = re.sub(r"\s+", " ", text).strip()
+    t = re.sub(r"^(?:[&*]\s*|mut\s+)+", "", t).replace(" ", "")
+    while t.endswith(".clone()"):
+        t = t[:-len(".clone()")]
+    if t in names or _UTC_NOW.fullmatch(t):
+        return True
+    m = re.fullmatch(r"[\w$.\[\]()]*\.([^\W\d]\w*)", t)
+    return bool(m and m.group(1) in fields)
+
+
+def _dt_uses(code, s, e, hi, values):
+    """[(op, offset)] of what the DateTime operand code[s:e] meets: a method outside CHRONO_METHODS (its name; a
+    `.clone()` is the operand again; with a method called, an operator beside the chain is its result's), else a
+    binary operator on either side, and a format macro's or tracing event's argument ('fmt'). Parentheses holding the
+    operand alone are its own."""
+    while True:
+        ps, ne = _back_ws(code, s), _skip_ws(code, e, hi)
+        word = _word_before(code, ps - 1) if ps > 0 else ""
+        h = _back_ws(code, ps - 1) if ps > 0 else 0
+        call = h > 0 and (code[h - 1] in ")]>!" or (word and word not in _KEYWORDS))
+        if ps > 0 and code[ps - 1] == "(" and ne < hi and code[ne] == ")" and not call:
+            s, e = ps - 1, ne + 1
+            continue
+        break
+    out = []
+    method = None
+    while True:
+        mm = _METHOD_AFTER.match(code, e)
+        if not mm or mm.group(1) != "clone":
+            method = mm
+            break
+        e = matching(code, mm.end() - 1) + 1
+    if method:
+        if method.group(1) not in CHRONO_METHODS:
+            out.append((method.group(1), method.start(1)))
+        return out
+    op = _op_after(code, e)
+    if op:
+        out.append(op)
+    ps = s
+    while True:
+        h = _back_ws(code, ps)
+        if h > 0 and code[h - 1] in "&*":
+            ps = h - 1
+        elif _word_before(code, h) == "mut":
+            ps = _back_ws(code, h) - 3
+        else:
+            break
+    op = _op_before(code, ps)
+    if op:
+        out.append(op)
+    if (s, e) in values:
+        out.append(("fmt", s))
+    return out
+
+
+def _datetime_ops(module, src, code, fields):
+    """[(op, offset)] of one module's operations on a DateTime operand (datetime_ops), in source order. fields: the
+    names of the library code's `DateTime<…>` fields."""
+    raw = _items_with_locals(src, code)
+    line_of = _line_index(code)
+    skip = [(it["at"], (it["body"][1] if it["body"] else it["head_end"]) + 1) for it in raw
+            if it["kind"] in ("struct", "union")]
+    uses = [s for _, _, _, s in _uses(code)]
+    fns = []
+    for m in _FN_ITEM.finditer(code):
+        p = _skip_ws(code, m.end(), len(code))
+        if code.startswith("<", p):
+            q = _angle_close(code, p)
+            if q is None:
+                raise ValueError(f"{module}:{line_of(m.start())}: fn {m.group(1)}'s generics are not modelled")
+            p = _skip_ws(code, q + 1, len(code))
+        if not code.startswith("(", p):
+            raise ValueError(f"{module}:{line_of(m.start())}: fn {m.group(1)} has no parameter list")
+        close = matching(code, p)
+        k, ch = _end_head(code, close + 1, len(code))
+        if re.search(r"\bDateTime\b", code[close + 1:k]):
+            raise ValueError(f"{module}:{line_of(m.start())}: fn {m.group(1)} returns or bounds a DateTime, so its "
+                             f"callers' operands would not be read: not modelled")
+        fns.append((m.start(), k, matching(code, k) if ch == "{" else k))
+    # Every DateTime the code names is a binding typed `DateTime<…>`, a struct or union's field (datetime_fields), a
+    # path's (chrono_sites), or in a `use`: nothing else makes a DateTime value the operand scan could not see.
+    bound = {at for lo, _, hi in fns for ats in _dt_names(code, lo, hi, skip).values() for at in ats}
+    for m in re.finditer(r"\bDateTime\b", code):
+        at = m.start()
+        if at in bound or any(a <= at < b for a, b in skip + uses) or re.match(r"DateTime\s*::", code[at:at + 40]):
+            continue
+        raise ValueError(f"{module}:{line_of(at)}: the DateTime in {_norm(code[max(0, at - 30):at + 30])!r} is no "
+                         f"parameter, local or field typed `DateTime<…>`, nor a path: not modelled")
+    values = _format_values(code)
+    captures = [(arg, at) for _, arg, at, how in _format_placeholders(src, code) if how == "capture"]
+    found = {}
+    for lo, k, hi in fns:
+        if hi == k:
+            continue
+        names = _dt_names(code, lo, hi, skip)
+        for f in fields:
+            names.setdefault(f, [])
+        changed = True
+        while changed:
+            changed = False
+            for m in _LET.finditer(code, k, hi):
+                semi = _end_semi_or_none(code, m.end(), hi) or hi
+                if m.group(1) not in names and _dt_operand(code[m.end():semi], names, fields):
+                    names[m.group(1)] = []
+                    changed = True
+        atoms = []
+        if names:
+            for m in re.compile(rf"(?<![\w$.])(?<!::)(?:{_alt(names)})\b").finditer(code, k, hi):
+                if not re.match(r"\s*(?:\(|!|::|:(?!:))", code[m.end():m.end() + 4]):
+                    atoms.append((m.start(), m.end()))
+        if fields:
+            for m in re.compile(rf"\.\s*(?:{_alt(fields)})\b(?!\s*(?:\(|::|!))").finditer(code, k, hi):
+                atoms.append((_chain_start(code, m.start()), m.end()))
+        atoms += [(m.start(), m.end()) for m in _UTC_NOW.finditer(code, k, hi)]
+        for s, e in atoms:
+            if not any(a <= s < b for a, b in skip):
+                for op in _dt_uses(code, s, e, hi, values):
+                    found[op] = True
+        for arg, at in captures:
+            if k < at < hi and arg in names:
+                found[("fmt", at)] = True
+    return sorted(found, key=lambda x: x[1])
+
+
+@fact("rustsrc.datetime_ops")
+def datetime_ops():
+    """[(op, module, line)] of everything the library code does to a DateTime operand beyond chrono_sites' imports,
+    paths and CHRONO_METHODS calls, per module in module order, each in source order: a binary operator on either side
+    ('-', '+', '<', '<=', '==', '+=', '..', …: `now - self.last_updated`, `now < then`), a method outside
+    CHRONO_METHODS (its name: 'to_string', the Display text that is not RFC 3339; 'cmp', 'max'; a `.clone()` is the
+    operand again), and a format argument, a tracing field or an inline capture (`{now}`) ('fmt'). A DateTime operand
+    is a parameter, `let` or closure parameter typed `DateTime<…>` (by reference too), a `let` bound to an operand, a
+    field access whose last member is the name of a `DateTime<…>` field of datetime_fields, a bare name that is such a
+    field's (a field destructured by shorthand, `let Belief { formed_at, .. } = b;`), or `Utc::now()`, each alone in
+    its parentheses. A field's name counts by name alone: a same-named field or local of another type is recorded too,
+    and the tool's table classifies it. Refused (unmodelled): any other DateTime the code names (a fn returning one, an
+    `Option<DateTime<…>>` parameter or local, a turbofish, an impl header) and a DateTime field of another type than
+    `DateTime<…>`; with those refused, a DateTime value comes from these operands or from a chrono path or method
+    (chrono_sites, whose result is not followed). Not followed either: an operand passed to a fn (a bhava fn's
+    parameter is typed, and read there; a generic or std fn's is not), a closure's or an iterator's result
+    (`.map(|b| b.formed_at).max()`), a field destructured under another name (`{ formed_at: f, .. }`), and a derived
+    impl (datetime_fields' derives). 2.1.0's four are the Subs ADR 014 cites (Time 4), each read by num_*;
+    rfc3339_ref.py accounts for those."""
+    rows = [r for mod in modules() for r in _datetime_fields(mod, module_src(mod), module_code(mod))]
+    odd = [f"{r[0]} {r[1]}.{r[2]}: {r[3]}" for r in rows if not re.fullmatch(_DT_PATH + r"DateTime\s*<[^<>]*>", r[3])]
+    if odd:
+        raise ValueError(f"DateTime fields of another type than DateTime<…> are not modelled: {odd}")
+    fields = {r[2] for r in rows}
+    out = []
+    for mod in modules():
+        code = module_code(mod)
+        out += [(op, mod, code.count("\n", 0, at) + 1) for op, at in _datetime_ops(mod, module_src(mod), code, fields)]
+    return out
 
 
 # ── Rust core's constants ──
@@ -2679,6 +3725,23 @@ def report():
     out.append(f"  bench-history.csv: {inv['bench_runs']} runs; {RUST_BENCH_RUN} (the bench record's Rust column) "
                f"{inv['rust_bench_run']} benches; 2.1.0's runs recorded: "
                + ", ".join(f"{r[0]} ({r[1]}, {r[3]})" for r in bench_runs() if r[1].startswith(BENCH_COMMIT)))
+    out.append("")
+    out.append("text and time sites (M0 part 2c; ADR 014), by name:")
+    for label, fn in (("text methods", text_method_sites), ("str pattern methods, by name", str_pattern_sites),
+                      ("format specs", format_spec_sites), ("chrono", chrono_sites)):
+        sites = fn()
+        out.append(f"  {label}: {len(sites)} sites: "
+                   + ", ".join(f"{k} x{v}" for k, v in sorted(collections.Counter(s[0] for s in sites).items())))
+    ph = format_placeholders()
+    out.append(f"  format placeholders: {len(ph)}: "
+               + ", ".join(f"{{{':' + k if k else ''}}} x{v}"
+                           for k, v in sorted(collections.Counter(p[0] for p in ph).items())))
+    fields = datetime_fields()
+    out.append(f"  DateTime fields: {len(fields)}: "
+               + ", ".join(f"{f[1]}.{f[2]} ({module_relpath(f[0])}, {f[3]})" for f in fields))
+    ops = datetime_ops()
+    out.append(f"  DateTime operations: {len(ops)}: "
+               + ", ".join(f"{op} ({module_relpath(m)}:{ln})" for op, m, ln in ops))
     return out
 
 
@@ -2717,6 +3780,39 @@ SPEC_FACTS = {
         "bench_runs": 42,
         "rust_bench_run": 170,
     },
+    # The text and time sites (M0 part 2c; ADR 014): text_method_sites, str_pattern_sites and chrono_sites per name
+    # with their totals, format_spec_sites and datetime_fields whole.
+    "text_methods": {"char_indices": 1, "chars": 3, "eq_ignore_ascii_case": 3, "is_alphanumeric": 2, "len_utf8": 1,
+                     "lines": 1, "split_whitespace": 1, "to_lowercase": 5, "trim": 12, "trim_end_matches": 1,
+                     "trim_matches": 1},
+    "text_method_sites": 31,
+    "str_patterns": {"contains": 13, "ends_with": 2, "find": 24, "match_indices": 1, "rsplit_once": 1, "split": 1,
+                     "starts_with": 4, "strip_prefix": 2},
+    "str_pattern_sites": 48,
+    "format_specs": [("02", "active_hours", 145), ("02", "active_hours", 145), (".0", "active_hours", 145),
+                     (".1", "display_rules", 48), (".1", "display_rules", 49), (".2", "display_rules", 59),
+                     (".0", "eq", 279), ("?", "macros", 23), (".1", "spirit", 153), (".1", "spirit", 166),
+                     (".1", "spirit", 179)],
+    "chrono": {"Utc::now": 4, "hour": 1, "minute": 1, "num_microseconds": 1, "num_milliseconds": 4, "ordinal0": 1,
+               "second": 1, "timestamp": 2, "use:DateTime": 8, "use:Datelike": 1, "use:Timelike": 1, "use:Utc": 8},
+    "chrono_sites": 33,
+    # format_placeholders (every placeholder, review of M0 part 2c): the total, per spec, and the Display (`{}`) of
+    # an f32 or an integer, read by hand off rust-old/src (ADR 014, Text 4: the shortest form, the decimal text):
+    # MoodOutOfRange.value and InvalidDecayRate.rate (f32; :25's rate is built by `secs as f32`, so -0.0 prints "-0"),
+    # Normalized01's and Balanced11's Display (f32), ValidationError's lengths and bounds, the crew's and the rule
+    # set's counts (usize), and from_numeric's i8 (signed).
+    "format_placeholders": 74,
+    "format_placeholder_specs": {"": 63, ".0": 2, ".1": 5, ".2": 1, "02": 2, "?": 1},
+    "format_numeric_displays": [("", ".value", "error", 13), ("", ".rate", "error", 25), ("", "self.0", "types", 87),
+                                ("", "self.0", "types", 168), ("", "length", "archetype", 308),
+                                ("", "max", "archetype", 308), ("", "length", "archetype", 311),
+                                ("", "min", "archetype", 311), ("", "members.len()", "archetype", 479),
+                                ("", "self.rules.len()", "display_rules", 104), ("", "n", "traits/kind", 259)],
+    # datetime_ops: ADR 014's four Subs (Time 4), each read by num_* (chrono_sites).
+    "datetime_ops": [("-", "belief", 192), ("-", "belief", 200), ("-", "mood/types", 328), ("-", "rhythm", 232)],
+    "datetime_fields": [("belief", "Belief", "formed_at"), ("belief", "Belief", "last_updated"),
+                        ("mood/history", "MoodSnapshot", "timestamp"), ("mood/types", "EmotionalState", "last_updated"),
+                        ("preference", "PreferenceEntry", "last_exposure"), ("rhythm", "BiorhythmSet", "epoch")],
 }
 
 
@@ -2850,6 +3946,151 @@ def self_test():
     raises(lambda: _items("pub fn f() {}\nmacro_x!();\nwhat is this", mask_literals("pub fn f() {}\nmacro_x!();\n"
                                                                                       "what is this")),
            "the walker refuses an unmodelled item")
+    # The text and time readers' pieces (M0 part 2c; ADR 014), on snippets: name scans, string units, format specs,
+    # format strings, use trees, chrono sites, DateTime fields, and what each refuses.
+    code = mask_literals('let a = s.trim().to_lowercase(); v.map(str::trim); std::char::from_u32(9); x.my_trim(); '
+                         '"t.trim()"; w.split_whitespace\n    (); c.is_ascii_digit(); y.trim_matches::<char>(f); '
+                         'let r = 0..lines(z);')
+    ok([n for n, _ in _name_sites(code, TEXT_METHODS, _TEXT_OWNERS)] ==
+       ["trim", "to_lowercase", "trim", "from_u32", "split_whitespace", "is_ascii_digit", "trim_matches"],
+       "text name sites: calls, paths, a turbofish; never a longer name or a literal")
+    ok([n for n, _ in _name_sites(mask_literals('v.iter().find(f); s.split(\' \'); x.contains(&y); r.split_at(2)'),
+                                  STR_PATTERN_METHODS, _STR_OWNERS)] == ["find", "split", "contains"],
+       "pattern name sites")
+    ok(not set(TEXT_METHODS) & set(STR_PATTERN_METHODS) and not set(TEXT_METHODS) & set(FLOAT_METHODS) and
+       len(set(TEXT_METHODS)) == len(TEXT_METHODS) and len(set(CHRONO_METHODS)) == len(CHRONO_METHODS),
+       "the vocabularies are disjoint and without repeats")
+    ok(not (set(TEXT_METHODS) | set(STR_PATTERN_METHODS)) & set(CHRONO_METHODS) and
+       len(set(STR_PATTERN_METHODS)) == len(STR_PATTERN_METHODS), "the text and chrono vocabularies are disjoint")
+    # The names a diff of Rust 1.100's and chrono 0.4.45's `pub fn`s added (review of M0 part 2c), and UFCS paths.
+    code = mask_literals('<str>::to_lowercase(x); v.iter().map(<str>::trim); <char>::is_alphanumeric(c); '
+                         '<[u8]>::is_ascii(b); <&str>::trim(s); s.parse::<f32>(); s.split_at(3); '
+                         'String::from_utf16le(v); char::decode_utf16(u); m.get(k); s.split_at_checked(1);')
+    ok([n for n, _ in _name_sites(code, TEXT_METHODS, _TEXT_OWNERS)] ==
+       ["to_lowercase", "trim", "is_alphanumeric", "is_ascii", "trim", "parse", "split_at", "from_utf16le",
+        "decode_utf16", "split_at_checked"],
+       "text name sites: `<owner>::name` paths, parse, split_at, UTF-16; a collection's get is no site")
+    ok([n for n, _ in _name_sites(mask_literals('s.remove_matches(p); s.replace_first(a, b); <str>::contains(s, p); '
+                                                's.replace_last(a, b);'), STR_PATTERN_METHODS, _STR_OWNERS)] ==
+       ["remove_matches", "replace_first", "contains", "replace_last"], "String's pattern methods, a UFCS path")
+    ok(_str_units('"a\\u{7b}\\n"') == [("a", 1), ("{", 2), ("\n", 8)] and
+       _str_units('r#"{x}"#') == [("{", 3), ("x", 4), ("}", 5)] and
+       [c for c, _ in _str_units('"a\\\n   b\\x41"')] == ["a", "b", "A"], "string units")
+    for bad, what in (('"\\q"', "an unknown escape"), ('b"x"', "a byte string"), ('"\\u{d800}"', "a surrogate"),
+                      ('"\\x80"', "a \\x escape past 0x7F")):
+        raises(lambda b=bad: _str_units(b), f"_str_units refuses {what}")
+
+    def specs(lit):
+        return [s for s, _ in _format_specs(_str_units(lit))]
+    ok(specs('"{{x}} {:.1} {a:>8} {0:#?} {} {:02}% {:}"') == [".1", ">8", "#?", "02"], "format specs")
+    ok(specs('"\\u{7b}:.3}"') == [".3"] and specs('"{{:.3}}"') == [],
+       "an escaped brace opens a placeholder; {{ is text")
+    for bad, what in (('"{"', "an unterminated placeholder"), ('"}"', "an unmatched }"), ('"{:q!}"', "a bad spec"),
+                      ('"{a b}"', "a bad argument"), ('"{}}"', "a stray } after a placeholder")):
+        raises(lambda b=bad: _format_specs(_str_units(b)), f"_format_specs refuses {what}")
+    snip = ('fn f() { let _ = write!(s, "{:.2} {}", a, "{:?}"); tracing::warn!(n = 1, k = ?e, "w {x:>3}"); '
+            'writeln!(s); assert!(c); x.push_str("{:.9}"); ::core::panic!("{:5}"); }\n'
+            'macro_rules! m { () => { format!(r"{:e}", 1.0) }; }\n#[error("bad {0:?}")]\n')
+    ok([s for s, _ in _format_sites(snip, mask_literals(snip))] == [".2", ">3", "5", "e", "?"],
+       "format strings: write!, tracing's message, a ::core path, a macro_rules body, #[error]; not an argument or "
+       "push_str's text")
+    for bad, what in (("fn f() { foo!(x); }", "an unclassified macro"), ("fn f() { format!(FMT); }",
+                                                                          "a format string that is no literal"),
+                      ('fn f() { warn!(a + b, "x"); }', "a tracing argument that is no field")):
+        raises(lambda b=bad: _format_sites(b, mask_literals(b)), f"_format_sites refuses {what}")
+
+    def phs(s):
+        return [(sp, a, how) for sp, a, _, how in _format_placeholders(s, mask_literals(s))]
+    ok(phs('fn f() { write!(s, "{:.2} {} {x} {0:?} {y} {:.*}", a, b.len(), 3, v, y = c.d); }') ==
+       [(".2", "a", "arg"), ("", "b.len()", "arg"), ("", "x", "capture"), ("?", "a", "arg"), ("", "c.d", "arg"),
+        (".*", "v", "arg")], "placeholders: implicit, a capture, an index, a named argument, a `.*` precision")
+    snip = ('#[derive(Debug, thiserror::Error)]\npub enum E {\n    #[error("bad {value} = {n:?} {MAX}")]\n'
+            '    A { value: f32, n: u8 },\n    #[error("io {0}")]\n    #[cfg(feature = "x")]\n'
+            '    B(#[from] std::io::Error),\n    #[error("unit")]\n    C,\n}\n#[derive(thiserror::Error)]\n'
+            '#[error("s {code}")]\npub struct S {\n    #[source]\n    pub code: u8,\n}\n')
+    ok(phs(snip) == [("", ".value", "field"), ("?", ".n", "field"), ("", "MAX", "capture"), ("", ".0", "field"),
+                     ("", ".code", "field")], "thiserror placeholders: a variant's and a struct's fields, a capture")
+    ok(phs('fn f() { tracing::warn!(n = 1, "w {}", x); assert_eq!(a, b, "{} {k}", c, k = d.e()); }') ==
+       [("", "x", "arg"), ("", "c", "arg"), ("", "d.e()", "arg")], "tracing's and assert_eq!'s format arguments")
+    for bad, what in (('fn f() { format!("{} {}", a); }', "a placeholder with no argument left"),
+                      ('fn f() { format!("{1}", a); }', "an index past the arguments"),
+                      ('fn f() { format!("{:.*}", v); }', "a `.*` precision with no value"),
+                      ('#[error("x {0}")]\nenum E {\n    A,\n}\n', "an #[error] on an enum")):
+        raises(lambda b=bad: _format_placeholders(b, mask_literals(b)), f"_format_placeholders refuses {what}")
+    tree = " a::{b, c::{d as e}, f::*}"
+    ok([(p, al) for p, al, _ in _use_leaves(tree, 0, len(tree))] ==
+       [("a::b", None), ("a::c::d", "e"), ("a::f::*", None)], "use leaves")
+    snip = ('use chrono::{DateTime, Datelike, offset::Utc};\nuse std::time::Duration;\nfn f(t: DateTime<Utc>) {\n'
+            '    let n = Utc::now();\n    t.timestamp() + t.ordinal0();\n    Duration::from_secs(5);\n'
+            '    chrono::Duration::hours(1);\n    Datelike::year(&t);\n}\n')
+    ok([n for n, _ in _chrono_sites(mask_literals(snip))] ==
+       ["use:DateTime", "use:Datelike", "use:offset::Utc", "Utc::now", "timestamp", "ordinal0", "Duration::hours",
+        "Datelike::year"], "chrono sites: use leaves, paths, methods; std's Duration and type mentions are not sites")
+    for bad, what in (("use chrono::Duration as D;", "a renamed chrono item"),
+                      ("fn f() { Duration::seconds(1); }", "a Duration path no use binds"),
+                      ("use chrono::Utc;\nfn f() { Utc::weird(); }", "an unmodelled chrono path")):
+        raises(lambda b=bad: _chrono_sites(mask_literals(b)), f"_chrono_sites refuses {what}")
+    snip = ('use chrono::prelude::*;\nfn f(n: DateTime<Utc>) {\n    chrono::prelude::Utc::now();\n'
+            '    ::chrono::offset::Utc::now();\n    std::time::Duration::from_secs(5);\n'
+            '    DateTime::<Utc>::from_timestamp(0, 0);\n    Vec::<DateTime<Utc>>::new();\n    n.trunc_subsecs(3);\n'
+            '    n.timezone();\n    n.with_time(t);\n    d.to_std();\n}\n')
+    ok([n for n, _ in _chrono_sites(mask_literals(snip))] ==
+       ["use:prelude::*", "Utc::now", "Utc::now", "DateTime::from_timestamp", "trunc_subsecs", "timezone",
+        "with_time", "to_std"],
+       "chrono paths through chrono's root and modules, a turbofish; std::time's Duration and a turbofish of Vec are "
+       "not sites; SubsecRound's, DateTime's and TimeDelta's names")
+    for bad, what in (("use chrono::prelude;\nfn f() { prelude::Utc::now(); }", "a path through a module alias"),
+                      ("fn f() { crate::mood::Utc::now(); }", "a path through another module"),
+                      ("fn f() { self::Utc::now(); }", "a path through self"),
+                      ("fn f() { <chrono::Utc as chrono::TimeZone>::timestamp_opt(&chrono::Utc, 0, 0); }",
+                       "a qualified path naming chrono's items"),
+                      ("fn f() { <DateTime<Utc>>::from(x); }", "a generic path naming a DateTime")):
+        raises(lambda b=bad: _chrono_sites(mask_literals(b)), f"_chrono_sites refuses {what}")
+    snip = ('#[derive(Debug, Serialize)]\npub struct S {\n    pub a: f32,\n    #[serde(default)]\n'
+            '    pub t: Option<DateTime<Utc>>,\n}\nstruct T(DateTime<Utc>);\nfn g() {\n    struct L {\n'
+            '        v: Vec<DateTime<Utc>>,\n    }\n}\n')
+    ok(_datetime_fields("m", snip, mask_literals(snip)) ==
+       [("m", "S", "t", "Option<DateTime<Utc>>", "#[serde(default)]", "Debug, Serialize"),
+        ("m", "T", "0", "DateTime<Utc>", "", ""), ("m", "L", "v", "Vec<DateTime<Utc>>", "", "")],
+       "DateTime fields: named, tuple, fn-local; serde attributes and derives")
+    for bad, what in (("enum E {\n    A(DateTime<Utc>),\n}\n", "a DateTime in an enum variant"),
+                      ('#[serde(from = "R")]\nstruct S {\n    t: DateTime<Utc>,\n}\n',
+                       "a struct-level serde attribute"),
+                      ("struct S {\n    d: NaiveDate,\n}\n", "another chrono type"),
+                      ("type D = DateTime<Utc>;\n", "a type alias")):
+        raises(lambda b=bad: _datetime_fields("m", b, mask_literals(b)), f"_datetime_fields refuses {what}")
+    snip = ("pub struct S {\n    pub t: chrono::DateTime<chrono::Utc>,\n"
+            "    u: ::chrono::DateTime<chrono::offset::Utc>,\n}\n")
+    ok(_datetime_fields("m", snip, mask_literals(snip)) ==
+       [("m", "S", "t", "chrono::DateTime<chrono::Utc>", "", ""),
+        ("m", "S", "u", "::chrono::DateTime<chrono::offset::Utc>", "", "")],
+       "a DateTime field through chrono's paths is the modelled type, recorded as written")
+    raises(lambda: _datetime_fields("m", "struct S {\n    w: chrono::Weekday,\n}\n",
+                                    mask_literals("struct S {\n    w: chrono::Weekday,\n}\n")),
+           "_datetime_fields refuses another chrono:: path")
+
+    def dt_ops(s):
+        code = mask_literals(s)
+        return [(o, code.count("\n", 0, a) + 1) for o, a in _datetime_ops("m", s, code, {"last_updated", "epoch"})]
+    snip = ('impl S {\n    fn a(&self, now: DateTime<Utc>) -> i64 {\n        let _s = now.to_string();\n'
+            '        if now < self.last_updated || x {}\n        (now + (now - self.epoch)).timestamp()\n    }\n'
+            '    fn b(&mut self, now: &DateTime<Utc>) {\n        let s = format!("{} {now}", now);\n'
+            '        tracing::warn!(at = %now, "x");\n        let t = self.last_updated;\n        if t == *now {}\n'
+            '        now.clone().max(t);\n        let d = Utc::now() - t;\n        (t) - x;\n'
+            '        now.timestamp() + now.hour() as i64;\n        self.f(now);\n        self.last_updated = now;\n'
+            '    }\n    fn c(&self, now: f64) -> f64 {\n        let Self { epoch, .. } = self;\n'
+            '        now - self.x + epoch.timestamp() as f64 + (epoch < x) as f64\n    }\n}\n')
+    ok(dt_ops(snip) == [("to_string", 3), ("<", 4), ("+", 5), ("-", 5), ("fmt", 8), ("fmt", 8), ("fmt", 9),
+                        ("==", 11), ("max", 12), ("-", 13), ("-", 14), ("<", 21)],
+       "DateTime operations: Display, a comparison, Add, Sub, format arguments, a capture, a tracing field, a let, "
+       "Ord's max, Utc::now(), parentheses, a destructured field; not a chrono method, an argument, an assignment or "
+       "another type's `now`")
+    for bad, what in (("fn f() -> DateTime<Utc> {\n    x\n}\n", "a fn returning a DateTime"),
+                      ("fn f(t: Option<DateTime<Utc>>) {}\n", "an Option of a DateTime parameter"),
+                      ("fn f() {\n    let v: Vec<DateTime<Utc>> = vec![];\n}\n", "a Vec of DateTime local"),
+                      ("fn f() {\n    x.collect::<Vec<DateTime<Utc>>>();\n}\n", "a DateTime in a turbofish"),
+                      ("impl Foo for DateTime<Utc> {}\n", "an impl on DateTime")):
+        raises(lambda b=bad: _datetime_ops("m", b, mask_literals(b), set()), f"_datetime_ops refuses {what}")
     # The text guard (D17): every read of rust-old/ is _spec_text's or _spec_rs's, and without rust-old/ each text
     # accessor raises SpecTextError (spec_facts.need_text) instead of reading.
     own = pathlib.Path(__file__).read_text(encoding="utf-8")
@@ -2999,6 +4240,50 @@ def _spec_facts(ok):
        "the bench record's run")
     ok(cargo_toml()["package"]["version"] == "2.1.0" and cargo_toml()["features"] == cargo_features(),
        "Cargo.toml's two readings agree")
+    # The text and time sites (M0 part 2c): the counts, and the sites ADR 014 cites.
+    for fact_fn, key, total in ((text_method_sites, "text_methods", "text_method_sites"),
+                                (str_pattern_sites, "str_patterns", "str_pattern_sites"),
+                                (chrono_sites, "chrono", "chrono_sites")):
+        sites = fact_fn()
+        ok(len(sites) == SPEC_FACTS[total], f"{total}: {len(sites)} (frozen: {SPEC_FACTS[total]})")
+        ok(dict(sorted(collections.Counter(s[0] for s in sites).items())) == SPEC_FACTS[key],
+           f"{total} per name: {dict(collections.Counter(s[0] for s in sites))}")
+        ok([s for s in sites if s[1] not in mods] == [] and
+           [(s[1], s[2]) for s in sites] == sorted(((s[1], s[2]) for s in sites), key=lambda x: (mods.index(x[0]),
+                                                                                                x[1])),
+           f"{total}: in module order, then source order")
+    text = set(text_method_sites())
+    ok({("to_lowercase", "sentiment", k) for k in (190, 196, 377, 524)} | {("to_lowercase", "belief", 907)} |
+       {("split_whitespace", "sentiment", 394), ("trim_matches", "sentiment", 396),
+        ("trim_end_matches", "sentiment", 399), ("chars", "sentiment", 189), ("char_indices", "sentiment", 588),
+        ("lines", "traits/profile", 313)} | {("chars", "archetype", k) for k in (154, 168)} |
+       {("eq_ignore_ascii_case", "belief", k) for k in (668, 1224, 1229)} |
+       {("trim", "sentiment", k) for k in (545, 590, 598)} | {("trim", "monitor", k) for k in (113, 118, 200, 219)} |
+       {("trim", "traits/profile", k) for k in (316, 317, 328, 332, 347)} <= text, "ADR 014's text sites")
+    ok(format_spec_sites() == SPEC_FACTS["format_specs"], "the format specs (ADR 014: {:.0} x2, {:.1} x5, {:.2} x1)")
+    ph = format_placeholders()
+    ok(len(ph) == SPEC_FACTS["format_placeholders"] and
+       dict(sorted(collections.Counter(p[0] for p in ph).items())) == SPEC_FACTS["format_placeholder_specs"],
+       f"format_placeholders: {len(ph)}, per spec {dict(collections.Counter(p[0] for p in ph))}")
+    ok([(s, m, ln) for s, _, m, ln in ph if s] == format_spec_sites(),
+       "format_placeholders' rows with a spec are format_spec_sites'")
+    ok(set(SPEC_FACTS["format_numeric_displays"]) <= set(ph), "the f32 and integer Display placeholders")
+    ok([(p[2], p[3]) for p in ph] == sorted(((p[2], p[3]) for p in ph), key=lambda x: (mods.index(x[0]), x[1])),
+       "format_placeholders: in module order, then source order")
+    ok(datetime_ops() == SPEC_FACTS["datetime_ops"], "ADR 014's DateTime operations: the four Subs")
+    chrono = chrono_sites()
+    ok([s[2] for s in chrono if s[0] == "Utc::now"] == [289, 301, 354, 415] and
+       {s[1] for s in chrono if s[0] == "Utc::now"} == {"mood/types"}, "ADR 014's four Utc::now sites")
+    ok({(s[0], s[1], s[2]) for s in chrono if not s[0].startswith(("use:", "Utc::"))} ==
+       {("num_microseconds", "mood/types", 329), ("num_milliseconds", "mood/types", 330),
+        ("num_milliseconds", "belief", 192), ("num_milliseconds", "belief", 200), ("num_milliseconds", "rhythm", 232),
+        ("hour", "circadian", 138), ("minute", "circadian", 138), ("second", "circadian", 138),
+        ("timestamp", "active_hours", 92), ("timestamp", "rhythm", 90), ("ordinal0", "rhythm", 163)},
+       "ADR 014's chrono operations")
+    fields = datetime_fields()
+    ok([f[:3] for f in fields] == SPEC_FACTS["datetime_fields"], "ADR 014's six DateTime fields in five structs")
+    ok({f[3:] for f in fields} == {("DateTime<Utc>", "", "Debug, Clone, Serialize, Deserialize")},
+       "each a DateTime<Utc> with no serde attribute, in a derived Serialize / Deserialize struct")
 
 
 def main(argv):

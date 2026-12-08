@@ -30,7 +30,8 @@ scripts/oracle/spec_facts.txt, one line a call:
   classification, constant evaluation, literal check, clamp grouping, the core constants' values), so a change in
   them is seen at once and the readings stay the readers' own.
 - **Only a fact reads rust-old/**, apart from a SPEC_TOOLS tool under BHAVA_SPEC=check (libm_model.py --lowerings,
-  which digests rust-old/src to hold it to SPEC_SHA256: --check's step 4). rustsrc.py's text accessors (module_file,
+  text_ref.py --sites and rfc3339_ref.py --sites, each of which digests rust-old/src to hold it to SPEC_SHA256:
+  --check's step 4). rustsrc.py's text accessors (module_file,
   rust_text, module_src, module_code, doc_comment) serve the facts' bodies; a tool asks a fact and never calls them,
   nor, in the default mode, opens rust-old/ itself. Every read of rust-old/ goes through `need_text`: without
   rust-old/ it raises SpecTextError, naming the tool's line that asked; while rust-old/ exists it passes, so `--check`
@@ -58,8 +59,9 @@ and ignore BHAVA_SPEC.
    in its summary's form where one is given, and no traceback. A required tool that is absent is a difference; an
    optional one (a tool not yet committed) is skipped with a note;
 4. each tool in SPEC_TOOLS runs in the tree itself under BHAVA_SPEC=check, judged the same way: it holds rust-old/ to
-   what it froze of the spec by hand beyond the facts (libm_model.py --lowerings: SITES_TEXT's widths, read off the
-   text its SPEC_SHA256 names).
+   what it froze of the spec by hand beyond the facts (libm_model.py --lowerings: SITES_TEXT's widths; text_ref.py
+   --sites: the receivers and argument types of its site tables; rfc3339_ref.py --sites: its chrono sites' meanings;
+   each read off the text its SPEC_SHA256 names).
 It exits 0 with no difference, 1 with any, and 2 when rust-old/ or the record is absent.
 
 `--freeze` (rust-old/ present) rewrites the record from scratch, every fact over its whole domain, then runs --check's
@@ -109,8 +111,11 @@ READERS = ("rustsrc",)
 # or stale), which are not this check's business, but only after its summary line. libm_model.py's --report reaches
 # the facts through gen.math_rows (its hook check) and measures the golden corpus, so the corpus must be written first
 # (gen.py --write .); its --lowerings holds the recorded float_method_sites() to SITES_TEXT. Both need glibc's libm
-# (x86_64 Linux). A tool that reads the spec joins this list when it lands (scripts/surface_parity.py,
-# scripts/rust_test_ledger.py, a bench-record script: port plan §6.2, §9), optional until it is committed.
+# (x86_64 Linux). M0 part 2c's text and time oracles join it: gen_ucd.py --check asks the spec's rust-version
+# (cargo_toml), and text_ref.py --sites and rfc3339_ref.py --sites hold the text, format, chrono and DateTime facts to
+# their hand-read tables (rfc3339_ref.py runs its self-test first). A tool that reads the spec joins this list when it
+# lands (scripts/surface_parity.py, scripts/rust_test_ledger.py, a bench-record script: port plan §6.2, §9), optional
+# until it is committed.
 TOOLS = (
     (("scripts/oracle/gen.py", "--check", "{root}"), True, (0, 1),
      r"gen --check: \d+ files, \d+ golden rows, \d+ differences"),
@@ -120,14 +125,27 @@ TOOLS = (
      r"libm_model --report: glibc \S+; .*; the hook check agrees( \(.*\))?"),
     (("scripts/oracle/libm_model.py", "--lowerings", "{root}"), True, (0,),
      r"libm_model --lowerings: \d+ sites of \d+ method / width pairs, as frozen; .*"),
+    (("scripts/oracle/gen_ucd.py", "--check", "{root}"), True, (0,),
+     r"gen_ucd --check: Unicode \S+ \(rust-version \S+\); \d+ extracts; \d+ lowercase entries, \d+ ranges; "
+     r"0 differences"),
+    (("scripts/oracle/text_ref.py", "--sites", "{root}"), True, (0,),
+     r"text_ref --sites: \d+ text sites \(\d+ on text\), .*, as frozen; 0 differences"),
+    (("scripts/oracle/rfc3339_ref.py", "--sites", "{root}"), True, (0,),
+     r"rfc3339_ref --sites: \d+ chrono sites \(.*\), .*, as frozen; 0 differences"),
 )
 # The tools --check and --freeze also run in the tree itself, rust-old/ present, under BHAVA_SPEC=check (same form):
 # each holds rust-old/ to what it froze of the spec by hand, beyond the facts. libm_model.py's SITES_TEXT widths were
 # read off the text SPEC_SHA256 names, which no fact records, so only its check mode sees a receiver's type change.
+# text_ref.py's receivers and argument types and rfc3339_ref.py's site meanings were read by hand the same way, and
+# under BHAVA_SPEC=check each holds rust-old/src to the same SPEC_SHA256.
 SPEC_TOOLS = (
     (("scripts/oracle/libm_model.py", "--lowerings", "{root}"), True, (0,),
      r"libm_model --lowerings: \d+ sites of \d+ method / width pairs, as frozen; the spec's source is SPEC_SHA256's "
      r"text, .*"),
+    (("scripts/oracle/text_ref.py", "--sites", "{root}"), True, (0,),
+     r"text_ref --sites: \d+ text sites \(\d+ on text\), .*, as frozen; 0 differences"),
+    (("scripts/oracle/rfc3339_ref.py", "--sites", "{root}"), True, (0,),
+     r"rfc3339_ref --sites: \d+ chrono sites \(.*\), .*, as frozen; 0 differences"),
 )
 
 HEADER = [
@@ -300,7 +318,8 @@ def _asker():
 
 def need_text(path, what=None):
     """The guard on every read of rust-old/ (a file's text, a directory's listing): rustsrc calls it before each read,
-    and libm_model.py --lowerings under BHAVA_SPEC=check before its digest of rust-old/src, with the path (and `what`,
+    and the SPEC_TOOLS (libm_model.py --lowerings, text_ref.py --sites, rfc3339_ref.py --sites) under BHAVA_SPEC=check
+    before their digest of rust-old/src, with the path (and `what`,
     the caller's own words for it, where the path alone would mislead). While rust-old/ exists it passes: a fact's
     body reads so, and so would a tool reading the spec itself, which `--check` finds by running the tools without
     rust-old/. Without rust-old/ it raises SpecTextError naming the read and the line that asked (_asker): only a fact

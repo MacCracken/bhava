@@ -19,9 +19,65 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 1: steps 0–3 (freeze checks, scaffold, repairs, ADR 008, manifest), the §10 ledger re-checked | done 2026-12-07 |
 | M0 part 2a: P1, the oracle core (golden, mpfr_ref, rustsrc, gen), the math layer, constants, the parity harness, ADRs 009–014 | done 2026-12-07 |
 | M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
-| M0 part 2c: the text and time oracles (`gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | next |
-| M0 part 3: steps 8–10 (three-target gates, probes P0 and P2–P12, upstream drafts) | — |
+| M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
+| M0 part 3: steps 8–10 (three-target gates, probes P0 and P2–P12, upstream drafts) | next |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+
+**M0 part 2c, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §10–§12; the commands and rules:
+`scripts/oracle/README.md`; ADR 014 corrected):
+- **Unicode 18.0.0, confirmed from Rust's own text.** Rust 1.100.0's library (the `rust-lang/rust` tag `1.100.0`,
+  fetched and read as text, never built) has `UNICODE_VERSION = (18, 0, 0)`, and the UCD 18.0.0 files, through that
+  tag's table generator's rules, give exactly the tables it ships. Over every scalar value both new models agree with
+  Rust's decoded tables (0 differences).
+- **`scripts/oracle/ucd/`**: nine extracts by jantu's method (White_Space, Alphabetic, Cased, Case_Ignorable, Nd, Nl,
+  No; `SpecialCasing.txt` whole; `UnicodeData.txt`'s 1,508 simple-lowercase rows), each with its source header, line
+  range, URL and the source's sha256; `ucd/README.md`. `.gitattributes` marks them `-text`.
+- **`scripts/oracle/gen_ucd.py`** (M0 scope, ADR 014 Text 2): verifies the extracts (every sha256 pinned, the README
+  checked), builds the tables (1,564 ranges in five tables, 1,508 lowercase entries) by Rust's generator's rule, and
+  asserts ADR 014's facts (U+0130 the only multi-code-point lowercase, Final_Sigma the only language-free condition,
+  Rust's fast paths consistent, Cased = Lowercase ∪ Uppercase ∪ Lt). `--stats` has the sizes M1b's encoding choice
+  needs. No `src/ucd.cyr` until M1b. Self-test 239 checks.
+- **`scripts/oracle/text_ref.py`**, the independent second model: the six char predicates, `to_lowercase` with
+  Final_Sigma, the trims, splits, `lines` and pattern searchers, `{:.N}` and `{}` of floats (dragon transcribed),
+  `{:0N}`, the integer `{}`, and the UTF-8 decoder. `--sites` holds all 79 text and pattern sites and all 74 format
+  placeholders of the spec to hand-read tables; `--agree` is P5's Python half (both models over every scalar value).
+  The default self-test is one process (806,576 checks, ~14 s of CPU); `--full` (22.4 million) uses at most 8 workers.
+- **`scripts/oracle/rfc3339_ref.py`**: chrono 0.4.45's writer, relaxed reader (its error kinds in its check order),
+  fields, `signed_duration_since` and `TimeDelta`; `--sites` holds the 33 chrono sites, 4 DateTime subtractions and 6
+  fields; `--xcheck`: selah's 1,169 recorded rows all agree (never gating).
+- **Spec facts** (D17): five readers for the text, pattern, format, chrono and DateTime-field sites, then two from the
+  review (`format_placeholders`, every `{}` with its argument; `datetime_ops`); the record is 380 facts from 32 readers,
+  513,891 bytes. `spec_facts.py` runs `gen_ucd.py --check`, `text_ref.py --sites` and `rfc3339_ref.py --sites` from the
+  record without `rust-old/`, and the latter two under `BHAVA_SPEC=check` too.
+- **Verification**: seven adversarial verifiers (Rust's decoded tables; the extracts and tamper resistance; string
+  semantics with 2,692 hand cases; `{:.N}` over 101 million calls and the decoder over every sequence of up to 4 bytes;
+  the reader over 2,533 hand-derived inputs and 1.1 million fuzzed; the writer, civil dates and `sub`; the facts by an
+  independent tokenizer), then one fixer per file and a second round for the `{}` model (16.9 million values, 0
+  differences). Found and fixed: both models built the lowercase map by a rule that matched Rust's generator only on
+  18.0.0's data; the gen_ucd README was never checked, a bad extract hid the report, `--dump` could overwrite the
+  spec; a chrono path through `chrono::prelude` was skipped silently; no fact recorded the `{}` placeholders;
+  text_ref's self-test forked one worker per host CPU; `display`'s width defaulted to 64 (an f32 at 64 prints other
+  digits); a receiver misread; stale citations.
+- **ADR 014 corrected** (and ADR 009 row 16): `time.cyr` takes **two** changes from selah's reader, not one: selah
+  misses the UTC range check after the offset and accepts `+262142-12-31T23:59:59-00:01`, which chrono refuses; the
+  exact lowercase rule, `is_cased`, the Final_Sigma skip rule and Rust's other fast paths; citations
+  (`format/parse.rs:585–596` / `:607–646`, `datetime/serde.rs:93–100`, `mood/types.rs:328–330`).
+- **Open:**
+  - chrono's type can hold a leap second after a second other than :59 (`with_nanosecond`, or `from_local_datetime`
+    at an offset that is not whole minutes); 2.1.0 never makes one, but a caller could pass one to an `_at` function,
+    and `BhvTime` cannot hold it. Whether it gets an ADR 009 row is the maintainer's call at M1b (ADR 014 Time 1);
+  - two models of `{}` exist and agree (`text_ref.display`, dragon; `rustsrc.display_float`, MPFR read-back, which
+    writes `src/constants.cyr`'s decimals); M1b's gen.py draws its `{}` rows from `text_ref.display`;
+  - M1b inherits from chrono: `00:00:00.5` minus the previous day's `23:59:60.5` is 0 s, and `apply_decay`'s
+    millisecond fallback is reachable inside chrono's range;
+  - `--agree` (~13 s) and `text_ref.py --self-test` (~14 s of CPU) join `scripts/gates.sh` at part 3; `--full` is for
+    the record.
+- **Checks:** `gen_ucd.py --self-test` (239), `--check`, `--stats`; `text_ref.py --self-test` (806,576), `--full`
+  (22,433,692), `--sites`, `--agree`; `rfc3339_ref.py --self-test` (1,581,446), `--sites`, `--xcheck`; `rustsrc.py`
+  (267, both modes); `spec_facts.py --self-test` (72) and `--check` (380 facts, 0 differences, 8 tools and 3 check-mode
+  tools); `gen.py --check`; `mpfr_ref.py --check`; `libm_model.py --self-test` (739); `gen_f64.py --check`;
+  `vendor_crmath.py --check`; `cyrius build`, `test` and `test --bounds` warning-free, `distlib --check`,
+  `deps --locked`, `vet`, `audit` exit 0.
 
 **M0 part 2b, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §5–§9; the commands and rules:
 `scripts/oracle/README.md`):
@@ -61,7 +117,7 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
       `_call` bound before the swap (or `mpfr_ref.excess`), so "a bypass is refused where it happens" overclaims. The
       proposed fixes are a nudged rerun (every hook one ulp up) and counting at `mpfr_ref._m`. Its labels name the
       function MPFR computed, not always the bypassed row. Its self-test never checks that `_call` is restored, and
-      pins only one of `MPFR_ROW`'s eight entries. The README's tool table still says 737 checks (739);
+      pins only one of `MPFR_ROW`'s eight entries. (The README's count, 737, was corrected to 739 at part 2c.);
     - `gen_f64.py`: a 1,000-term chain, which cyrius compiles, ends in a RecursionError after minutes (cubic typing).
       `--self-test` exits 2 and drops its failures when the sample is refused on the scratch tree. A raw control byte
       is silently dropped by the transform. No self-test form pins the brackets fix, and three truth-rule mutants
@@ -199,19 +255,21 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   2.5.10, patra 1.16.6, ganita 1.2.15. Newer upstream releases (bayan 1.11.2, sakshi 2.6.x and 2.7.0, patra 1.17.0,
   ganita 1.3.0, all 2026-12-07) are not used until the pin moves.
 - **Reference tooling**: Python 3 (stdlib) plus MPFR 4.2.2 (`libmpfr.so.6`) through ctypes, and glibc's libm (2.44
-  here) through ctypes in `libm_model.py` only, measured and never gated. No Rust.
+  here) through ctypes in `libm_model.py` only, measured and never gated. No Rust. The Unicode data is UCD 18.0.0
+  (Rust 1.100's), committed as extracts in `scripts/oracle/ucd/`.
 
 ## Source
 
 - **Rust spec:** 33,903 lines in `rust-old/src/`, of which 11,237 are library code; frozen and read as text, with what
-  the tooling reads recorded in `scripts/oracle/spec_facts.txt` (373 facts, D17).
+  the tooling reads recorded in `scripts/oracle/spec_facts.txt` (380 facts from 32 readers, D17).
 - **Cyrius port:** the shared math layer and constants ([lib]: `constants`, `crmath_data`, `crmath`, `crf32`,
   `mathx`); no library module yet (M1a is the first).
 
 ## Tests
 
 The parity corpus has 23,849 golden rows in three modules, all passing at 0 ulp on three targets; the smoke suite has
-2 assertions. The Rust test ledger stands at 0 of 1,487 (1,362 unit, 35 integration, 90 doc).
+2 assertions. The Rust test ledger stands at 0 of 1,487 (1,362 unit, 35 integration, 90 doc). The text and time
+oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text_ref.py` and `rfc3339_ref.py`.
 
 ## Dependencies
 
@@ -230,14 +288,10 @@ The parity corpus has 23,849 golden rows in three modules, all passing at 0 ulp 
 
 ## Next
 
-M0 part 2c, the text and time oracles (`scripts/oracle/`, Python only; plan §5 step 5):
-- `gen_ucd.py`: the case and property tables from the UCD text files of Rust 1.100's Unicode version (D10, ADR 014);
-- `text_ref.py`: Rust's `to_lowercase`, `is_alphanumeric`, `split_whitespace` and `{:.N}` semantics, as a model;
-- `rfc3339_ref.py`: chrono 0.4.45's RFC 3339 writer and relaxed reader, as a model (D9).
-
-Any of them that reads the spec reads it through `spec_facts.txt` (a new fact is frozen while `rust-old/` exists)
-and joins `spec_facts.py`'s TOOLS (D17).
-
-Then M0 part 3: steps 8–10 (`scripts/gates.sh` on three targets, probes P0 and P2–P12, the upstream drafts: among them
-a cyrius request for the arithmetic warning on f32 comparisons, P1-04.40, and the silent forms of port-parity.md §9,
-after a duplicate check).
+Two candidates, the maintainer's choice of order:
+- **part 2b's open review findings** (above: `libm_model.py`'s tripwire, `gen_f64.py`'s deep chains and self-test
+  gaps, `cr_verify.py`'s per-target special section), partly started in `build/round4-partial/` (uncommitted);
+- **M0 part 3**: steps 8–10 (`scripts/gates.sh` on three targets, with part 2c's `gen_ucd.py --check`,
+  `text_ref.py --self-test`, `--sites` and `--agree`, and `rfc3339_ref.py --self-test` and `--sites`; probes P0 and
+  P2–P12; the upstream drafts: among them a cyrius request for the arithmetic warning on f32 comparisons, P1-04.40,
+  and the silent forms of port-parity.md §9, and L2, L3 and L4 with part 2c's numbers, each after a duplicate check).
