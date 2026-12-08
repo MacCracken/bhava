@@ -34,7 +34,9 @@ cyrius audit                                  # don't pipe it through tail
 ```
 
 From M0, `bash scripts/gates.sh` runs all of this plus the reference checks and the parity corpus on x86_64 ELF, PE
-and aarch64.
+and aarch64 (it needs `qemu-aarch64`, `wine`, Python 3 with MPFR, and the sibling checkouts `../kimiya`, `../selah` and
+`../bijli`); CI runs the same script, so a pull request passes when it does. `bash scripts/gates.sh --ci` runs it on
+x86_64 ELF alone, for a host without qemu or wine.
 
 ## Adding a Module
 

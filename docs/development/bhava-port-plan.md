@@ -26,7 +26,7 @@
 > **Two precisions, f32 first (D1).** **3.0.0** is the f32 tier and keeps 2.1.0's types, f64 islands
 > included. **3.1.0** adds an f64 tier (`bhv64_*`) generated from the same source.
 >
-> **Awaiting the maintainer's confirmation (2026-12-07).** Three proposals made at M0 part 2 change no accepted
+> **Awaiting the maintainer's confirmation (2026-12-07).** Four proposals made at M0 parts 2 and 3 change no accepted
 > decision until the maintainer confirms them, and each section they touch says so:
 > - **(a)** a Rust test or bench whose subject is an item the port does not carry is accounted for by the ADR 009 row
 >   that drops it, never counted as ported (§6.2; ADR 009, "Items not carried"); `test_busy_timeout_set` falls under
@@ -35,6 +35,9 @@
 >   no busy timeout (patra 1.16.6 has no lock timeout) (D8's note, §1.2 row 6, §4.3 row 15, §4.4; ADR 009 rows 22, 23);
 > - **(c)** ADR 012 Decision 3: each module's f64 twin generated and committed with the module from M1a. As accepted,
 >   the twins are generated at M12 (§4.1, §7).
+> - **(d)** (M0 part 3a) once `rust-old/` is gone, `scripts/gates.sh` runs `spec_facts.py --tools`: the same TOOLS
+>   `--check` runs (gen.py, rustsrc.py, libm_model.py's `--report` and `--lowerings`, gen_ucd.py, text_ref.py and
+>   rfc3339_ref.py), from the record, their refusals gating and glibc's values measured, never gated (§7).
 
 | Thing | Value | Source |
 |---|---|---|
@@ -448,6 +451,12 @@ and 22). *Corrected 2026-12-07: the first text named only `Network` and the depr
 7. **The parity harness:** `tests/parity.tcyr`, `parity_core.cyr`, `ulp.cyr`.
 8. **`scripts/gates.sh`** on the three targets, one at a time. Wine truncates output and still exits 0, so the gate
    reads the summary lines. CI runs the same script with warnings counted (jantu T1, jivanu T7, mastishk T3).
+   *Landed at M0 part 3a (2026-12-07; `port-parity.md` §13): sharira's gate adapted and hardened by two rounds of
+   fault injection. The lock is checked first, before a build can re-vendor `lib/`; every step keeps its log; the
+   suite, bench and fuzz counts follow cyrius's discovery; each target's test log must equal ELF's; lint and doc are
+   read by exit status. CI runs it whole (qemu-user and wine installed, the sibling checkouts its cross-checks read
+   fetched at their tags), so CI is the gate, not a subset (§11); `--ci` is a fallback for a host without qemu or
+   wine.*
 9. **Probes** (each written up in `port-parity.md`):
 
    | Probe | Covers |
@@ -599,7 +608,8 @@ This proves "Rust is the functionality" without running Rust.
   three targets (*added 2026-12-07 at M0 part 2b*). `spec_facts.py --check` is what runs `libm_model.py --report`
   and `--lowerings` today; whether those two run in the default mode once `rust-old/` is gone (their refusals would
   gate; glibc's values are measured, never gated) is open, the maintainer's call with `scripts/gates.sh` at M0
-  part 3 (*added 2026-12-07 at M0 part 2b's review*);
+  part 3 (*added 2026-12-07 at M0 part 2b's review*). *M0 part 3a proposes (d), header: the gate runs
+  `spec_facts.py --tools`, the same TOOLS from the record; implemented, awaiting the maintainer's confirmation*;
 - surface parity and the test ledger;
 - the milestone's range-edge sweep;
 - the CHANGELOG and `state.md`.
@@ -783,7 +793,7 @@ row then:
 
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
-| M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check), part 2a (step 4's P1, step 5's oracle core, step 6's math layer and constants, step 7's harness, ADRs 009–014) and part 2b (step 5's `cr_verify.py`, `libm_model.py` and `spec_facts.py` with its record, D17; step 6's `gen_f64.py`; `port-parity.md` §5–§9) and part 2c (step 5's text and time oracles: the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`; `port-parity.md` §10–§12) done 2026-12-07; part 3 (steps 8–10) next | 23,849 (constants 50, math 23,781, midpoints 18) | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07; proposals (a)–(c) await the maintainer |
+| M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check), part 2a (step 4's P1, step 5's oracle core, step 6's math layer and constants, step 7's harness, ADRs 009–014) and part 2b (step 5's `cr_verify.py`, `libm_model.py` and `spec_facts.py` with its record, D17; step 6's `gen_f64.py`; `port-parity.md` §5–§9) and part 2c (step 5's text and time oracles: the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`; `port-parity.md` §10–§12) done 2026-12-07; part 3a (step 8: `scripts/gates.sh`, CI running it whole; `port-parity.md` §13) done 2026-12-07; part 3b (step 9's probes) next, then 3c (step 10's upstream drafts) | 23,849 (constants 50, math 23,781, midpoints 18) | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07; proposals (a)–(d) await the maintainer |
 | M1a Foundation | not started | — | 0 of 59; 0 of 6 doc | 0 of 5 | |
 | M1b Text, time, JSON, collections | not started | — | — | — | |
 | M2 Traits | not started | — | 0 of 105 | 0 of 17 | unblocks agnosai |

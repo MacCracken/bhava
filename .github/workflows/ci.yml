@@ -7,16 +7,64 @@ on:
     branches: [main]
   workflow_call:   # reusable: release.yml gates on this CI workflow
 
+permissions:
+  contents: read
+
+# A newer push to a pull request cancels its older run; a run on main always finishes (jivanu's rule).
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# CI is the gate (port plan §5 step 8 and §11's "CI running a subset"): it runs scripts/gates.sh whole, on the three
+# targets, with the sibling checkouts its cross-checks read, exactly as the maintainer runs it locally.
 jobs:
-  build-and-test:
-    name: Build & Test
+  gates:
+    name: Gates (scripts/gates.sh)
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24 (pinned, as jivanu's)
+
+      - name: Python 3.14
+        # The reference tooling (scripts/oracle/, scripts/gen_f64.py) is Python 3, standard library only, written and
+        # verified on 3.14; the runner's system Python is older. No Rust anywhere (ADR 008).
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0 (pinned)
+        with:
+          python-version: "3.14"
+
+      - name: MPFR, qemu and wine
+        # MPFR 4.x (libmpfr.so.6) through ctypes is the accurate reference; glibc's libm, which libm_model.py measures
+        # (never gated), is the runner's own. qemu-user runs the aarch64 builds (cyrius test --aarch64, cr_verify.py,
+        # the probes); wine runs the PE builds, and the kernel hands a PE to it through a binfmt entry for the MZ magic
+        # (jivanu's CI recipe). The wine prefix is made here, so its first-run messages stay out of the gate's logs.
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libmpfr6 qemu-user wine >/dev/null
+          mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          [ -e /proc/sys/fs/binfmt_misc/DOSWin ] || echo ':DOSWin:M::MZ::/usr/bin/wine:' | \
+            sudo tee /proc/sys/fs/binfmt_misc/register >/dev/null
+          WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml=' wine wineboot --init
+          echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
+
+      - name: The sibling checkouts the cross-checks read
+        # Each at the tag its tool reads (`git show refs/tags/<tag>:<file>`): kimiya 2.0.1 (vendor_crmath.py: the
+        # vendored correctly rounded set), selah 1.0.2 (rfc3339_ref.py --xcheck: chrono's recorded rows; gen_ucd.py:
+        # rustc 1.100.0's is_alphanumeric) and bijli 2.0.1 (gen_ucd.py: rustc 1.100.0's White_Space), beside the
+        # checkout as on the maintainer's host. A tag is a name and can move, so each must be the commit it was checked
+        # at (the tools also pin the files they read by sha256).
+        run: |
+          set -e
+          for s in kimiya:2.0.1:9cb39368b6ae7b7ecc8564b3ee0df0cd47a0e102 \
+                   selah:1.0.2:5609740497491e078b9ed0666ad648cb94644718 \
+                   bijli:2.0.1:d34fec1612e1296463daf186fb9aa300d04470ca; do
+            IFS=: read -r name tag sha <<< "$s"
+            git init -q "../$name"
+            git -C "../${name}" fetch -q --depth 1 "https://github.com/MacCracken/${name}" \
+              "refs/tags/${tag}:refs/tags/${tag}"
+            got=$(git -C "../${name}" rev-parse "refs/tags/${tag}^{commit}")
+            [ "$got" = "$sha" ] || { echo "$name $tag is $got, not the recorded $sha: the tag moved"; exit 1; }
+            git -C "../$name" checkout -q "$tag"
+          done
 
       - name: Install Cyrius toolchain
         # The cyrius.cyml [package].cyrius pin is the single source of
@@ -33,18 +81,21 @@ jobs:
             CYRIUS_VERSION="$CYRIUS_VERSION" sh
           echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
 
-      - name: Resolve dependencies
-        run: cyrius deps
-
-      - name: Build
+      - name: Gates
+        # The same script the maintainer runs, whole: the lock first, the reference side, the build, the parity corpus
+        # on ELF, ELF --bounds, PE and aarch64 with every log read for warning lines, bench, fuzz, hygiene, the audit,
+        # the probes on three targets and the bookkeeping. Every step's output is kept in build/gates/steps/.
         run: |
-          mkdir -p build
-          cyrius build src/main.cyr build/${{ github.event.repository.name }}
+          set -o pipefail
+          mkdir -p build/gates
+          bash scripts/gates.sh 2>&1 | tee build/gates/gates.log
 
-      - name: Test
-        # v5.6.28: bare `cyrius test` picks up the [build].test entry
-        # AND auto-discovers tests/*.tcyr — avoids the previous
-        # `cyrius test src/test.cyr` form that hard-failed when the
-        # stub didn't exist (Issue 1) and also wouldn't ever exercise
-        # tests/${proj}.tcyr.
-        run: cyrius test
+      - name: The gate's logs, on failure or a timeout
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2 (pinned)
+        with:
+          name: gates-logs
+          path: |
+            build/gates/
+            build/probes/
+          retention-days: 14

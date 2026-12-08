@@ -91,7 +91,10 @@ cyrius audit                    # never pipe it through tail: you would read tai
 
 From M0 step 8, `bash scripts/gates.sh` runs all of the above, the reference-side checks and the parity corpus on
 three targets (x86_64 ELF, PE, aarch64), one at a time. Wine truncates output and still exits 0, so the gate reads
-the summary lines.
+the summary lines, and each target's test log must equal ELF's. It checks the lock before anything resolves (a build
+re-vendors `lib/`), verifies the bundles with `distlib --check` (`--all` is the developer's repair, never the gate's),
+and keeps every step's log in `build/gates/steps/`. CI runs it whole, qemu and wine and the sibling checkouts
+included: CI is the gate. `bash scripts/gates.sh --ci` is only for a host without qemu or wine.
 
 `cyrius test` must be **warning-free**. The float type diagnostics are warnings, not errors, and each one is a bug:
 - *f32 arithmetic with a non-f32 right operand* (an f64 literal or value, or an integer read as f32 bits)

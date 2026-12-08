@@ -20,8 +20,43 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 2a: P1, the oracle core (golden, mpfr_ref, rustsrc, gen), the math layer, constants, the parity harness, ADRs 009–014 | done 2026-12-07 |
 | M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
 | M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
-| M0 part 3: steps 8–10 (three-target gates, probes P0 and P2–P12, upstream drafts) | next |
+| M0 part 3a: step 8 (`scripts/gates.sh`, CI running it whole) | done 2026-12-07 |
+| M0 part 3b: step 9 (probes P0 and P2–P12) | next |
+| M0 part 3c: step 10 (the upstream drafts and their ledger) | — |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+
+**M0 part 3a, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §13):
+- **`scripts/gates.sh`**, sharira's gate adapted to bhava's tooling, in seven sections: the lock, the reference, the
+  build and bundle, the corpus on ELF, `--bounds`, PE and aarch64 (each log equal to ELF's), bench, fuzz, coverage,
+  the per-file fmt / lint / doc loops (lint and doc read by exit status, L17), vet and audit, the probes on three
+  targets, the bookkeeping. 107 s on this host. What has not landed SKIPs with its milestone; surface parity and the
+  Rust-test ledger become required at M1a's first public fn. Every step's log is kept in `build/gates/steps/`.
+- **CI runs it whole** (`.github/workflows/ci.yml`): Python 3.14, MPFR, qemu-user, wine through binfmt, and kimiya
+  2.0.1, selah 1.0.2 and bijli 2.0.1 fetched at their tags, each held to its recorded commit; the logs are uploaded
+  on failure. CI is the gate, not a subset (plan §11). `--ci` is a fallback for a host without qemu or wine.
+- **Three rounds of fault injection** (port-parity.md §13) found and fixed: a `lib/` edit passed (the first build
+  re-vendored `lib/`: the lock is now checked first and the run stops there); an empty fuzz run passed; the PE rerun
+  missed a truncation in an earlier suite; suites and hygiene files outside flat globs; one shared step log;
+  `rfc3339_ref.py --xcheck` gated on Rust's recorded output against ADR 014 (now counted, never gating); a plain
+  directory passed as a verified sibling; `gen_ucd.py`'s self-test ran git in the caller's environment (an inherited
+  `GIT_DIR` committed into another repository); a moved sibling tag would pass (every sibling file is now pinned by
+  sha256, CI checks each tag's commit); a stale generated file was repaired in place, so a second run passed (it is now
+  named and left stale).
+- **Tools:** `spec_facts.py --tools` (the record's form and TOOLS from the record, `rust-old/` present or not: the
+  gate's branch once `rust-old/` is gone, proposal (d)); `gen_ucd.py`, `rfc3339_ref.py` and `vendor_crmath.py` read
+  their siblings at `refs/tags/` with a scrubbed git environment and pinned files; `scripts/probes/run.sh --targets`.
+- **Docs:** the plan (step 8 landed, proposal (d), §13), CLAUDE.md's and CONTRIBUTING.md's gate paragraphs, the
+  oracle README.
+- **Open:**
+  - **proposal (d)** awaits the maintainer: once `rust-old/` is gone the gate runs `spec_facts.py --tools`, the same
+    TOOLS from the record, their refusals gating;
+  - the CI workflow has not yet run on a GitHub runner; its first push is its measurement;
+  - a silent mixed-precision form in a shared file (`src/mathx.cyr`) passes every gate step, since `gen_f64.py
+    --check` applies its operand rules to tier modules only: joins part 2b's open `gen_f64.py` findings;
+  - the upstream ledger checker (`scripts/upstream_ledger.py`) lands with part 3c.
+- **Checks:** `bash scripts/gates.sh` exit 0 (107 s) and `--ci` exit 0 (92 s); `gen_ucd.py --self-test` (244),
+  `rfc3339_ref.py --self-test` (1,581,454), `spec_facts.py --self-test` (72) and `--tools` (0 problems); the fetch loop
+  under bash against `file://` copies of the three siblings.
 
 **M0 part 2c, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §10–§12; the commands and rules:
 `scripts/oracle/README.md`; ADR 014 corrected):
@@ -288,10 +323,16 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Next
 
-Two candidates, the maintainer's choice of order:
-- **part 2b's open review findings** (above: `libm_model.py`'s tripwire, `gen_f64.py`'s deep chains and self-test
-  gaps, `cr_verify.py`'s per-target special section), partly started in `build/round4-partial/` (uncommitted);
-- **M0 part 3**: steps 8–10 (`scripts/gates.sh` on three targets, with part 2c's `gen_ucd.py --check`,
-  `text_ref.py --self-test`, `--sites` and `--agree`, and `rfc3339_ref.py --self-test` and `--sites`; probes P0 and
-  P2–P12; the upstream drafts: among them a cyrius request for the arithmetic warning on f32 comparisons, P1-04.40,
-  and the silent forms of port-parity.md §9, and L2, L3 and L4 with part 2c's numbers, each after a duplicate check).
+**M0 part 3b**, step 9's probes (plan §5 step 9; each written up in port-parity.md and joining
+`scripts/probes/run.sh`, so the gate runs it on three targets): P0 (the language facts, §9's silent forms among them),
+P2 (the midpoint scan committed), P3 (memory soak), P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5
+(Unicode), P6 (f32 drift), P7 (cost), P8 (three targets), P9 (bundle sizes and the static-data advisory), P10 (`dyn
+BhvStore` through patra), P11 (`gen_f64.py` on curves.cyr) and P12 (the seven dependency bundles). Large: in two or
+three bites.
+
+Then **M0 part 3c**, step 10: the upstream drafts and `scripts/upstream_ledger.py` (among them a cyrius request for the
+arithmetic warning on f32 comparisons, P1-04.40, and the silent forms of port-parity.md §9, and L2, L3 and L4 with part
+2c's numbers, each after a duplicate check).
+
+Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s deep chains and self-test gaps (and part
+3a's shared-file finding), `cr_verify.py`'s per-target special section; partly started in `build/round4-partial/`.

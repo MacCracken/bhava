@@ -101,8 +101,26 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     (`{:.N}`: 101 million calls; `{}`: 16.9 million values), its UTF-8 validator (every sequence up to 4 bytes), and
     chrono's source (2,533 hand-derived reader inputs, 1.1 million fuzzed, the writer over the whole i64).
 
+- **port: M0 part 3a** (2026-12-07) — the gates (plan §5 step 8, §7;
+  [port-parity.md](docs/development/port-parity.md) §13):
+  - **scripts/gates.sh** — sharira's gate adapted to bhava: the lock first, then the reference, the build and bundle,
+    the parity corpus on ELF, `--bounds`, PE and aarch64 (each log equal to ELF's), bench, fuzz, coverage, per-file
+    fmt / lint / doc (lint and doc read by exit status), vet, audit, the probes on three targets and the bookkeeping;
+    what has not landed SKIPs with its milestone. 107 s on the build host; every step's log kept.
+  - **.github/workflows/ci.yml** — runs the gate whole: Python 3.14, MPFR, qemu-user, wine through binfmt, and the
+    sibling checkouts its cross-checks read, fetched at their tags and held to their commits; logs uploaded on failure.
+    CI is the gate, not a subset.
+  - **scripts/oracle/spec_facts.py `--tools`** — the record's form and every tool from the record, with or without
+    `rust-old/`: the gate's branch once `rust-old/` is gone (proposal (d), awaiting the maintainer).
+  - **scripts/probes/run.sh `--targets`** — a subset of elf, aarch64, win.
+
 ### Changed
 
+- **gate hardening** (M0 part 3a; three rounds of fault injection) — `rfc3339_ref.py --xcheck` no longer gates on
+  selah's recorded Rust output (a differing row is counted, exit 0; ADR 014); `gen_ucd.py`, `rfc3339_ref.py` and
+  `vendor_crmath.py` read their sibling checkouts at `refs/tags/` with every inherited `GIT_*` variable and the
+  system and global git configuration removed, and `gen_ucd.py` and `rfc3339_ref.py` hold each file to a recorded
+  sha256 (a tag can move), so a plain directory or a moved tag is "unverified", which the gate fails.
 - **ADR 014** (M0 part 2c) — `time.cyr` takes two changes from selah's RFC 3339 reader, not one: selah accepts an
   instant that an offset moves past chrono's range (`+262142-12-31T23:59:59-00:01`), which chrono refuses as
   `Impossible`. Also the exact lowercase rule (Rust's table generator), `is_cased` as Lowercase ∪ Uppercase ∪ Lt, the
@@ -156,6 +174,9 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
 
 ### Fixed
 
+- **gen_ucd.py's self-test** ran git with the caller's environment: under an inherited `GIT_DIR` or `GIT_INDEX_FILE`
+  (a git hook's, a linked worktree's) it committed and tagged into another repository. Every git call now runs without
+  `GIT_*` variables, system or global configuration, or hooks (M0 part 3a).
 - **scripts/oracle/gen.py**, **scripts/oracle/README.md** — they said a CR at the end of a `.cyr` comment line hides
   the next line from Cyrius. Measured at 6.7.18: a CRLF hides nothing, and a CR with no LF after it hides the code that
   follows it up to the next LF. Both now say so; `--check` already reported any CR in a generated file.

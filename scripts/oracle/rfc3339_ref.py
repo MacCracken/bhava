@@ -172,8 +172,11 @@ format 1 as selah writes it: a `s:` token escapes `\\\\`, `\\t`, `\\n`, `\\r`, `
 (selah/scripts/oracle/src/main.rs:52–70, its README's "Tokens"), not golden.py's `%XX`. Each row is recomputed: a write
 is `write`, quoted; a read of a JSON string is `read` (the time, or the Display text before serde_json's
 " at line L column C"); a non-string document must be refused with EXPECTING. It reports agree / differ per kind and
-never becomes a golden value; a sibling not checked out (or without the tag) is "unverified". Last line:
-"rfc3339_ref --xcheck: selah's <n> rows: <a> agree, <d> differ" or "rfc3339_ref --xcheck: unverified (…)".
+never becomes a golden value, and a row that differs never gates: it is counted (the first 10 printed), and the exit
+status stays 0 (ADR 014: recorded Rust output never gates; M0 part 3a). The file must be the one checked (SELAH_SHA256,
+since a tag can move), read at `refs/tags/` by a git with no inherited GIT_* variable. A sibling not checked out,
+without the tag, or holding another file is "unverified". Last line: "rfc3339_ref --xcheck: selah's <n> rows: <a>
+agree, <d> differ" or "rfc3339_ref --xcheck: unverified (…)".
 
 **The self-test** (the default). (1) chrono 0.4.45's own test vectors and doc examples for the items the reader uses
 (format/parse.rs's tests: whitespace and literals, the year, the fraction, `TimezoneOffsetZ`, which is the reader's
@@ -244,12 +247,13 @@ chrono's text.
   `subsec_nanos`, `num_milliseconds`, `num_microseconds`, `num_nanoseconds`, `total_nanos`), `sub(a, b)` → TimeDelta;
 - `CHRONO_SITES`, `DATETIME_OPS` (`DATETIME_OP_IMPLS`: chrono's operator impls a row may name, each with its model),
   `DATETIME_FIELDS`, `SPEC_SHA256`, `sites(root)` → 0 / 1 (`HostFailure` when rustsrc.py does not import),
-  `xcheck(selah)` → 0 / 1 (`Refusal` for what neither can read), `selah_unescape(payload)`, `self_test()` → the number
+  `xcheck(selah)` → 0 (`Refusal` for what neither can read), `selah_unescape(payload)`, `self_test()` → the number
   of checks.
 
-Exit codes: 0 the self-test passed, the facts are the tables', or every selah row agrees (or selah is unverified); 1 a
-failed self-test, facts that differ from the tables (or the spec from SPEC_SHA256), a fact that cannot be read, a
-selah row that differs or a row it cannot model; 2 a usage error, or rustsrc.py that does not import (`--sites`).
+Exit codes: 0 the self-test passed, the facts are the tables', or selah's rows were compared (each differing row
+counted, never gating) or selah is unverified; 1 a failed self-test, facts that differ from the tables (or the spec from
+SPEC_SHA256), a fact that cannot be read, or a selah row it cannot model; 2 a usage error, or rustsrc.py that does not
+import (`--sites`).
 `--sites` and `--xcheck` run the self-test first.
 """
 import calendar
@@ -259,6 +263,7 @@ import fractions
 import hashlib
 import json
 import math
+import os
 import pathlib
 import re
 import subprocess
@@ -1573,7 +1578,8 @@ def _selah_rows(text):
         fn, cls, ins, outs, _ = parts
         rows.append((n, fn, [] if ins == "-" else ins.split(" "), [] if outs == "-" else outs.split(" ")))
     declared = [ln for ln in head if ln.startswith("# rows: ")]
-    if len(declared) != 1 or int(declared[0][len("# rows: "):]) != len(rows):
+    if len(declared) != 1 or not re.fullmatch(r"\d+", declared[0][len("# rows: "):], re.A) or \
+            int(declared[0][len("# rows: "):]) != len(rows):
         raise Refusal(f"selah's {SELAH_GOLDEN}: {declared} for {len(rows)} rows")
     return rows
 
@@ -1623,23 +1629,47 @@ def _xcheck_row(fn, ins, outs):
     raise ValueError(f"{fn}: a function the cross-check does not model")
 
 
-def xcheck(selah):
-    """`--xcheck`: selah's recorded rows (SELAH_TAG's tests/golden/rfc3339.tsv) against the model. Returns 0 when every
-    row agrees or selah is unverified, 1 when a row differs; Refusal for rows it cannot model."""
+def _git_env():
+    """The environment the cross-check's git runs in: the caller's, less every GIT_* variable (an inherited GIT_DIR
+    would point git at another repository), with no system or global configuration."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return env
+
+
+def xcheck(selah, sha256=SELAH_SHA256):
+    """`--xcheck`: selah's recorded rows (SELAH_TAG's tests/golden/rfc3339.tsv, read through `git show
+    refs/tags/<tag>:<file>`) against the model. Returns 0: a row that differs is counted (the first 10 printed), never
+    gated (ADR 008, ADR 014: Rust's recorded output never gates). "unverified", also 0, when selah is not a git
+    checkout, lacks the tag or the file, or holds another file than the one checked (`sha256`, SELAH_SHA256: a tag can
+    move), so scripts/gates.sh fails it outside --ci; Refusal for rows it cannot model or read."""
     selah = pathlib.Path(selah).resolve()
     if not (selah / ".git").exists():
         print(f"rfc3339_ref --xcheck: unverified (selah not checked out at {selah})")
         return 0
-    got = subprocess.run(["git", "-C", str(selah), "show", f"{SELAH_TAG}:{SELAH_GOLDEN}"], capture_output=True)
+    try:
+        got = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(selah), "show",
+                              f"refs/tags/{SELAH_TAG}:{SELAH_GOLDEN}"], capture_output=True, timeout=60,
+                             env=_git_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"rfc3339_ref --xcheck: unverified (git cannot read selah at {selah}: {type(exc).__name__})")
+        return 0
     if got.returncode != 0:
-        print(f"rfc3339_ref --xcheck: unverified (selah at {selah} has no {SELAH_TAG}:{SELAH_GOLDEN})")
+        print(f"rfc3339_ref --xcheck: unverified (selah at {selah} has no tag {SELAH_TAG} holding {SELAH_GOLDEN})")
         return 0
     data = got.stdout
     digest = hashlib.sha256(data).hexdigest()
-    rows = _selah_rows(data.decode("utf-8"))
-    print(f"rfc3339_ref --xcheck: selah {SELAH_TAG}'s {SELAH_GOLDEN} ({selah}), sha256 {digest}"
-          f"{'' if digest == SELAH_SHA256 else f', NOT the recorded {SELAH_SHA256}'}: chrono 0.4.45's output from "
-          f"selah's Rust oracle, read as evidence (non-gating; ADR 008, ADR 014)")
+    if digest != sha256:
+        print(f"rfc3339_ref --xcheck: unverified (selah's {SELAH_TAG}:{SELAH_GOLDEN} has sha256 {digest}, not the "
+              f"recorded {sha256}: the tag moved?)")
+        return 0
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise Refusal(f"selah's {SELAH_GOLDEN} is not UTF-8 ({exc})") from None
+    rows = _selah_rows(text)
+    print(f"rfc3339_ref --xcheck: selah {SELAH_TAG}'s {SELAH_GOLDEN} ({selah}), sha256 {digest}: chrono 0.4.45's "
+          f"output from selah's Rust oracle, read as evidence (non-gating; ADR 008, ADR 014)")
     per, shown = {}, 0
     for n, fn, ins, outs in rows:
         try:
@@ -1657,7 +1687,7 @@ def xcheck(selah):
     total_a = sum(a for a, _ in per.values())
     total_d = sum(d for _, d in per.values())
     print(f"rfc3339_ref --xcheck: selah's {len(rows)} rows: {total_a} agree, {total_d} differ")
-    return 0 if total_d == 0 else 1
+    return 0
 
 
 # ── the self-test ──
@@ -2821,6 +2851,75 @@ def self_test():
     ok(_args(["--sites", "r"]) == ("--sites", "r") and _args(["--xcheck", "s"]) == ("--xcheck", "s"), "given roots")
     ok(_args(["--sites", "a", "b"]) is None and _args(["--self-test", "x"]) is None and _args(["-x"]) is None,
        "usage errors")
+    # --xcheck's contract (M0 part 3a), on a synthetic selah: a differing row returns 0 and is counted, a row it cannot
+    # model is a Refusal, and no git checkout, no tag, a branch named as the tag, or another file than the pinned one
+    # is "unverified" (0). Its git runs in _git_env(), whatever the caller's environment holds.
+    import contextlib
+    import io
+    import tempfile
+    head = "# format 1 · module rfc3339\n# rows: 2\n"
+    good = (head + 'DateTime::to_json\tA\ti:0 i:0\ts:"1970-01-01T00:00:00Z"\t\n'
+            'DateTime::to_json\tA\ti:1 i:0\ts:"1970-01-01T00:00:01Z"\t\n')
+    with tempfile.TemporaryDirectory(prefix="rfc3339_ref-") as tmp:
+        sel = pathlib.Path(tmp) / "selah"
+        gold = sel / SELAH_GOLDEN
+        gold.parent.mkdir(parents=True)
+
+        def git(*cmd):
+            subprocess.run(["git", "-C", str(sel), "-c", "user.name=t", "-c", "user.email=t@localhost", "-c",
+                            "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=" + os.devnull]
+                           + list(cmd), check=True, capture_output=True, timeout=60, env=_git_env())
+
+        def run(text, pin=None):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = xcheck(sel, hashlib.sha256(text.encode("utf-8")).hexdigest() if pin is None else pin)
+            return rc, out.getvalue()
+
+        rc, out = run(good)
+        ok(rc == 0 and "unverified (selah not checked out" in out, f"--xcheck: no git checkout: {out!r}")
+        try:
+            gold.write_text(good, encoding="utf-8")
+            git("init", "-q")
+            git("add", "-A")
+            git("commit", "-q", "--no-verify", "-m", "x")
+            rc, out = run(good)
+            ok(rc == 0 and "unverified (selah at" in out, f"--xcheck: no tag: {out!r}")
+            git("branch", SELAH_TAG)
+            rc, out = run(good)
+            ok(rc == 0 and "unverified (selah at" in out, f"--xcheck: a branch named as the tag: {out!r}")
+            git("tag", SELAH_TAG)
+            rc, out = run(good)
+            ok(rc == 0 and "selah's 2 rows: 2 agree, 0 differ" in out, f"--xcheck: agreeing rows: {out!r}")
+            rc, out = run(good, pin="0" * 64)
+            ok(rc == 0 and "unverified (selah's" in out and "the tag moved?" in out, f"--xcheck: another file: {out!r}")
+            differ = good.replace('00:00:01Z"', '00:00:02Z"')
+            gold.write_text(differ, encoding="utf-8")
+            git("commit", "-q", "--no-verify", "-am", "y")
+            git("tag", "-f", SELAH_TAG)
+            rc, out = run(differ)
+            ok(rc == 0 and "DIFFERS" in out and "selah's 2 rows: 1 agree, 1 differ" in out,
+               f"--xcheck: a differing row is counted, not gated: {out!r}")
+            odd = good.replace("DateTime::to_json\tA\ti:1", "DateTime::to_rfc2822\tA\ti:1")
+            gold.write_text(odd, encoding="utf-8")
+            git("commit", "-q", "--no-verify", "-am", "z")
+            git("tag", "-f", SELAH_TAG)
+            try:
+                run(odd)
+                ok(False, "--xcheck: a row it cannot model is refused")
+            except Refusal:
+                ok(True, "")
+            bad_rows = good.replace("# rows: 2", "# rows: x")
+            gold.write_text(bad_rows, encoding="utf-8")
+            git("commit", "-q", "--no-verify", "-am", "w")
+            git("tag", "-f", SELAH_TAG)
+            try:
+                run(bad_rows)
+                ok(False, "--xcheck: a malformed '# rows:' is refused")
+            except Refusal:
+                ok(True, "")
+        except (OSError, subprocess.SubprocessError) as exc:
+            ok(False, f"--xcheck's self-test needs git: {type(exc).__name__}: {exc}")
     return n
 
 

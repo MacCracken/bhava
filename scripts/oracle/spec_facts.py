@@ -4,6 +4,8 @@
     python3 -I -B scripts/oracle/spec_facts.py --check [.]     # rust-old/ present: the record is current, and the
                                                                # tools run from it without rust-old/
     python3 -I -B scripts/oracle/spec_facts.py --freeze [.]    # rust-old/ present: rewrite the record
+    python3 -I -B scripts/oracle/spec_facts.py --tools [.]     # --check's step 3 alone, rust-old/ present or not: every
+                                                               # tool of TOOLS runs from the record without rust-old/
     python3 -I -B scripts/oracle/spec_facts.py --stats         # the record's facts and bytes, by reader
     python3 -I -B scripts/oracle/spec_facts.py --self-test     # the codec, the record format, the guard, the judge
 
@@ -44,8 +46,8 @@ BHAVA_SPEC chooses where a fact's answer comes from:
   It refuses to run without rust-old/.
 Any other value is refused: jivanu's `freeze` mode, which merges one run's calls into the record, is `--freeze` here,
 which writes the whole record (every call is in a domain, so nothing is left for a merge to add). BHAVA_SPEC_TRACE=
-<file> appends every call a process asks, one key a line, at its exit. `--check` and `--freeze` set their own modes
-and ignore BHAVA_SPEC.
+<file> appends every call a process asks, one key a line, at its exit. `--check`, `--freeze` and `--tools` set their
+own modes and ignore BHAVA_SPEC.
 
 `--check` (rust-old/ present; the gates run it while rust-old/ exists):
 1. every registered fact over its domain is computed from rust-old/ and must equal its line in the record: a
@@ -66,17 +68,24 @@ It exits 0 with no difference, 1 with any, and 2 when rust-old/ or the record is
 
 `--freeze` (rust-old/ present) rewrites the record from scratch, every fact over its whole domain, then runs --check's
 steps 3 and 4. It refuses (exit 2) without rust-old/. Freeze after a reviewed change of the spec readers only: the
-record is the spec once rust-old/ is gone. Both take `.`, the tree this script is in (the default): the record, the
-readers and the tools are one tree's, so another root is refused (exit 2); run that tree's own spec_facts.py.
+record is the spec once rust-old/ is gone.
+
+`--tools` (M0 part 3a) runs --check's steps 2 and 3, which need no rust-old/: the record's form, then every tool of
+TOOLS from the record in a view without rust-old/, judged the same way. scripts/gates.sh runs it once rust-old/ is
+gone, so the gate's tools are TOOLS, never a second list (plan header, proposal (d)). It exits 0 with no problem, 1
+with any (an unreadable record counts as one), and 2 without the record.
+
+All three take `.`, the tree this script is in (the default): the record, the readers and the tools are one tree's, so
+another root is refused (exit 2); run that tree's own spec_facts.py.
 
 This is jivanu 2.0.2's scripts/oracle/spec.py (its ADR 008), with these changes: the mode variable is BHAVA_SPEC, and
 its `freeze` merge is `--freeze`'s whole rewrite; each fact declares its domain, so the record is written whole and
 checked for stale and missing facts, not only merged from the calls of a run; floats are written so a NaN, an infinity
 and a signed zero round-trip, and answers are compared by their canonical text; the CLI has `--check`, `--freeze`,
-`--stats` and `--self-test`; every read of rust-old/ is guarded; and the tools are run without rust-old/, their calls
-traced and checked against the record, and the spec tools under BHAVA_SPEC=check. mastishk 2.0.1's spec_values.py (its
-gen.py's values frozen as a Python table) is the other precedent: there the record replaced the readers, here the
-readers stay and the record replays them. Stdlib only. Nothing here compiles or runs Rust (ADR 008).
+`--tools`, `--stats` and `--self-test`; every read of rust-old/ is guarded; and the tools are run without rust-old/,
+their calls traced and checked against the record, and the spec tools under BHAVA_SPEC=check. mastishk 2.0.1's
+spec_values.py (its gen.py's values frozen as a Python table) is the other precedent: there the record replaced the
+readers, here the readers stay and the record replays them. Stdlib only. Nothing here compiles or runs Rust (ADR 008).
 """
 import ast
 import atexit
@@ -532,20 +541,7 @@ def check(root):
     for k in sorted(set(rec) - set(want)):
         print(f"spec_facts --check: STALE {k} (recorded, in no reader's domain)")
         bad += 1
-    if RECORD.read_bytes() != record_text(rec).encode("utf-8"):
-        print(f"spec_facts --check: {REL} is not exactly what --freeze writes (order, header, a line's form or its "
-              f"line ends)")
-        bad += 1
-    for k, text in rec.items():
-        try:
-            canon = lit(parse(text))
-        except ValueError as e:
-            print(f"spec_facts --check: {k}: {e}")
-            bad += 1
-            continue
-        if canon != text:
-            print(f"spec_facts --check: {k}: its answer is not in canonical form")
-            bad += 1
+    bad += _record_form(rec, "--check")
     set_mode("")
     p, lines = _trace_tools(root, rec)
     print("\n".join(lines))
@@ -554,6 +550,54 @@ def check(root):
     print(f"spec_facts --check: {len(rec)} facts from {len(by)} readers, {RECORD.stat().st_size} bytes; "
           f"{bad} differences")
     return bad
+
+
+def _record_form(rec, mode):
+    """--check's step 2, which needs no rust-old/: the record's bytes are exactly what --freeze writes, and every
+    answer is in canonical form. The number of problems, each printed."""
+    bad = 0
+    if RECORD.read_bytes() != record_text(rec).encode("utf-8"):
+        print(f"spec_facts {mode}: {REL} is not exactly what --freeze writes (order, header, a line's form or its "
+              f"line ends)")
+        bad += 1
+    for k, text in rec.items():
+        try:
+            canon = lit(parse(text))
+        except ValueError as e:
+            print(f"spec_facts {mode}: {k}: {e}")
+            bad += 1
+            continue
+        if canon != text:
+            print(f"spec_facts {mode}: {k}: its answer is not in canonical form")
+            bad += 1
+    return bad
+
+
+def tools(root):
+    """--tools: --check's steps 2 and 3, whether or not rust-old/ exists: the record's form (_record_form), then each
+    tool of TOOLS from the record in a view of the tree without rust-old/, judged as --check judges it (it ran to its
+    end, asked only recorded facts, its summary line in form). scripts/gates.sh runs it once rust-old/ is gone, so the
+    gates and --check share TOOLS and the two lists cannot drift; step 1 and SPEC_TOOLS need rust-old/ and are not run.
+    The number of problems; None without a record."""
+    if not RECORD.is_file():
+        print(f"spec_facts --tools: no record at {REL}")
+        return None
+    try:
+        rec = read_record()
+    except ValueError as e:
+        print(f"spec_facts --tools: {REL} is unreadable: {e}\nspec_facts --tools: 1 problems")
+        return 1
+    set_mode("")
+    form = _record_form(rec, "--tools")
+    with tempfile.TemporaryDirectory(prefix="spec_facts-") as tmp:
+        view = _mirror(root, pathlib.Path(tmp))
+        trace = pathlib.Path(tmp) / "trace"
+        problems, lines, asked = _run_tools(root, TOOLS, view, "", "from the record without rust-old/", trace, rec)
+    print("\n".join(lines))
+    print(f"  the tools asked {len(asked)} distinct facts of {len(rec)} recorded")
+    print(f"spec_facts --tools: the record's form, then {len(TOOLS)} tools from the record without rust-old/; "
+          f"{form + len(problems)} problems")
+    return form + len(problems)
 
 
 def freeze(root):
@@ -707,7 +751,7 @@ def main(argv):
         return 0
     if args[:1] == ["--stats"] and len(args) == 1:
         return stats()
-    if args[:1] in (["--check"], ["--freeze"]) and len(args) <= 2:
+    if args[:1] in (["--check"], ["--freeze"], ["--tools"]) and len(args) <= 2:
         root = pathlib.Path(args[1]).resolve() if len(args) == 2 else ROOT
         if root != ROOT:
             print(f"spec_facts: {root} is not this script's tree ({ROOT}): the record, the readers and the tools are "
@@ -717,7 +761,7 @@ def main(argv):
             print(f"spec_facts: {root} is not bhava's repo root (no cyrius.cyml)", file=sys.stderr)
             return 2
         print(f"spec_facts: self-test passes ({self_test()} checks)", flush=True)
-        bad = check(root) if args[0] == "--check" else freeze(root)
+        bad = {"--check": check, "--freeze": freeze, "--tools": tools}[args[0]](root)
         if bad is None:
             return 2
         return 1 if bad else 0

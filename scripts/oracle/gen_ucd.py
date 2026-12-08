@@ -122,9 +122,14 @@ White_Space, Alphabetic, N, Cased, Case_Ignorable), are the ranges the summary c
 are both Cased and Case_Ignorable; Rust 1.100's own table header (unicode_data.rs:2–15, read as text: RUST_HEADER)
 against the tables less ASCII; selah's src/ai_data.cyr (rustc 1.100.0's `char::is_alphanumeric`, 858 ranges as two
 `u32` arrays) against Alphabetic ∪ N; bijli's src/touchstone_data.cyr (rustc 1.100.0's 25 `char::is_whitespace` code
-points as an `i64` array) against White_Space. A sibling is read at ROOT.parent/<name> (ROOT: this file's tree); one
-that is not checked out, or whose file is not in the shape modelled, is "unverified", never an error
-(`spec_facts.py --check` runs the tools in a view of the tree without siblings). The self-test checks the
+points as an `i64` array) against White_Space. A sibling is read at ROOT.parent/<name> (ROOT: this file's tree), at
+its pinned tag (SIBLING_TAGS: selah 1.0.2, bijli 2.0.1, through `git show refs/tags/<tag>:<file>`, as vendor_crmath.py
+and rfc3339_ref.py read theirs, so a branch or an uncommitted edit there decides nothing), and the file must be the one
+checked (SIBLING_SHA256: a tag can move). git runs with no inherited GIT_* variable and no system or global
+configuration (git_env). A sibling that is not checked out, is no git checkout, lacks the tag, holds another file, or
+whose file is not in the shape modelled, is "unverified", never an error (`spec_facts.py --check` runs the tools in a
+view of the tree without siblings); scripts/gates.sh fails an unverified cross-check outside --ci. Only the self-test's
+synthetic siblings are read from a plain directory. The self-test checks the
 cross-checks' logic on synthetic tables and siblings only: it never compares Rust's numbers, or the intersection's
 size, with this tree's tables, so none of these gates through it either.
 
@@ -161,9 +166,11 @@ Text 5), the network. Standard library only; nothing here compiles or runs Rust 
 import bisect
 import collections
 import hashlib
+import os
 import pathlib
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -1059,15 +1066,58 @@ def _cyr_array(text, name, elem):
     return [int(x, 16) for x in toks]
 
 
+# The tags the cross-checks read (M0 part 3a): the releases whose files were checked at M0 part 2c.
+SIBLING_TAGS = {"selah": "1.0.2", "bijli": "2.0.1"}
+# Each file's sha256 at its tag (M0 part 3a): a tag is a name, and a name can move, so a file that is not the one
+# checked is unverified, never compared (selah 1.0.2 = 56097404, bijli 2.0.1 = d34fec16).
+SIBLING_SHA256 = {
+    ("selah", "src/ai_data.cyr"): "f3f19b83d5e4d070c9041b37945c8b7276913b4de6b30c62e8cc571756c4722f",
+    ("bijli", "src/touchstone_data.cyr"): "1606236d04ac9cf8291dd9b4543b50128924e0ec6d81d76b7233f5fdd4e6eb26",
+}
+# The self-test's synthetic siblings: plain directories read as they are, and its own pins. Never set elsewhere.
+_SYNTHETIC = {"plain": False, "pins": None}
+
+
+def git_env():
+    """The environment every git call here runs in: the caller's, less every GIT_* variable (an inherited GIT_DIR or
+    GIT_INDEX_FILE would point git at another repository), with no system or global configuration."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return env
+
+
 def _sibling(siblings, name, rel):
-    """(text, None) of a sibling's file, or (None, why it is unverified)."""
+    """(text, None) of a sibling's file at its SIBLING_TAGS tag (`git show refs/tags/<tag>:<file>`), held to its
+    SIBLING_SHA256; or (None, why it is unverified): not checked out, not a git checkout, no such tag or file, or not
+    the file that was checked. Only the self-test's synthetic siblings (_SYNTHETIC) are read from a plain directory."""
     base = pathlib.Path(siblings) / name
     if not base.is_dir():
         return None, f"unverified: {name} is not checked out beside this tree"
+    if not (base / ".git").exists():
+        if not _SYNTHETIC["plain"]:
+            return None, f"unverified: {name} at {base} is not a git checkout (it is read at its tag only)"
+        try:
+            return (base / rel).read_text(encoding="utf-8"), None
+        except (OSError, UnicodeDecodeError) as exc:
+            return None, f"unverified: {name}'s {rel} cannot be read ({type(exc).__name__})"
+    tag = SIBLING_TAGS[name]
     try:
-        return (base / rel).read_text(encoding="utf-8"), None
-    except (OSError, UnicodeDecodeError) as exc:
-        return None, f"unverified: {name}'s {rel} cannot be read ({type(exc).__name__})"
+        r = subprocess.run(["git", "-c", "core.hooksPath=" + os.devnull, "-C", str(base), "show",
+                            f"refs/tags/{tag}:{rel}"], capture_output=True, timeout=60, env=git_env())
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"unverified: git cannot read {name}'s {tag}:{rel} ({type(exc).__name__})"
+    if r.returncode != 0:
+        why = r.stderr.decode("utf-8", "replace").strip().split("\n")[0][:120]
+        return None, f"unverified: {name} has no tag {tag} holding {rel} ({why})"
+    pins = SIBLING_SHA256 if _SYNTHETIC["pins"] is None else _SYNTHETIC["pins"]
+    got = hashlib.sha256(r.stdout).hexdigest()
+    if got != pins.get((name, rel)):
+        return None, (f"unverified: {name}'s {tag}:{rel} is not the file that was checked (sha256 {got[:16]}…, "
+                      f"recorded {str(pins.get((name, rel)))[:16]}…: the tag moved?)")
+    try:
+        return r.stdout.decode("utf-8"), None
+    except UnicodeDecodeError:
+        return None, f"unverified: {name}'s {tag}:{rel} is not UTF-8"
 
 
 def _diff(mine, theirs):
@@ -1693,25 +1743,63 @@ def _tree_checks(root, ok, raises):
         ok(xcheck_selah(t, sib)[0] == "unverified" and xcheck_bijli(t, sib)[0] == "unverified", "absent siblings")
         (sib / "selah" / "src").mkdir(parents=True)
         (sib / "bijli" / "src").mkdir(parents=True)
-        ok(xcheck_selah(t, sib)[0] == "unverified", "a checkout without the file")
-        selah, bijli = sib / "selah" / "src" / "ai_data.cyr", sib / "bijli" / "src" / "touchstone_data.cyr"
-        wsp = _expand(t.ranges["White_Space"])
-        for text, want in ((_selah_text(alnum), "agrees"),
-                           (_selah_text(alnum[:-1] + [(alnum[-1][0], alnum[-1][1] + 1)]), "DISAGREES"),
-                           (_selah_text(alnum, rustc="1.99.1"), "unverified"),
-                           (_selah_text(alnum, unicode="17.0.0"), "unverified"),
-                           (_selah_text(alnum).replace("_SL_ALNUM_N = 858", "_SL_ALNUM_N = 857"), "unverified"),
-                           (_selah_text(alnum).replace("_SL_ALNUM_N = 858", "_SL_ALNUM_N = \u0668\u0665\u0668"),
-                            "unverified"),
-                           (_selah_text(alnum).replace("0x30,", "0x3g,", 1), "unverified")):
-            selah.write_text(text, encoding="utf-8")
-            ok(xcheck_selah(t, sib)[0] == want, f"selah's cross-check: {want}: {xcheck_selah(t, sib)[1]}")
-        for text, want in ((_bijli_text(wsp), "agrees"), (_bijli_text(wsp[:-1]), "DISAGREES"),
-                           (_bijli_text(wsp, rustc="1.99.1"), "unverified"),
-                           (_bijli_text(wsp).replace("_BJ_TS_WS_N = 25", "_BJ_TS_WS_N = 24"), "unverified"),
-                           (_bijli_text(list(reversed(wsp))), "unverified")):
-            bijli.write_text(text, encoding="utf-8")
-            ok(xcheck_bijli(t, sib)[0] == want, f"bijli's cross-check: {want}: {xcheck_bijli(t, sib)[1]}")
+        (sib / "selah" / "src" / "ai_data.cyr").write_text(_selah_text(alnum), encoding="utf-8")
+        ok(xcheck_selah(t, sib)[0] == "unverified", "a plain directory, no git checkout, is unverified")
+        (sib / "selah" / "src" / "ai_data.cyr").unlink()
+        _SYNTHETIC["plain"] = True
+        try:
+            ok(xcheck_selah(t, sib)[0] == "unverified", "a checkout without the file")
+            selah, bijli = sib / "selah" / "src" / "ai_data.cyr", sib / "bijli" / "src" / "touchstone_data.cyr"
+            wsp = _expand(t.ranges["White_Space"])
+            for text, want in ((_selah_text(alnum), "agrees"),
+                               (_selah_text(alnum[:-1] + [(alnum[-1][0], alnum[-1][1] + 1)]), "DISAGREES"),
+                               (_selah_text(alnum, rustc="1.99.1"), "unverified"),
+                               (_selah_text(alnum, unicode="17.0.0"), "unverified"),
+                               (_selah_text(alnum).replace("_SL_ALNUM_N = 858", "_SL_ALNUM_N = 857"), "unverified"),
+                               (_selah_text(alnum).replace("_SL_ALNUM_N = 858", "_SL_ALNUM_N = \u0668\u0665\u0668"),
+                                "unverified"),
+                               (_selah_text(alnum).replace("0x30,", "0x3g,", 1), "unverified")):
+                selah.write_text(text, encoding="utf-8")
+                got = xcheck_selah(t, sib)
+                ok(got[0] == want, f"selah's cross-check: {want}: {got[1]}")
+            for text, want in ((_bijli_text(wsp), "agrees"), (_bijli_text(wsp[:-1]), "DISAGREES"),
+                               (_bijli_text(wsp, rustc="1.99.1"), "unverified"),
+                               (_bijli_text(wsp).replace("_BJ_TS_WS_N = 25", "_BJ_TS_WS_N = 24"), "unverified"),
+                               (_bijli_text(list(reversed(wsp))), "unverified")):
+                bijli.write_text(text, encoding="utf-8")
+                got = xcheck_bijli(t, sib)
+                ok(got[0] == want, f"bijli's cross-check: {want}: {got[1]}")
+            # A git checkout is read at its SIBLING_TAGS tag (refs/tags/ only), held to its pin, never its working
+            # tree. Its git runs in git_env(), with no hooks and no signing, whatever the caller's environment holds.
+            _SYNTHETIC["plain"] = False
+            rel = "src/touchstone_data.cyr"
+            g = ["git", "-C", str(sib / "bijli"), "-c", "user.name=gen_ucd", "-c", "user.email=gen_ucd@localhost",
+                 "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.hooksPath=" + os.devnull]
+            good, bad = _bijli_text(wsp), _bijli_text(wsp[:-1])
+            _SYNTHETIC["pins"] = {("bijli", rel): hashlib.sha256(good.encode("utf-8")).hexdigest()}
+            try:
+                def git(*cmd):
+                    subprocess.run(g + list(cmd), check=True, capture_output=True, timeout=60, env=git_env())
+                bijli.write_text(good, encoding="utf-8")          # agrees: a fall-back to the working tree would show
+                git("init", "-q")
+                git("add", "-A")
+                git("commit", "-q", "--no-verify", "-m", "x")
+                got = xcheck_bijli(t, sib)
+                ok(got[0] == "unverified", f"no tag: unverified, not the working tree: {got}")
+                git("branch", SIBLING_TAGS["bijli"])                 # a branch with the tag's name is not the tag
+                got = xcheck_bijli(t, sib)
+                ok(got[0] == "unverified", f"a branch named as the tag: {got}")
+                git("tag", SIBLING_TAGS["bijli"])
+                bijli.write_text(bad, encoding="utf-8")           # the working tree disagrees; the tag agrees
+                got = xcheck_bijli(t, sib)
+                ok(got[0] == "agrees", f"read at the tag, not the working tree: {got}")
+                _SYNTHETIC["pins"] = {("bijli", rel): "0" * 64}
+                got = xcheck_bijli(t, sib)
+                ok(got[0] == "unverified", f"a tag whose file is not the pinned one: {got}")
+            except (OSError, subprocess.SubprocessError) as exc:
+                ok(False, f"the pinned-tag check needs git: {type(exc).__name__}: {exc}")
+        finally:
+            _SYNTHETIC.update(plain=False, pins=None)
 
     # Tampered copies: each refused, for its own reason.
     for what, edit, want in TAMPERS:

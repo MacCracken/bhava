@@ -1,0 +1,378 @@
+#!/usr/bin/env bash
+# bhava — the full gate run (port plan §5 step 8, §7): the lock, the reference side, the build and bundle, the parity
+# corpus on three targets, benchmarks, fuzzing, hygiene and the audit, the probes, and the bookkeeping. sharira 2.1.1's
+# scripts/gates.sh (mastishk's, rasayan 2.0.1's, ushma's and kimiya's before it), adapted to bhava's tooling and
+# hardened by M0 part 3a's fault injection. A step whose tooling does not exist yet is reported as SKIP with the
+# milestone that brings it, never silently passed. CI runs this script whole (.github/workflows/ci.yml).
+#
+#   bash scripts/gates.sh                                                  # everything; logs in build/gates/
+#   mkdir -p build/gates && bash scripts/gates.sh > build/gates/gates.log 2>&1   # the whole run in one file
+#   bash scripts/gates.sh --ci     # a host without qemu or wine: x86_64 ELF only, the rest SKIPped by name
+#
+# --ci is a fallback for a host that has no qemu-aarch64 or wine: it runs every step on x86_64 ELF and SKIPs, by name,
+# the aarch64 and PE runs of the corpus, of cr_verify.py and of the probes; a cross-check whose sibling checkout
+# (../kimiya, ../selah, ../bijli) is missing then reports "unverified" and passes. Without --ci an "unverified" fails:
+# the gates verify (sharira's rule). CI installs qemu and wine and clones the three siblings at their tags, so it runs
+# without --ci.
+#
+# Rules (CLAUDE.md, port plan §5 step 8):
+# - everything is written under build/ (gitignored), never /tmp or elsewhere in the tree; Python's own temp directories
+#   (spec_facts.py's view of the tree, gen_ucd.py's tamper copies) are the tools' business;
+# - steps run one at a time: never two wine or qemu processes at once;
+# - the lock is checked first, before any build: every resolve re-vendors lib/, so a later check would pass a lib/
+#   that a build had already rewritten (fault injection, M0 part 3a);
+# - a wine run can be truncated under load and still exit 0, so every test log must carry its summary lines, and each
+#   target's output must equal ELF's;
+# - every log is read for warning lines: `cyrius test` must be warning-free, not only passing;
+# - nothing is staged: the maintainer does all git;
+# - no Rust is compiled or run anywhere (ADR 008).
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+GATES_CI=0
+for a in "$@"; do
+    case $a in
+        --ci) GATES_CI=1 ;;
+        -h | --help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
+        *) echo "gates.sh: unknown argument '$a' (usage: bash scripts/gates.sh [--ci])"; exit 2 ;;
+    esac
+done
+OUT="${OUT:-$ROOT/build/gates}"
+case "$OUT" in
+    /*) ;;
+    *) OUT="$ROOT/$OUT" ;;
+esac
+OUT=$(realpath -m -- "$OUT")
+case "$OUT" in
+    "$ROOT"/build/*) ;;
+    *) echo "gates.sh: OUT must be under $ROOT/build (gitignored), not $OUT"; exit 2 ;;
+esac
+mkdir -p "$OUT/steps"
+rm -f "$OUT"/steps/*.out
+cd "$ROOT" || exit 2
+# wine's own diagnostics (fixme:, err:) would land in the PE test log, which must equal ELF's: quiet them, here and in
+# CI alike (cyrius runs a PE through binfmt, with this environment).
+export WINEDEBUG="${WINEDEBUG:--all}"
+
+# Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is bhava's and fails the count.
+KNOWN='^warning:lib/'
+# The compiler's whole-program advisory past 131,072 bytes of static data. It is accepted only in [lib.full] builds
+# (plan §1.2 row 14, L10), which do not exist before M10: until then no build, suite or bench may print it, so it is
+# counted as a warning line like any other.
+ADVISORY='^warning: large static data \('
+if [ "$GATES_CI" -eq 1 ]; then
+    TESTS=('' --bounds)
+    CRV_TARGETS=elf
+    PROBE_TARGETS=elf
+else
+    TESTS=('' --bounds --win --aarch64)
+    CRV_TARGETS=elf,aarch64,pe
+    PROBE_TARGETS=elf,aarch64,win
+fi
+# The files cyrius discovers (test: each .tcyr under tests/; bench: benches/ and tests/; fuzz: fuzz/ and tests/), so the
+# counts and the hygiene loops follow what it runs, subdirectories (tests/f64/) included.
+files() { find "$@" -type f 2>/dev/null | LC_ALL=C sort; }
+SUITES=$(files tests -name '*.tcyr')
+BENCHES=$(files tests benches -name '*.bcyr')
+HARNESSES=$(files tests fuzz -name '*.fcyr')
+count() { [ -z "$1" ] && echo 0 || echo "$1" | wc -l; }
+
+FAILED=()
+TIMES=()
+T0=$(date +%s)
+N=0
+STEP=/dev/null
+now() { date +%s.%N; }
+elapsed() { awk -v a="$1" -v b="$2" 'BEGIN { printf "%.1f", b - a }'; }
+fail() { # fail <what>: record a failure, and show the failing step's own output (its last 20 lines, unfiltered)
+    FAILED+=("$1")
+    if [ -s "$STEP" ]; then
+        echo "--- FAILED: $1; the last lines of $STEP:"
+        tail -20 "$STEP" | sed 's/^/    | /'
+    else
+        echo "--- FAILED: $1"
+    fi
+}
+run() { # PAT=<grep -E> [TAILN=n] [WANT=exit status] run <cmd...>; each step's output kept in $OUT/steps/
+    echo "=== $*"
+    local s e rc slug
+    N=$((N + 1))
+    slug=$(printf '%s' "$*" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-60)
+    STEP=$(printf '%s/steps/%02d-%s.out' "$OUT" "$N" "$slug")
+    s=$(now)
+    "$@" > "$STEP" 2>&1
+    rc=$?
+    e=$(now)
+    grep -v '^note:' "$STEP" | grep -iE "${PAT:-.}" | tail -"${TAILN:-4}"
+    echo "--- exit $rc ($(elapsed "$s" "$e") s)"
+    TIMES+=("$(elapsed "$s" "$e") s  $*")
+    [ "$rc" -eq "${WANT:-0}" ] || fail "$* (exit $rc, want ${WANT:-0})"
+    if grep -q 'Traceback (most recent call last)' "$STEP"; then
+        fail "$* (a Python traceback)"
+    fi
+    return 0
+}
+skip() { echo "=== SKIP: $*"; }
+# A step that reads a sibling checkout (../kimiya, ../selah, ../bijli) at its pinned tag: run it, and without --ci fail
+# on "unverified" too, which the tools print with exit 0 when the sibling or its tag is missing (they stay usable
+# alone; the gates verify). With --ci an unverified cross-check is named in the log and passes.
+xrun() {
+    run "$@"
+    if grep -qi 'unverified' "$STEP"; then
+        if [ "$GATES_CI" -eq 1 ]; then
+            echo "--- unverified: a sibling checkout is missing (--ci: accepted)"
+        else
+            fail "$* (unverified: a sibling checkout or its tag is missing)"
+        fi
+    fi
+}
+# lib/ and the lock as found: a resolve (every cyrius build, test or bench) re-vendors lib/ from the tags, so the gate
+# checks the lock before anything resolves, and at the end that nothing it ran changed them.
+lib_digest() { { files lib; echo cyrius.lock; } | xargs sha256sum 2>&1 | sha256sum; }
+
+echo "=== bhava gates: $([ "$GATES_CI" -eq 1 ] && echo '--ci (x86_64 ELF only)' || echo 'three targets') at" \
+    "$(git rev-parse --short HEAD 2>/dev/null)"
+
+# ── 0. The lock, before anything resolves ────────────────────────────────────────────────────────────────────────
+LIB0=$(lib_digest)
+PAT='.' TAILN=3 run cyrius deps --locked
+if [ "${#FAILED[@]}" -gt 0 ]; then
+    echo "=== stopped: lib/ or cyrius.lock is not what the tags resolve, and a build would re-vendor lib/ over it"
+    printf '  %s\n' "${FAILED[@]}"
+    exit 1
+fi
+skip "cyrius deps --locked --features <each of the seven bridges> (probe P12, M0 part 3b; every bridge at M10)"
+
+# ── 1. The reference: the golden corpus against its accurate models (Python + MPFR; ADR 008; no Rust is run) ────────
+PAT='self-test|Error|assert' run python3 -I -B scripts/oracle/golden.py
+PAT='self-checks|Error|assert' run python3 -I -B scripts/oracle/mpfr_ref.py
+# The corpus (tests/golden/) is generated and never committed (D2): --write regenerates it. Any other file it rewrites
+# (src/constants.cyr, tests/parity_const.cyr, src/main.cyr's block, digests.txt, the <module>_data.cyr tables as they
+# land) was a stale committed file: gen.py names each one it writes.
+# A stale file is restored after the run, so the gate verifies and never repairs: every run fails until the developer
+# regenerates and commits it.
+PREWRITE="$OUT/pre-write.tar"
+git ls-files -z -- src tests scripts/oracle/digests.txt | tar --null -cf "$PREWRITE" -T - 2>/dev/null
+PAT='gen:|wrote|rewr|Traceback' TAILN=3 run python3 -I -B scripts/oracle/gen.py --write .
+stale=$(grep '^gen: wrote ' "$STEP" | grep -v '^gen: wrote tests/golden/' | sed 's/^gen: wrote \([^:]*\).*/\1/')
+if [ -n "$stale" ]; then
+    fail "gen.py --write rewrote stale committed file(s): $(echo "$stale" | paste -sd' ') (restored as committed)"
+    echo "$stale" | tar -xf "$PREWRITE" -T - 2>/dev/null
+fi
+PAT='differ|not current|gen --check|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
+PAT='FAILED|mpfr_ref --check|Traceback' run python3 -I -B scripts/oracle/mpfr_ref.py --check .
+PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_crmath.py --check
+verdict() { # verdict <grep -E> <what>: a cross-check must give its verdict (or, with --ci, say it is unverified)
+    grep -qE "$1" "$STEP" || { [ "$GATES_CI" -eq 1 ] && grep -qi 'unverified' "$STEP"; } || fail "$2 (no verdict)"
+}
+verdict '^vendor_crmath: ok ' "vendor_crmath.py --check"
+skip "vendor_fmtf.py --check and the RFC 3339 transcription's check (M1b, when src/fmtf.cyr and src/time.cyr land)"
+[ "$GATES_CI" -eq 1 ] && skip "cr_verify.py on aarch64 and PE (--ci: no qemu or wine)"
+PAT='MISMATCH|DIFFER|cr_verify|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
+    --targets "$CRV_TARGETS"
+# cr_verify.py's own self-test: a tampered primitive must be caught (exit 1), by its own verdict, not a crash.
+PAT='cr_verify|MISMATCH|tamper' TAILN=2 WANT=1 run python3 -I -B scripts/oracle/cr_verify.py --quick --only ln \
+    --tamper ln --targets elf
+grep -q '^cr_verify: FAILED' "$STEP" || fail "cr_verify.py --tamper ln (no 'cr_verify: FAILED' verdict)"
+# D17: while rust-old/ exists, the record must be current and every tool must run from it without rust-old/
+# (spec_facts.py --check: TOOLS from the record, SPEC_TOOLS under BHAVA_SPEC=check). Once rust-old/ is gone the record
+# is the spec, and --tools runs the same TOOLS from it: their refusals gate, glibc's values are measured and never
+# gated (a proposal awaiting the maintainer's confirmation: plan header (d), §7).
+PAT='self-test' run python3 -I -B scripts/oracle/spec_facts.py --self-test
+if [ -d rust-old/src ]; then
+    PAT='spec_facts --check|DIFFERS|MISSING|STALE|did not|absent' TAILN=6 run python3 -I -B \
+        scripts/oracle/spec_facts.py --check .
+else
+    PAT='spec_facts --tools|did not|absent' TAILN=6 run python3 -I -B scripts/oracle/spec_facts.py --tools .
+fi
+PAT='self-test' run python3 -I -B scripts/oracle/libm_model.py --self-test
+PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test
+PAT='gen_f64|problem|integrity' TAILN=6 run python3 -I -B scripts/gen_f64.py . --check
+# Both tiers and [lib.dual] compile warning-free (port plan §7: the gate from M0 part 3).
+PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
+# The text and time oracles (M0 part 2c). gen_ucd.py --check cross-checks selah's and bijli's recorded tables, and
+# rfc3339_ref.py --xcheck (its self-test first) selah's recorded chrono rows: no difference gates (ADR 008, ADR 014),
+# but the gates require them checked.
+PAT='gen_ucd' run python3 -I -B scripts/oracle/gen_ucd.py --self-test
+PAT='gen_ucd --check|DISAGREES|unverified' TAILN=5 xrun python3 -I -B scripts/oracle/gen_ucd.py --check .
+verdict '^- selah src/ai_data\.cyr .*: (agrees|DISAGREES)' "gen_ucd.py --check's selah cross-check"
+verdict '^- bijli src/touchstone_data\.cyr .*: (agrees|DISAGREES)' "gen_ucd.py --check's bijli cross-check"
+PAT='text_ref' run python3 -I -B scripts/oracle/text_ref.py --self-test
+PAT='text_ref --agree' run python3 -I -B scripts/oracle/text_ref.py --agree .
+# --xcheck runs the self-test first (a failure exits 1 with its message); a selah row it cannot model is a Refusal
+# (exit 1, no summary line).
+PAT='rfc3339_ref|differ|unverified' TAILN=3 xrun python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck
+grep -qE "^rfc3339_ref --xcheck: (selah's [0-9]+ rows: |unverified)" "$STEP" ||
+    fail "rfc3339_ref.py --xcheck (no summary line: a row it cannot model?)"
+# Every literal-plus-length call's length (M0 part 2a: two eprints wrote a NUL).
+PAT='litlen' run python3 -I -B scripts/litlen.py src tests scripts/probes
+
+# ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
+PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/bhava
+bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+echo "bhava warning lines (build): $bw"
+[ "$bw" -eq 0 ] || fail "cyrius build ($bw warning lines)"
+skip "cyrius build of [lib.store] (M9), the bridge-only bundles and [lib.full] (M10)"
+# The binary runs (src/main.cyr's smoke line).
+PAT='.' TAILN=1 run ./build/bhava
+grep -q 'bhava ready' "$STEP" || fail "./build/bhava (no 'bhava ready' line)"
+# --check compares every bundle distlib --all writes (the base and each [lib.*] profile) byte for byte; --all would
+# rewrite them and hide a stale one, so the gate verifies and the developer repairs.
+PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
+skip "the example (rust-old/examples/npc_personality.rs, M11)"
+
+# ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
+[ "$GATES_CI" -eq 1 ] && skip "cyrius test --win and --aarch64 (--ci: no wine or qemu)"
+nsuites=$(count "$SUITES")
+# Each parity harness (tests/parity*.tcyr) prints one summary line.
+nharness=$(count "$(files tests -name 'parity*.tcyr')")
+# A target's log less the compiler's notes (its unreachable-fn counts differ by target) must equal ELF's.
+gated() { grep -vE '^note:|^warning:lib/' "$1"; }
+for t in "${TESTS[@]}"; do
+    log="$OUT/test${t:-_elf}.log"
+    STEP=$log
+    echo "=== cyrius test $t"
+    s=$(now)
+    cyrius test $t > "$log" 2>&1
+    rc=$?
+    # The --win runner sometimes drops the tail of one test's output while the test exits 0 and is counted passed
+    # (cyrius:docs/development/issues/2026-12-03-test-win-drops-the-tail-of-a-test-output.md, sharira's
+    # port-parity.md §19), in whichever suite was running: rerun the PE step once, and say so, when every test exited 0
+    # but the log differs from ELF's. A second loss fails below; a real failure fails both runs.
+    if [ "$t" = "--win" ] && [ "$rc" -eq 0 ] && ! diff -q <(gated "$OUT/test_elf.log") <(gated "$log") > /dev/null; then
+        echo "--- the PE output differs from ELF's with every test passing (cut short?): rerunning the PE step once"
+        mv "$log" "$OUT/test--win.cut.log"
+        cyrius test $t > "$log" 2>&1
+        rc=$?
+    fi
+    e=$(now)
+    echo "--- exit $rc ($(elapsed "$s" "$e") s)"
+    TIMES+=("$(elapsed "$s" "$e") s  cyrius test $t")
+    grep -E 'parity summary' "$log"
+    grep -E '^[0-9]+ passed, [0-9]+ failed' "$log" | tail -1
+    warns=$(grep -i warning "$log" | grep -viE "$KNOWN" | wc -l)
+    adv=$(grep -cE "$ADVISORY" "$log")
+    echo "bhava warning lines: $warns (static-data advisories among them: $adv; none is accepted before [lib.full])"
+    [ "$rc" -eq 0 ] || fail "cyrius test $t (exit $rc)"
+    # One clean summary per parity harness.
+    nsum=$(grep -cE 'parity summary' "$log")
+    if [ "$nsum" -ne "$nharness" ] || grep -E 'parity summary' "$log" | grep -vq ' 0 failing '; then
+        fail "cyrius test $t ($nsum parity summaries for $nharness harnesses, or one not clean)"
+    fi
+    # Every suite on disk ran: a suite that stopped being picked up would otherwise pass unseen.
+    grep -qE "^$nsuites passed, 0 failed\$" "$log" || fail "cyrius test $t (not all $nsuites suites passed)"
+    [ "$warns" -eq 0 ] || fail "cyrius test $t ($warns bhava warning lines)"
+done
+# The same corpus result on every target that ran: each log, less the compiler's notes, equals ELF's.
+echo "=== every target against ELF: the parity summaries and the per-function lines"
+for t in "${TESTS[@]}"; do
+    [ -n "$t" ] || continue
+    if diff <(gated "$OUT/test_elf.log") <(gated "$OUT/test$t.log") > "$OUT/diff$t.out"; then
+        echo "cyrius test $t: identical to ELF"
+    else
+        STEP=$OUT/diff$t.out
+        fail "cyrius test $t output differs from ELF"
+    fi
+done
+
+# ── 4. Benchmarks, fuzzing, coverage, hygiene, vet, audit ────────────────────────────────────────────────────────
+PAT='passed|failed|ns avg' TAILN=6 run cyrius bench
+nbenches=$(count "$BENCHES")
+grep -qE "^=== $nbenches passed, 0 failed ===\$" "$STEP" || fail "cyrius bench (not all $nbenches benches)"
+bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+echo "bench: bhava warning lines: $bw"
+[ "$bw" -eq 0 ] || fail "cyrius bench ($bw bhava warning lines)"
+# Every reader of untrusted input (JSON, Markdown, sentiment text, BHAVA_LOG, the store) joins a fuzz harness as it
+# lands; poison mode =ab runs each harness twice (plan §7). Every harness on disk must run.
+PAT='passed|failed|FAIL|fuzz' run cyrius fuzz --poison=ab --bounds
+nfuzz=$(count "$HARNESSES")
+grep -qE "^=== $nfuzz passed, 0 failed ===\$" "$STEP" || fail "cyrius fuzz (not all $nfuzz harnesses)"
+fw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+[ "$fw" -eq 0 ] || fail "cyrius fuzz ($fw bhava warning lines)"
+if grep -qE '^fn bhv_' src/*.cyr; then
+    PAT='Functions executed|failed|below' run cyrius coverage --exec --min 80
+else
+    skip "cyrius coverage --exec --min 80 (no public bhv_ fn in src/ until M1a: nothing to measure)"
+fi
+echo "=== fmt/lint/doc per file"
+s=$(now)
+fails=0
+nfiles=0
+STEP=$OUT/hygiene.out
+: > "$STEP"
+for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*.cyr' -o -name '*.tcyr' \
+    -o -name '*.bcyr' -o -name '*.fcyr' \)); do
+    nfiles=$((nfiles + 1))
+    cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f" | tee -a "$STEP"; fails=$((fails + 1)); }
+    # Lint is read by its exit status as well as its warning lines (L17: a refusal must never be skipped silently).
+    lout=$(cyrius lint "$f" 2>&1)
+    lrc=$?
+    if [ "$lrc" -ne 0 ] || echo "$lout" | grep -qE '^[1-9][0-9]* warnings?$|: warning|^ *warn '; then
+        echo "$lout" | grep -E 'warn|error' | head -3 | tee -a "$STEP"
+        echo "  ^ lint $f (exit $lrc)" | tee -a "$STEP"
+        fails=$((fails + 1))
+    fi
+done
+# Every file's functions are documented (cyrius audit checks them too, but this loop names the file). doc --check
+# exits with the number of undocumented functions, or 1 when it cannot read the file: both are read.
+for f in $(files src tests benches fuzz docs/examples \( -name '*.cyr' -o -name '*.tcyr' -o -name '*.bcyr' \
+    -o -name '*.fcyr' \)); do
+    dout=$(cyrius doc --check "$f" 2>&1)
+    drc=$?
+    if [ "$drc" -ne 0 ] || echo "$dout" | grep -qE '[1-9][0-9]* undocumented'; then
+        echo "$dout" | grep -E 'undocumented|error' | head -3 | tee -a "$STEP"
+        echo "  ^ doc $f (exit $drc)" | tee -a "$STEP"
+        fails=$((fails + 1))
+    fi
+done
+e=$(now)
+echo "--- fmt/lint/doc: $nfiles files, $fails failures ($(elapsed "$s" "$e") s)"
+TIMES+=("$(elapsed "$s" "$e") s  fmt/lint/doc per file")
+[ "$fails" -eq 0 ] || fail "fmt/lint/doc ($fails)"
+PAT='.' run cyrius vet src/main.cyr
+# Read by its own exit status: never piped (a pipe would report the last command's status).
+PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit
+
+# ── 5. The probes (M0 steps 4 and 9): every one builds warning-free and agrees with its reference on each target ────
+[ "$GATES_CI" -eq 1 ] && skip "the probes on aarch64 and PE (--ci: no qemu or wine)"
+PAT='probe|FAIL|ok' TAILN=30 run bash scripts/probes/run.sh --targets "$PROBE_TARGETS"
+
+# ── 6. Bookkeeping ───────────────────────────────────────────────────────────────────────────────────────────────
+if [ -f scripts/upstream_ledger.py ]; then
+    PAT='FAIL|ledger rows|note:' run python3 -I -B scripts/upstream_ledger.py --check
+else
+    skip "scripts/upstream_ledger.py (M0 part 3c, the upstream drafts: port plan §5 step 10, §10)"
+fi
+# From M1a's first public bhv_ fn, surface parity and the Rust-test ledger are required: an absent script then fails,
+# never SKIPs.
+M1A=0
+grep -qE '^fn bhv_' src/*.cyr && M1A=1
+for tool in "scripts/surface_parity.py .|MISSING|STALE|UNKNOWN|surface parity" \
+    "scripts/rust_test_ledger.py . --check|LEDGER|STALE|rust-test ledger"; do
+    cmd=${tool%%|*}
+    script=${cmd%% *}
+    if [ -f "$script" ]; then
+        PAT=${tool#*|} run python3 -I -B $cmd
+    elif [ "$M1A" -eq 1 ]; then
+        fail "$script is absent, and src/ has a public bhv_ fn (M1a): it is required"
+    else
+        skip "$script (M1a, with the first public fn)"
+    fi
+done
+skip "the milestone's range-edge sweep (from M1a, with each module's golden grid: plan §7)"
+
+STEP=/dev/null
+echo "=== lib/ and cyrius.lock unchanged by the run"
+[ "$LIB0" = "$(lib_digest)" ] || fail "lib/ or cyrius.lock changed during the run (a resolve re-vendored lib/)"
+echo "=== staged (must be empty: the maintainer does all git)"
+git diff --cached --name-only
+[ -z "$(git diff --cached --name-only)" ] || fail "staged files (the maintainer does all git)"
+
+echo "=== step times"
+printf '  %s\n' "${TIMES[@]}"
+echo "=== total $(($(date +%s) - T0)) s"
+if [ "${#FAILED[@]}" -gt 0 ]; then
+    echo "=== FAILED: ${#FAILED[@]} step(s)"
+    printf '  %s\n' "${FAILED[@]}"
+    exit 1
+fi
+echo "=== all steps exited 0"

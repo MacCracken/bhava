@@ -2,6 +2,8 @@
 # bhava — the M0 probes (port plan §5 steps 4 and 9; the write-ups go in docs/development/port-parity.md).
 #
 #   bash scripts/probes/run.sh [probe...]     # `run.sh p1` or `run.sh p1_math`; with no argument, every probe below
+#   bash scripts/probes/run.sh --targets elf  # only these targets (a comma list of elf, aarch64, win; default all
+#                                             # three): scripts/gates.sh --ci runs ELF only, having no qemu or wine
 #
 # A probe is scripts/probes/<stem>.cyr (<stem> is p<N>_<name>), listed in PROBES below, with a reference for what it
 # prints:
@@ -34,13 +36,37 @@ PROBES=(p1_math)
 TARGETS=(elf aarch64 win)
 
 usage() {
-    echo "usage: bash scripts/probes/run.sh [probe...]    (probes: ${PROBES[*]}; a probe is named p<N> or by its stem)" >&2
+    echo "usage: bash scripts/probes/run.sh [--targets elf,aarch64,win] [probe...]    (probes: ${PROBES[*]}; a probe" \
+        "is named p<N> or by its stem)" >&2
     exit 2
 }
 
 SELECTED=()
-for a in "$@"; do
-    case $a in -h | --help) usage ;; esac
+args=("$@")
+i=0
+while [ "$i" -lt "${#args[@]}" ]; do
+    a=${args[$i]}
+    i=$((i + 1))
+    case $a in
+        -h | --help) usage ;;
+        --targets)
+            [ "$i" -lt "${#args[@]}" ] || usage
+            tlist=${args[$i]}
+            case $tlist in *$'\n'*) echo "run.sh: a newline in the target list" >&2; usage ;; esac
+            IFS=, read -r -a TARGETS <<< "$tlist"
+            i=$((i + 1))
+            [ "${#TARGETS[@]}" -gt 0 ] || usage
+            seen=" "
+            for t in "${TARGETS[@]}"; do
+                case $t in elf | aarch64 | win) ;; *) echo "run.sh: unknown target '$t'" >&2; usage ;; esac
+                case $seen in *" $t "*) echo "run.sh: target '$t' given twice" >&2; usage ;; esac
+                seen="$seen$t "
+            done
+            # A trailing or doubled comma leaves an empty field, which read drops: refuse it rather than ignore it.
+            case $tlist in ,* | *, | *,,*) echo "run.sh: an empty target in '$tlist'" >&2; usage ;; esac
+            continue
+            ;;
+    esac
     found=""
     for p in "${PROBES[@]}"; do
         if [ "$a" = "$p" ] || [ "$a" = "${p%%_*}" ]; then found=$p; fi

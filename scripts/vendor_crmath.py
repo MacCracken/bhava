@@ -21,7 +21,9 @@ root:
     python3 -I -B scripts/vendor_crmath.py .            # write src/crmath_data.cyr and src/crmath.cyr
     python3 -I -B scripts/vendor_crmath.py . --check    # exit 1 when either differs from what the tag gives
 
-Without ../kimiya (CI checks out bhava alone), `--check` reports "unverified" and exits 0. Stdlib only.
+Without ../kimiya, `--check` reports "unverified" and exits 0; scripts/gates.sh fails that outside --ci, and CI fetches
+kimiya at KIMIYA_TAG beside the checkout (M0 part 3a). The tag is read as `refs/tags/<tag>`, by a git with no inherited
+GIT_* variable and no system or global configuration. Stdlib only.
 """
 
 import os
@@ -75,14 +77,22 @@ def items(text, kind):
     return out
 
 
+def git_env():
+    """The caller's environment less every GIT_* variable (an inherited GIT_DIR would point git elsewhere), with no
+    system or global configuration."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return env
+
+
 def git_show(repo, tag, path):
-    return subprocess.run(["git", "-C", repo, "show", f"{tag}:{path}"], capture_output=True, text=True,
-                          check=True).stdout
+    return subprocess.run(["git", "-C", repo, "show", f"refs/tags/{tag}:{path}"], capture_output=True, text=True,
+                          check=True, env=git_env()).stdout
 
 
 def git_commit(repo, tag):
-    return subprocess.run(["git", "-C", repo, "rev-parse", "--short", tag], capture_output=True, text=True,
-                          check=True).stdout.strip()
+    return subprocess.run(["git", "-C", repo, "rev-parse", "--short", f"refs/tags/{tag}^{{commit}}"],
+                          capture_output=True, text=True, check=True, env=git_env()).stdout.strip()
 
 
 def rename(text):

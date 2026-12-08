@@ -32,6 +32,7 @@ M0 part 2b's tools (sections below):
 ```sh
 python3 -I -B scripts/oracle/spec_facts.py --check .      # rust-old/ present: the record is current (D17)
 python3 -I -B scripts/oracle/spec_facts.py --freeze .     # rust-old/ present: rewrite it, after a reviewed change
+python3 -I -B scripts/oracle/spec_facts.py --tools .      # --check's step 3 alone: TOOLS from the record (any time)
 python3 -I -B scripts/oracle/spec_facts.py --stats        # the record's facts and bytes, by reader
 python3 -I -B scripts/oracle/spec_facts.py --self-test    # codec, record format, guard and judge (72 checks)
 python3 -I -B scripts/oracle/cr_verify.py --quick         # the primitives against MPFR, three targets, 1/10 (~40 s)
@@ -61,13 +62,14 @@ python3 -I -B scripts/oracle/text_ref.py --sites .        # the text, pattern an
 python3 -I -B scripts/oracle/text_ref.py --agree .        # P5's Python half: both models over every scalar value
 python3 -I -B scripts/oracle/rfc3339_ref.py --self-test   # chrono 0.4.45's writer, reader, fields, TimeDelta (~7 s)
 python3 -I -B scripts/oracle/rfc3339_ref.py --sites .     # the chrono, DateTime-operation and field facts
-python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck      # selah's 1,169 recorded chrono rows (never gates)
+python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck      # selah's 1,169 recorded chrono rows (a difference: exit 0)
 ```
 
 `gen.py` takes the repo root as its argument and reads and writes everything under it. Every mode first runs the
 self-checks below, so a broken reader or model stops it before anything is written.
 
-The order for CI and for the gates is `gen.py --write .`, then `gen.py --check .`, then `cyrius test`.
+The order for CI and for the gates is `gen.py --write .`, then `gen.py --check .`, then `cyrius test`;
+`scripts/gates.sh` (M0 part 3a) runs every check here in that order, and CI runs it whole.
 `spec_facts.py --check .`, `libm_model.py --report .` and `cr_verify.py` read the corpus, so they too come after
 `--write` (`spec_facts.py --check` runs `libm_model.py --report`, which refuses a missing or stale corpus).
 - `--write` writes only the files whose bytes differ, and names each one it rewrites. In CI, where the committed
@@ -527,8 +529,9 @@ than one code point; Final_Sigma the only language-free condition; every other u
 U+00A9, U+00B1, U+0084, and to_lower's Latin-1 rule) consistent with the tables; Cased defined as Lowercase ∪ Uppercase
 ∪ Lt, as Rust's `is_cased` computes it; no surrogate or value past U+10FFFF; Σ's two lowercases. Reported, never gating
 (ADR 008): Rust 1.100's own table header counts, selah's recorded `is_alphanumeric` (858 ranges) and bijli's 25
-White_Space values. `--stats` gives the sizes M1b's encoding choice needs (ADR 014 Consequences: i64 arrays count as
-static data, string literals do not). `--write` and `src/ucd.cyr` land at M1b.
+White_Space values, each read at its pinned tag (`SIBLING_TAGS`: selah 1.0.2, bijli 2.0.1; from M0 part 3a).
+`--stats` gives the sizes M1b's encoding choice needs (ADR 014 Consequences: i64 arrays count as static data, string
+literals do not). `--write` and `src/ucd.cyr` land at M1b.
 
 **`text_ref.py`** is the second model (ADR 014 Text 5): it parses the same extracts with its own reader into per-code-
 point sets, never through `gen_ucd.py`. It transcribes, with their fast paths: the six char predicates;
@@ -554,4 +557,5 @@ UTC range check selah leaves out), returning chrono's `ParseErrorKind` in chrono
 the fields; `sub` (`signed_duration_since` with the leap-second rule, refusing in chrono's order) and `TimeDelta`'s
 `num_*`. White_Space comes from `ucd/WhiteSpace-18.0.0.txt`. `--sites` holds `rustsrc.chrono_sites()` (33),
 `datetime_ops()` (4) and `datetime_fields()` (6) to CHRONO_SITES, DATETIME_OPS and DATETIME_FIELDS. `--xcheck` compares
-selah 1.0.2's 1,169 recorded rows (chrono's own output from selah's Rust oracle), reported, never gating.
+selah 1.0.2's 1,169 recorded rows (chrono's own output from selah's Rust oracle), reported, never gating: from M0 part
+3a a differing row is printed and the exit status stays 0; only a row it cannot model, or a failed self-test, exits 1.
