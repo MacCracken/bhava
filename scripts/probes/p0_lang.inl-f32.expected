@@ -1,0 +1,1 @@
+P0-07.10 #inline fn (a: f32, b: f32) { return a * b; } at (1.5, 2.5): the result's word = 0x0000000040700000

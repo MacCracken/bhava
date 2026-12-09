@@ -1,0 +1,188 @@
+P0F-01.01 x < 0.5 [x 0.25] = 0, right 1, wrong 1
+P0F-01.02 x == 0.5 [x 0.5] = 0, right 1, wrong 1
+P0F-01.03 x < 1 [x 0.5] = 0, right 1, wrong 1
+P0F-01.04 x < 1 [x -0.5] = 1, right 1, wrong 0
+P0F-01.05 x < 0 [x -1] = 1, right 1, wrong 0
+P0F-01.06 x < n [x 0.5, n 1] = 0, right 1, wrong 1
+P0F-01.07 x < n [x -0.5, n 1] = 1, right 1, wrong 0
+P0F-01.08 x > K [x 0.5, K 1] = 1, right 0, wrong 1
+P0F-01.09 x > K [x -0.5, K 1] = 0, right 0, wrong 0
+P0F-01.10 (a + b) < 0.5 [a 0.125, b 0.125] = 0, right 1, wrong 1
+P0F-01.11 *v < 0.5, v: *f32 [*v 0.25] = 0, right 1, wrong 1
+P0F-01.12 n < x [n 1, x 0.5] = 1, right 0, wrong 1
+P0F-01.13 n < x [n 1, x -0.5] = 1, right 0, wrong 1
+P0F-01.14 n * 2 < x [n 1, x 0.5] = 1, right 0, wrong 1
+P0F-01.15 n & 1 < x [n 3, x 0.5] = 1, right 0, wrong 1
+P0F-01.16 return x < 0.5 [x 0.25] = 0, right 1, wrong 1
+P0F-01.17 return n < x [n 1, x 0.5] = 1, right 0, wrong 1
+P0F-02.01 d < 0 [d -0.0] = 0, right 0, wrong 0
+P0F-02.02 x < d [x 0.25, d 0.5] = 0, right 1, wrong 1
+P0F-02.03 x == d [x 0.5, d 0.5] = 0, right 1, wrong 1
+P0F-03.01 f(x) < f32_from(0.5) [x -1] = 0, right 1, wrong 1
+P0F-03.02 f(x) > y [x -1, y 0.5] = 1, right 0, wrong 1
+P0F-03.03 var m = f(x); m < y [x -1, y 0.5] = 0, right 1, wrong 1
+P0F-03.04 -f(x) < y [x -1, y 0.5] = 1, right 0, wrong 1
+P0F-03.05 g(d) < e [d -2, e -1.5] = 1, right 1, wrong 0
+P0F-03.06 f32_from(0.0) < x [x -1] = 1, right 0, wrong 1
+P0F-03.07 f32_from(0.5) < x [x -1] = 1, right 0, wrong 1
+P0F-03.08 (f32_from(0.5)) < x [x -1] = 1, right 0, wrong 1
+P0F-03.09 -f32_from(0.5) < x [x 0.25] = 0, right 1, wrong 1
+P0F-03.10 a * f32_from(2.0) < b [a -1, b -1.5] = 1, right 1, wrong 0
+P0F-03.11 a + f32_from(1.0) < b [a -3, b -1.5] = 1, right 1, wrong 0
+P0F-03.12 a - f32_from(1.0) >= b [a 0, b -0.5] = 0, right 0, wrong 0
+P0F-03.13 f32_from(0.5) * a < b [a -2, b -0.5] = 1, right 1, wrong 0
+P0F-03.14 (a * f32_from(2.0)) < b [a -1, b -1.5] = 1, right 1, wrong 0
+P0F-03.15 x * f32_from(2.0) [x 1.5] = 0x40400000, right 0x40400000, wrong 0
+P0F-03.16 d * f64_sqrt(e) [d 2, e 2.25] = 0x4008000000000000, right 0x4008000000000000, wrong 0
+P0F-03.17 d * f64_sqrt(e) < 1.0 [d -NaN, e 4] = 0, right 0, wrong 0
+P0F-04.01 f64_sqrt(d) < e [d -0.0, e 0.0] = 0, right 0, wrong 0
+P0F-04.02 f64_abs(d) <= e [d -0.0, e -0.0] = 1, right 1, wrong 0
+P0F-04.03 f64_ceil(d) < e [d -1.5, e -0.5] = 1, right 1, wrong 0
+P0F-04.04 f64_floor(d) < e [d -1.5, e -1.75] = 1, right 1, wrong 0
+P0F-04.05 f64_trunc(d) < e [d -2.5, e -1.5] = 1, right 1, wrong 0
+P0F-04.06 f64_neg(d) < e [d 2, e -1.5] = 1, right 1, wrong 0
+P0F-04.07 f64_add(d, e) < h [d -1, e -1, h -1.5] = 1, right 1, wrong 0
+P0F-04.08 f64_sub(d, e) < h [d -1, e 1, h -1.5] = 1, right 1, wrong 0
+P0F-04.09 f64_mul(d, e) < h [d -1, e 2, h -1.5] = 1, right 1, wrong 0
+P0F-04.10 f64_div(d, e) < h [d -4, e 2, h -1.5] = 1, right 1, wrong 0
+P0F-04.11 f64_round(d) < e [d -2.4, e -1.5] = 1, right 1, wrong 0
+P0F-04.12 f64_exp(d) <= e [d -inf, e -0.0] = 1, right 1, wrong 0
+P0F-04.13 f64_exp2(d) <= e [d -inf, e -0.0] = 1, right 1, wrong 0
+P0F-04.14 f64_ln(d) < e [d 0.5, e -0.5] = 1, right 1, wrong 0
+P0F-04.15 f64_log2(d) < e [d 0.25, e -1.5] = 1, right 1, wrong 0
+P0F-04.16 f64_sin(d) < e [d -1, e -0.5] = 1, right 1, wrong 0
+P0F-04.17 f64_cos(d) < e [d 3, e -0.5] = 1, right 1, wrong 0
+P0F-04.18 f64_atan(d) < e [d -2, e -0.5] = 1, right 1, wrong 0
+P0F-04.19 f64_from(n) < e [n -2, e -1.5] = 1, right 1, wrong 0
+P0F-04.20 var u = n; f64_from(u) < e [n -2, e -1.5] = 1, right 1, wrong 0
+P0F-04.21 f64_floor(-1.5) < e [e -1.75] = 1, right 1, wrong 0
+P0F-04.22 -f64_sqrt(d) < e [d 4, e -1.5] = 1, right 1, wrong 0
+P0F-05.01 n * x [n 2, x 1.5] = 0x7f800000, right 0x40400000, wrong 1
+P0F-05.02 var m = f(x); m * x [x 3] = 0x00000000, right 0x41100000, wrong 1
+P0F-05.03 x % y [x 5.5, y 2] = 0x00b00000, right 0x3fc00000, wrong 1
+P0F-05.04 x % x [x -1.5] = 0x00000000, right 0x80000000, wrong 1
+P0F-05.05 2 * x [x 1.5] = 0x7f800000, right 0x40400000, wrong 1
+P0F-05.06 0 - x [x 1.5] = 0xc0400000, right 0xbfc00000, wrong 1
+P0F-05.18 0 - x, the f32 slot's whole word [x 1.5] = 0xffffffffc0400000, right 0x00000000bfc00000, wrong 1
+P0F-06.01 if (x) [x -0.0] = 1, right 0, wrong 1
+P0F-06.02 return !x [x -0.0] = 0, right 1, wrong 1
+P0F-06.03 if (!x) [x -0.0] = 0, right 1, wrong 1
+P0F-06.04 if (a * b) [a -1, b 0] = 1, right 0, wrong 1
+P0F-06.05 while (a - b) [a -0.0, b 0] = 1, right 0, wrong 1
+P0F-06.06 for (...; a * b; ...) [a -1, b 0] = 1, right 0, wrong 1
+P0F-06.07 a * b && n > 0 [a -1, b 0, n 1] = 1, right 0, wrong 1
+P0F-06.08 n > 0 && -x [x 0, n 1] = 1, right 0, wrong 1
+P0F-06.09 -x && n > 0 [x 0, n 1] = 1, right 0, wrong 1
+P0F-06.10 return d * e || n [d -1, e 0, n 0] = 1, right 0, wrong 1
+P0F-06.11 n > 0 && a * b == f32_from(0.0) [a -1, b 0, n 1] = 1, right 1, wrong 0
+P0F-06.12 if (d) [d -0.0] = 1, right 0, wrong 1
+P0F-06.13 n > 0 && a * b [a -1, b 0, n 1] = 1, right 0, wrong 1
+P0F-07.01 var e: f64 = x [x 0.5] = 0x000000003f000000, right 0x3fe0000000000000, wrong 1
+P0F-07.02 e = x, e: f64 [x 0.5] = 0x000000003f000000, right 0x3fe0000000000000, wrong 1
+P0F-07.03 var w: f64 = a * b [a 0.5, b 3] = 0x000000003fc00000, right 0x3ff8000000000000, wrong 1
+P0F-07.04 g(x), an f32 to an f64 parameter [x 0.5] = 0x000000003f000000, right 0x3fe0000000000000, wrong 1
+P0F-07.05 p.w = x, an f32 into an f64 field [x 0.5] = 0x000000003f000000, right 0x3fe0000000000000, wrong 1
+P0F-07.06 var f: f32 = d [d 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.07 f = d, f: f32 [d 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.08 f(d), an f64 to an f32 parameter [d 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.09 p.s = d, an f64 into an f32 field [d 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.10 var e: f64 = n [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.11 var f: f32 = n [n 7] = 0x00000007, right 0x40e00000, wrong 1
+P0F-07.12 g(n), an integer to an f64 parameter [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.16 p.s = n, an integer into an f32 field [n 0x1122334455667788] = 0x55667788, right 0x5d89119a, wrong 1
+P0F-07.17 p.w = n, an integer into an f64 field [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.18 v[0] = n, v: *f32 [n 0x1122334455667788] = 0x55667788, right 0x5d89119a, wrong 1
+P0F-07.19 v[0] = n, v: *f64 [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.20 *v = 7, v: *f64 = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.26 *v = n, v: *f32 [n 0x1122334455667788] = 0x55667788, right 0x5d89119a, wrong 1
+P0F-07.27 *v = n, v: *f64 [n 0x1122334455667788] = 0x1122334455667788, right 0x43b1223344556678, wrong 1
+P0F-07.28 p.t after p.s = n, the f32 field after p.s [p.t 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.29 v[1] after v[0] = n, v: *f32 [v[1] 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.30 v[1] after *v = n, v: *f32 [v[1] 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.31 var f: f32 = n, f's whole word [n 0x1122334455667788] = 0x1122334455667788, right 0x000000005d89119a, wrong 1
+P0F-07.32 f(n), the f32 parameter's word [n 0x1122334455667788] = 0x1122334455667788, right 0x000000005d89119a, wrong 1
+P0F-07.34 var f: f32 = 4503599627370496, f's whole word = 0x0010000000000000, right 0x0000000059800000, wrong 1
+P0F-07.35 p.s = 4503599627370496, an f32 field = 0x00000000, right 0x59800000, wrong 1
+P0F-07.36 p.t after p.s = 4503599627370496 [p.t 0.1] = 0x3dcccccd, right 0x3dcccccd, wrong 0
+P0F-07.38 var f: f32 = f32_from(n) [n 7] = 0x00000000, right 0x40e00000, wrong 1
+P0F-07.39 var f: f32 = f32_from(n) [n 0x4000000000000000] = 0x40000000, right 0x5e800000, wrong 1
+P0F-07.40 var f: f32 = f32_from(7) = 0x00000000, right 0x40e00000, wrong 1
+P0F-07.41 var f: f32 = (7), f's whole word = 0x0000000000000007, right 0x0000000040e00000, wrong 1
+P0F-07.42 var f: f32 = 3 + 4, f's whole word = 0x0000000000000007, right 0x0000000040e00000, wrong 1
+P0F-07.43 var f: f32 = -K, f's whole word [K 1] = 0xffffffffffffffff, right 0x00000000bf800000, wrong 1
+P0F-07.44 var f: f32 = -4503599627370496, f's whole word = 0xfff0000000000000, right 0x00000000d9800000, wrong 1
+P0F-07.45 var f: f32 = 0, f's whole word = 0x0000000000000000, right 0x0000000000000000, wrong 0
+P0F-07.46 var e: f64 = 0xFFF0000000000000 = 0xfff0000000000000, right 0xfff0000000000000, wrong 0
+P0F-07.47 var f: f32 = N, f's whole word [N 7] = 0x0000000000000007, right 0x0000000040e00000, wrong 1
+P0F-07.48 var f: f32 = KB, f's whole word [KB 4503599627370496] = 0x0010000000000000, right 0x0000000059800000, wrong 1
+P0F-07.55 var f: f32 = n (var n = 7), f's whole word = 0x0000000000000007, right 0x0000000040e00000, wrong 1
+P0F-07.56 var e: f64 = n (var n: i64 = 7) = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.57 var e: f64 = f64_sqrt(4) = 0x1e70000000000000, right 0x4000000000000000, wrong 1
+P0F-07.58 var e: f64 = f64_floor(7) = 0x0000000000000000, right 0x401c000000000000, wrong 1
+P0F-07.59 var e: f64 = f64_from(7) = 0x401c000000000000, right 0x401c000000000000, wrong 0
+P0F-07.61 var p = S { 0, 0.5, 0.5, (7), 0.25 }, p.s, p.t = 0x00000007 0x3e800000, right 0x40e00000 0x3e800000, wrong 1
+P0F-07.65 e = n, e: f64 [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.66 S { .., n, .. }, p.s, p.t [n 0x1122334455667788] = 0x55667788 0x3e800000, right 0x5d89119a 0x3e800000, wrong 1
+P0F-08.01 an i64 fn returns an f64 local [d 0.1] = 0x3fb999999999999a, right 0x3fb999999999999a, wrong 0
+P0F-08.02 an f64 fn returns an f32 local [x 0.5] = 0x000000003f000000, right 0x3fe0000000000000, wrong 1
+P0F-08.03 an f64 fn returns a * b [a 0.5, b 3] = 0x000000003fc00000, right 0x3ff8000000000000, wrong 1
+P0F-08.04 an f32 fn returns d * e [d 0.5, e 3] = 0x00000000, right 0x3fc00000, wrong 1
+P0F-08.05 an f32 fn returns an f64 local [d 1.5] = 0x00000000, right 0x3fc00000, wrong 1
+P0F-08.06 an f32 fn returns 0.1 = 0x9999999a, right 0x3dcccccd, wrong 1
+P0F-08.08 an f32 fn returns n [n 7] = 0x00000007, right 0x40e00000, wrong 1
+P0F-08.09 an f64 fn returns n [n 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-08.10 an f64 fn returns 7 = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-08.11 an f32 fn returns 7 = 0x00000007, right 0x40e00000, wrong 1
+P0F-08.12 an f32 fn returns n, whole word [n 0x1122334455667788] = 0x1122334455667788, right 0x000000005d89119a, wrong 1
+P0F-09.01 var u = x; u < y [x -1, y -0.5] = 1, right 1, wrong 0
+P0F-09.02 var u = p.joy; u < y [p.joy -1, y -0.5] = 1, right 1, wrong 0
+P0F-09.03 var u = K; u < e, K a float const [K -1.0, e -0.5] = 1, right 1, wrong 0
+P0F-09.04 var u = g(d); u < e [d -1, e -0.5] = 1, right 1, wrong 0
+P0F-09.05 var u = -x; u < y [x 1, y -0.5] = 0, right 1, wrong 1
+P0F-09.06 var u = (x); u < y [x -1, y -0.5] = 0, right 1, wrong 1
+P0F-09.07 var u = v[i]; u < y [v[0] -1, y -0.5] = 0, right 1, wrong 1
+P0F-09.08 var u = *v; u < y [*v -1, y -0.5] = 0, right 1, wrong 1
+P0F-09.09 var u = a * b; u < y [a -1, b 1, y -0.5] = 0, right 1, wrong 1
+P0F-09.10 var u = f64_sqrt(d); u < 0 [d -0.0] = 1, right 0, wrong 1
+P0F-09.11 var u = f32_from(-1.0); u < y [y -0.5] = 0, right 1, wrong 1
+P0F-09.12 var u = -1.0; u > -2 = 0, right 1, wrong 1
+P0F-10.01 *v < y, v: *f32 [*v -1, y -0.5] = 1, right 1, wrong 0
+P0F-10.02 *v += a, v: *f32 [*v 1.5, a 0.25] = 0x3fe00000, right 0x3fe00000, wrong 0
+P0F-10.03 v[0] < h, v: *f64 [v[0] -2, h -1.5] = 1, right 1, wrong 0
+P0F-10.04 var y: f64 = *v [*v 0.1] = 0x3fb999999999999a, right 0x3fb999999999999a, wrong 0
+P0F-10.05 *v = y, v: *f64 [y 0.1] = 0x3fb999999999999a, right 0x3fb999999999999a, wrong 0
+P0F-10.06 v[0] += h, v: *f64 [v[0] 1.5, h 0.25] = 0x3ffc000000000000, right 0x3ffc000000000000, wrong 0
+P0F-11.01 n & 2 == 2 [n 2] = 1; (n & 2) == 2 = 1; n & (2 == 2) = 0
+P0F-11.02 a & b + c [a 6, b 3, c 1] = 3; (a & b) + c = 3; a & (b + c) = 4
+P0F-11.03 a + b << c [a 1, b 1, c 2] = 5; a + (b << c) = 5; (a + b) << c = 8
+P0F-11.04 a % b * c [a 7, b 4, c 2] = 6; (a % b) * c = 6; a % (b * c) = 7
+P0F-11.05 !a + b [a 0, b 2] = 3; (!a) + b = 3; !(a + b) = 0
+P0F-11.06 a || b && c [a 1, b 0, c 0] = 1; a || (b && c) = 1; (a || b) && c = 0
+P0F-11.07 a && b < c [a 0, b 0, c 1] = 0; a && (b < c) = 0; (a && b) < c = 1
+P0F-11.08 a < b + c [a 2, b 1, c 2] = 1; a < (b + c) = 1; (a < b) + c = 2
+P0F-11.09 a | b ^ c [a 1, b 2, c 3] = 0; (a | b) ^ c = 0; a | (b ^ c) = 1
+P0F-11.10 a << b * c [a 1, b 2, c 3] = 12; (a << b) * c = 12; a << (b * c) = 64
+P0F-11.11 a + b * c [a 1, b 2, c 3] = 7; a + (b * c) = 7; (a + b) * c = 9
+P0F-11.12 !a * b [a 0, b 5] = 5; (!a) * b = 5; !(a * b) = 1
+P0F-11.13 -a >> b [a 8, b 1] = 9223372036854775804; (-a) >> b = 9223372036854775804; -(a >> b) = -4
+P0F-11.14 a - b - c [a 10, b 4, c 3] = 3; (a - b) - c = 3; a - (b - c) = 9
+P0F-11.15 a == b & c [a 1, b 3, c 1] = 1; a == (b & c) = 1; (a == b) & c = 0
+P0F-11.16 a >> b - c [a 6, b 1, c 1] = 2; (a >> b) - c = 2; a >> (b - c) = 6
+P0F-11.18 a + b & c [a 1, b 1, c 2] = 2; (a + b) & c = 2; a + (b & c) = 1
+P0F-11.19 a | b + c [a 1, b 1, c 1] = 2; (a | b) + c = 2; a | (b + c) = 3
+P0F-11.20 a + b | c [a 1, b 1, c 2] = 2; (a + b) | c = 2; a + (b | c) = 4
+P0F-11.21 a ^ b | c [a 1, b 1, c 1] = 1; (a ^ b) | c = 1; a ^ (b | c) = 0
+P0F-11.22 a - b + c [a 10, b 4, c 3] = 9; (a - b) + c = 9; a - (b + c) = 3
+P0F-11.23 a * b % c [a 2, b 3, c 4] = 2; (a * b) % c = 2; a * (b % c) = 6
+P0F-11.24 a / b * c [a 7, b 2, c 3] = 9; (a / b) * c = 9; a / (b * c) = 1
+P0F-11.25 a * b / c [a 3, b 5, c 2] = 7; (a * b) / c = 7; a * (b / c) = 6
+P0F-11.26 a / b << c [a 8, b 2, c 1] = 8; (a / b) << c = 8; a / (b << c) = 2
+P0F-11.27 a << b / c [a 1, b 4, c 2] = 8; (a << b) / c = 8; a << (b / c) = 4
+P0F-11.28 a >> b * c [a 64, b 2, c 3] = 48; (a >> b) * c = 48; a >> (b * c) = 1
+P0F-11.29 a * b >> c [a 3, b 5, c 1] = 7; (a * b) >> c = 7; a * (b >> c) = 6
+P0F-11.30 a >>> b * c [a -64, b 2, c 3] = -48; (a >>> b) * c = -48; a >>> (b * c) = -1
+P0F-11.31 a * b >>> c [a -3, b 5, c 1] = -8; (a * b) >>> c = -8; a * (b >>> c) = -6
+P0F-11.32 a >>> b - c [a -6, b 1, c 1] = -4; (a >>> b) - c = -4; a >>> (b - c) = -6
+P0F-11.33 ~a + b [a 5, b 7] = 1; (~a) + b = 1; ~(a + b) = -13
+P0F-11.34 ~a * b [a 5, b 7] = -42; (~a) * b = -42; ~(a * b) = -36
+P0F-11.35 !a [a 5] = 0; a == 0 = 0; ~a = -6

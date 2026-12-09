@@ -1,0 +1,6 @@
+P0F-07.21 p.s = 7, an f32 field, then p.t [p.t 0.25] = 0x00000007 0x3e800000, right 0x40e00000 0x3e800000, wrong 1
+P0F-07.22 p.w = 7, an f64 field = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.23 v[0] = 7, v: *f32, then v[1] [v[1] 0.25] = 0x00000007 0x3e800000, right 0x40e00000 0x3e800000, wrong 1
+P0F-07.24 v[0] = 7, v: *f64 = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.25 *v = 7, v: *f32, then v[1] [v[1] 0.25] = 0x00000007 0x3e800000, right 0x40e00000 0x3e800000, wrong 1
+P0F-07.60 var p = S { 0, 0.5, 0.5, 7, 0.25 }, p.s, p.t = 0x00000007 0x3e800000, right 0x40e00000 0x3e800000, wrong 1

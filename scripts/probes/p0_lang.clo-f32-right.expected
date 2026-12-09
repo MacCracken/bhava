@@ -1,0 +1,1 @@
+P0-11.06 captured f32 k = 3.0, r = x * k at x = 0.1, a warning: r's whole slot = 0x000000003e99999a

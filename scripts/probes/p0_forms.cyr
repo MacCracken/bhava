@@ -1,0 +1,2670 @@
+# Probe 0, part two (port plan §5 step 9, P0): the mixed-precision operand forms of port-parity.md §9 (its "Mixed
+# precision" paragraph, gen_f64.py's own probes and the review's list) and of CLAUDE.md ("Most mixed-precision forms
+# are silent", "Call results as operands"), re-measured on cyrius 6.7.18, so a toolchain change that adds a warning
+# or changes a value shows; with them, the operator levels. scripts/probes/p0_lang.cyr has P0's other language facts.
+# Each float form sits in its own fn, written as a tier module would write it: `x`, `y`, `a`, `b` are f32, `d`, `e`,
+# `h` f64, `n` an `n: i64` parameter unless a line declares it, `N` a global integer variable, `G` a typed global,
+# `K` and `KB` integer consts, `E` an enum member, `f` an `# f32` fn, `g` a `: f64` fn, `p` a record of type `S`
+# (BhvP0fS) and `v` a `*f32` or `*f64`, as each line says.
+#
+# A form that warns is not in the main build, which is warning-free: it sits under its own `#ifdef P0F_NN_nn`, and
+# scripts/probes/p0_forms.compile pins it as a `warn` fact (built for x86_64 ELF only: the front end warns), with its
+# count (one line each) and its text; six `run` facts pin what 28 of them compute (the last section: built with
+# P0F_RUN, main prints only their lines, on each target), each after a `warn` on its names that counts that build's
+# warnings, and a `clean` fact builds P0F_RUN alone. The two `refuse` facts are a chained comparison and a float
+# parameter's integer default. Every other form is silent and runs here, on inputs that tell the readings apart where
+# they can differ: -0.0 for a truth test, 0.5 against its low 32 bits, values where an integer comparison of the bits
+# and a float comparison disagree (two negatives, -0.0 against +0.0, a NaN), 0.1 for a narrowing (rounded, not
+# truncated), an integer with high bits for an f32 slot. Each output line is one of
+#
+#   <id> <form> [<inputs>] = <value>, right <value>, wrong <0|1>
+#   <id> <form> [<inputs>] = <value> <value>, right <value> <value>, wrong <0|1>
+#   <id> <form> [<inputs>] = <value>; <one grouping> = <value>; <the other grouping> = <value>
+#
+# <id> is P0F-NN.nn (F for forms; p0_lang's facts are P0-NN), and the -D name of a compile fact is P0F_NN_nn. A
+# group's lines and its compile facts share one numbering, so no number names two forms; a form added later takes the
+# group's next free number. Each id has one line, so run.sh's id rule (a run fact's name needs a line that starts with
+# its id) holds all of a warned form's values.
+# The value is what the form gives at the pin: a comparison's 0/1, a loop's pass count, a binary32 result as 0x and 8
+# hex digits, a binary64 one, or an f32 variable's, parameter's or return value's whole 8-byte word (P0F-05.18,
+# P0F-07.31-.32, .34, .37, .41-.45, .47-.50, .53, .55, .64, P0F-08.12), as 0x and 16. `right` is the value Rust gives
+# for the same expression on the same values (a truth test: Rust's `x != 0.0`; `%`: C fmod's, which Rust's float `%`
+# is; a slot or return: the value, converted; a builtin given an integer literal: the builtin on that value; a hex
+# literal, a bit pattern: the float with those bits, Rust's `f64::from_bits` or `f32::from_bits`; a whole word: the
+# right binary32's bits zero-extended, the word a float result leaves), which the probe writes with well-typed code (a
+# typed comparison or a typed constant), and `wrong` is 1 when they differ. The second shape is a form with two
+# values: one shown on two inputs (P0F-10.08), or a store into an f32 field or element shown with the f32 after its
+# slot (P0F-07.21, .23, .25, .60-.61, .66); `wrong` is 1 when either differs. The third is group 11's: an integer
+# expression next to the two groupings it could have (for `!`, its two readings), which shows its operator level; the
+# comment above each says how Rust groups the same text. Each line is sent with one write, so a run that stops early
+# (wine can stop writing and still exit 0) loses whole lines, which run.sh counts.
+#
+# What the lines show, measured on x86_64 ELF, aarch64 (qemu-aarch64) and x86_64 PE (wine), which print the same
+# lines (one pin, p0_forms.expected, and one for each `run` fact; no line needs a target's own):
+# - an f32 that a float operation or a float literal produces is held as its 32 bits, zero-extended to 64
+#   (P0F-01.13, P0F-07.01, .03); an f32 variable, parameter or return value holds the whole 64-bit word it is given,
+#   high bits included: an integer expression's (P0F-05.18), an integer's (P0F-07.31-.32, .34, .37, .41-.45, .47-.50,
+#   .53, .55, .64, P0F-08.12) or a call's (p0_lang's P0-12.09), so a parameter given an integer or a call's result
+#   holds the word its argument had (an f64 argument is rounded: P0F-07.08); an f32 operand reads only the low 32;
+# - an f32 left operand of a comparison compares in binary32 with its right operand's low 32 bits read as a binary32,
+#   whether that operand is an f64 literal, an integer or an f64 (P0F-01.01-.11, .16, P0F-02.02-.03);
+# - an integer left operand (an i64, an untyped local, an `# f32` fn's result, f32_from's alone left of a comparison)
+#   compares, and with `*` and `-` computes, as a signed 64-bit integer, with the f32's zero-extended bits as the
+#   other operand (P0F-01.12-.15, .17, P0F-03.01-.04, .06-.09, P0F-05.01-.02, .05-.06, P0F-09.05-.09, .11); an
+#   untyped local holding a binary64 compares its bits as a signed integer (P0F-09.10, .12); `%` on two f32 values is
+#   the integer remainder of their bits (P0F-05.03-.04);
+# - a float tested for truth tests its bits, so -0.0 is true (group 06);
+# - an f32 into an f64 variable, parameter, field or return copies its bits, and an f64 into an f32 variable,
+#   parameter or field rounds it; an `# f32` fn (a `: i64` fn to the compiler) returning an f64 hands its caller the
+#   binary64's bits, whose low 32 an f32 reads (groups 07, 08);
+# - an integer into a float variable, parameter, field, element or return keeps its integer bits (an f32 field or
+#   element its low 32; an f32 variable, parameter or return value the whole word, of which an f32 operand reads the
+#   low 32): a store into an f32 field or element (`p.s = n`, `v[0] = n`, `*v = n`) writes n's low 4 bytes and leaves
+#   the f32 after it as it was (P0F-07.16, .18, .26, .28-.30), and a struct literal's f32 field keeps n's low 32 too
+#   (P0F-07.66; a positional literal writes its fields in order, p.t after p.s, so in P0F-07.60-.61 and .66 p.t shows
+#   that the literal was copied, not the width of the store into p.s). The warning ("an integer stored into an f64/f32
+#   slot") judges only a value that is wholly one integer literal or a literal's negation, or one integer const or
+#   enum member name, and only when that value is nonzero with magnitude below 2^52 (a hex literal's value is its bits
+#   read as a signed i64). It warns for 7 into a variable (declared, assigned or a typed global's initializer), a
+#   parameter, a field (a struct literal's too) and an element written as `v[i]` or through a `*f32` (P0F_07_13-15,
+#   _21-25, _33, _60, _62-63), and into a variable for 2^52 - 1 (P0F_07_37), -7 and -(2^52 - 1) (P0F_07_49-50),
+#   0xFFF8000000000000 and 0xFFF0000000000001 (P0F_07_51-52), K and E (P0F_07_53-54), and the binary32 pattern
+#   0x3F800000 into an f32 (P0F_07_64: every nonzero binary32 pattern is below 2^32); the `run` facts on
+#   p0_forms.vars, .stores, .negs, .spellings and .names.expected pin what those forms compute (the bits kept, and a
+#   4-byte store into an f32 field or element by `=`: P0F_07_21, _23, _25). Silent, and each keeping its bits: an
+#   integer variable: a parameter in every slot (P0F-07.10-.12, .16-.19, .26-.27, .31-.32, P0F-08.08-.09, .12, and
+#   assigned, P0F-07.65, and into a struct literal's field, .66; a typed global's initializer cannot name one), and a
+#   local (P0F-07.55-.56) or a global (.47) into a variable; a literal returned or stored through a `*f64`'s `*v`
+#   (P0F-07.20, P0F-08.10-.11); `(7)`, `3 + 4` and `-K` (P0F-07.41-.43), and `(7)` in a struct literal (.61); a
+#   literal, its negation or a const of magnitude 2^52 or more: 2^52, -2^52, 0xFFF0000000000000 and KB (P0F-07.34-.36,
+#   .44, .46, .48; an f64's: p2_midpoints's P2_HEX_SUB facts); 0, whose bits are +0.0's (P0F-07.45); and a literal
+#   passed to a builtin's float parameter, which computes on its bits: f64_sqrt(4) is 2^-536 and f64_floor(7) is +0
+#   (P0F-07.57-.58), and f32_from of an integer, a variable or a literal, converts nothing: it reads the integer's bits
+#   as a binary64 (P0F-07.38-.40). f64_from, whose parameter is an integer, converts its literal (P0F-07.59);
+# - an f64 builtin's result as a comparison's whole left operand, with a typed argument, compares floats (group 04);
+# - the operator levels, loosest first: `||`; `&&`; one comparison; `+ - & | ^`; `* / % << >> >>>`; the unary
+#   prefixes; left to right within a level; and `!` on an integer is logical (group 11).
+#
+#   cyrius build scripts/probes/p0_forms.cyr build/probes/p0_forms && ./build/probes/p0_forms
+#   bash scripts/probes/run.sh p0_forms              # the three targets, one at a time, and the compile facts
+
+# The line being built, sent with one write.
+var BHV_P0F_LINE[256];
+var BHV_P0F_LEN = 0;
+# `K`, an integer const.
+const BHV_P0F_K = 1;
+# `KB`, an integer const of 2^52: the warning judges a const's value, and this one's magnitude is not below 2^52.
+const BHV_P0F_KB = 4503599627370496;
+# `E`, an enum member (7).
+enum BhvP0fE { BHV_P0F_E = 7; }
+# `N`, a global integer variable (7): a variable, not a const, so the warning does not judge it.
+var BHV_P0F_N = 7;
+# A float const: the compiler types it f64.
+const BHV_P0F_KF = -1.0;
+# A record with f32 fields (`p.joy`, `p.s`, `p.t`) and an f64 one (`p.w`). Its fields are packed in order (p0_lang's
+# P0-03.11; the size below), so `p.t` starts where `p.s` ends and a store into `p.s` by `=` wider than 4 bytes would
+# show in it (P0F-07.28; a struct literal writes `p.t` after `p.s`, so its `p.t` would not).
+struct BhvP0fS { k; joy: f32; w: f64; s: f32; t: f32; }
+#assert sizeof(BhvP0fS) == 28, "BhvP0fS is packed: 8 + 4 + 8 + 4 + 4 bytes";
+
+# Returns its argument. A typed float local initialized from a call's result takes the word's bits as they are, so
+# this builds the NaN and infinity bit patterns with no literal and no diagnostic (and the integer with high bits
+# groups 07 and 08 store, 0x1122334455667788).
+#must_use
+#pure
+fn _bhv_p0f_w(bits): i64 {
+    return bits;
+}
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long text is cut, never overflows.
+fn _bhv_p0f_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P0F_LEN >= 200) { return 0; }
+        store8(&BHV_P0F_LINE + BHV_P0F_LEN, load8(s + i));
+        BHV_P0F_LEN = BHV_P0F_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `<id> <form> = `.
+fn _bhv_p0f_open(id, form): i64 {
+    BHV_P0F_LEN = 0;
+    _bhv_p0f_put(id);
+    _bhv_p0f_put(" ");
+    _bhv_p0f_put(form);
+    _bhv_p0f_put(" = ");
+    return 0;
+}
+
+# Appends `0x` and the low 4 * nd bits of bits as nd lowercase hex digits.
+fn _bhv_p0f_hex(bits, nd): i64 {
+    _bhv_p0f_put("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        var nib = (bits >> (k * 4)) & 0xF;
+        var c = 48 + nib;
+        if (nib >= 10) { c = 87 + nib; }
+        store8(&BHV_P0F_LINE + BHV_P0F_LEN, c);
+        BHV_P0F_LEN = BHV_P0F_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p0f_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p0f_put(&tmp);
+    return 0;
+}
+
+# Appends `, wrong <flag>`, ends the line with a newline and writes it.
+fn _bhv_p0f_close(flag): i64 {
+    _bhv_p0f_put(", wrong ");
+    _bhv_p0f_dec(flag);
+    store8(&BHV_P0F_LINE + BHV_P0F_LEN, 10);
+    print(&BHV_P0F_LINE, BHV_P0F_LEN + 1);
+    return 0;
+}
+
+# An integer result (a comparison's 0/1, a pass count) next to the right one.
+fn _bhv_p0f_i(id, form, got, want): i64 {
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_dec(got);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_dec(want);
+    _bhv_p0f_close(got != want);
+    return 0;
+}
+
+# A binary32 result next to the right one, as bits.
+fn _bhv_p0f_g(id, form, got: f32, want: f32): i64 {
+    var gb = load32(&got);
+    var wb = load32(&want);
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_hex(gb, 8);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_hex(wb, 8);
+    _bhv_p0f_close(gb != wb);
+    return 0;
+}
+
+# Two binary32 results (a store's value and the f32 after its slot) next to the right two, as bits, on one line, so
+# one id's line holds both; wrong is 1 when either differs.
+fn _bhv_p0f_g2(id, form, got: f32, got2: f32, want: f32, want2: f32): i64 {
+    var gb = load32(&got);
+    var gb2 = load32(&got2);
+    var wb = load32(&want);
+    var wb2 = load32(&want2);
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_hex(gb, 8);
+    _bhv_p0f_put(" ");
+    _bhv_p0f_hex(gb2, 8);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_hex(wb, 8);
+    _bhv_p0f_put(" ");
+    _bhv_p0f_hex(wb2, 8);
+    _bhv_p0f_close((gb != wb) | (gb2 != wb2));
+    return 0;
+}
+
+# A binary64 result next to the right one, as bits.
+fn _bhv_p0f_f(id, form, got: f64, want: f64): i64 {
+    var gb = load64(&got);
+    var wb = load64(&want);
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_hex(gb, 16);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_hex(wb, 16);
+    _bhv_p0f_close(gb != wb);
+    return 0;
+}
+
+# Two integer results (one form on two inputs) next to the right two, on one line as _bhv_p0f_g2 writes them.
+fn _bhv_p0f_i2(id, form, got, got2, want, want2): i64 {
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_dec(got);
+    _bhv_p0f_put(" ");
+    _bhv_p0f_dec(got2);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_dec(want);
+    _bhv_p0f_put(" ");
+    _bhv_p0f_dec(want2);
+    _bhv_p0f_close((got != want) | (got2 != want2));
+    return 0;
+}
+
+# A 64-bit word (an f32 slot's whole word) next to the right one.
+fn _bhv_p0f_x(id, form, got, want): i64 {
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_hex(got, 16);
+    _bhv_p0f_put(", right ");
+    _bhv_p0f_hex(want, 16);
+    _bhv_p0f_close(got != want);
+    return 0;
+}
+
+# Group 11's line: an integer expression's value, then each grouping's text and value.
+fn _bhv_p0f_l(id, form, got, t1, v1, t2, v2): i64 {
+    _bhv_p0f_open(id, form);
+    _bhv_p0f_dec(got);
+    _bhv_p0f_put("; ");
+    _bhv_p0f_put(t1);
+    _bhv_p0f_put(" = ");
+    _bhv_p0f_dec(v1);
+    _bhv_p0f_put("; ");
+    _bhv_p0f_put(t2);
+    _bhv_p0f_put(" = ");
+    _bhv_p0f_dec(v2);
+    store8(&BHV_P0F_LINE + BHV_P0F_LEN, 10);
+    print(&BHV_P0F_LINE, BHV_P0F_LEN + 1);
+    return 0;
+}
+
+# `f`: an `# f32` fn, the identity (its result is the f32's bits in an i64).
+fn _bhv_p0f_fx(x: f32): i64 {  # f32
+    return x;
+}
+
+# `g`: a `: f64` fn, the identity.
+fn _bhv_p0f_gd(d: f64): f64 {
+    return d;
+}
+
+# ---- Group 01: an f32 beside a literal or an integer in a comparison --------------------------------------------
+
+# x < 0.5: the literal's low 32 bits (+0.0) on the right.
+fn _bhv_p0f_01a(x: f32): i64 {
+    if (x < 0.5) { return 1; }
+    return 0;
+}
+
+# x == 0.5.
+fn _bhv_p0f_01b(x: f32): i64 {
+    if (x == 0.5) { return 1; }
+    return 0;
+}
+
+# x < 1: 1's low 32 bits read as a binary32 are 2^-149.
+fn _bhv_p0f_01c(x: f32): i64 {
+    if (x < 1) { return 1; }
+    return 0;
+}
+
+# x < 0: 0's bits are +0.0, so this one is right.
+fn _bhv_p0f_01d(x: f32): i64 {
+    if (x < 0) { return 1; }
+    return 0;
+}
+
+# x < n.
+fn _bhv_p0f_01e(x: f32, n: i64): i64 {
+    if (x < n) { return 1; }
+    return 0;
+}
+
+# x > K.
+fn _bhv_p0f_01f(x: f32): i64 {
+    if (x > BHV_P0F_K) { return 1; }
+    return 0;
+}
+
+# (a + b) < 0.5: a parenthesized f32 operand.
+fn _bhv_p0f_01g(a: f32, b: f32): i64 {
+    if ((a + b) < 0.5) { return 1; }
+    return 0;
+}
+
+# *v < 0.5 through a *f32: the deref is an f32 operand.
+fn _bhv_p0f_01h(v: *f32): i64 {
+    if (*v < 0.5) { return 1; }
+    return 0;
+}
+
+# n < x: an integer left operand compares as an integer, with x's zero-extended bits.
+fn _bhv_p0f_01i(n: i64, x: f32): i64 {
+    if (n < x) { return 1; }
+    return 0;
+}
+
+# n * 2 < x.
+fn _bhv_p0f_01j(n: i64, x: f32): i64 {
+    if (n * 2 < x) { return 1; }
+    return 0;
+}
+
+# n & 1 < x, that is (n & 1) < x (group 11).
+fn _bhv_p0f_01k(n: i64, x: f32): i64 {
+    if (n & 1 < x) { return 1; }
+    return 0;
+}
+
+# x < 0.5 as a value rather than a branch condition.
+fn _bhv_p0f_01l(x: f32): i64 {
+    return x < 0.5;
+}
+
+# n < x as a value.
+fn _bhv_p0f_01m(n: i64, x: f32): i64 {
+    return n < x;
+}
+
+#ifdef P0F_01_18
+# x < 0.5 * a: warns, at `0.5 * a` (an f64 literal left of an f32).
+fn _bhv_p0f_01_18(x: f32, a: f32): i64 {
+    if (x < 0.5 * a) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_01_19
+# 0.5 < x: warns ("comparison mixes f64 and integer operands").
+fn _bhv_p0f_01_19(x: f32): i64 {
+    if (0.5 < x) { return 1; }
+    return 0;
+}
+#endif
+
+# Group 01's lines.
+fn _bhv_p0f_g01(): i64 {
+    var q: f32 = 0.25;
+    var h: f32 = 0.5;
+    var nh: f32 = -0.5;
+    var one: f32 = 1.0;
+    var m1: f32 = -1.0;
+    var z: f32 = 0.0;
+    var e8: f32 = 0.125;
+    var n1: i64 = 1;
+    var n3: i64 = 3;
+    var two: f32 = 2.0;
+    _bhv_p0f_i("P0F-01.01", "x < 0.5 [x 0.25]", _bhv_p0f_01a(q), q < h);
+    _bhv_p0f_i("P0F-01.02", "x == 0.5 [x 0.5]", _bhv_p0f_01b(h), h == h);
+    _bhv_p0f_i("P0F-01.03", "x < 1 [x 0.5]", _bhv_p0f_01c(h), h < one);
+    _bhv_p0f_i("P0F-01.04", "x < 1 [x -0.5]", _bhv_p0f_01c(nh), nh < one);
+    _bhv_p0f_i("P0F-01.05", "x < 0 [x -1]", _bhv_p0f_01d(m1), m1 < z);
+    _bhv_p0f_i("P0F-01.06", "x < n [x 0.5, n 1]", _bhv_p0f_01e(h, n1), h < one);
+    _bhv_p0f_i("P0F-01.07", "x < n [x -0.5, n 1]", _bhv_p0f_01e(nh, n1), nh < one);
+    _bhv_p0f_i("P0F-01.08", "x > K [x 0.5, K 1]", _bhv_p0f_01f(h), h > one);
+    _bhv_p0f_i("P0F-01.09", "x > K [x -0.5, K 1]", _bhv_p0f_01f(nh), nh > one);
+    _bhv_p0f_i("P0F-01.10", "(a + b) < 0.5 [a 0.125, b 0.125]", _bhv_p0f_01g(e8, e8), q < h);
+    _bhv_p0f_i("P0F-01.11", "*v < 0.5, v: *f32 [*v 0.25]", _bhv_p0f_01h(&q), q < h);
+    _bhv_p0f_i("P0F-01.12", "n < x [n 1, x 0.5]", _bhv_p0f_01i(n1, h), one < h);
+    _bhv_p0f_i("P0F-01.13", "n < x [n 1, x -0.5]", _bhv_p0f_01i(n1, nh), one < nh);
+    _bhv_p0f_i("P0F-01.14", "n * 2 < x [n 1, x 0.5]", _bhv_p0f_01j(n1, h), two < h);
+    _bhv_p0f_i("P0F-01.15", "n & 1 < x [n 3, x 0.5]", _bhv_p0f_01k(n3, h), one < h);
+    _bhv_p0f_i("P0F-01.16", "return x < 0.5 [x 0.25]", _bhv_p0f_01l(q), q < h);
+    _bhv_p0f_i("P0F-01.17", "return n < x [n 1, x 0.5]", _bhv_p0f_01m(n1, h), one < h);
+    return 0;
+}
+
+# ---- Group 02: an f64 beside an integer; an f32 beside an f64 --------------------------------------------------
+
+# d < 0: silent, and right: 0's bits are +0.0 and the comparison is a float one (an integer comparison of -0.0's
+# bits would give 1).
+fn _bhv_p0f_02a(d: f64): i64 {
+    if (d < 0) { return 1; }
+    return 0;
+}
+
+# x < d: d's low 32 bits read as a binary32.
+fn _bhv_p0f_02b(x: f32, d: f64): i64 {
+    if (x < d) { return 1; }
+    return 0;
+}
+
+# x == d.
+fn _bhv_p0f_02c(x: f32, d: f64): i64 {
+    if (x == d) { return 1; }
+    return 0;
+}
+
+#ifdef P0F_02_04
+# d < 1: warns.
+fn _bhv_p0f_02_04(d: f64): i64 {
+    if (d < 1) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_02_05
+# d > n: warns.
+fn _bhv_p0f_02_05(d: f64, n: i64): i64 {
+    if (d > n) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_02_06
+# n < d: warns.
+fn _bhv_p0f_02_06(n: i64, d: f64): i64 {
+    if (n < d) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_02_07
+# n == d: warns.
+fn _bhv_p0f_02_07(n: i64, d: f64): i64 {
+    if (n == d) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_02_08
+# d < x: warns (an f64 left of an f32).
+fn _bhv_p0f_02_08(d: f64, x: f32): i64 {
+    if (d < x) { return 1; }
+    return 0;
+}
+#endif
+
+# Group 02's lines.
+fn _bhv_p0f_g02(): i64 {
+    var z: f64 = 0.0;
+    var nz: f64 = -z;
+    var q: f32 = 0.25;
+    var h: f32 = 0.5;
+    var dh: f64 = 0.5;
+    var qw: f64 = 0.25;
+    _bhv_p0f_i("P0F-02.01", "d < 0 [d -0.0]", _bhv_p0f_02a(nz), nz < z);
+    _bhv_p0f_i("P0F-02.02", "x < d [x 0.25, d 0.5]", _bhv_p0f_02b(q, dh), qw < dh);
+    _bhv_p0f_i("P0F-02.03", "x == d [x 0.5, d 0.5]", _bhv_p0f_02c(h, dh), dh == dh);
+    return 0;
+}
+
+# ---- Group 03: a call's result as an operand ---------------------------------------------------------------------
+
+# f(x) < f32_from(0.5): f's result is an integer operand.
+fn _bhv_p0f_03a(x: f32): i64 {
+    if (_bhv_p0f_fx(x) < f32_from(0.5)) { return 1; }
+    return 0;
+}
+
+# f(x) > y.
+fn _bhv_p0f_03b(x: f32, y: f32): i64 {
+    if (_bhv_p0f_fx(x) > y) { return 1; }
+    return 0;
+}
+
+# var m = f(x); m < y: bound untyped, it stays an integer.
+fn _bhv_p0f_03c(x: f32, y: f32): i64 {
+    var m = _bhv_p0f_fx(x);
+    if (m < y) { return 1; }
+    return 0;
+}
+
+# -f(x) < y: an integer negation of the bits (a float negation, 0x3f800000, would compare 0 here).
+fn _bhv_p0f_03d(x: f32, y: f32): i64 {
+    if (-_bhv_p0f_fx(x) < y) { return 1; }
+    return 0;
+}
+
+# g(d) < e: a `: f64` fn's result is an f64 operand.
+fn _bhv_p0f_03e(d: f64, e: f64): i64 {
+    if (_bhv_p0f_gd(d) < e) { return 1; }
+    return 0;
+}
+
+# f32_from(0.0) < x: f32_from's result as a comparison's whole left operand compares as an integer.
+fn _bhv_p0f_03f(x: f32): i64 {
+    if (f32_from(0.0) < x) { return 1; }
+    return 0;
+}
+
+# f32_from(0.5) < x.
+fn _bhv_p0f_03g(x: f32): i64 {
+    if (f32_from(0.5) < x) { return 1; }
+    return 0;
+}
+
+# (f32_from(0.5)) < x.
+fn _bhv_p0f_03h(x: f32): i64 {
+    if ((f32_from(0.5)) < x) { return 1; }
+    return 0;
+}
+
+# -f32_from(0.5) < x: a float negation (0xbf000000), then an integer comparison.
+fn _bhv_p0f_03i(x: f32): i64 {
+    if (-f32_from(0.5) < x) { return 1; }
+    return 0;
+}
+
+# a * f32_from(2.0) < b: inside a chain a builtin's result is a float operand.
+fn _bhv_p0f_03j(a: f32, b: f32): i64 {
+    if (a * f32_from(2.0) < b) { return 1; }
+    return 0;
+}
+
+# a + f32_from(1.0) < b.
+fn _bhv_p0f_03k(a: f32, b: f32): i64 {
+    if (a + f32_from(1.0) < b) { return 1; }
+    return 0;
+}
+
+# a - f32_from(1.0) >= b.
+fn _bhv_p0f_03l(a: f32, b: f32): i64 {
+    if (a - f32_from(1.0) >= b) { return 1; }
+    return 0;
+}
+
+# f32_from(0.5) * a < b.
+fn _bhv_p0f_03m(a: f32, b: f32): i64 {
+    if (f32_from(0.5) * a < b) { return 1; }
+    return 0;
+}
+
+# (a * f32_from(2.0)) < b.
+fn _bhv_p0f_03n(a: f32, b: f32): i64 {
+    if ((a * f32_from(2.0)) < b) { return 1; }
+    return 0;
+}
+
+# x * f32_from(2.0).
+fn _bhv_p0f_03o(x: f32): i64 {  # f32
+    var r: f32 = x * f32_from(2.0);
+    return r;
+}
+
+# d * f64_sqrt(e).
+fn _bhv_p0f_03p(d: f64, e: f64): f64 {
+    var r: f64 = d * f64_sqrt(e);
+    return r;
+}
+
+# d * f64_sqrt(e) < 1.0: a float comparison (an integer one of -NaN's bits would give 1).
+fn _bhv_p0f_03q(d: f64, e: f64): i64 {
+    if (d * f64_sqrt(e) < 1.0) { return 1; }
+    return 0;
+}
+
+# Group 03's lines.
+fn _bhv_p0f_g03(): i64 {
+    var m1: f32 = -1.0;
+    var h: f32 = 0.5;
+    var nh: f32 = -0.5;
+    var q: f32 = 0.25;
+    var z: f32 = 0.0;
+    var one: f32 = 1.0;
+    var two: f32 = 2.0;
+    var m2: f32 = -2.0;
+    var m3: f32 = -3.0;
+    var m15: f32 = -1.5;
+    var p15: f32 = 1.5;
+    var dm2: f64 = -2.0;
+    var dm15: f64 = -1.5;
+    var d2: f64 = 2.0;
+    var d225: f64 = 2.25;
+    var d4: f64 = 4.0;
+    var d1: f64 = 1.0;
+    var nan: f64 = _bhv_p0f_w(0xFFF8000000000000);
+    var r: f32 = _bhv_p0f_fx(m1);
+    _bhv_p0f_i("P0F-03.01", "f(x) < f32_from(0.5) [x -1]", _bhv_p0f_03a(m1), r < h);
+    _bhv_p0f_i("P0F-03.02", "f(x) > y [x -1, y 0.5]", _bhv_p0f_03b(m1, h), r > h);
+    _bhv_p0f_i("P0F-03.03", "var m = f(x); m < y [x -1, y 0.5]", _bhv_p0f_03c(m1, h), r < h);
+    _bhv_p0f_i("P0F-03.04", "-f(x) < y [x -1, y 0.5]", _bhv_p0f_03d(m1, h), one < h);
+    var g: f64 = _bhv_p0f_gd(dm2);
+    _bhv_p0f_i("P0F-03.05", "g(d) < e [d -2, e -1.5]", _bhv_p0f_03e(dm2, dm15), g < dm15);
+    _bhv_p0f_i("P0F-03.06", "f32_from(0.0) < x [x -1]", _bhv_p0f_03f(m1), z < m1);
+    _bhv_p0f_i("P0F-03.07", "f32_from(0.5) < x [x -1]", _bhv_p0f_03g(m1), h < m1);
+    _bhv_p0f_i("P0F-03.08", "(f32_from(0.5)) < x [x -1]", _bhv_p0f_03h(m1), h < m1);
+    _bhv_p0f_i("P0F-03.09", "-f32_from(0.5) < x [x 0.25]", _bhv_p0f_03i(q), nh < q);
+    var c: f32 = m1 * two;
+    _bhv_p0f_i("P0F-03.10", "a * f32_from(2.0) < b [a -1, b -1.5]", _bhv_p0f_03j(m1, m15), c < m15);
+    c = m3 + one;
+    _bhv_p0f_i("P0F-03.11", "a + f32_from(1.0) < b [a -3, b -1.5]", _bhv_p0f_03k(m3, m15), c < m15);
+    c = z - one;
+    _bhv_p0f_i("P0F-03.12", "a - f32_from(1.0) >= b [a 0, b -0.5]", _bhv_p0f_03l(z, nh), c >= nh);
+    c = h * m2;
+    _bhv_p0f_i("P0F-03.13", "f32_from(0.5) * a < b [a -2, b -0.5]", _bhv_p0f_03m(m2, nh), c < nh);
+    c = m1 * two;
+    _bhv_p0f_i("P0F-03.14", "(a * f32_from(2.0)) < b [a -1, b -1.5]", _bhv_p0f_03n(m1, m15), c < m15);
+    var rf: f32 = _bhv_p0f_03o(p15);
+    var wf: f32 = 3.0;
+    _bhv_p0f_g("P0F-03.15", "x * f32_from(2.0) [x 1.5]", rf, wf);
+    var rd: f64 = _bhv_p0f_03p(d2, d225);
+    var wd: f64 = 3.0;
+    _bhv_p0f_f("P0F-03.16", "d * f64_sqrt(e) [d 2, e 2.25]", rd, wd);
+    rd = nan * d2;
+    _bhv_p0f_i("P0F-03.17", "d * f64_sqrt(e) < 1.0 [d -NaN, e 4]", _bhv_p0f_03q(nan, d4), rd < d1);
+    return 0;
+}
+
+# ---- Group 04: an f64 builtin's result as a comparison's whole left operand --------------------------------------
+# With a typed f64 argument each compares floats (04.01-.22, each on values where an integer comparison of the bits
+# gives the other answer); with an untyped one, each but f64_from warns (04.41-.58).
+
+# f64_sqrt(d) < e.
+fn _bhv_p0f_04a(d: f64, e: f64): i64 {
+    if (f64_sqrt(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_abs(d) <= e.
+fn _bhv_p0f_04b(d: f64, e: f64): i64 {
+    if (f64_abs(d) <= e) { return 1; }
+    return 0;
+}
+
+# f64_ceil(d) < e.
+fn _bhv_p0f_04c(d: f64, e: f64): i64 {
+    if (f64_ceil(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_floor(d) < e.
+fn _bhv_p0f_04d(d: f64, e: f64): i64 {
+    if (f64_floor(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_trunc(d) < e.
+fn _bhv_p0f_04e(d: f64, e: f64): i64 {
+    if (f64_trunc(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_neg(d) < e.
+fn _bhv_p0f_04f(d: f64, e: f64): i64 {
+    if (f64_neg(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_add(d, e) < h.
+fn _bhv_p0f_04g(d: f64, e: f64, h: f64): i64 {
+    if (f64_add(d, e) < h) { return 1; }
+    return 0;
+}
+
+# f64_sub(d, e) < h.
+fn _bhv_p0f_04h(d: f64, e: f64, h: f64): i64 {
+    if (f64_sub(d, e) < h) { return 1; }
+    return 0;
+}
+
+# f64_mul(d, e) < h.
+fn _bhv_p0f_04i(d: f64, e: f64, h: f64): i64 {
+    if (f64_mul(d, e) < h) { return 1; }
+    return 0;
+}
+
+# f64_div(d, e) < h.
+fn _bhv_p0f_04j(d: f64, e: f64, h: f64): i64 {
+    if (f64_div(d, e) < h) { return 1; }
+    return 0;
+}
+
+# f64_round(d) < e.
+fn _bhv_p0f_04k(d: f64, e: f64): i64 {
+    if (f64_round(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_exp(d) <= e.
+fn _bhv_p0f_04l(d: f64, e: f64): i64 {
+    if (f64_exp(d) <= e) { return 1; }
+    return 0;
+}
+
+# f64_exp2(d) <= e.
+fn _bhv_p0f_04m(d: f64, e: f64): i64 {
+    if (f64_exp2(d) <= e) { return 1; }
+    return 0;
+}
+
+# f64_ln(d) < e.
+fn _bhv_p0f_04n(d: f64, e: f64): i64 {
+    if (f64_ln(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_log2(d) < e.
+fn _bhv_p0f_04o(d: f64, e: f64): i64 {
+    if (f64_log2(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_sin(d) < e.
+fn _bhv_p0f_04p(d: f64, e: f64): i64 {
+    if (f64_sin(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_cos(d) < e.
+fn _bhv_p0f_04q(d: f64, e: f64): i64 {
+    if (f64_cos(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_atan(d) < e.
+fn _bhv_p0f_04r(d: f64, e: f64): i64 {
+    if (f64_atan(d) < e) { return 1; }
+    return 0;
+}
+
+# f64_from(n) < e: an f64 whatever its argument.
+fn _bhv_p0f_04s(n: i64, e: f64): i64 {
+    if (f64_from(n) < e) { return 1; }
+    return 0;
+}
+
+# f64_from(u) < e on an untyped local.
+fn _bhv_p0f_04t(n: i64, e: f64): i64 {
+    var u = n;
+    if (f64_from(u) < e) { return 1; }
+    return 0;
+}
+
+# f64_floor(-1.5) < e: a literal argument.
+fn _bhv_p0f_04u(e: f64): i64 {
+    if (f64_floor(-1.5) < e) { return 1; }
+    return 0;
+}
+
+# -f64_sqrt(d) < e.
+fn _bhv_p0f_04v(d: f64, e: f64): i64 {
+    if (-f64_sqrt(d) < e) { return 1; }
+    return 0;
+}
+
+#ifdef P0F_04_41
+# f64_sqrt(u) < e on an untyped u: warns.
+fn _bhv_p0f_04_41(u, e: f64): i64 {
+    if (f64_sqrt(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_42
+# f64_abs(u) < e: warns.
+fn _bhv_p0f_04_42(u, e: f64): i64 {
+    if (f64_abs(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_43
+# f64_ceil(u) < e: warns.
+fn _bhv_p0f_04_43(u, e: f64): i64 {
+    if (f64_ceil(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_44
+# f64_floor(u) < e: warns.
+fn _bhv_p0f_04_44(u, e: f64): i64 {
+    if (f64_floor(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_45
+# f64_trunc(u) < e: warns.
+fn _bhv_p0f_04_45(u, e: f64): i64 {
+    if (f64_trunc(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_46
+# f64_neg(u) < e: warns.
+fn _bhv_p0f_04_46(u, e: f64): i64 {
+    if (f64_neg(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_47
+# f64_add(u, w) < e: warns.
+fn _bhv_p0f_04_47(u, w, e: f64): i64 {
+    if (f64_add(u, w) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_48
+# f64_sub(u, w) < e: warns.
+fn _bhv_p0f_04_48(u, w, e: f64): i64 {
+    if (f64_sub(u, w) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_49
+# f64_mul(u, w) < e: warns.
+fn _bhv_p0f_04_49(u, w, e: f64): i64 {
+    if (f64_mul(u, w) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_50
+# f64_div(u, w) < e: warns.
+fn _bhv_p0f_04_50(u, w, e: f64): i64 {
+    if (f64_div(u, w) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_51
+# f64_round(u) < e: warns.
+fn _bhv_p0f_04_51(u, e: f64): i64 {
+    if (f64_round(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_52
+# f64_exp(u) < e: warns.
+fn _bhv_p0f_04_52(u, e: f64): i64 {
+    if (f64_exp(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_53
+# f64_exp2(u) < e: warns.
+fn _bhv_p0f_04_53(u, e: f64): i64 {
+    if (f64_exp2(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_54
+# f64_ln(u) < e: warns.
+fn _bhv_p0f_04_54(u, e: f64): i64 {
+    if (f64_ln(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_55
+# f64_log2(u) < e: warns.
+fn _bhv_p0f_04_55(u, e: f64): i64 {
+    if (f64_log2(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_56
+# f64_sin(u) < e: warns.
+fn _bhv_p0f_04_56(u, e: f64): i64 {
+    if (f64_sin(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_57
+# f64_cos(u) < e: warns.
+fn _bhv_p0f_04_57(u, e: f64): i64 {
+    if (f64_cos(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_04_58
+# f64_atan(u) < e: warns.
+fn _bhv_p0f_04_58(u, e: f64): i64 {
+    if (f64_atan(u) < e) { return 1; }
+    return 0;
+}
+#endif
+
+# Group 04's lines; `right` compares the builtin's result bound to a typed local.
+fn _bhv_p0f_g04(): i64 {
+    var z: f64 = 0.0;
+    var nz: f64 = -z;
+    var m05: f64 = -0.5;
+    var m15: f64 = -1.5;
+    var m175: f64 = -1.75;
+    var m25: f64 = -2.5;
+    var m24: f64 = -2.4;
+    var m1: f64 = -1.0;
+    var m2: f64 = -2.0;
+    var m4: f64 = -4.0;
+    var p1: f64 = 1.0;
+    var p2: f64 = 2.0;
+    var p3: f64 = 3.0;
+    var p4: f64 = 4.0;
+    var h: f64 = 0.5;
+    var q: f64 = 0.25;
+    var ninf: f64 = _bhv_p0f_w(0xFFF0000000000000);
+    var nm2: i64 = -2;
+    var r: f64 = f64_sqrt(nz);
+    _bhv_p0f_i("P0F-04.01", "f64_sqrt(d) < e [d -0.0, e 0.0]", _bhv_p0f_04a(nz, z), r < z);
+    r = f64_abs(nz);
+    _bhv_p0f_i("P0F-04.02", "f64_abs(d) <= e [d -0.0, e -0.0]", _bhv_p0f_04b(nz, nz), r <= nz);
+    r = f64_ceil(m15);
+    _bhv_p0f_i("P0F-04.03", "f64_ceil(d) < e [d -1.5, e -0.5]", _bhv_p0f_04c(m15, m05), r < m05);
+    r = f64_floor(m15);
+    _bhv_p0f_i("P0F-04.04", "f64_floor(d) < e [d -1.5, e -1.75]", _bhv_p0f_04d(m15, m175), r < m175);
+    r = f64_trunc(m25);
+    _bhv_p0f_i("P0F-04.05", "f64_trunc(d) < e [d -2.5, e -1.5]", _bhv_p0f_04e(m25, m15), r < m15);
+    r = f64_neg(p2);
+    _bhv_p0f_i("P0F-04.06", "f64_neg(d) < e [d 2, e -1.5]", _bhv_p0f_04f(p2, m15), r < m15);
+    r = f64_add(m1, m1);
+    _bhv_p0f_i("P0F-04.07", "f64_add(d, e) < h [d -1, e -1, h -1.5]", _bhv_p0f_04g(m1, m1, m15), r < m15);
+    r = f64_sub(m1, p1);
+    _bhv_p0f_i("P0F-04.08", "f64_sub(d, e) < h [d -1, e 1, h -1.5]", _bhv_p0f_04h(m1, p1, m15), r < m15);
+    r = f64_mul(m1, p2);
+    _bhv_p0f_i("P0F-04.09", "f64_mul(d, e) < h [d -1, e 2, h -1.5]", _bhv_p0f_04i(m1, p2, m15), r < m15);
+    r = f64_div(m4, p2);
+    _bhv_p0f_i("P0F-04.10", "f64_div(d, e) < h [d -4, e 2, h -1.5]", _bhv_p0f_04j(m4, p2, m15), r < m15);
+    r = f64_round(m24);
+    _bhv_p0f_i("P0F-04.11", "f64_round(d) < e [d -2.4, e -1.5]", _bhv_p0f_04k(m24, m15), r < m15);
+    r = f64_exp(ninf);
+    _bhv_p0f_i("P0F-04.12", "f64_exp(d) <= e [d -inf, e -0.0]", _bhv_p0f_04l(ninf, nz), r <= nz);
+    r = f64_exp2(ninf);
+    _bhv_p0f_i("P0F-04.13", "f64_exp2(d) <= e [d -inf, e -0.0]", _bhv_p0f_04m(ninf, nz), r <= nz);
+    r = f64_ln(h);
+    _bhv_p0f_i("P0F-04.14", "f64_ln(d) < e [d 0.5, e -0.5]", _bhv_p0f_04n(h, m05), r < m05);
+    r = f64_log2(q);
+    _bhv_p0f_i("P0F-04.15", "f64_log2(d) < e [d 0.25, e -1.5]", _bhv_p0f_04o(q, m15), r < m15);
+    r = f64_sin(m1);
+    _bhv_p0f_i("P0F-04.16", "f64_sin(d) < e [d -1, e -0.5]", _bhv_p0f_04p(m1, m05), r < m05);
+    r = f64_cos(p3);
+    _bhv_p0f_i("P0F-04.17", "f64_cos(d) < e [d 3, e -0.5]", _bhv_p0f_04q(p3, m05), r < m05);
+    r = f64_atan(m2);
+    _bhv_p0f_i("P0F-04.18", "f64_atan(d) < e [d -2, e -0.5]", _bhv_p0f_04r(m2, m05), r < m05);
+    r = f64_from(nm2);
+    _bhv_p0f_i("P0F-04.19", "f64_from(n) < e [n -2, e -1.5]", _bhv_p0f_04s(nm2, m15), r < m15);
+    _bhv_p0f_i("P0F-04.20", "var u = n; f64_from(u) < e [n -2, e -1.5]", _bhv_p0f_04t(nm2, m15), r < m15);
+    r = f64_floor(m15);
+    _bhv_p0f_i("P0F-04.21", "f64_floor(-1.5) < e [e -1.75]", _bhv_p0f_04u(m175), r < m175);
+    r = f64_sqrt(p4);
+    var nr: f64 = -r;
+    _bhv_p0f_i("P0F-04.22", "-f64_sqrt(d) < e [d 4, e -1.5]", _bhv_p0f_04v(p4, m15), nr < m15);
+    return 0;
+}
+
+# ---- Group 05: arithmetic -----------------------------------------------------------------------------------------
+
+# n * x: an integer left of an f32 multiplies x's bits as an integer, silently.
+fn _bhv_p0f_05a(n: i64, x: f32): i64 {  # f32
+    var r: f32 = n * x;
+    return r;
+}
+
+# var m = f(x); m * x.
+fn _bhv_p0f_05b(x: f32): i64 {  # f32
+    var m = _bhv_p0f_fx(x);
+    var r: f32 = m * x;
+    return r;
+}
+
+# x % y: the integer remainder of the bit patterns.
+fn _bhv_p0f_05c(x: f32, y: f32): i64 {  # f32
+    var r: f32 = x % y;
+    return r;
+}
+
+# x % x.
+fn _bhv_p0f_05d(x: f32): i64 {  # f32
+    var r: f32 = x % x;
+    return r;
+}
+
+# 2 * x (CLAUDE.md: never `2 * x`).
+fn _bhv_p0f_05e(x: f32): i64 {  # f32
+    var r: f32 = 2 * x;
+    return r;
+}
+
+# 0 - x (CLAUDE.md: never `0 - x`).
+fn _bhv_p0f_05f(x: f32): i64 {  # f32
+    var r: f32 = 0 - x;
+    return r;
+}
+
+# 0 - x, the f32 slot's whole 8-byte word: the integer difference's high bits stay in it.
+fn _bhv_p0f_05g(x: f32): i64 {
+    var r: f32 = 0 - x;
+    return load64(&r);
+}
+
+#ifdef P0F_05_07
+# x + 0.25: warns.
+fn _bhv_p0f_05_07(x: f32): i64 {  # f32
+    var r: f32 = x + 0.25;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_08
+# x + n: warns.
+fn _bhv_p0f_05_08(x: f32, n: i64): i64 {  # f32
+    var r: f32 = x + n;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_09
+# x + d: warns.
+fn _bhv_p0f_05_09(x: f32, d: f64): i64 {  # f32
+    var r: f32 = x + d;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_10
+# x * f(x): warns.
+fn _bhv_p0f_05_10(x: f32): i64 {  # f32
+    var r: f32 = x * _bhv_p0f_fx(x);
+    return r;
+}
+#endif
+
+#ifdef P0F_05_11
+# d + n: warns.
+fn _bhv_p0f_05_11(d: f64, n: i64): f64 {
+    var r: f64 = d + n;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_12
+# d * x: warns.
+fn _bhv_p0f_05_12(d: f64, x: f32): f64 {
+    var r: f64 = d * x;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_13
+# 0.5 * a: warns (an f64 literal left of an f32).
+fn _bhv_p0f_05_13(a: f32): i64 {  # f32
+    var r: f32 = 0.5 * a;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_14
+# n + d: warns.
+fn _bhv_p0f_05_14(n: i64, d: f64): f64 {
+    var r: f64 = n + d;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_15
+# *v + h through a *f64: warns.
+fn _bhv_p0f_05_15(v: *f64, h: f64): f64 {
+    var r: f64 = *v + h;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_16
+# 2 * d: warns.
+fn _bhv_p0f_05_16(d: f64): f64 {
+    var r: f64 = 2 * d;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_17
+# 0 - d: warns.
+fn _bhv_p0f_05_17(d: f64): f64 {
+    var r: f64 = 0 - d;
+    return r;
+}
+#endif
+
+#ifdef P0F_05_19
+# x * 0.5: warns (CLAUDE.md's example; 05.18 is a line).
+fn _bhv_p0f_05_19(x: f32): i64 {  # f32
+    var r: f32 = x * 0.5;
+    return r;
+}
+#endif
+
+# Group 05's lines.
+fn _bhv_p0f_g05(): i64 {
+    var p15: f32 = 1.5;
+    var m15: f32 = -1.5;
+    var p3: f32 = 3.0;
+    var p55: f32 = 5.5;
+    var p2: f32 = 2.0;
+    var z: f32 = 0.0;
+    var n2: i64 = 2;
+    var r: f32 = _bhv_p0f_05a(n2, p15);
+    var w: f32 = 3.0;
+    _bhv_p0f_g("P0F-05.01", "n * x [n 2, x 1.5]", r, w);
+    r = _bhv_p0f_05b(p3);
+    w = 9.0;
+    _bhv_p0f_g("P0F-05.02", "var m = f(x); m * x [x 3]", r, w);
+    r = _bhv_p0f_05c(p55, p2);
+    w = 1.5;
+    _bhv_p0f_g("P0F-05.03", "x % y [x 5.5, y 2]", r, w);
+    r = _bhv_p0f_05d(m15);
+    w = -z;
+    _bhv_p0f_g("P0F-05.04", "x % x [x -1.5]", r, w);
+    r = _bhv_p0f_05e(p15);
+    w = 3.0;
+    _bhv_p0f_g("P0F-05.05", "2 * x [x 1.5]", r, w);
+    r = _bhv_p0f_05f(p15);
+    w = -p15;
+    _bhv_p0f_g("P0F-05.06", "0 - x [x 1.5]", r, w);
+    # 05.07-.17 and .19 are compile facts.
+    _bhv_p0f_x("P0F-05.18", "0 - x, the f32 slot's whole word [x 1.5]", _bhv_p0f_05g(p15), load32(&w));
+    return 0;
+}
+
+# ---- Group 06: a float tested for truth (it tests the bits: -0.0 is true) ----------------------------------------
+
+# if (x).
+fn _bhv_p0f_06a(x: f32): i64 {
+    if (x) { return 1; }
+    return 0;
+}
+
+# return !x.
+fn _bhv_p0f_06b(x: f32): i64 {
+    return !x;
+}
+
+# if (!x).
+fn _bhv_p0f_06c(x: f32): i64 {
+    if (!x) { return 1; }
+    return 0;
+}
+
+# if (a * b).
+fn _bhv_p0f_06d(a: f32, b: f32): i64 {
+    if (a * b) { return 1; }
+    return 0;
+}
+
+# while (a - b): the number of passes, stopped at 1.
+fn _bhv_p0f_06e(a: f32, b: f32): i64 {
+    var k = 0;
+    while (a - b) {
+        k = k + 1;
+        if (k >= 1) { break; }
+    }
+    return k;
+}
+
+# for (...; a * b; ...): the number of passes, stopped at 1.
+fn _bhv_p0f_06f(a: f32, b: f32): i64 {
+    var k = 0;
+    for (var i = 0; a * b; i = i + 1) {
+        k = k + 1;
+        if (k >= 1) { break; }
+    }
+    return k;
+}
+
+# a * b && n > 0.
+fn _bhv_p0f_06g(a: f32, b: f32, n: i64): i64 {
+    if (a * b && n > 0) { return 1; }
+    return 0;
+}
+
+# n > 0 && -x.
+fn _bhv_p0f_06h(x: f32, n: i64): i64 {
+    if (n > 0 && -x) { return 1; }
+    return 0;
+}
+
+# -x && n > 0.
+fn _bhv_p0f_06i(x: f32, n: i64): i64 {
+    if (-x && n > 0) { return 1; }
+    return 0;
+}
+
+# return d * e || n.
+fn _bhv_p0f_06j(d: f64, e: f64, n: i64): i64 {
+    return d * e || n;
+}
+
+# n > 0 && a * b == f32_from(0.0): a comparison, so a float one, and right.
+fn _bhv_p0f_06k(a: f32, b: f32, n: i64): i64 {
+    if (n > 0 && a * b == f32_from(0.0)) { return 1; }
+    return 0;
+}
+
+# if (d).
+fn _bhv_p0f_06l(d: f64): i64 {
+    if (d) { return 1; }
+    return 0;
+}
+
+# n > 0 && a * b: the chain right of `&&` is tested for truth too.
+fn _bhv_p0f_06m(a: f32, b: f32, n: i64): i64 {
+    if (n > 0 && a * b) { return 1; }
+    return 0;
+}
+
+# Group 06's lines; `right` is Rust's `!= 0.0` test (a pass count of 0 or 1).
+fn _bhv_p0f_g06(): i64 {
+    var z: f32 = 0.0;
+    var nz: f32 = -z;
+    var m1: f32 = -1.0;
+    var dz: f64 = 0.0;
+    var dnz: f64 = -dz;
+    var dm1: f64 = -1.0;
+    var n0: i64 = 0;
+    var n1: i64 = 1;
+    var p: f32 = m1 * z;
+    var s: f32 = nz - z;
+    var pd: f64 = dm1 * dz;
+    _bhv_p0f_i("P0F-06.01", "if (x) [x -0.0]", _bhv_p0f_06a(nz), nz != z);
+    _bhv_p0f_i("P0F-06.02", "return !x [x -0.0]", _bhv_p0f_06b(nz), nz == z);
+    _bhv_p0f_i("P0F-06.03", "if (!x) [x -0.0]", _bhv_p0f_06c(nz), nz == z);
+    _bhv_p0f_i("P0F-06.04", "if (a * b) [a -1, b 0]", _bhv_p0f_06d(m1, z), p != z);
+    _bhv_p0f_i("P0F-06.05", "while (a - b) [a -0.0, b 0]", _bhv_p0f_06e(nz, z), s != z);
+    _bhv_p0f_i("P0F-06.06", "for (...; a * b; ...) [a -1, b 0]", _bhv_p0f_06f(m1, z), p != z);
+    _bhv_p0f_i("P0F-06.07", "a * b && n > 0 [a -1, b 0, n 1]", _bhv_p0f_06g(m1, z, n1), p != z);
+    _bhv_p0f_i("P0F-06.08", "n > 0 && -x [x 0, n 1]", _bhv_p0f_06h(z, n1), nz != z);
+    _bhv_p0f_i("P0F-06.09", "-x && n > 0 [x 0, n 1]", _bhv_p0f_06i(z, n1), nz != z);
+    _bhv_p0f_i("P0F-06.10", "return d * e || n [d -1, e 0, n 0]", _bhv_p0f_06j(dm1, dz, n0), pd != dz);
+    _bhv_p0f_i("P0F-06.11", "n > 0 && a * b == f32_from(0.0) [a -1, b 0, n 1]", _bhv_p0f_06k(m1, z, n1), p == z);
+    _bhv_p0f_i("P0F-06.12", "if (d) [d -0.0]", _bhv_p0f_06l(dnz), dnz != dz);
+    _bhv_p0f_i("P0F-06.13", "n > 0 && a * b [a -1, b 0, n 1]", _bhv_p0f_06m(m1, z, n1), p != z);
+    return 0;
+}
+
+# ---- Group 07: a value into a slot of another type (a variable, parameter, field or element) -------------------
+
+# var e: f64 = x: copies the bits.
+fn _bhv_p0f_07a(x: f32): f64 {
+    var e: f64 = x;
+    return e;
+}
+
+# e = x, e: f64.
+fn _bhv_p0f_07b(x: f32): f64 {
+    var e: f64 = 0.0;
+    e = x;
+    return e;
+}
+
+# var w: f64 = a * b.
+fn _bhv_p0f_07c(a: f32, b: f32): f64 {
+    var w: f64 = a * b;
+    return w;
+}
+
+# g(x): an f32 argument to an f64 parameter.
+fn _bhv_p0f_07d(x: f32): f64 {
+    var r: f64 = _bhv_p0f_gd(x);
+    return r;
+}
+
+# p.w = x: an f32 into an f64 field.
+fn _bhv_p0f_07e(p: *BhvP0fS, x: f32): f64 {
+    p.w = x;
+    var r: f64 = p.w;
+    return r;
+}
+
+# var f: f32 = d: rounds (0.1 gives 0x3dcccccd, its nearest binary32; truncation gives 0x3dcccccc).
+fn _bhv_p0f_07f(d: f64): i64 {  # f32
+    var f: f32 = d;
+    return f;
+}
+
+# f = d, f: f32.
+fn _bhv_p0f_07g(d: f64): i64 {  # f32
+    var f: f32 = 0.0;
+    f = d;
+    return f;
+}
+
+# f(d): an f64 argument to an f32 parameter.
+fn _bhv_p0f_07h(d: f64): i64 {  # f32
+    var r: f32 = _bhv_p0f_fx(d);
+    return r;
+}
+
+# p.s = d: an f64 into an f32 field.
+fn _bhv_p0f_07i(p: *BhvP0fS, d: f64): i64 {  # f32
+    p.s = d;
+    var r: f32 = p.s;
+    return r;
+}
+
+# var e: f64 = n: keeps the integer's bits, silently (a literal warns: 07_13).
+fn _bhv_p0f_07j(n: i64): f64 {
+    var e: f64 = n;
+    return e;
+}
+
+# var f: f32 = n.
+fn _bhv_p0f_07k(n: i64): i64 {  # f32
+    var f: f32 = n;
+    return f;
+}
+
+# g(n): an integer argument to an f64 parameter.
+fn _bhv_p0f_07l(n: i64): f64 {
+    var r: f64 = _bhv_p0f_gd(n);
+    return r;
+}
+
+# p.s = n: an integer into an f32 field keeps its low 32 bits, silently (a literal warns: 07_21).
+fn _bhv_p0f_07m(p: *BhvP0fS, n: i64): i64 {  # f32
+    p.s = n;
+    var r: f32 = p.s;
+    return r;
+}
+
+# p.w = n: an integer into an f64 field (a literal warns: 07_22).
+fn _bhv_p0f_07n(p: *BhvP0fS, n: i64): f64 {
+    p.w = n;
+    var r: f64 = p.w;
+    return r;
+}
+
+# v[0] = n, v: *f32: an integer into an f32 element keeps its low 32 bits (a literal warns: 07_23).
+fn _bhv_p0f_07o(v: *f32, n: i64): i64 {  # f32
+    v[0] = n;
+    var r: f32 = v[0];
+    return r;
+}
+
+# v[0] = n, v: *f64 (a literal warns: 07_24).
+fn _bhv_p0f_07p(v: *f64, n: i64): f64 {
+    v[0] = n;
+    var r: f64 = v[0];
+    return r;
+}
+
+# *v = 7, v: *f64: an integer literal stored through a *f64's deref is silent (through a *f32's it warns: 07_25)
+# and keeps its bits.
+fn _bhv_p0f_07q(v: *f64): f64 {
+    *v = 7;
+    var r: f64 = v[0];
+    return r;
+}
+
+# *v = n, v: *f32: an integer variable stored through a *f32's deref keeps its low 32 bits, silently (a literal warns:
+# 07_25).
+fn _bhv_p0f_07r(v: *f32, n: i64): i64 {  # f32
+    *v = n;
+    var r: f32 = v[0];
+    return r;
+}
+
+# *v = n, v: *f64: keeps all 64 bits, silently.
+fn _bhv_p0f_07s(v: *f64, n: i64): f64 {
+    *v = n;
+    var r: f64 = v[0];
+    return r;
+}
+
+# var f: f32 = n, the f32 local's whole 8-byte word: it keeps all of n's bits (an f32 operand reads the low 32).
+fn _bhv_p0f_07t(n: i64): i64 {
+    var f: f32 = n;
+    return load64(&f);
+}
+
+# The callee of f(n), an f32 parameter's whole 8-byte word: an integer argument leaves all of its bits there.
+fn _bhv_p0f_07u(x: f32): i64 {
+    return load64(&x);
+}
+
+# f(n): an integer variable to an f32 parameter, silently (a literal warns: 07_33).
+fn _bhv_p0f_07v(n: i64): i64 {
+    return _bhv_p0f_07u(n);
+}
+
+# var f: f32 = 4503599627370496 (2^52), f's whole word: an integer literal of 2^52 or more is silent (one below 2^52
+# warns: 07_14, 07_37) and keeps its bits.
+fn _bhv_p0f_07w(): i64 {
+    var f: f32 = 4503599627370496;
+    return load64(&f);
+}
+
+# p.s = 4503599627370496 (2^52): silent too, and the field keeps the literal's low 32 bits.
+fn _bhv_p0f_07x(p: *BhvP0fS): i64 {  # f32
+    p.s = 4503599627370496;
+    var r: f32 = p.s;
+    return r;
+}
+
+# var f: f32 = f32_from(n): no conversion, silently. f32_from takes a binary64, so it reads n's bits as one and narrows
+# that: 7's bits are a subnormal, which narrows to +0, and 0x4000000000000000's are 2.0. Rust's `n as f32` is
+# _bhv_of_int(n) (src/mathx.cyr); gen_f64.py refuses an f32_from of anything but a decimal literal.
+fn _bhv_p0f_07y(n: i64): i64 {  # f32
+    var f: f32 = f32_from(n);
+    return f;
+}
+
+# var f: f32 = f32_from(7): an integer literal, silent too.
+fn _bhv_p0f_07z(): i64 {  # f32
+    var f: f32 = f32_from(7);
+    return f;
+}
+
+# var f: f32 = (7), f's whole word: a literal in parentheses is not wholly one literal, so the warning does not judge
+# it (07_14 warns for `7`): silent, and it keeps its bits.
+fn _bhv_p0f_07aa(): i64 {
+    var f: f32 = (7);
+    return load64(&f);
+}
+
+# var f: f32 = 3 + 4, f's whole word: an integer constant expression is not judged either.
+fn _bhv_p0f_07ab(): i64 {
+    var f: f32 = 3 + 4;
+    return load64(&f);
+}
+
+# var f: f32 = -K, f's whole word: a negated const is not judged (`K` alone warns: 07_53; `-7` too: 07_49).
+fn _bhv_p0f_07ac(): i64 {
+    var f: f32 = -BHV_P0F_K;
+    return load64(&f);
+}
+
+# var f: f32 = -4503599627370496 (-2^52), f's whole word: a negated literal is judged by its magnitude, and 2^52 is
+# not below 2^52, so it is silent (-(2^52 - 1) warns: 07_50).
+fn _bhv_p0f_07ad(): i64 {
+    var f: f32 = -4503599627370496;
+    return load64(&f);
+}
+
+# var f: f32 = 0, f's whole word: 0 is not judged (its bits are +0.0's), so it is silent and right.
+fn _bhv_p0f_07ae(): i64 {
+    var f: f32 = 0;
+    return load64(&f);
+}
+
+# var e: f64 = 0xFFF0000000000000, -inf's bit pattern: a hex literal's value is its bits read as a signed i64, here
+# -2^52, whose magnitude is not below 2^52, so it is silent (0xFFF0000000000001 warns: 07_52).
+fn _bhv_p0f_07af(): f64 {
+    var e: f64 = 0xFFF0000000000000;
+    return e;
+}
+
+# var f: f32 = N, f's whole word: a global integer variable is silent, as a parameter (07.11) and a local (07.55) are.
+fn _bhv_p0f_07ag(): i64 {
+    var f: f32 = BHV_P0F_N;
+    return load64(&f);
+}
+
+# var f: f32 = KB, f's whole word: a const of 2^52 is silent, as the literal is (07.34).
+fn _bhv_p0f_07ah(): i64 {
+    var f: f32 = BHV_P0F_KB;
+    return load64(&f);
+}
+
+# var f: f32 = n, n an untyped local (`var n = 7;`), f's whole word: a local integer variable is silent, as a
+# parameter (07.11) and a global (07.47) are, and keeps its bits.
+fn _bhv_p0f_07ai(): i64 {
+    var n = 7;
+    var f: f32 = n;
+    return load64(&f);
+}
+
+# var e: f64 = n, n an i64 local (`var n: i64 = 7;`): silent too.
+fn _bhv_p0f_07aj(): f64 {
+    var n: i64 = 7;
+    var e: f64 = n;
+    return e;
+}
+
+# var e: f64 = f64_sqrt(4): an integer literal passed to a builtin's f64 parameter is silent and keeps its bits, so the
+# builtin computes on 4 * 2^-1074, whose square root is 2^-536 (f32_from(7) too: 07.40).
+fn _bhv_p0f_07ak(): f64 {
+    var e: f64 = f64_sqrt(4);
+    return e;
+}
+
+# var e: f64 = f64_floor(7): 7 * 2^-1074 floors to +0.
+fn _bhv_p0f_07al(): f64 {
+    var e: f64 = f64_floor(7);
+    return e;
+}
+
+# var e: f64 = f64_from(7): f64_from's parameter is an integer, so this builtin converts its literal.
+fn _bhv_p0f_07am(): f64 {
+    var e: f64 = f64_from(7);
+    return e;
+}
+
+# var p = S { 0, 0.5, 0.5, (7), 0.25 }: a literal in parentheses into a struct literal's f32 field `s` is not judged
+# (07_60 warns for `7`): silent, and it keeps its bits. Copies p.s and p.t, the f32 field after it, into o.
+fn _bhv_p0f_07an(o: *BhvP0fS): i64 {
+    var p = BhvP0fS { 0, 0.5, 0.5, (7), 0.25 };
+    o.s = p.s;
+    o.t = p.t;
+    return 0;
+}
+
+# e = n, e: f64 (it first holds 0.5): an integer variable assigned to a float variable is not judged (07_62 warns for
+# `e = 7`): silent, and it keeps its bits.
+fn _bhv_p0f_07ao(n: i64): f64 {
+    var e: f64 = 0.5;
+    e = n;
+    return e;
+}
+
+# var p = S { 0, 0.5, 0.5, n, 0.25 }: an integer variable into a struct literal's f32 field `s` is not judged (07_60
+# warns for `7`): silent, and the field keeps n's low 32 bits. Copies p.s and p.t, the f32 field after it, into o.
+fn _bhv_p0f_07ap(o: *BhvP0fS, n: i64): i64 {
+    var p = BhvP0fS { 0, 0.5, 0.5, n, 0.25 };
+    o.s = p.s;
+    o.t = p.t;
+    return 0;
+}
+
+# Rust's `n as f32` as a whole word: its binary32 bits, zero-extended. f64_from(n) is exact for every n given here
+# (|n| <= 2^52), so narrowing it rounds n once.
+fn _bhv_p0f_asw(n: i64): i64 {
+    var d: f64 = f64_from(n);
+    var f: f32 = d;
+    return load32(&f);
+}
+
+#ifdef P0F_07_13
+# var e: f64 = 7: warns.
+fn _bhv_p0f_07_13(): f64 {
+    var e: f64 = 7;
+    return e;
+}
+#endif
+
+#ifdef P0F_07_14
+# var f: f32 = 7: warns.
+fn _bhv_p0f_07_14(): i64 {  # f32
+    var f: f32 = 7;
+    return f;
+}
+#endif
+
+#ifdef P0F_07_15
+# g(7): warns.
+fn _bhv_p0f_07_15(): f64 {
+    var r: f64 = _bhv_p0f_gd(7);
+    return r;
+}
+#endif
+
+#ifdef P0F_07_21
+# p.s = 7: warns.
+fn _bhv_p0f_07_21(p: *BhvP0fS): i64 {  # f32
+    p.s = 7;
+    var r: f32 = p.s;
+    return r;
+}
+#endif
+
+#ifdef P0F_07_22
+# p.w = 7: warns.
+fn _bhv_p0f_07_22(p: *BhvP0fS): f64 {
+    p.w = 7;
+    var r: f64 = p.w;
+    return r;
+}
+#endif
+
+#ifdef P0F_07_23
+# v[0] = 7, v: *f32: warns.
+fn _bhv_p0f_07_23(v: *f32): i64 {  # f32
+    v[0] = 7;
+    var r: f32 = v[0];
+    return r;
+}
+#endif
+
+#ifdef P0F_07_24
+# v[0] = 7, v: *f64: warns.
+fn _bhv_p0f_07_24(v: *f64): f64 {
+    v[0] = 7;
+    var r: f64 = v[0];
+    return r;
+}
+#endif
+
+#ifdef P0F_07_25
+# *v = 7, v: *f32: warns.
+fn _bhv_p0f_07_25(v: *f32): i64 {  # f32
+    *v = 7;
+    var r: f32 = v[0];
+    return r;
+}
+#endif
+
+#ifdef P0F_07_33
+# f(7), an integer literal to an f32 parameter: warns.
+fn _bhv_p0f_07_33(): i64 {  # f32
+    var r: f32 = _bhv_p0f_fx(7);
+    return r;
+}
+#endif
+
+#ifdef P0F_07_37
+# var f: f32 = 4503599627370495 (2^52 - 1), f's whole word: warns (2^52 is silent: P0F-07.34).
+fn _bhv_p0f_07_37(): i64 {
+    var f: f32 = 4503599627370495;
+    return load64(&f);
+}
+#endif
+
+#ifdef P0F_07_49
+# var f: f32 = -7, f's whole word: a negated literal is judged by its magnitude; warns.
+fn _bhv_p0f_07_49(): i64 {
+    var f: f32 = -7;
+    return load64(&f);
+}
+#endif
+
+#ifdef P0F_07_50
+# var f: f32 = -4503599627370495 (-(2^52 - 1)), f's whole word: warns (-2^52 is silent: P0F-07.44).
+fn _bhv_p0f_07_50(): i64 {
+    var f: f32 = -4503599627370495;
+    return load64(&f);
+}
+#endif
+
+#ifdef P0F_07_51
+# var e: f64 = 0xFFF8000000000000, a negative quiet NaN's bit pattern: its value as a signed i64 is -2^51; warns.
+fn _bhv_p0f_07_51(): f64 {
+    var e: f64 = 0xFFF8000000000000;
+    return e;
+}
+#endif
+
+#ifdef P0F_07_52
+# var e: f64 = 0xFFF0000000000001, the lowest negative NaN's pattern, -(2^52 - 1) as a signed i64: warns
+# (0xFFF0000000000000, -2^52, is silent: P0F-07.46).
+fn _bhv_p0f_07_52(): f64 {
+    var e: f64 = 0xFFF0000000000001;
+    return e;
+}
+#endif
+
+#ifdef P0F_07_53
+# var f: f32 = K, f's whole word: an integer const is judged as a literal is; warns (-K is silent: P0F-07.43).
+fn _bhv_p0f_07_53(): i64 {
+    var f: f32 = BHV_P0F_K;
+    return load64(&f);
+}
+#endif
+
+#ifdef P0F_07_54
+# var e: f64 = E, an enum member: judged as a literal is; warns.
+fn _bhv_p0f_07_54(): f64 {
+    var e: f64 = BHV_P0F_E;
+    return e;
+}
+#endif
+
+#ifdef P0F_07_60
+# var p = S { 0, 0.5, 0.5, 7, 0.25 }: an integer literal into a struct literal's f32 field `s`: warns. Copies p.s and
+# p.t, the f32 field after it, into o.
+fn _bhv_p0f_07_60(o: *BhvP0fS): i64 {
+    var p = BhvP0fS { 0, 0.5, 0.5, 7, 0.25 };
+    o.s = p.s;
+    o.t = p.t;
+    return 0;
+}
+#endif
+
+#ifdef P0F_07_62
+# e = 7, e: f64: an integer literal assigned to a float variable: warns.
+fn _bhv_p0f_07_62(): f64 {
+    var e: f64 = 0.5;
+    e = 7;
+    return e;
+}
+#endif
+
+#ifdef P0F_07_63
+# var G: f64 = 7, a typed global given an integer literal: warns.
+var BHV_P0F_G: f64 = 7;
+#endif
+
+#ifdef P0F_07_64
+# var f: f32 = 0x3F800000 (1.0's pattern), f's whole word: a hex literal's value is its bits read as a signed i64, and
+# every nonzero binary32 pattern's is below 2^32, so each one warns.
+fn _bhv_p0f_07_64(): i64 {
+    var f: f32 = 0x3F800000;
+    return load64(&f);
+}
+#endif
+
+#ifdef P0F_07_67
+# A float parameter's integer default, `d: f64 = 7`: refused, since the default would be its bit pattern (measured
+# refused for (7), 3 + 4, K and -K too, and taken silently for 0 and 2^52).
+fn _bhv_p0f_07_67(d: f64 = 7): f64 {
+    return d;
+}
+#endif
+
+# Group 07's lines; `right` is the value converted (Rust's `as f64`, `as f32`).
+fn _bhv_p0f_g07(): i64 {
+    var h: f32 = 0.5;
+    var p3: f32 = 3.0;
+    var d01: f64 = 0.1;
+    var n7: i64 = 7;
+    var s: BhvP0fS;
+    s.k = 0;
+    var rd: f64 = _bhv_p0f_07a(h);
+    var wd: f64 = 0.5;
+    _bhv_p0f_f("P0F-07.01", "var e: f64 = x [x 0.5]", rd, wd);
+    rd = _bhv_p0f_07b(h);
+    _bhv_p0f_f("P0F-07.02", "e = x, e: f64 [x 0.5]", rd, wd);
+    rd = _bhv_p0f_07c(h, p3);
+    wd = 1.5;
+    _bhv_p0f_f("P0F-07.03", "var w: f64 = a * b [a 0.5, b 3]", rd, wd);
+    rd = _bhv_p0f_07d(h);
+    wd = 0.5;
+    _bhv_p0f_f("P0F-07.04", "g(x), an f32 to an f64 parameter [x 0.5]", rd, wd);
+    rd = _bhv_p0f_07e(&s, h);
+    _bhv_p0f_f("P0F-07.05", "p.w = x, an f32 into an f64 field [x 0.5]", rd, wd);
+    var wf: f32 = 0.1;
+    var rf: f32 = _bhv_p0f_07f(d01);
+    _bhv_p0f_g("P0F-07.06", "var f: f32 = d [d 0.1]", rf, wf);
+    rf = _bhv_p0f_07g(d01);
+    _bhv_p0f_g("P0F-07.07", "f = d, f: f32 [d 0.1]", rf, wf);
+    rf = _bhv_p0f_07h(d01);
+    _bhv_p0f_g("P0F-07.08", "f(d), an f64 to an f32 parameter [d 0.1]", rf, wf);
+    rf = _bhv_p0f_07i(&s, d01);
+    _bhv_p0f_g("P0F-07.09", "p.s = d, an f64 into an f32 field [d 0.1]", rf, wf);
+    rd = _bhv_p0f_07j(n7);
+    wd = 7.0;
+    _bhv_p0f_f("P0F-07.10", "var e: f64 = n [n 7]", rd, wd);
+    rf = _bhv_p0f_07k(n7);
+    wf = 7.0;
+    _bhv_p0f_g("P0F-07.11", "var f: f32 = n [n 7]", rf, wf);
+    rd = _bhv_p0f_07l(n7);
+    _bhv_p0f_f("P0F-07.12", "g(n), an integer to an f64 parameter [n 7]", rd, wd);
+    # 07.13-.15, .21-.25, .33, .37, .49-.54, .60 and .62-.64 are compile facts. Each slot below first holds 0.1, so a
+    # store that wrote nothing would show. Into an f32 slot n has high bits, 0x1122334455667788, so the line shows
+    # which 32 bits the slot keeps, and the f32 after it (`p.t`, `v[1]`), 0.1 too, shows the store's width: a 4-byte
+    # store leaves it, an 8-byte one would put n's high half, 0x11223344, there (07.28-.30). The right values are
+    # Rust's `n as f32` and `n as f64`: f64_from(n) is n rounded once, and narrowing that to binary32 gives n rounded
+    # once to binary32 too (0x5d89119a; for this n, rounding twice does not change the result).
+    var x01: f32 = 0.1;
+    var nb: i64 = _bhv_p0f_w(0x1122334455667788);
+    var wbd: f64 = f64_from(nb);
+    var wb: f32 = wbd;
+    s.s = x01;
+    s.t = x01;
+    rf = _bhv_p0f_07m(&s, nb);
+    var nt: f32 = s.t;
+    _bhv_p0f_g("P0F-07.16", "p.s = n, an integer into an f32 field [n 0x1122334455667788]", rf, wb);
+    s.w = d01;
+    rd = _bhv_p0f_07n(&s, n7);
+    _bhv_p0f_f("P0F-07.17", "p.w = n, an integer into an f64 field [n 7]", rd, wd);
+    var fa: f32[2];
+    fa[0] = x01;
+    fa[1] = x01;
+    rf = _bhv_p0f_07o(&fa, nb);
+    var ne: f32 = fa[1];
+    _bhv_p0f_g("P0F-07.18", "v[0] = n, v: *f32 [n 0x1122334455667788]", rf, wb);
+    var da: f64[2];
+    da[0] = d01;
+    da[1] = d01;
+    rd = _bhv_p0f_07p(&da, n7);
+    _bhv_p0f_f("P0F-07.19", "v[0] = n, v: *f64 [n 7]", rd, wd);
+    da[0] = d01;
+    rd = _bhv_p0f_07q(&da);
+    _bhv_p0f_f("P0F-07.20", "*v = 7, v: *f64", rd, wd);
+    fa[0] = x01;
+    fa[1] = x01;
+    rf = _bhv_p0f_07r(&fa, nb);
+    var nd: f32 = fa[1];
+    _bhv_p0f_g("P0F-07.26", "*v = n, v: *f32 [n 0x1122334455667788]", rf, wb);
+    da[0] = d01;
+    rd = _bhv_p0f_07s(&da, nb);
+    _bhv_p0f_f("P0F-07.27", "*v = n, v: *f64 [n 0x1122334455667788]", rd, wbd);
+    _bhv_p0f_g("P0F-07.28", "p.t after p.s = n, the f32 field after p.s [p.t 0.1]", nt, x01);
+    _bhv_p0f_g("P0F-07.29", "v[1] after v[0] = n, v: *f32 [v[1] 0.1]", ne, x01);
+    _bhv_p0f_g("P0F-07.30", "v[1] after *v = n, v: *f32 [v[1] 0.1]", nd, x01);
+    _bhv_p0f_x("P0F-07.31", "var f: f32 = n, f's whole word [n 0x1122334455667788]", _bhv_p0f_07t(nb),
+      load32(&wb));
+    _bhv_p0f_x("P0F-07.32", "f(n), the f32 parameter's word [n 0x1122334455667788]", _bhv_p0f_07v(nb), load32(&wb));
+    # An integer literal of 2^52 or more is silent; its right value is Rust's `n as f32`, as above (2^52 is exact in
+    # binary32: 0x59800000). The field's low 32 bits are 0, so the f32 after it (0.1) shows the store's width: an
+    # 8-byte store would put the literal's high half, 0x00100000, there.
+    var nl: i64 = _bhv_p0f_w(4503599627370496);
+    var wld: f64 = f64_from(nl);
+    var wl: f32 = wld;
+    _bhv_p0f_x("P0F-07.34", "var f: f32 = 4503599627370496, f's whole word", _bhv_p0f_07w(), load32(&wl));
+    s.s = x01;
+    s.t = x01;
+    rf = _bhv_p0f_07x(&s);
+    nt = s.t;
+    _bhv_p0f_g("P0F-07.35", "p.s = 4503599627370496, an f32 field", rf, wl);
+    _bhv_p0f_g("P0F-07.36", "p.t after p.s = 4503599627370496 [p.t 0.1]", nt, x01);
+    # f32_from of an integer; the right value is Rust's `n as f32` again. n = 7 shows the result is not the value,
+    # and 0x4000000000000000 (2^62) that it is the bits read as a binary64 (2.0), not a zero.
+    wf = 7.0;
+    rf = _bhv_p0f_07y(n7);
+    _bhv_p0f_g("P0F-07.38", "var f: f32 = f32_from(n) [n 7]", rf, wf);
+    var n62: i64 = _bhv_p0f_w(0x4000000000000000);
+    var w62d: f64 = f64_from(n62);
+    var w62: f32 = w62d;
+    rf = _bhv_p0f_07y(n62);
+    _bhv_p0f_g("P0F-07.39", "var f: f32 = f32_from(n) [n 0x4000000000000000]", rf, w62);
+    rf = _bhv_p0f_07z();
+    _bhv_p0f_g("P0F-07.40", "var f: f32 = f32_from(7)", rf, wf);
+    # Values the warning does not judge, each into a variable's whole word (the f64 one, a hex bit pattern, as a
+    # binary64); the right ones are Rust's `n as f32`, zero-extended, and for the hex one its bits as a binary64.
+    _bhv_p0f_x("P0F-07.41", "var f: f32 = (7), f's whole word", _bhv_p0f_07aa(), _bhv_p0f_asw(n7));
+    _bhv_p0f_x("P0F-07.42", "var f: f32 = 3 + 4, f's whole word", _bhv_p0f_07ab(), _bhv_p0f_asw(n7));
+    var nk: i64 = -BHV_P0F_K;
+    _bhv_p0f_x("P0F-07.43", "var f: f32 = -K, f's whole word [K 1]", _bhv_p0f_07ac(), _bhv_p0f_asw(nk));
+    var nmb: i64 = -4503599627370496;
+    _bhv_p0f_x("P0F-07.44", "var f: f32 = -4503599627370496, f's whole word", _bhv_p0f_07ad(), _bhv_p0f_asw(nmb));
+    var n0: i64 = 0;
+    _bhv_p0f_x("P0F-07.45", "var f: f32 = 0, f's whole word", _bhv_p0f_07ae(), _bhv_p0f_asw(n0));
+    rd = _bhv_p0f_07af();
+    var wh: f64 = _bhv_p0f_w(0xFFF0000000000000);
+    _bhv_p0f_f("P0F-07.46", "var e: f64 = 0xFFF0000000000000", rd, wh);
+    _bhv_p0f_x("P0F-07.47", "var f: f32 = N, f's whole word [N 7]", _bhv_p0f_07ag(), _bhv_p0f_asw(n7));
+    var nkb: i64 = BHV_P0F_KB;
+    _bhv_p0f_x("P0F-07.48", "var f: f32 = KB, f's whole word [KB 4503599627370496]", _bhv_p0f_07ah(),
+      _bhv_p0f_asw(nkb));
+    # A local integer variable, silent as a parameter and a global are; the right values are Rust's `n as f32`,
+    # zero-extended, and `n as f64`.
+    _bhv_p0f_x("P0F-07.55", "var f: f32 = n (var n = 7), f's whole word", _bhv_p0f_07ai(), _bhv_p0f_asw(n7));
+    rd = _bhv_p0f_07aj();
+    wd = 7.0;
+    _bhv_p0f_f("P0F-07.56", "var e: f64 = n (var n: i64 = 7)", rd, wd);
+    # An integer literal passed to a builtin: the right value is the builtin on the literal's value (Rust's
+    # `4.0_f64.sqrt()`, `7.0_f64.floor()`), and f64_from's parameter is an integer, so f64_from(7) is right.
+    rd = _bhv_p0f_07ak();
+    wd = 2.0;
+    _bhv_p0f_f("P0F-07.57", "var e: f64 = f64_sqrt(4)", rd, wd);
+    rd = _bhv_p0f_07al();
+    wd = 7.0;
+    _bhv_p0f_f("P0F-07.58", "var e: f64 = f64_floor(7)", rd, wd);
+    rd = _bhv_p0f_07am();
+    _bhv_p0f_f("P0F-07.59", "var e: f64 = f64_from(7)", rd, wd);
+    # A struct literal's f32 field given (7), and the f32 after it; both first hold 0.1, so a copy that wrote nothing
+    # would show. A positional struct literal writes its fields in order, p.t after p.s, so p.t shows that the copy
+    # happened and the literal's 0.25 survived, not the width of the store into p.s.
+    s.s = x01;
+    s.t = x01;
+    _bhv_p0f_07an(&s);
+    rf = s.s;
+    nt = s.t;
+    wf = 7.0;
+    var q25: f32 = 0.25;
+    _bhv_p0f_g2("P0F-07.61", "var p = S { 0, 0.5, 0.5, (7), 0.25 }, p.s, p.t", rf, nt, wf, q25);
+    # An integer variable assigned to an f64 variable, and one given to a struct literal's f32 field, p.s, shown with
+    # p.t as above; n has high bits there, so the line shows which 32 bits the field keeps (right: Rust's `n as f32`).
+    rd = _bhv_p0f_07ao(n7);
+    wd = 7.0;
+    _bhv_p0f_f("P0F-07.65", "e = n, e: f64 [n 7]", rd, wd);
+    s.s = x01;
+    s.t = x01;
+    _bhv_p0f_07ap(&s, nb);
+    rf = s.s;
+    nt = s.t;
+    _bhv_p0f_g2("P0F-07.66", "S { .., n, .. }, p.s, p.t [n 0x1122334455667788]", rf, nt, wb, q25);
+    return 0;
+}
+
+# ---- Group 08: a return of another type -------------------------------------------------------------------------
+
+# A `: i64` fn returning an f64 local: the bits pass through, so bound to an f64 it reads back as the value.
+fn _bhv_p0f_08a(d: f64): i64 {
+    var t: f64 = d;
+    return t;
+}
+
+# A `: f64` fn returning an f32 local: copies the bits.
+fn _bhv_p0f_08b(x: f32): f64 {
+    var t: f32 = x;
+    return t;
+}
+
+# A `: f64` fn returning a * b.
+fn _bhv_p0f_08c(a: f32, b: f32): f64 {
+    return a * b;
+}
+
+# An `# f32` fn returning d * e: the caller's f32 reads the binary64's low 32 bits.
+fn _bhv_p0f_08d(d: f64, e: f64): i64 {  # f32
+    return d * e;
+}
+
+# An `# f32` fn returning an f64 local.
+fn _bhv_p0f_08e(d: f64): i64 {  # f32
+    var t: f64 = d;
+    return t;
+}
+
+# An `# f32` fn returning 0.1: the caller's f32 reads the binary64's low 32 bits, 0x9999999a (an integer
+# conversion would give 0, a rounding 0x3dcccccd).
+fn _bhv_p0f_08f(): i64 {  # f32
+    return 0.1;
+}
+
+# An `# f32` fn returning n: the caller's f32 reads the integer's bits.
+fn _bhv_p0f_08g(n: i64): i64 {  # f32
+    return n;
+}
+
+# A `: f64` fn returning n: keeps the integer's bits, silently.
+fn _bhv_p0f_08h(n: i64): f64 {
+    return n;
+}
+
+# A `: f64` fn returning 7: silent too (`var e: f64 = 7` warns: 07_13).
+fn _bhv_p0f_08i(): f64 {
+    return 7;
+}
+
+# An `# f32` fn returning 7.
+fn _bhv_p0f_08j(): i64 {  # f32
+    return 7;
+}
+
+# The caller of an `# f32` fn returning n (08g): its f32 local's whole 8-byte word.
+fn _bhv_p0f_08k(n: i64): i64 {
+    var r: f32 = _bhv_p0f_08g(n);
+    return load64(&r);
+}
+
+#ifdef P0F_08_07
+# gi(d) < e, gi a `: i64` fn returning an f64: warns.
+fn _bhv_p0f_08_07(d: f64, e: f64): i64 {
+    if (_bhv_p0f_08a(d) < e) { return 1; }
+    return 0;
+}
+#endif
+
+# Group 08's lines.
+fn _bhv_p0f_g08(): i64 {
+    var h: f32 = 0.5;
+    var p3: f32 = 3.0;
+    var d01: f64 = 0.1;
+    var dh: f64 = 0.5;
+    var d3: f64 = 3.0;
+    var d15: f64 = 1.5;
+    var rd: f64 = _bhv_p0f_08a(d01);
+    _bhv_p0f_f("P0F-08.01", "an i64 fn returns an f64 local [d 0.1]", rd, d01);
+    rd = _bhv_p0f_08b(h);
+    var wd: f64 = 0.5;
+    _bhv_p0f_f("P0F-08.02", "an f64 fn returns an f32 local [x 0.5]", rd, wd);
+    rd = _bhv_p0f_08c(h, p3);
+    wd = 1.5;
+    _bhv_p0f_f("P0F-08.03", "an f64 fn returns a * b [a 0.5, b 3]", rd, wd);
+    var rf: f32 = _bhv_p0f_08d(dh, d3);
+    var wf: f32 = 1.5;
+    _bhv_p0f_g("P0F-08.04", "an f32 fn returns d * e [d 0.5, e 3]", rf, wf);
+    rf = _bhv_p0f_08e(d15);
+    _bhv_p0f_g("P0F-08.05", "an f32 fn returns an f64 local [d 1.5]", rf, wf);
+    rf = _bhv_p0f_08f();
+    wf = 0.1;
+    _bhv_p0f_g("P0F-08.06", "an f32 fn returns 0.1", rf, wf);
+    # 08.07 is a compile fact.
+    var n7: i64 = 7;
+    rf = _bhv_p0f_08g(n7);
+    wf = 7.0;
+    _bhv_p0f_g("P0F-08.08", "an f32 fn returns n [n 7]", rf, wf);
+    rd = _bhv_p0f_08h(n7);
+    wd = 7.0;
+    _bhv_p0f_f("P0F-08.09", "an f64 fn returns n [n 7]", rd, wd);
+    rd = _bhv_p0f_08i();
+    _bhv_p0f_f("P0F-08.10", "an f64 fn returns 7", rd, wd);
+    rf = _bhv_p0f_08j();
+    _bhv_p0f_g("P0F-08.11", "an f32 fn returns 7", rf, wf);
+    # n with high bits, as group 07's: the caller's f32 local keeps the whole word the fn returns.
+    var nb: i64 = _bhv_p0f_w(0x1122334455667788);
+    var wbd: f64 = f64_from(nb);
+    var wb: f32 = wbd;
+    _bhv_p0f_x("P0F-08.12", "an f32 fn returns n, whole word [n 0x1122334455667788]", _bhv_p0f_08k(nb), load32(&wb));
+    return 0;
+}
+
+# ---- Group 09: an untyped `var u = ...;` ------------------------------------------------------------------------
+# A name, a field, a float const and a `: f64` call keep their type; each other initializer here makes u an integer.
+
+# var u = x; u < y.
+fn _bhv_p0f_09a(x: f32, y: f32): i64 {
+    var u = x;
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = p.joy; u < y.
+fn _bhv_p0f_09b(p: *BhvP0fS, y: f32): i64 {
+    var u = p.joy;
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = K; u < e, K a float const.
+fn _bhv_p0f_09c(e: f64): i64 {
+    var u = BHV_P0F_KF;
+    if (u < e) { return 1; }
+    return 0;
+}
+
+# var u = g(d); u < e.
+fn _bhv_p0f_09d(d: f64, e: f64): i64 {
+    var u = _bhv_p0f_gd(d);
+    if (u < e) { return 1; }
+    return 0;
+}
+
+# var u = -x; u < y.
+fn _bhv_p0f_09e(x: f32, y: f32): i64 {
+    var u = -x;
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = (x); u < y.
+fn _bhv_p0f_09f(x: f32, y: f32): i64 {
+    var u = (x);
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = v[i]; u < y.
+fn _bhv_p0f_09g(v: *f32, y: f32): i64 {
+    var i = 0;
+    var u = v[i];
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = *v; u < y.
+fn _bhv_p0f_09h(v: *f32, y: f32): i64 {
+    var u = *v;
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = a * b; u < y.
+fn _bhv_p0f_09i(a: f32, b: f32, y: f32): i64 {
+    var u = a * b;
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = f64_sqrt(d); u < 0.
+fn _bhv_p0f_09j(d: f64): i64 {
+    var u = f64_sqrt(d);
+    if (u < 0) { return 1; }
+    return 0;
+}
+
+# var u = f32_from(-1.0); u < y.
+fn _bhv_p0f_09k(y: f32): i64 {
+    var u = f32_from(-1.0);
+    if (u < y) { return 1; }
+    return 0;
+}
+
+# var u = -1.0; u > -2: u holds -1.0's binary64 bits as an integer.
+fn _bhv_p0f_09l(): i64 {
+    var u = -1.0;
+    if (u > -2) { return 1; }
+    return 0;
+}
+
+#ifdef P0F_09_13
+# var u = f64_sqrt(d); u < e: warns.
+fn _bhv_p0f_09_13(d: f64, e: f64): i64 {
+    var u = f64_sqrt(d);
+    if (u < e) { return 1; }
+    return 0;
+}
+#endif
+
+# Group 09's lines.
+fn _bhv_p0f_g09(): i64 {
+    var m1: f32 = -1.0;
+    var p1: f32 = 1.0;
+    var nh: f32 = -0.5;
+    var dm1: f64 = -1.0;
+    var dnh: f64 = -0.5;
+    var dz: f64 = 0.0;
+    var dnz: f64 = -dz;
+    var s: BhvP0fS;
+    s.k = 0;
+    s.joy = m1;
+    var arr: f32[2];
+    arr[0] = m1;
+    arr[1] = m1;
+    var want = m1 < nh;
+    _bhv_p0f_i("P0F-09.01", "var u = x; u < y [x -1, y -0.5]", _bhv_p0f_09a(m1, nh), want);
+    _bhv_p0f_i("P0F-09.02", "var u = p.joy; u < y [p.joy -1, y -0.5]", _bhv_p0f_09b(&s, nh), want);
+    _bhv_p0f_i("P0F-09.03", "var u = K; u < e, K a float const [K -1.0, e -0.5]", _bhv_p0f_09c(dnh), dm1 < dnh);
+    _bhv_p0f_i("P0F-09.04", "var u = g(d); u < e [d -1, e -0.5]", _bhv_p0f_09d(dm1, dnh), dm1 < dnh);
+    _bhv_p0f_i("P0F-09.05", "var u = -x; u < y [x 1, y -0.5]", _bhv_p0f_09e(p1, nh), want);
+    _bhv_p0f_i("P0F-09.06", "var u = (x); u < y [x -1, y -0.5]", _bhv_p0f_09f(m1, nh), want);
+    _bhv_p0f_i("P0F-09.07", "var u = v[i]; u < y [v[0] -1, y -0.5]", _bhv_p0f_09g(&arr, nh), want);
+    _bhv_p0f_i("P0F-09.08", "var u = *v; u < y [*v -1, y -0.5]", _bhv_p0f_09h(&arr, nh), want);
+    _bhv_p0f_i("P0F-09.09", "var u = a * b; u < y [a -1, b 1, y -0.5]", _bhv_p0f_09i(m1, p1, nh), want);
+    var r: f64 = f64_sqrt(dnz);
+    _bhv_p0f_i("P0F-09.10", "var u = f64_sqrt(d); u < 0 [d -0.0]", _bhv_p0f_09j(dnz), r < dz);
+    _bhv_p0f_i("P0F-09.11", "var u = f32_from(-1.0); u < y [y -0.5]", _bhv_p0f_09k(nh), want);
+    var dm2: f64 = -2.0;
+    _bhv_p0f_i("P0F-09.12", "var u = -1.0; u > -2", _bhv_p0f_09l(), dm1 > dm2);
+    return 0;
+}
+
+# ---- Group 10: a deref through a *f32 or a *f64 -----------------------------------------------------------------
+
+# *v < y through a *f32: an f32 operand.
+fn _bhv_p0f_10a(v: *f32, y: f32): i64 {
+    if (*v < y) { return 1; }
+    return 0;
+}
+
+# *v += a through a *f32: exact.
+fn _bhv_p0f_10b(v: *f32, a: f32): i64 {
+    *v += a;
+    return 0;
+}
+
+# v[0] < h through a *f64: an f64 operand.
+fn _bhv_p0f_10c(v: *f64, h: f64): i64 {
+    if (v[0] < h) { return 1; }
+    return 0;
+}
+
+# var y: f64 = *v: a load through a *f64, exact.
+fn _bhv_p0f_10d(v: *f64): f64 {
+    var y: f64 = *v;
+    return y;
+}
+
+# *v = y: a store through a *f64, exact.
+fn _bhv_p0f_10e(v: *f64, y: f64): i64 {
+    *v = y;
+    return 0;
+}
+
+# v[0] += h through a *f64: exact.
+fn _bhv_p0f_10f(v: *f64, h: f64): i64 {
+    v[0] += h;
+    return 0;
+}
+
+#ifdef P0F_10_07
+# *v < h through a *f64: warns (the deref is an integer operand).
+fn _bhv_p0f_10_07(v: *f64, h: f64): i64 {
+    if (*v < h) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_10_08
+# *v < 0.5 through a *f64: warns.
+fn _bhv_p0f_10_08(v: *f64): i64 {
+    if (*v < 0.5) { return 1; }
+    return 0;
+}
+#endif
+
+#ifdef P0F_10_09
+# *v += h through a *f64: warns.
+fn _bhv_p0f_10_09(v: *f64, h: f64): i64 {
+    *v += h;
+    return 0;
+}
+#endif
+
+# Group 10's lines.
+fn _bhv_p0f_g10(): i64 {
+    var m1: f32 = -1.0;
+    var nh: f32 = -0.5;
+    var q: f32 = 0.25;
+    var fa: f32[2];
+    fa[0] = m1;
+    fa[1] = m1;
+    _bhv_p0f_i("P0F-10.01", "*v < y, v: *f32 [*v -1, y -0.5]", _bhv_p0f_10a(&fa, nh), m1 < nh);
+    fa[0] = 1.5;
+    _bhv_p0f_10b(&fa, q);
+    var rf: f32 = fa[0];
+    var wf: f32 = 1.75;
+    _bhv_p0f_g("P0F-10.02", "*v += a, v: *f32 [*v 1.5, a 0.25]", rf, wf);
+    var da: f64[2];
+    var dm2: f64 = -2.0;
+    var dm15: f64 = -1.5;
+    var d01: f64 = 0.1;
+    da[0] = dm2;
+    da[1] = dm2;
+    _bhv_p0f_i("P0F-10.03", "v[0] < h, v: *f64 [v[0] -2, h -1.5]", _bhv_p0f_10c(&da, dm15), dm2 < dm15);
+    da[0] = d01;
+    var rd: f64 = _bhv_p0f_10d(&da);
+    _bhv_p0f_f("P0F-10.04", "var y: f64 = *v [*v 0.1]", rd, d01);
+    da[0] = dm2;
+    _bhv_p0f_10e(&da, d01);
+    rd = da[0];
+    _bhv_p0f_f("P0F-10.05", "*v = y, v: *f64 [y 0.1]", rd, d01);
+    da[0] = 1.5;
+    var dq: f64 = 0.25;
+    _bhv_p0f_10f(&da, dq);
+    rd = da[0];
+    var wd: f64 = 1.75;
+    _bhv_p0f_f("P0F-10.06", "v[0] += h, v: *f64 [v[0] 1.5, h 0.25]", rd, wd);
+    return 0;
+}
+
+# ---- Group 11: the operator levels --------------------------------------------------------------------------------
+# Loosest first: `||`; `&&`; one comparison (a second one is refused: 11_17); `+ - & | ^`; `* / % << >> >>>`; the
+# unary prefixes. Within a level, left to right. Each form is printed next to both of its groupings, so a change of
+# level in either direction shows, and the lines link each operator to `+` or `*` in both orders: `&` (11.02, .18),
+# `|` (.19, .20), `^` with `|` (.09, .21), `%` (.04, .23), `/` (.24, .25), `<<` with `/` (.26, .27), `>>` (.28, .29)
+# and `>>>` (.30, .31); `-` (.22) and `<<` with `*` (.10) in one order only, since the other (`a + b - c`,
+# `a * b << c`) reassociates exactly in wrapping arithmetic (a shift count below 64) and cannot differ by value. `!`
+# on an integer is logical (11.35), and `~` is the bitwise not (11.33, .34).
+# The comment above each line says how Rust groups the same text, from the Rust Reference's "Expression precedence"
+# table (its Expressions chapter; documentation, nothing here runs Rust): tightest first, the unary `-` and `!`; `as`;
+# `* / %`; `+ -`; `<< >>`; `&`; `^`; `|`; the comparisons, which need parentheses to chain; `&&`; `||`; each binary
+# level left to right. Rust's `!` on an integer is the bitwise not (Cyrius `~`), and its `>>` on an i64 is the
+# arithmetic shift (Cyrius `>>>`). Where the groupings differ (11.02, .03, .09, .10, .16, .19, .27, .28, .30, .32), a
+# transcription that copies Rust's text without parentheses gets the Cyrius grouping, not Rust's. A mix of shift, bit
+# and arithmetic operators can group differently in the two languages (for example `a & b + c`, `a + b << c`,
+# `a | b ^ c`, `a >> b - c`: 11.02, .03, .09, .16) and often groups the same (`a + b & c`, `a / b << c`,
+# `a * b >> c`: 11.18, .26, .29), so a transcription parenthesizes every such mix.
+
+#ifdef P0F_11_17
+# a < b < c: refused (Rust refuses it too: a comparison needs parentheses to chain).
+fn _bhv_p0f_11_17(a, b, c): i64 {
+    return a < b < c;
+}
+#endif
+
+# Group 11's lines.
+fn _bhv_p0f_g11(): i64 {
+    var a = 0;
+    var b = 0;
+    var c = 0;
+    var n = 2;
+    # Rust: (n & 2) == 2, the same.
+    _bhv_p0f_l("P0F-11.01", "n & 2 == 2 [n 2]", n & 2 == 2, "(n & 2) == 2", (n & 2) == 2,
+      "n & (2 == 2)", n & (2 == 2));
+    a = 6;
+    b = 3;
+    c = 1;
+    # Rust: a & (b + c), which differs.
+    _bhv_p0f_l("P0F-11.02", "a & b + c [a 6, b 3, c 1]", a & b + c, "(a & b) + c", (a & b) + c,
+      "a & (b + c)", a & (b + c));
+    a = 1;
+    b = 1;
+    c = 2;
+    # Rust: (a + b) << c, which differs.
+    _bhv_p0f_l("P0F-11.03", "a + b << c [a 1, b 1, c 2]", a + b << c, "a + (b << c)", a + (b << c),
+      "(a + b) << c", (a + b) << c);
+    a = 7;
+    b = 4;
+    c = 2;
+    # Rust: (a % b) * c, the same.
+    _bhv_p0f_l("P0F-11.04", "a % b * c [a 7, b 4, c 2]", a % b * c, "(a % b) * c", (a % b) * c,
+      "a % (b * c)", a % (b * c));
+    a = 0;
+    b = 2;
+    # Rust: (!a) + b, the same grouping; Rust's `!` is the bitwise not, so Rust's `!a + b` is Cyrius's `~a + b` (11.33).
+    _bhv_p0f_l("P0F-11.05", "!a + b [a 0, b 2]", !a + b, "(!a) + b", (!a) + b, "!(a + b)", !(a + b));
+    a = 1;
+    b = 0;
+    c = 0;
+    # Rust: a || (b && c), the same.
+    _bhv_p0f_l("P0F-11.06", "a || b && c [a 1, b 0, c 0]", a || b && c, "a || (b && c)", a || (b && c),
+      "(a || b) && c", (a || b) && c);
+    a = 0;
+    b = 0;
+    c = 1;
+    # Rust: a && (b < c), the same.
+    _bhv_p0f_l("P0F-11.07", "a && b < c [a 0, b 0, c 1]", a && b < c, "a && (b < c)", a && (b < c),
+      "(a && b) < c", (a && b) < c);
+    a = 2;
+    b = 1;
+    c = 2;
+    # Rust: a < (b + c), the same.
+    _bhv_p0f_l("P0F-11.08", "a < b + c [a 2, b 1, c 2]", a < b + c, "a < (b + c)", a < (b + c),
+      "(a < b) + c", (a < b) + c);
+    a = 1;
+    b = 2;
+    c = 3;
+    # Rust: a | (b ^ c), which differs.
+    _bhv_p0f_l("P0F-11.09", "a | b ^ c [a 1, b 2, c 3]", a | b ^ c, "(a | b) ^ c", (a | b) ^ c,
+      "a | (b ^ c)", a | (b ^ c));
+    # Rust: a << (b * c), which differs.
+    _bhv_p0f_l("P0F-11.10", "a << b * c [a 1, b 2, c 3]", a << b * c, "(a << b) * c", (a << b) * c,
+      "a << (b * c)", a << (b * c));
+    # Rust: a + (b * c), the same.
+    _bhv_p0f_l("P0F-11.11", "a + b * c [a 1, b 2, c 3]", a + b * c, "a + (b * c)", a + (b * c),
+      "(a + b) * c", (a + b) * c);
+    a = 0;
+    b = 5;
+    # Rust: (!a) * b, the same grouping, with the bitwise not.
+    _bhv_p0f_l("P0F-11.12", "!a * b [a 0, b 5]", !a * b, "(!a) * b", (!a) * b, "!(a * b)", !(a * b));
+    a = 8;
+    b = 1;
+    # Rust: (-a) >> b, the same grouping; Rust's `>>` on an i64 is arithmetic (-4 here), Cyrius's `>>` logical.
+    _bhv_p0f_l("P0F-11.13", "-a >> b [a 8, b 1]", -a >> b, "(-a) >> b", (-a) >> b, "-(a >> b)", -(a >> b));
+    a = 10;
+    b = 4;
+    c = 3;
+    # Rust: (a - b) - c, the same.
+    _bhv_p0f_l("P0F-11.14", "a - b - c [a 10, b 4, c 3]", a - b - c, "(a - b) - c", (a - b) - c,
+      "a - (b - c)", a - (b - c));
+    a = 1;
+    b = 3;
+    c = 1;
+    # Rust: a == (b & c), the same.
+    _bhv_p0f_l("P0F-11.15", "a == b & c [a 1, b 3, c 1]", a == b & c, "a == (b & c)", a == (b & c),
+      "(a == b) & c", (a == b) & c);
+    a = 6;
+    b = 1;
+    c = 1;
+    # Rust: a >> (b - c), which differs.
+    _bhv_p0f_l("P0F-11.16", "a >> b - c [a 6, b 1, c 1]", a >> b - c, "(a >> b) - c", (a >> b) - c,
+      "a >> (b - c)", a >> (b - c));
+    # 11.17 is a compile fact.
+    a = 1;
+    b = 1;
+    c = 2;
+    # Rust: (a + b) & c, the same.
+    _bhv_p0f_l("P0F-11.18", "a + b & c [a 1, b 1, c 2]", a + b & c, "(a + b) & c", (a + b) & c,
+      "a + (b & c)", a + (b & c));
+    c = 1;
+    # Rust: a | (b + c), which differs.
+    _bhv_p0f_l("P0F-11.19", "a | b + c [a 1, b 1, c 1]", a | b + c, "(a | b) + c", (a | b) + c,
+      "a | (b + c)", a | (b + c));
+    c = 2;
+    # Rust: (a + b) | c, the same.
+    _bhv_p0f_l("P0F-11.20", "a + b | c [a 1, b 1, c 2]", a + b | c, "(a + b) | c", (a + b) | c,
+      "a + (b | c)", a + (b | c));
+    c = 1;
+    # Rust: (a ^ b) | c, the same.
+    _bhv_p0f_l("P0F-11.21", "a ^ b | c [a 1, b 1, c 1]", a ^ b | c, "(a ^ b) | c", (a ^ b) | c,
+      "a ^ (b | c)", a ^ (b | c));
+    a = 10;
+    b = 4;
+    c = 3;
+    # Rust: (a - b) + c, the same.
+    _bhv_p0f_l("P0F-11.22", "a - b + c [a 10, b 4, c 3]", a - b + c, "(a - b) + c", (a - b) + c,
+      "a - (b + c)", a - (b + c));
+    a = 2;
+    b = 3;
+    c = 4;
+    # Rust: (a * b) % c, the same.
+    _bhv_p0f_l("P0F-11.23", "a * b % c [a 2, b 3, c 4]", a * b % c, "(a * b) % c", (a * b) % c,
+      "a * (b % c)", a * (b % c));
+    a = 7;
+    b = 2;
+    c = 3;
+    # Rust: (a / b) * c, the same.
+    _bhv_p0f_l("P0F-11.24", "a / b * c [a 7, b 2, c 3]", a / b * c, "(a / b) * c", (a / b) * c,
+      "a / (b * c)", a / (b * c));
+    a = 3;
+    b = 5;
+    c = 2;
+    # Rust: (a * b) / c, the same.
+    _bhv_p0f_l("P0F-11.25", "a * b / c [a 3, b 5, c 2]", a * b / c, "(a * b) / c", (a * b) / c,
+      "a * (b / c)", a * (b / c));
+    a = 8;
+    b = 2;
+    c = 1;
+    # Rust: (a / b) << c, the same.
+    _bhv_p0f_l("P0F-11.26", "a / b << c [a 8, b 2, c 1]", a / b << c, "(a / b) << c", (a / b) << c,
+      "a / (b << c)", a / (b << c));
+    a = 1;
+    b = 4;
+    c = 2;
+    # Rust: a << (b / c), which differs.
+    _bhv_p0f_l("P0F-11.27", "a << b / c [a 1, b 4, c 2]", a << b / c, "(a << b) / c", (a << b) / c,
+      "a << (b / c)", a << (b / c));
+    a = 64;
+    b = 2;
+    c = 3;
+    # Rust: a >> (b * c), which differs.
+    _bhv_p0f_l("P0F-11.28", "a >> b * c [a 64, b 2, c 3]", a >> b * c, "(a >> b) * c", (a >> b) * c,
+      "a >> (b * c)", a >> (b * c));
+    a = 3;
+    b = 5;
+    c = 1;
+    # Rust: (a * b) >> c, the same.
+    _bhv_p0f_l("P0F-11.29", "a * b >> c [a 3, b 5, c 1]", a * b >> c, "(a * b) >> c", (a * b) >> c,
+      "a * (b >> c)", a * (b >> c));
+    a = -64;
+    b = 2;
+    c = 3;
+    # Rust, on an i64 (`a >> b * c`): a >> (b * c), which differs.
+    _bhv_p0f_l("P0F-11.30", "a >>> b * c [a -64, b 2, c 3]", a >>> b * c, "(a >>> b) * c", (a >>> b) * c,
+      "a >>> (b * c)", a >>> (b * c));
+    a = -3;
+    b = 5;
+    c = 1;
+    # Rust, on an i64 (`a * b >> c`): (a * b) >> c, the same.
+    _bhv_p0f_l("P0F-11.31", "a * b >>> c [a -3, b 5, c 1]", a * b >>> c, "(a * b) >>> c", (a * b) >>> c,
+      "a * (b >>> c)", a * (b >>> c));
+    a = -6;
+    b = 1;
+    c = 1;
+    # Rust, on an i64 (`a >> b - c`): a >> (b - c), which differs.
+    _bhv_p0f_l("P0F-11.32", "a >>> b - c [a -6, b 1, c 1]", a >>> b - c, "(a >>> b) - c", (a >>> b) - c,
+      "a >>> (b - c)", a >>> (b - c));
+    a = 5;
+    b = 7;
+    # Rust (`!a + b`): (!a) + b, the same.
+    _bhv_p0f_l("P0F-11.33", "~a + b [a 5, b 7]", ~a + b, "(~a) + b", (~a) + b, "~(a + b)", ~(a + b));
+    # Rust (`!a * b`): (!a) * b, the same.
+    _bhv_p0f_l("P0F-11.34", "~a * b [a 5, b 7]", ~a * b, "(~a) * b", (~a) * b, "~(a * b)", ~(a * b));
+    # Rust's `!a` on an integer is the bitwise not, Cyrius's `~a`: a transcription of it writes `~`.
+    _bhv_p0f_l("P0F-11.35", "!a [a 5]", !a, "a == 0", a == 0, "~a", ~a);
+    return 0;
+}
+
+# ---- The warned forms' values -------------------------------------------------------------------------------------
+# A form that warns is never in the main build, so a `run` fact pins its value: with -D P0F_RUN, main prints only
+# these lines, one for each warned form whose own -D the fact names too, and the fact's reference file holds them
+# (p0_forms.warned.expected; for an integer literal 7 or 2^52 - 1, p0_forms.vars.expected for a variable declared or
+# a parameter and p0_forms.stores.expected for a field or an element; p0_forms.negs.expected for a negative value,
+# p0_forms.spellings.expected for an assignment, a typed global and a binary32 pattern, and p0_forms.names.expected
+# for a const or an enum member), the same on each target. Each line has the first or the second shape (P0F-10.08's
+# two inputs; a store into an f32 field or element and the f32 after its slot), on inputs that tell the readings
+# apart. P0F_RUN alone prints nothing (its `clean` fact).
+
+#ifdef P0F_RUN
+fn _bhv_p0f_gw(): i64 {
+    var q: f32 = 0.25;
+    var h: f32 = 0.5;
+    var one: f32 = 1.0;
+    var p15: f32 = 1.5;
+    var p3: f32 = 3.0;
+    var dq: f64 = 0.25;
+    var dh: f64 = 0.5;
+    var d1: f64 = 1.0;
+    var d15: f64 = 1.5;
+    var dm15: f64 = -1.5;
+    var dm2: f64 = -2.0;
+    var nan: f64 = _bhv_p0f_w(0xFFF8000000000000);
+    var r: f32 = 0.0;
+    var r2: f32 = 0.0;
+    var w: f32 = 7.0;
+    var rd: f64 = 0.0;
+    var wd: f64 = 7.0;
+    var fa: f32[2];
+    var da: f64[2];
+    var s: BhvP0fS;
+    s.k = 0;
+    #ifdef P0F_01_18
+    _bhv_p0f_i("P0F-01.18", "x < 0.5 * a [x 0.25, a 1]", _bhv_p0f_01_18(q, one), q < h);
+    #endif
+    #ifdef P0F_01_19
+    _bhv_p0f_i("P0F-01.19", "0.5 < x [x 1]", _bhv_p0f_01_19(one), h < one);
+    #endif
+    #ifdef P0F_02_04
+    _bhv_p0f_i("P0F-02.04", "d < 1 [d 0.5]", _bhv_p0f_02_04(dh), dh < d1);
+    #endif
+    # x + 0.25 and x * 0.5 read the literal's low 32 bits, +0.0.
+    #ifdef P0F_05_07
+    r = _bhv_p0f_05_07(p15);
+    w = 1.75;
+    _bhv_p0f_g("P0F-05.07", "x + 0.25 [x 1.5]", r, w);
+    #endif
+    #ifdef P0F_05_19
+    r = _bhv_p0f_05_19(p3);
+    w = 1.5;
+    _bhv_p0f_g("P0F-05.19", "x * 0.5 [x 3]", r, w);
+    #endif
+    #ifdef P0F_10_07
+    da[0] = dm2;
+    _bhv_p0f_i("P0F-10.07", "*v < h, v: *f64 [*v -2, h -1.5]", _bhv_p0f_10_07(&da, dm15), dm2 < dm15);
+    #endif
+    # *v < 0.5 compares *v's bits with 0.5's binary64 bits as signed integers. -NaN tells that from a float
+    # comparison: its bits are a negative integer, below 0.5's (1), while a NaN compares false (0, the right value).
+    # 0.25 tells it from the literal read as the integer 0: 0.25's bits are below 0.5's (1) and above 0 (0). One
+    # input cannot tell all three readings apart, so the form's line shows both (0.25 first: its value is right).
+    #ifdef P0F_10_08
+    da[0] = dq;
+    var g1008 = _bhv_p0f_10_08(&da);
+    da[0] = nan;
+    _bhv_p0f_i2("P0F-10.08", "*v < 0.5, v: *f64 [*v 0.25, then -NaN]", g1008, _bhv_p0f_10_08(&da), dq < dh, nan < dh);
+    #endif
+    # The integer sum of the bits.
+    #ifdef P0F_10_09
+    da[0] = d15;
+    _bhv_p0f_10_09(&da, dq);
+    rd = da[0];
+    wd = 1.75;
+    _bhv_p0f_f("P0F-10.09", "*v += h, v: *f64 [*v 1.5, h 0.25]", rd, wd);
+    #endif
+    # An integer literal into a float slot keeps its bits; the fields and elements first hold 0.25, so a store that
+    # wrote nothing would show. The f32 after an f32 field or element, 0.25 too, shows the store's width: a 4-byte
+    # store leaves it, an 8-byte one would put 7's high half, 0, there (the line's second record).
+    w = 7.0;
+    wd = 7.0;
+    #ifdef P0F_07_13
+    rd = _bhv_p0f_07_13();
+    _bhv_p0f_f("P0F-07.13", "var e: f64 = 7", rd, wd);
+    #endif
+    #ifdef P0F_07_14
+    r = _bhv_p0f_07_14();
+    _bhv_p0f_g("P0F-07.14", "var f: f32 = 7", r, w);
+    #endif
+    #ifdef P0F_07_15
+    rd = _bhv_p0f_07_15();
+    _bhv_p0f_f("P0F-07.15", "g(7), an integer literal to an f64 parameter", rd, wd);
+    #endif
+    #ifdef P0F_07_33
+    r = _bhv_p0f_07_33();
+    _bhv_p0f_g("P0F-07.33", "f(7), an integer literal to an f32 parameter", r, w);
+    #endif
+    # The whole word, and the right one: Rust's `n as f32` (2^52 - 1 rounds to 2^52, 0x59800000), zero-extended.
+    #ifdef P0F_07_37
+    var nm: i64 = _bhv_p0f_w(4503599627370495);
+    var wmd: f64 = f64_from(nm);
+    var wm: f32 = wmd;
+    _bhv_p0f_x("P0F-07.37", "var f: f32 = 4503599627370495, f's whole word", _bhv_p0f_07_37(), load32(&wm));
+    #endif
+    # An assignment, a typed global's initializer, and a hex binary32 pattern, whose right value is the binary32 with
+    # those bits (Rust's `f32::from_bits`: 1.0), zero-extended.
+    #ifdef P0F_07_62
+    rd = _bhv_p0f_07_62();
+    _bhv_p0f_f("P0F-07.62", "e = 7, e: f64", rd, wd);
+    #endif
+    #ifdef P0F_07_63
+    rd = BHV_P0F_G;
+    _bhv_p0f_f("P0F-07.63", "var G: f64 = 7, a typed global", rd, wd);
+    #endif
+    #ifdef P0F_07_64
+    _bhv_p0f_x("P0F-07.64", "var f: f32 = 0x3F800000, f's whole word", _bhv_p0f_07_64(), load32(&one));
+    #endif
+    #ifdef P0F_07_21
+    s.s = q;
+    s.t = q;
+    r = _bhv_p0f_07_21(&s);
+    r2 = s.t;
+    _bhv_p0f_g2("P0F-07.21", "p.s = 7, an f32 field, then p.t [p.t 0.25]", r, r2, w, q);
+    #endif
+    #ifdef P0F_07_22
+    s.w = dq;
+    rd = _bhv_p0f_07_22(&s);
+    _bhv_p0f_f("P0F-07.22", "p.w = 7, an f64 field", rd, wd);
+    #endif
+    #ifdef P0F_07_23
+    fa[0] = q;
+    fa[1] = q;
+    r = _bhv_p0f_07_23(&fa);
+    r2 = fa[1];
+    _bhv_p0f_g2("P0F-07.23", "v[0] = 7, v: *f32, then v[1] [v[1] 0.25]", r, r2, w, q);
+    #endif
+    #ifdef P0F_07_24
+    da[0] = dq;
+    rd = _bhv_p0f_07_24(&da);
+    _bhv_p0f_f("P0F-07.24", "v[0] = 7, v: *f64", rd, wd);
+    #endif
+    #ifdef P0F_07_25
+    fa[0] = q;
+    fa[1] = q;
+    r = _bhv_p0f_07_25(&fa);
+    r2 = fa[1];
+    _bhv_p0f_g2("P0F-07.25", "*v = 7, v: *f32, then v[1] [v[1] 0.25]", r, r2, w, q);
+    #endif
+    # A struct literal's f32 field; both fields first hold 0.5, so a copy that wrote nothing would show. The literal
+    # writes p.t after p.s, so p.t shows the copy, not the width of the store into p.s.
+    #ifdef P0F_07_60
+    s.s = h;
+    s.t = h;
+    _bhv_p0f_07_60(&s);
+    r = s.s;
+    r2 = s.t;
+    _bhv_p0f_g2("P0F-07.60", "var p = S { 0, 0.5, 0.5, 7, 0.25 }, p.s, p.t", r, r2, w, q);
+    #endif
+    # A negated literal and a hex literal whose bits read as a signed i64 are negative, each of magnitude below 2^52,
+    # into a variable; the right value of an f32 one is Rust's `n as f32`, zero-extended (-(2^52 - 1) rounds to
+    # -2^52, 0xd9800000), and of a hex one its bits as a binary64.
+    #ifdef P0F_07_49
+    var n49: i64 = -7;
+    _bhv_p0f_x("P0F-07.49", "var f: f32 = -7, f's whole word", _bhv_p0f_07_49(), _bhv_p0f_asw(n49));
+    #endif
+    #ifdef P0F_07_50
+    var n50: i64 = -4503599627370495;
+    _bhv_p0f_x("P0F-07.50", "var f: f32 = -4503599627370495, f's whole word", _bhv_p0f_07_50(), _bhv_p0f_asw(n50));
+    #endif
+    #ifdef P0F_07_51
+    rd = _bhv_p0f_07_51();
+    var w51: f64 = _bhv_p0f_w(0xFFF8000000000000);
+    _bhv_p0f_f("P0F-07.51", "var e: f64 = 0xFFF8000000000000", rd, w51);
+    #endif
+    #ifdef P0F_07_52
+    rd = _bhv_p0f_07_52();
+    var w52: f64 = _bhv_p0f_w(0xFFF0000000000001);
+    _bhv_p0f_f("P0F-07.52", "var e: f64 = 0xFFF0000000000001", rd, w52);
+    #endif
+    # An integer const and an enum member, judged as a literal is.
+    #ifdef P0F_07_53
+    var n53: i64 = BHV_P0F_K;
+    _bhv_p0f_x("P0F-07.53", "var f: f32 = K, f's whole word [K 1]", _bhv_p0f_07_53(), _bhv_p0f_asw(n53));
+    #endif
+    #ifdef P0F_07_54
+    rd = _bhv_p0f_07_54();
+    wd = 7.0;
+    _bhv_p0f_f("P0F-07.54", "var e: f64 = E, an enum member [E 7]", rd, wd);
+    #endif
+    return 0;
+}
+#endif
+
+# Every line, group by group.
+fn main(): i64 {
+    alloc_init();
+    #ifdef P0F_RUN
+    return _bhv_p0f_gw();
+    #endif
+    _bhv_p0f_g01();
+    _bhv_p0f_g02();
+    _bhv_p0f_g03();
+    _bhv_p0f_g04();
+    _bhv_p0f_g05();
+    _bhv_p0f_g06();
+    _bhv_p0f_g07();
+    _bhv_p0f_g08();
+    _bhv_p0f_g09();
+    _bhv_p0f_g10();
+    _bhv_p0f_g11();
+    return 0;
+}
+
+var BHV_P0F_RC = main();
+sys_exit_group(BHV_P0F_RC);

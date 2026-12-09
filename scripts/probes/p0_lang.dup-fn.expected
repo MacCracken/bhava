@@ -1,0 +1,2 @@
+P0-09.09 _bhv_p0_dupf(), defined to return 1, then 2: called from main = 2
+P0-09.10 _bhv_p0_dupf(), called from a fn defined between the two = 2

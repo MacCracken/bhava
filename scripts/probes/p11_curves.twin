@@ -1,0 +1,3 @@
+# Probe P11's generated input (scripts/probes/run.sh's header): the f64 twin of the curves.rs transcription, written by
+# `scripts/gen_f64.py . --file` before the build, so scripts/probes/p11_curves.cyr can include both tiers.
+scripts/probes/p11_curves_mod.cyr build/probes/p11_curves_mod64.cyr

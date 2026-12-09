@@ -1,0 +1,968 @@
+# Probe 8 (port plan §5 step 9, P8): the platform services bhava's library will call behave alike on the three gated
+# targets, x86_64 ELF, aarch64 (qemu-aarch64) and x86_64 PE (wine), so a target-specific difference shows here before
+# a module relies on it. The gate already runs the parity corpus and P1 on all three (port-parity.md §13); this covers
+# what those do not touch, through the stdlib calls the modules will make (cyrius 6.7.18):
+#   P8-01  the wall clock, clock_epoch_ns() (bhv_time_now(), ADR 014 Time 5, D9), and the monotonic clock_now_ns();
+#   P8-02  the environment, getenv(), as BHAVA_LOG will be read (D12);
+#   P8-03  a write to stderr (logging, D12);
+#   P8-04  the errors for a missing file;
+#   P8-05  a file as patra 1.16.6 uses one (ADR 013): its create and open flags, page writes and reads at offsets,
+#          its syncs, close; then what those flags (O_NOFOLLOW) and O_DIRECTORY refuse through a symlink to it (ELF
+#          and aarch64 only, below), and what O_DIRECTORY refuses on the file itself;
+#   P8-06  rename, and replace through file_write_atomic / file_replace_atomic, onto a file and onto a directory;
+#          then what is left in build/probes;
+#   P8-07  xflock, patra's lock, on two descriptors of one file;
+#   P8-08  file_exists and xunlink;
+#   P8-09  a directory, as patra's _pt_sync_dir opens and syncs one;
+#   P8-10  alloc(): a large block, and what a size it refuses returns;
+#   P8-11  sys_getrandom, patra's WAL salts;
+#   P8-12  stdout, and the exit status.
+# Each output line is `<id> <description> = <value>`, sent with one write, so a run that stops early (wine can stop
+# writing and still exit 0) loses whole lines, which run.sh counts. A value is a signed decimal: a call's return value,
+# or the 0/1 flags or values the description names in brackets. No line prints a time, an address, a descriptor or a
+# process id: an open whose refusal is pinned prints 1 should it open (_bhv_p8_res), never the descriptor. The files are
+# fixed names in build/probes/, the directory run.sh makes: p8_targets.a, .b, .c, .lock, the directory p8_targets.dir
+# (`dir`) and, on ELF and aarch64, the symlink p8_targets.link (`link` in the descriptions), which points at
+# p8_targets.a and later at p8_targets.c; and the decoys .p8_targets.b.decoy and p8_targets.b.decoy, which P8-06.14
+# makes and unlinks. run.sh runs the targets one at a time. The probe removes the six names first (a killed run's
+# leftovers, but for a link on PE, below) and last. First, too, it lists build/probes and unlinks every stray
+# (_bhv_p8_isstray): every other entry whose name holds `p8_targets.`, wherever, but run.sh's p8_targets.exe and
+# p8_targets.ref. That removes a killed run's temps, which P8-06.14 would otherwise count, whatever the stdlib puts
+# before or after the file's name. On PE it unlinks only a stray named wholly with A-Z, a-z, 0-9, `.`, `_` and `-`, not
+# ending in `.` (_bhv_p8_exact), and counts and leaves any other for an ELF or aarch64 run; a symlink it cannot tell
+# from a file (below). Under wine a temp's name can even carry the probe's own pid: a fresh wineserver gives its first
+# process the same pid in every trial (measured by hand under a private WINEPREFIX, in three sets of three trials: 32
+# every time; the second process got 220, 224 and 220 in the third set).
+#
+# PE runs under wine, not Windows: its pins were recorded under wine 11.23 (`wine --version` prints wine-11.23), and
+# neither real Windows nor another wine (CI's, below) was run. x86_64 ELF and aarch64 print the same lines. PE prints
+# two lines they do not (P8-01.05, P8-02.08), none of the ten symlink lines (P8-05.16-.25), and another value on 14
+# lines, pinned in p8_targets.expected-win, each a Windows property the 6.7.18 stdlib passes through (the causes are
+# read in the stdlib and in cyrius's source at its tag 6.7.18):
+#   P8-01.05        printed on PE only (#ifdef CYRIUS_TARGET_WIN): clock_epoch_ns() reads GetSystemTimeAsFileTime and
+#                   returns (ticks - 116444736000000000) * 100 (lib/chrono.cyr), so every read is a multiple of 100 ns,
+#                   whatever the host. ELF and aarch64 read CLOCK_REALTIME, whose step is the host's clocksource, not
+#                   the target's (under this host's hpet, about 990 of 1000 reads are not multiples of 100 ns, on both),
+#                   so nothing about it is pinned there;
+#   P8-02.04        GetEnvironmentVariableA finds the name in lower case; /proc/self/environ's match is exact;
+#   P8-02.05-.06,   run.sh sets BHAVA_PROBE_EMPTY to the empty string, BHAVA_PROBE_4096 to 4096 `x`s, BHAVA_PROBE_4095
+#   P8-02.09-.10    to 4095, and BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each. getenv on PE (lib/io.cyr) asks
+#                   GetEnvironmentVariableA for the value in a 4096-byte buffer and answers absent for a count of 0 (an
+#                   empty value) or of 4096 or more (a value that does not fit with its NUL), so the empty, the 4096,
+#                   the LONG and the PAD read as absent there [0 -1], as an unset name would, while the 4095, with its
+#                   NUL exactly the buffer, is found (P8-02.07, the same on all three); ELF and aarch64 copy the value
+#                   out of /proc/self/environ, whatever its length. So P8-02.06 and .07 straddle PE's limit: a limit a
+#                   byte higher or lower changes one of them on PE (measured by hand: getenv redefined in a scratch copy
+#                   with a 4097- or 5000-byte buffer and cut-off found the 4096 [1 4096 1], and with a 4095-byte one
+#                   lost the 4095 [0 -1 0]). The LONG and the PAD (P8-02.09-.10) are there for Linux: each is a value
+#                   past 4096 bytes, so a Linux getenv that refused one over 4096 would lose it [0 -1 0]; and together
+#                   they take every run's environment past the first two sizes of the buffer lib/io.cyr's _env_load
+#                   reads /proc/self/environ into (16384 bytes, then 32768; P8-02's comment, below), so a fault in
+#                   either grow-and-copy cuts or loses a value P8-02 reads. Measured by hand, each fault put into a
+#                   scratch copy of the 6.7.18 stdlib's lib/io.cyr and run through run.sh, ELF and aarch64 alike, with a
+#                   run's environment of 48705 bytes: a getenv refusing a value over 4096 bytes failed P8-02.09
+#                   [0 -1 0]; an _env_load whose growth copies half of what it read failed P8-02.06 [1 3619 1]; one that
+#                   stops at its first size, and one whose second growth copies only 16384 bytes, failed P8-02.09
+#                   [1 7697 1]; one that stops at its second size failed P8-02.10 [1 4064 1] (the lengths move with the
+#                   caller's PATH, HOME, USER and WINEPREFIX, which come before the six). One that stops at a third
+#                   size, 65536 bytes, passed: a run's environment reaches that size only when those four take 17199
+#                   bytes or more (P8-02's comment), so it is not pinned;
+#   P8-02.08        printed on PE only (#ifdef CYRIUS_TARGET_WIN), so that PE itself shows the four were set:
+#                   GetEnvironmentVariableA, getenv's reroute 0xF015, given a zero-size buffer returns the size a
+#                   value needs, its NUL included, and 0 for a name not set (Microsoft's documentation of its return
+#                   value; wine's, in dlls/kernelbase/process.c, is the same at 9.0, 10.0 and 11.0): 1 for
+#                   BHAVA_PROBE_EMPTY, 4097 for BHAVA_PROBE_4096, 20001 for BHAVA_PROBE_LONG and for BHAVA_PROBE_PAD,
+#                   0 for BHAVA_PROBE_UNSET. So PE's absent in P8-02.05-.06 and .09-.10 is the stdlib's answer, not the
+#                   environment's;
+#   P8-06.09-.11,   the PE emitter opens a file with FILE_SHARE_READ | FILE_SHARE_WRITE and no FILE_SHARE_DELETE
+#   P8-08.04-.05    (src/backend/x86/emit.cyr:4369), so while one descriptor holds a file open, a rename onto it or
+#                   from it, file_write_atomic onto it and its unlink return -13 and the name stays (ERROR_ACCESS_DENIED
+#                   and ERROR_SHARING_VIOLATION both map to -13, emit.cyr:2164-2165); Linux renames or unlinks the name
+#                   and the open descriptor keeps reading the old file (P8-06.12, P8-08.06, the same on all three);
+#   P8-09.01-.02    the stdlib asks CreateFileW for FILE_FLAG_BACKUP_SEMANTICS, without which it opens no directory,
+#                   only under O_DIRECTORY (lib/syscalls_windows.cyr's OFlags note): a plain read-only open of a
+#                   directory returns -13, so file_exists() of a directory is 0;
+#   P8-09.04        a sync of a directory opened read-only returns -13. patra's _pt_sync_dir discards that result
+#                   (lib/patra.cyr as cyrius 6.7.18 ships it), so on PE a WAL's create and unlink get no directory
+#                   sync;
+#   P8-12.01        the count of the lines before it: 99 on ELF and aarch64, 91 on PE (two more, ten fewer).
+# The symlink lines (P8-05.16-.25) are printed on ELF and aarch64 only (#ifndef CYRIUS_TARGET_WIN). bhava never makes a
+# symlink: what it relies on is that patra's flags refuse one planted at its path, and that is measured where a link is
+# an ordinary file system object. PE has none, because neither Windows nor CI's wine can be relied on to make one. On
+# Windows, CreateSymbolicLinkW needs an elevated process, or Developer Mode and
+# SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE (Microsoft's documentation of it), and xsymlink returns -1 without them
+# (lib/syscalls_windows.cyr's sys_symlink, which xsymlink calls). CI installs Ubuntu's wine (.github/workflows/ci.yml),
+# which is 9.0 on 24.04 and 10.0 on 26.04 (packages.ubuntu.com). CreateSymbolicLinkW is a stub that returns TRUE and
+# makes nothing through wine-10.19, 9.0 and 10.0 included, and makes a link from wine-10.20 (11.0 among stable releases)
+# (dlls/kernelbase/file.c read, not run, at 9.0, 10.0, 10.5, 10.10, 10.15-10.20, 11.0-rc1 and 11.0). The local wine,
+# 11.23, does make one (measured by hand): not a Unix symlink but an empty file named `<link>?` whose user.WINEREPARSE
+# extended attribute holds the reparse data; with the guard removed, its PE run printed ELF's ten values. The stdlib
+# gives O_NOFOLLOW and O_DIRECTORY their POSIX meaning on PE (lib/syscalls_windows.cyr's OFlags note). Of that, PE pins
+# what O_DIRECTORY does to a file (P8-05.26, -20 on all three) and to a directory (P8-09.03), and nothing of
+# O_NOFOLLOW's, which only a link shows. Nor does wine 11.23 see a Unix symlink as a link (measured by hand): it follows
+# one under O_NOFOLLOW, its DeleteFileW of a live one deletes the file the link points at, and a dangling one reads as
+# missing (-2) and stays. So a link a killed ELF or aarch64 run leaves stays through PE runs, which pass with it there,
+# until an ELF or aarch64 run unlinks it (measured: a link to a, live or dangling, or dangling to c, planted before a PE
+# run).
+#
+# What the gate does not measure. aarch64 runs under qemu-user on this x86_64 Linux kernel, so its clock,
+# environment, file and lock semantics are the host kernel's; what its output, identical to ELF's, shows is the
+# aarch64 syscall numbers and the stdlib's aarch64 O_* values. Built for aarch64 with x86's values (measured): x86's
+# O_NOFOLLOW is aarch64's O_LARGEFILE, which follows the link (P8-05.18-.19, .21, whose O_TRUNC then empties a, so
+# P8-06.02 too, and .24 change); x86's O_DIRECTORY is aarch64's O_DIRECT, which opens the file a (P8-05.22, .26) and
+# refuses the directory (P8-09.03, so .04-.05 too). On PE, an O_DIRECTORY lost on the way changes P8-05.26 and
+# P8-09.03-.05, and a lost O_NOFOLLOW changes nothing (no link). Real Windows was not run, so these are measured under
+# wine only:
+#   - its directory opens and flushes (P8-09);
+#   - its exit codes, which are 32 bits (by hand, below, only the low 8 bits reached the caller under wine);
+#   - a closed handle's lock release (P8-07.10): wine releases a closed handle's LockFileEx locks at once, while
+#     Microsoft's LockFileEx documentation says the time the release takes "depends upon available system
+#     resources", so on Windows a LOCK_NB right after a close may return -11 for a while (lib/io.cyr's _xflock_win
+#     waits out that cleanup for its mode byte, not for the sentinel a LOCK_NB asks for);
+#   - which Win32 error a sharing violation gives (P8-06.09-.11, P8-08.04): both candidates map to -13.
+# Nor was CI's wine (9.0 or 10.0, above) run. For the two calls under PE's P8-02.08 and P8-05.26, wine's source was read
+# at 9.0, 10.0 and 11.0, not run. GetEnvironmentVariableA (dlls/kernelbase/process.c) is the same at the three tags, as
+# are RtlQueryEnvironmentVariable_U and ENV_FindVariable under it (dlls/ntdll/env.c), and the import of the Unix
+# environment (dlls/ntdll/unix/env.c), which differs between them, renames or drops no BHAVA_PROBE_ name.
+# GetFileInformationByHandleEx, which the stdlib's O_DIRECTORY check asks for FileAttributeTagInfo, is the same at the
+# three in kernelbase (dlls/kernelbase/file.c), a wrapper of NtQueryInformationFile; ntdll's FileAttributeTagInformation
+# (dlls/ntdll/unix/file.c) is not: 10.0's fd_get_file_info adds an ENOATTR return, and 11.0's reads the reparse tag from
+# the user.WINEREPARSE extended attribute. For a plain file with no extended attribute each sets its attributes from
+# fstat, without FILE_ATTRIBUTE_DIRECTORY (get_file_attributes, the same at the three), so by reading, P8-05.26 is -20
+# on 9.0 and 10.0 too.
+# P8-06.14 counts only build/probes names that hold `p8_targets.`: a temp a stdlib put in another directory, or named
+# without its file's name, is not seen, nor is a leak that leaves no directory entry. A stray directory is counted and
+# never removed (xunlink refuses it), so every run fails until it is removed by hand (measured on the three targets with
+# a planted `p8_targets.zzz` and `.p8_targets.zzz`). On PE, a stray _bhv_p8_exact refuses is counted and left, so PE
+# runs fail until an ELF or aarch64 run removes it. Measured under wine 11.23 and run.sh's LANG, none of them removing
+# another file: `p8_targets.`, `p8_targets.q ` with its space, `p8_targets.x\..\p8_targets`, one climbing to the tree's
+# root, `p8_targets.x<0xAF>..<0xAF>p8_targets` and `p8_targets.<U+00E9>`; the last two with LANG unset too, in a direct
+# run. A name Win32 reads as a device, `nul.p8_targets.x`, is counted and left too (measured: its unlink removed
+# nothing). Nor does PE see a stray symlink as one. Wine lists a live one with a plain file's attributes
+# (FILE_ATTRIBUTE_ARCHIVE, measured), so the start clean-up unlinks it, which deletes the file it points at, wherever
+# that is, and leaves the link, now dangling; and FindFirstFileW does not list a dangling one. P8-06.14 counts neither,
+# so PE runs pass with a stray symlink there until an ELF or aarch64 run removes it (measured: a link to a file outside
+# build/probes, which a PE run deleted, and a dangling link).
+#
+# Measured by hand, not by the gate (the -D variant is a `clean` fact in p8_targets.compile, which builds it for ELF;
+# it cannot be a `run` fact, which must exit 0):
+#   -D BHV_P8_EXIT ends the run with exit status 3, and the caller sees 3 on all three targets. A scratch build that
+#     exited with 300 reached the shell as 44 on all three, wine included: only the low 8 bits arrive;
+#   alloc() never aborts once alloc_init() has succeeded: a size it refuses returns 0 (read in lib/alloc.cyr and
+#     alloc_windows.cyr: alloc()'s one exit is alloc_init's, which it calls only before the heap exists). Its own
+#     check (size <= 0, or above ALLOC_MAX, 2 GiB) comes before it asks the system, so P8-10.04-.06 measure that
+#     check. A size the system refuses returns 0 too: a scratch build on ELF got 0 from alloc(ALLOC_MAX) under
+#     `ulimit -v 1000000` and from alloc(64 MiB) under `ulimit -v 20000`, then allocated 64 bytes and exited 0. The
+#     one abort is alloc_init's, when the system refuses its first chunk: under `ulimit -v 5000` it printed
+#     "alloc_init: mmap failed" and exited 1. owned.cyr's record arrays will use the freelist (fl_alloc), which P8
+#     does not measure: it is not in cyrius.cyml's [deps] stdlib yet, so the probe cannot call it.
+#
+#   bash scripts/probes/run.sh p8                         # the three targets, one at a time, against the pins
+#   cyrius build -D BHV_P8_EXIT scripts/probes/p8_targets.cyr build/probes/p8-exit && \
+#       ./build/probes/p8-exit > /dev/null; echo $?       # 3; from the repository root; --aarch64 or --win to build
+#                                                         # for the others, run under qemu-aarch64 or wine
+
+# The line being built, `<id> <description> = <value>`, sent with one write.
+var BHV_P8_LINE[256];
+var BHV_P8_LEN = 0;
+# The stdout lines written so far, and 1 once a write returned less than its line's length (P8-12.01).
+var BHV_P8_LINES = 0;
+var BHV_P8_SHORT = 0;
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long description is cut, never overflows.
+fn _bhv_p8_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P8_LEN >= 200) { return 0; }
+        store8(&BHV_P8_LINE + BHV_P8_LEN, load8(s + i));
+        BHV_P8_LEN = BHV_P8_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `<id> <desc> = `.
+fn _bhv_p8_open(id, desc): i64 {
+    BHV_P8_LEN = 0;
+    _bhv_p8_put(id);
+    _bhv_p8_put(" ");
+    _bhv_p8_put(desc);
+    _bhv_p8_put(" = ");
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p8_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p8_put(&tmp);
+    return 0;
+}
+
+# Appends a space and n in signed decimal: a later value of a bracketed list.
+fn _bhv_p8_more(n): i64 {
+    _bhv_p8_put(" ");
+    _bhv_p8_dec(n);
+    return 0;
+}
+
+# Ends the line with a newline and writes it with one write, noting a write that returned less than the line's length.
+fn _bhv_p8_close(): i64 {
+    store8(&BHV_P8_LINE + BHV_P8_LEN, 10);
+    var w = file_write(STDOUT, &BHV_P8_LINE, BHV_P8_LEN + 1);
+    if (w != BHV_P8_LEN + 1) { BHV_P8_SHORT = 1; }
+    BHV_P8_LINES = BHV_P8_LINES + 1;
+    return 0;
+}
+
+# One line with one value.
+fn _bhv_p8_1(id, desc, a): i64 {
+    _bhv_p8_open(id, desc);
+    _bhv_p8_dec(a);
+    _bhv_p8_close();
+    return 0;
+}
+
+# One line with two values.
+fn _bhv_p8_2(id, desc, a, b): i64 {
+    _bhv_p8_open(id, desc);
+    _bhv_p8_dec(a);
+    _bhv_p8_more(b);
+    _bhv_p8_close();
+    return 0;
+}
+
+# One line with three values.
+fn _bhv_p8_3(id, desc, a, b, c): i64 {
+    _bhv_p8_open(id, desc);
+    _bhv_p8_dec(a);
+    _bhv_p8_more(b);
+    _bhv_p8_more(c);
+    _bhv_p8_close();
+    return 0;
+}
+
+# One line with four values.
+fn _bhv_p8_4(id, desc, a, b, c, d): i64 {
+    _bhv_p8_open(id, desc);
+    _bhv_p8_dec(a);
+    _bhv_p8_more(b);
+    _bhv_p8_more(c);
+    _bhv_p8_more(d);
+    _bhv_p8_close();
+    return 0;
+}
+
+# The probe's file names, relative to the repository root: k = 0, 1, 2 the data files a, b and c; 3 the lock file; 4
+# the symlink, link; 5 the directory dir; 6 a name never created; 7 a name in a directory that does not exist. The
+# probe makes the first six (k < 6; link on ELF and aarch64 only), and removes them first and last (_bhv_p8_clean).
+fn _bhv_p8_path(k): i64 {
+    if (k == 0) { return "build/probes/p8_targets.a"; }
+    if (k == 1) { return "build/probes/p8_targets.b"; }
+    if (k == 2) { return "build/probes/p8_targets.c"; }
+    if (k == 3) { return "build/probes/p8_targets.lock"; }
+    if (k == 4) { return "build/probes/p8_targets.link"; }
+    if (k == 5) { return "build/probes/p8_targets.dir"; }
+    if (k == 6) { return "build/probes/p8_targets.missing"; }
+    return "build/probes/p8_targets.nodir/x";
+}
+
+# Removes the probe's six names: xunlink for each (a file left at dir's name included; a directory refuses it), then
+# xrmdir for dir. A name that is not there gives -2, and what each returns otherwise depends on the target (P8-08.04),
+# so nothing is returned; P8-08.07 counts what remains.
+fn _bhv_p8_clean(): i64 {
+    var k = 0;
+    while (k < 6) {
+        xunlink(_bhv_p8_path(k));
+        k = k + 1;
+    }
+    xrmdir(_bhv_p8_path(5));
+    return 0;
+}
+
+# An open's result as a line prints it: its negative error, or 1 when it opened. The descriptor is closed and never
+# printed, so an open that should have been refused shows as 1.
+fn _bhv_p8_res(fd): i64 {
+    if (fd < 0) { return fd; }
+    sys_close(fd);
+    return 1;
+}
+
+# 1 when the name path exists, as a file or as a symlink, dangling or not: an O_RDONLY | O_NOFOLLOW open of it does
+# not return -2 (it opens a file, and returns -40 for a link). file_exists() follows a link: a dangling one reads 0.
+# Under wine a Unix symlink is not a link (the header): this follows a live one and reads a dangling one as -2.
+fn _bhv_p8_named(path): i64 {
+    var fd = file_open(path, O_RDONLY | O_NOFOLLOW, 0);
+    if (fd == 0 - 2) { return 0; }
+    if (fd >= 0) { sys_close(fd); }
+    return 1;
+}
+
+# Fills n bytes at p with a pattern of seed and each byte's offset, so a misplaced or stale page shows.
+fn _bhv_p8_fill(p, n, seed): i64 {
+    var i = 0;
+    while (i < n) {
+        store8(p + i, (i * 31 + seed * 101 + 7) & 0xFF);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the n bytes at p are the pattern _bhv_p8_fill(p, n, seed) writes.
+#must_use
+fn _bhv_p8_is(p, n, seed): i64 {
+    var i = 0;
+    while (i < n) {
+        if (load8(p + i) != ((i * 31 + seed * 101 + 7) & 0xFF)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# patra's data sync (_pt_fdatasync, lib/patra.cyr 1.16.6 as cyrius 6.7.18 ships it): sys_fdatasync on Linux, xfsync
+# on PE.
+fn _bhv_p8_datasync(fd): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    return xfsync(fd);
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    return sys_fdatasync(fd);
+    #endif
+}
+
+# The Euclidean split of epoch nanoseconds ns into whole seconds (stored at out) and nanoseconds in [0, 10^9) (stored
+# at out + 8), as ADR 014 Time 5 has bhv_time_now() split clock_epoch_ns().
+fn _bhv_p8_split(ns, out): i64 {
+    var s = ns / 1000000000;
+    var n = ns % 1000000000;
+    if (n < 0) {
+        s = s - 1;
+        n = n + 1000000000;
+    }
+    store64(out, s);
+    store64(out + 8, n);
+    return 0;
+}
+
+# 1 when <x>, the part of an entry's name after `p8_targets.`, is a name given a file in build/probes on purpose: the
+# probe's own (a, b, c, lock, link, dir) or run.sh's (exe, P8's PE binary, and ref, the output of a Python reference,
+# which P8 does not have; run.sh's other p8_targets files, the ELF binary `p8_targets` and every `p8_targets-<...>`, do
+# not hold `p8_targets.`).
+#must_use
+fn _bhv_p8_own(x): i64 {
+    if (streq(x, "a") == 1) { return 1; }
+    if (streq(x, "b") == 1) { return 1; }
+    if (streq(x, "c") == 1) { return 1; }
+    if (streq(x, "lock") == 1) { return 1; }
+    if (streq(x, "link") == 1) { return 1; }
+    if (streq(x, "dir") == 1) { return 1; }
+    if (streq(x, "exe") == 1) { return 1; }
+    return streq(x, "ref");
+}
+
+# 1 when the directory entry name s is a stray: a name that holds `p8_targets.` anywhere and is not `p8_targets.<x>`
+# with <x> one of _bhv_p8_own's names. lib/io.cyr's temps hold the file's name (_io_tmp_name appends
+# `.cyrtmp.<pid>.<n>`), as a hidden temp (`.<name>.<suffix>`) or a file made by mistake under the name would; a temp
+# named without the file's name is not seen (the header).
+#must_use
+fn _bhv_p8_isstray(s): i64 {
+    if (strstr(s, "p8_targets.") < 0) { return 0; }
+    if (memeq(s, "p8_targets.", 11) == 0) { return 1; }
+    return 1 - _bhv_p8_own(s + 11);
+}
+
+# 1 when the start clean-up may unlink the listed stray s as `build/probes/<s>`. Always on Linux, where that path is the
+# entry s. On PE only when s is made wholly of A-Z, a-z, 0-9, `.`, `_` and `-` and does not end in `.`, since Win32
+# reads other names as another path. Measured under wine 11.23 before this test: it strips a trailing `.` or space (the
+# unlink of a planted `p8_targets.` removed `p8_targets`, run.sh's ELF binary) and takes `\` as a separator
+# (`p8_targets.x\..\p8_targets` removed it too, and one climbing to the tree's root removed a file there); and with LANG
+# unset wine lists each byte past ASCII with its high bit cut, so 0xAF reads as `/`. _bhv_p8_strays writes `?` for a
+# UTF-16 unit past ASCII. Every other stray is counted and left for an ELF or aarch64 run (measured with this test: each
+# of those stays, and nothing else goes). No name test sees a symlink: wine lists a live one as a plain file, so its
+# unlink deletes the file it points at and leaves the link (the header).
+#must_use
+fn _bhv_p8_exact(s): i64 {
+    #ifdef CYRIUS_TARGET_WIN
+    var sl = strlen(s);
+    if (sl == 0) { return 0; }
+    if (load8(s + sl - 1) == 46) { return 0; }
+    var i = 0;
+    while (i < sl) {
+        var ch = load8(s + i);
+        var ok = 0;
+        if (ch >= 97 && ch <= 122) { ok = 1; }
+        if (ch >= 65 && ch <= 90) { ok = 1; }
+        if (ch >= 48 && ch <= 57) { ok = 1; }
+        if (ch == 46 || ch == 95 || ch == 45) { ok = 1; }
+        if (ok == 0) { return 0; }
+        i = i + 1;
+    }
+    #endif
+    return 1;
+}
+
+# One entry, name s, of the listing below: 0 when it is no stray, else 1, after unlinking `build/probes/<s>` when unl is
+# 1 and _bhv_p8_exact allows it. A stray left (one _bhv_p8_exact refuses, or a directory, which xunlink refuses) is
+# counted again by the next listing.
+fn _bhv_p8_stray1(s, unl): i64 {
+    if (_bhv_p8_isstray(s) == 0) { return 0; }
+    if (_bhv_p8_exact(s) == 0) { return 1; }
+    if (unl == 1) {
+        var full[320];
+        var sl = strlen(s);
+        if (sl > 300) { return 1; }
+        memcpy(&full, "build/probes/", 13);
+        memcpy(&full + 13, s, sl);
+        store8(&full + 13 + sl, 0);
+        xunlink(&full);
+    }
+    return 1;
+}
+
+# Lists build/probes, the directory itself rather than names it can guess, and counts its strays (_bhv_p8_isstray),
+# unlinking each when unl is 1. -1 when the listing fails, so a count it could not make never reads as none. ELF and
+# aarch64 read the directory with xgetdents (getdents64; each record's d_reclen at 16, its name at 19); PE has none
+# (xgetdents returns -1 there), so it asks FindFirstFileW / FindNextFileW / FindClose for `build/probes/*` (the reroutes
+# 0xF016-0xF018 the 6.7.18 stdlib's fs_win.cyr lists with; fs is not in cyrius.cyml's [deps], so the probe calls them
+# itself), and reads the end from GetLastError (0xF04B), ERROR_NO_MORE_FILES being 18, as fs_win.cyr does, so a listing
+# that fails part-way is -1 too. A WIN32_FIND_DATAW's name is UTF-16 at 44; a unit past ASCII reads as `?`, which
+# `p8_targets.` does not hold. main calls it with unl 1 before anything else (a killed run's strays, the header), and
+# P8-06.14 with unl 0.
+fn _bhv_p8_strays(unl): i64 {
+    var found = 0;
+    #ifdef CYRIUS_TARGET_WIN
+    var fw[592];
+    var nm[264];
+    var h = syscall(0xF016, "build/probes/*", &fw);
+    if (h == 0 - 1) { return 0 - 1; }
+    var more = 1;
+    while (more != 0) {
+        var i = 0;
+        var u = load16(&fw + 44);
+        while (u != 0) {
+            if (i >= 260) { break; }
+            if (u >= 128) { u = 63; }
+            store8(&nm + i, u);
+            i = i + 1;
+            u = load16(&fw + 44 + i * 2);
+        }
+        store8(&nm + i, 0);
+        found = found + _bhv_p8_stray1(&nm, unl);
+        more = syscall(0xF017, h, &fw);
+    }
+    var err = syscall(0xF04B) & 0xFFFFFFFF;
+    syscall(0xF018, h);
+    if (err != 18) { return 0 - 1; }
+    #endif
+    #ifndef CYRIUS_TARGET_WIN
+    var db[4096];
+    var fd = file_open("build/probes", O_RDONLY | O_DIRECTORY, 0);
+    if (fd < 0) { return 0 - 1; }
+    var got = xgetdents(fd, &db, 4096);
+    while (got > 0) {
+        var pos = 0;
+        while (pos < got) {
+            var rl = load16(&db + pos + 16);
+            if (rl < 20) {
+                sys_close(fd);
+                return 0 - 1;
+            }
+            found = found + _bhv_p8_stray1(&db + pos + 19, unl);
+            pos = pos + rl;
+        }
+        got = xgetdents(fd, &db, 4096);
+    }
+    sys_close(fd);
+    if (got < 0) { return 0 - 1; }
+    #endif
+    return found;
+}
+
+# P8-01: the clocks. Plausible and split, never printed: a time differs from run to run, a flag does not.
+fn _bhv_p8_c01(): i64 {
+    var sp[16];
+    var s0 = clock_epoch_secs();
+    var ns = clock_epoch_ns();
+    var s1 = clock_epoch_secs();
+    _bhv_p8_2("P8-01.01", "clock_epoch_ns() [on or after 2026-01-01, before 2100-01-01 UTC]",
+        ns >= 1767225600000000000, ns < 4102444800000000000);
+    _bhv_p8_split(ns, &sp);
+    var secs = load64(&sp);
+    var nanos = load64(&sp + 8);
+    var ok = 0;
+    if (nanos >= 0) {
+        if (nanos < 1000000000) {
+            if (secs * 1000000000 + nanos == ns) { ok = 1; }
+        }
+    }
+    _bhv_p8_1("P8-01.02", "its Euclidean split: nanos in [0, 10^9) and secs * 10^9 + nanos == ns", ok);
+    var br = 0;
+    if (s0 <= secs) {
+        if (secs <= s1) { br = 1; }
+    }
+    _bhv_p8_1("P8-01.03", "clock_epoch_secs() read before and after brackets those secs", br);
+    _bhv_p8_split(0 - 1, &sp);
+    _bhv_p8_2("P8-01.04", "the split of -1 ns, 1969-12-31T23:59:59.999999999Z [secs nanos]", load64(&sp),
+        load64(&sp + 8));
+    var i = 0;
+    #ifdef CYRIUS_TARGET_WIN
+    # PE only (the header): FILETIME's 100 ns tick, a property of the target. On Linux the step is the host's.
+    var tick = 1;
+    while (i < 1000) {
+        if (clock_epoch_ns() % 100 != 0) { tick = 0; }
+        i = i + 1;
+    }
+    _bhv_p8_1("P8-01.05", "PE only: of 1000 clock_epoch_ns() reads, every one is a multiple of 100 ns", tick);
+    #endif
+    var t0 = clock_now_ns();
+    var prev = t0;
+    var back = 0;
+    i = 0;
+    while (i < 100000) {
+        var t = clock_now_ns();
+        if (t < prev) { back = 1; }
+        prev = t;
+        i = i + 1;
+    }
+    _bhv_p8_2("P8-01.06", "100000 clock_now_ns() reads [never went back, advanced]", 1 - back, prev > t0);
+    return 0;
+}
+
+# One line for getenv(name), a value of `x`s: [found, length, every byte an `x`], -1 for the length of an absent one.
+fn _bhv_p8_envx(id, desc, name): i64 {
+    var g = getenv(name);
+    var gl = 0 - 1;
+    var gx = 0;
+    if (g != 0) {
+        gl = strlen(g);
+        gx = 1;
+        var i = 0;
+        while (i < gl) {
+            if (load8(g + i) != 120) { gx = 0; }
+            i = i + 1;
+        }
+    }
+    _bhv_p8_3(id, desc, g != 0, gl, gx);
+    return 0;
+}
+
+# P8-02: the environment. run.sh sets, for every run, BHAVA_PROBE_ENV=bhava-probe, BHAVA_PROBE_EMPTY to the empty
+# string, BHAVA_PROBE_4095 to 4095 `x`s and BHAVA_PROBE_4096 to 4096, the two sides of PE's getenv limit, and
+# BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each (the header). LONG and PAD are there for Linux: (a) each is a value
+# past 4096 bytes, which ELF and aarch64 must read whole, and (b) together they take every run's environment past the
+# first two sizes of the buffer lib/io.cyr's _env_load reads /proc/self/environ into, 16384 bytes and then 32768,
+# whoever runs the gate. run.sh runs every probe under `env -i` with only these beside the six: PATH and HOME (the
+# caller's; HOME is `/` when unset), LANG=C.UTF-8, WINEDEBUG=-all, and WINEPREFIX and USER when the caller sets them.
+# The four short probe values add 8274 bytes (names, `=` and NULs included), LONG and PAD 40035, LANG and WINEDEBUG 28:
+# 48337 bytes plus the caller's PATH, HOME, USER and WINEPREFIX entries (measured on ELF and aarch64 alike: 48653 bytes
+# in 11 entries, with a PATH of 282 bytes, HOME 11 and USER 5, whatever else the caller's environment held). So
+# _env_load grows its buffer twice on every run, and a growth that cuts or loses what it has read changes a P8-02 line
+# (measured, the header). A third growth, at 65536 bytes, comes only when those four entries take 17199 bytes or more,
+# and is not pinned. On PE getenv asks GetEnvironmentVariableA for one name at a time, and wine builds the Windows
+# environment from the run's: it keeps the six, LANG, WINEDEBUG, USER and WINEPREFIX, puts its own PATH in place of the
+# caller's (kept as WINE_HOST_PATH), drops HOME (kept as WINE_HOST_HOME) and adds over 40 names of its own (measured
+# under wine 11.23). No other BHAVA_PROBE* name, in any case, reaches a run, so BHAVA_PROBE_UNSET, BHAVA_PROBE and
+# bhava_probe_env are never set.
+fn _bhv_p8_c02(): i64 {
+    var v = getenv("BHAVA_PROBE_ENV");
+    var got = 0;
+    if (v != 0) { got = streq(v, "bhava-probe"); }
+    _bhv_p8_1("P8-02.01", "getenv(\"BHAVA_PROBE_ENV\") reads \"bhava-probe\"", got);
+    _bhv_p8_1("P8-02.02", "getenv(\"BHAVA_PROBE_UNSET\"), a name never set, is absent (0)",
+        getenv("BHAVA_PROBE_UNSET") == 0);
+    _bhv_p8_1("P8-02.03", "getenv(\"BHAVA_PROBE\"), a prefix of a set name, is absent", getenv("BHAVA_PROBE") == 0);
+    _bhv_p8_1("P8-02.04", "getenv(\"bhava_probe_env\"), the set name in lower case, is found",
+        getenv("bhava_probe_env") != 0);
+    var e = getenv("BHAVA_PROBE_EMPTY");
+    var el = 0 - 1;
+    if (e != 0) { el = strlen(e); }
+    _bhv_p8_2("P8-02.05", "getenv(\"BHAVA_PROBE_EMPTY\"), set and empty [found, length]", e != 0, el);
+    _bhv_p8_envx("P8-02.06", "getenv(\"BHAVA_PROBE_4096\"), 4096 `x`s [found, length, all `x`]", "BHAVA_PROBE_4096");
+    _bhv_p8_envx("P8-02.07", "getenv(\"BHAVA_PROBE_4095\"), 4095 `x`s [found, length, all `x`]", "BHAVA_PROBE_4095");
+    #ifdef CYRIUS_TARGET_WIN
+    # PE only (the header): what GetEnvironmentVariableA sees, before getenv folds an empty or long value to absent.
+    # Given a zero-size buffer it returns the size each value needs, its NUL included, and 0 for a name not set.
+    var zb[16];
+    var dz = "PE only: GetEnvironmentVariableA(BHAVA_PROBE_*, buf, 0) [EMPTY, 4096, LONG, PAD, UNSET]";
+    var ze = syscall(0xF015, "BHAVA_PROBE_EMPTY", &zb, 0);
+    var z4 = syscall(0xF015, "BHAVA_PROBE_4096", &zb, 0);
+    var zl = syscall(0xF015, "BHAVA_PROBE_LONG", &zb, 0);
+    var zp = syscall(0xF015, "BHAVA_PROBE_PAD", &zb, 0);
+    var zu = syscall(0xF015, "BHAVA_PROBE_UNSET", &zb, 0);
+    _bhv_p8_open("P8-02.08", dz);
+    _bhv_p8_dec(ze);
+    _bhv_p8_more(z4);
+    _bhv_p8_more(zl);
+    _bhv_p8_more(zp);
+    _bhv_p8_more(zu);
+    _bhv_p8_close();
+    #endif
+    _bhv_p8_envx("P8-02.09", "getenv(\"BHAVA_PROBE_LONG\"), 20000 `x`s [found, length, all `x`]", "BHAVA_PROBE_LONG");
+    _bhv_p8_envx("P8-02.10", "getenv(\"BHAVA_PROBE_PAD\"), 20000 `x`s [found, length, all `x`]", "BHAVA_PROBE_PAD");
+    return 0;
+}
+
+# P8-03: stderr, which run.sh keeps apart from the stdout it compares.
+fn _bhv_p8_c03(): i64 {
+    var m = "P8-03.01 a line on stderr\n";
+    var n = strlen(m);
+    _bhv_p8_2("P8-03.01", "file_write(STDERR, a line) [returned, the line's length]", file_write(STDERR, m, n), n);
+    return 0;
+}
+
+# P8-04: a missing file, and a name in a missing directory. buf has 64 bytes.
+fn _bhv_p8_c04(buf): i64 {
+    var miss = _bhv_p8_path(6);
+    var nod = _bhv_p8_path(7);
+    var lo[8];
+    _bhv_p8_1("P8-04.01", "file_open(<missing file>, O_RDONLY)", _bhv_p8_res(file_open(miss, O_RDONLY, 0)));
+    _bhv_p8_1("P8-04.02", "file_open(<missing dir>/x, O_RDONLY)", _bhv_p8_res(file_open(nod, O_RDONLY, 0)));
+    _bhv_p8_1("P8-04.03", "file_open(<missing dir>/x, O_WRONLY | O_CREAT, 0644)",
+        _bhv_p8_res(file_open(nod, O_WRONLY | O_CREAT, 420)));
+    _bhv_p8_1("P8-04.04", "file_exists(<missing file>)", file_exists(miss));
+    _bhv_p8_1("P8-04.05", "file_read_all(<missing file>)", file_read_all(miss, buf, 64));
+    store64(&lo, 0);
+    var w = file_read_whole(miss, &lo);
+    _bhv_p8_2("P8-04.06", "file_read_whole(<missing file>) [buffer, length]", w, load64(&lo));
+    _bhv_p8_1("P8-04.07", "xunlink(<missing file>)", xunlink(miss));
+    _bhv_p8_1("P8-04.08", "file_rename(<missing file>, c)", file_rename(miss, _bhv_p8_path(2)));
+    return 0;
+}
+
+# P8-05: file a as patra makes and uses one: page writes and reads at offsets, the syncs, close, reopen. buf and chk
+# have 16384 bytes each; on return buf holds a's three pages.
+fn _bhv_p8_c05(buf, chk): i64 {
+    var a = _bhv_p8_path(0);
+    var fd = file_open(a, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 420);
+    _bhv_p8_1("P8-05.01", "file_open(a, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0644), patra's create, opens", fd >= 0);
+    _bhv_p8_1("P8-05.02", "the same create again",
+        _bhv_p8_res(file_open(a, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 420)));
+    _bhv_p8_1("P8-05.03", "file_create_exclusive(a, 0644)", _bhv_p8_res(file_create_exclusive(a, 420)));
+    _bhv_p8_fill(buf, 4096, 0);
+    _bhv_p8_fill(buf + 4096, 4096, 1);
+    _bhv_p8_fill(buf + 8192, 4096, 2);
+    var w0 = sys_write(fd, buf, 4096);
+    var w1 = sys_write(fd, buf + 4096, 4096);
+    var w2 = sys_write(fd, buf + 8192, 4096);
+    _bhv_p8_3("P8-05.04", "three 4096-byte sys_write calls [first second third]", w0, w1, w2);
+    _bhv_p8_1("P8-05.05", "xlseek(fd, 0, SEEK_END), the size", xlseek(fd, 0, 2));
+    var off = xlseek(fd, 4096, 0);
+    var r = sys_read(fd, chk, 4096);
+    _bhv_p8_3("P8-05.06", "xlseek(fd, 4096, SEEK_SET), sys_read 4096 [offset, read, page 1's bytes]", off, r,
+        _bhv_p8_is(chk, 4096, 1));
+    _bhv_p8_fill(buf + 4096, 4096, 3);
+    xlseek(fd, 4096, 0);
+    var wr = sys_write(fd, buf + 4096, 4096);
+    xlseek(fd, 4096, 0);
+    r = sys_read(fd, chk, 4096);
+    _bhv_p8_3("P8-05.07", "page 1 rewritten in place and read back [write, read, the new bytes]", wr, r,
+        _bhv_p8_is(chk, 4096, 3));
+    _bhv_p8_1("P8-05.08", "xfsync(fd)", xfsync(fd));
+    _bhv_p8_1("P8-05.09", "patra's data sync: sys_fdatasync, xfsync on PE", _bhv_p8_datasync(fd));
+    _bhv_p8_1("P8-05.10", "sys_close(fd)", sys_close(fd));
+    _bhv_p8_1("P8-05.11", "sys_close(fd) again, a closed descriptor", sys_close(fd));
+    var n = file_read_all(a, chk, 16384);
+    _bhv_p8_2("P8-05.12", "file_read_all(a) [length, a's bytes]", n, memeq(chk, buf, 12288));
+    var fd2 = file_open(a, O_RDWR | O_NOFOLLOW, 0);
+    var o2 = xlseek(fd2, 8192, 0);
+    var r2 = sys_read(fd2, chk, 4096);
+    _bhv_p8_4("P8-05.13", "file_open(a, O_RDWR | O_NOFOLLOW), patra's open; page 2 [opened, offset, read, bytes]",
+        fd2 >= 0, o2, r2, _bhv_p8_is(chk, 4096, 2));
+    _bhv_p8_1("P8-05.14", "sys_read at the end of the file", sys_read(fd2, chk, 4096));
+    _bhv_p8_1("P8-05.15", "sys_close", sys_close(fd2));
+    return 0;
+}
+
+# P8-05, continued: on ELF and aarch64 only (the header), link, a symlink to a (P8-05.16-.23), then to c, which does
+# not exist yet (.24-.25). What patra's flags (O_NOFOLLOW, O_CREAT | O_EXCL) and O_DIRECTORY refuse through it, and
+# that a refusal leaves the file it names as it was. Then, on all three, O_DIRECTORY on the file a itself (.26). buf
+# holds a's three pages and is left so; chk has 16384 bytes.
+fn _bhv_p8_c05l(buf, chk): i64 {
+    var a = _bhv_p8_path(0);
+    #ifndef CYRIUS_TARGET_WIN
+    var c = _bhv_p8_path(2);
+    var lk = _bhv_p8_path(4);
+    var m1 = xsymlink("p8_targets.a", lk);
+    var m2 = xsymlink("p8_targets.a", lk);
+    _bhv_p8_2("P8-05.16", "xsymlink(\"p8_targets.a\", link) [made, again: the name exists]", m1, m2);
+    memset(chk, 0, 12288);
+    var h = file_open(lk, O_RDONLY, 0);
+    var r = 0;
+    if (h >= 0) {
+        r = sys_read(h, chk, 16384);
+        sys_close(h);
+    }
+    _bhv_p8_3("P8-05.17", "file_open(link, O_RDONLY) follows it [opened, read, a's bytes]", h >= 0, r,
+        memeq(chk, buf, 12288));
+    _bhv_p8_1("P8-05.18", "file_open(link, O_RDONLY | O_NOFOLLOW)",
+        _bhv_p8_res(file_open(lk, O_RDONLY | O_NOFOLLOW, 0)));
+    _bhv_p8_1("P8-05.19", "patra's open, file_open(link, O_RDWR | O_NOFOLLOW)",
+        _bhv_p8_res(file_open(lk, O_RDWR | O_NOFOLLOW, 0)));
+    _bhv_p8_1("P8-05.20", "patra's create, file_open(link, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 0644)",
+        _bhv_p8_res(file_open(lk, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 420)));
+    var t = _bhv_p8_res(file_open(lk, O_WRONLY | O_TRUNC | O_NOFOLLOW, 0));
+    memset(chk, 0, 12288);
+    var n = file_read_all(a, chk, 16384);
+    _bhv_p8_3("P8-05.21", "file_open(link, O_WRONLY | O_TRUNC | O_NOFOLLOW) [result, then a's length, a's bytes]", t,
+        n, memeq(chk, buf, 12288));
+    var d2 = _bhv_p8_res(file_open(lk, O_RDONLY | O_DIRECTORY, 0));
+    var d3 = _bhv_p8_res(file_open(lk, O_RDONLY | O_DIRECTORY | O_NOFOLLOW, 0));
+    _bhv_p8_2("P8-05.22", "file_open(link, O_RDONLY | O_DIRECTORY), a link to a file [as is, with O_NOFOLLOW]", d2, d3);
+    var u = xunlink(lk);
+    var ae = file_exists(a);
+    var lg = _bhv_p8_res(file_open(lk, O_RDONLY | O_NOFOLLOW, 0));
+    _bhv_p8_3("P8-05.23", "xunlink(link) [returned, then a exists, an O_RDONLY | O_NOFOLLOW open of link]", u, ae, lg);
+    var m3 = xsymlink("p8_targets.c", lk);
+    var f1 = _bhv_p8_res(file_open(lk, O_RDONLY, 0));
+    var f2 = _bhv_p8_res(file_open(lk, O_RDONLY | O_NOFOLLOW, 0));
+    _bhv_p8_3("P8-05.24", "xsymlink(\"p8_targets.c\", link), no c yet [made, O_RDONLY open, with O_NOFOLLOW]", m3, f1,
+        f2);
+    var cr = _bhv_p8_res(file_open(lk, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW, 420));
+    var cn = _bhv_p8_named(c);
+    var u2 = xunlink(lk);
+    _bhv_p8_3("P8-05.25", "patra's create on that dangling link [result, c made, xunlink(link)]", cr, cn, u2);
+    #endif
+    var d1 = _bhv_p8_res(file_open(a, O_RDONLY | O_DIRECTORY, 0));
+    _bhv_p8_1("P8-05.26", "file_open(a, O_RDONLY | O_DIRECTORY), a file", d1);
+    return 0;
+}
+
+# P8-06: rename and the atomic replaces, then the same with a descriptor holding the target open, then the atomic
+# replaces onto a directory, then the strays left in build/probes. buf holds a's bytes on entry; buf and chk have 16384
+# bytes each.
+fn _bhv_p8_c06(buf, chk): i64 {
+    var a = _bhv_p8_path(0);
+    var b = _bhv_p8_path(1);
+    var c = _bhv_p8_path(2);
+    _bhv_p8_1("P8-06.01", "file_rename(a, b), no b yet", file_rename(a, b));
+    var n = file_read_all(b, chk, 16384);
+    _bhv_p8_4("P8-06.02", "then [a exists, b exists, b's length, b holds a's bytes]", file_exists(a), file_exists(b), n,
+        memeq(chk, buf, 12288));
+    _bhv_p8_fill(buf, 100, 4);
+    _bhv_p8_1("P8-06.03", "file_write_all(c, 100 bytes)", file_write_all(c, buf, 100));
+    _bhv_p8_1("P8-06.04", "file_rename(c, b) onto the existing b", file_rename(c, b));
+    n = file_read_all(b, chk, 16384);
+    _bhv_p8_3("P8-06.05", "then [c exists, b's length, b holds c's bytes]", file_exists(c), n, _bhv_p8_is(chk, 100, 4));
+    _bhv_p8_fill(buf, 5000, 5);
+    var r = file_write_atomic(b, buf, 5000);
+    n = file_read_all(b, chk, 16384);
+    _bhv_p8_3("P8-06.06", "file_write_atomic(b, 5000 bytes) onto b [result, length, bytes]", r, n,
+        _bhv_p8_is(chk, 5000, 5));
+    _bhv_p8_fill(buf, 7, 6);
+    r = file_write_atomic(a, buf, 7);
+    n = file_read_all(a, chk, 16384);
+    _bhv_p8_3("P8-06.07", "file_write_atomic(a, 7 bytes), no a [result, length, bytes]", r, n, _bhv_p8_is(chk, 7, 6));
+    _bhv_p8_fill(buf, 33, 7);
+    r = file_replace_atomic(b, buf, 33);
+    n = file_read_all(b, chk, 16384);
+    _bhv_p8_3("P8-06.08", "file_replace_atomic(b, 33 bytes) [result, length, bytes]", r, n, _bhv_p8_is(chk, 33, 7));
+    _bhv_p8_fill(buf, 50, 8);
+    file_write_all(c, buf, 50);
+    var h = file_open(b, O_RDONLY, 0);
+    _bhv_p8_1("P8-06.09", "file_rename(c, b) while a descriptor holds b open", file_rename(c, b));
+    _bhv_p8_1("P8-06.10", "file_write_atomic(b, 30 bytes) while a descriptor holds b open",
+        file_write_atomic(b, buf, 30));
+    _bhv_p8_1("P8-06.11", "file_rename(b, c) while a descriptor holds b open", file_rename(b, c));
+    r = sys_read(h, chk, 16384);
+    _bhv_p8_3("P8-06.12", "that descriptor reads the file it opened [read, b's 33 bytes, sys_close]", r,
+        _bhv_p8_is(chk, 33, 7), sys_close(h));
+    # Atomic writes that fail on every target: their target is dir, a directory, so the rename fails, and each must
+    # unlink the temp it wrote (P8-06.14 counts what is left). P8-06.10's failure is PE's only.
+    var dir = _bhv_p8_path(5);
+    var mk = xmkdir(dir, 493);
+    var wa = file_write_atomic(dir, buf, 9);
+    var ra = file_replace_atomic(dir, buf, 9);
+    var rm = xrmdir(dir);
+    var dd = "onto dir, a directory [xmkdir(dir, 0755), file_write_atomic, file_replace_atomic, xrmdir(dir)]";
+    _bhv_p8_4("P8-06.13", dd, mk, wa, ra, rm);
+    # The strays left, then the listing's control: two decoys with a stray's names, a hidden temp's
+    # (`.<name>.<suffix>`) and a suffixed one's (`<name>.<suffix>`, lib/io.cyr's form), are each counted, and gone once
+    # unlinked.
+    var left = _bhv_p8_strays(0);
+    var dn = "build/probes/.p8_targets.b.decoy";
+    var dp = "build/probes/p8_targets.b.decoy";
+    file_write_all(dn, buf, 1);
+    file_write_all(dp, buf, 1);
+    var seen = _bhv_p8_strays(0);
+    xunlink(dn);
+    xunlink(dp);
+    var dt = "build/probes names with p8_targets. but p8_targets.<a b c lock link dir exe ref> [left, decoys, gone]";
+    _bhv_p8_3("P8-06.14", dt, left, seen, _bhv_p8_strays(0));
+    return 0;
+}
+
+# P8-07: xflock on two descriptors of one new file, patra's lock (LOCK_SH 1, LOCK_EX 2, LOCK_NB 4, LOCK_UN 8). chk has
+# 16 bytes or more.
+fn _bhv_p8_c07(chk): i64 {
+    var l = _bhv_p8_path(3);
+    var d1 = file_open(l, O_RDWR | O_CREAT, 420);
+    var d2 = file_open(l, O_RDWR, 0);
+    _bhv_p8_2("P8-07.01", "file_open twice on one new file [d1 opened, d2 opened]", d1 >= 0, d2 >= 0);
+    _bhv_p8_1("P8-07.02", "xflock(d1, LOCK_EX)", xflock(d1, LOCK_EX));
+    _bhv_p8_2("P8-07.03", "then d2 [LOCK_EX | LOCK_NB, LOCK_SH | LOCK_NB]", xflock(d2, LOCK_EX | LOCK_NB),
+        xflock(d2, LOCK_SH | LOCK_NB));
+    var w = sys_write(d2, "0123456789abcdef", 16);
+    xlseek(d1, 0, 0);
+    var r = sys_read(d1, chk, 16);
+    _bhv_p8_3("P8-07.04", "under d1's LOCK_EX, d2 writes 16 bytes and d1 reads them [write, read, bytes]", w, r,
+        memeq(chk, "0123456789abcdef", 16));
+    _bhv_p8_1("P8-07.05", "xflock(d1, LOCK_EX) again, already held", xflock(d1, LOCK_EX));
+    var u1 = xflock(d1, LOCK_UN);
+    var e2 = xflock(d2, LOCK_EX | LOCK_NB);
+    var u2 = xflock(d2, LOCK_UN);
+    _bhv_p8_3("P8-07.06", "[d1 LOCK_UN, then d2 LOCK_EX | LOCK_NB, d2 LOCK_UN]", u1, e2, u2);
+    var s1 = xflock(d1, LOCK_SH);
+    var s2 = xflock(d2, LOCK_SH | LOCK_NB);
+    _bhv_p8_2("P8-07.07", "two readers [d1 LOCK_SH, d2 LOCK_SH | LOCK_NB]", s1, s2);
+    u2 = xflock(d2, LOCK_UN);
+    e2 = xflock(d2, LOCK_EX | LOCK_NB);
+    _bhv_p8_2("P8-07.08", "under d1's LOCK_SH [d2 LOCK_UN, d2 LOCK_EX | LOCK_NB]", u2, e2);
+    _bhv_p8_1("P8-07.09", "xflock(d1, LOCK_UN)", xflock(d1, LOCK_UN));
+    var x1 = xflock(d1, LOCK_EX);
+    var c1 = sys_close(d1);
+    e2 = xflock(d2, LOCK_EX | LOCK_NB);
+    _bhv_p8_3("P8-07.10", "a close releases [d1 LOCK_EX, sys_close(d1), d2 LOCK_EX | LOCK_NB]", x1, c1, e2);
+    u2 = xflock(d2, LOCK_UN);
+    var u3 = xflock(d2, LOCK_UN);
+    _bhv_p8_2("P8-07.11", "[d2 LOCK_UN, d2 LOCK_UN holding nothing]", u2, u3);
+    _bhv_p8_1("P8-07.12", "xflock(d2, 3), not an op", xflock(d2, 3));
+    _bhv_p8_1("P8-07.13", "xflock(d1, LOCK_EX | LOCK_NB) on the closed d1", xflock(d1, LOCK_EX | LOCK_NB));
+    _bhv_p8_1("P8-07.14", "sys_close(d2)", sys_close(d2));
+    return 0;
+}
+
+# P8-08: file_exists and xunlink, then an unlink while a descriptor holds the file open, then the clean-up. chk has
+# 64 bytes or more.
+fn _bhv_p8_c08(chk): i64 {
+    var a = _bhv_p8_path(0);
+    var l = _bhv_p8_path(3);
+    _bhv_p8_1("P8-08.01", "file_exists(the lock file)", file_exists(l));
+    _bhv_p8_1("P8-08.02", "xunlink(the lock file)", xunlink(l));
+    _bhv_p8_2("P8-08.03", "then [file_exists, xunlink again]", file_exists(l), xunlink(l));
+    var h = file_open(a, O_RDONLY, 0);
+    _bhv_p8_1("P8-08.04", "xunlink(a) while a descriptor holds a open", xunlink(a));
+    _bhv_p8_1("P8-08.05", "then file_exists(a), the descriptor still open", file_exists(a));
+    var r = sys_read(h, chk, 64);
+    _bhv_p8_3("P8-08.06", "that descriptor reads a [read, a's 7 bytes, sys_close]", r, _bhv_p8_is(chk, 7, 6),
+        sys_close(h));
+    # The clean-up: what each removal returns depends on the target (above), so only what remains is printed. A name
+    # remains when an O_NOFOLLOW open of it does not return -2 (_bhv_p8_named), so on ELF and aarch64 a link left
+    # behind is counted too, and so is dir on all three (Linux opens a directory read-only; PE refuses it with -13).
+    _bhv_p8_clean();
+    var left = 0;
+    var k = 0;
+    while (k < 6) {
+        left = left + _bhv_p8_named(_bhv_p8_path(k));
+        k = k + 1;
+    }
+    _bhv_p8_1("P8-08.07", "of the probe's six names (a, b, c, the lock file, link, dir), those left after its clean-up",
+        left);
+    return 0;
+}
+
+# P8-09: the directory build/probes, as patra's _pt_sync_dir opens and syncs a database's directory.
+fn _bhv_p8_c09(): i64 {
+    var dir = "build/probes";
+    _bhv_p8_1("P8-09.01", "file_exists(\"build/probes\"), a directory", file_exists(dir));
+    var p = file_open(dir, O_RDONLY, 0);
+    var pe = 0;
+    if (p < 0) {
+        pe = p;
+    } else {
+        sys_close(p);
+    }
+    _bhv_p8_2("P8-09.02", "file_open(\"build/probes\", O_RDONLY) [opened, error]", p >= 0, pe);
+    var d = file_open(dir, O_RDONLY | O_DIRECTORY, 0);
+    _bhv_p8_1("P8-09.03", "file_open(\"build/probes\", O_RDONLY | O_DIRECTORY), patra's, opens", d >= 0);
+    _bhv_p8_2("P8-09.04", "on that descriptor [patra's data sync, xfsync]", _bhv_p8_datasync(d), xfsync(d));
+    _bhv_p8_1("P8-09.05", "sys_close on it", sys_close(d));
+    return 0;
+}
+
+# P8-10: alloc(). By the stdlib's code, a 64 MiB block takes its own VirtualAlloc on PE (past lib/alloc_windows.cyr's
+# 16 MB heap) and fits lib/alloc.cyr's first 256 MB chunk on Linux; 2^62 and ALLOC_MAX + 1 fail alloc's own size
+# check; ALLOC_MAX itself reaches the system, whose answer depends on the host (the header), so only "0 or a usable
+# block" is pinned.
+fn _bhv_p8_c10(): i64 {
+    _bhv_p8_1("P8-10.01", "ALLOC_MAX, the largest size alloc() asks the system for", ALLOC_MAX);
+    var big = alloc(67108864);
+    _bhv_p8_1("P8-10.02", "alloc(64 MiB) returns a block", big != 0);
+    var ok = 0;
+    if (big != 0) {
+        var i = 0;
+        while (i < 67108864) {
+            store8(big + i, (i >> 12) & 0xFF);
+            i = i + 4096;
+        }
+        store8(big + 67108863, 90);
+        ok = 1;
+        i = 0;
+        while (i < 67108864) {
+            if (load8(big + i) != ((i >> 12) & 0xFF)) { ok = 0; }
+            i = i + 4096;
+        }
+        if (load8(big + 67108863) != 90) { ok = 0; }
+    }
+    _bhv_p8_1("P8-10.03", "a byte in each of its 4096-byte pages and its last byte, written and read back", ok);
+    _bhv_p8_1("P8-10.04", "alloc(2^62)", alloc(4611686018427387904));
+    _bhv_p8_1("P8-10.05", "alloc(ALLOC_MAX + 1)", alloc(ALLOC_MAX + 1));
+    _bhv_p8_2("P8-10.06", "[alloc(0), alloc(-1)]", alloc(0), alloc(0 - 1));
+    var m = alloc(ALLOC_MAX);
+    var mok = 1;
+    if (m != 0) {
+        store8(m, 1);
+        store8(m + ALLOC_MAX - 1, 2);
+        if (load8(m) != 1) { mok = 0; }
+        if (load8(m + ALLOC_MAX - 1) != 2) { mok = 0; }
+    }
+    _bhv_p8_1("P8-10.07", "alloc(ALLOC_MAX) returns 0 or a block written and read at both ends", mok);
+    var s = alloc(64);
+    _bhv_p8_2("P8-10.08", "then alloc(64) [a block, 8-byte aligned]", s != 0, (s & 7) == 0);
+    return 0;
+}
+
+# P8-11: sys_getrandom, which patra's random_bytes calls for a WAL's salts. buf has 32 bytes or more.
+fn _bhv_p8_c11(buf): i64 {
+    memset(buf, 0, 32);
+    var r1 = sys_getrandom(buf, 16, 0);
+    var r2 = sys_getrandom(buf + 16, 16, 0);
+    var nz = 0;
+    var i = 0;
+    while (i < 16) {
+        if (load8(buf + i) != 0) { nz = 1; }
+        i = i + 1;
+    }
+    _bhv_p8_2("P8-11.01", "two sys_getrandom(buf, 16, 0) draws [first, second]", r1, r2);
+    _bhv_p8_2("P8-11.02", "[the first is not all zero, the two differ]", nz, 1 - memeq(buf, buf + 16, 16));
+    return 0;
+}
+
+# Every fact, in order; the last line counts the stdout writes before it.
+fn main(): i64 {
+    alloc_init();
+    _bhv_p8_clean();
+    _bhv_p8_strays(1);
+    var buf = alloc(16384);
+    var chk = alloc(16384);
+    _bhv_p8_c01();
+    _bhv_p8_c02();
+    _bhv_p8_c03();
+    _bhv_p8_c04(chk);
+    _bhv_p8_c05(buf, chk);
+    _bhv_p8_c05l(buf, chk);
+    _bhv_p8_c06(buf, chk);
+    _bhv_p8_c07(chk);
+    _bhv_p8_c08(chk);
+    _bhv_p8_c09();
+    _bhv_p8_c10();
+    _bhv_p8_c11(chk);
+    _bhv_p8_2("P8-12.01", "the stdout lines before this one [count, each write returned its length]", BHV_P8_LINES,
+        1 - BHV_P8_SHORT);
+    #ifdef BHV_P8_EXIT
+    return 3;
+    #endif
+    return 0;
+}
+
+var BHV_P8_RC = main();
+sys_exit_group(BHV_P8_RC);

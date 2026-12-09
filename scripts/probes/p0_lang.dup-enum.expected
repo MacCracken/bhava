@@ -1,0 +1,4 @@
+P0-09.13 BHV_P0_DUP_M, 1 in BhvP0DupA, then 2 in BhvP0DupB: the bare name = 2
+P0-09.14 BhvP0DupA.BHV_P0_DUP_M = 1
+P0-09.15 BhvP0DupB.BHV_P0_DUP_M = 2
+P0-09.16 the bare name, read by a fn defined between the two enums = 2

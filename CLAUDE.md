@@ -100,7 +100,13 @@ included: CI is the gate. `bash scripts/gates.sh --ci` is only for a host withou
 - *f32 arithmetic with a non-f32 right operand* (an f64 literal or value, or an integer read as f32 bits)
 - *f64 arithmetic with a non-f64 right operand*
 - *integer arithmetic with an f64 right operand*
-- *an integer stored into an f64/f32 slot*
+- *an integer stored into an f64/f32 slot* (only for a value that is wholly one integer literal or a literal's
+  negation, or one integer const or enum member, whose value is nonzero with magnitude below 2^52, stored into a
+  variable (declared, assigned or a typed global's initializer), a fn's parameter, a field (a struct literal's too) or
+  an element; a float parameter's default refuses any such integer value, `(7)`, `3 + 4` and `-K` included; anything
+  else keeps its bits silently: an integer variable, `(7)`, `3 + 4`, `-K`, a value of 0 or of magnitude 2^52 or
+  more, a literal returned or stored through a `*f64`'s `*v`, a literal passed to a builtin's float parameter
+  (`f64_sqrt(4)` is 2^-536; `f64_from(7)`, whose parameter is an integer, converts); P0F-07, P0F-08)
 - *comparison mixes f64 and integer* (an f32 right of an f64 too: `d < x`)
 - *assigning non-pointer to typed pointer* (often a byte offset about to be scaled)
 
@@ -186,10 +192,11 @@ bundle and each bridge-only bundle must never print it.
   name that holds or takes f32 comes with its `_bhv64_` twin. Every tier module, `_shared.cyr` and `_data.cyr` is in a
   `[lib…]` bundle.
 - **f32 conventions** (they keep the transform mechanical):
-  - every float literal is `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern. A bare
-    decimal may initialize, be assigned to or be passed for a typed f32 (the compiler rounds it through binary64, as
-    `f32_from` does); right of an operator, or returned by an `# f32` fn, it is `f32_from(<decimal>)`. Bit patterns
-    are generated (`src/constants.cyr`), never a hex literal in a tier module or its suite;
+  - every float literal is `f32_from(<decimal>)` (a decimal with its point: `f32_from(7.0)`, never `f32_from(7)`,
+    which is 0), a typed `f32` local or global, or a generated bit pattern. A bare decimal may initialize, be
+    assigned to or be passed for a typed f32 (the compiler rounds it through binary64, as `f32_from` does); right of
+    an operator, or returned by an `# f32` fn, it is `f32_from(<decimal>)`. Bit patterns are generated
+    (`src/constants.cyr`), never a hex literal in a tier module or its suite;
   - every f32 result is returned as its bits in an `i64` (Cyrius refuses `: f32` return types), and every caller binds
     it with `var r: f32 = …`. The `# f32` marker ends a one-line signature (`fn …(…): i64 {  # f32`), in suites,
     benches and fuzz harnesses too: an unmarked helper's f32 result is beyond `gen_f64.py`'s sight;
@@ -203,7 +210,11 @@ bundle and each bridge-only bundle must never print it.
   - the f64 islands are written in f64 from the start and call the f64 tier's own names, which the transform never
     renames. Rust's `as f64` / `as f32` between an island and f32 code are an exact widen and a round-to-nearest
     narrow, the only crossings an f32-tier module may write;
-  - names are `bhv_` / `Bhv` / float `BHV_`; enum members, error codes and integer constants are shared `BHV_*` (D4).
+  - names are `bhv_` / `Bhv` / float `BHV_`; enum members, error codes and integer constants are shared `BHV_*` (D4);
+  - a tier module's comments never use the bare word `f32` where the twin's `f64` would be false (an island's "Rust's
+    `as f32`", "has no f32"): `gen_f64.py` rewrites the word in comments too (an open finding);
+  - an f32 local's 8-byte slot keeps the whole word it was given (a boxed word's upper bits, an integer product);
+    arithmetic reads its low 32 bits and writes a clean word (P0-12.09, P0-11.01).
 - **f32 hygiene.** An f32 left operand reads its right operand's low 32 bits: `x * 0.5` is 0 and only warns. Write
   `x * f32_from(0.5)` or use a typed f32. Never `const K: f32` (refused); use a typed global `var`.
 - **Comparisons too, and silently.** `x < 0.5` on an f32 `x` compares against the f64 literal's low 32 bits (+0), with
@@ -220,15 +231,28 @@ bundle and each bridge-only bundle must never print it.
     f64;
   - an untyped `var u = …;` of anything but a name, a field, a float const or a `: f64` call (`-x`, `(x)`, `v[i]`,
     `*v`, `a * b`, a builtin's result): `u` is an integer;
-  - `%` on a float, and a truth test of one (below).
+  - `%` on a float, and a truth test of one (below);
+  - an integer into a float slot keeps the integer's bits: an integer variable (`var e: f64 = n`, `e = n`, `g(n)`
+    for an f64 or f32 parameter, `p.s = n`, `S { .., n, .. }`, `v[0] = n`, `*v = n`, `return n` from a `: f64` or
+    `# f32` fn); a value the diagnostic does not judge (`(7)`, `3 + 4`, `-K`, a literal, its negation or a const of
+    magnitude 2^52 or more); a literal returned from a `: f64` fn or stored through a `*f64`'s `*v`; a literal passed
+    to a builtin's float parameter (`f64_sqrt(4)` is 2^-536, `f64_floor(7)` is +0; `f64_from(7)`, whose parameter is
+    an integer, is 7.0) (P0F-07, P0F-08). **`gen_f64.py` does not refuse these yet** (an open finding; it refuses a
+    literal returned from an `# f32` fn, a literal passed to an f32 builtin (`f32_from(7)`, `f32_to(7)`), and any hex
+    literal): convert at every crossing, with `f64_from(n)` for an f64 and `_bhv_of_int(n)` (Rust's `n as f32`) for an
+    f32. Never `f32_from(n)`: it reads the integer's bits as a binary64, so `f32_from(7)` is 0 (P0F-07.38–.40);
+    `gen_f64.py` refuses it.
+
+  `gen_f64.py --check` sees an integer only where it is declared `: i64` or is an integer const, enum member, literal
+  or integer chain: an untyped integer parameter (`fn _bhv_powi(x: f32, n)`) escapes every rule above. Until that
+  finding is fixed, declare integer parameters `: i64` in tier modules.
 
   Some forms do warn (port-parity.md §9), and `gen_f64.py --check` refuses them too. Arithmetic warns when its right
   operand's type is not its left's, literal or not (`x + 0.25`, `x + n`, `d + n`, `x < 0.5 * a`); an integer left of
   an f32 (`n * x`) is the silent exception. A comparison warns when an f64 stands left of a non-f64 (`d < 1`,
   `0.5 < x`, `d < x`; `d < 0` is silent) or an integer left of an f64 (`n < d`). A `*f64`'s deref is an integer
   operand, so `*v < h`, `*v < 0.5` and `*v += a` through one warn and compute on the bits: bind `var y: f64 = *v;`
-  or use `v[0]`. No measured comparison with an f32 left operand warns. Duplicate enum members, globals and structs
-  are silent too (a duplicate fn warns, a duplicate `const` is an error).
+  or use `v[0]`. No measured comparison with an f32 left operand warns. Duplicates: below, under the toolchain facts.
 
 ### Benchmarks and tests
 
@@ -283,34 +307,54 @@ bundle and each bridge-only bundle must never print it.
   never `0 - x` / `2 * x`.
 - Wherever Rust writes a negation `-x`, write unary minus on a typed float, never `0.0 - x`. For x = +0, Rust's `-x`
   is −0 but `0.0 - x` is +0, and a zero's sign shows in class A rows and in JSON.
-- Never put hex in a `const`: it is an integer. Write float bit patterns as a typed `var`.
+- Never put hex in a `const`: it is an integer. Write float bit patterns as a typed `var`. A typed float given an
+  integer literal, hex or decimal, keeps its bits, and warns *an integer stored into an f64/f32 slot* when the literal
+  is nonzero and its value read as a signed i64 has magnitude below 2^52: a positive subnormal's pattern, a negative
+  NaN's from 0xFFF0000000000001 up (0xFFF8000000000000 among them), and into a typed f32 every nonzero binary32
+  pattern. 0 and a magnitude of 2^52 or more (0xFFF0000000000000, −inf's) are silent (P2's `P2_HEX_SUB` facts,
+  P0F-07; an f32's: P0F_07_64). Generated patterns that would warn go through the word idiom (`var y: f64 = _w(bits);`).
 - No exponent notation in literals; it is a compile error at the pin. Generated files write decimals positionally.
 - **Never test a float for truth** (`if (x)`, `!x`, a chain such as `if (a * b)`, a `while` or `for` condition, an
   operand of `&&` / `||` such as `n > 0 && -x`): it tests the raw bits, so −0.0 is true. Compare explicitly.
 - **Never use `%` on float values.** It takes the integer remainder of the bit patterns, silently. Use the port's
   `rem_euclid` (rhythm, circadian).
 
-### Toolchain facts at the pin (plan §1.2; sharira's and jantu's probes at 6.7.18; bhava's P0 re-checks them at M0 part 3)
+### Toolchain facts at the pin (plan §1.2; pinned by probe P0, `scripts/probes/p0_lang.cyr` and `p0_forms.cyr`)
 
 - **`&p.f` is refused** for a field, so a pointer to a nested struct field comes only from a generated address helper,
-  never a byte offset written by hand. **`p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes.**
+  never a byte offset written by hand (the refusal's own advice, `p + 40`, lands 40 records on:
+  I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer). **`p + n` and `p - n` on a typed pointer step
+  `n · sizeof(T)`, not n bytes**, for any integer n (`typed - base` scales `base`); `*T - *T` is an element count; a
+  typed pointer copied into an untyped `var u = p;` steps bytes (P0-01).
 - **`>>` is the logical shift and `>>>` the arithmetic one.** Rust's `u64 >>` is Cyrius `>>`; Rust's `i64 >>` is
   `>>>`. Wrapping `+` / `*` are the low 64 bits, and `/` truncates toward zero, as in Rust.
 - Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles).
-- Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next fn.
-- `#inline` takes only a body that is one `return` expression of at most 32 tokens, with at most 2 parameters and no
-  `*T` parameter; otherwise it is ignored with a warning, which fails the warning-free rule.
+- Never put an attribute (`#must_use`, `#inline`, `#deprecated`) directly before a `var`, `const`, `struct` or
+  `enum`; it attaches to the next fn (P0's `P0_ATTR_*` facts).
+- `#inline` takes a body of at most 32 tokens (`return` + a 30-token expression + `;`, or several statements, returning
+  or not) with no control flow, loop, `var` or `defer`, in a fn of at most 2 parameters with no `*T` or by-value struct
+  parameter and no parameter defaults; otherwise it is ignored with a warning naming the reason, which fails the
+  warning-free rule (P0-07). Whether a taken `#inline` inlined shows only in the build's dead-code note.
 - Never `alloc_reset`.
-- No struct of 8 bytes or less as a `Result` payload (I/2026-11-08). No closures in `src/`, since a captured float is
-  untyped (I/2026-11-15).
+- No struct value of any size as a `Result` payload: an 8-byte one's bytes are read back as an address
+  (I/2026-11-08), and a 16- or 24-byte one keeps only its first word (P0-10). Return a record's pointer.
+- No closures in `src/`: a captured float is untyped (I/2026-11-15), and a captured f32 left of `*` multiplies the bit
+  patterns as integers with no warning (P0-11.01). `gen_f64.py` does not refuse a closure yet (an open finding).
 - Struct fields cannot be arrays. Use consecutive named fields.
 - Generics refuse `f32` as a type argument (I/2026-12-02); that is why the f64 tier is generated, and why `evict_min`
   is one copy per type.
-- Cyrius has one global namespace, and the last duplicate definition wins (I/2026-11-11): every name carries bhava's
-  prefix.
+- Cyrius has one global namespace (I/2026-11-11): every name carries bhava's prefix. Duplicates that agree are silent.
+  Of two conflicting fns, enum members or constant globals the last wins at every use, with a warning; a computed
+  global's earlier initializer still runs. Of two structs the **first** wins: a different layout warns, but the same
+  size with a field's type changed is silent. A duplicate `const`, or a fn of another arity, is refused (P0-09).
+- **Operator levels are not Rust's.** Loosest first: `||`; `&&`; one comparison (a chain is refused); `+ - & | ^`;
+  `* / % << >> >>>`; then the prefixes. So `a & b + c` is `(a & b) + c` and `a + b << c` is `a + (b << c)`, where
+  Rust groups both the other way, and `!` on an integer is logical (Rust's `!n` is Cyrius `~n`). Parenthesize every
+  mix of shift, bit and arithmetic operators when transcribing (P0F-11).
 - Build with `cyrius build`, not raw `cat file | cc5`; the manifest auto-resolves deps. Source files only need project
   includes; no `src/` file includes another (`[lib]` lists them in dependency order).
-- `var buf[N]` = N **bytes**, not N entries.
+- `var buf[N]` = N **bytes** inside a fn, not N entries; at top level a bare `var g[N]` reserves N i64 slots (8N
+  bytes), so a top-level byte buffer is `var g: u8[N]` (P0-02).
 
 ## DO NOT
 

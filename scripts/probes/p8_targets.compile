@@ -1,0 +1,5 @@
+# Probe P8's compile-time facts (scripts/probes/run.sh): its one -D variant builds warning-free for x86_64 ELF. The
+# gate never runs it, and it cannot be a `run` fact, which must exit 0: BHV_P8_EXIT ends the run with exit status 3.
+# It is run by hand on the three targets, as the header of scripts/probes/p8_targets.cyr says.
+facts 1
+clean BHV_P8_EXIT

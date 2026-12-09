@@ -1,0 +1,4 @@
+P0-07.05 #inline fn { a = a + b; b = a * b; return a + b + a; } at (y = 2, 3) = 25
+P0-07.06 y after that call = 2
+P0-07.07 the same fn at (bump(), 1), bump() returning 10 = 33
+P0-07.08 bump()'s calls = 1

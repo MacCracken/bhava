@@ -150,10 +150,11 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
    (`SystemTime::now()` since the Unix epoch, `offset/utc.rs:95–99`), through the stdlib's `clock_epoch_ns()`
    (`lib/chrono.cyr:190`), the call selah makes (`selah/src/annotate.cyr:346`). selah splits the result by truncation
    (`ns / 1000000000`, `ns % 1000000000`); bhava splits it by Euclidean division, so a time before 1970 keeps `nanos`
-   in [0, 10⁹). That one call is all bhava takes from `lib/chrono.cyr`, so `chrono` joins `[deps] stdlib` when
-   `time.cyr` lands at M1b (plan §5 step 3, added 2026-12-07). Its i64 nanoseconds end about 2262, which bounds the
-   clock read, not `BhvTime`. With the system clock before 1970, `Utc::now()` panics ("system time before Unix
-   epoch", `offset/utc.rs:97`) and `bhv_time_now()` returns that time: [ADR 009](009-port-api-divergences.md) row 18.
+   in [0, 10⁹). That one call is all bhava takes from `lib/chrono.cyr`, so `chrono` joins `[deps] stdlib` (plan §5
+   step 3, added 2026-12-07; it joined at M0 part 3b, ahead of `time.cyr` at M1b, so probe P8 measures the clock on the
+   three targets, 2026-12-08). Its i64 nanoseconds end about 2262, which bounds the clock read, not `BhvTime`. With
+   the system clock before 1970, `Utc::now()` panics ("system time before Unix epoch", `offset/utc.rs:97`) and
+   `bhv_time_now()` returns that time: [ADR 009](009-port-api-divergences.md) row 18.
 6. **Golden rows never depend on the clock.** Every function that takes a time carries the golden rows. A function that
    reads the clock carries none and is tested by structure, called between two clock reads `t0` and `t1`. D9's first
    test, "equal its `_at` twin", fits only `stimulate` and `apply_trigger`; the constructors and the five indirect

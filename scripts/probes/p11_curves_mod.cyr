@@ -1,0 +1,105 @@
+# p11_curves_mod.cyr — probe P11's transcription of bhava 2.1.0's curves.rs (rust-old/src/curves.rs, read as text),
+# written as a module of the hand-written tier (port plan §5 step 9; ADR 012 Decision 3). scripts/probes/run.sh
+# writes its twin, build/probes/p11_curves_mod64.cyr, with `scripts/gen_f64.py . --file`
+# (scripts/probes/p11_curves.twin), and scripts/probes/p11_curves.cyr runs both against scripts/probes/p11_curves.py.
+# src/curves.cyr lands at M1a; this file stays a probe.
+#
+# **An f64 island.** Every float in curves.rs is an f64: ExponentialDecay and LogisticCurve hold f64 fields, and every
+# function takes and returns f64. So the whole module is an island written in a tier module's file. It calls the f64
+# tier's own names (`_bhv64_cr_exp`, `_bhv64_is_nan`, `_bhv64_is_finite`, `BHV64_CORE_LN_2`), which gen_f64.py never
+# renames, and its own names (`bhv_*`, `Bhv*`) become `bhv64_*` and `Bhv64*` in the twin, so both tiers compute the
+# same binary64 values. Every value is a typed f64 local, field or parameter; each result is bound to a typed local
+# before it is returned. The comments written in p11_curves_mod.cyr never spell the single-precision type's name:
+# gen_f64.py's comment rule rewrites that word as f64 in the twin, where the prose would then be false.
+#
+# The DecayCurve trait's Cyrius form (M1a decides it for src/curves.cyr): plain functions per curve type. The trait
+# has one implementor, ExponentialDecay, and nothing in rust-old/src but curves.rs names it
+# (rust-old/benches/benchmarks.rs's bench_curves imports it to call `decay_factor`), so its method is the function
+# `bhv_exponential_decay_decay_factor`. Each struct is passed as `*T` and each constructor writes through an out
+# pointer (CLAUDE.md, "Borrow pointers over copies"). JSON (serde, and ExponentialDecay's custom Deserialize, which
+# goes through `new`) is out of P11's scope. 2.1.0 calls no `min`, `max` or `clamp` here, so no NaN-semantic helper
+# of src/mathx.cyr is needed beyond `is_nan` and `is_finite`.
+
+# Exponential decay, `factor = 2^(-elapsed / half_life)`, computed as `e^(-lambda * elapsed)`. half_life is finite
+# and positive; lambda is `ln 2 / half_life`, precomputed. Mirrors `ExponentialDecay` (its fields are private).
+struct BhvExponentialDecay {
+    half_life: f64;
+    lambda: f64;
+}
+
+# The logistic curve `1 / (1 + e^(-steepness * (x - midpoint)))`. Mirrors `LogisticCurve` (its fields are public).
+struct BhvLogisticCurve {
+    midpoint: f64;
+    steepness: f64;
+}
+
+# Writes into *out the decay with half_life, or with 1.0 when half_life is not finite and positive (NaN, ±inf, ±0, a
+# negative), and lambda = ln 2 / that half-life, one binary64 division: +inf for a half-life at or below the subnormal
+# 0x0002c5c85fdf473d (3.85575917890476e-309; probe rows P11-02.15 and .16). Returns 0. Mirrors
+# `ExponentialDecay::new`.
+fn bhv_exponential_decay_new(out: *BhvExponentialDecay, half_life: f64): i64 {
+    var hl: f64 = 1.0;
+    if (_bhv64_is_finite(half_life) == 1 && half_life > 0.0) {
+        hl = half_life;
+    }
+    var lam: f64 = BHV64_CORE_LN_2 / hl;
+    out.half_life = hl;
+    out.lambda = lam;
+    return 0;
+}
+
+# The decay's half-life. Mirrors `ExponentialDecay::half_life`.
+#must_use
+fn bhv_exponential_decay_half_life(d: *BhvExponentialDecay): f64 {
+    var hl: f64 = d.half_life;
+    return hl;
+}
+
+# The decay constant lambda = ln 2 / half_life. Mirrors `ExponentialDecay::lambda`.
+#must_use
+fn bhv_exponential_decay_lambda(d: *BhvExponentialDecay): f64 {
+    var lam: f64 = d.lambda;
+    return lam;
+}
+
+# The fraction remaining after elapsed time units: 1.0 for a NaN or non-positive elapsed, else e^(-lambda * elapsed)
+# (the negation, one binary64 product, then the correctly rounded exp). Mirrors `DecayCurve::decay_factor` for
+# `ExponentialDecay`.
+#must_use
+fn bhv_exponential_decay_decay_factor(d: *BhvExponentialDecay, elapsed: f64): f64 {
+    var one: f64 = 1.0;
+    if (_bhv64_is_nan(elapsed) == 1 || elapsed <= 0.0) {
+        return one;
+    }
+    var lam: f64 = d.lambda;
+    var a: f64 = -lam * elapsed;
+    var r: f64 = _bhv64_cr_exp(a);
+    return r;
+}
+
+# Writes into *out the curve with midpoint and steepness, as given (any value, NaN included). Returns 0. Mirrors
+# `LogisticCurve::new`.
+fn bhv_logistic_curve_new(out: *BhvLogisticCurve, midpoint: f64, steepness: f64): i64 {
+    out.midpoint = midpoint;
+    out.steepness = steepness;
+    return 0;
+}
+
+# The curve at x: `1.0 / (1.0 + (-steepness * (x - midpoint)).exp())`, in that order (a difference, a product with the
+# negated steepness, the correctly rounded exp, a sum and a quotient, each one binary64 rounding), and 0.5 where that
+# is NaN (a NaN input or parameter, inf - inf, 0 * inf). Mirrors `LogisticCurve::evaluate`.
+#must_use
+fn bhv_logistic_curve_evaluate(c: *BhvLogisticCurve, x: f64): f64 {
+    var m: f64 = c.midpoint;
+    var s: f64 = c.steepness;
+    var dx: f64 = x - m;
+    var a: f64 = -s * dx;
+    var e: f64 = _bhv64_cr_exp(a);
+    var den: f64 = 1.0 + e;
+    var v: f64 = 1.0 / den;
+    if (_bhv64_is_nan(v) == 1) {
+        var half: f64 = 0.5;
+        return half;
+    }
+    return v;
+}

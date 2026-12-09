@@ -1,0 +1,24 @@
+# Probe 0's line-end facts (P0-13 in scripts/probes/p0_lang.cyr, which includes this file; port-parity.md §9 "Line
+# ends"). Two lines of _bhv_p0_cr_set below hold a carriage return (CR, 0x0d) with no line feed after it, on purpose:
+# - in the first, the CR ends a `#` comment, and the store after it on the same line feed's line is still comment
+#   text: BHV_P0_CR_A keeps 1;
+# - in the second, the CR stands between two statements outside any comment, where it is whitespace: both stores
+#   run (BHV_P0_CR_B is 3, BHV_P0_CR_C 4).
+# `cyrius fmt --check`, `lint` and `doc --check` accept a lone CR. `fmt --check` refuses a CR LF pair (`cyrius fmt`
+# rewrites it to a lone LF; lint and doc accept it), so the other half of the §9 fact, that a CR LF after a comment
+# hides nothing, cannot live in a checked file and is not pinned here. The file needs `-text` in .gitattributes, as
+# lib/** has, so that git never converts its line ends.
+
+# Starts at 1; the store of 7 that follows a comment's lone CR never runs.
+var BHV_P0_CR_A = 1;
+# Starts at 1; set to 3 by the store before a lone CR outside a comment.
+var BHV_P0_CR_B = 1;
+# Starts at 1; set to 4 by the store after that lone CR.
+var BHV_P0_CR_C = 1;
+
+# Runs the three stores; the comments' text says what each CR does.
+fn _bhv_p0_cr_set(): i64 {
+    # the CR after this comment ends no line, so the store that follows it is comment text    BHV_P0_CR_A = 7;
+    BHV_P0_CR_B = 3;    BHV_P0_CR_C = 4;
+    return 0;
+}

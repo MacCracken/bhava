@@ -1,0 +1,2 @@
+P0-12.13 x * 0.5 at x = 1.5, an f32 x (a warning): the result = 0x00000000
+P0-12.14 x * 0.1 at x = 1.5 (a warning): the result, 1.5 * 0x9999999a as binary32 = 0x99e66667

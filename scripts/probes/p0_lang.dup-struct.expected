@@ -1,0 +1,2 @@
+P0-09.19 sizeof(BhvP0DupS), declared { a; }, then { a; b; } = 8
+P0-09.20 (*BhvP0DupS p) + 1: bytes past p = 8

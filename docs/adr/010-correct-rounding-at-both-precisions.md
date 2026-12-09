@@ -202,13 +202,13 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
      function, not on the code. sharira's P3 (its M0 part 3b, 2026-12-02) walked all 2³² binary32 arguments and found
      none for `exp` and 8 for `ln` (sharira `docs/development/port-parity.md` §6). bhava's own scans (2026-12-07;
      `scripts/oracle/midpoints32.tsv`) walked every binary32 `exp` and `ln` argument through bhava's bundle and found
-     sharira's 8 for `ln` and none for `exp`; `gen.py` makes each a class C golden row, and probe P2 (plan §5 step 9,
-     M0 part 3) commits the scan program.
-   - `powf` takes two arguments, so no scan covers all of it, but both of bhava's sites fix the exponent (binary32
-     0.16 and 1/3). bhava's scan walked every binary32 base at those two exponents (5 midpoints at each), as jantu's P14 scanned every base at each
-     exponent jantu calls `powf` with (jantu `docs/development/port-parity.md` §4.10, its M4, 2026-12-03, for its fast
-     path), and each midpoint became a class C golden row. `cr_verify.py`'s dense MPFR sweep, as sharira's,
-     covers the other pairs. `src/crf32.cyr`'s header says the same.
+     sharira's 8 for `ln` and none for `exp`; `gen.py` makes each a class C golden row. The scan program is probe P2
+     (`scripts/probes/p2_midpoints.cyr`, plan §5 step 9, M0 part 3b).
+   - `powf` takes two arguments, so no scan covers all of it, but both of bhava's sites fix the exponent (binary32 0.16
+     and 1/3). bhava's scan walked every binary32 base at those two exponents (5 midpoints at each), as jantu's P14
+     scanned every base at each exponent jantu calls `powf` with (jantu `docs/development/port-parity.md` §4.10, its M4,
+     2026-12-03, for its fast path), and each midpoint became a class C golden row. `cr_verify.py`'s dense MPFR sweep,
+     as sharira's, covers the other pairs. `src/crf32.cyr`'s header says the same.
    - Plan §5 step 9's P2 row first named sharira's midpoint results for `exp`, `ln`, `pow`, `sin` and `cos`. sharira
      has none for `pow`, and bhava narrows no `sin` or `cos`, so P2 is the `ln` and `powf` scans; the row
      was corrected on 2026-12-07 to say so.

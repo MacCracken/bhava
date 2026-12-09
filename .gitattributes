@@ -3,3 +3,5 @@
 lib/** -text
 # The Unicode extracts are held byte for byte to their sha256s (gen_ucd.py, text_ref.py): a CRLF copy fails.
 scripts/oracle/ucd/** -text
+# Probe P0's line-end facts (P0-13) live in this file's lone CR bytes: a conversion would change what it measures.
+scripts/probes/p0_lang_cr.cyr -text

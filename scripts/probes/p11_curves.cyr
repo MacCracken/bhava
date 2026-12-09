@@ -1,0 +1,644 @@
+# Probe 11 (port plan §5 step 9, P11; ADR 012 Decision 3): scripts/gen_f64.py on a transcription of bhava 2.1.0's
+# curves.rs. scripts/probes/p11_curves_mod.cyr is the module, written as the f32 tier's file; run.sh writes its twin,
+# build/probes/p11_curves_mod64.cyr, with `scripts/gen_f64.py . --file` (scripts/probes/p11_curves.twin) before the
+# build. curves.rs has no f32, so the module is an f64 island throughout. The twin, as generated at M0 part 3, adds a
+# two-line header that names it and differs from the module in its 8 definition lines (2 structs, 6 fns), each name
+# renamed (`bhv_*` to `bhv64_*`, `Bhv*` to `Bhv64*`), and in 1 comment line, where a name is renamed. Its calls to the
+# f64 tier's names (`_bhv64_cr_exp`, `_bhv64_is_nan`, `_bhv64_is_finite`, `BHV64_CORE_LN_2`) are untouched. The
+# module's comments never write the word f32: gen_f64.py's comment rule makes that word f64 in the twin, where
+# "curves.rs has no f32" would read "has no f64". This driver includes the shared files in [lib]'s order, then the
+# module and its twin, so one program holds both tiers. That it builds warning-free shows the two define no fn twice
+# (with an unrenamed copy of the module in the twin's place, the build warns `duplicate fn` 6 times, once per fn; a
+# duplicate struct is silent, as port-parity.md §9 records). It runs every function of both tiers over the grids below
+# and prints, per row, each tier's result and whether their bits are identical, which they must be: both compute in
+# binary64 with the same correctly rounded exp.
+# scripts/probes/p11_curves.py is the reference: the spec's formula in its operation order, each basic operation one
+# binary64 operation and exp MPFR's, so a line matches only when the port's bits are the accurate ones (ADR 008).
+#
+# Each output line is
+#
+#   <id> <function> <arguments> = <f32 tier> <f64 tier> <same>
+#
+# each argument and result a binary64 bit pattern (0x and 16 hex digits), and <same> 1 when the two results' bits are
+# identical, else 0. The ids:
+#   P11-01.nn   ExponentialDecay::new(h).half_life(), for each half-life h of the grid H (26: the spec's values, the
+#               subnormal and overflow edges, and ten that clamp to 1.0: ±0, negatives, ±inf, NaNs);
+#   P11-02.nn   ExponentialDecay::new(h).lambda(), over H: lambda is +inf for 0x0002c5c85fdf473d and below, and
+#               f64::MAX for 0x0002c5c85fdf473e, the least half-life whose lambda is finite;
+#   P11-03.nnn  ExponentialDecay::new(h).decay_factor(t), over H's 16 unclamped half-lives and one NaN (clamped to 1)
+#               crossed with the elapsed times T (24, listed at _bhv_p11_grid_t: the non-positive and NaN ones, which
+#               give 1.0, the spec's 10, 20 and 150, subnormal, underflow and overflow edges, and +inf). e^(-lambda t)
+#               is 0.49999999999999276 of the least subnormal at half-life 1 and t = 1075 (rounded: 0) and
+#               0.5000000000000496 of it at half-life 10 and t = 10750 (rounded: the least subnormal), by Python's
+#               decimal module at 60 digits;
+#   P11-04.nn   LogisticCurve::new(m, s).midpoint, over the pairs MS (16), and
+#   P11-05.nn   its steepness: each field's bits as given, a signaling NaN included;
+#   P11-06.nnn  LogisticCurve::new(m, s).evaluate(x), over MS crossed with X (23, listed at _bhv_p11_grid_x: zeros, a
+#               subnormal, the spec's 0.5, 1, 5 and -5, the rounding of 1 + e^-36 (to 1 + 2^-52) and of 1 + e^-40 (to
+#               1), exp's overflow edge near -709.78, ±1e300, ±inf and NaN);
+#   P11-07.nn   the spec's #[test]s and doc examples (curves.rs), each run on both tiers, as the 0/1 outcome of its
+#               asserts; the two serde round trips are JSON's (M1a), not here.
+# Two grid points tell the correctly rounded exp from the builtin f64_exp (x87 on x86_64, ADR 010), which misrounded
+# 17 of 6,000 arguments in [-40, 34] and 278 of 6,000 in [0.5, 593] on x86_64 ELF: t = 39.592592596300086 with
+# half-life LN_2 (lambda 1, so e^-t) and x = -18.771604938500015 with (m, s) = (0, 1) (e^-x, which 1 / (1 + e)
+# keeps). With f64_exp in place of _bhv64_cr_exp in the module and its twin (gen_f64.py refuses the module), both
+# tiers' results differ from the reference in those 2 rows on x86_64 ELF, and in 12 under qemu-aarch64.
+#
+# No computed result is a NaN (the reference refuses one); P11-04/05 print the inputs' NaN bits, copied (rows
+# P11-04.07 and .16, P11-05.06 and .16; the two .16 are signaling), which every target keeps (measured on all three),
+# so no line depends on a target's generated NaN, and every line is the same on x86_64 ELF, aarch64 and PE: there is
+# no .expected-<target> file, and run.sh compares all three with the reference's output.
+#
+#   bash scripts/probes/run.sh p11_curves                          # the twin, the build and the run on three targets
+#   python3 -I -B scripts/gen_f64.py . --file scripts/probes/p11_curves_mod.cyr build/probes/p11_curves_mod64.cyr
+#   cyrius build scripts/probes/p11_curves.cyr build/probes/p11_curves && ./build/probes/p11_curves
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "scripts/probes/p11_curves_mod.cyr"
+include "build/probes/p11_curves_mod64.cyr"
+
+# The line being built, sent with one write, so a run that stops early (wine can stop writing and still exit 0) loses
+# whole lines, which run.sh counts.
+var BHV_P11_LINE[256];
+var BHV_P11_LEN = 0;
+
+# The grids, as binary64 bit patterns, 8 bytes each: H (26), H3 (17), T (24), MS (16 pairs: m, then s) and X (23).
+var BHV_P11_H[256];
+var BHV_P11_NH = 0;
+var BHV_P11_H3[256];
+var BHV_P11_NH3 = 0;
+var BHV_P11_T[256];
+var BHV_P11_NT = 0;
+var BHV_P11_MS[512];
+var BHV_P11_NMS = 0;
+var BHV_P11_X[256];
+var BHV_P11_NX = 0;
+
+# Returns its argument. A typed float local initialized from a call's result takes the word's bits as they are (P1's
+# idiom), so this makes any binary64 from its bit pattern, NaN payloads and subnormals included, with no diagnostic.
+#must_use
+#pure
+fn _bhv_p11_w(bits): i64 {
+    return bits;
+}
+
+# Stores bits as entry i of the grid at arr and returns i + 1.
+fn _bhv_p11_add(arr, i, bits): i64 {
+    store64(arr + i * 8, bits);
+    return i + 1;
+}
+
+# Entry i of the grid at arr, as its bit pattern.
+#must_use
+fn _bhv_p11_at(arr, i): i64 {
+    return load64(arr + i * 8);
+}
+
+# Fills the half-lives H and H3 (H's first 16 and a NaN).
+fn _bhv_p11_grid_h(): i64 {
+    var a = &BHV_P11_H;
+    var n = 0;
+    n = _bhv_p11_add(a, n, 0x4024000000000000);     # 10, the doc example's and the tests'
+    n = _bhv_p11_add(a, n, 0x4072C00000000000);     # 300, the bench's and the serde test's
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);     # 1, the clamp's value
+    n = _bhv_p11_add(a, n, 0x3FE0000000000000);     # 0.5
+    n = _bhv_p11_add(a, n, 0x3FB999999999999A);     # 0.1
+    n = _bhv_p11_add(a, n, 0x40AC200000000000);     # 3600
+    n = _bhv_p11_add(a, n, 0x40F5180000000000);     # 86400
+    n = _bhv_p11_add(a, n, 0x3FE62E42FEFA39EF);     # LN_2: lambda 1
+    n = _bhv_p11_add(a, n, 0x7FEFFFFFFFFFFFFF);     # f64::MAX: lambda subnormal
+    n = _bhv_p11_add(a, n, 0x7E37E43C8800759C);     # 1e300
+    n = _bhv_p11_add(a, n, 0x01A56E1FC2F8F359);     # 1e-300
+    n = _bhv_p11_add(a, n, 0x0010000000000000);     # 2^-1022, the least normal
+    n = _bhv_p11_add(a, n, 0x000FFFFFFFFFFFFF);     # the greatest subnormal
+    n = _bhv_p11_add(a, n, 0x0002C5C85FDF473E);     # the least half-life whose lambda is finite (f64::MAX)
+    n = _bhv_p11_add(a, n, 0x0002C5C85FDF473D);     # the next below it: lambda +inf
+    n = _bhv_p11_add(a, n, 0x0000000000000001);     # the least subnormal: lambda +inf
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # the rest are clamped to 1: +0
+    n = _bhv_p11_add(a, n, 0x8000000000000000);     # -0
+    n = _bhv_p11_add(a, n, 0xC014000000000000);     # -5, the test's
+    n = _bhv_p11_add(a, n, 0xFFEFFFFFFFFFFFFF);     # -f64::MAX
+    n = _bhv_p11_add(a, n, 0x8000000000000001);     # the least negative subnormal
+    n = _bhv_p11_add(a, n, 0x7FF0000000000000);     # +inf
+    n = _bhv_p11_add(a, n, 0xFFF0000000000000);     # -inf
+    n = _bhv_p11_add(a, n, 0x7FF8000000000000);     # NaN, the test's
+    n = _bhv_p11_add(a, n, 0xFFF8000000000000);     # -NaN
+    n = _bhv_p11_add(a, n, 0x7FF0000000000001);     # a signaling NaN
+    BHV_P11_NH = n;
+    var i = 0;
+    while (i < 16) {
+        i = _bhv_p11_add(&BHV_P11_H3, i, _bhv_p11_at(a, i));
+    }
+    BHV_P11_NH3 = _bhv_p11_add(&BHV_P11_H3, i, 0x7FF8000000000000);
+    return 0;
+}
+
+# Fills the elapsed times T.
+fn _bhv_p11_grid_t(): i64 {
+    var a = &BHV_P11_T;
+    var n = 0;
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # +0: 1
+    n = _bhv_p11_add(a, n, 0x8000000000000000);     # -0: 1
+    n = _bhv_p11_add(a, n, 0xC014000000000000);     # -5: 1, the test's
+    n = _bhv_p11_add(a, n, 0xFFF0000000000000);     # -inf: 1
+    n = _bhv_p11_add(a, n, 0x7FF8000000000000);     # NaN: 1, the audit test's
+    n = _bhv_p11_add(a, n, 0x7FF0000000000001);     # a signaling NaN: 1
+    n = _bhv_p11_add(a, n, 0x0000000000000001);     # the least subnormal
+    n = _bhv_p11_add(a, n, 0x01A56E1FC2F8F359);     # 1e-300
+    n = _bhv_p11_add(a, n, 0x3FB999999999999A);     # 0.1
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);     # 1
+    n = _bhv_p11_add(a, n, 0x4014000000000000);     # 5
+    n = _bhv_p11_add(a, n, 0x4024000000000000);     # 10
+    n = _bhv_p11_add(a, n, 0x4034000000000000);     # 20
+    n = _bhv_p11_add(a, n, 0x4062C00000000000);     # 150, the bench's
+    n = _bhv_p11_add(a, n, 0x4043CBDA12FE7AF5);     # 39.592592596300086: f64_exp misrounds e^-t (header)
+    n = _bhv_p11_add(a, n, 0x408F400000000000);     # 1000
+    n = _bhv_p11_add(a, n, 0x408FF00000000000);     # 1022: with half-life 1, near 2^-1022
+    n = _bhv_p11_add(a, n, 0x4090C80000000000);     # 1074: near the least subnormal
+    n = _bhv_p11_add(a, n, 0x4090CC0000000000);     # 1075: with half-life 1, just below half of it: 0
+    n = _bhv_p11_add(a, n, 0x4090D00000000000);     # 1076
+    n = _bhv_p11_add(a, n, 0x40C4FF0000000000);     # 10750: with half-life 10, just above half of it
+    n = _bhv_p11_add(a, n, 0x7E37E43C8800759C);     # 1e300
+    n = _bhv_p11_add(a, n, 0x7FEFFFFFFFFFFFFF);     # f64::MAX
+    n = _bhv_p11_add(a, n, 0x7FF0000000000000);     # +inf: 0
+    BHV_P11_NT = n;
+    return 0;
+}
+
+# Fills the (midpoint, steepness) pairs MS, two entries each.
+fn _bhv_p11_grid_ms(): i64 {
+    var a = &BHV_P11_MS;
+    var n = 0;
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, 4): the doc example's, the bench's and the tests'
+    n = _bhv_p11_add(a, n, 0x4010000000000000);
+    n = _bhv_p11_add(a, n, 0x4014000000000000);     # (5, 2): the shifted-midpoint test's
+    n = _bhv_p11_add(a, n, 0x4000000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, 1): the shallow curve
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, 10): the steep curve
+    n = _bhv_p11_add(a, n, 0x4024000000000000);
+    n = _bhv_p11_add(a, n, 0x4008000000000000);     # (3, 2.5): the serde test's
+    n = _bhv_p11_add(a, n, 0x4004000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, NaN): the audit test's
+    n = _bhv_p11_add(a, n, 0x7FF8000000000000);
+    n = _bhv_p11_add(a, n, 0x7FF8000000000000);     # (NaN, 4)
+    n = _bhv_p11_add(a, n, 0x4010000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, +0): -s is -0
+    n = _bhv_p11_add(a, n, 0x0000000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, -0): -s is +0
+    n = _bhv_p11_add(a, n, 0x8000000000000000);
+    n = _bhv_p11_add(a, n, 0x8000000000000000);     # (-0, -2): falling
+    n = _bhv_p11_add(a, n, 0xC000000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, +inf)
+    n = _bhv_p11_add(a, n, 0x7FF0000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, -inf)
+    n = _bhv_p11_add(a, n, 0xFFF0000000000000);
+    n = _bhv_p11_add(a, n, 0x7FF0000000000000);     # (+inf, 1)
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);
+    n = _bhv_p11_add(a, n, 0xFFF0000000000000);     # (-inf, 1)
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # (0, 1e300)
+    n = _bhv_p11_add(a, n, 0x7E37E43C8800759C);
+    n = _bhv_p11_add(a, n, 0x7FF0000000000001);     # (sNaN, -sNaN): copied as they are
+    n = _bhv_p11_add(a, n, 0xFFF0000000000001);
+    BHV_P11_NMS = n / 2;
+    return 0;
+}
+
+# Fills the x values X.
+fn _bhv_p11_grid_x(): i64 {
+    var a = &BHV_P11_X;
+    var n = 0;
+    n = _bhv_p11_add(a, n, 0x0000000000000000);     # +0
+    n = _bhv_p11_add(a, n, 0x8000000000000000);     # -0
+    n = _bhv_p11_add(a, n, 0x0000000000000001);     # the least subnormal
+    n = _bhv_p11_add(a, n, 0x3FE0000000000000);     # 0.5, the bench's
+    n = _bhv_p11_add(a, n, 0x3FF0000000000000);     # 1, the steepness test's
+    n = _bhv_p11_add(a, n, 0xBFF0000000000000);     # -1
+    n = _bhv_p11_add(a, n, 0x4008000000000000);     # 3
+    n = _bhv_p11_add(a, n, 0x4014000000000000);     # 5, the tests'
+    n = _bhv_p11_add(a, n, 0xC014000000000000);     # -5, the tests'
+    n = _bhv_p11_add(a, n, 0x4034000000000000);     # 20
+    n = _bhv_p11_add(a, n, 0x4042000000000000);     # 36: 1 + e^-36 rounds to 1 + 2^-52
+    n = _bhv_p11_add(a, n, 0x4044000000000000);     # 40: 1 + e^-40 rounds to 1
+    n = _bhv_p11_add(a, n, 0xC044000000000000);     # -40
+    n = _bhv_p11_add(a, n, 0xC032C587E6B84A27);     # -18.771604938500015: f64_exp misrounds e^-x (header)
+    n = _bhv_p11_add(a, n, 0xC0862E0000000000);     # -709.75: e^709.75 finite, a subnormal quotient
+    n = _bhv_p11_add(a, n, 0xC0862E6666666666);     # -709.8: e^709.8 overflows, 0
+    n = _bhv_p11_add(a, n, 0xC08749999999999A);     # -745.2
+    n = _bhv_p11_add(a, n, 0x7E37E43C8800759C);     # 1e300
+    n = _bhv_p11_add(a, n, 0xFE37E43C8800759C);     # -1e300
+    n = _bhv_p11_add(a, n, 0x7FEFFFFFFFFFFFFF);     # f64::MAX
+    n = _bhv_p11_add(a, n, 0x7FF0000000000000);     # +inf
+    n = _bhv_p11_add(a, n, 0xFFF0000000000000);     # -inf
+    n = _bhv_p11_add(a, n, 0x7FF8000000000000);     # NaN
+    BHV_P11_NX = n;
+    return 0;
+}
+
+# ── the line ──
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long text is cut, never overflows.
+fn _bhv_p11_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P11_LEN >= 200) { return 0; }
+        store8(&BHV_P11_LINE + BHV_P11_LEN, load8(s + i));
+        BHV_P11_LEN = BHV_P11_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends v's 16 lowercase hex digits (a binary64 bit pattern).
+fn _bhv_p11_hex(v): i64 {
+    var k = 15;
+    while (k >= 0) {
+        var d = (v >> (k * 4)) & 0xF;
+        var c = 48 + d;
+        if (d >= 10) { c = 87 + d; }
+        store8(&BHV_P11_LINE + BHV_P11_LEN, c);
+        BHV_P11_LEN = BHV_P11_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends v (0 <= v < 10^nd) in nd decimal digits, zero-padded.
+fn _bhv_p11_dec(v, nd): i64 {
+    var k = nd - 1;
+    while (k >= 0) {
+        store8(&BHV_P11_LINE + BHV_P11_LEN + k, 48 + v % 10);
+        v = v / 10;
+        k = k - 1;
+    }
+    BHV_P11_LEN = BHV_P11_LEN + nd;
+    return 0;
+}
+
+# Starts a line with `P11-<g>.<n> <what>`: g in 2 decimal digits, n in nd.
+fn _bhv_p11_open(g, n, nd, what): i64 {
+    BHV_P11_LEN = 0;
+    _bhv_p11_put("P11-");
+    _bhv_p11_dec(g, 2);
+    _bhv_p11_put(".");
+    _bhv_p11_dec(n, nd);
+    _bhv_p11_put(" ");
+    _bhv_p11_put(what);
+    return 0;
+}
+
+# Appends ` <name>=0x<16 hex digits>` for one argument's bit pattern.
+fn _bhv_p11_arg(name, bits): i64 {
+    _bhv_p11_put(" ");
+    _bhv_p11_put(name);
+    _bhv_p11_put("=0x");
+    _bhv_p11_hex(bits);
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhv_p11_close(): i64 {
+    store8(&BHV_P11_LINE + BHV_P11_LEN, 10);
+    print(&BHV_P11_LINE, BHV_P11_LEN + 1);
+    return 0;
+}
+
+# Ends a row with ` = <a> <b> <same>`: the two tiers' results' bit patterns, and 1 when they are identical, else 0.
+fn _bhv_p11_res(a: f64, b: f64): i64 {
+    var ba = load64(&a);
+    var bb = load64(&b);
+    _bhv_p11_put(" = 0x");
+    _bhv_p11_hex(ba);
+    _bhv_p11_put(" 0x");
+    _bhv_p11_hex(bb);
+    if (ba == bb) { _bhv_p11_put(" 1"); } else { _bhv_p11_put(" 0"); }
+    _bhv_p11_close();
+    return 0;
+}
+
+# ── each function in one tier: 32 runs the module's names (bhv_*), 64 its twin's (bhv64_*) ──
+
+# ExponentialDecay::new(h).half_life().
+#must_use
+fn _bhv_p11_half_life(tier, h: f64): f64 {
+    var d: BhvExponentialDecay;
+    var d64: Bhv64ExponentialDecay;
+    if (tier == 64) {
+        bhv64_exponential_decay_new(&d64, h);
+        var r64: f64 = bhv64_exponential_decay_half_life(&d64);
+        return r64;
+    }
+    bhv_exponential_decay_new(&d, h);
+    var r: f64 = bhv_exponential_decay_half_life(&d);
+    return r;
+}
+
+# ExponentialDecay::new(h).lambda().
+#must_use
+fn _bhv_p11_lambda(tier, h: f64): f64 {
+    var d: BhvExponentialDecay;
+    var d64: Bhv64ExponentialDecay;
+    if (tier == 64) {
+        bhv64_exponential_decay_new(&d64, h);
+        var r64: f64 = bhv64_exponential_decay_lambda(&d64);
+        return r64;
+    }
+    bhv_exponential_decay_new(&d, h);
+    var r: f64 = bhv_exponential_decay_lambda(&d);
+    return r;
+}
+
+# ExponentialDecay::new(h).decay_factor(t).
+#must_use
+fn _bhv_p11_decay(tier, h: f64, t: f64): f64 {
+    var d: BhvExponentialDecay;
+    var d64: Bhv64ExponentialDecay;
+    if (tier == 64) {
+        bhv64_exponential_decay_new(&d64, h);
+        var r64: f64 = bhv64_exponential_decay_decay_factor(&d64, t);
+        return r64;
+    }
+    bhv_exponential_decay_new(&d, h);
+    var r: f64 = bhv_exponential_decay_decay_factor(&d, t);
+    return r;
+}
+
+# LogisticCurve::new(m, s)'s field: its midpoint when field is 0, else its steepness.
+#must_use
+fn _bhv_p11_field(tier, m: f64, s: f64, field): f64 {
+    var c: BhvLogisticCurve;
+    var c64: Bhv64LogisticCurve;
+    if (tier == 64) {
+        bhv64_logistic_curve_new(&c64, m, s);
+        var m64: f64 = c64.midpoint;
+        var s64: f64 = c64.steepness;
+        if (field == 0) { return m64; }
+        return s64;
+    }
+    bhv_logistic_curve_new(&c, m, s);
+    var m32: f64 = c.midpoint;
+    var s32: f64 = c.steepness;
+    if (field == 0) { return m32; }
+    return s32;
+}
+
+# LogisticCurve::new(m, s).evaluate(x).
+#must_use
+fn _bhv_p11_evaluate(tier, m: f64, s: f64, x: f64): f64 {
+    var c: BhvLogisticCurve;
+    var c64: Bhv64LogisticCurve;
+    if (tier == 64) {
+        bhv64_logistic_curve_new(&c64, m, s);
+        var r64: f64 = bhv64_logistic_curve_evaluate(&c64, x);
+        return r64;
+    }
+    bhv_logistic_curve_new(&c, m, s);
+    var r: f64 = bhv_logistic_curve_evaluate(&c, x);
+    return r;
+}
+
+# ── the rows ──
+
+# P11-01 and P11-02: half_life and lambda over H.
+fn _bhv_p11_new_rows(): i64 {
+    var g = 1;
+    while (g <= 2) {
+        var i = 0;
+        while (i < BHV_P11_NH) {
+            var hb = _bhv_p11_at(&BHV_P11_H, i);
+            var h: f64 = _bhv_p11_w(hb);
+            if (g == 1) {
+                _bhv_p11_open(g, i + 1, 2, "half_life");
+                _bhv_p11_arg("h", hb);
+                var a: f64 = _bhv_p11_half_life(32, h);
+                var b: f64 = _bhv_p11_half_life(64, h);
+                _bhv_p11_res(a, b);
+            } else {
+                _bhv_p11_open(g, i + 1, 2, "lambda");
+                _bhv_p11_arg("h", hb);
+                var la: f64 = _bhv_p11_lambda(32, h);
+                var lb: f64 = _bhv_p11_lambda(64, h);
+                _bhv_p11_res(la, lb);
+            }
+            i = i + 1;
+        }
+        g = g + 1;
+    }
+    return 0;
+}
+
+# P11-03: decay_factor over H3 x T.
+fn _bhv_p11_decay_rows(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < BHV_P11_NH3) {
+        var hb = _bhv_p11_at(&BHV_P11_H3, i);
+        var h: f64 = _bhv_p11_w(hb);
+        var j = 0;
+        while (j < BHV_P11_NT) {
+            var tb = _bhv_p11_at(&BHV_P11_T, j);
+            var t: f64 = _bhv_p11_w(tb);
+            n = n + 1;
+            _bhv_p11_open(3, n, 3, "decay_factor");
+            _bhv_p11_arg("h", hb);
+            _bhv_p11_arg("t", tb);
+            var a: f64 = _bhv_p11_decay(32, h, t);
+            var b: f64 = _bhv_p11_decay(64, h, t);
+            _bhv_p11_res(a, b);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P11-04 and P11-05: midpoint and steepness over MS.
+fn _bhv_p11_field_rows(): i64 {
+    var field = 0;
+    while (field <= 1) {
+        var i = 0;
+        while (i < BHV_P11_NMS) {
+            var mb = _bhv_p11_at(&BHV_P11_MS, 2 * i);
+            var sb = _bhv_p11_at(&BHV_P11_MS, 2 * i + 1);
+            var m: f64 = _bhv_p11_w(mb);
+            var s: f64 = _bhv_p11_w(sb);
+            if (field == 0) {
+                _bhv_p11_open(4, i + 1, 2, "midpoint");
+            } else {
+                _bhv_p11_open(5, i + 1, 2, "steepness");
+            }
+            _bhv_p11_arg("m", mb);
+            _bhv_p11_arg("s", sb);
+            var a: f64 = _bhv_p11_field(32, m, s, field);
+            var b: f64 = _bhv_p11_field(64, m, s, field);
+            _bhv_p11_res(a, b);
+            i = i + 1;
+        }
+        field = field + 1;
+    }
+    return 0;
+}
+
+# P11-06: evaluate over MS x X.
+fn _bhv_p11_evaluate_rows(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < BHV_P11_NMS) {
+        var mb = _bhv_p11_at(&BHV_P11_MS, 2 * i);
+        var sb = _bhv_p11_at(&BHV_P11_MS, 2 * i + 1);
+        var m: f64 = _bhv_p11_w(mb);
+        var s: f64 = _bhv_p11_w(sb);
+        var j = 0;
+        while (j < BHV_P11_NX) {
+            var xb = _bhv_p11_at(&BHV_P11_X, j);
+            var x: f64 = _bhv_p11_w(xb);
+            n = n + 1;
+            _bhv_p11_open(6, n, 3, "evaluate");
+            _bhv_p11_arg("m", mb);
+            _bhv_p11_arg("s", sb);
+            _bhv_p11_arg("x", xb);
+            var a: f64 = _bhv_p11_evaluate(32, m, s, x);
+            var b: f64 = _bhv_p11_evaluate(64, m, s, x);
+            _bhv_p11_res(a, b);
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── P11-07: the spec's #[test]s and doc examples, in one tier; 1 when every assert holds, else 0 ──
+
+# 1 when |a - b| < tol, Rust's `(a - b).abs() < tol`.
+#must_use
+fn _bhv_p11_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = _bhv64_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The test `tn` (1 to 15, in P11-07's order) in one tier.
+#must_use
+fn _bhv_p11_spec(tier, tn): i64 {
+    var tol: f64 = 0.0000000001;
+    var zero: f64 = 0.0;
+    var one: f64 = 1.0;
+    var half: f64 = 0.5;
+    var ten: f64 = 10.0;
+    var four: f64 = 4.0;
+    var five: f64 = 5.0;
+    var nan: f64 = _bhv64_nan();
+    var f0: f64 = _bhv_p11_decay(tier, ten, zero);
+    var f10: f64 = _bhv_p11_decay(tier, ten, ten);
+    var f20: f64 = _bhv_p11_decay(tier, ten, 20.0);
+    var e0: f64 = _bhv_p11_evaluate(tier, zero, four, zero);
+    var e5: f64 = _bhv_p11_evaluate(tier, zero, four, five);
+    var em5: f64 = _bhv_p11_evaluate(tier, zero, four, -5.0);
+    var ok0 = _bhv_p11_near(f0, one, tol);
+    var ok10 = _bhv_p11_near(f10, half, tol);
+    var ok20 = _bhv_p11_near(f20, 0.25, tol);
+    var oke0 = _bhv_p11_near(e0, half, tol);
+    var oke5 = 0;
+    if (e5 > 0.99) { oke5 = 1; }
+    var okem5 = 0;
+    if (em5 < 0.01) { okem5 = 1; }
+    if (tn == 1) { return ok0 & ok10 & ok20; }               # the ExponentialDecay doc example
+    if (tn == 2) { return oke0 & oke5 & okem5; }            # the LogisticCurve doc example
+    if (tn == 3) { return ok0; }                            # exponential_no_elapsed
+    if (tn == 4) { return ok10; }                           # exponential_half_life
+    if (tn == 5) { return ok20; }                           # exponential_two_half_lives
+    if (tn == 6) {                                          # exponential_negative_elapsed
+        var fm5: f64 = _bhv_p11_decay(tier, ten, -5.0);
+        return _bhv_p11_near(fm5, one, tol);
+    }
+    if (tn == 7) {                                          # exponential_invalid_half_life_clamped
+        var h0: f64 = _bhv_p11_half_life(tier, zero);
+        var hm5: f64 = _bhv_p11_half_life(tier, -5.0);
+        var hn: f64 = _bhv_p11_half_life(tier, nan);
+        if (h0 == one && hm5 == one && hn == one) { return 1; }
+        return 0;
+    }
+    if (tn == 8) {                                          # exponential_lambda
+        var lam: f64 = _bhv_p11_lambda(tier, ten);
+        var want: f64 = BHV64_CORE_LN_2 / ten;
+        return _bhv_p11_near(lam, want, 0.000000000000001);
+    }
+    if (tn == 9) { return oke0; }                           # logistic_midpoint
+    if (tn == 10) { return oke5; }                          # logistic_far_positive
+    if (tn == 11) { return okem5; }                         # logistic_far_negative
+    if (tn == 12) {                                         # logistic_shifted_midpoint
+        var es: f64 = _bhv_p11_evaluate(tier, five, 2.0, five);
+        return _bhv_p11_near(es, half, tol);
+    }
+    if (tn == 13) {                                         # logistic_steepness_effect
+        var steep: f64 = _bhv_p11_evaluate(tier, zero, ten, one);
+        var shallow: f64 = _bhv_p11_evaluate(tier, zero, one, one);
+        if (steep > shallow) { return 1; }
+        return 0;
+    }
+    if (tn == 14) {                                         # audit_decay_factor_nan_elapsed_is_one
+        var fn1: f64 = _bhv_p11_decay(tier, ten, nan);
+        if (fn1 == one) { return 1; }
+        return 0;
+    }
+    var en: f64 = _bhv_p11_evaluate(tier, zero, nan, one);  # audit_logistic_nan_is_midpoint
+    if (en == half) { return 1; }
+    return 0;
+}
+
+# The P11-07 rows.
+fn _bhv_p11_spec_rows(): i64 {
+    var k = 0;
+    while (k < 15) {
+        var tn = k + 1;
+        var name = "audit_logistic_nan_is_midpoint";
+        if (tn == 1) { name = "doc_exponential_decay"; }
+        if (tn == 2) { name = "doc_logistic_curve"; }
+        if (tn == 3) { name = "exponential_no_elapsed"; }
+        if (tn == 4) { name = "exponential_half_life"; }
+        if (tn == 5) { name = "exponential_two_half_lives"; }
+        if (tn == 6) { name = "exponential_negative_elapsed"; }
+        if (tn == 7) { name = "exponential_invalid_half_life_clamped"; }
+        if (tn == 8) { name = "exponential_lambda"; }
+        if (tn == 9) { name = "logistic_midpoint"; }
+        if (tn == 10) { name = "logistic_far_positive"; }
+        if (tn == 11) { name = "logistic_far_negative"; }
+        if (tn == 12) { name = "logistic_shifted_midpoint"; }
+        if (tn == 13) { name = "logistic_steepness_effect"; }
+        if (tn == 14) { name = "audit_decay_factor_nan_elapsed_is_one"; }
+        var a = _bhv_p11_spec(32, tn);
+        var b = _bhv_p11_spec(64, tn);
+        _bhv_p11_open(7, tn, 2, name);
+        _bhv_p11_put(" = ");
+        _bhv_p11_dec(a, 1);
+        _bhv_p11_put(" ");
+        _bhv_p11_dec(b, 1);
+        if (a == b) { _bhv_p11_put(" 1"); } else { _bhv_p11_put(" 0"); }
+        _bhv_p11_close();
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Runs every group in order; returns 0.
+fn main(): i64 {
+    _bhv_p11_grid_h();
+    _bhv_p11_grid_t();
+    _bhv_p11_grid_ms();
+    _bhv_p11_grid_x();
+    _bhv_p11_new_rows();
+    _bhv_p11_decay_rows();
+    _bhv_p11_field_rows();
+    _bhv_p11_evaluate_rows();
+    _bhv_p11_spec_rows();
+    return 0;
+}
+
+var BHV_P11_RC = main();
+sys_exit_group(BHV_P11_RC);

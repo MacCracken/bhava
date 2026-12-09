@@ -1,0 +1,1509 @@
+# Probe 0, part one (port plan §5 step 9, P0): the Cyrius 6.7.18 language facts bhava's port rests on, as CLAUDE.md
+# lists them under "Toolchain facts at the pin" and in the f32 conventions, kept as regression probes so that a
+# toolchain change which moves one shows. The mixed-precision operand forms (port-parity.md §9) are p0_forms.cyr's.
+# The operator semantics are P1's (scripts/probes/p1_math.cyr), cited here and not repeated: `>>` logical and `>>>`
+# arithmetic (P1-27), wrapping i64 `+` and `*` (P1-09), integer `/` and `%` truncating toward zero (P1-36), narrow
+# integer slots (P1-08), a literal at a binary32 midpoint (P1-39.27-.28). Each output line is
+#
+#   <id> <description> = <value>
+#
+# <id> is P0-NN.nn: the group P0-NN below and the fact's number in it. <value> is a signed decimal integer, a binary32
+# pattern as 0x and 8 hex digits, or a binary64 pattern or a whole 64-bit word as 0x and 16 hex digits. A claim line,
+# `<id> claim: <description> = ok`, states a fact the port relies on: the probe prints FAILED for one that fails,
+# counts it, and exits 1. The other lines pin what the toolchain does now, wrong results included, so that a fix shows
+# as a changed line against scripts/probes/p0_lang.expected. The last line counts the failed claims. Every line is the
+# same on x86_64 ELF, aarch64 (qemu) and PE (wine): where a measurement differs by target (the stack frame's layout,
+# in P0-02), the line is a claim that holds on all three.
+#
+# The groups, and the CLAUDE.md rule each one backs:
+#   P0-01  typed pointer arithmetic: "`p + n` on a typed pointer steps `n · sizeof(T)`, not n bytes", and so does
+#          `p - n`, for any integer n: a variable, or an untyped address, which is scaled too (P0_PTR_SUB);
+#   P0-02  "`var buf[N]` = N bytes, not N entries": true in a fn, but a top-level bare `var g[N]` reserves N i64
+#          slots (8N bytes); "a float's byte size is `sizeof(f32)`", "floats live in element-typed arrays";
+#   P0-03  struct layouts (f32, f64 and i64 fields packed, nested structs inline); "Struct fields cannot be arrays.
+#          Use consecutive named fields";
+#   P0-04  "`&p.f` is refused for a field, so a pointer to a nested struct field comes only from a generated address
+#          helper"; the refusal's advice, read as `p + 40` on a typed pointer, scales
+#          (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer);
+#   P0-05  "Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles)";
+#   P0-06  "Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next
+#          fn" (compile facts only): a `struct` or an `enum` passes it on too;
+#   P0-07  "`#inline` takes only a body that is one `return` expression of at most 32 tokens, with at most 2
+#          parameters and no `*T` parameter": the limit is 32 body tokens (`return`, a 30-token expression and `;`,
+#          or several statements), and any body with no control flow, loop, `var` or `defer` is taken, returning or
+#          not; a struct parameter or a parameter default has it ignored too (compile facts; the accepted fns run);
+#   P0-08  refused: `fn f(): f32`, `const K: f32`, exponent notation, a per-item `private fn`, `f32` as a generic type
+#          argument (I/2026-12-02); `public fn` and an `f64` type argument compile;
+#   P0-09  "Cyrius has one global namespace, and the last duplicate definition wins (I/2026-11-11)"; "Duplicate enum
+#          members, globals and structs are silent too (a duplicate fn warns, a duplicate `const` is an error)":
+#          they are silent when they agree, or when either of a global's initializers is computed, and conflicting
+#          ones warn, but for a struct whose 8-byte field changes type between i64 and f64, every name, size and
+#          offset kept: that is silent (P0_DUP_STRUCT_TYPE). The last fn, constant global and enum member wins for
+#          every use, one written before the second definition included, while of two structs the first wins, its
+#          field types included; an earlier computed initializer still runs;
+#   P0-10  "No struct of 8 bytes or less as a `Result` payload (I/2026-11-08)": the 16- and 24-byte structs
+#          measured fare no better, their payload being their first word alone, which a struct bound to it reads
+#          through as an address;
+#   P0-11  "No closures in `src/`, since a captured float is untyped (I/2026-11-15)": a captured f32 left of `*`
+#          multiplies the bit patterns as integers with no warning at all, the whole 64-bit product landing in the
+#          f32's slot; a captured f64 there does the same, with a warning;
+#   P0-12  the f32 conventions: a bare decimal that initializes, is assigned to or is passed for a typed f32 rounds
+#          through binary64, as f32_from does; an f32 result travels as its bits in an i64 (the boxed-float idiom),
+#          and an f32 slot keeps the whole word it was set from; "an f32 assigned or passed to an f64 copies the bits
+#          silently"; `x * 0.5` warns, and reads the literal's low 32 bits;
+#   P0-13  line ends (port-parity.md §9): a lone CR, through scripts/probes/p0_lang_cr.cyr;
+#   P0-14  "Borrow pointers over copies": a by-value struct argument is a copy;
+#   P0-15  "Never `alloc_reset`": it hands the first block out again while every earlier pointer still points there.
+#
+# The compile-time facts are -D variants of this file (each `#ifdef P0_<NAME>` below), listed in
+# scripts/probes/p0_lang.compile under a comment naming the group each backs. run.sh builds a refuse, warn or clean
+# variant for x86_64 ELF and checks the refusal's text, or the count and text of the warnings, or that the build is
+# clean; a run variant it builds and runs on every target (ELF, aarch64 under qemu, PE under wine), and what it prints
+# must equal its own reference, scripts/probes/p0_lang.<variant>.expected, on all three. A run variant prints only its
+# own lines: a block at the top of main prints them and returns before the plain build's first line. Their ids go on
+# from the plain build's last in the group.
+#
+# Not here: the hashmap's seed (random per process, D14: one run cannot pin it); the CR LF half of the line-end fact
+# (P0-13: fmt --check refuses a CR LF); whether an accepted `#inline` fn was inlined, which no run can see but the
+# build log does: a fn inlined at every call is dead code, so the note `<N> unreachable fns` counts one more (x86_64
+# ELF: 498 for the plain build, 497 with `#inline` taken off _bhv_p0_inl30 or off _bhv_p0_inl_two; 499 for each of
+# P0-07's four accepted run variants, 498 with its `#inline` taken off). run.sh has no fact kind that reads the note,
+# so the gate does not pin it; the run variants pin what the bodies compute. And what an `: i64` fn whose body ends
+# with no `return` returns: the cyrius guide defines no value (in scratch, `{ G = a + b; }` at (3, 4) returned 7,
+# the value it stored, on all three targets, inlined or not), so P0_INL_NORET pins only that the body runs, and that
+# such a fn builds with no warning.
+#
+#   cyrius build scripts/probes/p0_lang.cyr build/probes/p0_lang && ./build/probes/p0_lang
+#   bash scripts/probes/run.sh p0_lang            # the three targets, one at a time, and the compile facts
+
+include "lib/alloc.cyr"
+include "lib/fnptr.cyr"
+include "lib/result.cyr"
+include "scripts/probes/p0_lang_cr.cyr"
+
+# Three binary32 lanes: 12 bytes, packed.
+struct BhvP0Vec3 { x: f32; y: f32; z: f32; }
+# Four binary32 lanes: 16 bytes, packed.
+struct BhvP0Quat { x: f32; y: f32; z: f32; w: f32; }
+# Every field kind in one record: f32 at 0, f64 at 4 (packed, so unaligned), i64 at 12, f32 at 20; 24 bytes.
+struct BhvP0Mix { a: f32; b: f64; c; d: f32; }
+# Nested structs inline: two words, two f32, a BhvP0Vec3 at 24 and a BhvP0Quat at 36; 52 bytes.
+struct BhvP0Bone { id; parent; length: f32; mass: f32; pos: BhvP0Vec3; rot: BhvP0Quat; }
+# Two BhvP0Vec3 fields, for P0-05's field stores.
+struct BhvP0Pair { v: BhvP0Vec3; u: BhvP0Vec3; }
+# Three binary64 lanes: 24 bytes.
+struct BhvP0Vec3d { x: f64; y: f64; z: f64; }
+# Two BhvP0Vec3d fields, for P0-05's field stores.
+struct BhvP0Paird { v: BhvP0Vec3d; u: BhvP0Vec3d; }
+# I/2026-11-08's shape: 8 bytes, two u32.
+struct BhvP0Nuc { z: u32; a: u32; }
+# Two words: 16 bytes.
+struct BhvP0Two { a; b; }
+# Three words: 24 bytes.
+struct BhvP0Three { a; b; c; }
+
+#ifdef P0_ARRAY_FIELD
+# A struct field that is an array: refused.
+struct BhvP0Arr { n; c: f32[4]; }
+#endif
+
+# P0-09: an identical struct declared twice compiles silently, one layout.
+struct BhvP0Same { a; b; }
+struct BhvP0Same { a; b; }
+# P0-09: one member name with one value in two enums compiles silently.
+enum BhvP0EnumA { BHV_P0_SAME_M = 5; }
+enum BhvP0EnumB { BHV_P0_SAME_M = 5; }
+
+#ifdef P0_DUP_ENUM
+enum BhvP0DupA { BHV_P0_DUP_M = 1; }
+#assert BHV_P0_DUP_M == 2, "a const context between the two enums sees the last definition's value too";
+# The bare name, read by a fn defined between the two enums.
+#must_use
+#pure
+fn _bhv_p0_dup_m_between(): i64 {
+    return BHV_P0_DUP_M;
+}
+enum BhvP0DupB { BHV_P0_DUP_M = 2; }
+#assert BHV_P0_DUP_M == 2, "the bare name is the last definition's";
+#assert BhvP0DupA.BHV_P0_DUP_M == 1, "a qualified name reads its own enum";
+#endif
+
+#ifdef P0_DUP_STRUCT
+struct BhvP0DupS { a; }
+struct BhvP0DupS { a; b; }
+#assert sizeof(BhvP0DupS) == 8, "the first definition's layout";
+#endif
+
+#ifdef P0_DUP_STRUCT_NAME
+# A field renamed, every size and offset kept: a warning.
+struct BhvP0DupN { a; b; }
+struct BhvP0DupN { a; c; }
+#endif
+
+#ifdef P0_DUP_STRUCT_F32
+# A 4-byte field's type changed, f32 to u32, every name, size and offset kept: a warning.
+struct BhvP0DupF { a: f32; b: f32; }
+struct BhvP0DupF { a: u32; b: f32; }
+#endif
+
+#ifdef P0_DUP_STRUCT_TYPE
+# An 8-byte field's type changed, i64 to f64, every name, size and offset kept: silent, and the first definition's
+# type is the one used.
+struct BhvP0DupT { a; b; }
+struct BhvP0DupT { a; b: f64; }
+# The same change the other way round, f64 to i64: silent too.
+struct BhvP0DupU { a; b: f64; }
+struct BhvP0DupU { a; b; }
+#endif
+
+#ifdef P0_DUP_CONST
+const BHV_P0_DUP_C = 1;
+const BHV_P0_DUP_C = 1;
+#endif
+
+# P0-02: a bare top-level array, and the global after it, whose distance is the array's reserve.
+var BHV_P0_G24[24];
+var BHV_P0_G24_END = 0;
+# P0-02: an element-typed i64 array.
+var BHV_P0_GI3: i64[3];
+var BHV_P0_GI3_END = 0;
+# P0-02: an element-typed f32 array.
+var BHV_P0_GF3: f32[3];
+var BHV_P0_GF3_END = 0;
+# P0-02: an element-typed byte array.
+var BHV_P0_GU24: u8[24];
+var BHV_P0_GU24_END = 0;
+
+# The line being built, `<id> <description> = <value>`, sent with one write, so a run that stops early (wine can stop
+# writing and still exit 0) loses whole lines, which run.sh counts.
+var BHV_P0_LINE: u8[256];
+var BHV_P0_LEN = 0;
+# The number of claims that failed.
+var BHV_P0_FAILED = 0;
+# The probe's first allocation, which P0-15 sees alloc_reset hand out again.
+var BHV_P0_FIRST = 0;
+# P0-10's sentinel: two u32 that a payload word reaches as an address.
+var BHV_P0_SENT: i64[2];
+# P0-12: a typed f32 global initialized from a bare decimal.
+var BHV_P0_LIT32: f32 = 1.300000011920929;
+
+# Seven, for the computed initializers of P0-09.
+#must_use
+#pure
+fn _bhv_p0_seven(): i64 {
+    return 7;
+}
+
+# BHV_P0_DUP_V's value when called. P0-09's declarations read the two duplicates through these, because `cyrius lint`
+# warns on `var S = G;` between two declarations of G, "global var init refs 'G' declared at line <the second's>
+# (silent zero at init)", where the build reads no zero: 1 for V, the constant declared before it, and 2 for W, the
+# constant declared after it, which holds from program start (as P0-09.06 and .08 do; measured with `var S = G;` in
+# scratch).
+#must_use
+fn _bhv_p0_dup_v_now(): i64 {
+    return BHV_P0_DUP_V;
+}
+
+# BHV_P0_DUP_W's value when called.
+#must_use
+fn _bhv_p0_dup_w_now(): i64 {
+    return BHV_P0_DUP_W;
+}
+
+# P0-09: a global declared twice with one constant value compiles silently.
+var BHV_P0_SAME_G = 6;
+var BHV_P0_SAME_G = 6;
+# P0-09: a constant, then a computed redeclaration: silent; the computed one runs in declaration order.
+var BHV_P0_DUP_V = 1;
+var BHV_P0_DUP_V_SEEN = _bhv_p0_dup_v_now();
+var BHV_P0_DUP_V = _bhv_p0_seven();
+# P0-09: a computed declaration, then a constant one: silent; the constant is the value from program start, and the
+# earlier computed initializer still runs, its result discarded (P0_DUP_RUNS counts its call).
+var BHV_P0_DUP_W = _bhv_p0_seven();
+var BHV_P0_DUP_W_SEEN = _bhv_p0_dup_w_now();
+var BHV_P0_DUP_W = 2;
+
+#ifdef P0_DUP_RUNS
+# How many times _bhv_p0_counted has run.
+var BHV_P0_RUNS = 0;
+
+# Counts its call in BHV_P0_RUNS; returns 7.
+#must_use
+fn _bhv_p0_counted(): i64 {
+    BHV_P0_RUNS = BHV_P0_RUNS + 1;
+    return 7;
+}
+
+# BHV_P0_RUNS's value when called.
+#must_use
+fn _bhv_p0_runs_now(): i64 {
+    return BHV_P0_RUNS;
+}
+
+# A computed declaration that counts its call, then a constant one: silent (a clean fact).
+var BHV_P0_DUP_X = _bhv_p0_counted();
+var BHV_P0_DUP_X_SEEN = _bhv_p0_runs_now();
+var BHV_P0_DUP_X = 2;
+#endif
+
+#ifdef P0_DUP_GLOBAL
+# BHV_P0_DUP_G's value when called (read through a fn, as P0-09.06 does).
+#must_use
+fn _bhv_p0_dup_g_now(): i64 {
+    return BHV_P0_DUP_G;
+}
+
+# Two constant initializers that differ: a warning; the last is the value from program start, so a declaration
+# between the two reads it too.
+var BHV_P0_DUP_G = 1;
+var BHV_P0_DUP_G_SEEN = _bhv_p0_dup_g_now();
+var BHV_P0_DUP_G = 2;
+#endif
+
+#ifdef P0_F32_CONST
+const BHV_P0_KF: f32 = 0.5;
+#endif
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long description is cut, never overflows.
+fn _bhv_p0_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P0_LEN >= 200) { return 0; }
+        store8(&BHV_P0_LINE + BHV_P0_LEN, load8(s + i));
+        BHV_P0_LEN = BHV_P0_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `<id> <desc> = `.
+fn _bhv_p0_open(id, desc): i64 {
+    BHV_P0_LEN = 0;
+    _bhv_p0_put(id);
+    _bhv_p0_put(" ");
+    _bhv_p0_put(desc);
+    _bhv_p0_put(" = ");
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhv_p0_close(): i64 {
+    store8(&BHV_P0_LINE + BHV_P0_LEN, 10);
+    print(&BHV_P0_LINE, BHV_P0_LEN + 1);
+    return 0;
+}
+
+# One integer result, in signed decimal.
+fn _bhv_p0_i(id, desc, n): i64 {
+    var tmp[24];
+    _bhv_p0_open(id, desc);
+    fmt_int_buf(n, &tmp);
+    _bhv_p0_put(&tmp);
+    _bhv_p0_close();
+    return 0;
+}
+
+# One result as 0x and nd lowercase hex digits: 8 for a binary32 pattern, 16 for a binary64 pattern or a whole word.
+fn _bhv_p0_x(id, desc, bits, nd): i64 {
+    _bhv_p0_open(id, desc);
+    _bhv_p0_put("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        var nib = (bits >> (k * 4)) & 0xF;
+        var c = 48 + nib;
+        if (nib >= 10) { c = 87 + nib; }
+        store8(&BHV_P0_LINE + BHV_P0_LEN, c);
+        BHV_P0_LEN = BHV_P0_LEN + 1;
+        k = k - 1;
+    }
+    _bhv_p0_close();
+    return 0;
+}
+
+# One claim: `<id> claim: <desc> = ok`, or `= FAILED`, counted, when ok is not 1.
+fn _bhv_p0_claim(id, desc, ok): i64 {
+    BHV_P0_LEN = 0;
+    _bhv_p0_put(id);
+    _bhv_p0_put(" claim: ");
+    _bhv_p0_put(desc);
+    if (ok == 1) {
+        _bhv_p0_put(" = ok");
+    } else {
+        _bhv_p0_put(" = FAILED");
+        BHV_P0_FAILED = BHV_P0_FAILED + 1;
+    }
+    _bhv_p0_close();
+    return 0;
+}
+
+# The exit status: 1 when a claim failed.
+#must_use
+fn _bhv_p0_rc(): i64 {
+    if (BHV_P0_FAILED > 0) { return 1; }
+    return 0;
+}
+
+# p as a *f32. A `: *T` fn on an untyped value is the warning-free way to a typed pointer (P0-04, P0_PTR_ASSIGN).
+#must_use
+#pure
+fn _bhv_p0_as_f32(p): *f32 {
+    return p;
+}
+
+# p as a *f64.
+#must_use
+#pure
+fn _bhv_p0_as_f64(p): *f64 {
+    return p;
+}
+
+# p as a *i64.
+#must_use
+#pure
+fn _bhv_p0_as_i64(p): *i64 {
+    return p;
+}
+
+# p as a *u8.
+#must_use
+#pure
+fn _bhv_p0_as_u8(p): *u8 {
+    return p;
+}
+
+# p as a *BhvP0Vec3.
+#must_use
+#pure
+fn _bhv_p0_as_vec3(p): *BhvP0Vec3 {
+    return p;
+}
+
+# p as a *BhvP0Two.
+#must_use
+#pure
+fn _bhv_p0_as_two(p): *BhvP0Two {
+    return p;
+}
+
+# The record at index i of a strided BhvP0Bone array: base is untyped, so the arithmetic is in bytes.
+#must_use
+#pure
+fn _bhv_p0_bone_at(base, i): *BhvP0Bone {
+    return base + i * sizeof(BhvP0Bone);
+}
+
+# The generated-address-helper form that replaces `&p.rot` (P0-04): an untyped parameter, so `+` counts bytes, and a
+# typed return. rot sits after two words, two f32 and a BhvP0Vec3.
+#must_use
+#pure
+fn _bhv_p0_bone_rot_at(p): *BhvP0Quat {
+    return p + 2 * sizeof(i64) + 2 * sizeof(f32) + sizeof(BhvP0Vec3);
+}
+
+#ifdef P0_PTR_ASSIGN
+# An integer address stored into a typed pointer: it warns (the helper above is the warning-free form).
+fn _bhv_p0_ptr_assign(u): i64 {
+    var q: *BhvP0Quat = u + 36;
+    var z: f32 = 0.0;
+    q.y = z;
+    return 0;
+}
+#endif
+
+# P0-01: typed pointers step by the pointee's size, untyped values by bytes.
+fn _bhv_p0_g01(): i64 {
+    var base = alloc(4096);
+    BHV_P0_FIRST = base;
+    var pf: *f32 = _bhv_p0_as_f32(base);
+    var pd: *f64 = _bhv_p0_as_f64(base);
+    var pi: *i64 = _bhv_p0_as_i64(base);
+    var pu: *u8 = _bhv_p0_as_u8(base);
+    var pv: *BhvP0Vec3 = _bhv_p0_as_vec3(base);
+    var pb: *BhvP0Bone = _bhv_p0_bone_at(base, 0);
+    var af = pf + 3;
+    var ad = pd + 3;
+    var ai = pi + 3;
+    var au = pu + 3;
+    var av = pv + 3;
+    var ab = pb + 2;
+    var ub = base + 3;
+    _bhv_p0_i("P0-01.01", "(*f32 p) + 3, bytes past p", af - base);
+    _bhv_p0_i("P0-01.02", "(*f64 p) + 3, bytes past p", ad - base);
+    _bhv_p0_i("P0-01.03", "(*i64 p) + 3, bytes past p", ai - base);
+    _bhv_p0_i("P0-01.04", "(*u8 p) + 3, bytes past p", au - base);
+    _bhv_p0_i("P0-01.05", "(*BhvP0Vec3 p) + 3 (12-byte records), bytes past p", av - base);
+    _bhv_p0_i("P0-01.06", "(*BhvP0Bone p) + 2 (52-byte records), bytes past p", ab - base);
+    _bhv_p0_i("P0-01.07", "untyped p + 3, bytes past p", ub - base);
+    var one = pb + 1;
+    var two = one + 1;
+    _bhv_p0_i("P0-01.08", "u = (*BhvP0Bone p) + 1 bound untyped, then u + 1: bytes past p", two - base);
+    var p2: *BhvP0Vec3 = pv + 2;
+    _bhv_p0_i("P0-01.09", "((*BhvP0Vec3 p) + 2) - p, both typed: records, not bytes", p2 - pv);
+    var back = p2 - 1;
+    _bhv_p0_i("P0-01.10", "((*BhvP0Vec3 p) + 2) - 1, bytes past p", back - base);
+    var arr: BhvP0Vec3[4];
+    var pa: *BhvP0Vec3 = &arr;
+    var a1 = pa + 1;
+    _bhv_p0_i("P0-01.11", "&a of a local BhvP0Vec3[4], as a *BhvP0Vec3, + 1: bytes past &a", a1 - &arr);
+    var ok = 0;
+    if (af - base == 12 && ad - base == 24 && ai - base == 24 && au - base == 3 && av - base == 36) { ok = 1; }
+    if (ab - base != 104 || ub - base != 3 || two - base != 53) { ok = 0; }
+    _bhv_p0_claim("P0-01.12", "a typed pointer plus n steps n * sizeof(T); an untyped value steps n bytes", ok);
+    return 0;
+}
+
+#ifdef P0_PTR_SUB
+# P0_PTR_SUB's run: a typed pointer minus an integer steps back n * sizeof(T) whatever n is, silently (a clean fact).
+fn _bhv_p0_v_ptr_sub(): i64 {
+    var base = alloc(4096);
+    var pv: *BhvP0Vec3 = _bhv_p0_as_vec3(base);
+    var p2: *BhvP0Vec3 = pv + 2;
+    var n = 5;
+    var back = p2 - n;
+    _bhv_p0_i("P0-01.13", "((*BhvP0Vec3 p) + 2) - n, n = 5 an i64 variable: bytes past p", back - base);
+    var u = p2;
+    var ub = u - n;
+    _bhv_p0_i("P0-01.14", "u = that typed (*BhvP0Vec3 p) + 2 bound untyped, then u - n: bytes past p", ub - base);
+    var d = p2 - base;
+    var ok = 0;
+    if (d == base + 24 - 12 * base) { ok = 1; }
+    _bhv_p0_claim("P0-01.15", "((*BhvP0Vec3 p) + 2) - b, b the untyped address p came from, is p + 24 - 12 * b", ok);
+    return _bhv_p0_rc();
+}
+#endif
+
+# P0-02.07: writes all 40 bytes of a fn-local `var a[40]`; 1 when the locals declared on each side kept their values.
+# Both are read through their addresses, so they live in the frame beside a, where an overrun reaches them: in
+# scratch, writing 56 bytes failed the claim on all three targets, and 48 on aarch64, whose gap after a is 40, not 48.
+# (Read by value, they sat in registers, and 64 bytes passed on x86_64, ELF and PE.)
+fn _bhv_p0_local_bytes(): i64 {
+    var before = 0x1111111111111111;
+    var a[40];
+    var after = 0x2222222222222222;
+    var i = 0;
+    while (i < 40) {
+        store8(&a + i, 0xAA);
+        i = i + 1;
+    }
+    if (load64(&before) != 0x1111111111111111 || load64(&after) != 0x2222222222222222) { return 0; }
+    if (load8(&a) != 0xAA || load8(&a + 39) != 0xAA) { return 0; }
+    return 1;
+}
+
+# P0-02.08: the distance from a fn-local `var a[40]` to the local declared just before it, in bytes.
+#must_use
+fn _bhv_p0_local_room(): i64 {
+    var before = 0;
+    var a[40];
+    store8(&a, 1);
+    return &before - &a;
+}
+
+# P0-02.09: the same distance for a fn-local `var a: i64[40]`.
+#must_use
+fn _bhv_p0_local_room_i64(): i64 {
+    var before = 0;
+    var a: i64[40];
+    a[0] = 1;
+    return &before - &a;
+}
+
+# P0-02: what an array declaration reserves, at the top level and in a fn.
+fn _bhv_p0_g02(): i64 {
+    _bhv_p0_i("P0-02.01", "sizeof(f32)", sizeof(f32));
+    _bhv_p0_i("P0-02.02", "sizeof(f64)", sizeof(f64));
+    _bhv_p0_i("P0-02.03", "top-level bare var g[24]: bytes to the next global (24 i64 slots)",
+      &BHV_P0_G24_END - &BHV_P0_G24);
+    _bhv_p0_i("P0-02.04", "top-level var g: i64[3]: bytes to the next global", &BHV_P0_GI3_END - &BHV_P0_GI3);
+    _bhv_p0_i("P0-02.05", "top-level var g: f32[3]: bytes to the next global (12, rounded up to 8)",
+      &BHV_P0_GF3_END - &BHV_P0_GF3);
+    _bhv_p0_i("P0-02.06", "top-level var g: u8[24]: bytes to the next global", &BHV_P0_GU24_END - &BHV_P0_GU24);
+    _bhv_p0_claim("P0-02.07", "fn-local var a[40]: all 40 bytes written, the locals on each side unchanged",
+      _bhv_p0_local_bytes());
+    var room = _bhv_p0_local_room();
+    var ok = 0;
+    if (room >= 40 && room < 320) { ok = 1; }
+    _bhv_p0_claim("P0-02.08", "fn-local var a[40] is N bytes: the local before it starts 40 to 319 bytes past &a", ok);
+    var room64 = _bhv_p0_local_room_i64();
+    ok = 0;
+    if (room64 >= 320) { ok = 1; }
+    _bhv_p0_claim("P0-02.09", "fn-local var a: i64[40]: the local before it starts 320 or more bytes past &a", ok);
+    var f: f32[4];
+    f[2] = 1.5;
+    _bhv_p0_x("P0-02.10", "local var f: f32[4], f[2] = 1.5, read at byte 8", load32(&f + 8), 8);
+    return 0;
+}
+
+# P0-03: struct layouts.
+fn _bhv_p0_g03(): i64 {
+    _bhv_p0_i("P0-03.01", "sizeof(BhvP0Vec3), three f32", sizeof(BhvP0Vec3));
+    _bhv_p0_i("P0-03.02", "sizeof(BhvP0Quat), four f32", sizeof(BhvP0Quat));
+    _bhv_p0_i("P0-03.03", "sizeof(BhvP0Mix) {a: f32; b: f64; c; d: f32}", sizeof(BhvP0Mix));
+    var m: BhvP0Mix;
+    m.a = 1.5;
+    m.b = 2.5;
+    m.c = 7;
+    m.d = 0.25;
+    _bhv_p0_x("P0-03.04", "BhvP0Mix .a = 1.5, read at byte 0", load32(&m), 8);
+    _bhv_p0_x("P0-03.05", "BhvP0Mix .b = 2.5, read at byte 4", load64(&m + 4), 16);
+    _bhv_p0_i("P0-03.06", "BhvP0Mix .c = 7, read at byte 12", load64(&m + 12));
+    _bhv_p0_x("P0-03.07", "BhvP0Mix .d = 0.25, read at byte 20", load32(&m + 20), 8);
+    _bhv_p0_i("P0-03.08", "sizeof(BhvP0Bone), nested BhvP0Vec3 and BhvP0Quat inline", sizeof(BhvP0Bone));
+    var base = alloc(4 * sizeof(BhvP0Bone));
+    var b: *BhvP0Bone = _bhv_p0_bone_at(base, 1);
+    var ry: f32 = 2.5;
+    b.rot.y = ry;
+    _bhv_p0_x("P0-03.09", "bone 1's rot.y = 2.5 through a *BhvP0Bone, read at the record's byte 40",
+      load32(base + 52 + 40), 8);
+    var q: BhvP0Quat;
+    q.x = 1.0;
+    q.y = 2.0;
+    q.z = 3.0;
+    q.w = 4.0;
+    var pq: *f32 = _bhv_p0_as_f32(&q);
+    var e0: f32 = pq[0];
+    var e1: f32 = pq[1];
+    var e2: f32 = pq[2];
+    var e3: f32 = pq[3];
+    var ok = 0;
+    if (load32(&e0) == 0x3F800000 && load32(&e1) == 0x40000000) { ok = 1; }
+    if (load32(&e2) != 0x40400000 || load32(&e3) != 0x40800000) { ok = 0; }
+    _bhv_p0_claim("P0-03.10", "consecutive named f32 fields read as an array through a *f32: x, y, z, w", ok);
+    ok = 0;
+    if (sizeof(BhvP0Vec3) == 12 && sizeof(BhvP0Quat) == 16 && sizeof(BhvP0Mix) == 24) { ok = 1; }
+    if (sizeof(BhvP0Bone) != 52 || load32(&m + 20) != 0x3E800000 || load32(base + 92) != 0x40200000) { ok = 0; }
+    _bhv_p0_claim("P0-03.11", "fields packed in order with no padding (12, 16, 24 and 52 bytes), nested inline", ok);
+    return 0;
+}
+
+# P0-04: a nested field's address, through the generated helper; `&b.rot` is the refused form, and its advice,
+# `&x + offset`, read as `p + 40` on a typed pointer, steps 40 records
+# (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer, whose table has that 2,080).
+fn _bhv_p0_g04(): i64 {
+    var base = alloc(4 * sizeof(BhvP0Bone));
+    var b: *BhvP0Bone = _bhv_p0_bone_at(base, 1);
+    #ifdef P0_FIELD_ADDR
+    var r = &b.rot;
+    #endif
+    var q: *BhvP0Quat = _bhv_p0_bone_rot_at(b);
+    var four: f32 = 4.0;
+    q.y = four;
+    var uq = q;
+    _bhv_p0_i("P0-04.01", "_bhv_p0_bone_rot_at(bone 1): bytes past the record", uq - (base + 52));
+    _bhv_p0_x("P0-04.02", "rot.y = 4.0 through the helper's *BhvP0Quat, read at the record's byte 40",
+      load32(base + 52 + 40), 8);
+    var adv = b + 40;
+    _bhv_p0_i("P0-04.03", "the refusal's advice read as p + 40 on a *BhvP0Bone p: bytes past p (40 records)",
+      adv - (base + 52));
+    var ok = 0;
+    if (uq - (base + 52) == 36 && load32(base + 92) == 0x40800000) { ok = 1; }
+    _bhv_p0_claim("P0-04.04", "the helper's pointer is the field's address, and a write through it lands there", ok);
+    return 0;
+}
+
+# Half of a vector's x, returned by value (12 bytes).
+#must_use
+fn _bhv_p0_half(q: BhvP0Vec3): BhvP0Vec3 {
+    var r: BhvP0Vec3;
+    r.x = q.x * f32_from(0.5);
+    r.y = q.y;
+    r.z = q.z;
+    return r;
+}
+
+# Half of a binary64 vector's x, returned by value (24 bytes).
+#must_use
+fn _bhv_p0_half64(q: BhvP0Vec3d): BhvP0Vec3d {
+    var r: BhvP0Vec3d;
+    r.x = q.x * 0.5;
+    r.y = q.y;
+    r.z = q.z;
+    return r;
+}
+
+# P0-05: a struct-returning call stored straight into a field, against the call bound to a local first
+# (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument).
+fn _bhv_p0_g05(): i64 {
+    var l: BhvP0Pair;
+    l.v.x = 4.0;
+    l.v.y = 0.0;
+    l.v.z = 0.0;
+    l.u.x = 0.0;
+    l.u = _bhv_p0_half(l.v);
+    var ux: f32 = l.u.x;
+    _bhv_p0_x("P0-05.01", "l.u = half(l.v), 12-byte f32 vectors: l.u.x (l.v.x, the argument, is 4.0)", load32(&ux), 8);
+    var t: BhvP0Vec3 = _bhv_p0_half(l.v);
+    l.u = t;
+    ux = l.u.x;
+    var bound32 = load32(&ux);
+    _bhv_p0_x("P0-05.02", "var t = half(l.v); l.u = t: l.u.x", bound32, 8);
+    var w: BhvP0Vec3;
+    w.x = 4.0;
+    w.y = 0.0;
+    w.z = 0.0;
+    l.u.x = 0.0;
+    l.u = _bhv_p0_half(w);
+    ux = l.u.x;
+    _bhv_p0_x("P0-05.03", "l.u = half(w), w a local: l.u.x", load32(&ux), 8);
+    var d: BhvP0Paird;
+    d.v.x = 4.0;
+    d.v.y = 0.0;
+    d.v.z = 0.0;
+    d.u.x = 0.0;
+    d.u = _bhv_p0_half64(d.v);
+    var dx: f64 = d.u.x;
+    _bhv_p0_x("P0-05.04", "d.u = half64(d.v), 24-byte f64 vectors: d.u.x", load64(&dx), 16);
+    var t64: BhvP0Vec3d = _bhv_p0_half64(d.v);
+    d.u = t64;
+    dx = d.u.x;
+    var bound64 = load64(&dx);
+    _bhv_p0_x("P0-05.05", "var t = half64(d.v); d.u = t: d.u.x", bound64, 16);
+    var ok = 0;
+    if (bound32 == 0x40000000 && bound64 == 0x4000000000000000) { ok = 1; }
+    _bhv_p0_claim("P0-05.06", "a struct-returning call bound to a local, then stored, stores the result", ok);
+    return 0;
+}
+
+#ifdef P0_ATTR_MUST_USE_VAR
+#must_use
+var BHV_P0_ATTR_V1 = 1;
+#endif
+#ifdef P0_ATTR_MUST_USE_CONST
+#must_use
+const BHV_P0_ATTR_C1 = 1;
+#endif
+#ifdef P0_ATTR_INLINE_VAR
+#inline
+var BHV_P0_ATTR_V2 = 1;
+#endif
+#ifdef P0_ATTR_INLINE_CONST
+#inline
+const BHV_P0_ATTR_C2 = 1;
+#endif
+#ifdef P0_ATTR_MUST_USE_STRUCT
+#must_use
+struct BhvP0AttrS { a; }
+#endif
+#ifdef P0_ATTR_MUST_USE_ENUM
+#must_use
+enum BhvP0AttrE { BHV_P0_ATTR_E0 = 0; }
+#endif
+#ifdef P0_ATTR_DEPRECATED_CONST
+#deprecated("use BHV_P0_ATTR_NEW")
+const BHV_P0_ATTR_C3 = 1;
+#endif
+# P0-06: the fn after the declarations above, which nobody marked; main drops its result. It takes three parameters,
+# so an `#inline` that lands on it is ignored with a warning.
+fn _bhv_p0_next(a, b, c): i64 {
+    return a + b + c;
+}
+
+# P0-07: an accepted `#inline` fn at the limit: two parameters and a return expression of 30 tokens.
+#inline
+fn _bhv_p0_inl30(a, b): i64 {
+    return -a + b + a + b + a + b + a + b + a + b + a + b + a + b + a;
+}
+
+# P0-07: an accepted `#inline` fn of two statements, an assignment to a parameter and a return (no warning).
+#inline
+fn _bhv_p0_inl_two(a, b): i64 {
+    a = a + b;
+    return a;
+}
+
+#ifdef P0_INL_BODY32
+# A body of two statements and 32 tokens (`a = `, a 26-token expression, `;`, then `return a;`): accepted.
+#inline
+fn _bhv_p0_inl_body32(a, b): i64 {
+    a = -a + b + a + b + a + b + a + b + a + b + a + b + a;
+    return a;
+}
+
+# P0_INL_BODY32's run.
+fn _bhv_p0_v_inl_body32(): i64 {
+    _bhv_p0_i("P0-07.04", "#inline fn { a = -a + b + ... + a (13 terms); return a; }, 32 tokens, at (1, 2)",
+      _bhv_p0_inl_body32(1, 2));
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_INL_BODY33
+# A body of two statements and 33 tokens (`a = `, a 27-token expression of 14 terms, `;`, then `return a;`): ignored.
+#inline
+fn _bhv_p0_inl_body33(a, b): i64 {
+    a = a + b + a + b + a + b + a + b + a + b + a + b + a + b;
+    return a;
+}
+#endif
+
+#ifdef P0_INL_LONG
+# A return expression of 31 tokens.
+#inline
+fn _bhv_p0_inl_long(a, b): i64 {
+    return a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b;
+}
+#endif
+
+#ifdef P0_INL_PARAMS
+# Three parameters.
+#inline
+fn _bhv_p0_inl_params(a, b, c): i64 {
+    return a * b + c;
+}
+#endif
+
+#ifdef P0_INL_PTR
+# A *T parameter.
+#inline
+fn _bhv_p0_inl_ptr(p: *BhvP0Two): i64 {
+    return p.a + 1;
+}
+#endif
+
+#ifdef P0_INL_IF
+# Control flow.
+#inline
+fn _bhv_p0_inl_if(a, b): i64 {
+    if (a > b) { return a; }
+    return b;
+}
+#endif
+
+#ifdef P0_INL_VAR
+# A var declaration.
+#inline
+fn _bhv_p0_inl_var(a, b): i64 {
+    var t = a + b;
+    return t;
+}
+#endif
+
+#ifdef P0_INL_WHILE
+# A loop.
+#inline
+fn _bhv_p0_inl_while(a, b): i64 {
+    while (a < b) { a = a + 1; }
+    return a;
+}
+#endif
+
+#ifdef P0_INL_DEFER
+# A defer block.
+#inline
+fn _bhv_p0_inl_defer(a, b): i64 {
+    defer { BHV_P0_LEN = 0; }
+    return a + b;
+}
+#endif
+
+#ifdef P0_INL_STRUCT
+# A by-value struct parameter.
+#inline
+fn _bhv_p0_inl_struct(s: BhvP0Two): i64 {
+    return s.a + 1;
+}
+#endif
+
+#ifdef P0_INL_DEFAULT
+# A parameter default.
+#inline
+fn _bhv_p0_inl_default(a, b = 2): i64 {
+    return a + b;
+}
+#endif
+
+#ifdef P0_INL_THREE
+# The number of times _bhv_p0_bump has run.
+var BHV_P0_BUMPS = 0;
+
+# Three statements: accepted, no warning.
+#inline
+fn _bhv_p0_inl_three(a, b): i64 {
+    a = a + b;
+    b = a * b;
+    return a + b + a;
+}
+
+# Counts its call in BHV_P0_BUMPS; returns 10.
+#must_use
+fn _bhv_p0_bump(): i64 {
+    BHV_P0_BUMPS = BHV_P0_BUMPS + 1;
+    return 10;
+}
+
+# P0_INL_THREE's run: the parameters are the callee's own, and an argument is evaluated once.
+fn _bhv_p0_v_inl_three(): i64 {
+    var y = 2;
+    var r = _bhv_p0_inl_three(y, 3);
+    _bhv_p0_i("P0-07.05", "#inline fn { a = a + b; b = a * b; return a + b + a; } at (y = 2, 3)", r);
+    _bhv_p0_i("P0-07.06", "y after that call", y);
+    _bhv_p0_i("P0-07.07", "the same fn at (bump(), 1), bump() returning 10", _bhv_p0_inl_three(_bhv_p0_bump(), 1));
+    _bhv_p0_i("P0-07.08", "bump()'s calls", BHV_P0_BUMPS);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_INL_NORET
+# What _bhv_p0_inl_noret stored.
+var BHV_P0_NORET = 0;
+
+# A body with no `return`: accepted, no warning.
+#inline
+fn _bhv_p0_inl_noret(a, b): i64 {
+    BHV_P0_NORET = a * b;
+}
+
+# P0_INL_NORET's run: the body runs (what the call returns is not pinned).
+fn _bhv_p0_v_inl_noret(): i64 {
+    _bhv_p0_inl_noret(3, 5);
+    _bhv_p0_i("P0-07.09", "#inline fn { G = a * b; }, no return, called at (3, 5): G", BHV_P0_NORET);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_INL_F32
+# Two f32 parameters and an f32 result: accepted, no warning.
+#inline
+fn _bhv_p0_inl_f32(a: f32, b: f32): i64 {  # f32
+    return a * b;
+}
+
+# P0_INL_F32's run.
+fn _bhv_p0_v_inl_f32(): i64 {
+    var a: f32 = 1.5;
+    var b: f32 = 2.5;
+    _bhv_p0_x("P0-07.10", "#inline fn (a: f32, b: f32) { return a * b; } at (1.5, 2.5): the result's word",
+      _bhv_p0_inl_f32(a, b), 16);
+    return _bhv_p0_rc();
+}
+#endif
+
+# P0-07: two accepted `#inline` fns, run (the 32-token boundary of a body of two statements, three statements, no
+# return and f32 parameters are run variants).
+fn _bhv_p0_g07(): i64 {
+    _bhv_p0_i("P0-07.01", "#inline fn, a 30-token return expression, at (1, 2)", _bhv_p0_inl30(1, 2));
+    var y = 2;
+    var r = _bhv_p0_inl_two(y, 3);
+    _bhv_p0_i("P0-07.02", "#inline fn { a = a + b; return a; } at (y = 2, 3)", r);
+    _bhv_p0_i("P0-07.03", "y after that call", y);
+    return 0;
+}
+
+#ifdef P0_F32_RET
+# An f32 return type.
+fn _bhv_p0_f32_ret(x: f32): f32 {
+    return x;
+}
+#endif
+
+#ifdef P0_EXPONENT
+# An exponent in a literal.
+fn _bhv_p0_exponent(): i64 {
+    var t: f64 = 1e-14;
+    return t;
+}
+#endif
+
+#ifdef P0_EXPONENT_MANTISSA
+# An exponent after a fraction.
+fn _bhv_p0_exponent_m(): i64 {
+    var t: f64 = 1.5e3;
+    return t;
+}
+#endif
+
+#ifdef P0_PRIVATE_FN
+# A per-item private fn.
+private fn _bhv_p0_private(): i64 {
+    return 1;
+}
+#endif
+
+# P0-08: `public fn` compiles; in a file with no `private` line it changes nothing.
+public fn _bhv_p0_public(): i64 {
+    return 7;
+}
+
+# P0-08: a generic fn, instantiated at f64 below; at f32 it is refused (P0_GENERIC_F32).
+#must_use
+fn _bhv_p0_twice<T>(x: T): T {
+    var r: T = x + x;
+    return r;
+}
+
+#ifdef P0_GENERIC_F32
+# f32 as a type argument.
+fn _bhv_p0_generic_f32(): i64 {
+    var a: f32 = 1.5;
+    var b: f32 = _bhv_p0_twice<f32>(a);
+    return load32(&b);
+}
+#endif
+
+# P0-08: the forms that compile.
+fn _bhv_p0_g08(): i64 {
+    _bhv_p0_i("P0-08.01", "public fn, called", _bhv_p0_public());
+    var d: f64 = 1.5;
+    var t: f64 = _bhv_p0_twice<f64>(d);
+    _bhv_p0_x("P0-08.02", "_bhv_p0_twice<f64>(1.5)", load64(&t), 16);
+    return 0;
+}
+
+#ifdef P0_DUP_FN
+# One fn defined twice, with one arity.
+#must_use
+fn _bhv_p0_dupf(): i64 {
+    return 1;
+}
+# Calls _bhv_p0_dupf from between its two definitions.
+#must_use
+fn _bhv_p0_dupf_between(): i64 {
+    return _bhv_p0_dupf();
+}
+#must_use
+fn _bhv_p0_dupf(): i64 {
+    return 2;
+}
+
+# P0_DUP_FN's run: every call reaches the last definition.
+fn _bhv_p0_v_dup_fn(): i64 {
+    _bhv_p0_i("P0-09.09", "_bhv_p0_dupf(), defined to return 1, then 2: called from main", _bhv_p0_dupf());
+    _bhv_p0_i("P0-09.10", "_bhv_p0_dupf(), called from a fn defined between the two", _bhv_p0_dupf_between());
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_CONST_FN
+# A const fn defined twice: the const context sees the last.
+const fn _bhv_p0_dupc(): i64 {
+    return 1;
+}
+# Calls _bhv_p0_dupc at run time from between its two definitions.
+#must_use
+fn _bhv_p0_dupc_between(): i64 {
+    return _bhv_p0_dupc();
+}
+const fn _bhv_p0_dupc(): i64 {
+    return 2;
+}
+#assert _bhv_p0_dupc() == 2, "a const context calls the last definition";
+
+# P0_DUP_CONST_FN's run: a run-time call reaches the last definition too.
+fn _bhv_p0_v_dup_const_fn(): i64 {
+    _bhv_p0_i("P0-09.11", "const fn _bhv_p0_dupc(), defined to return 1, then 2: called at run time", _bhv_p0_dupc());
+    _bhv_p0_i("P0-09.12", "_bhv_p0_dupc(), called at run time from a fn defined between the two",
+      _bhv_p0_dupc_between());
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_ARITY
+# One fn defined twice, with two arities.
+fn _bhv_p0_dupa(): i64 {
+    return 1;
+}
+fn _bhv_p0_dupa(a): i64 {
+    return a;
+}
+#endif
+
+# P0-09: the duplicates that compile silently, and which one a read sees.
+fn _bhv_p0_g09(): i64 {
+    _bhv_p0_i("P0-09.01", "sizeof(BhvP0Same), declared twice alike", sizeof(BhvP0Same));
+    _bhv_p0_i("P0-09.02", "BHV_P0_SAME_M, 5 in two enums", BHV_P0_SAME_M);
+    _bhv_p0_i("P0-09.03", "BhvP0EnumA.BHV_P0_SAME_M", BhvP0EnumA.BHV_P0_SAME_M);
+    _bhv_p0_i("P0-09.04", "BHV_P0_SAME_G, declared twice with 6", BHV_P0_SAME_G);
+    _bhv_p0_i("P0-09.05", "BHV_P0_DUP_V, declared with 1, then with _bhv_p0_seven()", BHV_P0_DUP_V);
+    _bhv_p0_i("P0-09.06", "BHV_P0_DUP_V, read by a declaration between the two", BHV_P0_DUP_V_SEEN);
+    _bhv_p0_i("P0-09.07", "BHV_P0_DUP_W, declared with _bhv_p0_seven(), then with 2", BHV_P0_DUP_W);
+    _bhv_p0_i("P0-09.08", "BHV_P0_DUP_W, read by a declaration between the two", BHV_P0_DUP_W_SEEN);
+    return 0;
+}
+
+#ifdef P0_DUP_ENUM
+# P0_DUP_ENUM's run: the bare name is the last member's everywhere; a qualified name reads its own enum.
+fn _bhv_p0_v_dup_enum(): i64 {
+    _bhv_p0_i("P0-09.13", "BHV_P0_DUP_M, 1 in BhvP0DupA, then 2 in BhvP0DupB: the bare name", BHV_P0_DUP_M);
+    _bhv_p0_i("P0-09.14", "BhvP0DupA.BHV_P0_DUP_M", BhvP0DupA.BHV_P0_DUP_M);
+    _bhv_p0_i("P0-09.15", "BhvP0DupB.BHV_P0_DUP_M", BhvP0DupB.BHV_P0_DUP_M);
+    _bhv_p0_i("P0-09.16", "the bare name, read by a fn defined between the two enums", _bhv_p0_dup_m_between());
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_GLOBAL
+# P0_DUP_GLOBAL's run: the last constant is the value from program start.
+fn _bhv_p0_v_dup_global(): i64 {
+    _bhv_p0_i("P0-09.17", "BHV_P0_DUP_G, declared with 1, then with 2", BHV_P0_DUP_G);
+    _bhv_p0_i("P0-09.18", "BHV_P0_DUP_G, read by a declaration between the two", BHV_P0_DUP_G_SEEN);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_STRUCT
+# p as a *BhvP0DupS.
+#must_use
+#pure
+fn _bhv_p0_as_dups(p): *BhvP0DupS {
+    return p;
+}
+
+# P0_DUP_STRUCT's run: the first layout is the one used at run time too.
+fn _bhv_p0_v_dup_struct(): i64 {
+    _bhv_p0_i("P0-09.19", "sizeof(BhvP0DupS), declared { a; }, then { a; b; }", sizeof(BhvP0DupS));
+    var base = alloc(64);
+    var p: *BhvP0DupS = _bhv_p0_as_dups(base);
+    var p1 = p + 1;
+    _bhv_p0_i("P0-09.20", "(*BhvP0DupS p) + 1: bytes past p", p1 - base);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_STRUCT_TYPE
+# P0_DUP_STRUCT_TYPE's run: b is set to 1.5 (a typed f64), then b + b goes into an f64. The first definition's field
+# type governs the arithmetic, either way round: BhvP0DupT's b is an i64, so the store copies 1.5's bits and the sum
+# is their integer sum, 2 * 0x3ff8000000000000 = 0x7ff0000000000000; BhvP0DupU's b is an f64, so the sum is 3.0,
+# 0x4008000000000000. Each is what its first definition alone gives.
+fn _bhv_p0_v_dup_struct_type(): i64 {
+    var h: f64 = 1.5;
+    var t: BhvP0DupT;
+    t.a = 0;
+    t.b = h;
+    var st: f64 = t.b + t.b;
+    _bhv_p0_x("P0-09.24", "BhvP0DupT { a; b; }, then { a; b: f64; }: b = 1.5, then b + b into an f64", load64(&st),
+      16);
+    var u: BhvP0DupU;
+    u.a = 0;
+    u.b = h;
+    var su: f64 = u.b + u.b;
+    _bhv_p0_x("P0-09.25", "BhvP0DupU { a; b: f64; }, then { a; b; }: b = 1.5, then b + b into an f64", load64(&su),
+      16);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_DUP_RUNS
+# P0_DUP_RUNS's run: the earlier computed initializer ran once, in declaration order; its result was discarded.
+fn _bhv_p0_v_dup_runs(): i64 {
+    _bhv_p0_i("P0-09.21", "BHV_P0_DUP_X, declared with _bhv_p0_counted() (7), then with 2", BHV_P0_DUP_X);
+    _bhv_p0_i("P0-09.22", "_bhv_p0_counted()'s calls", BHV_P0_RUNS);
+    _bhv_p0_i("P0-09.23", "its calls, read by a declaration between the two", BHV_P0_DUP_X_SEEN);
+    return _bhv_p0_rc();
+}
+#endif
+
+# An 8-byte struct of two u32 returned in a Result.
+fn _bhv_p0_nuc_new(z, a): Result {
+    var n: BhvP0Nuc;
+    n.z = z;
+    n.a = a;
+    return Ok(n);
+}
+
+# A 16-byte struct returned in a Result.
+fn _bhv_p0_two_new(a, b): Result {
+    var n: BhvP0Two;
+    n.a = a;
+    n.b = b;
+    return Ok(n);
+}
+
+# A 24-byte struct returned in a Result.
+fn _bhv_p0_three_new(a, b, c): Result {
+    var n: BhvP0Three;
+    n.a = a;
+    n.b = b;
+    n.c = c;
+    return Ok(n);
+}
+
+# A record filled at p, and p returned in a Result: the port's form (records by pointer, L14).
+fn _bhv_p0_two_at(p, a, b): Result {
+    var r: *BhvP0Two = _bhv_p0_as_two(p);
+    r.a = a;
+    r.b = b;
+    return Ok(p);
+}
+
+# P0-10: a struct as a value-form Result payload (I/2026-11-08-small-struct-result-payload-read-as-address).
+fn _bhv_p0_g10(): i64 {
+    var t1, v1 = _bhv_p0_nuc_new(26, 56);
+    _bhv_p0_x("P0-10.01", "Ok(BhvP0Nuc {z: u32 = 26; a: u32 = 56}), 8 bytes: the payload word", v1, 16);
+    store32(&BHV_P0_SENT, 111);
+    store32(&BHV_P0_SENT + 4, 222);
+    var addr = &BHV_P0_SENT;
+    var t2, v2 = _bhv_p0_nuc_new(addr & 0xFFFFFFFF, (addr >> 32) & 0xFFFFFFFF);
+    var n: BhvP0Nuc = v2;
+    _bhv_p0_i("P0-10.02", "that payload, its halves spelling &sentinel {111, 222}, bound to a BhvP0Nuc: .z", n.z);
+    _bhv_p0_i("P0-10.03", "the same binding: .a (the sentinel's, read through the word as an address)", n.a);
+    var t3, v3 = _bhv_p0_two_new(26, 56);
+    _bhv_p0_x("P0-10.04", "Ok(BhvP0Two {26, 56}), 16 bytes: the payload word", v3, 16);
+    var t4, v4 = _bhv_p0_three_new(26, 56, 3);
+    _bhv_p0_x("P0-10.05", "Ok(BhvP0Three {26, 56, 3}), 24 bytes: the payload word", v4, 16);
+    var rec = alloc(sizeof(BhvP0Two));
+    var t5, v5 = _bhv_p0_two_at(rec, 26, 56);
+    var rp: *BhvP0Two = _bhv_p0_as_two(v5);
+    var ok = 0;
+    if (is_ok(t5) == 1 && v5 == rec && rp.a == 26 && rp.b == 56) { ok = 1; }
+    _bhv_p0_claim("P0-10.06", "Ok(a record's pointer) reads back the record's fields", ok);
+    return 0;
+}
+
+#ifdef P0_RES_BIND
+# P0_RES_BIND's sentinel: three words that a payload word reaches as an address.
+var BHV_P0_SENT3: i64[3];
+
+# P0_RES_BIND's run: a struct bound to a 16- or 24-byte struct's payload word is a handle on the address that word
+# holds, silently (a clean fact), so it reads, and aliases, whatever lies there.
+fn _bhv_p0_v_res_bind(): i64 {
+    BHV_P0_SENT3[0] = 111;
+    BHV_P0_SENT3[1] = 222;
+    BHV_P0_SENT3[2] = 333;
+    var t1, v1 = _bhv_p0_two_new(&BHV_P0_SENT3, 56);
+    var b: BhvP0Two = v1;
+    _bhv_p0_i("P0-10.07", "Ok(BhvP0Two {&sentinel {111, 222, 333}, 56}), 16 bytes, bound to a BhvP0Two: .a", b.a);
+    _bhv_p0_i("P0-10.08", "the same binding: .b (not 56: the sentinel's second word)", b.b);
+    BHV_P0_SENT3[0] = 444;
+    _bhv_p0_i("P0-10.09", "the binding's .a after 444 is stored into the sentinel's first word", b.a);
+    var t2, v2 = _bhv_p0_three_new(&BHV_P0_SENT3, 56, 3);
+    var c: BhvP0Three = v2;
+    _bhv_p0_i("P0-10.10", "Ok(BhvP0Three {&sentinel, 56, 3}), 24 bytes, bound to a BhvP0Three: .a", c.a);
+    _bhv_p0_i("P0-10.11", "the same binding: .b", c.b);
+    _bhv_p0_i("P0-10.12", "the same binding: .c", c.c);
+    return _bhv_p0_rc();
+}
+#endif
+
+# P0-11.01: a closure whose captured f32 k stands left of `*` (no warning): r's whole slot. The capture is untyped
+# in the closure, so `k * xf` is an integer multiply of the two bit patterns, and the f32 r keeps the whole 64-bit
+# product in its slot: 0x40400000 * 0x3dcccccd = 0x0f82a66673400000 (mod 2^64; x = 0.1, whose product has non-zero
+# low bits, where 0.25's had none).
+#must_use
+fn _bhv_p0_clo_f32_left(): i64 {
+    var k: f32 = 3.0;
+    var cl = |x| {
+        var xf: f32 = x;
+        var r: f32 = k * xf;
+        return load64(&r);
+    };
+    var q: f32 = 0.1;
+    return callptr(cl, q);
+}
+
+# P0-11.02: the same, with the capture copied into a typed f32 local first: r's whole slot.
+#must_use
+fn _bhv_p0_clo_f32_copy(): i64 {
+    var k: f32 = 3.0;
+    var cl = |x| {
+        var xf: f32 = x;
+        var kf: f32 = k;
+        var r: f32 = kf * xf;
+        return load64(&r);
+    };
+    var q: f32 = 0.1;
+    return callptr(cl, q);
+}
+
+# P0-11.03: a captured f64 copied into a typed f64 local first.
+#must_use
+fn _bhv_p0_clo_f64_copy(): i64 {
+    var k: f64 = 3.0;
+    var cl = |x| {
+        var xf: f64 = x;
+        var kf: f64 = k;
+        var r: f64 = kf * xf;
+        return load64(&r);
+    };
+    var q: f64 = 0.1;
+    return callptr(cl, q);
+}
+
+#ifdef P0_CLO_F64_LEFT
+# A captured f64 left of `*`: an integer multiply of the bit patterns, with a warning; r keeps the 64-bit product,
+# 0x4008000000000000 * 0x3fb999999999999a = 0x4cd0000000000000 (mod 2^64; at x = 0.25 it is 0).
+#must_use
+fn _bhv_p0_clo_f64_left(): i64 {
+    var k: f64 = 3.0;
+    var cl = |x| {
+        var xf: f64 = x;
+        var r: f64 = k * xf;
+        return load64(&r);
+    };
+    var q: f64 = 0.1;
+    return callptr(cl, q);
+}
+
+# P0_CLO_F64_LEFT's run.
+fn _bhv_p0_v_clo_f64_left(): i64 {
+    _bhv_p0_x("P0-11.04", "captured f64 k = 3.0, r = k * x at x = 0.1, a warning (the bad form): r",
+      _bhv_p0_clo_f64_left(), 16);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_CLO_F64_RIGHT
+# A captured f64 right of `*`: the right value, with a warning.
+#must_use
+fn _bhv_p0_clo_f64_right(): i64 {
+    var k: f64 = 3.0;
+    var cl = |x| {
+        var xf: f64 = x;
+        var r: f64 = xf * k;
+        return load64(&r);
+    };
+    var q: f64 = 0.1;
+    return callptr(cl, q);
+}
+
+# P0_CLO_F64_RIGHT's run.
+fn _bhv_p0_v_clo_f64_right(): i64 {
+    _bhv_p0_x("P0-11.05", "captured f64 k = 3.0, r = x * k at x = 0.1, a warning: r", _bhv_p0_clo_f64_right(), 16);
+    return _bhv_p0_rc();
+}
+#endif
+
+#ifdef P0_CLO_F32_RIGHT
+# A captured f32 right of `*`: the right value, with a warning.
+#must_use
+fn _bhv_p0_clo_f32_right(): i64 {
+    var k: f32 = 3.0;
+    var cl = |x| {
+        var xf: f32 = x;
+        var r: f32 = xf * k;
+        return load64(&r);
+    };
+    var q: f32 = 0.1;
+    return callptr(cl, q);
+}
+
+# P0_CLO_F32_RIGHT's run.
+fn _bhv_p0_v_clo_f32_right(): i64 {
+    _bhv_p0_x("P0-11.06", "captured f32 k = 3.0, r = x * k at x = 0.1, a warning: r's whole slot",
+      _bhv_p0_clo_f32_right(), 16);
+    return _bhv_p0_rc();
+}
+#endif
+
+# P0-11: closures over a float (I/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic).
+fn _bhv_p0_g11(): i64 {
+    _bhv_p0_x("P0-11.01", "captured f32 k = 3.0, r = k * x at x = 0.1, no warning (the bad form): r's whole slot",
+      _bhv_p0_clo_f32_left(), 16);
+    _bhv_p0_x("P0-11.02", "the same, k copied into a typed f32 local first: r's whole slot",
+      _bhv_p0_clo_f32_copy(), 16);
+    _bhv_p0_x("P0-11.03", "captured f64 k = 3.0 copied into a typed f64 local, r = k * x at x = 0.1: r",
+      _bhv_p0_clo_f64_copy(), 16);
+    return 0;
+}
+
+# Returns its argument. A typed float local initialized from a call's result takes the word's bits as they are (the
+# boxed-float idiom).
+#must_use
+#pure
+fn _bhv_p0_w(bits): i64 {
+    return bits;
+}
+
+# The bits of an f32 parameter, as passed.
+#must_use
+#pure
+fn _bhv_p0_bits32(x: f32): i64 {
+    return load32(&x);
+}
+
+# The bits of an f64 parameter, as passed.
+#must_use
+#pure
+fn _bhv_p0_bits64(d: f64): i64 {
+    return load64(&d);
+}
+
+# Half of x, an f32 result returned as its bits in an i64.
+#must_use
+#pure
+fn _bhv_p0_halve(x: f32): i64 {  # f32
+    var r: f32 = x * f32_from(0.5);
+    return r;
+}
+
+#ifdef P0_F32_LITERAL
+# An f64 literal right of an f32 operand, which reads the literal's low 32 bits as a binary32: 0.5's are 0x00000000.
+#must_use
+fn _bhv_p0_f32_literal(x: f32): i64 {  # f32
+    var r: f32 = x * 0.5;
+    return r;
+}
+
+# The same with 0.1 (0x3fb999999999999a), whose low 32 bits, 0x9999999a, are about -1.59e-23 as a binary32.
+#must_use
+fn _bhv_p0_f32_literal_low(x: f32): i64 {  # f32
+    var r: f32 = x * 0.1;
+    return r;
+}
+
+# P0_F32_LITERAL's run.
+fn _bhv_p0_v_f32_literal(): i64 {
+    var h: f32 = 1.5;
+    _bhv_p0_x("P0-12.13", "x * 0.5 at x = 1.5, an f32 x (a warning): the result", _bhv_p0_f32_literal(h), 8);
+    _bhv_p0_x("P0-12.14", "x * 0.1 at x = 1.5 (a warning): the result, 1.5 * 0x9999999a as binary32",
+      _bhv_p0_f32_literal_low(h), 8);
+    return _bhv_p0_rc();
+}
+#endif
+
+# P0-12: the f32 conventions. 1.300000011920929 lies 4.49e-17 above the binary32 midpoint between 0x3fa66666 and
+# 0x3fa66667, closer than half a binary64 ulp, so binary64 rounds it onto the midpoint, which then ties to even:
+# 0x3fa66666. Rounded once, to binary32 (Rust's 1.300000011920929_f32), it is 0x3fa66667.
+fn _bhv_p0_g12(): i64 {
+    var a: f32 = 1.300000011920929;
+    _bhv_p0_x("P0-12.01", "var a: f32 = 1.300000011920929", load32(&a), 8);
+    var b: f32 = 0.0;
+    b = 1.300000011920929;
+    _bhv_p0_x("P0-12.02", "b = 1.300000011920929, b a typed f32", load32(&b), 8);
+    var p = _bhv_p0_bits32(1.300000011920929);
+    _bhv_p0_x("P0-12.03", "1.300000011920929 passed for an f32 parameter", p, 8);
+    _bhv_p0_x("P0-12.04", "typed f32 global = 1.300000011920929", load32(&BHV_P0_LIT32), 8);
+    var c: f32 = f32_from(1.300000011920929);
+    _bhv_p0_x("P0-12.05", "f32_from(1.300000011920929)", load32(&c), 8);
+    var ok = 0;
+    if (load32(&a) == load32(&c) && load32(&b) == load32(&c) && p == load32(&c)) { ok = 1; }
+    if (load32(&BHV_P0_LIT32) != load32(&c)) { ok = 0; }
+    _bhv_p0_claim("P0-12.06", "a bare decimal for a typed f32 gives f32_from's pattern in all four places", ok);
+    var x: f32 = _bhv_p0_w(0x3FA66667);
+    _bhv_p0_x("P0-12.07", "var x: f32 = w(0x3fa66667), the boxed-float idiom", load32(&x), 8);
+    var d: f64 = _bhv_p0_w(0x7FF8000000000001);
+    _bhv_p0_x("P0-12.08", "var d: f64 = w(0x7ff8000000000001)", load64(&d), 16);
+    var g: f32 = _bhv_p0_w(0xFFFFFFFF3F800000);
+    _bhv_p0_x("P0-12.09", "var g: f32 = w(0xffffffff3f800000): the whole 8-byte slot", load64(&g), 16);
+    var s: f32 = g + g;
+    _bhv_p0_x("P0-12.10", "s = g + g, which reads g's low 32 bits: s's whole slot", load64(&s), 16);
+    _bhv_p0_x("P0-12.11", "an f32 result returned as an i64 (x * 0.5 at 0x3fa66667): the whole word",
+      _bhv_p0_halve(x), 16);
+    var h: f32 = 1.5;
+    _bhv_p0_x("P0-12.12", "an f32 1.5 passed for an f64 parameter: the parameter's bits", _bhv_p0_bits64(h), 16);
+    return 0;
+}
+
+# P0-13: the line-end facts (scripts/probes/p0_lang_cr.cyr).
+fn _bhv_p0_g13(): i64 {
+    _bhv_p0_cr_set();
+    _bhv_p0_i("P0-13.01", "a store after a comment's lone CR, on the same LF line: the global, from 1", BHV_P0_CR_A);
+    _bhv_p0_i("P0-13.02", "a store before a lone CR outside a comment: the global, from 1", BHV_P0_CR_B);
+    _bhv_p0_i("P0-13.03", "a store after that lone CR: the global, from 1", BHV_P0_CR_C);
+    return 0;
+}
+
+# Sets a by-value struct parameter's a to 9; returns it.
+fn _bhv_p0_by_value(s: BhvP0Two): i64 {
+    s.a = 9;
+    return s.a;
+}
+
+# Sets a's field through a struct pointer to 9; returns it.
+fn _bhv_p0_by_pointer(p: *BhvP0Two): i64 {
+    p.a = 9;
+    return p.a;
+}
+
+# P0-14: a by-value struct argument is a copy.
+fn _bhv_p0_g14(): i64 {
+    var s: BhvP0Two;
+    s.a = 1;
+    s.b = 2;
+    _bhv_p0_i("P0-14.01", "BhvP0Two {1, 2} passed by value, its a set to 9 in the callee: the callee's a",
+      _bhv_p0_by_value(s));
+    var after = s.a;
+    _bhv_p0_i("P0-14.02", "the caller's a after that call", after);
+    _bhv_p0_i("P0-14.03", "the same through a *BhvP0Two (&s): the callee's a", _bhv_p0_by_pointer(&s));
+    _bhv_p0_i("P0-14.04", "the caller's a after that call", s.a);
+    var ok = 0;
+    if (after == 1 && s.a == 9) { ok = 1; }
+    _bhv_p0_claim("P0-14.05", "a by-value struct argument is a copy; a *T argument reaches the caller's record", ok);
+    return 0;
+}
+
+# P0-15: alloc_reset rewinds the allocator; run last, since every earlier block is then handed out again.
+fn _bhv_p0_g15(): i64 {
+    alloc_reset();
+    var q = alloc(64);
+    store64(q, 6);
+    _bhv_p0_i("P0-15.01", "after alloc_reset, alloc(64) == the probe's first block", q == BHV_P0_FIRST);
+    _bhv_p0_i("P0-15.02", "that first block's word, after 6 was stored through the new pointer", load64(BHV_P0_FIRST));
+    return 0;
+}
+
+# Every fact, in group order; returns 1 when a claim failed. A run variant's block prints that variant's lines and
+# returns first.
+fn main(): i64 {
+    alloc_init();
+    #ifdef P0_PTR_SUB
+    return _bhv_p0_v_ptr_sub();
+    #endif
+    #ifdef P0_INL_BODY32
+    return _bhv_p0_v_inl_body32();
+    #endif
+    #ifdef P0_INL_THREE
+    return _bhv_p0_v_inl_three();
+    #endif
+    #ifdef P0_INL_NORET
+    return _bhv_p0_v_inl_noret();
+    #endif
+    #ifdef P0_INL_F32
+    return _bhv_p0_v_inl_f32();
+    #endif
+    #ifdef P0_DUP_FN
+    return _bhv_p0_v_dup_fn();
+    #endif
+    #ifdef P0_DUP_CONST_FN
+    return _bhv_p0_v_dup_const_fn();
+    #endif
+    #ifdef P0_DUP_ENUM
+    return _bhv_p0_v_dup_enum();
+    #endif
+    #ifdef P0_DUP_GLOBAL
+    return _bhv_p0_v_dup_global();
+    #endif
+    #ifdef P0_DUP_STRUCT
+    return _bhv_p0_v_dup_struct();
+    #endif
+    #ifdef P0_DUP_STRUCT_TYPE
+    return _bhv_p0_v_dup_struct_type();
+    #endif
+    #ifdef P0_DUP_RUNS
+    return _bhv_p0_v_dup_runs();
+    #endif
+    #ifdef P0_RES_BIND
+    return _bhv_p0_v_res_bind();
+    #endif
+    #ifdef P0_CLO_F64_LEFT
+    return _bhv_p0_v_clo_f64_left();
+    #endif
+    #ifdef P0_CLO_F64_RIGHT
+    return _bhv_p0_v_clo_f64_right();
+    #endif
+    #ifdef P0_CLO_F32_RIGHT
+    return _bhv_p0_v_clo_f32_right();
+    #endif
+    #ifdef P0_F32_LITERAL
+    return _bhv_p0_v_f32_literal();
+    #endif
+    _bhv_p0_g01();
+    _bhv_p0_g02();
+    _bhv_p0_g03();
+    _bhv_p0_g04();
+    _bhv_p0_g05();
+    _bhv_p0_next(1, 2, 3);
+    _bhv_p0_g07();
+    _bhv_p0_g08();
+    _bhv_p0_g09();
+    _bhv_p0_g10();
+    _bhv_p0_g11();
+    _bhv_p0_g12();
+    _bhv_p0_g13();
+    _bhv_p0_g14();
+    _bhv_p0_g15();
+    _bhv_p0_i("P0-99.01", "failed claims", BHV_P0_FAILED);
+    return _bhv_p0_rc();
+}
+
+var BHV_P0_RC = main();
+sys_exit_group(BHV_P0_RC);

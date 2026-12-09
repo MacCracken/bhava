@@ -1,0 +1,1 @@
+P0-07.09 #inline fn { G = a * b; }, no return, called at (3, 5): G = 15

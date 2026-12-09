@@ -1,0 +1,6 @@
+P0-10.07 Ok(BhvP0Two {&sentinel {111, 222, 333}, 56}), 16 bytes, bound to a BhvP0Two: .a = 111
+P0-10.08 the same binding: .b (not 56: the sentinel's second word) = 222
+P0-10.09 the binding's .a after 444 is stored into the sentinel's first word = 444
+P0-10.10 Ok(BhvP0Three {&sentinel, 56, 3}), 24 bytes, bound to a BhvP0Three: .a = 444
+P0-10.11 the same binding: .b = 222
+P0-10.12 the same binding: .c = 333

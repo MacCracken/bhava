@@ -52,6 +52,14 @@ cd "$ROOT" || exit 2
 # wine's own diagnostics (fixme:, err:) would land in the PE test log, which must equal ELF's: quiet them, here and in
 # CI alike (cyrius runs a PE through binfmt, with this environment).
 export WINEDEBUG="${WINEDEBUG:--all}"
+# The compiler's environment knobs would change what every build compiles (CYRIUS_DEFINES reaches each build that
+# passes no -D; cycc 6.7.18 reads some 45 CYRIUS_* names, CYRIUS_STACK_ARRAYS among them): the gate builds what the
+# manifest says, so every exported CYRIUS_* is cleared, CYRIUS_HOME (where the toolchain lives) excepted. No step leaves
+# a core file (a crash under qemu-aarch64 writes one of about 270 MB into the working directory).
+for v in $(compgen -e); do
+    case $v in CYRIUS_HOME) ;; CYRIUS_*) unset "$v" ;; esac
+done
+ulimit -c 0
 
 # Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is bhava's and fails the count.
 KNOWN='^warning:lib/'
@@ -131,6 +139,11 @@ lib_digest() { { files lib; echo cyrius.lock; } | xargs sha256sum 2>&1 | sha256s
 
 echo "=== bhava gates: $([ "$GATES_CI" -eq 1 ] && echo '--ci (x86_64 ELF only)' || echo 'three targets') at" \
     "$(git rev-parse --short HEAD 2>/dev/null)"
+# The tools the pins were measured with: PE's pins were recorded under wine 11.23 and aarch64's under qemu 11.1, so a
+# host whose wine or qemu differs says so here, where a differing line can be traced to it.
+echo "=== tools: $(cyrius --version 2>&1 | head -1); $(python3 --version 2>&1);" \
+    "$( [ "$GATES_CI" -eq 1 ] && echo 'no qemu or wine (--ci)' || echo "$(qemu-aarch64 --version 2>&1 | head -1);" \
+    "$(wine --version 2>&1 | head -1)")"
 
 # ── 0. The lock, before anything resolves ────────────────────────────────────────────────────────────────────────
 LIB0=$(lib_digest)
@@ -293,6 +306,9 @@ if grep -qE '^fn bhv_' src/*.cyr; then
 else
     skip "cyrius coverage --exec --min 80 (no public bhv_ fn in src/ until M1a: nothing to measure)"
 fi
+# A probe may include its generated twin (build/probes/, gitignored), and lint compiles a file's includes: write the
+# twins first, so a fresh checkout lints the probe files as the probe run builds them.
+PAT='twins|FAIL' run bash scripts/probes/run.sh --twins
 echo "=== fmt/lint/doc per file"
 s=$(now)
 fails=0
@@ -314,8 +330,8 @@ for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*
 done
 # Every file's functions are documented (cyrius audit checks them too, but this loop names the file). doc --check
 # exits with the number of undocumented functions, or 1 when it cannot read the file: both are read.
-for f in $(files src tests benches fuzz docs/examples \( -name '*.cyr' -o -name '*.tcyr' -o -name '*.bcyr' \
-    -o -name '*.fcyr' \)); do
+for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*.cyr' -o -name '*.tcyr' \
+    -o -name '*.bcyr' -o -name '*.fcyr' \)); do
     dout=$(cyrius doc --check "$f" 2>&1)
     drc=$?
     if [ "$drc" -ne 0 ] || echo "$dout" | grep -qE '[1-9][0-9]* undocumented'; then

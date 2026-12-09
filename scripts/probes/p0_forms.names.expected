@@ -1,0 +1,2 @@
+P0F-07.53 var f: f32 = K, f's whole word [K 1] = 0x0000000000000001, right 0x000000003f800000, wrong 1
+P0F-07.54 var e: f64 = E, an enum member [E 7] = 0x0000000000000007, right 0x401c000000000000, wrong 1

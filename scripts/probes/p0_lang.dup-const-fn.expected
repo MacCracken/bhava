@@ -1,0 +1,2 @@
+P0-09.11 const fn _bhv_p0_dupc(), defined to return 1, then 2: called at run time = 2
+P0-09.12 _bhv_p0_dupc(), called at run time from a fn defined between the two = 2

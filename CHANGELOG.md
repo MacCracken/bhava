@@ -114,8 +114,41 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     `rust-old/`: the gate's branch once `rust-old/` is gone (proposal (d), awaiting the maintainer).
   - **scripts/probes/run.sh `--targets`** — a subset of elf, aarch64, win.
 
+- **port: M0 part 3b, bite 1** (2026-12-08) — the toolchain probes (plan §5 step 9;
+  [port-parity.md](docs/development/port-parity.md) §14), each run by `scripts/probes/run.sh` on x86_64 ELF, aarch64
+  and PE, so the gate holds them, and each hardened over seven rounds of adversarial verification:
+  - **probe P0** — `scripts/probes/p0_lang.cyr` (64 compile facts, 88 lines) pins the language facts CLAUDE.md states
+    (typed pointer steps, array reserves, attribute placement, `#inline`, duplicates, `Result` payloads, closures over
+    floats, the f32 slot's word); `p0_forms.cyr` (77 facts, 188 lines) re-measures port-parity §9's mixed-precision
+    forms, the operator levels and every way an integer reaches a float slot.
+  - **probe P2** — `scripts/probes/p2_midpoints.cyr`, the midpoint scan behind `scripts/oracle/midpoints32.tsv`, with
+    its MPFR reference: 34 windows held to MPFR at every argument through hashes, and the full scans' own code run on
+    a cut table; the full scans, re-run, reproduce the file.
+  - **probe P8** — `scripts/probes/p8_targets.cyr`: clocks, the environment, files, rename and atomic replace, locks,
+    directories, alloc and getrandom on the three targets (PE's 100 ns clock, case-insensitive getenv and its
+    4,096-byte limit, sharing violations, no directory sync).
+  - **probe P11** — `scripts/probes/p11_curves.cyr`: `gen_f64.py --file` on a curves.rs transcription, both tiers in
+    one program, 875 lines held to MPFR.
+  - **scripts/probes/run.sh** — compile facts (`refuse`, `warn`, `clean`, `run`, and a `facts` count, run facts on
+    every target with their pair's warnings), generated twins (`.twin`; `--twins`), rules on a probe's files, every
+    probe in `PROBES`, every run under `env -i` with six fixed variables, one run per checkout.
+
 ### Changed
 
+- **CLAUDE.md** (M0 part 3b, from probe P0's measurements) — the language rules corrected: an integer into a float
+  slot warns only for a bare nonzero literal of magnitude below 2^52, its negation or an integer const, stored into a
+  variable, parameter, field or element, and keeps its bits silently everywhere else; `f32_from(n)` reads an integer's
+  bits as a binary64 (`f32_from(7)` is 0), so an integer converts with `_bhv_of_int(n)` or `f64_from(n)`; the hex
+  threshold is the magnitude read as a signed i64; operator levels differ from Rust's (`a & b + c`); duplicates (the
+  first struct wins, and an 8-byte field's type change is silent); `#inline`'s limits; no struct `Result` payload of
+  any size; `p - n` scales; top-level `var g[N]` reserves N i64 slots; a captured f32 left of `*` multiplies bits.
+- **scripts/gates.sh** (M0 part 3b) — clears every exported `CYRIUS_*` but `CYRIUS_HOME` (cycc reads some 45), writes
+  the probes' twins before its lint loop (a fresh checkout linted P11's driver without its twin), runs `doc --check`
+  on the probe files, and prints the tool versions it ran with.
+- **scripts/gen_f64.py `--file`** (M0 part 3b) — takes IN and OUT from the root, writes a two-line header within
+  lint's 120 columns (refused past it), refuses an OUT that is its IN (a link too), and is in the self-test (9 steps).
+- **cyrius.cyml** — chrono joined `[deps] stdlib` for `clock_epoch_ns()` (ADR 014, Time 5), ahead of `time.cyr`, for
+  probe P8; `gen_f64.py --build` grows by 32 bytes with it.
 - **gate hardening** (M0 part 3a; three rounds of fault injection) — `rfc3339_ref.py --xcheck` no longer gates on
   selah's recorded Rust output (a differing row is counted, exit 0; ADR 014); `gen_ucd.py`, `rfc3339_ref.py` and
   `vendor_crmath.py` read their sibling checkouts at `refs/tags/` with every inherited `GIT_*` variable and the

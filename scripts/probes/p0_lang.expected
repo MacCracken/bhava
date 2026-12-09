@@ -1,0 +1,88 @@
+P0-01.01 (*f32 p) + 3, bytes past p = 12
+P0-01.02 (*f64 p) + 3, bytes past p = 24
+P0-01.03 (*i64 p) + 3, bytes past p = 24
+P0-01.04 (*u8 p) + 3, bytes past p = 3
+P0-01.05 (*BhvP0Vec3 p) + 3 (12-byte records), bytes past p = 36
+P0-01.06 (*BhvP0Bone p) + 2 (52-byte records), bytes past p = 104
+P0-01.07 untyped p + 3, bytes past p = 3
+P0-01.08 u = (*BhvP0Bone p) + 1 bound untyped, then u + 1: bytes past p = 53
+P0-01.09 ((*BhvP0Vec3 p) + 2) - p, both typed: records, not bytes = 2
+P0-01.10 ((*BhvP0Vec3 p) + 2) - 1, bytes past p = 12
+P0-01.11 &a of a local BhvP0Vec3[4], as a *BhvP0Vec3, + 1: bytes past &a = 12
+P0-01.12 claim: a typed pointer plus n steps n * sizeof(T); an untyped value steps n bytes = ok
+P0-02.01 sizeof(f32) = 4
+P0-02.02 sizeof(f64) = 8
+P0-02.03 top-level bare var g[24]: bytes to the next global (24 i64 slots) = 192
+P0-02.04 top-level var g: i64[3]: bytes to the next global = 24
+P0-02.05 top-level var g: f32[3]: bytes to the next global (12, rounded up to 8) = 16
+P0-02.06 top-level var g: u8[24]: bytes to the next global = 24
+P0-02.07 claim: fn-local var a[40]: all 40 bytes written, the locals on each side unchanged = ok
+P0-02.08 claim: fn-local var a[40] is N bytes: the local before it starts 40 to 319 bytes past &a = ok
+P0-02.09 claim: fn-local var a: i64[40]: the local before it starts 320 or more bytes past &a = ok
+P0-02.10 local var f: f32[4], f[2] = 1.5, read at byte 8 = 0x3fc00000
+P0-03.01 sizeof(BhvP0Vec3), three f32 = 12
+P0-03.02 sizeof(BhvP0Quat), four f32 = 16
+P0-03.03 sizeof(BhvP0Mix) {a: f32; b: f64; c; d: f32} = 24
+P0-03.04 BhvP0Mix .a = 1.5, read at byte 0 = 0x3fc00000
+P0-03.05 BhvP0Mix .b = 2.5, read at byte 4 = 0x4004000000000000
+P0-03.06 BhvP0Mix .c = 7, read at byte 12 = 7
+P0-03.07 BhvP0Mix .d = 0.25, read at byte 20 = 0x3e800000
+P0-03.08 sizeof(BhvP0Bone), nested BhvP0Vec3 and BhvP0Quat inline = 52
+P0-03.09 bone 1's rot.y = 2.5 through a *BhvP0Bone, read at the record's byte 40 = 0x40200000
+P0-03.10 claim: consecutive named f32 fields read as an array through a *f32: x, y, z, w = ok
+P0-03.11 claim: fields packed in order with no padding (12, 16, 24 and 52 bytes), nested inline = ok
+P0-04.01 _bhv_p0_bone_rot_at(bone 1): bytes past the record = 36
+P0-04.02 rot.y = 4.0 through the helper's *BhvP0Quat, read at the record's byte 40 = 0x40800000
+P0-04.03 the refusal's advice read as p + 40 on a *BhvP0Bone p: bytes past p (40 records) = 2080
+P0-04.04 claim: the helper's pointer is the field's address, and a write through it lands there = ok
+P0-05.01 l.u = half(l.v), 12-byte f32 vectors: l.u.x (l.v.x, the argument, is 4.0) = 0x40800000
+P0-05.02 var t = half(l.v); l.u = t: l.u.x = 0x40000000
+P0-05.03 l.u = half(w), w a local: l.u.x = 0x40000000
+P0-05.04 d.u = half64(d.v), 24-byte f64 vectors: d.u.x = 0x4010000000000000
+P0-05.05 var t = half64(d.v); d.u = t: d.u.x = 0x4000000000000000
+P0-05.06 claim: a struct-returning call bound to a local, then stored, stores the result = ok
+P0-07.01 #inline fn, a 30-token return expression, at (1, 2) = 20
+P0-07.02 #inline fn { a = a + b; return a; } at (y = 2, 3) = 5
+P0-07.03 y after that call = 2
+P0-08.01 public fn, called = 7
+P0-08.02 _bhv_p0_twice<f64>(1.5) = 0x4008000000000000
+P0-09.01 sizeof(BhvP0Same), declared twice alike = 16
+P0-09.02 BHV_P0_SAME_M, 5 in two enums = 5
+P0-09.03 BhvP0EnumA.BHV_P0_SAME_M = 5
+P0-09.04 BHV_P0_SAME_G, declared twice with 6 = 6
+P0-09.05 BHV_P0_DUP_V, declared with 1, then with _bhv_p0_seven() = 7
+P0-09.06 BHV_P0_DUP_V, read by a declaration between the two = 1
+P0-09.07 BHV_P0_DUP_W, declared with _bhv_p0_seven(), then with 2 = 2
+P0-09.08 BHV_P0_DUP_W, read by a declaration between the two = 2
+P0-10.01 Ok(BhvP0Nuc {z: u32 = 26; a: u32 = 56}), 8 bytes: the payload word = 0x000000380000001a
+P0-10.02 that payload, its halves spelling &sentinel {111, 222}, bound to a BhvP0Nuc: .z = 111
+P0-10.03 the same binding: .a (the sentinel's, read through the word as an address) = 222
+P0-10.04 Ok(BhvP0Two {26, 56}), 16 bytes: the payload word = 0x000000000000001a
+P0-10.05 Ok(BhvP0Three {26, 56, 3}), 24 bytes: the payload word = 0x000000000000001a
+P0-10.06 claim: Ok(a record's pointer) reads back the record's fields = ok
+P0-11.01 captured f32 k = 3.0, r = k * x at x = 0.1, no warning (the bad form): r's whole slot = 0x0f82a66673400000
+P0-11.02 the same, k copied into a typed f32 local first: r's whole slot = 0x000000003e99999a
+P0-11.03 captured f64 k = 3.0 copied into a typed f64 local, r = k * x at x = 0.1: r = 0x3fd3333333333334
+P0-12.01 var a: f32 = 1.300000011920929 = 0x3fa66666
+P0-12.02 b = 1.300000011920929, b a typed f32 = 0x3fa66666
+P0-12.03 1.300000011920929 passed for an f32 parameter = 0x3fa66666
+P0-12.04 typed f32 global = 1.300000011920929 = 0x3fa66666
+P0-12.05 f32_from(1.300000011920929) = 0x3fa66666
+P0-12.06 claim: a bare decimal for a typed f32 gives f32_from's pattern in all four places = ok
+P0-12.07 var x: f32 = w(0x3fa66667), the boxed-float idiom = 0x3fa66667
+P0-12.08 var d: f64 = w(0x7ff8000000000001) = 0x7ff8000000000001
+P0-12.09 var g: f32 = w(0xffffffff3f800000): the whole 8-byte slot = 0xffffffff3f800000
+P0-12.10 s = g + g, which reads g's low 32 bits: s's whole slot = 0x0000000040000000
+P0-12.11 an f32 result returned as an i64 (x * 0.5 at 0x3fa66667): the whole word = 0x000000003f266667
+P0-12.12 an f32 1.5 passed for an f64 parameter: the parameter's bits = 0x000000003fc00000
+P0-13.01 a store after a comment's lone CR, on the same LF line: the global, from 1 = 1
+P0-13.02 a store before a lone CR outside a comment: the global, from 1 = 3
+P0-13.03 a store after that lone CR: the global, from 1 = 4
+P0-14.01 BhvP0Two {1, 2} passed by value, its a set to 9 in the callee: the callee's a = 9
+P0-14.02 the caller's a after that call = 1
+P0-14.03 the same through a *BhvP0Two (&s): the callee's a = 9
+P0-14.04 the caller's a after that call = 9
+P0-14.05 claim: a by-value struct argument is a copy; a *T argument reaches the caller's record = ok
+P0-15.01 after alloc_reset, alloc(64) == the probe's first block = 1
+P0-15.02 that first block's word, after 6 was stored through the new pointer = 6
+P0-99.01 failed claims = 0

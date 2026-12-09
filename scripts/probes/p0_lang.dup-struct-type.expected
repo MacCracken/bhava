@@ -1,0 +1,2 @@
+P0-09.24 BhvP0DupT { a; b; }, then { a; b: f64; }: b = 1.5, then b + b into an f64 = 0x7ff0000000000000
+P0-09.25 BhvP0DupU { a; b: f64; }, then { a; b; }: b = 1.5, then b + b into an f64 = 0x4008000000000000

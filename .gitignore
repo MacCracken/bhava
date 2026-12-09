@@ -24,9 +24,10 @@ Cargo.lock
 .DS_Store
 Thumbs.db
 
-# Debugging
+# Debugging (a crash under qemu-aarch64 writes qemu_<name>_<date>_<pid>.core, about 270 MB, into the working directory)
 core
 core.*
+*.core
 
 # Secrets
 .env

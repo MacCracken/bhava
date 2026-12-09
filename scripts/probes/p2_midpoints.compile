@@ -1,0 +1,42 @@
+# Probe P2's compile-time facts (scripts/probes/run.sh), each a -D variant of scripts/probes/p2_midpoints.cyr.
+# `facts 17` is the number of facts below. run.sh requires it, so deleting any one fails, even a fact whose names
+# other facts also name.
+facts 17
+
+# The four full scans, one -D name each, build warning-free for x86_64 ELF. The gate never runs them whole: exp walks
+# 4,278,190,080 arguments and ln and powf 2,139,095,039 each, minutes on x86_64 ELF (the .cyr's header has the run and
+# its timings).
+clean P2_FULL_EXP
+clean P2_FULL_LN
+clean P2_FULL_POW016
+clean P2_FULL_POW13
+
+# P2_HEAD makes _bhv_p2_init cut each row of the domain table to its first 4,096 bit patterns; the scans' code is the
+# same with it and without. Alone, it builds warning-free, and so does each full scan with it.
+clean P2_HEAD
+clean P2_FULL_EXP,P2_HEAD
+clean P2_FULL_LN,P2_HEAD
+clean P2_FULL_POW016,P2_HEAD
+clean P2_FULL_POW13,P2_HEAD
+
+# Each full scan with P2_HEAD runs the code a full run does on the cut table, on every target, and prints its rows
+# (none there), its walked line (the first and last argument the walk took in each row, and the arguments walked)
+# and its count line, with the hash of every result the scan computed. So each pins which scan the name picks, the
+# function that scan evaluates at each argument (the hash), and that the scan walks each of its rows from the row's
+# first argument to its last (p2_midpoints.py derives each file with MPFR). exp's 8,192 head results are all 1.0, so
+# its hash pins the name's choice alone; exp itself is pinned by its 7 windows in the default build.
+run P2_FULL_EXP,P2_HEAD p2_midpoints.head-exp.expected
+run P2_FULL_LN,P2_HEAD p2_midpoints.head-ln.expected
+run P2_FULL_POW016,P2_HEAD p2_midpoints.head-pow016.expected
+run P2_FULL_POW13,P2_HEAD p2_midpoints.head-pow13.expected
+
+# Given several names, the last `#ifdef` of `_bhv_p2_mode` that is set wins, not the last -D: POW13's, EXP named after.
+# Its file holds POW13's head lines (p2_midpoints.py checks it); it is this fact's alone, so deleting the fact leaves
+# the file no run fact's reference, which run.sh refuses whatever `facts` says.
+clean P2_FULL_POW13,P2_FULL_EXP,P2_HEAD
+run P2_FULL_POW13,P2_FULL_EXP,P2_HEAD p2_midpoints.head-several.expected
+
+# A typed f64 global initialized with a hex literal below 2^52, a positive f64 subnormal's bits (0x0000000000000001
+# and 0x000FFFFFFFFFFFFF), warns once each, and keeps the bits (the run prints them); 6.7.18's text.
+warn P2_HEX_SUB 2 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
+run P2_HEX_SUB p2_midpoints.hexsub.expected

@@ -1,0 +1,3 @@
+P0-01.13 ((*BhvP0Vec3 p) + 2) - n, n = 5 an i64 variable: bytes past p = -36
+P0-01.14 u = that typed (*BhvP0Vec3 p) + 2 bound untyped, then u - n: bytes past p = 19
+P0-01.15 claim: ((*BhvP0Vec3 p) + 2) - b, b the untyped address p came from, is p + 24 - 12 * b = ok

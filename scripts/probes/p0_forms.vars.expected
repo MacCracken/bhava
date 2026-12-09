@@ -1,0 +1,5 @@
+P0F-07.13 var e: f64 = 7 = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.14 var f: f32 = 7 = 0x00000007, right 0x40e00000, wrong 1
+P0F-07.15 g(7), an integer literal to an f64 parameter = 0x0000000000000007, right 0x401c000000000000, wrong 1
+P0F-07.33 f(7), an integer literal to an f32 parameter = 0x00000007, right 0x40e00000, wrong 1
+P0F-07.37 var f: f32 = 4503599627370495, f's whole word = 0x000fffffffffffff, right 0x0000000059800000, wrong 1

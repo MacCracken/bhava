@@ -21,9 +21,41 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
 | M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, CI running it whole) | done 2026-12-07 |
-| M0 part 3b: step 9 (probes P0 and P2–P12) | next |
+| M0 part 3b: step 9 (probes P0 and P2–P12) | bite 1 (P0, P2, P8, P11, the probe harness) done 2026-12-08; bites 2–3 next |
 | M0 part 3c: step 10 (the upstream drafts and their ledger) | — |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+
+**M0 part 3b, bite 1, 2026-12-08** (every measurement: [`port-parity.md`](port-parity.md) §14):
+- **P0, the language facts.** `scripts/probes/p0_lang.cyr` (64 compile facts, 88 lines) pins CLAUDE.md's toolchain
+  facts: typed pointer steps, array reserves, attribute placement, `#inline`'s limits, duplicates (the first struct
+  wins), `Result` payloads, closures over floats, the f32 slot's whole word. `p0_forms.cyr` (77 facts, 188 lines)
+  re-measures port-parity §9's mixed-precision forms and the operator levels, and every way an integer reaches a float
+  slot. Run facts run their variants on all three targets.
+- **P2**, `p2_midpoints.cyr`: the midpoint scan behind `midpoints32.tsv`, its 34 windows held to MPFR at every argument
+  through hashes, the full scans' own code run on a cut table; the full scans, re-run, reproduce the file.
+- **P8**, `p8_targets.cyr` (100 lines on ELF and aarch64, 92 on PE): PE's 100 ns clock, case-insensitive getenv with
+  its 4,096-byte limit, sharing violations (−13) on an open file's rename, no directory sync; alloc never aborts.
+- **P11**, `p11_curves.cyr`: `gen_f64.py --file` on a curves.rs transcription; both tiers in one program, 875 lines
+  held to MPFR on all three targets.
+- **The harness**, `scripts/probes/run.sh`: compile facts (`refuse`, `warn`, `clean`, `run`, and a `facts` count),
+  their pairing and per-target warnings, twins, probe-file rules (includes, directives, forged diagnostics, reference
+  spellings), every probe in `PROBES`, every run under `env -i` with six fixed variables, one run per checkout.
+  `gates.sh` writes the twins before its lint loop and clears every `CYRIUS_*` knob. `gen_f64.py --file` takes paths
+  from the root, writes a two-line header within lint's width, and refuses an OUT that is its IN.
+- **Seven rounds of adversarial verification** (a fixer per probe, an independent re-verifier, and from the fourth a
+  verifier of the harness): what they measured corrected CLAUDE.md — integers into float slots (only a bare nonzero
+  literal under 2^52 in magnitude, or a const, warns; everything else keeps its bits silently), `f32_from(n)` reads an
+  integer's bits (`_bhv_of_int(n)` converts), the operator levels against Rust's, duplicates, `#inline`, `Result`
+  payloads of any size, the hex threshold.
+- **Toolchain:** chrono joined `[deps] stdlib` for `clock_epoch_ns()` (ADR 014, Time 5), ahead of `time.cyr`.
+- **Open:**
+  - `gen_f64.py` accepts closures, an integer into a float slot in most forms, and untyped integer parameters, and its
+    comment rule rewrites the bare word `f32` in prose (CLAUDE.md names each; port-parity §9);
+  - the PE pins were recorded on wine 11.23; CI's apt wine has run none (its first run decides);
+  - upstream candidates for part 3c: cyrius's struct-redefinition check ignores an 8-byte field's kind; PE's sharing
+    violations and patra's directory sync on PE; `#deprecated` / `#assert` print their string raw.
+- **Checks:** `bash scripts/gates.sh` exit 0 (145 s; the probes on three targets 41 s) and `--ci` exit 0 (118 s);
+  `bash scripts/probes/run.sh`: 6 probes on 3 targets, 22 checks, all ok; `gen_f64.py --self-test` (9 `--file` steps).
 
 **M0 part 3a, 2026-12-07** (every measurement: [`port-parity.md`](port-parity.md) §13):
 - **`scripts/gates.sh`**, sharira's gate adapted to bhava's tooling, in seven sections: the lock, the reference, the
@@ -308,7 +340,7 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Dependencies
 
-- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math.
+- **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, chrono (`clock_epoch_ns()` only, since part 3b).
 - **optional** (D5): jantu 2.0.1 (`instinct`), bodh 2.0.1 (`psychology`), sangha 2.0.1 (`sociology`), sharira 2.1.1
   (`physiology`), jivanu 2.0.2 (`microbiology`), mastishk 2.0.1 (`neuroscience`), tanmatra 2.0.2 (`atomic_time`).
 - **test stdlib**: assert, bench, overflow.
@@ -323,16 +355,18 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Next
 
-**M0 part 3b**, step 9's probes (plan §5 step 9; each written up in port-parity.md and joining
-`scripts/probes/run.sh`, so the gate runs it on three targets): P0 (the language facts, §9's silent forms among them),
-P2 (the midpoint scan committed), P3 (memory soak), P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5
-(Unicode), P6 (f32 drift), P7 (cost), P8 (three targets), P9 (bundle sizes and the static-data advisory), P10 (`dyn
-BhvStore` through patra), P11 (`gen_f64.py` on curves.cyr) and P12 (the seven dependency bundles). Large: in two or
-three bites.
+**M0 part 3b, bites 2 and 3**, step 9's remaining probes (plan §5 step 9; each written up in port-parity.md and joining
+`scripts/probes/run.sh`): bite 2, dependencies and storage: P12 (the seven dependency bundles locked; no shared names),
+P9 (bundle sizes and the static-data advisory), P10 (`dyn BhvStore` through patra) and P3 (memory soak); bite 3, data
+and measurement: P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5 (Unicode), P6 (f32 drift) and P7
+(cost).
 
 Then **M0 part 3c**, step 10: the upstream drafts and `scripts/upstream_ledger.py` (among them a cyrius request for the
 arithmetic warning on f32 comparisons, P1-04.40, and the silent forms of port-parity.md §9, and L2, L3 and L4 with part
-2c's numbers, each after a duplicate check).
+2c's numbers, and part 3b's candidates: the struct-redefinition check that ignores an 8-byte field's kind, PE's sharing
+violations and patra's directory sync on PE, and `#deprecated` / `#assert` printing their string raw; each after a
+duplicate check).
 
 Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s deep chains and self-test gaps (and part
-3a's shared-file finding), `cr_verify.py`'s per-target special section; partly started in `build/round4-partial/`.
+3a's shared-file finding, and part 3b's: closures, integers into float slots, untyped integer parameters, the comment
+rule), `cr_verify.py`'s per-target special section; partly started in `build/round4-partial/`.

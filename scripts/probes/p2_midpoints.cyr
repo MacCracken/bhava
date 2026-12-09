@@ -1,0 +1,770 @@
+# Probe 2 (port plan §5 step 9, P2): the binary32 midpoint scan behind scripts/oracle/midpoints32.tsv (ADR 010).
+# src/crf32.cyr narrows the correctly rounded binary64 result y of kimiya's exp, ln and pow to binary32 with `f32_from`
+# (ties to even), which gives the correctly rounded binary32 unless y is itself a binary32 midpoint; there
+# `_bhv_f32_is_mid` sends it to the accurate path's tie-break. Which arguments get there depends on the function alone,
+# so a scan finds them all: for each binary32 argument it widens the bits with `f32_to`, takes `_bhv_km_cr_exp`,
+# `_bhv_km_cr_ln` or `_bhv_km_cr_pow` (src/crmath.cyr), and keeps the argument when `_bhv_f32_is_mid` flags the result.
+# sharira's scripts/probes/p3_midpoints.cyr is the model, with bhava's names and two powf scans: binary32 0.16
+# (0x3E23D70A, environment.rs:228's `wind_kmh.powf(0.16)`) and 1/3 (0x3EAAAAAB, intuition.rs:457's
+# `1.0 / count as f32` at count 3, computed here as that f32 division). midpoints32.tsv's header says why powf's other
+# bases and intuition's other counts need no scan.
+#
+# Each output line is one of these, its fields separated by tabs:
+#   ismid <binary64> <0|1>
+#       `_bhv_f32_is_mid` at a constructed binary64, given by its bits (the ismid block, below);
+#   domain <key> <first>,<last>[;<first>,<last>] <arguments>
+#       a full scan's domain, as the domain table that `_bhv_p2_full` walks holds it: the scan's key (exp, ln,
+#       powf@0x3e23d70a or powf@0x3eaaaaab, midpoints32.tsv's), its rows' ranges of binary32 bits, first and last
+#       inclusive, and the arguments there, counted without walking them (the bit patterns less the NaN and ±inf ones a
+#       scan skips);
+#   <fn> <argument> <binary64> <binary32> <right|wrong>
+#       one midpoint, in midpoints32.tsv's form: exp, ln or powf; the argument's binary32 bits (powf: base,exponent);
+#       the binary64 result's bits; the binary32 that `_bhv_cr_expf`, `_logf` or `_powf` returns (crf32's tie-break);
+#       and whether plain narrowing, `f32_from` of the binary64, gives that binary32 too;
+#   walked <key> <first>,<last>[;<first>,<last>] <arguments>
+#       after a full scan's rows: what the scan walked, in the domain line's form, as the walk itself recorded it: for
+#       each of its rows, the first and last argument walked (0xffffffff for both when it walked none), and the
+#       arguments walked in all;
+#   count <key> <midpoints> <arguments> <hash>
+#       after a full scan's walked line: midpoints32.tsv's count line, then the hash of every result the scan computed;
+#   count <key>[<first>,<last>] <midpoints> <arguments> <hash>
+#       after each window of the default build, with the window's first and last bits and the hash of its results;
+#   nargs <first>,<last> <walked> <counted>
+#       never, unless a window walked another number of arguments than `_bhv_p2_nargs` (the domain lines' count) gives.
+# Rows come in increasing argument bits, and a scan skips the NaN and ±inf patterns. A hash folds in the bits w of each
+# binary64 result the walk computed, in the order walked, from FNV-1a's offset basis 0xcbf29ce484222325: m becomes
+# (h ^ w) · 1099511628211 mod 2^64 (FNV-1a's step over a 64-bit word), then h becomes m ^ (m >> 32). Each part is a
+# bijection of h, so a change at one argument always changes the hash, and changes at several cancel only by chance.
+# The xorshift carries the high bits down: without it, a change confined to bit 63 never leaves it, so negating every
+# result would leave the hash of an even number of them unchanged.
+#
+# The default build (the gate's) prints 95 lines: 39 ismid lines, the 4 domain lines, then 52 lines (18 rows and 34
+# count lines, each with its window's hash) from 34 windows, each walking 4,096 arguments, 139,264 in all: around the
+# 18 rows (a window centred on each of midpoints32.tsv's 18 arguments), at x = 1 (4), at exp's three thresholds (3)
+# and at the domains' edges (9).
+# The 16 not centred on a row hold no midpoint (the full scans found none there):
+# - each scan's domain edges: exp from +0 up and ln and powf from the smallest subnormal up; each scan from the largest
+#   finite down (bits 0x7F7FF000 … 0x7F7FFFFF), and exp from the most negative finite down in bits (0xFF7FF000 …
+#   0xFF7FFFFF). These five windows run on through the first 4,096 inf and NaN patterns above them (to 0x7F800FFF or
+#   0xFF800FFF), which the scan skips and the count leaves out;
+# - each scan around x = 1.0 (e^1; ln 1 = 0 and 1^y = 1, exact);
+# - exp around 128·ln 2 (0x42B17218), −126·ln 2 (0xC2AEAC50) and −150·ln 2 (0xC2CFF1B4), whose results cross f32::MAX,
+#   the overflow midpoint 2^128 − 2^103 and 2^128; 2^-126, where `_bhv_f32_is_mid` turns from its normal rule to its
+#   subnormal one; and 2^-150, the smallest midpoint (MPFR's values at the windows' ends). They hold no midpoint, so
+#   they guard those switches against a false positive only.
+# No window's midpoint lies below 2^-126 or at 2^127 and above, so no window takes `_bhv_f32_is_mid`'s subnormal rule
+# or its top binade to 1. The ismid block does, on constructed binary64s held as typed f64 bit patterns: each rule's
+# midpoints and near misses, the switch (2^-126 ± 2^-150 and ± 2^-151, and 2^-125 + 2^-149 and + 2^-150 a binade up),
+# 2^-150 and 3·2^-150, the top binade's edges (2^127 + 2^103, f32::MAX, 2^128 − 2^103, 2^128 and 2^128 + 2^104), and
+# values neither rule reads (±0, ±inf, a NaN, an f64 subnormal and the smallest normal f64, and below 2^-150
+# (1 + 2^-46)·2^-1000 and (1 + 2^-52)·2^-162). The last holds the low guard at −150: at e = −162 the subnormal rule's
+# shifts wrap (the count is taken mod 64 on all three targets; s = 64, so 1 << s is 1 and the mask 1), and with any
+# guard from −162 down, or none, the rule would flag every odd significand there, this one too. No value tells a guard
+# from −151 to −161 from −150's: there 1 << s is 2^53 or more (s = 53 … 62), above every significand, or the mask
+# wraps to 0 (s = 63).
+# Its reference is scripts/probes/p2_midpoints.py. It decides the ismid values with its own is_mid (held to answers
+# derived by hand), requires its domains to equal midpoints32.tsv's count lines, decides every argument of the same
+# windows with MPFR, holding its findings to midpoints32.tsv's rows and hashing MPFR's binary64 results as the probe
+# hashes kimiya's, and checks the files the -D P2_HEAD and P2_HEX_SUB runs are held to (below). run.sh holds x86_64
+# ELF, aarch64 and PE to it line for line: there is no .expected file, and no target prints anything else. So each
+# window's hash holds the function its scan evaluates (`_bhv_p2_value`'s branch for it) to MPFR at every argument the
+# window walks, 139,264 in all and exp's among them, not only at the 18 rows. With crf32's tie-break removed
+# (`_bhv_f32_pick` returning `f32_from`'s choice), the output departs from the reference in exactly the 9 `wrong` rows.
+# It ran in 16 to 17 ms on x86_64 ELF, 0.14 to 0.15 s under qemu-aarch64 and 0.044 s under wine with its server
+# running (0.79 to 0.94 s as the first run after the server had exited); the reference takes 1.6 to 1.7 s.
+#
+# The full scans, midpoints32.tsv's proof of completeness, walk the domain table. Each is a variant of one -D name, so
+# a build names its scan in one word; given several, the last `#ifdef` of `_bhv_p2_mode` that is set wins, so no build
+# runs two scans:
+#   P2_FULL_EXP     exp at every finite binary32, ±0 included (4,278,190,080 arguments)
+#   P2_FULL_LN      ln at every positive finite binary32, subnormals included (2,139,095,039)
+#   P2_FULL_POW016  powf at every positive finite base, exponent 0x3E23D70A (2,139,095,039)
+#   P2_FULL_POW13   powf at every positive finite base, exponent 0x3EAAAAAB (2,139,095,039)
+# Each prints its rows, its walked line and its count line. A full run is right when its rows are midpoints32.tsv's
+# for its scan, its count line is that file's count line followed by the hash, and its walked line is the default
+# build's domain line for it, the first word aside. Nothing holds a full run's hash to MPFR, which would take MPFR at
+# 2 or 4 billion arguments; the hashes measured are below, for a re-run to compare with. That the scan evaluates its
+# own function is the gate's to check, with the same code's hashes: each window's, at every argument it walks, and
+# each head run's (below), which also checks that the full scan hands its walk its own scan. exp's head run walks ±0
+# and the 4,095 smallest subnormals of each sign, where all 8,192 results are 1.0 (its hash is that of 8,192 1.0s), so
+# its hash checks the name's choice; exp itself is checked by its 7 windows.
+# -D P2_HEAD cuts the table, not the walk: `_bhv_p2_init` cuts each row to its first 4,096 bit patterns, all of them
+# arguments, and the scans' code is the same with it and without. Before it prints anything, every build checks its
+# table at its head (`_bhv_p2_uncut`; `_bhv_p2_head`, 4,096 with -D P2_HEAD, else 0): the chosen scan's rows, or, in a
+# build that chooses none (the default build and P2_HEX_SUB at head 0, -D P2_HEAD alone at 4,096), all four scans'.
+# Where a checked row still holds more than head bit patterns (a cut that failed), main prints that scan's domain line
+# and exits 1 before walking, so the gate fails in seconds, not after whole scans. At head 0 the check passes on any
+# table; the default build makes it for each scan, so the gate runs the check as every full build makes it. The gate
+# (scripts/probes/p2_midpoints.compile) builds the four warning-free, alone and with P2_HEAD, runs the four head builds
+# and one naming two scans on x86_64 ELF, aarch64 and PE, and holds them to p2_midpoints.head-<scan>.expected and
+# p2_midpoints.head-several.expected (POW13's lines, its own file so that deleting the fact leaves an orphan), which
+# p2_midpoints.py derives with MPFR. So the gate runs the code a full run runs, and checks which scan each name picks
+# and the function the scan evaluates at each argument it walks (the hashes; exp's, all 1.0, check the name's choice
+# alone), that its walk takes each of its rows from the row's first argument to its last and how many it takes (the
+# walked line), and its rows and count there; the default build's domain lines check the table itself, uncut. Left to
+# the full run are the arguments past each row's first 4,096: that the walk takes them (its walked line), and which of
+# them are midpoints; and the order in which exp's walk takes its two rows, which only the full run's hash shows.
+# Run 2026-12-08 on x86_64 ELF, this program, the four at once on a shared 16-thread host (1-minute load average 1.3
+# to 7.3, the four included): exp 132.8 s, ln 172.5 s, powf 331.5 s at 0.16 and 331.3 s at 1/3. Each printed exactly
+# midpoints32.tsv's rows for its scan, that file's count line followed by its hash (exp 0x6e1647451bfec745, ln
+# 0x595284198d8d7257, powf 0xa329114e3ba1335e at 0.16 and 0x5d4fdcd39aa546c5 at 1/3), and a walked line equal to the
+# default build's domain line for it. The hash costs an argument 2.2 ns on exp, 14 ns on ln and 9 ns on powf at 0.16
+# (4, 23 and 6 %; this program against the one before the hashes, each walking 2^25 arguments a row from 0x3E000000,
+# exp's negative row from 0xBE000000, interleaved on one pinned CPU), so the four together still take powf's time.
+#
+#   cyrius build scripts/probes/p2_midpoints.cyr build/probes/p2_midpoints && ./build/probes/p2_midpoints
+#   cyrius build -D P2_FULL_LN scripts/probes/p2_midpoints.cyr build/probes/p2-ln && ./build/probes/p2-ln
+#   bash scripts/probes/run.sh p2       # the compile facts, then the default build; every run on three targets
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+# The scans, by number: exp, ln, and powf at each of bhava's two exponents.
+const BHV_P2_EXP = 0;
+const BHV_P2_LN = 1;
+const BHV_P2_POW016 = 2;
+const BHV_P2_POW13 = 3;
+
+# Half a window's width: a window centred on the bits c walks c − 2048 … c + 2047, 4,096 arguments.
+const BHV_P2_HALF = 2048;
+
+# The bit patterns a -D P2_HEAD build keeps at the start of each row of the domain table (_bhv_p2_cut).
+const BHV_P2_HEAD = 4096;
+
+# The full scans' domains, the one table `_bhv_p2_full` walks and the default build prints: BHV_P2_NDOM rows of
+# (scan, first, last), each a range of binary32 bits walked first to last inclusive, set by _bhv_p2_table and, with
+# -D P2_HEAD only, shortened by _bhv_p2_cut; three 8-byte fields a row, 120 bytes.
+const BHV_P2_NDOM = 5;
+var BHV_P2_DOM[120];
+
+# What `_bhv_p2_full` walked, row for row of BHV_P2_DOM and in its layout: (scan, the first argument walked, the last
+# argument walked), as the walk itself recorded them (−1 for both in a row it walked none of).
+var BHV_P2_WALK[120];
+
+# powf's two exponents, as binary32: environment.rs:228's literal 0.16 (0x3E23D70A), and intuition.rs:457's
+# `1.0 / count as f32` at count 3, an f32 division (0x3EAAAAAB, set by _bhv_p2_init); then each widened to binary64.
+var BHV_P2_Y016: f32 = 0.16;
+var BHV_P2_Y13: f32 = 0.0;
+var BHV_P2_D016: f64 = 0.0;
+var BHV_P2_D13: f64 = 0.0;
+
+# `_bhv_f32_is_mid`'s constructed cases, as binary64 bit patterns, in p2_midpoints.py's IS_MID_CASES order (where
+# each answer is derived by hand).
+var BHV_P2_M01: f64 = 0x3FF0000000000000;  # 1
+var BHV_P2_M02: f64 = 0x3FF0000010000000;  # 1 + 2^-24
+var BHV_P2_M03: f64 = 0x3FF0000008000000;  # 1 + 2^-25
+var BHV_P2_M04: f64 = 0x3FF0000030000000;  # 1 + 3·2^-24
+var BHV_P2_M05: f64 = 0x3FEFFFFFF0000000;  # 1 − 2^-25
+var BHV_P2_M06: f64 = 0x3FEFFFFFE0000000;  # 1 − 2^-24
+var BHV_P2_M07: f64 = 0xBFF0000010000000;  # −(1 + 2^-24)
+var BHV_P2_M08: f64 = 0x3FF0000010000001;  # 1 + 2^-24 + 2^-52
+var BHV_P2_M09: f64 = 0x3690000000000000;  # 2^-150
+var BHV_P2_M10: f64 = 0xB690000000000000;  # −2^-150
+var BHV_P2_M11: f64 = 0x36A8000000000000;  # 3·2^-150
+var BHV_P2_M12: f64 = 0x3680000000000000;  # 2^-151
+var BHV_P2_M13: f64 = 0x36A0000000000000;  # 2^-149
+var BHV_P2_M14: f64 = 0x36A4000000000000;  # 5·2^-151
+var BHV_P2_M15: f64 = 0x3800000000000000;  # 2^-127
+var BHV_P2_M16: f64 = 0x3800000020000000;  # 2^-127 + 2^-150
+var BHV_P2_M17: f64 = 0x380FFFFFE0000000;  # 2^-126 − 2^-150
+var BHV_P2_M18: f64 = 0x380FFFFFF0000000;  # 2^-126 − 2^-151
+var BHV_P2_M19: f64 = 0x3810000000000000;  # 2^-126
+var BHV_P2_M20: f64 = 0x3810000010000000;  # 2^-126 + 2^-150
+var BHV_P2_M21: f64 = 0x3810000008000000;  # 2^-126 + 2^-151
+var BHV_P2_M22: f64 = 0x3820000010000000;  # 2^-125 + 2^-149
+var BHV_P2_M23: f64 = 0x3820000008000000;  # 2^-125 + 2^-150
+var BHV_P2_M24: f64 = 0x47E0000000000000;  # 2^127
+var BHV_P2_M25: f64 = 0x47E0000010000000;  # 2^127 + 2^103
+var BHV_P2_M26: f64 = 0x47EFFFFFE0000000;  # 2^128 − 2^104, f32::MAX
+var BHV_P2_M27: f64 = 0x47EFFFFFF0000000;  # 2^128 − 2^103
+var BHV_P2_M28: f64 = 0xC7EFFFFFF0000000;  # −(2^128 − 2^103)
+var BHV_P2_M29: f64 = 0x47F0000000000000;  # 2^128
+var BHV_P2_M30: f64 = 0x47F0000010000000;  # 2^128 + 2^104
+var BHV_P2_M31: f64 = 0x0170000000000040;  # (1 + 2^-46)·2^-1000
+var BHV_P2_M32: f64 = 0x0010000000000000;  # 2^-1022, the smallest normal f64
+var BHV_P2_M33: f64 = 0x8000000000000001;  # −2^-1074, an f64 subnormal (+2^-1074 would warn: -D P2_HEX_SUB)
+var BHV_P2_M34: f64 = 0x0000000000000000;  # +0
+var BHV_P2_M35: f64 = 0x8000000000000000;  # −0
+var BHV_P2_M36: f64 = 0x7FF0000000000000;  # +inf
+var BHV_P2_M37: f64 = 0xFFF0000000000000;  # −inf
+var BHV_P2_M38: f64 = 0x7FF8000000000000;  # a quiet NaN
+var BHV_P2_M39: f64 = 0x35D0000000000001;  # (1 + 2^-52)·2^-162, where the subnormal rule's shifts wrap
+
+# -D P2_HEX_SUB: the ends of the positive f64 subnormals' bit patterns, 2^-1074 and 2^-1022 − 2^-1074, as typed f64
+# hex literals. Each warns ("an integer stored into an f64/f32 slot", P2's .compile) and keeps its bits, which the
+# build then prints as its ismid lines alone (p2_midpoints.hexsub.expected). 0x0010000000000000 (BHV_P2_M32) and the
+# patterns above with the sign bit set, 0x8000000000000001 among them, are silent: the default build is warning-free.
+#ifdef P2_HEX_SUB
+var BHV_P2_HSUB1: f64 = 0x0000000000000001;
+var BHV_P2_HSUB2: f64 = 0x000FFFFFFFFFFFFF;
+#endif
+
+# The line being built, sent with one write, so a run that stops early (wine can stop writing and still exit 0) loses
+# whole lines, which run.sh counts.
+var BHV_P2_LINE[256];
+var BHV_P2_LEN = 0;
+
+# The arguments the current window or scan has walked.
+var BHV_P2_ARGS = 0;
+
+# The first and the last argument the latest _bhv_p2_scan walked, as it walked them; −1 for both when it walked none.
+var BHV_P2_FIRST = 0;
+var BHV_P2_LAST = 0;
+
+# The hash of the binary64 results the current window or full scan computed (the header says how): FNV-1a's 64-bit
+# offset basis and prime.
+const BHV_P2_FNV_BASIS = 0xCBF29CE484222325;
+const BHV_P2_FNV_PRIME = 1099511628211;
+var BHV_P2_HASH = 0;
+
+# Sets row i of the table tab (BHV_P2_DOM or BHV_P2_WALK): the scan fsel, and the binary32 bits lo … hi.
+fn _bhv_p2_set(tab, i, fsel, lo, hi): i64 {
+    store64(tab + i * 24, fsel);
+    store64(tab + i * 24 + 8, lo);
+    store64(tab + i * 24 + 16, hi);
+    return 0;
+}
+
+# Field k of row i of the table tab: 0 its scan, 1 its first binary32 bits, 2 its last.
+#must_use
+fn _bhv_p2_get(tab, i, k): i64 {
+    return load64(tab + i * 24 + k * 8);
+}
+
+# The domain table: exp at every finite binary32 (+0 … f32::MAX, then −0 … −f32::MAX); ln and powf at every positive
+# finite one (the smallest subnormal … f32::MAX).
+fn _bhv_p2_table(): i64 {
+    _bhv_p2_set(&BHV_P2_DOM, 0, BHV_P2_EXP, 0x00000000, 0x7F7FFFFF);
+    _bhv_p2_set(&BHV_P2_DOM, 1, BHV_P2_EXP, 0x80000000, 0xFF7FFFFF);
+    _bhv_p2_set(&BHV_P2_DOM, 2, BHV_P2_LN, 0x00000001, 0x7F7FFFFF);
+    _bhv_p2_set(&BHV_P2_DOM, 3, BHV_P2_POW016, 0x00000001, 0x7F7FFFFF);
+    _bhv_p2_set(&BHV_P2_DOM, 4, BHV_P2_POW13, 0x00000001, 0x7F7FFFFF);
+    return 0;
+}
+
+# The bit patterns of each row a build keeps: all of them (0), or the first BHV_P2_HEAD with -D P2_HEAD.
+#must_use
+fn _bhv_p2_head(): i64 {
+    var head = 0;
+    #ifdef P2_HEAD
+    head = BHV_P2_HEAD;
+    #endif
+    return head;
+}
+
+# Cuts each row of the domain table to its first head bit patterns when head is not 0 and the row holds more: its
+# last becomes its first + head − 1. With head 0 it writes every row back as it was.
+fn _bhv_p2_cut(head): i64 {
+    var i = 0;
+    while (i < BHV_P2_NDOM) {
+        var lo = _bhv_p2_get(&BHV_P2_DOM, i, 1);
+        var hi = _bhv_p2_get(&BHV_P2_DOM, i, 2);
+        if (head > 0 && hi - lo >= head) { hi = lo + head - 1; }
+        _bhv_p2_set(&BHV_P2_DOM, i, _bhv_p2_get(&BHV_P2_DOM, i, 0), lo, hi);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when head is not 0 and a row of the domain table for the scan fsel still holds more than head bit patterns (a cut
+# that failed, so the head run would walk the whole row), else 0: always 0 at head 0, whatever the table holds.
+#must_use
+fn _bhv_p2_uncut(fsel, head): i64 {
+    if (head == 0) { return 0; }
+    var i = 0;
+    while (i < BHV_P2_NDOM) {
+        var lo = _bhv_p2_get(&BHV_P2_DOM, i, 1);
+        var hi = _bhv_p2_get(&BHV_P2_DOM, i, 2);
+        if (_bhv_p2_get(&BHV_P2_DOM, i, 0) == fsel && hi - lo >= head) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Sets powf's exponent 1/3 the way intuition.rs:457 computes it, widens both exponents, sets the domain table, and
+# cuts it as the build asks (-D P2_HEAD, or not at all).
+fn _bhv_p2_init(): i64 {
+    var one: f32 = 1.0;
+    var three: f32 = 3.0;
+    BHV_P2_Y13 = one / three;
+    BHV_P2_D016 = f32_to(BHV_P2_Y016);
+    BHV_P2_D13 = f32_to(BHV_P2_Y13);
+    _bhv_p2_table();
+    _bhv_p2_cut(_bhv_p2_head());
+    return 0;
+}
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long text is cut, never overflows.
+fn _bhv_p2_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P2_LEN >= 200) { return 0; }
+        store8(&BHV_P2_LINE + BHV_P2_LEN, load8(s + i));
+        BHV_P2_LEN = BHV_P2_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends `0x` and the low 4 * nd bits of bits as nd lowercase hex digits.
+fn _bhv_p2_hex(bits, nd): i64 {
+    _bhv_p2_put("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        var nib = (bits >> (k * 4)) & 0xF;
+        var c = 48 + nib;
+        if (nib >= 10) { c = 87 + nib; }
+        store8(&BHV_P2_LINE + BHV_P2_LEN, c);
+        BHV_P2_LEN = BHV_P2_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p2_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p2_put(&tmp);
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhv_p2_close(): i64 {
+    store8(&BHV_P2_LINE + BHV_P2_LEN, 10);
+    print(&BHV_P2_LINE, BHV_P2_LEN + 1);
+    BHV_P2_LEN = 0;
+    return 0;
+}
+
+# powf's exponent for the scan fsel, as binary32 bits.
+#must_use
+fn _bhv_p2_ybits(fsel): i64 {
+    if (fsel == BHV_P2_POW016) { return load32(&BHV_P2_Y016); }
+    return load32(&BHV_P2_Y13);
+}
+
+# Appends the scan's key, as midpoints32.tsv's count lines name it: exp, ln, or powf@ and the exponent's bits.
+fn _bhv_p2_key(fsel): i64 {
+    if (fsel == BHV_P2_EXP) {
+        _bhv_p2_put("exp");
+    } elif (fsel == BHV_P2_LN) {
+        _bhv_p2_put("ln");
+    } else {
+        _bhv_p2_put("powf@");
+        _bhv_p2_hex(_bhv_p2_ybits(fsel), 8);
+    }
+    return 0;
+}
+
+# Prints `ismid <bits> <0|1>`: `_bhv_f32_is_mid` at y, with y's bits.
+fn _bhv_p2_ismid(y: f64): i64 {
+    BHV_P2_LEN = 0;
+    _bhv_p2_put("ismid\t");
+    _bhv_p2_hex(load64(&y), 16);
+    _bhv_p2_put("\t");
+    _bhv_p2_dec(_bhv_f32_is_mid(y));
+    _bhv_p2_close();
+    return 0;
+}
+
+# The ismid block: `_bhv_f32_is_mid` at each constructed case, in order.
+fn _bhv_p2_ismids(): i64 {
+    _bhv_p2_ismid(BHV_P2_M01);
+    _bhv_p2_ismid(BHV_P2_M02);
+    _bhv_p2_ismid(BHV_P2_M03);
+    _bhv_p2_ismid(BHV_P2_M04);
+    _bhv_p2_ismid(BHV_P2_M05);
+    _bhv_p2_ismid(BHV_P2_M06);
+    _bhv_p2_ismid(BHV_P2_M07);
+    _bhv_p2_ismid(BHV_P2_M08);
+    _bhv_p2_ismid(BHV_P2_M09);
+    _bhv_p2_ismid(BHV_P2_M10);
+    _bhv_p2_ismid(BHV_P2_M11);
+    _bhv_p2_ismid(BHV_P2_M12);
+    _bhv_p2_ismid(BHV_P2_M13);
+    _bhv_p2_ismid(BHV_P2_M14);
+    _bhv_p2_ismid(BHV_P2_M15);
+    _bhv_p2_ismid(BHV_P2_M16);
+    _bhv_p2_ismid(BHV_P2_M17);
+    _bhv_p2_ismid(BHV_P2_M18);
+    _bhv_p2_ismid(BHV_P2_M19);
+    _bhv_p2_ismid(BHV_P2_M20);
+    _bhv_p2_ismid(BHV_P2_M21);
+    _bhv_p2_ismid(BHV_P2_M22);
+    _bhv_p2_ismid(BHV_P2_M23);
+    _bhv_p2_ismid(BHV_P2_M24);
+    _bhv_p2_ismid(BHV_P2_M25);
+    _bhv_p2_ismid(BHV_P2_M26);
+    _bhv_p2_ismid(BHV_P2_M27);
+    _bhv_p2_ismid(BHV_P2_M28);
+    _bhv_p2_ismid(BHV_P2_M29);
+    _bhv_p2_ismid(BHV_P2_M30);
+    _bhv_p2_ismid(BHV_P2_M31);
+    _bhv_p2_ismid(BHV_P2_M32);
+    _bhv_p2_ismid(BHV_P2_M33);
+    _bhv_p2_ismid(BHV_P2_M34);
+    _bhv_p2_ismid(BHV_P2_M35);
+    _bhv_p2_ismid(BHV_P2_M36);
+    _bhv_p2_ismid(BHV_P2_M37);
+    _bhv_p2_ismid(BHV_P2_M38);
+    _bhv_p2_ismid(BHV_P2_M39);
+    return 0;
+}
+
+# With -D P2_HEX_SUB, prints the ismid lines of BHV_P2_HSUB1 and _HSUB2 and returns 1 (main prints nothing else);
+# otherwise returns 0.
+#must_use
+fn _bhv_p2_hexsub(): i64 {
+    var done = 0;
+    #ifdef P2_HEX_SUB
+    _bhv_p2_ismid(BHV_P2_HSUB1);
+    _bhv_p2_ismid(BHV_P2_HSUB2);
+    done = 1;
+    #endif
+    return done;
+}
+
+# How many of the bits a … z lie in lo … hi.
+#must_use
+fn _bhv_p2_overlap(lo, hi, a, z): i64 {
+    var l = lo;
+    if (a > l) { l = a; }
+    var h = hi;
+    if (z < h) { h = z; }
+    if (h < l) { return 0; }
+    return h - l + 1;
+}
+
+# The arguments _bhv_p2_scan walks in the binary32 bits lo … hi, counted without walking them: the bit patterns there
+# less those it skips, the NaN and ±inf ones (0x7F800000 … 0x7FFFFFFF and 0xFF800000 … 0xFFFFFFFF).
+#must_use
+fn _bhv_p2_nargs(lo, hi): i64 {
+    var n = hi - lo + 1;
+    n = n - _bhv_p2_overlap(lo, hi, 0x7F800000, 0x7FFFFFFF);
+    n = n - _bhv_p2_overlap(lo, hi, 0xFF800000, 0xFFFFFFFF);
+    return n;
+}
+
+# Prints `<tag> <key> <first>,<last>[;<first>,<last>] <m>`: tag (domain or walked), the scan fsel's key, the first and
+# last bits of each row of the table tab (BHV_P2_DOM or BHV_P2_WALK) whose scan is fsel, in the table's order, and m.
+fn _bhv_p2_ranges(tag, tab, fsel, m): i64 {
+    BHV_P2_LEN = 0;
+    _bhv_p2_put(tag);
+    _bhv_p2_put("\t");
+    _bhv_p2_key(fsel);
+    _bhv_p2_put("\t");
+    var sep = 0;
+    var i = 0;
+    while (i < BHV_P2_NDOM) {
+        if (_bhv_p2_get(tab, i, 0) == fsel) {
+            if (sep == 1) { _bhv_p2_put(";"); }
+            _bhv_p2_hex(_bhv_p2_get(tab, i, 1), 8);
+            _bhv_p2_put(",");
+            _bhv_p2_hex(_bhv_p2_get(tab, i, 2), 8);
+            sep = 1;
+        }
+        i = i + 1;
+    }
+    _bhv_p2_put("\t");
+    _bhv_p2_dec(m);
+    _bhv_p2_close();
+    return 0;
+}
+
+# Prints the domain table's line for the scan fsel, `domain <key> <first>,<last>[;<first>,<last>] <arguments>`, its
+# arguments counted without walking them.
+fn _bhv_p2_domain(fsel): i64 {
+    var m = 0;
+    var i = 0;
+    while (i < BHV_P2_NDOM) {
+        if (_bhv_p2_get(&BHV_P2_DOM, i, 0) == fsel) {
+            m = m + _bhv_p2_nargs(_bhv_p2_get(&BHV_P2_DOM, i, 1), _bhv_p2_get(&BHV_P2_DOM, i, 2));
+        }
+        i = i + 1;
+    }
+    _bhv_p2_ranges("domain", &BHV_P2_DOM, fsel, m);
+    return 0;
+}
+
+# The correctly rounded binary64 result of the scan's function at the binary32 bits b, widened: kimiya's exp, ln or
+# pow, the value src/crf32.cyr narrows.
+#must_use
+fn _bhv_p2_value(fsel, b): f64 {
+    var xd: f64 = f32_to(b);
+    var y: f64 = 0.0;
+    if (fsel == BHV_P2_EXP) {
+        y = _bhv_km_cr_exp(xd);
+    } elif (fsel == BHV_P2_LN) {
+        y = _bhv_km_cr_ln(xd);
+    } elif (fsel == BHV_P2_POW016) {
+        y = _bhv_km_cr_pow(xd, BHV_P2_D016);
+    } else {
+        y = _bhv_km_cr_pow(xd, BHV_P2_D13);
+    }
+    return y;
+}
+
+# The f32 tier's binary32 result at the binary32 bits b (`_bhv_cr_expf`, `_logf` or `_powf`, with crf32's midpoint
+# tie-break), as its bits in an integer, which is printed and compared, never used as a float.
+#must_use
+fn _bhv_p2_crf32(fsel, b): i64 {
+    var xf: f32 = b;
+    if (fsel == BHV_P2_EXP) {
+        var re: f32 = _bhv_cr_expf(xf);
+        return load32(&re);
+    }
+    if (fsel == BHV_P2_LN) {
+        var rl: f32 = _bhv_cr_logf(xf);
+        return load32(&rl);
+    }
+    if (fsel == BHV_P2_POW016) {
+        var rp: f32 = _bhv_cr_powf(xf, BHV_P2_Y016);
+        return load32(&rp);
+    }
+    var rt: f32 = _bhv_cr_powf(xf, BHV_P2_Y13);
+    return load32(&rt);
+}
+
+# Prints one midpoint row in midpoints32.tsv's form: the function, the argument (powf: base,exponent), the binary64
+# result y, crf32's binary32 result, and `right` or `wrong` for plain narrowing (`f32_from(y)`, ties to even).
+fn _bhv_p2_row(fsel, b, y: f64): i64 {
+    var rb = _bhv_p2_crf32(fsel, b);
+    var p: f32 = f32_from(y);
+    var pb = load32(&p);
+    BHV_P2_LEN = 0;
+    if (fsel == BHV_P2_EXP) {
+        _bhv_p2_put("exp\t");
+    } elif (fsel == BHV_P2_LN) {
+        _bhv_p2_put("ln\t");
+    } else {
+        _bhv_p2_put("powf\t");
+    }
+    _bhv_p2_hex(b, 8);
+    if (fsel >= BHV_P2_POW016) {
+        _bhv_p2_put(",");
+        _bhv_p2_hex(_bhv_p2_ybits(fsel), 8);
+    }
+    _bhv_p2_put("\t");
+    _bhv_p2_hex(load64(&y), 16);
+    _bhv_p2_put("\t");
+    _bhv_p2_hex(rb, 8);
+    if (pb == rb) {
+        _bhv_p2_put("\tright");
+    } else {
+        _bhv_p2_put("\twrong");
+    }
+    _bhv_p2_close();
+    return 0;
+}
+
+# Walks the binary32 bits lo … hi in order, skipping NaN and ±inf, folds each argument's binary64 result into
+# BHV_P2_HASH, and prints a row for each argument whose result `_bhv_f32_is_mid` flags. Returns their number, adds the
+# arguments walked to BHV_P2_ARGS, and sets BHV_P2_FIRST and BHV_P2_LAST to the first and last of them (−1 for both
+# when it walked none).
+fn _bhv_p2_scan(fsel, lo, hi): i64 {
+    var n = 0;
+    var m = 0;
+    var first = 0 - 1;
+    var last = 0 - 1;
+    var b = lo;
+    while (b <= hi) {
+        if ((b & 0x7F800000) != 0x7F800000) {
+            if (m == 0) { first = b; }
+            last = b;
+            var y: f64 = _bhv_p2_value(fsel, b);
+            var hm = (BHV_P2_HASH ^ load64(&y)) * BHV_P2_FNV_PRIME;
+            BHV_P2_HASH = hm ^ (hm >> 32);
+            m = m + 1;
+            if (_bhv_f32_is_mid(y) == 1) {
+                _bhv_p2_row(fsel, b, y);
+                n = n + 1;
+            }
+        }
+        b = b + 1;
+    }
+    BHV_P2_ARGS = BHV_P2_ARGS + m;
+    BHV_P2_FIRST = first;
+    BHV_P2_LAST = last;
+    return n;
+}
+
+# One window: scans lo … hi, then prints its count line, `count <key>[<lo>,<hi>] <midpoints> <arguments> <hash>`, the
+# hash seeded for this window alone. When the arguments walked are not _bhv_p2_nargs's count, it first prints
+# `nargs <lo>,<hi> <walked> <counted>`, a line the reference never prints.
+fn _bhv_p2_window(fsel, lo, hi): i64 {
+    BHV_P2_ARGS = 0;
+    BHV_P2_HASH = BHV_P2_FNV_BASIS;
+    var n = _bhv_p2_scan(fsel, lo, hi);
+    var c = _bhv_p2_nargs(lo, hi);
+    if (BHV_P2_ARGS != c) {
+        BHV_P2_LEN = 0;
+        _bhv_p2_put("nargs\t");
+        _bhv_p2_hex(lo, 8);
+        _bhv_p2_put(",");
+        _bhv_p2_hex(hi, 8);
+        _bhv_p2_put("\t");
+        _bhv_p2_dec(BHV_P2_ARGS);
+        _bhv_p2_put("\t");
+        _bhv_p2_dec(c);
+        _bhv_p2_close();
+    }
+    BHV_P2_LEN = 0;
+    _bhv_p2_put("count\t");
+    _bhv_p2_key(fsel);
+    _bhv_p2_put("[");
+    _bhv_p2_hex(lo, 8);
+    _bhv_p2_put(",");
+    _bhv_p2_hex(hi, 8);
+    _bhv_p2_put("]\t");
+    _bhv_p2_dec(n);
+    _bhv_p2_put("\t");
+    _bhv_p2_dec(BHV_P2_ARGS);
+    _bhv_p2_put("\t");
+    _bhv_p2_hex(BHV_P2_HASH, 16);
+    _bhv_p2_close();
+    return 0;
+}
+
+# The window of 4,096 arguments centred on the bits c.
+fn _bhv_p2_around(fsel, c): i64 {
+    _bhv_p2_window(fsel, c - BHV_P2_HALF, c + BHV_P2_HALF - 1);
+    return 0;
+}
+
+# The gate's scan: a window around each of midpoints32.tsv's 18 arguments, and windows where the full scans found
+# none (the header lists them), each scan's in increasing order.
+fn _bhv_p2_windows(): i64 {
+    _bhv_p2_window(BHV_P2_EXP, 0x00000000, 0x00000FFF);
+    _bhv_p2_around(BHV_P2_EXP, 0x3F800000);
+    _bhv_p2_around(BHV_P2_EXP, 0x42B17218);
+    _bhv_p2_window(BHV_P2_EXP, 0x7F7FF000, 0x7F800FFF);
+    _bhv_p2_around(BHV_P2_EXP, 0xC2AEAC50);
+    _bhv_p2_around(BHV_P2_EXP, 0xC2CFF1B4);
+    _bhv_p2_window(BHV_P2_EXP, 0xFF7FF000, 0xFF800FFF);
+
+    _bhv_p2_window(BHV_P2_LN, 0x00000001, 0x00001000);
+    _bhv_p2_around(BHV_P2_LN, 0x1F116AB8);
+    _bhv_p2_around(BHV_P2_LN, 0x3C413D3A);
+    _bhv_p2_around(BHV_P2_LN, 0x3F800000);
+    _bhv_p2_around(BHV_P2_LN, 0x41178FEB);
+    _bhv_p2_around(BHV_P2_LN, 0x4C5D65A5);
+    _bhv_p2_around(BHV_P2_LN, 0x4D604EBE);
+    _bhv_p2_around(BHV_P2_LN, 0x65D890D3);
+    _bhv_p2_around(BHV_P2_LN, 0x66A8C860);
+    _bhv_p2_around(BHV_P2_LN, 0x6F31A8EC);
+    _bhv_p2_window(BHV_P2_LN, 0x7F7FF000, 0x7F800FFF);
+
+    _bhv_p2_window(BHV_P2_POW016, 0x00000001, 0x00001000);
+    _bhv_p2_around(BHV_P2_POW016, 0x056A8B5E);
+    _bhv_p2_around(BHV_P2_POW016, 0x1416A3F7);
+    _bhv_p2_around(BHV_P2_POW016, 0x3F800000);
+    _bhv_p2_around(BHV_P2_POW016, 0x50D630A7);
+    _bhv_p2_around(BHV_P2_POW016, 0x5ADE2315);
+    _bhv_p2_around(BHV_P2_POW016, 0x5D1AB4D7);
+    _bhv_p2_window(BHV_P2_POW016, 0x7F7FF000, 0x7F800FFF);
+
+    _bhv_p2_window(BHV_P2_POW13, 0x00000001, 0x00001000);
+    _bhv_p2_around(BHV_P2_POW13, 0x13874D6D);
+    _bhv_p2_around(BHV_P2_POW13, 0x3F800000);
+    _bhv_p2_around(BHV_P2_POW13, 0x3FFD702C);
+    _bhv_p2_around(BHV_P2_POW13, 0x46528E00);
+    _bhv_p2_around(BHV_P2_POW13, 0x5D283B84);
+    _bhv_p2_around(BHV_P2_POW13, 0x76DCF063);
+    _bhv_p2_window(BHV_P2_POW13, 0x7F7FF000, 0x7F800FFF);
+    return 0;
+}
+
+# A full scan: each of its rows of the domain table, in order, walked first to last as the table holds them (exp: every
+# finite binary32, ±0 included; ln and powf: every positive finite one, subnormals included; with -D P2_HEAD, the
+# rows as _bhv_p2_cut left them). Then the walked line, `walked <key> <first>,<last>[;<first>,<last>] <arguments>`:
+# for each row, the first and last argument the walk itself recorded (−1, printed 0xffffffff, for both when it walked
+# none), and the arguments walked. Then the count line, midpoints32.tsv's `count <key> <midpoints> <arguments>` and the
+# hash of every result the scan computed, across its rows, seeded once.
+fn _bhv_p2_full(fsel): i64 {
+    BHV_P2_ARGS = 0;
+    BHV_P2_HASH = BHV_P2_FNV_BASIS;
+    var n = 0;
+    var i = 0;
+    while (i < BHV_P2_NDOM) {
+        var first = 0 - 1;
+        var last = 0 - 1;
+        if (_bhv_p2_get(&BHV_P2_DOM, i, 0) == fsel) {
+            n = n + _bhv_p2_scan(fsel, _bhv_p2_get(&BHV_P2_DOM, i, 1), _bhv_p2_get(&BHV_P2_DOM, i, 2));
+            first = BHV_P2_FIRST;
+            last = BHV_P2_LAST;
+        }
+        _bhv_p2_set(&BHV_P2_WALK, i, _bhv_p2_get(&BHV_P2_DOM, i, 0), first, last);
+        i = i + 1;
+    }
+    _bhv_p2_ranges("walked", &BHV_P2_WALK, fsel, BHV_P2_ARGS);
+    BHV_P2_LEN = 0;
+    _bhv_p2_put("count\t");
+    _bhv_p2_key(fsel);
+    _bhv_p2_put("\t");
+    _bhv_p2_dec(n);
+    _bhv_p2_put("\t");
+    _bhv_p2_dec(BHV_P2_ARGS);
+    _bhv_p2_put("\t");
+    _bhv_p2_hex(BHV_P2_HASH, 16);
+    _bhv_p2_close();
+    return 0;
+}
+
+# The full scan this build runs, chosen with one -D name, or −1 (no -D: the gate's lines). Given several names, the
+# last of these `#ifdef`s that is set wins.
+#must_use
+fn _bhv_p2_mode(): i64 {
+    var sel = 0 - 1;
+    #ifdef P2_FULL_EXP
+    sel = BHV_P2_EXP;
+    #endif
+    #ifdef P2_FULL_LN
+    sel = BHV_P2_LN;
+    #endif
+    #ifdef P2_FULL_POW016
+    sel = BHV_P2_POW016;
+    #endif
+    #ifdef P2_FULL_POW13
+    sel = BHV_P2_POW13;
+    #endif
+    return sel;
+}
+
+# Checks the table, then runs the ismid block, the domain table's lines and the windows, or the full scan a -D name
+# chose (or, with -D P2_HEX_SUB, the two hex literals' ismid lines alone). Every build checks the table first, at its
+# head (`_bhv_p2_head`): the chosen scan's rows, or, in a build that chooses none (the default build and P2_HEX_SUB at
+# head 0, -D P2_HEAD alone at 4,096), all four scans'. Where a checked scan still has a row longer than the head (a
+# -D P2_HEAD cut that failed), it prints that scan's domain line instead and exits 1, without walking. At head 0, every
+# build's but a -D P2_HEAD one's, the check passes on any table.
+fn main(): i64 {
+    alloc_init();
+    _bhv_p2_init();
+    var sel = _bhv_p2_mode();
+    var k = 0;
+    while (k <= BHV_P2_POW13) {
+        if ((sel < 0 || k == sel) && _bhv_p2_uncut(k, _bhv_p2_head()) == 1) {
+            _bhv_p2_domain(k);
+            return 1;
+        }
+        k = k + 1;
+    }
+    if (_bhv_p2_hexsub() == 1) { return 0; }
+    if (sel < 0) {
+        _bhv_p2_ismids();
+        _bhv_p2_domain(BHV_P2_EXP);
+        _bhv_p2_domain(BHV_P2_LN);
+        _bhv_p2_domain(BHV_P2_POW016);
+        _bhv_p2_domain(BHV_P2_POW13);
+        _bhv_p2_windows();
+    } else {
+        _bhv_p2_full(sel);
+    }
+    return 0;
+}
+
+var BHV_P2_RC = main();
+sys_exit_group(BHV_P2_RC);

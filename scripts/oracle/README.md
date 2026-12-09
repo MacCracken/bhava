@@ -293,7 +293,11 @@ P1-36). Each gets class-A rows in its own module's golden file when that module 
 `src/crf32.cyr` narrows the correctly rounded binary64 result to binary32. That narrowing is correct unless the
 binary64 is itself a binary32 midpoint, and there the accurate path's tie-break picks the side. The midpoint arguments
 depend on the function alone. They were found by an exhaustive scan over this bundle's kimiya functions (Cyrius
-6.7.18, x86_64, 2026-12-07; the scan program, sharira's P3 with bhava's names and powf added, is probe P2's to commit):
+6.7.18, x86_64, 2026-12-07). The scan program, sharira's P3 with bhava's names and powf added, is probe P2
+(`scripts/probes/p2_midpoints.cyr`, one -D build per scan). Re-run from it on 2026-12-08, it printed the same rows. The
+gate runs P2's windows around every row against MPFR, each window's hash holding every binary64 result there to
+MPFR's, and each scan's own code on its domain cut to 4,096 arguments a row (-D P2_HEAD), on all three targets; the full
+scans are not in the gate (port-parity.md §14.2):
 - `exp`: none among all 4,278,190,080 finite binary32 arguments;
 - `ln`: 8 among all 2,139,095,039 positive finite arguments, sharira's P3 list re-derived;
 - `powf`: 5 at binary32 0.16 (0x3E23D70A) and 5 at binary32 1/3 (0x3EAAAAAB), among all 2,139,095,039 positive finite
@@ -492,13 +496,17 @@ those by hand.
   twin (the f64 tier); and both (`[lib.dual]`). It compiles fresh transforms, never `src/f64/`, so it runs the same
   before and after any twin is committed. A tier module that only a bridge bundle takes is listed, not compiled (M10).
 - `--self-test`: the sample module against its expected f64 text and that text's fixpoint, each refused form's exact
-  refusals and each accepted form's none, the shared names of this checkout, doctored shared files, and `--check` and
-  write steps on a scratch tree (`build/gen-f64/selftest/`, removed afterwards).
-- Write mode writes only the twins whose bytes differ, with LF line ends, and never deletes; `--file IN OUT` (jantu's)
-  transforms one file, for probe P11.
+  refusals and each accepted form's none, `--file`'s header, the shared names of this checkout, doctored shared files,
+  and `--check`, write and `--file` steps on a scratch tree (`build/gen-f64/selftest/`, removed afterwards), the last
+  run from another directory.
+- Write mode writes only the twins whose bytes differ, with LF line ends, and never deletes.
+- `--file IN OUT` (jantu's) transforms one file, for probe P11. A relative IN or OUT is taken from the root, not the
+  working directory. The twin's two-line header names OUT's basename and IN's path from the root; a header line past
+  cyrius lint's 120 is refused, and so is an OUT that is its IN.
 
-Exit 0 ok; 1 a failed check, a self-test mismatch or a warning; 2 a usage error, an unreadable root, manifest or file,
-a file that cannot be written, or a compile that fails or times out. `UPSTREAM(L11)`: the script, `src/f64/` and
+Exit 0 ok; 1 a failed check, a self-test mismatch, a warning or a `--file` header past 120; 2 a usage error (a `--file`
+OUT that is its IN among them), an unreadable root, manifest or file, a file that cannot be written, or a compile that
+fails or times out. `UPSTREAM(L11)`: the script, `src/f64/` and
 `tests/f64/` retire once generics take `f32`, fns return `: f32` and a constant can be chosen by the type argument,
 all at the pin. port-parity.md §8 has the numbers.
 

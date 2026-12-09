@@ -1,0 +1,2 @@
+P0-09.17 BHV_P0_DUP_G, declared with 1, then with 2 = 2
+P0-09.18 BHV_P0_DUP_G, read by a declaration between the two = 2
