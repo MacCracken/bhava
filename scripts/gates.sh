@@ -65,7 +65,9 @@ ulimit -c 0
 KNOWN='^warning:lib/'
 # The compiler's whole-program advisory past 131,072 bytes of static data. It is accepted only in [lib.full] builds
 # (plan §1.2 row 14, L10), which do not exist before M10: until then no build, suite or bench may print it, so it is
-# counted as a warning line like any other.
+# counted as a warning line like any other. Two stand-ins read it themselves: probe P12 (all eight features, a
+# [lib.full] build; run.sh accepts its one advisory) and P9's --features builds (scripts/p9_bundles.py, which holds
+# the advisory to its recorded shape, L10's crossings included).
 ADVISORY='^warning: large static data \('
 if [ "$GATES_CI" -eq 1 ]; then
     TESTS=('' --bounds)
@@ -146,14 +148,19 @@ echo "=== tools: $(cyrius --version 2>&1 | head -1); $(python3 --version 2>&1);"
     "$(wine --version 2>&1 | head -1)")"
 
 # ── 0. The lock, before anything resolves ────────────────────────────────────────────────────────────────────────
+# Every optional feature cyrius.cyml declares (the seven bridges and `store`), comma-separated.
+ALL_FEATURES=$(awk '/^\[/ { on = ($0 == "[features]"); next }
+    on && /^[a-z0-9_]+[[:space:]]*=/ { sub(/[[:space:]]*=.*/, ""); if ($0 != "default") print }' cyrius.cyml | paste -sd, -)
 LIB0=$(lib_digest)
 PAT='.' TAILN=3 run cyrius deps --locked
+# The seven bridges' siblings and patra (`store`), each optional (D5, D8), are vendored and locked since M0 part 3b:
+# resolved at their tags, each held to its locked commit (probe P12; P10 and P3 build against patra).
+PAT='.' TAILN=3 run cyrius deps --locked --features "$ALL_FEATURES"
 if [ "${#FAILED[@]}" -gt 0 ]; then
     echo "=== stopped: lib/ or cyrius.lock is not what the tags resolve, and a build would re-vendor lib/ over it"
     printf '  %s\n' "${FAILED[@]}"
     exit 1
 fi
-skip "cyrius deps --locked --features <each of the seven bridges> (probe P12, M0 part 3b; every bridge at M10)"
 
 # ── 1. The reference: the golden corpus against its accurate models (Python + MPFR; ADR 008; no Rust is run) ────────
 PAT='self-test|Error|assert' run python3 -I -B scripts/oracle/golden.py
@@ -218,13 +225,34 @@ grep -qE "^rfc3339_ref --xcheck: (selah's [0-9]+ rows: |unverified)" "$STEP" ||
     fail "rfc3339_ref.py --xcheck (no summary line: a row it cannot model?)"
 # Every literal-plus-length call's length (M0 part 2a: two eprints wrote a NUL).
 PAT='litlen' run python3 -I -B scripts/litlen.py src tests scripts/probes
+# P12's name check (M0 part 3b, port-parity.md §14.6): no top-level name (or fn in a top-level block) of a vendored
+# bundle (the seven bridges' siblings and patra) is also bhava's, another bundle's or a stdlib leaf's unless the two are
+# the same text (a global `var` never: two copies share one storage), no bundle or leaf name is in bhava's namespace,
+# no #define in one source set (fn bodies included) switches another's test (names compared by PP_HASH, as the
+# preprocessor keys flags), and each bundle and each leaf of its include closure agrees with cyrius.lock (step 0 proves
+# the lock agrees with the tags). Its self-test plants collisions first (it writes and removes build/p12_names/). Both
+# stop when cyrius.cyml pins another cyrius than the one p12_names.py's rules were measured on (its TOOLCHAIN): --check
+# exits 2 and the self-test fails until the rules are re-measured (§14.6; scripts/p12_matrix.py, which no gate runs,
+# compiles the measured texts again).
+PAT='p12_names' run python3 -I -B scripts/p12_names.py --self-test
+PAT='p12_names: (ok|FAILED|CONFLICT|UNLOCKED|LEAF|UNREAD|STALE|cannot)' TAILN=8 run python3 -I -B \
+    scripts/p12_names.py --check .
+grep -q '^p12_names: ok: ' "$STEP" || fail "p12_names.py --check (no 'ok' verdict)"
+# P9's self-test (no build, about 5 s): p9_bundles.py's readers and checks against synthetic build logs, binaries,
+# runs, manifests, rows and environments, and its main against a stand-in for cyrius and the runners; then each of
+# its mutants (the script with one check removed or weakened), every one caught. The floors rise with the counts.
+PAT='p9_bundles' run python3 -I -B scripts/p9_bundles.py --self-test
+P9ST='^p9_bundles --self-test: ok \((19[8-9]|[2-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 198 cases
+P9ST+='(10[8-9]|1[1-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 108, every one caught
+grep -qE "$P9ST" "$STEP" || fail "p9_bundles.py --self-test (no 'ok' verdict at its floors)"
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
 PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/bhava
 bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
 echo "bhava warning lines (build): $bw"
 [ "$bw" -eq 0 ] || fail "cyrius build ($bw warning lines)"
-skip "cyrius build of [lib.store] (M9), the bridge-only bundles and [lib.full] (M10)"
+skip "cyrius build of [lib.store] (M9), the bridge-only bundles and [lib.full] (M10): until then probe P9" \
+    "(section 5) builds their stand-in"
 # The binary runs (src/main.cyr's smoke line).
 PAT='.' TAILN=1 run ./build/bhava
 grep -q 'bhava ready' "$STEP" || fail "./build/bhava (no 'bhava ready' line)"
@@ -349,8 +377,21 @@ PAT='.' run cyrius vet src/main.cyr
 PAT='ok:|FAIL|error|passed|failed' TAILN=8 run cyrius audit
 
 # ── 5. The probes (M0 steps 4 and 9): every one builds warning-free and agrees with its reference on each target ────
-[ "$GATES_CI" -eq 1 ] && skip "the probes on aarch64 and PE (--ci: no qemu or wine)"
+[ "$GATES_CI" -eq 1 ] && skip "the probes and P9 on aarch64 and PE (--ci: no qemu or wine)"
 PAT='probe|FAIL|ok' TAILN=30 run bash scripts/probes/run.sh --targets "$PROBE_TARGETS"
+# Probe P9 (plan §5 step 9, §1.2 row 14, D5, L10; port-parity.md §14.7): src/main.cyr built with `cyrius build
+# --features` for the core, each feature alone, the seven bridges and all eight, on each target, and each binary run
+# there (`bhava ready` on stdout, nothing on stderr, exit 0; a binary built and never run fails too). DCE on by every
+# build's own notes; each feature alone carries its sibling and the core none (cyrius.cyml's [deps.<dep>] blocks, and
+# each single's static data and string pool above the core's). No warning line but the static-data advisory; the
+# advisory exactly where p9_bundles.py's SHAPE records it, and in a core, one-bridge or store build nowhere but L10's
+# recorded crossings (physiology, neuroscience). The 28 pairs are `--all --check`'s, run by hand when a dependency's
+# tag, the lock or the pin moves.
+PAT='p9_bundles|FAILED' TAILN=12 run python3 -I -B scripts/p9_bundles.py --check --targets "$PROBE_TARGETS"
+# Every build built and every binary ran clean (the backreference, GNU grep's extension to ERE), and 0 problems.
+P9CK='^p9_bundles --check: ([0-9]+) builds? \(11 sets on [0-9] targets?\), \1 built and \1 ran clean; '
+grep -qE "$P9CK"'.* 0 problem\(s\);' "$STEP" ||
+    fail "p9_bundles.py --check (no clean summary line for its 11 sets)"
 
 # ── 6. Bookkeeping ───────────────────────────────────────────────────────────────────────────────────────────────
 if [ -f scripts/upstream_ledger.py ]; then

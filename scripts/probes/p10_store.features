@@ -1,0 +1,2 @@
+# Probe P10 builds against patra 1.16.6, the optional dependency of cyrius.cyml's feature `store` (ADR 013).
+store

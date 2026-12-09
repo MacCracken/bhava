@@ -26,7 +26,8 @@
 #   <stem>.compile   its compile-time facts, one per line (a blank line or one starting with `#` is a comment), and
 #                    one line `facts <N>`, the number of facts, so that deleting one fails. Each fact is a -D variant
 #                    of <stem>.cyr. <text> is matched against the compiler's messages only (what follows
-#                    `error:<file>:L:C: ` or `warning:<file>:L:C: ` at the start of a line or after the compiler's
+#                    `error:<file>:L:C: ` or `warning:<file>:L:C: `, or `:L: ` for a message with no column (a call
+#                    through a dyn with the wrong count), at the start of a line or after the compiler's
 #                    `compile <src> -> <out> [<arch>] ` banner), never a source line it echoes or a note:
 #                      refuse <D>[,<D>...] <text>      the build must fail with an error message containing <text>;
 #                      warn <D>[,<D>...] <N> <text>    the build must succeed with exactly N warning lines, each a
@@ -57,6 +58,16 @@
 #                    <in> must be one of the probe's files (it includes the source too); every build/probes/ file the
 #                    probe includes must be an <out>, and every <out> must be included. Paths are compared canonical
 #                    and from the root (`./`, `//`, `..`, an absolute path and every symlink resolved).
+#   <stem>.features  the cyrius.cyml features the probe builds with: one line (comments as above), a comma list of
+#                    `[features]` names, passed as `cyrius build --features <list>` to every build of the probe (its
+#                    plain build, each compile fact's, every target's), so the build takes those optional deps'
+#                    bundles from lib/ (`cyrius deps --features` vendors them; P10, P12). A probe whose list names
+#                    every `[features]` name but `default` is a [lib.full] build: each of its builds (its plain
+#                    build, each compile fact's, every target's) may print the compiler's static-data advisory,
+#                    `warning: large static data (<N> bytes) — consider alloc() for buffers >4KB`, once, as a line of
+#                    its own or after the banner, and it is not counted as a warning line; CLAUDE.md accepts the
+#                    advisory in [lib.full] builds only (port plan §1.2 row 14, L10). A second one counts, as does
+#                    the advisory in any other probe's build.
 # Every probe's files (<stem>.cyr and the scripts/probes/ files it includes, directly or not) keep these rules, checked
 # before anything is built:
 # - an include is resolved as cyrius resolves it, from the root, else from the entry's directory (scripts/probes/), and
@@ -110,7 +121,7 @@ RUN_ENV=(PATH="$PATH" HOME="${HOME:-/}" LANG=C.UTF-8 WINEDEBUG=-all)
 [ -z "${USER:-}" ] || RUN_ENV+=(USER="$USER")
 
 # Every probe this script runs, in order.
-PROBES=(p0_lang p0_forms p1_math p2_midpoints p8_targets p11_curves)
+PROBES=(p0_lang p0_forms p1_math p2_midpoints p3_soak p8_targets p10_store p11_curves p12_bundles)
 TARGETS=(elf aarch64 win)
 
 usage() {
@@ -196,10 +207,10 @@ report() {
 }
 
 # msgs <error|warning> <log>: the messages of that kind in a build log, one a line, each without its
-# `<kind>:<file>:L:C: ` prefix. A message starts its line, or follows the compiler's banner on the first line; an
-# echoed source line starts with spaces, so it never matches.
+# `<kind>:<file>:L:C: ` (or `:L: `) prefix. A message starts its line, or follows the compiler's banner on the first
+# line; an echoed source line starts with spaces, so it never matches.
 msgs() {
-    sed -nE "s/^(compile [^ ]+ -> [^ ]+ \[[a-z0-9_]+\] )?$1:<[^>]*>:[0-9]+:[0-9]+: //p" "$2"
+    sed -nE "s/^(compile [^ ]+ -> [^ ]+ \[[a-z0-9_]+\] )?$1:<[^>]*>:[0-9]+(:[0-9]+)?: //p" "$2"
 }
 
 # incs <file>: the paths the file includes, one a line, resolved as cyrius resolves them (from the root, else from the
@@ -286,7 +297,7 @@ probe_lint() {
         [ -s "$f" ] || { echo "$f is empty"; return 1; }
     done
     for f in "$DIR/$stem".expected "$DIR/$stem".expected?* "$DIR/$stem".?*.expected "$DIR/$stem".?*.expected?* \
-        "$DIR/$stem".py "$DIR/$stem".compile "$DIR/$stem".twin; do
+        "$DIR/$stem".py "$DIR/$stem".compile "$DIR/$stem".twin "$DIR/$stem".features; do
         [ -e "$f" ] || [ -L "$f" ] || continue
         [ ! -L "$f" ] || { echo "$f is a symlink (a probe's file is a file of its own)"; return 1; }
         [ "$(stat -c %h -- "$f")" -eq 1 ] || { echo "$f has another hard link (a probe's file is its own)"; return 1; }
@@ -307,14 +318,57 @@ probe_lint() {
     return 0
 }
 
-# target_build <target> <src> <bin> <log> [-D name...]: builds <src> for <target>; returns the build's status.
+# features <stem>: sets FEATURES to `--features <list>` from <stem>.features (empty without one); prints why and
+# returns 1 when the file is not one line of known `[features]` names (cyrius.cyml's), comma-separated.
+FEATURES=()
+FULL=0
+features() {
+    local f=$DIR/$1.features line n=0 list="" known name
+    FEATURES=()
+    FULL=0
+    [ -f "$f" ] || return 0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case $line in '' | '#'*) continue ;; esac
+        n=$((n + 1))
+        list=$line
+    done < "$f"
+    [ "$n" -eq 1 ] || { echo "$f holds $n feature lines; it needs one"; return 1; }
+    case $list in
+        *[!a-z0-9_,]* | ,* | *, | *,,*) echo "$f: '$list' is not a comma list of feature names"; return 1 ;;
+    esac
+    known=$(awk '/^\[/ { on = ($0 == "[features]"); next }
+                 on && /^[a-z0-9_]+[[:space:]]*=/ { sub(/[[:space:]]*=.*/, ""); print }' cyrius.cyml)
+    for name in $(echo "$list" | tr , ' '); do
+        echo "$known" | grep -qxF -- "$name" || { echo "$f: '$name' is no [features] name in cyrius.cyml"; return 1; }
+    done
+    FEATURES=(--features "$list")
+    # [lib.full]: the list, as a set, is every [features] name but `default`.
+    if [ "$(echo "$list" | tr , '\n' | sort -u)" = "$(echo "$known" | grep -vx default | sort -u)" ]; then
+        FULL=1
+    fi
+}
+
+# warn_count <log>: the build log's warning lines, as run.sh counts them: every line holding `warning`, less one line
+# that is wholly the compiler's static-data advisory (after the banner or not) when the probe is a [lib.full] build
+# (FULL, set by features) and the log holds exactly one such line.
+ADVISORY='^(compile [^ ]+ -> [^ ]+ \[[a-z0-9_]+\] )?'
+ADVISORY+='warning: large static data \([0-9]+ bytes\) — consider alloc\(\) for buffers >4KB$'
+warn_count() {
+    local w
+    w=$(grep -c 'warning' "$1")
+    if [ "$FULL" -eq 1 ] && [ "$(grep -cE "$ADVISORY" "$1")" -eq 1 ]; then w=$((w - 1)); fi
+    echo "$w"
+}
+
+# target_build <target> <src> <bin> <log> [-D name...]: builds <src> for <target> (with the probe's FEATURES);
+# returns the build's status.
 target_build() {
     local t=$1 src=$2 bin=$3 log=$4
     shift 4
     local -a flag=()
     case $t in aarch64) flag=(--aarch64) ;; win) flag=(--win) ;; esac
     rm -f "$bin"
-    timeout "$TIMEOUT" cyrius build "${flag[@]}" "$@" "$src" "$bin" > "$log" 2>&1 9>&-
+    timeout "$TIMEOUT" cyrius build "${flag[@]}" "${FEATURES[@]}" "$@" "$src" "$bin" > "$log" 2>&1 9>&-
 }
 
 # target_run <target> <bin> <out>: runs <bin> on <target> (qemu-aarch64, wine), its stdout with carriage returns
@@ -390,7 +444,7 @@ compile_facts() {
         esac
         if [ -z "$why" ] && [ "$kind" != run ]; then
             if target_build elf "$DIR/$stem.cyr" "$bin" "$log" "${dflags[@]}"; then built=1; else built=0; fi
-            w=$(grep -c 'warning' "$log")
+            w=$(warn_count "$log")
             wl=$(msgs warning "$log" | wc -l)
             case $kind in
                 refuse)
@@ -490,7 +544,7 @@ compile_facts() {
                 [ "$pk" = clean ] && { pw=0; ptext=""; }
                 while read -r rk rt rlog; do
                     [ "$rk" = "$key" ] || continue
-                    w=$(grep -c 'warning' "$rlog")
+                    w=$(warn_count "$rlog")
                     wl=$(msgs warning "$rlog" | wc -l)
                     hit=0
                     [ -z "$ptext" ] || hit=$(msgs warning "$rlog" | grep -cF -- "$ptext")
@@ -594,7 +648,7 @@ fi
 if [ "$ALL" -eq 1 ]; then
     incl=" "
     for p in "${PROBES[@]}"; do for f in $(probe_files "$p"); do incl="$incl$f "; done; done
-    for f in "$DIR"/*.expected* "$DIR"/*.py "$DIR"/*.compile "$DIR"/*.twin "$DIR"/*.cyr; do
+    for f in "$DIR"/*.expected* "$DIR"/*.py "$DIR"/*.compile "$DIR"/*.twin "$DIR"/*.features "$DIR"/*.cyr; do
         [ -e "$f" ] || continue
         s=${f#"$DIR"/}
         s=${s%%.*}
@@ -612,11 +666,12 @@ for stem in "${SELECTED[@]}"; do
         continue
     fi
     find "$OUT" -name '*.cyr' \( -type f -o -type l \) -delete
-    if ! why=$(probe_lint "$stem"); then
+    if ! why=$(probe_lint "$stem") || ! why=$(features "$stem"); then
         [ -f "$DIR/$stem.compile" ] && report "$stem" compile FAILED ": $why"
         for t in "${TARGETS[@]}"; do report "$stem" "$t" FAILED ": $why"; done
         continue
     fi
+    features "$stem"
     if [ -f "$DIR/$stem.twin" ]; then
         if ! why=$(twins "$stem"); then
             [ -f "$DIR/$stem.compile" ] && report "$stem" compile FAILED ": its twin: $why"
@@ -674,7 +729,7 @@ for stem in "${SELECTED[@]}"; do
             grep -v 'note' "$log" | head -3
             continue
         fi
-        w=$(grep -c 'warning' "$log")
+        w=$(warn_count "$log")
         if [ "$w" -ne 0 ]; then
             report "$stem" "$t" FAILED ": the build printed $w warning lines ($log)"
             grep 'warning' "$log" | head -3
@@ -687,7 +742,10 @@ for stem in "${SELECTED[@]}"; do
         ngot=$(wc -l < "$got")
         where=$(first_diff "$got" "$ref")
         if [ "$rc" -eq 0 ] && [ -z "$where" ] && cmp -s "$got" "$ref"; then
-            report "$stem" "$t" ok ", $ngot lines identical to $ref"
+            adv=""
+            [ "$FULL" -eq 0 ] || adv=$(grep -oE 'large static data \([0-9]+ bytes\)' "$log" | grep -oE '[0-9]+')
+            [ -z "$adv" ] || adv=" ([lib.full]: the static-data advisory, $adv bytes)"
+            report "$stem" "$t" ok ", $ngot lines identical to $ref$adv"
         elif [ -z "$where" ] && [ "$rc" -eq 0 ]; then
             report "$stem" "$t" FAILED ": every line matches $ref but the bytes differ (the final newline?)"
         else

@@ -3,12 +3,12 @@
 # of one name is exactly one warning line with the text given; each `refuse` is a build that fails with it. At the end,
 # a `clean` fact builds P0F_RUN alone, and six `run` facts run warned forms on each target and pin what they compute,
 # each after a `warn` on the same names. The forms
-# (x, y, a: f32; d, e, h: f64; n: i64; u, w untyped; K an integer const, 1; E an enum member, 7; G a typed global; v a
-# *f64 unless a line says *f32; p a record of type S with an f32 field s and an f64 field w; f an `# f32` fn; gi a
-# `: i64` fn returning an f64):
+# (x, y, a: f32; d, e, h: f64; n: i64 unless a line says it is an untyped parameter; u, w untyped; K an integer const,
+# 1; E an enum member, 7; G a typed global; v a *f64 unless a line says *f32; p a record of type S with an f32 field s
+# and an f64 field w; f an `# f32` fn; gi a `: i64` fn returning an f64):
 
 # an f32 compared with a literal: x < 0.5 * a, 0.5 < x (01.17 is a silent form, P0F-01.17)
-facts 77
+facts 80
 warn P0F_01_18 1 f64 arithmetic with a non-f64 right operand
 warn P0F_01_19 1 comparison mixes f64 and integer operands
 
@@ -40,7 +40,8 @@ warn P0F_04_56 1 comparison mixes f64 and integer operands
 warn P0F_04_57 1 comparison mixes f64 and integer operands
 warn P0F_04_58 1 comparison mixes f64 and integer operands
 
-# arithmetic: x + 0.25, x + n, x + d, x * f(x); d + n, d * x, 0.5 * a; n + d, *v + h, 2 * d, 0 - d; x * 0.5
+# arithmetic: x + 0.25, x + n, x + d, x * f(x); d + n, d * x, 0.5 * a; n + d, *v + h, 2 * d, 0 - d; x * 0.5; x * n
+# with n an untyped parameter (n * x is silent: P0F-05.20)
 warn P0F_05_07 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_08 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_09 1 f32 arithmetic with a non-f32 right operand
@@ -53,6 +54,7 @@ warn P0F_05_15 1 integer arithmetic with an f64 right operand
 warn P0F_05_16 1 integer arithmetic with an f64 right operand
 warn P0F_05_17 1 integer arithmetic with an f64 right operand
 warn P0F_05_19 1 f32 arithmetic with a non-f32 right operand
+warn P0F_05_21 1 f32 arithmetic with a non-f32 right operand
 
 # an integer into a float slot. The warning judges only a value that is wholly one integer literal or a literal's
 # negation, or one integer const or enum member name, and only when that value is nonzero with magnitude below 2^52
@@ -91,6 +93,11 @@ warn P0F_07_63 1 an integer stored into an f64/f32 slot keeps its integer bits (
 warn P0F_07_64 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 # a float parameter's integer default, d: f64 = 7: refused, not warned
 refuse P0F_07_67 an integer default is its bit pattern
+# a named struct literal's f64 field given 7, S { k: 0, joy: 0.5, w: 7, s: 0.5, t: 0.25 } (n: i64 there is silent:
+# P0F-07.70-.71)
+warn P0F_07_72 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
+# a local named like a parameter, fn f(n) { var n = 1; }: refused, so a parameter's name is the parameter
+refuse P0F_07_76 duplicate variable
 
 # gi(d) < e; var u = f64_sqrt(d); u < e
 warn P0F_08_07 1 comparison mixes f64 and integer operands

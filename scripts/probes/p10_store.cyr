@@ -1,0 +1,1320 @@
+# Probe 10 (port plan §5 step 9, P10): `dyn BhvStore` through a patra round trip. ADR 013 Decision 1 gives the store
+# trait 2.1.0's 14 methods, each returning a BHV_ERR_* code and writing its results through out-pointers, with an
+# untyped `self`, so every member can be called through a `dyn`. This probe holds a trait of that shape to cyrius 6.7.18
+# and to patra 1.16.6 (`[lib.store]`, the feature `store`: p10_store.features), on x86_64 ELF, aarch64 (qemu-aarch64)
+# and x86_64 PE (wine), one reference for all three. The plan records a planning probe that passed five arguments and
+# a `Result` through a `dyn`, whose code is not on file; save (five arguments) and count (a Result) repeat it.
+#
+# The trait, BhvP10Store, has six members shaped like ADR 013's and one default:
+#   save(kind, id, idlen, doc, doclen)            five arguments, returns a code (2.1.0's save_*);
+#   load(kind, id, idlen, out: *BhvP10Doc, found: *i64)
+#                                                  returns a code, writes a presence flag and the document through
+#                                                  out-pointers (load_*): "not found" is code 0 with found 0, distinct
+#                                                  from a storage error (ADR 013 Decision 2);
+#   remove(id, idlen, existed: *i64)               a code and an existed flag (delete_profile);
+#   list(out: *BhvP10Ids)                          a code and the profile ids in id order (list_profile_ids, 2.1.0's
+#                                                  `ORDER BY id`, SQLite's binary collation: memcmp, then length);
+#   count(): Result                                a `: stack` Result with an integer payload, Ok(rows) or Err(code);
+#   raw()                                          the backend's last native code (patra's PATRA_ERR_*, -1 for a
+#                                                  statement patra answered with no code; the memory store's 0), so a
+#                                                  line shows where a refusal came from;
+#   spread(a, b, c, d, e, f, g, h)                 a default body, eight arguments, nine words with `self`: past
+#                                                  the registers on every target (cyrius passes 6 in registers on
+#                                                  x86_64 and on aarch64, not AAPCS64's 8, and 4 on PE: cyrius's
+#                                                  docs/ffi/fncall-abi.md), returned as one digit an argument in
+#                                                  order, so a lost or swapped argument shows.
+# `kind` picks a table: 0 personality_profiles and 1 spirits, two of 2.1.0's six (storage.rs:130-167), and 2
+# mood_histories, which neither store has, so a load from it is a storage error.
+#
+# Two impls, each called only through a `dyn BhvP10Store`:
+#   BhvP10Mem    in memory: 16 records a table, ids compared byte for byte, an id over 255 bytes refused by every
+#                member before anything is stored or read (BHV_P10_ERR_ID: the shape of ADR 013 Decision 4's check,
+#                the L9 stand-in);
+#   BhvP10Patra  on patra 1.16.6, as ADR 013 lays it out: ids in STR columns and documents in TEXT, one table per
+#                kind, every value bound (patra_prepare + patra_bind_text, never spliced), each statement parsed on
+#                the calling thread and finalized, a save being DELETE + INSERT inside patra_begin / patra_commit
+#                (rolled back on any failure, Decision 5), opening refused before patra_init() (Decision 7). It does
+#                NOT check an id's length, so the lines show what patra 1.16.6 itself does with an over-length id.
+#                Its mode 1, used by P10-07 alone, saves by UPDATE instead, then INSERT when the UPDATE changed no row.
+# The file is build/probes/p10_store.db. patra's write-ahead log, build/probes/p10_store.db.wal, exists from a
+# patra_begin to its commit or rollback, which unlink it (P10-06.01 and .03). Both are removed first and last (P10-08).
+#
+# The lines (each `<id> <description> = <values>`, one write each, so a cut run loses whole lines):
+#   P10-01  patra_open and the store's open before patra_init(), patra_init(), both stores opened, the size of a
+#           record holding an i64 and a dyn and of one holding two dyns;
+#   P10-02  the round trip through the memory store's dyn (_bhv_p10_trip, 41 lines);
+#   P10-03  the same round trip through the patra store's dyn: the same values but on .28-.30, .33-.34 and .36's raw
+#           code (below);
+#   P10-04  persistence: a transaction opened on the patra store's handle (patra_begin), profile id 1 removed inside it,
+#           then id 1 loaded and the profiles counted through the patra store's dyn inside it: not found, and 6 of the
+#           7, so the remove of id 1 reached patra's handle and no other row went (a remove sent to the memory store,
+#           which also holds id 1, or of another id, would leave it found; a second remove would leave 5). The store
+#           closed with the transaction open and its handle cleared, so its dyn's members then hand patra a 0 handle,
+#           which patra refuses (Err(1), code 1); the file reopened (CREATE TABLE answers PATRA_ERR_EXISTS, 4) and read
+#           back. patra_close rolls back a transaction it finds open, which unlinks its log, and then closes the
+#           handle's descriptor (patra.cyr:6511, :1750, :6525). So the log is gone after the close only when the
+#           transaction was resolved on the store's real handle (patra_close(0) answers 0 too): rolled back or
+#           committed, since a commit unlinks the log as well (:1624). Id 1 there again with its document after the
+#           reopen (.07, .08) shows it was rolled back. The reopen is given the closed handle's descriptor only when
+#           the close released it (_bhv_p10_fd; a close that rolls back and never frees the handle also leaves the log
+#           gone, so only .06's last value shows it). When the log is left the probe stops: the open handle keeps
+#           patra_begin's lock, and the reopen's first statement would wait on it with no timeout (patra_open's own lock
+#           does not wait, patra.cyr:6393);
+#   P10-05  dyns held in records (`struct { id; o: dyn BhvP10Store; }`): called through the field, copied out of it
+#           into a local, a field set from another record's; spirit id 12 tells which store a dyn reaches (.33-.34);
+#   P10-06  the log while a transaction is open (patra_begin, then patra_rollback, on the reopened store's handle),
+#           the reopened store closed with a second transaction open, and the files after its close (the log gone,
+#           and a new patra handle given the closed one's descriptor, as in P10-04); then a second new handle opened
+#           while the first is still open (.04): two live handles cannot share a descriptor, so the two values
+#           _bhv_p10_fd reads differ only when it reads a field that tells handles apart (if a change to patra's handle
+#           layout left DB_FD naming a field every handle holds alike, every other descriptor comparison would print 1
+#           whatever the closes did);
+#   P10-07  repeated saves of one id through a dyn, each mode on a new file, saving by DELETE + INSERT (the round
+#           trip's save) and by UPDATE (mode 1): one save, then 16 more after a reopen (the last of document 9, so the
+#           load after a second reopen shows the last save committed); the number that answered 0; after each close,
+#           the file's size in bytes and in 4,096-byte pages. Each new file's store, and a raw handle opened beside it
+#           and closed, are given the descriptors of P10-06's two raw handles, the first being the one P10-06's store
+#           closed (.01 and .08's last value). From P10-06's raw handles on, the probe holds at most two handles and
+#           logs open at once, so one left open there or in the first mode keeps one of those two descriptors and moves
+#           a later open to another;
+#   P10-08  a decoy log written beside the database, both removed, and the count of lines before.
+# No line prints a time, an address, a descriptor or a pid: a handle prints as 1 when it is not 0, and two descriptors
+# as 1 when they are equal (P10-06.04: when they differ).
+#
+# The documents (_bhv_p10_data): 0 33 bytes of JSON; 1 300 bytes, every byte value from 0 to 255 then 0 to 43 (a NUL
+# and 0xFF among them); 2 10,000 bytes, three of patra's chain pages (4,072 bytes a page, BY_DATA_MAX); 3 empty; 4 16
+# bytes of JSON in UTF-8; 5 4,072 bytes, one chain page exactly; 6 4,073 bytes, one byte into a second; 7 the
+# replacing document, 17 bytes; 8 `{}`; 9 10,000 bytes of another pattern than document 2's (P10-07's last save). A
+# JSON document's length is its text's strlen (_bhv_p10_settext), without the NUL. The ids: 0 "b", 1 "a", 2 "ab", 3
+# "B", 4 "été" (5 bytes, 0xC3 first), 5 "a" 0x7F, 6 255 bytes of "k", 7 256 bytes of "k", 8 "zz", 9 "A", 10 "", 11 "n"
+# NUL "x" (3 bytes), 12 "n", 13 "s" (only ever a spirit). Profiles 0-6 and 10 are saved, id k with document k (id 10
+# with 8), in that scrambled order; the id order lists 10 3 1 2 5 0 6 4 (memcmp: "" < "B" < "a" < "ab" < "a"0x7F <
+# "b" < "kk..." < "été"), on both stores, so patra's ORDER BY on a STR column is 2.1.0's order (unsigned bytes, a
+# prefix first).
+#
+# Where the two impls differ (P10-02 the memory store, P10-03 patra), each line printing what each does:
+#   .28-.30  the 256-byte id 7: the memory store refuses every member with it (code 2); patra refuses the save (code
+#            1, raw 8 = PATRA_ERR_ROWSZ), leaving no row (the count stays 7), but answers a load with it as not found
+#            and a remove as not existed (code 0): a WHERE compares the whole literal and matches nothing. .31 shows
+#            the 255-byte id 6, its prefix, untouched on both. So the length check ADR 013 Decision 4 puts in bhava is
+#            what makes a long id an error at every member;
+#   .33-.34  the id "n" NUL "x" (id 11, in spirits): the memory store finds it by its 3 bytes and not by "n"; patra
+#            keeps a STR slot NUL-terminated and compares by strlen (_streq_pl), so it finds it by "n" and not by
+#            its own 3 bytes (ADR 013's open item on ids holding a NUL, left to M9);
+#   .36      a save of id 1 with a document length of -1: the memory store refuses it before writing (raw 0); patra
+#            runs the DELETE, then refuses the bind (_bhv_p10_stmt answers no statement, raw -1) and rolls back, so
+#            .37 finds the old document on both (ADR 013 Decision 5: on any failure the old document stays).
+# .40-.41 are the same on both: id 13, saved only as a spirit, removed as a profile (not existed), and the spirit
+# then still loads, so a remove keeps to its table as save and load do (.18-.20).
+#
+# P10-07 is patra's alone, for ADR 013 Decision 5's save: by DELETE + INSERT the file keeps the pages of its first
+# save over the 16 more; by UPDATE it ends 3 pages larger, as many as document 2's chain. The count (1) and the loads
+# show one row each, holding the last save's document. Each size is a whole number of pages (36,864 bytes is 9).
+#
+# The compile facts (p10_store.compile) are -D variants, each adding one form to the main build, held on x86_64 ELF.
+# What a `dyn` cannot carry, each refused at the call through the dyn: a generic member (P10_GENERIC), one without an
+# untyped `self` first (P10_NOSELF), a variadic one (P10_VARIADIC), one returning multiple values (P10_MULTI: the
+# shape a Rust-like `(code, found)` load would take, which is why ADR 013 uses out-pointers); and at forming, an impl
+# whose `self` is a struct of 8 bytes or less taken by value (P10_SELFVAL). At a call through a dyn: named arguments
+# (P10_NAMED). At a call, through a dyn as at every call, each the general rule and not a dyn limit: a wrong argument
+# count (P10_COUNT; its message names the dyn's member and, as a direct call's does, has no column:
+# `error:<file>:L: ...`), and one name bound to a `: Result` member's pair (P10_ONEBIND). At forming: an impl whose
+# out-pointer parameter is untyped where the trait declares `*i64` (P10_PARAMTYPE), a dyn formed from an untyped name
+# (P10_UNTYPED). At the impl: one returning `i64` where the trait declares `Result` (P10_RETTYPE). `return h.o;` of a
+# dyn field (P10_RETFIELD), open upstream as cyrius's 2026-12-06-return-of-a-dyn-field-is-refused (P10-05.02 copies
+# the field into a local, which compiles). One warns: a `#deprecated` method warns once at each forming of a dyn from
+# its type (P10_DEPRECATED; this probe forms one from BhvP10Mem).
+#
+#   bash scripts/probes/run.sh p10_store      # the three targets, one at a time, against the pins
+
+# The probe's codes, the shape of BHV_ERR_*: 0 ok, then a storage error (a statement that failed, a table that does not
+# exist, a closed store), an id refused by its length, an out buffer too small (the length needed is still written).
+enum BhvP10Code { BHV_P10_OK = 0; BHV_P10_ERR_STORAGE = 1; BHV_P10_ERR_ID = 2; BHV_P10_ERR_SMALL = 3; }
+
+# The longest id an impl that checks takes: a patra STR slot's 255 bytes (COL_STR_SZ - 1).
+enum BhvP10Limit { BHV_P10_ID_MAX = 255; BHV_P10_SLOTS = 16; BHV_P10_NIDS = 14; }
+
+# A load's out record: the caller's buffer and its capacity; the member writes the document's length.
+struct BhvP10Doc { buf; cap; len; }
+
+# A list's out record: the caller's buffer and its capacity; the member writes each id as an 8-byte length and its
+# bytes, the bytes used and the number of ids.
+struct BhvP10Ids { buf; cap; used; n; }
+
+# The store trait, ADR 013's shape (the header).
+trait BhvP10Store {
+    # Saves doc (doclen bytes) under id (idlen bytes) in table kind, replacing what was there: a code.
+    fn save(self, kind, id, idlen, doc, doclen): i64;
+    # Loads id from table kind into out: a code; *found 1 when the id is there, out.len its document's length.
+    fn load(self, kind, id, idlen, out: *BhvP10Doc, found: *i64): i64;
+    # Removes the profile id: a code; *existed 1 when it was there.
+    fn remove(self, id, idlen, existed: *i64): i64;
+    # Lists the profile ids in id order into out: a code.
+    fn list(self, out: *BhvP10Ids): i64;
+    # The number of profiles: Ok(rows), or Err(code).
+    fn count(self): Result;
+    # The backend's last native code.
+    fn raw(self): i64;
+    # Its eight arguments as eight digits, in order (a default body).
+    fn spread(self, a, b, c, d, e, f, g, h): i64 {
+        return a * 10000000 + b * 1000000 + c * 100000 + d * 10000 + e * 1000 + f * 100 + g * 10 + h;
+    }
+    #ifdef P10_GENERIC
+    # A generic member.
+    fn pick<U>(self, v: U): i64 { return 1; }
+    #endif
+    #ifdef P10_NOSELF
+    # A member with no `self`.
+    fn bare(): i64 { return 1; }
+    #endif
+    #ifdef P10_VARIADIC
+    # A variadic member.
+    fn many(self, ...): i64 { return 1; }
+    #endif
+    #ifdef P10_MULTI
+    # A member returning two values, a load's code and presence flag.
+    fn pair(self, id, idlen): (i64, i64) { return (0, 1); }
+    #endif
+}
+
+# The memory store: table k's slot s is record k * BHV_P10_SLOTS + s of four arrays (used flag, id length, document
+# pointer, document length) and a 256-byte id area.
+struct BhvP10Mem { used; idlens; docs; doclens; ids; }
+
+# The patra store: the database handle (0 once closed), patra's last code (-1 for a statement that returned no
+# result set or handle, which patra reports with no code), and how it saves (0 DELETE + INSERT, 1 UPDATE: P10-07).
+struct BhvP10Patra { db; last; mode; }
+
+# A record holding a dyn (P10-05), and one holding two (P10-01.04: their sizes measure a dyn's).
+struct BhvP10Slot { id; o: dyn BhvP10Store; }
+struct BhvP10Two { a: dyn BhvP10Store; b: dyn BhvP10Store; }
+
+#ifdef P10_SELFVAL
+# An 8-byte struct whose method takes `self` by value: a dyn cannot carry it (forming is refused).
+struct BhvP10Word { v; }
+trait BhvP10Pick {
+    # Its one member.
+    fn pick(self): i64;
+}
+impl BhvP10Pick for BhvP10Word {
+    # Its value, `self` taken by value.
+    fn pick(self: BhvP10Word): i64 { return self.v; }
+}
+#endif
+
+# 1 when the two byte strings are equal (lengths and bytes).
+fn _bhv_p10_same(a, alen, b, blen): i64 {
+    if (alen != blen) { return 0; }
+    if (alen == 0) { return 1; }
+    return memeq(a, b, alen);
+}
+
+# memcmp order, then length: < 0, 0 or > 0, as SQLite's binary collation orders 2.1.0's `ORDER BY id`.
+fn _bhv_p10_cmp(a, alen, b, blen): i64 {
+    var i = 0;
+    while (i < alen) {
+        if (i >= blen) { return 1; }
+        var x = load8(a + i);
+        var y = load8(b + i);
+        if (x != y) { return x - y; }
+        i = i + 1;
+    }
+    if (alen < blen) { return 0 - 1; }
+    return 0;
+}
+
+impl BhvP10Store for BhvP10Mem {
+    # Copies the document and stores it in id's slot, or a free one.
+    fn save(self, kind, id, idlen, doc, doclen): i64 {
+        if (idlen > BHV_P10_ID_MAX) { return BHV_P10_ERR_ID; }
+        if (kind < 0 || kind > 1 || doclen < 0) { return BHV_P10_ERR_STORAGE; }
+        var copy = alloc(doclen + 1);
+        if (copy == 0) { return BHV_P10_ERR_STORAGE; }
+        if (doclen > 0) { memcpy(copy, doc, doclen); }
+        var free = 0 - 1;
+        var s = 0;
+        while (s < BHV_P10_SLOTS) {
+            var r = kind * BHV_P10_SLOTS + s;
+            if (load64(self.used + r * 8) != 0) {
+                if (_bhv_p10_same(self.ids + r * 256, load64(self.idlens + r * 8), id, idlen) == 1) {
+                    store64(self.docs + r * 8, copy);
+                    store64(self.doclens + r * 8, doclen);
+                    return BHV_P10_OK;
+                }
+            } elif (free < 0) {
+                free = r;
+            }
+            s = s + 1;
+        }
+        if (free < 0) { return BHV_P10_ERR_STORAGE; }
+        if (idlen > 0) { memcpy(self.ids + free * 256, id, idlen); }
+        store64(self.idlens + free * 8, idlen);
+        store64(self.docs + free * 8, copy);
+        store64(self.doclens + free * 8, doclen);
+        store64(self.used + free * 8, 1);
+        return BHV_P10_OK;
+    }
+
+    # Copies id's document out, when it fits.
+    fn load(self, kind, id, idlen, out: *BhvP10Doc, found: *i64): i64 {
+        *found = 0;
+        if (idlen > BHV_P10_ID_MAX) { return BHV_P10_ERR_ID; }
+        if (kind < 0 || kind > 1) { return BHV_P10_ERR_STORAGE; }
+        var s = 0;
+        while (s < BHV_P10_SLOTS) {
+            var r = kind * BHV_P10_SLOTS + s;
+            if (load64(self.used + r * 8) != 0) {
+                if (_bhv_p10_same(self.ids + r * 256, load64(self.idlens + r * 8), id, idlen) == 1) {
+                    var n = load64(self.doclens + r * 8);
+                    *found = 1;
+                    out.len = n;
+                    if (n > out.cap) { return BHV_P10_ERR_SMALL; }
+                    if (n > 0) { memcpy(out.buf, load64(self.docs + r * 8), n); }
+                    return BHV_P10_OK;
+                }
+            }
+            s = s + 1;
+        }
+        return BHV_P10_OK;
+    }
+
+    # Removes a profile; *existed is 1 when it was there.
+    #ifndef P10_PARAMTYPE
+    fn remove(self, id, idlen, existed: *i64): i64 { return _bhv_p10_mem_remove(self, id, idlen, existed); }
+    #endif
+    #ifdef P10_PARAMTYPE
+    fn remove(self, id, idlen, existed): i64 { return _bhv_p10_mem_remove(self, id, idlen, existed); }
+    #endif
+
+    # Writes the profile ids in memcmp order.
+    fn list(self, out: *BhvP10Ids): i64 {
+        out.used = 0;
+        out.n = 0;
+        # Selection by memcmp order: each round takes the least id greater than the last one taken.
+        var last = 0 - 1;
+        var k = 0;
+        while (k < BHV_P10_SLOTS) {
+            var best = 0 - 1;
+            var s = 0;
+            while (s < BHV_P10_SLOTS) {
+                if (load64(self.used + s * 8) != 0) {
+                    var after = 1;
+                    if (last >= 0) {
+                        if (_bhv_p10_cmp(self.ids + s * 256, load64(self.idlens + s * 8), self.ids + last * 256,
+                            load64(self.idlens + last * 8)) <= 0) {
+                            after = 0;
+                        }
+                    }
+                    if (after == 1) {
+                        if (best < 0) {
+                            best = s;
+                        } elif (_bhv_p10_cmp(self.ids + s * 256, load64(self.idlens + s * 8), self.ids + best * 256,
+                            load64(self.idlens + best * 8)) < 0) {
+                            best = s;
+                        }
+                    }
+                }
+                s = s + 1;
+            }
+            if (best < 0) { return BHV_P10_OK; }
+            var len = load64(self.idlens + best * 8);
+            if (out.used + 8 + len > out.cap) { return BHV_P10_ERR_SMALL; }
+            store64(out.buf + out.used, len);
+            if (len > 0) { memcpy(out.buf + out.used + 8, self.ids + best * 256, len); }
+            out.used = out.used + 8 + len;
+            out.n = out.n + 1;
+            last = best;
+            k = k + 1;
+        }
+        return BHV_P10_OK;
+    }
+
+    # The profiles held, always Ok.
+    #ifndef P10_RETTYPE
+    fn count(self): Result { return Ok(_bhv_p10_mem_rows(self)); }
+    #endif
+    #ifdef P10_RETTYPE
+    fn count(self): i64 { return _bhv_p10_mem_rows(self); }
+    #endif
+
+    # No native code: 0.
+    #ifdef P10_DEPRECATED
+    #deprecated("a deprecated member: every dyn formed from BhvP10Mem warns")
+    #endif
+    fn raw(self): i64 { return 0; }
+}
+
+# The memory store's remove: clears the profile id's slot, *existed 1 when there was one.
+fn _bhv_p10_mem_remove(m: *BhvP10Mem, id, idlen, existed: *i64): i64 {
+    *existed = 0;
+    if (idlen > BHV_P10_ID_MAX) { return BHV_P10_ERR_ID; }
+    var s = 0;
+    while (s < BHV_P10_SLOTS) {
+        if (load64(m.used + s * 8) != 0) {
+            if (_bhv_p10_same(m.ids + s * 256, load64(m.idlens + s * 8), id, idlen) == 1) {
+                store64(m.used + s * 8, 0);
+                *existed = 1;
+                return BHV_P10_OK;
+            }
+        }
+        s = s + 1;
+    }
+    return BHV_P10_OK;
+}
+
+# The profiles the memory store holds.
+fn _bhv_p10_mem_rows(m: *BhvP10Mem): i64 {
+    var n = 0;
+    var s = 0;
+    while (s < BHV_P10_SLOTS) {
+        if (load64(m.used + s * 8) != 0) { n = n + 1; }
+        s = s + 1;
+    }
+    return n;
+}
+
+# A new, empty memory store, or 0 when an allocation is refused.
+fn _bhv_p10_mem_new(): i64 {
+    var m: BhvP10Mem = alloc(sizeof(BhvP10Mem));
+    if (m == 0) { return 0; }
+    var nrec = 2 * BHV_P10_SLOTS;
+    m.used = alloc(nrec * 8);
+    m.idlens = alloc(nrec * 8);
+    m.docs = alloc(nrec * 8);
+    m.doclens = alloc(nrec * 8);
+    m.ids = alloc(nrec * 256);
+    if (m.used == 0 || m.idlens == 0 || m.docs == 0 || m.doclens == 0 || m.ids == 0) { return 0; }
+    memset(m.used, 0, nrec * 8);
+    return m;
+}
+
+# The SQL for table `kind` (0 personality_profiles, 1 spirits, 2 mood_histories, which is never created) and
+# statement op: 0 the load, 1 the delete, 2 the insert, 3 the update (data first, then id). The update is the
+# profiles' whatever the kind: its one user, mode 1's save in P10-07, saves only profiles.
+fn _bhv_p10_sql(kind, op): i64 {
+    if (op == 3) { return "UPDATE personality_profiles SET data = ? WHERE id = ?"; }
+    if (kind == 0) {
+        if (op == 0) { return "SELECT data FROM personality_profiles WHERE id = ?"; }
+        if (op == 1) { return "DELETE FROM personality_profiles WHERE id = ?"; }
+        return "INSERT INTO personality_profiles VALUES (?, ?)";
+    }
+    if (kind == 1) {
+        if (op == 0) { return "SELECT data FROM spirits WHERE id = ?"; }
+        if (op == 1) { return "DELETE FROM spirits WHERE id = ?"; }
+        return "INSERT INTO spirits VALUES (?, ?)";
+    }
+    if (op == 0) { return "SELECT data FROM mood_histories WHERE id = ?"; }
+    if (op == 1) { return "DELETE FROM mood_histories WHERE id = ?"; }
+    return "INSERT INTO mood_histories VALUES (?, ?)";
+}
+
+# Prepares sql with its `?`s bound to (p1, n1) and, when p2 is not 0, (p2, n2): the statement, or 0.
+fn _bhv_p10_stmt(db, sql, p1, n1, p2, n2): i64 {
+    var st = patra_prepare(db, sql);
+    if (st == 0) { return 0; }
+    var r = patra_bind_text(st, 0, p1, n1);
+    if (r == PATRA_OK) {
+        if (p2 != 0) { r = patra_bind_text(st, 1, p2, n2); }
+    }
+    if (r != PATRA_OK) {
+        patra_finalize(st);
+        return 0;
+    }
+    return st;
+}
+
+impl BhvP10Store for BhvP10Patra {
+    # In one transaction, each statement bound, rolled back on any failure: DELETE then INSERT (mode 0), or UPDATE,
+    # then INSERT when the UPDATE changed no row (mode 1).
+    fn save(self, kind, id, idlen, doc, doclen): i64 {
+        var db = self.db;
+        var r = patra_begin(db);
+        if (r != PATRA_OK) {
+            self.last = r;
+            return BHV_P10_ERR_STORAGE;
+        }
+        # A bound TEXT value of length 0 still needs a pointer that is not 0 (_bhv_p10_stmt binds p2 only then).
+        var dp = doc;
+        if (dp == 0) { dp = id; }
+        var changed = 0;
+        var st = 0;
+        r = 0 - 1;
+        if (self.mode == 1) {
+            st = _bhv_p10_stmt(db, _bhv_p10_sql(kind, 3), dp, doclen, id, idlen);
+            if (st != 0) {
+                r = patra_exec_returning(db, st, &changed);
+                patra_finalize(st);
+            }
+        } else {
+            st = _bhv_p10_stmt(db, _bhv_p10_sql(kind, 1), id, idlen, 0, 0);
+            if (st != 0) {
+                r = patra_exec_prepared(db, st);
+                patra_finalize(st);
+            }
+        }
+        if (r == PATRA_OK && changed == 0) {
+            st = _bhv_p10_stmt(db, _bhv_p10_sql(kind, 2), id, idlen, dp, doclen);
+            r = 0 - 1;
+            if (st != 0) {
+                r = patra_exec_prepared(db, st);
+                patra_finalize(st);
+            }
+        }
+        if (r != PATRA_OK) {
+            patra_rollback(db);
+            self.last = r;
+            return BHV_P10_ERR_STORAGE;
+        }
+        r = patra_commit(db);
+        self.last = r;
+        if (r != PATRA_OK) { return BHV_P10_ERR_STORAGE; }
+        return BHV_P10_OK;
+    }
+
+    # A bound SELECT; no row is not found, a query that fails is a storage error.
+    fn load(self, kind, id, idlen, out: *BhvP10Doc, found: *i64): i64 {
+        *found = 0;
+        var db = self.db;
+        self.last = 0 - 1;
+        var st = _bhv_p10_stmt(db, _bhv_p10_sql(kind, 0), id, idlen, 0, 0);
+        if (st == 0) { return BHV_P10_ERR_STORAGE; }
+        var rs = patra_query_prepared(db, st);
+        patra_finalize(st);
+        if (rs == 0) { return BHV_P10_ERR_STORAGE; }
+        var rows = patra_result_count(rs);
+        if (rows == 0) {
+            patra_result_free(rs);
+            self.last = 0;
+            return BHV_P10_OK;
+        }
+        var n = patra_result_get_text_len(rs, 0, 0);
+        if (rows != 1 || n < 0) {
+            patra_result_free(rs);
+            return BHV_P10_ERR_STORAGE;
+        }
+        *found = 1;
+        out.len = n;
+        if (n > out.cap) {
+            patra_result_free(rs);
+            self.last = 0;
+            return BHV_P10_ERR_SMALL;
+        }
+        var r = patra_result_read_text(db, rs, 0, 0, out.buf);
+        patra_result_free(rs);
+        self.last = r;
+        if (r != PATRA_OK) { return BHV_P10_ERR_STORAGE; }
+        return BHV_P10_OK;
+    }
+
+    # A bound DELETE; existed from the rows it affected.
+    fn remove(self, id, idlen, existed: *i64): i64 {
+        *existed = 0;
+        var db = self.db;
+        var st = _bhv_p10_stmt(db, _bhv_p10_sql(0, 1), id, idlen, 0, 0);
+        if (st == 0) {
+            self.last = 0 - 1;
+            return BHV_P10_ERR_STORAGE;
+        }
+        var n = 0;
+        var r = patra_exec_returning(db, st, &n);
+        patra_finalize(st);
+        self.last = r;
+        if (r != PATRA_OK) { return BHV_P10_ERR_STORAGE; }
+        if (n > 0) { *existed = 1; }
+        return BHV_P10_OK;
+    }
+
+    # `SELECT id ... ORDER BY id`.
+    fn list(self, out: *BhvP10Ids): i64 {
+        out.used = 0;
+        out.n = 0;
+        var db = self.db;
+        self.last = 0 - 1;
+        var rs = patra_query(db, "SELECT id FROM personality_profiles ORDER BY id");
+        if (rs == 0) { return BHV_P10_ERR_STORAGE; }
+        var rows = patra_result_count(rs);
+        var i = 0;
+        while (i < rows) {
+            var p = patra_result_get_str(rs, i, 0);
+            var len = patra_result_get_str_len(rs, i, 0);
+            if (p == 0 || len < 0) {
+                patra_result_free(rs);
+                return BHV_P10_ERR_STORAGE;
+            }
+            if (out.used + 8 + len > out.cap) {
+                patra_result_free(rs);
+                self.last = 0;
+                return BHV_P10_ERR_SMALL;
+            }
+            store64(out.buf + out.used, len);
+            if (len > 0) { memcpy(out.buf + out.used + 8, p, len); }
+            out.used = out.used + 8 + len;
+            out.n = out.n + 1;
+            i = i + 1;
+        }
+        patra_result_free(rs);
+        self.last = 0;
+        return BHV_P10_OK;
+    }
+
+    # `SELECT COUNT(*)`.
+    fn count(self): Result {
+        self.last = 0 - 1;
+        var rs = patra_query(self.db, "SELECT COUNT(*) FROM personality_profiles");
+        if (rs == 0) { return Err(BHV_P10_ERR_STORAGE); }
+        var n = patra_result_get_int(rs, 0, 0);
+        patra_result_free(rs);
+        self.last = 0;
+        return Ok(n);
+    }
+
+    # patra's last code.
+    fn raw(self): i64 { return self.last; }
+}
+
+# The two CREATE TABLE codes of the last open (PATRA_OK on a new file, PATRA_ERR_EXISTS on a reopen).
+var BHV_P10_CREATE0 = 0;
+var BHV_P10_CREATE1 = 0;
+
+# Opens the patra store on path, creating its two tables: the store, or 0. It refuses before patra_init() has run
+# (patra_initialized() is 0), as ADR 013 Decision 7 has a store do, and closes the file when a table is missing.
+fn _bhv_p10_patra_open(path): i64 {
+    if (patra_initialized() == 0) { return 0; }
+    var db = patra_open(path);
+    if (db == 0) { return 0; }
+    BHV_P10_CREATE0 = patra_exec(db, "CREATE TABLE personality_profiles (id STR, data TEXT)");
+    BHV_P10_CREATE1 = patra_exec(db, "CREATE TABLE spirits (id STR, data TEXT)");
+    var ok = 1;
+    if (BHV_P10_CREATE0 != PATRA_OK && BHV_P10_CREATE0 != PATRA_ERR_EXISTS) { ok = 0; }
+    if (BHV_P10_CREATE1 != PATRA_OK && BHV_P10_CREATE1 != PATRA_ERR_EXISTS) { ok = 0; }
+    var s: BhvP10Patra = alloc(sizeof(BhvP10Patra));
+    if (ok == 0 || s == 0) {
+        patra_close(db);
+        return 0;
+    }
+    s.db = db;
+    s.last = 0;
+    s.mode = 0;
+    return s;
+}
+
+# Closes the patra store's database and clears its handle (patra frees it either way: "it must not be used again"):
+# patra_close's code. Its dyn stays callable, and every member then hands patra the 0 handle, which patra refuses.
+fn _bhv_p10_patra_close(s: *BhvP10Patra): i64 {
+    var r = patra_close(s.db);
+    s.db = 0;
+    return r;
+}
+
+# The descriptor of patra handle db, read from patra's handle layout (DbOff's DB_FD, patra.cyr:6066), or -1 for the 0
+# handle. Compared, never printed: an open is given the lowest free descriptor (POSIX; under wine the closed handle's
+# value came back the same way, measured; real Windows is not), so an open after a close is given the closed handle's
+# descriptor only when patra_close released it (sys_close, patra.cyr:6525). P10-06.04 shows that two live handles
+# give two values, so the field read is not one every handle holds alike.
+fn _bhv_p10_fd(db): i64 {
+    if (db == 0) { return 0 - 1; }
+    return load64(db + DB_FD);
+}
+
+# The database and its write-ahead log.
+fn _bhv_p10_path(k): i64 {
+    if (k == 0) { return "build/probes/p10_store.db"; }
+    return "build/probes/p10_store.db.wal";
+}
+
+# Removes both files; a name that is not there is fine.
+fn _bhv_p10_clean(): i64 {
+    xunlink(_bhv_p10_path(0));
+    xunlink(_bhv_p10_path(1));
+    return 0;
+}
+
+# The database file's size in bytes, read whole (once no handle has it open): -1 when it cannot be read.
+fn _bhv_p10_fbytes(): i64 {
+    var n = 0;
+    var b = file_read_whole(_bhv_p10_path(0), &n);
+    if (b == 0) { return 0 - 1; }
+    return n;
+}
+
+# ── Output ────────────────────
+
+# The line being built, sent with one write; the lines written so far; 1 once a write returned short.
+var BHV_P10_LINE[256];
+var BHV_P10_LEN = 0;
+var BHV_P10_LINES = 0;
+var BHV_P10_SHORT = 0;
+# The impl a group's lines are about ("mem" or "patra"), printed after the id; 0 for none.
+var BHV_P10_TAG = 0;
+
+# Appends the NUL-terminated text s; it stops at 1,800 bytes, so a long line is cut, never overflows.
+fn _bhv_p10_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P10_LEN >= 1800) { return 0; }
+        store8(&BHV_P10_LINE + BHV_P10_LEN, load8(s + i));
+        BHV_P10_LEN = BHV_P10_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p10_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p10_put(&tmp);
+    return 0;
+}
+
+# Starts a line `P10-<0g>.<nn> [<tag> ]<desc> = `.
+fn _bhv_p10_open(g, n, desc): i64 {
+    BHV_P10_LEN = 0;
+    _bhv_p10_put("P10-0");
+    _bhv_p10_dec(g);
+    _bhv_p10_put(".");
+    if (n < 10) { _bhv_p10_put("0"); }
+    _bhv_p10_dec(n);
+    _bhv_p10_put(" ");
+    if (BHV_P10_TAG != 0) {
+        _bhv_p10_put(BHV_P10_TAG);
+        _bhv_p10_put(" ");
+    }
+    _bhv_p10_put(desc);
+    _bhv_p10_put(" =");
+    return 0;
+}
+
+# Appends a space and n: the next value.
+fn _bhv_p10_v(n): i64 {
+    _bhv_p10_put(" ");
+    _bhv_p10_dec(n);
+    return 0;
+}
+
+# Ends the line and writes it with one write.
+fn _bhv_p10_end(): i64 {
+    store8(&BHV_P10_LINE + BHV_P10_LEN, 10);
+    var w = file_write(STDOUT, &BHV_P10_LINE, BHV_P10_LEN + 1);
+    if (w != BHV_P10_LEN + 1) { BHV_P10_SHORT = 1; }
+    BHV_P10_LINES = BHV_P10_LINES + 1;
+    return 0;
+}
+
+# A line with one, two, three or four values.
+fn _bhv_p10_1(g, n, desc, a): i64 {
+    _bhv_p10_open(g, n, desc);
+    _bhv_p10_v(a);
+    _bhv_p10_end();
+    return 0;
+}
+
+fn _bhv_p10_2(g, n, desc, a, b): i64 {
+    _bhv_p10_open(g, n, desc);
+    _bhv_p10_v(a);
+    _bhv_p10_v(b);
+    _bhv_p10_end();
+    return 0;
+}
+
+fn _bhv_p10_3(g, n, desc, a, b, c): i64 {
+    _bhv_p10_open(g, n, desc);
+    _bhv_p10_v(a);
+    _bhv_p10_v(b);
+    _bhv_p10_v(c);
+    _bhv_p10_end();
+    return 0;
+}
+
+fn _bhv_p10_4(g, n, desc, a, b, c, d): i64 {
+    _bhv_p10_open(g, n, desc);
+    _bhv_p10_v(a);
+    _bhv_p10_v(b);
+    _bhv_p10_v(c);
+    _bhv_p10_v(d);
+    _bhv_p10_end();
+    return 0;
+}
+
+# ── The ids and the documents ────────────────────
+
+# The id and document tables: a pointer and a length each, built once by _bhv_p10_data.
+var BHV_P10_IDP: i64[16];
+var BHV_P10_IDN: i64[16];
+var BHV_P10_DOCP: i64[16];
+var BHV_P10_DOCN: i64[16];
+
+# Copies the NUL-terminated text s into a new buffer: its pointer (its length is strlen(s)).
+fn _bhv_p10_text(s): i64 {
+    var n = strlen(s);
+    var p = alloc(n + 1);
+    memcpy(p, s, n + 1);
+    return p;
+}
+
+# n bytes of value c.
+fn _bhv_p10_fill(n, c): i64 {
+    var p = alloc(n + 1);
+    memset(p, c, n);
+    return p;
+}
+
+# Sets id k (the header's table).
+fn _bhv_p10_setid(k, p, n): i64 {
+    BHV_P10_IDP[k] = p;
+    BHV_P10_IDN[k] = n;
+    return 0;
+}
+
+# Sets document k.
+fn _bhv_p10_setdoc(k, p, n): i64 {
+    BHV_P10_DOCP[k] = p;
+    BHV_P10_DOCN[k] = n;
+    return 0;
+}
+
+# Sets document k to a copy of the NUL-terminated text s: strlen(s) bytes, the NUL not among them.
+fn _bhv_p10_settext(k, s): i64 {
+    _bhv_p10_setdoc(k, _bhv_p10_text(s), strlen(s));
+    return 0;
+}
+
+# Builds the id and document tables (the header).
+fn _bhv_p10_data(): i64 {
+    _bhv_p10_setid(0, _bhv_p10_text("b"), 1);
+    _bhv_p10_setid(1, _bhv_p10_text("a"), 1);
+    _bhv_p10_setid(2, _bhv_p10_text("ab"), 2);
+    _bhv_p10_setid(3, _bhv_p10_text("B"), 1);
+    var e = alloc(8);
+    store8(e, 195);
+    store8(e + 1, 169);
+    store8(e + 2, 116);
+    store8(e + 3, 195);
+    store8(e + 4, 169);
+    _bhv_p10_setid(4, e, 5);
+    var d = alloc(8);
+    store8(d, 97);
+    store8(d + 1, 127);
+    _bhv_p10_setid(5, d, 2);
+    _bhv_p10_setid(6, _bhv_p10_fill(255, 107), 255);
+    _bhv_p10_setid(7, _bhv_p10_fill(256, 107), 256);
+    _bhv_p10_setid(8, _bhv_p10_text("zz"), 2);
+    _bhv_p10_setid(9, _bhv_p10_text("A"), 1);
+    _bhv_p10_setid(10, _bhv_p10_text(""), 0);
+    var z = alloc(8);
+    store8(z, 110);
+    store8(z + 1, 0);
+    store8(z + 2, 120);
+    _bhv_p10_setid(11, z, 3);
+    _bhv_p10_setid(12, _bhv_p10_text("n"), 1);
+    _bhv_p10_setid(13, _bhv_p10_text("s"), 1);
+
+    _bhv_p10_settext(0, "{\"name\":\"b\",\"traits\":[0.25,-0.5]}");
+    var a = alloc(300);
+    var i = 0;
+    while (i < 300) {
+        store8(a + i, i & 255);
+        i = i + 1;
+    }
+    _bhv_p10_setdoc(1, a, 300);
+    var b = alloc(10000);
+    i = 0;
+    while (i < 10000) {
+        store8(b + i, (i * 7 + 3) & 255);
+        i = i + 1;
+    }
+    _bhv_p10_setdoc(2, b, 10000);
+    _bhv_p10_setdoc(3, 0, 0);
+    _bhv_p10_settext(4, "{\"name\":\"\xc3\xa9t\xc3\xa9\"}");
+    var c = alloc(4072);
+    i = 0;
+    while (i < 4072) {
+        store8(c + i, (i * 13 + 5) & 255);
+        i = i + 1;
+    }
+    _bhv_p10_setdoc(5, c, 4072);
+    var f = alloc(4073);
+    i = 0;
+    while (i < 4073) {
+        store8(f + i, (i * 11 + 1) & 255);
+        i = i + 1;
+    }
+    _bhv_p10_setdoc(6, f, 4073);
+    _bhv_p10_settext(7, "{\"replaced\":true}");
+    _bhv_p10_settext(8, "{}");
+    var g = alloc(10000);
+    i = 0;
+    while (i < 10000) {
+        store8(g + i, (i * 5 + 1) & 255);
+        i = i + 1;
+    }
+    _bhv_p10_setdoc(9, g, 10000);
+    return 0;
+}
+
+# ── The round trip ────────────────────
+
+# The load buffer and its record, the list buffer and its record (set up by main).
+var BHV_P10_BUF = 0;
+var BHV_P10_DOC = 0;
+var BHV_P10_LBUF = 0;
+var BHV_P10_IDREC = 0;
+
+# Loads id k from table kind through the dyn into the 16,384-byte buffer (cap bytes of it); prints
+# [code found length equal-to-document-d] on line (g, n), described by desc.
+fn _bhv_p10_ld(o: dyn BhvP10Store, g, n, kind, k, d, cap, desc): i64 {
+    var out: BhvP10Doc = BHV_P10_DOC;
+    out.buf = BHV_P10_BUF;
+    out.cap = cap;
+    out.len = 0 - 1;
+    var found = 0 - 1;
+    var r = o.load(kind, BHV_P10_IDP[k], BHV_P10_IDN[k], out, &found);
+    var eq = 0;
+    if (found == 1 && r == BHV_P10_OK) { eq = _bhv_p10_same(out.buf, out.len, BHV_P10_DOCP[d], BHV_P10_DOCN[d]); }
+    _bhv_p10_4(g, n, desc, r, found, out.len, eq);
+    return 0;
+}
+
+# The index in the id table of the id at p (len bytes), or -1.
+fn _bhv_p10_which(p, len): i64 {
+    var k = 0;
+    while (k < BHV_P10_NIDS) {
+        if (_bhv_p10_same(p, len, BHV_P10_IDP[k], BHV_P10_IDN[k]) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Lists the profiles through the dyn; prints [code count, then each id's index in the id table] on line (g, n).
+fn _bhv_p10_ls(o: dyn BhvP10Store, g, n, desc): i64 {
+    var ids: BhvP10Ids = BHV_P10_IDREC;
+    ids.buf = BHV_P10_LBUF;
+    ids.cap = 4096;
+    ids.used = 0 - 1;
+    ids.n = 0 - 1;
+    var r = o.list(ids);
+    _bhv_p10_open(g, n, desc);
+    _bhv_p10_v(r);
+    _bhv_p10_v(ids.n);
+    var at = 0;
+    var i = 0;
+    while (i < ids.n) {
+        var len = load64(ids.buf + at);
+        _bhv_p10_v(_bhv_p10_which(ids.buf + at + 8, len));
+        at = at + 8 + len;
+        i = i + 1;
+    }
+    _bhv_p10_end();
+    return 0;
+}
+
+# count() through the dyn, as a pair: prints [tag payload] (tag 0 Ok, 1 Err).
+fn _bhv_p10_cnt(o: dyn BhvP10Store, g, n, desc): i64 {
+    var t, v = o.count();
+    _bhv_p10_2(g, n, desc, t, v);
+    return 0;
+}
+
+# count() through the dyn with `?`: Ok(2 * rows), or count's Err propagated.
+fn _bhv_p10_twice(o: dyn BhvP10Store): Result {
+    var rows = o.count()?;
+    return Ok(rows * 2);
+}
+
+# Saves id k with document d into table kind through the dyn: the code.
+fn _bhv_p10_sv(o: dyn BhvP10Store, kind, k, d): i64 {
+    return o.save(kind, BHV_P10_IDP[k], BHV_P10_IDN[k], BHV_P10_DOCP[d], BHV_P10_DOCN[d]);
+}
+
+# Removes profile id k through the dyn; prints [code existed] on line (g, n), described by desc.
+fn _bhv_p10_rm(o: dyn BhvP10Store, g, n, k, desc): i64 {
+    var existed = 0 - 1;
+    var r = o.remove(BHV_P10_IDP[k], BHV_P10_IDN[k], &existed);
+    _bhv_p10_2(g, n, desc, r, existed);
+    return 0;
+}
+
+# The round trip, group g, through o: the same calls on both impls (the header).
+fn _bhv_p10_trip(o: dyn BhvP10Store, g): i64 {
+    _bhv_p10_cnt(o, g, 1, "count() on the new store [tag payload]");
+    # The eight profiles, in the scrambled order; id 10 ("") takes document 8.
+    _bhv_p10_open(g, 2, "save the 8 profiles, ids 0 1 2 3 4 5 6 10 [their codes]");
+    var k = 0;
+    while (k < 7) {
+        _bhv_p10_v(_bhv_p10_sv(o, 0, k, k));
+        k = k + 1;
+    }
+    _bhv_p10_v(_bhv_p10_sv(o, 0, 10, 8));
+    _bhv_p10_end();
+    _bhv_p10_cnt(o, g, 3, "count() after the saves [tag payload]");
+    # Each one back, byte for byte.
+    _bhv_p10_ld(o, g, 4, 0, 0, 0, 16384, "load id 0, 33 bytes of JSON [code found length equal]");
+    _bhv_p10_ld(o, g, 5, 0, 1, 1, 16384, "load id 1, every byte value [code found length equal]");
+    _bhv_p10_ld(o, g, 6, 0, 2, 2, 16384, "load id 2, three chain pages [code found length equal]");
+    _bhv_p10_ld(o, g, 7, 0, 3, 3, 16384, "load id 3, the empty document [code found length equal]");
+    _bhv_p10_ld(o, g, 8, 0, 4, 4, 16384, "load id 4, UTF-8 id and text [code found length equal]");
+    _bhv_p10_ld(o, g, 9, 0, 5, 5, 16384, "load id 5, one chain page exactly [code found length equal]");
+    _bhv_p10_ld(o, g, 10, 0, 6, 6, 16384, "load id 6 (255 bytes), a page and a byte [code found length equal]");
+    _bhv_p10_ld(o, g, 11, 0, 10, 8, 16384, "load id 10, the empty id [code found length equal]");
+    # A save of an existing id replaces its document: one row per id.
+    var r = _bhv_p10_sv(o, 0, 1, 7);
+    var t, v = o.count();
+    _bhv_p10_3(g, 12, "save id 1 again with document 7 [code, count's tag and payload]", r, t, v);
+    _bhv_p10_ld(o, g, 13, 0, 1, 7, 16384, "load id 1 after it [code found length equal-to-7]");
+    # Not found is code 0 with found 0; a table that does not exist is a storage error; a short buffer is refused
+    # with the length it needs.
+    _bhv_p10_ld(o, g, 14, 0, 8, 0, 16384, "load id 8, never saved [code found length equal]");
+    _bhv_p10_ld(o, g, 15, 0, 9, 0, 16384, "load id 9, \"A\" where \"a\" is saved [code found length equal]");
+    _bhv_p10_ld(o, g, 16, 2, 0, 0, 16384, "load id 0 from mood_histories, never created [code found length equal]");
+    _bhv_p10_ld(o, g, 17, 0, 2, 2, 100, "load id 2 into 100 bytes [code found length equal]");
+    # Tables are separate: spirit "a" beside profile "a".
+    var rs = _bhv_p10_sv(o, 1, 1, 8);
+    _bhv_p10_1(g, 18, "save spirit id 1 with document 8 [code]", rs);
+    _bhv_p10_ld(o, g, 19, 1, 1, 8, 16384, "load spirit id 1 [code found length equal-to-8]");
+    _bhv_p10_ld(o, g, 20, 0, 1, 7, 16384, "load profile id 1 beside it [code found length equal-to-7]");
+    _bhv_p10_ls(o, g, 21, "list the profiles [code count, then the ids in order]");
+    _bhv_p10_cnt(o, g, 22, "count() [tag payload]");
+    var t2, v2 = _bhv_p10_twice(o);
+    _bhv_p10_2(g, 23, "count()? inside a fn returning Result: Ok(2 rows) [tag payload]", t2, v2);
+    _bhv_p10_rm(o, g, 24, 0, "remove id 0 [code existed]");
+    _bhv_p10_rm(o, g, 25, 0, "remove id 0 again [code existed]");
+    _bhv_p10_rm(o, g, 26, 8, "remove id 8, never saved [code existed]");
+    _bhv_p10_ls(o, g, 27, "list after the remove [code count, then the ids in order]");
+    # The 256-byte id (id 7): the impls differ (the header).
+    var r7 = _bhv_p10_sv(o, 0, 7, 0);
+    var raw = o.raw();
+    var t7, v7 = o.count();
+    _bhv_p10_4(g, 28, "save id 7, 256 bytes [code raw, count's tag and payload]", r7, raw, t7, v7);
+    _bhv_p10_ld(o, g, 29, 0, 7, 0, 16384, "load id 7, 256 bytes [code found length equal]");
+    _bhv_p10_rm(o, g, 30, 7, "remove id 7, 256 bytes [code existed]");
+    _bhv_p10_ld(o, g, 31, 0, 6, 6, 16384, "load id 6, its 255-byte prefix, after both [code found length equal]");
+    # The id "n" NUL "x" (id 11) in spirits: the impls differ (the header).
+    var r11 = _bhv_p10_sv(o, 1, 11, 0);
+    _bhv_p10_1(g, 32, "save spirit id 11, \"n\" NUL \"x\" [code]", r11);
+    _bhv_p10_ld(o, g, 33, 1, 11, 0, 16384, "load spirit id 11 by its 3 bytes [code found length equal]");
+    _bhv_p10_ld(o, g, 34, 1, 12, 0, 16384, "load spirit id 12, \"n\" [code found length equal]");
+    _bhv_p10_1(g, 35, "spread(1..8), the 8-argument default [one digit an argument]", o.spread(1, 2, 3, 4, 5, 6, 7, 8));
+    # A save that fails after its DELETE (a length of -1, refused at patra's bind) leaves the old document.
+    var rn = o.save(0, BHV_P10_IDP[1], BHV_P10_IDN[1], BHV_P10_DOCP[0], 0 - 1);
+    var rawn = o.raw();
+    _bhv_p10_2(g, 36, "save id 1 with a length of -1 [code raw]", rn, rawn);
+    _bhv_p10_ld(o, g, 37, 0, 1, 7, 16384, "load id 1 after it [code found length equal-to-7]");
+    # The longest id each impl takes, removed and saved again (the state after is the state before).
+    _bhv_p10_rm(o, g, 38, 6, "remove id 6, 255 bytes [code existed]");
+    _bhv_p10_1(g, 39, "save id 6 again with document 6 [code]", _bhv_p10_sv(o, 0, 6, 6));
+    # A remove keeps to its table too: id 13 is only ever a spirit, so removing it as a profile leaves the spirit.
+    var r13 = _bhv_p10_sv(o, 1, 13, 0);
+    var e13 = 0 - 1;
+    var m13 = o.remove(BHV_P10_IDP[13], BHV_P10_IDN[13], &e13);
+    _bhv_p10_3(g, 40, "save spirit id 13, then remove id 13 [save code, remove code existed]", r13, m13, e13);
+    _bhv_p10_ld(o, g, 41, 1, 13, 0, 16384, "load spirit id 13 after it [code found length equal]");
+    return 0;
+}
+
+# Closes the patra store s and prints, on line (g, n), [patra_close, the file's size in bytes, and in patra's 4,096-byte
+# pages (PAGE_SIZE, the header page included, rounded down)]; -1 -1 for a file that cannot be read.
+fn _bhv_p10_shut(s: *BhvP10Patra, g, n): i64 {
+    var r = _bhv_p10_patra_close(s);
+    var size = _bhv_p10_fbytes();
+    var pages = 0 - 1;
+    if (size >= 0) { pages = size / 4096; }
+    _bhv_p10_3(g, n, "the file after its close [patra_close, its bytes, its 4,096-byte pages]", r, size, pages);
+    return 0;
+}
+
+# Repeated saves (P10-07): a new file and a new patra store saving by mode (0 DELETE + INSERT, 1 UPDATE). Through its
+# dyn, profile id 0 is saved with document 2 once; after a reopen, 16 more times, the last with document 9 (as long as
+# document 2, so the pages compare); after a second reopen it is loaded again, which shows the last save committed.
+# The first store and a raw handle opened beside it must be given fd and fd2, the descriptors P10-06's two raw handles
+# had (the first is the one P10-06's store closed): so every handle opened since P10-06's first was closed, the raw
+# handle here included, which the second mode's line shows. Seven lines from (7, n), each close followed by the file's
+# size. 1 when a store did not open (its line printed), else 0.
+fn _bhv_p10_growth(mode, n, fd, fd2): i64 {
+    _bhv_p10_clean();
+    var s: BhvP10Patra = _bhv_p10_patra_open(_bhv_p10_path(0));
+    var r = 0 - 1;
+    var same = 0;
+    if (s != 0) {
+        var q = patra_open(_bhv_p10_path(0));
+        same = _bhv_p10_fd(s.db) == fd && _bhv_p10_fd(q) == fd2;
+        patra_close(q);
+        s.mode = mode;
+        var o: dyn BhvP10Store = s;
+        r = _bhv_p10_sv(o, 0, 0, 2);
+    }
+    _bhv_p10_open(7, n, "a new file, document 2 under id 0 [opened, CREATE TABLEs, code, descriptors reused]");
+    _bhv_p10_v(s != 0);
+    _bhv_p10_v(BHV_P10_CREATE0);
+    _bhv_p10_v(BHV_P10_CREATE1);
+    _bhv_p10_v(r);
+    _bhv_p10_v(same);
+    _bhv_p10_end();
+    if (s == 0) { return 1; }
+    _bhv_p10_shut(s, 7, n + 1);
+    var s2: BhvP10Patra = _bhv_p10_patra_open(_bhv_p10_path(0));
+    if (s2 == 0) {
+        _bhv_p10_1(7, n + 2, "reopened [opened]", s2 != 0);
+        return 1;
+    }
+    s2.mode = mode;
+    var o2: dyn BhvP10Store = s2;
+    var ok = 0;
+    var i = 0;
+    while (i < 16) {
+        var d = 2;
+        if (i == 15) { d = 9; }
+        if (_bhv_p10_sv(o2, 0, 0, d) == BHV_P10_OK) { ok = ok + 1; }
+        i = i + 1;
+    }
+    var t, v = o2.count();
+    _bhv_p10_3(7, n + 2, "reopened, 16 saves of id 0, document 9 last [saves answering 0, count's tag, payload]", ok,
+      t, v);
+    _bhv_p10_ld(o2, 7, n + 3, 0, 0, 9, 16384, "load id 0 after them [code found length equal-to-9]");
+    _bhv_p10_shut(s2, 7, n + 4);
+    var s3: BhvP10Patra = _bhv_p10_patra_open(_bhv_p10_path(0));
+    if (s3 == 0) {
+        _bhv_p10_1(7, n + 5, "reopened again [opened]", s3 != 0);
+        return 1;
+    }
+    var o3: dyn BhvP10Store = s3;
+    # Compared with document 2 as well, so the line shows the last save's document and no earlier one.
+    var out: BhvP10Doc = BHV_P10_DOC;
+    out.buf = BHV_P10_BUF;
+    out.cap = 16384;
+    out.len = 0 - 1;
+    var found = 0 - 1;
+    var r3 = o3.load(0, BHV_P10_IDP[0], BHV_P10_IDN[0], out, &found);
+    var e9 = 0;
+    var e2 = 0;
+    if (found == 1 && r3 == BHV_P10_OK) {
+        e9 = _bhv_p10_same(out.buf, out.len, BHV_P10_DOCP[9], BHV_P10_DOCN[9]);
+        e2 = _bhv_p10_same(out.buf, out.len, BHV_P10_DOCP[2], BHV_P10_DOCN[2]);
+    }
+    _bhv_p10_open(7, n + 5, "reopened again: load id 0 [code found length, equal-to-9, equal-to-2]");
+    _bhv_p10_v(r3);
+    _bhv_p10_v(found);
+    _bhv_p10_v(out.len);
+    _bhv_p10_v(e9);
+    _bhv_p10_v(e2);
+    _bhv_p10_end();
+    _bhv_p10_shut(s3, 7, n + 6);
+    return 0;
+}
+
+#ifdef P10_RETFIELD
+# A dyn field returned whole: refused (the header).
+fn _bhv_p10_field(h: *BhvP10Slot): dyn BhvP10Store { return h.o; }
+#endif
+
+# The compile facts' forms (the header), each through the memory store's dyn o; the plain build runs none.
+fn _bhv_p10_forms(o: dyn BhvP10Store): i64 {
+    var r = 0;
+    #ifdef P10_GENERIC
+    r = r + o.pick(3);
+    #endif
+    #ifdef P10_NOSELF
+    r = r + o.bare();
+    #endif
+    #ifdef P10_VARIADIC
+    r = r + o.many(1, 2);
+    #endif
+    #ifdef P10_MULTI
+    var a, b = o.pair("a", 1);
+    #endif
+    #ifdef P10_SELFVAL
+    var w: BhvP10Word = alloc(sizeof(BhvP10Word));
+    var ow: dyn BhvP10Pick = w;
+    #endif
+    #ifdef P10_NAMED
+    var e = 0;
+    r = r + o.remove(id: "a", idlen: 1, existed: &e);
+    #endif
+    #ifdef P10_COUNT
+    r = r + o.save(0, "a", 1, "b");
+    #endif
+    #ifdef P10_ONEBIND
+    var c = o.count();
+    #endif
+    #ifdef P10_UNTYPED
+    var u = _bhv_p10_mem_new();
+    var ou: dyn BhvP10Store = u;
+    #endif
+    return r;
+}
+
+# ── The groups ────────────────────
+
+# Every group, in order (the header); the last line counts the lines before it.
+fn main(): i64 {
+    alloc_init();
+    _bhv_p10_clean();
+    _bhv_p10_data();
+    BHV_P10_BUF = alloc(16384);
+    BHV_P10_DOC = alloc(sizeof(BhvP10Doc));
+    BHV_P10_LBUF = alloc(4096);
+    BHV_P10_IDREC = alloc(sizeof(BhvP10Ids));
+
+    # P10-01: patra_init, and the open a store refuses before it.
+    var pre = patra_initialized();
+    var raw = patra_open(_bhv_p10_path(0));
+    var early = _bhv_p10_patra_open(_bhv_p10_path(0));
+    _bhv_p10_4(1, 1, "before patra_init [patra_initialized, patra_open opened, the store opened, the file exists]",
+      pre, raw != 0, early != 0, file_exists(_bhv_p10_path(0)));
+    var ir = patra_init();
+    _bhv_p10_2(1, 2, "patra_init() [code, patra_initialized]", ir, patra_initialized());
+    var m: BhvP10Mem = _bhv_p10_mem_new();
+    var p: BhvP10Patra = _bhv_p10_patra_open(_bhv_p10_path(0));
+    _bhv_p10_4(1, 3, "open both stores [memory store, patra store, the two CREATE TABLE codes]", m != 0, p != 0,
+      BHV_P10_CREATE0, BHV_P10_CREATE1);
+    if (m == 0 || p == 0) { return 1; }
+    var om: dyn BhvP10Store = m;
+    var op: dyn BhvP10Store = p;
+    _bhv_p10_forms(om);
+    _bhv_p10_2(1, 4, "sizeof a record of an i64 and a dyn, and of a record of two dyns", sizeof(BhvP10Slot),
+      sizeof(BhvP10Two));
+
+    # P10-02 and P10-03: the round trip through each dyn.
+    BHV_P10_TAG = "mem";
+    _bhv_p10_trip(om, 2);
+    BHV_P10_TAG = "patra";
+    _bhv_p10_trip(op, 3);
+
+    # P10-04: the patra store closed with a transaction open, and reopened. patra_close rolls the transaction back,
+    # which unlinks its log, and closes the descriptor: the log is gone only when the transaction was resolved (rolled
+    # back or committed; .07 and .08 show which) on the store's real handle, and the reopen reuses the descriptor only
+    # when the close released it (the header).
+    var b4 = patra_begin(p.db);
+    var e4 = 0 - 1;
+    var m4 = op.remove(BHV_P10_IDP[1], BHV_P10_IDN[1], &e4);
+    var w41 = file_exists(_bhv_p10_path(1));
+    # A load of id 1 through the patra store's dyn, on the same handle inside the transaction, sees the remove: not
+    # found only when the remove of id 1 reached patra (the header).
+    var d4: BhvP10Doc = BHV_P10_DOC;
+    d4.buf = BHV_P10_BUF;
+    d4.cap = 16384;
+    var f41 = 0 - 1;
+    var l41 = op.load(0, BHV_P10_IDP[1], BHV_P10_IDN[1], d4, &f41);
+    # And the count on that handle: 6 of the 7 profiles, so no other row went.
+    var t41, v41 = op.count();
+    _bhv_p10_open(4, 1, "begin, remove id 1, load it, count() [begin, code existed, log, code found, tag rows]");
+    _bhv_p10_v(b4);
+    _bhv_p10_v(m4);
+    _bhv_p10_v(e4);
+    _bhv_p10_v(w41);
+    _bhv_p10_v(l41);
+    _bhv_p10_v(f41);
+    _bhv_p10_v(t41);
+    _bhv_p10_v(v41);
+    _bhv_p10_end();
+    # The handle's descriptor, compared at the reopen (P10-04.06): the close released it only when it is reused.
+    var fd4 = _bhv_p10_fd(p.db);
+    var pc = _bhv_p10_patra_close(p);
+    var w4 = file_exists(_bhv_p10_path(1));
+    _bhv_p10_3(4, 2, "close the store with that transaction open [patra_close, the handle cleared, log exists]", pc,
+      p.db == 0, w4);
+    # A log left means the transaction was not resolved on the store's handle: the open handle keeps patra_begin's
+    # lock, and the reopen's first statement (its CREATE TABLE; patra_open's own lock does not wait, patra.cyr:6393)
+    # would wait on it for ever (a hang, in scratch), so the probe stops here.
+    if (w4 != 0) { return 1; }
+    _bhv_p10_cnt(op, 4, 3, "count() through its dyn after the close [tag payload]");
+    var t2, v2 = _bhv_p10_twice(op);
+    _bhv_p10_2(4, 4, "count()? after the close: count's Err propagated [tag payload]", t2, v2);
+    _bhv_p10_ld(op, 4, 5, 0, 1, 7, 16384, "load id 1 after the close [code found length equal]");
+    var p2: BhvP10Patra = _bhv_p10_patra_open(_bhv_p10_path(0));
+    var fd46 = 0 - 2;
+    if (p2 != 0) { fd46 = _bhv_p10_fd(p2.db); }
+    var d46 = "reopen the file [the store opened, the two CREATE TABLE codes, the closed descriptor reused]";
+    _bhv_p10_4(4, 6, d46, p2 != 0, BHV_P10_CREATE0, BHV_P10_CREATE1, fd46 == fd4);
+    if (p2 == 0) { return 1; }
+    op = p2;
+    _bhv_p10_ls(op, 4, 7, "list after the reopen [code count, then the ids in order]");
+    _bhv_p10_ld(op, 4, 8, 0, 1, 7, 16384, "load id 1 after the reopen [code found length equal-to-7]");
+    _bhv_p10_ld(op, 4, 9, 0, 2, 2, 16384, "load id 2 after the reopen [code found length equal]");
+    _bhv_p10_ld(op, 4, 10, 0, 6, 6, 16384, "load id 6 after the reopen [code found length equal]");
+    _bhv_p10_ld(op, 4, 11, 1, 1, 8, 16384, "load spirit id 1 after the reopen [code found length equal-to-8]");
+    _bhv_p10_cnt(op, 4, 12, "count() after the reopen [tag payload]");
+
+    # P10-05: dyns in records.
+    BHV_P10_TAG = 0;
+    var h1: BhvP10Slot = alloc(sizeof(BhvP10Slot));
+    var h2: BhvP10Slot = alloc(sizeof(BhvP10Slot));
+    h1.id = 1;
+    h1.o = om;
+    h2.id = 2;
+    h2.o = op;
+    # Spirit id 12, "n", tells the two apart: patra finds the "n" NUL "x" document by it, the memory store does not.
+    var d: BhvP10Doc = BHV_P10_DOC;
+    d.buf = BHV_P10_BUF;
+    d.cap = 16384;
+    var f1 = 0 - 1;
+    var f2 = 0 - 1;
+    var r1 = h1.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f1);
+    var r2 = h2.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f2);
+    _bhv_p10_4(5, 1, "load spirit id 12 through each record's field, memory then patra [code found, code found]", r1,
+      f1, r2, f2);
+    var oc: dyn BhvP10Store = h2.o;
+    var t5, v5 = oc.count();
+    var f3 = 0 - 1;
+    var r3 = oc.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f3);
+    _bhv_p10_4(5, 2, "a dyn copied out of the second record: count() and spirit id 12 [tag payload, code found]", t5,
+      v5, r3, f3);
+    h1.o = h2.o;
+    var f4 = 0 - 1;
+    var r4 = h1.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f4);
+    _bhv_p10_3(5, 3, "the first record's field set from the second's: spirit id 12 [record id, code found]", h1.id,
+      r4, f4);
+
+    # P10-06: the log exists from patra_begin to the rollback (or commit), at _bhv_p10_path(1); the store closed with a
+    # second transaction open, whose log the close removes and whose descriptor it releases (as in P10-04).
+    var b6 = patra_begin(p2.db);
+    var w6 = file_exists(_bhv_p10_path(1));
+    var rb6 = patra_rollback(p2.db);
+    _bhv_p10_4(6, 1, "patra_begin, then patra_rollback, on its handle [begin, log exists, rollback, log exists]", b6,
+      w6, rb6, file_exists(_bhv_p10_path(1)));
+    var b7 = patra_begin(p2.db);
+    var w7 = file_exists(_bhv_p10_path(1));
+    var fd6 = _bhv_p10_fd(p2.db);
+    var c6 = _bhv_p10_patra_close(p2);
+    _bhv_p10_4(6, 2, "patra_begin again, then the store closed [begin, log exists, patra_close, the handle cleared]",
+      b7, w7, c6, p2.db == 0);
+    var w8 = file_exists(_bhv_p10_path(1));
+    var x8 = file_exists(_bhv_p10_path(0));
+    # A new patra handle on the database, closed at once: as at P10-04.06, it takes the closed handle's descriptor only
+    # when the close released it.
+    var q8 = patra_open(_bhv_p10_path(0));
+    var fd8 = _bhv_p10_fd(q8);
+    # A second new handle while the first is open: two live handles cannot share a descriptor, so the values differ
+    # only when _bhv_p10_fd reads a field that tells handles apart (the header). Both are closed before P10-07, whose
+    # first store and a raw handle beside it must be given fd8 (fd6) and fd9 again.
+    var q9 = patra_open(_bhv_p10_path(0));
+    var fd9 = _bhv_p10_fd(q9);
+    patra_close(q9);
+    patra_close(q8);
+    var d63 = "the files after the close [database exists, log exists, a new handle reuses the closed descriptor]";
+    _bhv_p10_3(6, 3, d63, x8, w8, fd8 == fd6);
+    _bhv_p10_2(6, 4, "a second new handle, opened while the first is open [opened, the two descriptors differ]",
+      q9 != 0, fd9 != fd8);
+    # As in P10-04, a log left means the transaction was not resolved on the store's handle; the probe stops.
+    if (w8 != 0) { return 1; }
+
+    # P10-07: repeated saves of one id, by DELETE + INSERT and by UPDATE, each on a new file.
+    BHV_P10_TAG = "DELETE+INSERT";
+    if (_bhv_p10_growth(0, 1, fd6, fd9) != 0) { return 1; }
+    BHV_P10_TAG = "UPDATE";
+    if (_bhv_p10_growth(1, 8, fd6, fd9) != 0) { return 1; }
+    BHV_P10_TAG = 0;
+
+    # P10-08: the end. A decoy log beside the database, so the removal of each is seen.
+    var dw = file_write_all(_bhv_p10_path(1), "decoy", 5);
+    _bhv_p10_3(8, 1, "a decoy log written beside the database [bytes written, database exists, log exists]", dw,
+      file_exists(_bhv_p10_path(0)), file_exists(_bhv_p10_path(1)));
+    _bhv_p10_clean();
+    _bhv_p10_2(8, 2, "the files after removing them [database exists, log exists]", file_exists(_bhv_p10_path(0)),
+      file_exists(_bhv_p10_path(1)));
+    _bhv_p10_2(8, 3, "the stdout lines before this one [count, each write returned its length]", BHV_P10_LINES,
+      1 - BHV_P10_SHORT);
+    return 0;
+}
+
+var BHV_P10_RC = main();
+sys_exit_group(BHV_P10_RC);

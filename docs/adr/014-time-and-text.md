@@ -6,8 +6,9 @@
 all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). The facts below were checked on 2026-12-07 against
 `rust-old/src` (library code: without its `#[cfg(test)]` modules and `src/mood/tests.rs`), chrono 0.4.45's source
 (`chrono-0.4.45/src/` in the cargo registry), the stdlib cyrius 6.7.18 vendors, and the sibling files named. None of
-the probes this ADR relies on (P4, P5 and P9) has run: they run at M0 part 3 (plan §5 step 9), so every timing quoted
-here is the named sibling's. The host checks (Python's and perl's Unicode data) were made for this ADR on 2026-12-07.
+the probes this ADR relies on (P4, P5 and P9) had run: they run at M0 part 3 (plan §5 step 9), so every timing quoted
+here is the named sibling's. *P9 ran at M0 part 3b, bite 2 (`port-parity.md` §14.7); this ADR quotes none of its
+figures.* The host checks (Python's and perl's Unicode data) were made for this ADR on 2026-12-07.
 M0 part 2c (2026-12-07) built the three oracles this ADR names and checked its facts against Rust 1.100.0's own
 library text (the `rust-lang/rust` tag `1.100.0`, read as text, never built: `alloc/src/str.rs`,
 `core/src/char/methods.rs`, `core/src/unicode/unicode_data.rs`, `core/src/num/imp/flt2dec/`, and the table generator

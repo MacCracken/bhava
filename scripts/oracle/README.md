@@ -42,8 +42,9 @@ python3 -I -B scripts/oracle/libm_model.py --self-test    # ctypes wiring, repor
 python3 -I -B scripts/oracle/libm_model.py --lowerings .  # the recorded float-method calls against SITES_TEXT (50)
 python3 -I -B scripts/oracle/libm_model.py --report .     # class F (1): every class-C row against glibc (measured)
 BHAVA_SPEC=check python3 -I -B scripts/oracle/libm_model.py --lowerings .   # rust-old/ present: also SPEC_SHA256
-python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 127 refused and 14 accepted forms
-python3 -I -B scripts/gen_f64.py . --check                # the conventions, the bundles, every existing twin current
+python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 253 refused and 33 accepted forms
+python3 -I -B scripts/gen_f64.py . --check                # the conventions (the shared files' check too), the bundles,
+                                                         # every existing twin current
 python3 -I -B scripts/gen_f64.py . --build                # both tiers and [lib.dual], warning-free (build/gen-f64/)
 python3 -I -B scripts/gen_f64.py .                        # write src/f64/ and tests/f64/ (M12, or per ADR 012 D3)
 python3 -I -B scripts/gen_f64.py . --file IN OUT          # one f32-tier file to its twin, rules checked (P11)
@@ -462,12 +463,26 @@ TOOLS. port-parity.md §7 has the numbers.
   pointed at the twins. The parity harness and `tests/bhava.*` are not transformed.
 
 **Every mode refuses**, as `<file>:<line>: <what>`:
+- a closure literal (`|x| x * k`, `|| 42`): a captured float is untyped in its body (probe P0-11.01);
 - what the transform cannot carry: `f32_to` and the other `f32_*` builtins, `load32` / `store32`, a hex literal, a
   non-literal `f32_from`, an exponent literal, an f32 const, a stray `# f32` marker, a `#assert`;
 - the text: a CR, non-ASCII code (a byte-order mark included), a line whose twin would pass cyrius lint's 120
-  characters (each rename adds 2);
-- vendored and crf32.cyr internals, a shared name the transform keeps that holds or takes f32, and jantu's and
-  sharira's names (their renaming is M10's);
+  characters (each rename adds 2), a comment that pairs the precisions (the twin's would read `f64 and f64`; write
+  binary32 and binary64): the two words joined by and, or, to, into, vs, versus, `&` or an arrow (`-`, `=` or `~`
+  repeated with `<` before, `>` after or both: `->`, `-->`, `<-`, `<->`, `=>`, `==>`, `<=>`, `~>`; or one character of
+  Unicode's Arrows block or its long arrows, U+2190–U+21FF and U+27F0–U+27FF: `→`, `⇒`, `↦`, `⟶`), with an article
+  (a, an, the) or none on either side, or by a hyphenated `-to-`, `-and-`, `-or-` or `-vs-` (`f32 and f64`, `an f32
+  into an f64`, `f64 to the f32`, `f32-to-f64`),
+  in either order, each word in a code span or not and with a possessive or not (`` `f32` and `f64` ``, `the f32's
+  bits and the f64's`), and Rust's cast `as f32` inside a comment's code span, each span tested
+  alone, a double-backtick span too (a citation of the spec, the same in both tiers, or this tier's arithmetic in
+  Rust's notation, the twin's `as f64`: the transform cannot tell them apart, so name the shim, `_bhv_narrow`, or
+  write the formula in prose; prose between two spans, "`r` as f32 bits; `x`", is no span). Both comment rules read a
+  paragraph of full-line comments (ended by code, a blank `#` or a directive such as `#must_use`) as one text, so a
+  span or a pairing wrapped across lines is seen; a comment after code is read alone. In a comment the word `f32`
+  becomes `f64` except in a path or a file name;
+- vendored and crf32.cyr internals, a shared name the transform keeps that holds or takes f32 (a fn returning `*f32`
+  included), and jantu's and sharira's names (their renaming is M10's);
 - stdlib transcendentals and `f64_min` / `f64_max` / `f64_round`;
 - in a tier module, a `const` (a twin would declare it again, a compile error), an `enum` (D4: defined once), a
   `#define`, or any module-level name both tiers would define; a module that no bundle lists.
@@ -476,15 +491,93 @@ TOOLS. port-parity.md §7 has the numbers.
 what the compiler compiles with no warning or the twin would get wrong:
 - a bare literal right of an f32 operator, an integer literal right of an f64 one, a float literal left of an f32
   operand, an integer literal left of any float;
-- an f32 and an f64, or an integer and a float, in one operator; a float deref `*p` as an operand;
+- an f32 and an f64, an integer and a float, or a pointer and a float (`x < q`, its deref forgotten: q's low 32 bits
+  read as a binary32, P0F-01.22), in one operator; a float deref `*p` as an operand;
 - an `# f32` fn's bits as an operand or bound untyped, and a builtin's result as a comparison's whole left operand;
-- an f32 expression into an f64 slot or the reverse, and wrong-typed returns;
+- an f32 expression into an f64 slot or the reverse, and wrong-typed returns; a chain of float literals into an f32
+  slot, which the compiler computes in binary64 and rounds once where Rust's f32 arithmetic rounds each operation
+  (`var y: f32 = 0.1 * 0.1` is 0x3C23D70A, Rust's 0x3C23D70B: P0F-07.89-.91; write `f32_from(0.1) * f32_from(0.1)`,
+  P0F-07.92), or returned as f32 bits (its binary64's word: P0F-08.13); and one beside an f32 in parentheses or as a
+  const (`x < (1.0 / 3.0)` is 1 for x = 0.5: P0F-01.23-.24, .28), an f64 to the check; a const given a float const's
+  name, negated or not, is that float (`x < B` on `const B = A;`, A = 0.5, is 0 for x = 0.25, where Rust's is 1:
+  P0F-01.26-.27);
+- an integer into a float slot (a variable, field, element, parameter, struct literal's field or return), which keeps
+  its bits (P0F-07, P0F-08): an i64 name, an integer local or global, an integer chain, a chain led by a parenthesized
+  integer chain or 0 or 1 (`(n - m) / 2`, `(n > 0) + (m > 0)`: P0F-07.81-.83, .85), `~n` (P0F-07.84), `(7)`, `-K`,
+  any literal (0 and a magnitude of 2^52 or more included), `f64_sqrt(4)`, a known fn's integer result or a load's
+  (P0-12.07-.09: `var k: f32 = _bhv_to_u32(x);`, `f64_sqrt(bhv_n())`), an element or deref of a `*i64` or an `i64[N]`
+  (P0F-07.73-.74), and a comparison's, `&&`'s, `||`'s or `!`'s 0 or 1 (P0F-07.75); each in parentheses or negated
+  too (`(n & 1)`, `(n > 0)`, `-(n > 0)`, `(!n)`: P0F-07.77-.80); and a pointer, a `: *T` fn's result or a pointer
+  variable, which keeps the address's bits (`var e: f64 = f(p);`: P0F-07.88); an untyped parameter is an integer, as
+  the compiler takes it (P0F-01.20, P0F-05.20, P0F-07.68-.69), so one beside a float or into a float slot is refused
+  by name (declare its type), and so is an untyped global given an integer literal or an integer chain of literals and
+  integer names (`var bhv_g = -7;`, `= 3 + 4;`, `= BHV_K;`: `x < bhv_g` is 0 for x = 0.5 and `3 + 4`, P0F-01.21),
+  and a const given such a chain; an untyped global given a typed f32's or f64's bare name keeps that type
+  (P0F-09.17-.18). A parenthesized integer chain or 0 or 1, `~n` and `!n` are integers as an operator's operand too
+  (`x * (n - 1)`);
+- a deref of a parenthesized address is its address's element in every slot rule (`*(q + 1) = n` through a `*f32`
+  keeps n's bits: P0F-07.86); a typed pointer stepped by + or −, on either side of a sum or left of a difference,
+  stays typed (`*(1 + q)` stores q[1]'s 4 bytes: P0F-10.28); a `: *T` fn's result is its typed pointer, so
+  `*f(p) = x` and `*(f(p) + 1) = x` store the element's 4 bytes (P0F-10.29-.30) and `*(f(p) + 1) = n` keeps n's low
+  32 bits (P0F-07.87);
+- a float stored through an address with no pointer type (`*v = x` or `*v += x`, where no typed pointer stands in the
+  address and one of its top-level operands, parentheses stripped, is an untyped parameter, local or global, an
+  integer, or an untyped or integer field: `*v`, `*(v)`, `*t.p`, `*(v + 4)`, `*((p) + 4)` and `*(4 + p)` on `var p =
+  alloc(16);` or on a pointer's untyped copy (`var p = q;`, `var p = f(p0);` of a `: *f32` fn), `*g` on `var bhv_g =
+  alloc(16);`, `*(bhv_base() + 4)` on a known fn's `: i64` result, `*(q | 0)`): the store writes 8 bytes, so an f32
+  overwrites the f32 after it (P0F-10.10-.15, .19-.20, .22-.23, .32; declare `v: *f32`); an f64 stored so writes its
+  own 8 bytes (P0F-10.16), refused for the convention;
+- a float stored through an integer pointer or into an integer array (`*v = x`, `v[i] = x`, `*(v + 1) = x`, v a
+  `*i64`, `*u32`, `*u8`, `i64[N]` or `u8[N]`): the store takes the element type, so through a `*i64` an f32 writes 8
+  bytes and zeroes the f32 after it (P0F-10.17-.18, .21) and through a `*u8` its low byte (P0F-10.25); the widths that
+  write a float's own bytes (an f32 through a `*u32`, P0F-10.24; an f64 through a `*i64`, P0F-10.27) are refused for
+  the convention;
+- a float passed to store8, store16 or store64, which write their own width: store64 writes an f32's 8-byte word and
+  zeroes the f32 after it (P0F-10.26); a shared file may pass an f64 to store64 and an f32 to store32, and an f64
+  passed to store32 there is refused (it writes the f64's low 32 bits: P0F-10.31);
 - a bit operation or `%` on a float; a float tested for truth (an `if`, `while` or `for` condition, `!x`, an operand
-  of `&&` or `||`, chains included); a float bound untyped where the compiler makes the variable an integer.
+  of `&&` or `||`, chains included); a float bound untyped where the compiler makes the variable an integer that holds
+  the float's word (a literal, a chain of float literals, an expression: `var bhv_g = 1.0 / 3.0;` gives an f32 slot
+  0x55555555, P0F-09.16; and a global's copy of a float const, a literal's or a chain's, P0F-09.19-.20, where a
+  local's copy is an f64).
 
-It cannot see a literal byte size (`n * 4`, `alloc(n * 4)`, a raw `var buf[N]` reached through a `*f32`), an untyped
-parameter, an unmarked fn's float result, an untyped operand leading a chain, or a lib/ fn's float result: review
-those by hand.
+It cannot see a literal byte size (`n * 4`, `alloc(n * 4)`, a raw `var buf[N]` reached through a `*f32`), an unmarked
+fn's float result, a known fn's integer result as an operator's operand (`x < bhv_n()`: only a slot types it), an
+operand it cannot type leading a chain, a lib/ fn's float result, a store through an address whose words it cannot type
+(`*(alloc(16) + 4) = x`; `*(a + 1) = x` or `= n` on a local `f32[N]`), an address typed as a pointer's element that is
+none (`*(1 - q)`, `*(q - p)` on two typed pointers, `*(q * 2)`: unmeasured), a const given a chain that holds a float
+const's name (`const B = A * 2.0;`, `= A + C;`, `= -(A);`: unmeasured), a pointer stepped inside an operator's
+operand (`x < q + 1`), an `f32[N]` array's name with its subscript forgotten (`x < a`, `var e: f32 = a`, which read
+the word at the array), comment prose that means binary32 in both tiers by the word f32, a pairing of the precisions
+worded otherwise (`f32, not f64`, `in f64, then rounded to f32`, `into f64 from f32`) or joined by an operator that is
+no arrow (`f32 >> f64`, `f32 + f64`), a span or a pairing that runs from a comment after code into the next line's, and
+in a shared file an f64's word passed to store32 (`store32(p, load64(&d))`), an integer field of a float's bits
+(`(load64(&x) >> 52) & 0x7FF`), a word fn's integer key
+(`_bhv_total_key`), a word fn with an integer return beside its bit return, and a copy of a bit local made in a loop
+before the local is given an integer (each binding is judged once, in source order), each of which reads as a bit idiom:
+review those by hand.
+
+**The hand-written shared files** (`mathx.cyr`, `crf32.cyr`, `main.cyr`, each `_shared.cyr`; not the generated or
+vendored `constants.cyr`, `crmath*.cyr`, `_data.cyr` files, nor M1b's `fmtf.cyr` and `ucd.cyr`) are never transformed,
+but every mode but `--file` holds them to the type-aware check and the closure rule. Three forms are accepted there: a
+value bound untyped in a fn (a module-level global given a float untyped is refused, as in a tier module), a float's
+address into `load*` / `store*`, and a bit idiom into a float slot or returned as f32 bits. A bit idiom is a hex literal
+given whole; f32_from's result or a load of a float's address (`&x` of an f32 or f64, or an address led by a float
+pointer or array: `load64(&x)`, `load32(p)`); a call of a word fn; a chain whose last top-level operator is a bit
+operator or a shift and that holds one of these calls or a bit local (`load32(&x) & 0x7FFFFFFF`); or a bit local. A hex
+literal inside a chain is no float's bits, as a mask (`n & 0xFFFF_FFFF`) or spliced in by `|` or `^` (`n | 0x1`). Found
+per file, to a fixpoint: a bit local is an untyped local every binding of which (`var b = …;`, `b = …;`, `b &= m`) is a
+bit idiom, each binding judged once in source order (`b += 1`, the other arithmetic compounds and `&b` end one); a bit
+parameter is an untyped parameter every call of its fn in the file gives a bit idiom
+(`_bhv_round_core(load64(&x), 52, 11)`'s b), none when the fn's address is taken or another file the check reads (a tier
+module, a test file, another shared file) names it; a word fn returns only bit idioms, or at least one that is no lone
+hex literal (`_bhv_f32_pick`). Refused there as in a tier module, as a dropped `f64_from` or `_bhv_of_int` reads: a
+declared integer, an untyped parameter that is no bit parameter, an integer field, a decimal literal, a call of any fn
+but a word fn (a bit count given `load64(&x)`, a count whose only bit return is a hex sentinel), a load of any other
+address (`load64(p + 8)` through a `*i64`, `load64(&n)`, an untyped pointer's `load32(q + 4 * k)`), an f64 passed to
+store32, a chain on no float's bits (`(n >> 1) | (n & 1)`, `n & 0xFFFF_FFFF`, `n | 0x1`, `1 << sh`), and a bit local
+later given an integer (`b = n;`) or whose address is taken (`store64(&b, n)`, a read `load64(&b)` too) (port-parity.md
+§14.10).
 
 **The modes:**
 - `--check`: the conventions; every twin that exists byte-identical to a fresh transform (a module's twins all or
@@ -496,9 +589,11 @@ those by hand.
   twin (the f64 tier); and both (`[lib.dual]`). It compiles fresh transforms, never `src/f64/`, so it runs the same
   before and after any twin is committed. A tier module that only a bridge bundle takes is listed, not compiled (M10).
 - `--self-test`: the sample module against its expected f64 text and that text's fixpoint, each refused form's exact
-  refusals and each accepted form's none, `--file`'s header, the shared names of this checkout, doctored shared files,
-  and `--check`, write and `--file` steps on a scratch tree (`build/gen-f64/selftest/`, removed afterwards), the last
-  run from another directory.
+  refusals and each accepted form's none (as a module, a suite and a shared file), `--file`'s header, the shared names
+  of this checkout, doctored shared files, `--check`, write and `--file` steps on a scratch tree
+  (`build/gen-f64/selftest/`, removed afterwards), the last run from another directory, and a 24-deep integer chain
+  in a global's initializer and three statements, checked within 4,000 calls of `Typer.primary` and 2 s (each
+  parenthesized group is typed once, so the calls grow linearly with the nesting: 1,154 calls).
 - Write mode writes only the twins whose bytes differ, with LF line ends, and never deletes.
 - `--file IN OUT` (jantu's) transforms one file, for probe P11. A relative IN or OUT is taken from the root, not the
   working directory. The twin's two-line header names OUT's basename and IN's path from the root; a header line past

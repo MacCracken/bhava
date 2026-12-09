@@ -337,17 +337,24 @@ read 19 / 22 / 18 instead of the plan's 17 / 20 / 21.
 
 ## 8. The f64 tier's generator: `gen_f64.py` (M0 part 2b, 2026-12-07)
 
-`scripts/gen_f64.py` (2,851 lines; `scripts/oracle/README.md` has its rules in full):
+`scripts/gen_f64.py` (4,729 lines since M0 part 3b bite 2, §14.10; `scripts/oracle/README.md` has its rules in full):
 - **Rules and refusals.** ADR 012 Decision 4's line rules (the `# f32` signature, `: f32`, `f32_from(<decimal>)`, the
   `crf32` wrappers, the names, float `BHV_` constants), with strings, the shared files, `src/main.cyr` and every
   `_data.cyr` and `_shared.cyr` left untransformed. Every mode refuses what the transform cannot carry, a CR or
   non-ASCII code, a line whose twin passes 120 characters, vendored and f32-only shared names, the stdlib's
   transcendentals and `f64_min` / `f64_max` / `f64_round`, a `const`, `enum` or `#define` in a tier module, a module
-  in no bundle, and, through the type-aware check, the silent forms of §9.
-- **`--self-test`** passes, two runs byte-identical: the sample's 160 lines and their fixpoint, 127 refused, 4 suite
-  and 14 accepted forms, strings, includes, `--file`'s header, this checkout's 214 shared names, 4 doctored shared
-  files, 15 `--check` and write steps and 9 `--file` steps on a scratch tree, and 5 compiler outputs.
-- **`--check .`** passes: 0 tier modules, 6 shared files, 0 twins (`TWINS_REQUIRED` is empty: ADR 012 Decision 3).
+  in no bundle, a closure, Rust's cast `as f32` in a comment's code span, a comment that pairs the precisions, and,
+  through the type-aware check, the silent forms of §9, an integer into a float slot and a float stored through an
+  address with no pointer type, through an integer pointer or by store64 included, and a chain of float literals into an
+  f32 slot; the hand-written shared files get that check too, accepting only their bit idioms, and an f64 passed to
+  store32 is refused there (§14.10).
+- **`--self-test`** passes, three runs byte-identical: the sample's 160 lines and their fixpoint, 253 refused, 7 suite
+  and 33 accepted forms, 62 refused and 20 accepted shared-file forms, strings, includes, `--file`'s header, this
+  checkout's 215 shared names, 4 doctored shared files, 27 `--check` and write steps and 9 `--file` steps on a scratch
+  tree, 5 compiler outputs, and a 24-deep integer chain within 4,000 calls of `Typer.primary` (127, 4 and 14 forms,
+  214 names and 15 steps at part 2b).
+- **`--check .`** passes: 0 tier modules, 6 shared files (3 hand-written, their type-aware check held), 0 twins
+  (`TWINS_REQUIRED` is empty: ADR 012 Decision 3).
 - **`--build`** compiles the f32 tier, the f64 tier and `[lib.dual]` with the sample, 65,584 bytes each, 0 warnings,
   in about 0.6 s (65,552 at part 2b: chrono's joining the stdlib list at part 3b adds the 32, measured without it).
 - **`--file IN OUT`** (M0 part 3b, for probe P11, §14.4) transforms one f32-tier file with every rule checked. A
@@ -386,8 +393,8 @@ read 19 / 22 / 18 instead of the plan's 17 / 20 / 21.
 
 Scratch probes on cyrius 6.7.18, x86_64, compiled and run. Probe P0 (§14.1, M0 part 3b) now pins every form here on
 x86_64 ELF, aarch64 and PE, and corrected this section where marked (*corrected 2026-12-08*). `gen_f64.py --check`
-refuses each mixed-precision form below in tier code, except an integer into a float slot (below), most of whose forms
-it accepts (an open finding).
+refuses each mixed-precision form below in tier code, an integer into a float slot included, and in the hand-written
+shared files all but their bit idioms (since M0 part 3b bite 2, §14.10).
 
 **Mixed precision.** Of 18 mixed-precision forms in one probe (`x`, `y`: f32, `d: f64`, `f` an `# f32` fn), only three
 warn: `d < 1` and `0.5 < x` ("comparison mixes f64 and integer operands") and `x + 0.25` ("f32 arithmetic with a
@@ -465,10 +472,15 @@ field (P0F-07.10–.12, .16–.19, .26–.27, .31–.32, .65–.66, P0F-08.08–
 0, which is right (.45); a literal passed to a builtin's float parameter, which computes on its bits: `f64_sqrt(4)` is
 2^-536 and `f64_floor(7)` is +0 (.57–.58). `f64_from(7)`, whose parameter is an integer, is 7.0 (.59). `f32_from` of an
 integer converts nothing, reading its bits as a binary64: `f32_from(7)` is +0 (.38–.40); Rust's `n as f32` is
-`_bhv_of_int(n)`. `gen_f64.py --file` accepts most of the silent forms (an open finding): an integer variable in any
-slot, `(7)`, `3 + 4`, `-K`, `-E`, a literal of magnitude 2^52 or more, `return 7` from a `: f64` fn, `*v = 7` through
-a `*f64`, and a literal passed to an f64 builtin; it refuses any hex literal, a literal returned from an `# f32` fn, a
-literal passed to an f32 builtin, and `f32_from(n)`.
+`_bhv_of_int(n)`. `gen_f64.py` refuses every one of these forms (bite 2, §14.10), 0 and an integer chain included,
+whole, in parentheses or led by a parenthesized group, and an untyped parameter by name; its line rules also refuse any
+hex literal and `f32_from(n)`. Bite 2 pins fifteen more silent forms that keep their bits: a `*i64`'s element and deref
+and a comparison's 0 or 1 into an f64 (P0F-07.73–.75), that 0 or 1 in parentheses, returned from a `: f64` fn and `!`'s,
+and an integer chain in parentheses (P0F-07.77–.80), a chain led by a parenthesized difference into an f32, a
+parenthesized sum doubled and returned from a `: f64` fn, two comparisons summed, `~n`, a parenthesized difference
+halved for an f64 parameter (P0F-07.81–.85), an i64 stored through a `*f32`'s parenthesized address, `*(v + 1) = n`
+(P0F-07.86), or through a `: *f32` fn's result plus one, `*(f(p) + 1) = n` (P0F-07.87), and a `: *f32` fn's pointer into
+an f64, the address's bits (P0F-07.88).
 
 **Line ends.** A CRLF after a `#` comment hides nothing, but a CR with no LF after it ends no line, so after a comment
 it hides the code that follows it, up to the next LF: `# c\rvv_a = 7;` leaves `vv_a` at 1, and a declaration hidden that
@@ -670,20 +682,27 @@ it), one wine or qemu run at a time:
   too) and caught by `gen.py --check` and `distlib --check`; a parity harness that prints no summary fails; `OUT=src`
   is refused; a plain `../bijli` is unverified.
 
-**Open.** A silent mixed-precision form in a shared file (`if (x < 0.5)` on an f32 in `src/mathx.cyr`) passes every
-step: `gen_f64.py --check` applies its operand rules to tier modules only (ADR 012 Decision 5), so the shared files'
-f32 helpers rest on their parity rows; it joins part 2b's open `gen_f64.py` findings. Once `rust-old/` is gone,
-`spec_facts.py --tools` checks the record's form and every tool, but a hand edit of an answer that keeps every tool
-running passes: the record is then the spec, edited deliberately or not at all.
+**Open.** A silent mixed-precision form in a shared file (`if (x < 0.5)` on an f32 in `src/mathx.cyr`) compiled with no
+warning and passed every `gen_f64.py` step until bite 2 of part 3b; in a helper with parity rows the corpus caught it
+(`_bhv_clamp_or`: 123 failing rows), in code with no rows nothing did. `gen_f64.py --check` now holds the
+hand-written shared files to its type-aware check, accepting only their bit idioms, and refuses it (§14.10). Once
+`rust-old/` is gone, `spec_facts.py --tools` checks the record's form and every tool, but a hand edit of an answer
+that keeps every tool running passes: the record is then the spec, edited deliberately or not at all.
 
-## 14. The toolchain probes: P0, P2, P8 and P11 (M0 part 3b, bite 1, 2026-12-08)
+## 14. The toolchain probes: P0, P2, P3 and P8–P12 (M0 part 3b, bites 1 and 2, 2026-12-08 to 2026-12-09)
 
-Four probes and the harness that runs them. `bash scripts/probes/run.sh` builds and runs each on x86_64 ELF, aarch64
-(qemu-aarch64 11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13). Each was written, then hardened
-over seven rounds: a fixer injected faults into a scratch copy, an independent re-verifier tried to refute the fix,
-and from the fourth round a verifier did the same to the harness. The six probes (P1's too) run on the three targets
-in about 40 s. Every rule CLAUDE.md states about the language rests on a pinned line or fact here; what a probe
-measured only in scratch is named as not pinned.
+Bite 1 (2026-12-08) landed four probes, P0, P2, P8 and P11, and the harness that runs them (§14.1–§14.5). Bite 2
+(2026-12-08 to 2026-12-09) landed four more, P12, P9, P10 and P3 (§14.6–§14.9), gave the harness `.features` (§14.5),
+and closed `gen_f64.py`'s open findings (§14.10). `bash scripts/probes/run.sh` builds and runs each probe program on
+x86_64 ELF, aarch64 (qemu-aarch64 11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13): nine programs,
+P0's two, P1's, P2's, P3's, P8's, P10's, P11's and P12's. P9 (`scripts/p9_bundles.py`) and P12's name check
+(`scripts/p12_names.py`) are scripts `gates.sh` runs itself. Each piece was written, then hardened over rounds, seven in
+bite 1 and six to eight in bite 2 (§14.6–§14.10 give each count): a fixer injected faults into a scratch copy, an
+independent re-verifier tried to refute the fix, and from bite 1's fourth round a verifier did the same to the harness.
+Bite 1's six programs ran on the three targets in about 40 s; the nine ran in 71.0 s (`run.sh` in the real tree,
+2026-12-09, load average 1.3–1.6: `probes: all ok (9 probes on 3 targets, 33 checks)`, as in an untimed run just
+before). Every rule CLAUDE.md states about the language rests on a pinned line or fact here; what a probe measured only
+in scratch is named as not pinned.
 
 ### 14.1 P0, the language facts: `p0_lang.cyr` and `p0_forms.cyr`
 
@@ -725,19 +744,34 @@ with no `return` returns. **Upstream candidate** (part 3c): cyrius's struct-rede
 only for fields narrower than 8 bytes (`_struct_same_layout`), so an 8-byte type change is silent, against cyrius's own
 CHANGELOG ("warns on any field type change").
 
-**`p0_forms.cyr`** (2,670 lines) re-measures §9's mixed-precision forms, CLAUDE.md's "Most mixed-precision forms are
-silent" and "Call results as operands", and the operator levels, each form in its own fn written as a tier module
-would write it. Its warning-free default build prints 188 lines, identical on the three targets: 95 show a wrong value,
-59 a right one, and 34 are operator-level lines (an expression and its two groupings). Its groups: an f32 beside a
-literal or an integer in a comparison (01), an f64 beside an integer or an f32 (02), a call's result as an operand
-(03), an f64 builtin's result as a comparison's whole left operand (04, 18 builtins), arithmetic (05), truth tests
-(06), a value into a slot of another type (07), returns (08), an untyped `var` (09), derefs through `*f32` and `*f64`
-(10) and the operator levels (11). `p0_forms.compile` lists 77 facts: 62 one-name warn facts (each one warning line
-with its full text), 2 refuse (a chained comparison; a float parameter's integer default), 1 clean, and 6 run facts,
-each paired with a multi-name warn fact, which pin on every target what 28 warned forms compute (six references, one
-line per form). What it established is in CLAUDE.md and §9: the integer-slot rule (§9, "Integers into float slots"),
-`f32_from` of an integer converting nothing, the operator levels against Rust's, and the silent forms `gen_f64.py`
-still accepts.
+**`p0_forms.cyr`** (3,512 lines) re-measures §9's mixed-precision forms, CLAUDE.md's "Most mixed-precision forms are
+silent" and "Call results as operands", and the operator levels, each form in its own fn written as a tier module would
+write it. Its warning-free default build prints 252 lines, identical on the three targets: 148 show a wrong value, 70 a
+right one, and 34 are operator-level lines (an expression and its two groupings). Its groups: an f32 beside a literal,
+an integer, a pointer, a chain of float literals or a float const in a comparison (01), an f64 beside an integer or an
+f32 (02), a call's result as an operand (03), an f64 builtin's result as a comparison's whole left operand (04, 18
+builtins), arithmetic (05), truth tests (06), a value into a slot of another type, a chain of float literals into an f32
+included (07), returns (08), an untyped `var`, local or global (09), derefs through `*f32` and `*f64` and stores through
+an address with no pointer type, through an integer pointer, through a `: *f32` fn's result or by store64 or store32
+(10), and the operator levels (11). `p0_forms.compile` lists 80 facts: 64 one-name warn facts (each one warning line
+with its full text), 3 refuse (a chained comparison; a float parameter's integer default; a local named like a
+parameter), 1 clean, and 6 run facts, each paired with a multi-name warn fact, which pin on every target what 28 warned
+forms compute (six references, one line per form). What it established is in CLAUDE.md and §9: the integer-slot rule
+(§9, "Integers into float slots"), `f32_from` of an integer converting nothing, the operator levels against Rust's, and
+the silent forms `gen_f64.py` accepted until bite 2, which it now refuses (§14.10). Bite 2 added 67 ids for its rules:
+an untyped parameter (P0F-01.20, P0F-05.20, P0F_05_21, P0F-07.68–.69, P0F_07_76), an untyped global given an integer
+chain (P0F-01.21), a typed pointer beside an f32 (P0F-01.22), untyped globals that hold a float's word (P0F-09.14–.16,
+.19–.20) or keep a typed global's type (P0F-09.17–.18), a chain of float literals or a const given one, a negative float
+literal or a float const's name, negated or not, beside an f32 (P0F-01.23–.28), into an f32 variable, parameter and
+element, and written with f32_from (P0F-07.89–.92), and returned as f32 bits (P0F-08.13), a named struct literal's field
+(P0F-07.70–.71, P0F_07_72), a `*i64`'s element and deref and a comparison's 0 or 1 (P0F-07.73–.75), that 0 or 1 in
+parentheses, returned from a `: f64` fn and `!`'s, and an integer chain in parentheses (P0F-07.77–.80), a chain led by a
+parenthesized group and `~n` (P0F-07.81–.85), an i64 through a `*f32`'s parenthesized address or a `: *f32` fn's result
+plus one (P0F-07.86–.87), that fn's pointer into an f64 (P0F-07.88), a float stored through an address with no pointer
+type (P0F-10.10–.15, .19–.20, .22–.23, .32) and an f64 stored so (P0F-10.16), an f32 stored through a `*i64` by deref,
+element and parenthesized address (P0F-10.17–.18, .21), through a `*u32` and a `*u8` (P0F-10.24–.25), by store64
+(P0F-10.26), an f64 through a `*i64` (P0F-10.27), a typed pointer right of an integer (P0F-10.28), an f32 through a
+`: *f32` fn's result, by deref and stepped by one (P0F-10.29–.30), and an f64 by store32 (P0F-10.31).
 
 Not pinned (measured in scratch on the three targets): other spellings of a typed global's initializer, `f = n` into
 an f32, 7 passed in a forward, tail or named-argument call (each warns), a negated enum member (silent, like `-K`),
@@ -838,8 +872,9 @@ rows signaling), and every target keeps them.
 P11 proves the renaming and the island path, not the f32 rules: M1a's first f32 module exercises those first (ADR 012
 Decision 3). It found and fixed two transform defects: `--file`'s header was one line of 126 columns, past lint's 120,
 and the comment rule rewrote the bare word `f32` in prose, so an island's "curves.rs has no f32" became "no f64". The
-second is open in `gen_f64.py`; until it is fixed, a tier module's comments avoid the bare word where the twin's `f64`
-would be false (CLAUDE.md).
+second stayed open in `gen_f64.py` at bite 1. Bite 2 refuses two kinds of such comment, Rust's cast `as f32` in a code
+span and a comment pairing the precisions (§14.10); prose that means binary32 by the bare word still passes, its twin
+saying f64, so a tier module's comments write binary32 there (CLAUDE.md).
 
 ### 14.5 The harness: `scripts/probes/run.sh`
 
@@ -857,26 +892,34 @@ forgotten fact, an edit that drops a pin), not a hostile probe written to forge 
   with `#ifdef` or `#ifndef` (`#if`, `#elif` and `#ifplat` are refused: a -D cannot turn on `#if NAME`, and `#ifplat`
   hides a target name); a `#deprecated` or `#assert` string holds no escape but `\\` and `\"` and closes on its line,
   since the compiler prints it raw and a newline in it (`\n`, `\x0a`, `\u000a`, a raw one) would forge a diagnostic. A
-  probe's reference, `.py`, `.compile` and `.twin` are files of their own, neither symlinks nor hard links; a per-target
-  one is spelled `-aarch64` or `-win`, and any other spelling is
-  refused; a probe with a `.py` takes no `<stem>.expected` and no per-target file, either of which would replace the
-  Python reference.
+  probe's reference, `.py`, `.compile`, `.twin` and `.features` are files of their own, neither symlinks nor hard links;
+  a per-target one is spelled `-aarch64` or `-win`, and any other spelling is refused; a probe with a `.py` takes no
+  `<stem>.expected` and no per-target file, either of which would replace the Python reference.
 - **Compile facts** (`<stem>.compile`): `refuse <D> <text>`, `warn <D> <N> <text>`, `clean <D>` and `run <D> <ref>`,
   each a -D variant, and one `facts <N>` line, so a deleted fact fails. Text is matched against the compiler's messages
-  only (a line that starts `error:` or `warning:<file>:L:C:`, or follows the first line's banner). Every name has a fact
-  of its own; every name a probe file tests is a fact's (the compiler's eight target names excepted, by exact spelling);
-  a variant whose binary and log equal the plain build's fails (its -D reached no code). Refuse, warn and clean build
-  for ELF (the diagnostics are the front end's). A run fact builds and runs on all three targets; it has a pair, the
-  warn or clean fact on the same names, whose warnings (count and text) each target's build must print; its reference is
+  only (a line that starts `error:` or `warning:<file>:L:C:`, or `:L:` with no column, as a call through a dyn with the
+  wrong argument count gives (P10's `P10_COUNT`), or follows the first line's banner). Every name has a fact of its own;
+  every name a probe file tests is a fact's (the compiler's eight target names excepted, by exact spelling); a variant
+  whose binary and log equal the plain build's fails (its -D reached no code). Refuse, warn and clean build for ELF (the
+  diagnostics are the front end's). A run fact builds and runs on all three targets; it has a pair, the warn or clean
+  fact on the same names, whose warnings (count and text) each target's build must print; its reference is
   `<stem>.<x>.expected` (or `-<t>`), not empty; and a name of the form `P0F_07_13` needs a reference line starting
   `P0F-07.13 `, so its form's value is printed. Every `<stem>.<x>.expected[-<t>]` is some run fact's reference.
 - **Twins** (`<stem>.twin`): before each probe every `.cyr` under `build/probes/` (a symlink too) is removed and each
   pair regenerated with `gen_f64.py --file` (§8), from an IN that is one of the probe's own files; includes are compared
   as canonical paths, so no spelling or link hides a stale file. `run.sh --twins` writes them alone: `gates.sh` runs it
   before its lint loop, which compiles a probe's includes, so a fresh checkout lints P11's driver.
-- **Listed:** a run of every probe (as `gates.sh` runs it) fails on a probe file whose stem is not in `PROBES`, a
-  `.cyr` no listed probe is or includes among them, so a probe never sits unchecked; `gates.sh` runs `cyrius fmt`,
-  `lint` and `doc --check` on every probe file.
+- **Features** (`<stem>.features`: P3, P10, P12): one line (blank and `#` comment lines aside) of cyrius.cyml
+  `[features]` names, comma-separated, passed as `cyrius build --features <list>` to every build of the probe (its
+  plain build, each compile fact's, every target's), so the build takes those optional dependencies' bundles from
+  `lib/`; a name cyrius.cyml does not list, or a second such line, fails the probe. A probe whose list names every
+  `[features]` name but `default` is a `[lib.full]` build (P12): each of its builds may print the compiler's
+  `warning: large static data (N bytes)` once, which is not counted as a warning line, and the ok line prints each
+  target's N. A second advisory counts, as does one in any other probe's build, so CLAUDE.md's rule (the advisory in
+  `[lib.full]` builds only) holds for the probes.
+- **Listed:** a run of every probe (as `gates.sh` runs it) fails on a probe file (a `.features` among them) whose stem
+  is not in `PROBES`, a `.cyr` no listed probe is or includes among them, so a probe never sits unchecked; `gates.sh`
+  runs `cyrius fmt`, `lint` and `doc --check` on every probe file.
 - **Environment:** every run is under `env -i` with only PATH, HOME, `LANG=C.UTF-8`, `WINEDEBUG=-all` (WINEPREFIX and
   USER when set) and P8's six variables, so what a run reads is the same whoever runs the gate. Builds keep the caller's
   environment less every `CYRIUS_*` but `CYRIUS_HOME` (cycc 6.7.18 reads some 45, and `CYRIUS_STACK_ARRAYS=0` alone
@@ -893,11 +936,578 @@ forgotten fact, an edit that drops a pin), not a hostile probe written to forge 
 - **Not pinned:** whether an accepted `#inline` inlined (only the build's DCE note shows it, and its count differs by
   target, so a fact kind would compare against the plain build on the same target).
 
+### 14.6 P12, the dependency bundles: `p12_bundles.cyr`, `scripts/p12_names.py` and `scripts/p12_matrix.py`
+
+P12 checks the eight bundles bhava vendors against cyrius.lock, holds their names apart from bhava's, each other's and
+the stdlib leaves', and links and runs every sibling item 2.1.0's bridges name, tanmatra's missing TimeContext aside.
+`scripts/probes/p12_bundles.cyr` (881 lines, with `p12_bundles.features`, 1 line naming the eight features, and
+`p12_bundles.expected`, 110 lines) runs under run.sh on the three targets. gates.sh runs the name check,
+`scripts/p12_names.py` (1,655 lines; it runs no compiler), as `--self-test` and `--check .`. `scripts/p12_matrix.py`
+(201 lines), a developer tool no gate runs, compiles the name check's measured texts again. Both are `python3 -I -B`,
+standard library only. In eight rounds, faults planted in scratch copies of the tree, the probe and both scripts were
+each caught or are listed below. The rules were measured by small programs compiled with cyrius 6.7.18 on x86_64 ELF,
+kept in the rounds' uncommitted records and cited by round and id (`r5 gv2`: round 5's gv2; `r4v`: round 4's verifier).
+
+**The bundles.** cyrius.cyml selects jantu 2.0.1 (feature `instinct`), bodh 2.0.1 (`psychology`), sangha 2.0.1
+(`sociology`), sharira 2.1.1 (`physiology`), jivanu 2.0.2 (`microbiology`), mastishk 2.0.1 (`neuroscience`), tanmatra
+2.0.2 (`atomic_time`) and patra 1.16.6 (`store`). `cyrius deps --features <all eight>` vendors each as `lib/<name>.cyr`
+with its leaves, and cyrius.lock pins the eight by commit, with 58 sha256 lines (8 bundles, 50 leaves). A build
+re-vendors only its own features' footprint (r2, r3v): after a line was appended to lib/jantu.cyr, `cyrius build
+--features store` noted that lib/ and cyrius.lock keep the files outside its footprint, yet rewrote the lock's line for
+lib/jantu.cyr; the name check then passed, and `cyrius deps --locked --features <all eight>` exited 1. A build naming
+all eight restored edited files from the tags (r1). So P12's build compiles the tags' bundles, a fault planted in one
+reaches only the name check, which compares lib/ with cyrius.lock as they stand, and gates step 0 (`cyrius deps --locked
+--features "$ALL_FEATURES"`), run first, proves that lib/ and cyrius.lock are what the tags resolve.
+
+**What the check reads.** It reads each selected bundle, bhava's `src/*.cyr` (and `src/f64/*.cyr` once it exists) and
+the other 50 `.cyr` files under lib/, as cyrius 6.7.18's preprocessor, lexer and top-level parser read them, except
+where Not pinned says. A definition is a fn (`const fn`, `async fn` and a fn in a top-level statement's block too), a
+`var` (each name), const, struct, union, enum, enum member, trait, impl method (as `T_m` and `T_Tr_m`, a superset of
+what 6.7.18 defines) or `#define` at any depth. Two definitions of a name are identical when neither is a `var` and
+their token texts are equal; any other pair conflicts. cyrius 6.7.18 takes an identical struct, union, enum or
+object-like `#define` silently, warns `duplicate fn` on an identical fn or method, and refuses an identical const, trait
+or function-like `#define`, the last in an included file even once (r3, r3v). Two files' `var P12V_STATE = 0;` build
+with no warning as one storage: the second file's init saw the first's 41 (exit 155). Its rules, all 6.7.18's:
+- Only LF ends a line: an `#else` after a lone CR leaves both arms compiled. A `#` opens a comment unless it starts a
+  directive or is one of ten attribute words (`#assert`, `#regalloc`, `#deprecated`, `#must_use`, `#pure`, `#io`,
+  `#alloc`, `#naked`, `#inline`, `#pe_import`, ended by a space, tab, CR, LF or the file's end, or `(` for three),
+  starting code mid-line too (r4v, r5). A top-level `#assert` is read to its `;` or, lacking one, the next declaration
+  keyword or attribute word, and a fn in a block it runs over counts (r4v as3; r5 asb).
+- `const fn f` and `async fn f` define fn f, after `pub` too (r4v cf1, cf2, cf4; r5 cfi, afd). A top-level statement
+  ending in a block ends at its `}`: a fn, var or const after it is top-level, and a struct, enum, impl or trait after
+  the first statement is refused (r5v x1, n14; r6 tr1). A fn in such a block is global (r4v blk; r5 tb3–tb5, bb); a var
+  or const there is local (r5 tb1; r5v x3). A `var` after such a statement, named as an included file's global, is a
+  second storage with no diagnostic (r5 gv2, exit 15; r5v n2); before any statement the two are one storage, and cyrius
+  warns `duplicate symbol` when their values differ (r5 gv3).
+- `pub`, `public` and `private` define nothing, `private` taking an optional `;` (r6 pv1, pv5; r7 pv9–pv11); `pub;` is
+  refused (r6 pb1). `kernel;`, `shared;` and `object;` define no name but switch the build's output (r6 km1; r6v ob1).
+- A directive is `#` and its word unspaced, after only blanks on its line, and counts in fn bodies too (r1, r3v, r5
+  tb8). An `#ifdef`, `#ifndef` or `#define` operand runs to the first space, tab, CR or LF, and a flag is keyed by that
+  word's PP_HASH (h · 31 + byte, mod 2^64): `#define P12_BB 1` makes `#ifdef P12_Aa` true, silently (r4v hc; r5 hx1).
+- The arms of one conditional (its `#elif` and `#else` arms) are alternatives, and so are two arms of which one needs a
+  flag defined and the other needs it undefined. No arm after a second `#else`, or after an `#elif` that follows the
+  `#else`, is compiled. `#ifplat x86` and `aarch64` test CYRIUS_ARCH_X86 and CYRIUS_ARCH_AARCH64; any other is false. An
+  `include` at a line's start expands anywhere, a fn body too (r4v ib).
+
+**Verdicts.** `--check` exits 1 on a conflict between a bundle and bhava, two bundles (`ALLOWED`, empty, may record one
+with a measured reason; a stale or reasonless entry fails) or either and a leaf; a bundle's or leaf's name in bhava's
+namespace (D4), even identical; a conflicting duplicate inside one bundle or bhava's sources; a `#define` of a name
+another source set (bhava's sources, a bundle, the leaves together) tests, or of a word with that name's PP_HASH; a form
+it does not read (`mod`, `use`, `#pe_import`, `#derive`, `#ref`, an unknown `#ifplat`, a top-level statement outside
+`src/main.cyr`, a conditional line at another brace depth than its opening); and a bundle, or a leaf of a bundle's
+include closure, that is not cyrius.lock's. It exits 2 on an input it cannot read; then, the pin aside, the self-test
+skips its real-tree plants and lock faults and passes (r7 R7-F1 to R7-F3). In the real tree (r8 real-check) the bundles
+hold 7,496 definitions of 7,496 names, bhava's src/ 206 and the 50 leaves 3,631 names: none shared, none in bhava's
+namespace, no conflicting duplicate, nothing unread, no `#define` crossing sources, and the bundles and the 48 leaves of
+their closures locked. The self-test runs the parser's forms, 68 planted cases, 8 plants in the real tree's texts, 37
+lock faults and 13 runs on a small tree it writes and removes. Of 199 mutants of the script, 187 fail it (r7).
+
+**The toolchain pin.** `TOOLCHAIN = "6.7.18"` names the release the rules were measured on; a pin move can change one
+(the check, like 6.7.18, reads `#cold fn g` as a comment). When cyrius.cyml's `[package].cyrius` is another release or
+absent, `--check` exits 2 and `--self-test` 1, for 6.8.0 with `cyrius.cyml pins cyrius 6.8.0, and p12_names.py reads
+sources as cyrius 6.7.18 does: re-measure its rules (port-parity.md §14.6), then update TOOLCHAIN` (r6). To re-arm: (1)
+re-read at the new tag PP_PASS, PP_IFDEF_PASS, PP_LEXST_AT, PP_HASH, ISINCLUDE, ISREF, the ISDERIVE and ISDEFINE …
+ISENDPLAT recognisers, PP_IFPLAT_MATCH, PP_MACRO_START, LEXATTRWORD, LEXATTRBOUND, _IS_FN_KW, _TL_VIS, _tl_kmode,
+_TOK_IS_KERNEL, _refuse_nested_fn and PARSE_PROG's _tl_scan1 and _tl_scan2 with the keyword table, and the CHANGELOG
+between the tags for a new top-level form, attribute word, fn prefix or directive; (2) with the new release active
+(`~/.cyrius/current`) or its bin/ first on PATH, run `python3 -I -B scripts/p12_matrix.py`, whose first line must name
+that release and last be `matrix: ok`; (3) set TOOLCHAIN. p12_matrix.py builds MEASURED's five texts on ELF under every
+flag set the check reads each as testing (84 builds), and ATTRS (4), where no cyrius.cyml picks the release: the fns
+warned `duplicate fn`, MEASURED's lists and the check's reading must agree, ATTRS's nine read fns exit 7 and its three
+unread ones are refused. cyrius runs the active release there (r7v G1: on a tree pinned to 6.6.20, with 6.7.18 active,
+its builds ran 6.7.18), so it exits 2, building nothing, on a release other than the pin (r8 MF9).
+
+**The probe.** It includes `[lib]`'s five shared files; the eight features prepend the bundles and leaves. Its lines
+(`P12-gg.nn <sibling> <what> = <value>`) fall in groups P12-01 jantu 22, -02 bodh 15, -03 sangha 20, -04 sharira 4, -05
+jivanu 4, -06 mastishk 25, -07 tanmatra 2, -08 patra 16 and -09 bhava 2. It names every sibling item the bridge bodies
+of 2.1.0's compat.rs, psychology.rs, sociology.rs, physiology.rs, microbiology.rs and neuroscience.rs name: 34 calls
+(jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4), 52 struct fields and 43 enum members (two only in doc examples),
+each call with its doc example's first inputs, f32 arguments widened. mastishk's bodies call nothing, so it calls
+`brain_mood_modifiers`; tanmatra 2.0.2 lacks the TimeContext atomic_time.rs calls, so it calls `utc_date_to_tai_offset`
+and `tai_to_utc_seconds`; for patra it makes ADR 013's sequence, printing no handle. The 110 lines are identical on the
+three targets (qemu-aarch64 11.1.4, wine 11.23); 22, in every group but mastishk's and patra's, were recomputed in
+Python (`struct`, `mpfr_ref.py`) and match bit for bit. Of 17 faults, all caught, a renamed call, member or field fails
+the build, and a dropped widening prints 0 for 1 at P12-02.13, silently.
+
+**Sizes and cost.** Binaries are 1,364,528 B on ELF, 4,406,616 on aarch64 and 4,398,592 on PE, with 409,728, 408,560 and
+408,208 B of static data: past 131,072 B, each prints `warning: large static data (N bytes)`, accepted (CLAUDE.md) in
+[lib.full] builds only: run.sh lets exactly one such line pass per build, in a probe whose `.features` names every
+feature but `default`, and prints each N. One feature at a time on ELF (r2; a main calling only `alloc_init` and
+`println`): only physiology (137,480 B of static data) and neuroscience (132,952 B) cross, and only with bhava's math
+layer. The seven bridges: 920,808 B with 405,016 B of static data (873,456 and 357,664 without the math layer); all
+eight: 930,128 and 409,464 (882,776 and 362,112). The math layer adds 47,352 B. Round 8, at a load average of 1.4–1.5:
+`run.sh p12_bundles` 9.9 s wall, `--check` 1.26 s and `--self-test` 3.16 s user, `p12_matrix.py` 1.42 s wall.
+
+**Not pinned:**
+- values against the models (M10), paths other than the doc examples' (errors too), TimeContext and SimulationClock,
+  memory (P3, §14.9) and the advisory's N; that lib/ and cyrius.lock are the tags' (gates step 0's); the bytes of a lib/
+  file only bhava's sources include (an unlocked one src/mathx.cyr includes passes; src/ includes none today);
+- the re-measure on a pin move: with the pin and TOOLCHAIN moved to 6.7.19, both commands pass (r6v V6-2, V6-2s).
+  p12_matrix.py compiles only MEASURED and ATTRS, nothing makes anyone run it, and its exit-2 remedy (`cyriusly use`)
+  was not run, nor were the paths it names under a set CYRIUS_HOME measured;
+- the compiler's resolution, read conservatively as text: a `private` file's fn beside another file's of its name, which
+  cyrius takes (r6 pv6), is a conflict; `kernel;`, `shared;` and `object;` outside the entry are unread; a non-UTF-8
+  source, which cyrius builds (r7 nu1), is refused; `#if` tests are not evaluated; equal meaning spelled differently,
+  `const fn f` beside `fn f` included, conflicts, and equal texts whose free names resolve differently are caught only
+  through those names; `#define NAME(…)` defines NAME, though cyrius takes one only in the main source (r4v lm); `#ref`
+  and `#derive` are refused in any spelling and, with an unknown `#ifplat`, in arms never compiled too; an indented
+  `include`, which cyrius refuses (r5 ii), and one mid-line at the top level are followed;
+- unseen: generic instantiations, a trait default inherited across sets, cbt's `CYRIUS_PKG_VERSION`, an unread statement
+  after a `;`-less `#assert` (lib/'s 85 end with `;`), missing names (the probe's build fails if a tag lacks one);
+- the 12 surviving mutants, argued equivalent or benign: one drops a non-UTF-8 file's name from a message, and one
+  follows a top-level include only as its line's first token, closer to cyrius.
+
+### 14.7 P9, bundle sizes and the static-data advisory: `scripts/p9_bundles.py`
+
+`scripts/p9_bundles.py` (1,599 lines; `python3 -I -B`, standard library only) is P9's tool, not a `run.sh` probe: it
+builds, runs and measures, and holds a recorded shape, not a printed reference. gates.sh runs its `--self-test`
+(section 1) and `--check` (section 5). Until the bridge-only bundles, `[lib.store]` and `[lib.full]` land (M9–M10), "the
+core plus a bundle" is `src/main.cyr` (`[lib]` and a smoke `main`) built with `cyrius build --features <set>`. Of the 39
+sets (`core`, each of the eight features alone, the 28 pairs, `bridges` (the seven) and `full` (all eight)), by default
+it takes the gate's 11, all but the pairs, and with `--all` all 39; each set is built for x86_64 ELF, aarch64 and PE and
+run on its target. Static data is the var area the advisory measures (ELF's `.bss`, PE's `.rdata` less its strings).
+Builds get the caller's environment less every `CYRIUS_*` but `CYRIUS_HOME`, plus `CYRIUS_STATS=1`; runs see only PATH,
+HOME, `LANG=C.UTF-8`, `WINEDEBUG=-all`, and WINEPREFIX and USER when set. In scratch, a `--features` build rewrote
+`cyrius.lock` and re-vendored its dependency's bundle in `lib/`, and a build restored a hand-edited `lib/` file it
+includes; the real tree's sha256 over both held across each round's runs (rounds 2 to 7). Each fault that escaped one of
+seven rounds of fixing and independent verification was caught later, changes no behaviour, or is under Not pinned.
+
+**The finding (L10): two bridges cross alone.** cycc 6.7.18 prints `warning: large static data (<N> bytes)` past 131,072
+bytes of static data. It prints for the core plus `physiology` (sharira 2.1.1: 137,480 B on ELF, 137,200 on aarch64,
+135,960 on PE; 6,408 / 6,128 / 4,888 over) and the core plus `neuroscience` (mastishk 2.0.1: 132,952 / 132,512 /
+131,416; 1,880 / 1,440 / 344 over), though no bridge-only bundle may (CLAUDE.md); the maintainer decides. Six of the
+seven siblings each vendor their own copy of kimiya's tables beside bhava's, and DCE drops no global (cyrius issue
+2026-12-07-dce-keeps-globals-only-dead-fns-use, open). Declared: bhava 46,792 B, jantu 46,792, bodh 39,872, sangha
+33,512, sharira 53,152, jivanu 33,512, mastishk 46,792 (tanmatra and patra none), together 300,424 B of `full`'s 409,464
+on ELF. Either copy removed puts each crossing 40,384–46,744 B under on ELF (declared bytes, not a build); the stand-in
+lacks bhava's bridge code (M10), whose globals DCE will keep too.
+
+| set | ELF bytes | aarch64 bytes | PE bytes | static ELF / aarch64 / PE | strings (ELF) | advisory |
+|---|---|---|---|---|---|---|
+| core | 65,472 | 315,200 | 315,904 | 51,224 / 51,096 / 49,688 | 1,601 | — |
+| instinct | 517,224 | 1,794,912 | 1,751,040 | 115,528 / 115,344 / 114,008 | 368,569 | — |
+| psychology | 526,440 | 1,710,008 | 1,658,880 | 97,528 / 97,352 / 96,008 | 367,113 | — |
+| sociology | 519,696 | 1,801,560 | 1,747,968 | 115,160 / 114,976 / 113,624 | 375,511 | — |
+| physiology | 539,112 | 2,013,320 | 1,941,504 | 137,480 / 137,200 / 135,960 | 368,509 | all three |
+| microbiology | 508,000 | 1,703,688 | 1,643,008 | 93,304 / 92,960 / 91,768 | 365,185 | — |
+| neuroscience | 540,632 | 1,945,048 | 1,892,352 | 132,952 / 132,512 / 131,416 | 370,461 | all three |
+| atomic_time | 103,408 | 590,392 | 606,720 | 63,960 / 63,520 / 62,424 | 2,225 | — |
+| store | 96,936 | 592,336 | 584,704 | 65,048 / 64,912 / 63,528 | 2,858 | — |
+| bridges | 920,816 | 4,134,952 | 4,160,512 | 405,016 / 403,864 / 403,496 | 388,471 | all three |
+| full | 930,136 | 4,402,304 | 4,368,384 | 409,464 / 408,296 / 407,944 | 389,247 | all three |
+
+(The real tree's `--all --check`, 2026-12-08, round 2; round 5's verifier's printed the same 117 rows, times aside.)
+**The pairs**: 19 of 28 print the advisory on all three targets, every pair of two kimiya-carrying siblings (the least
+over, psychology+microbiology, 134,888 B on ELF) and every pair with physiology or neuroscience (the most over,
+physiology+neuroscience, 205,000 B on ELF); the 9 others print it on none, the closest, sociology+store, 2,408 B under
+on ELF. Static data falls strictly from ELF to aarch64 to PE in all 39 sets (by at most 1,536 B), so the gate checks
+each target. **Row 14 (§1.2)**: the seven bridges on an empty program are 873,464 B with 357,664 B of static data
+(row 14: 873 KB, 357,600 B). Its "bayan alone is a 403 KB floor" does not reproduce: the empty program with bayan is
+390,272 B on ELF, 364,933 of it strings. Its "1.58 s compile" is near the seven's build less the dependency resolve
+(2.92 s less 1.43 s: 1.49 s, in scratch). **Composition and DCE.** All 117 builds print no warning but the advisory, and
+their binaries print `bhava ready`, nothing on stderr, and exit 0: no two bundles clash at their locked tags (a bhava fn
+named like jantu's, injected, fails instinct, `bridges` and `full`). DCE is read from each build's notes, never from
+`dce = true`; only x86_64 ELF compacts (cycc NOP-fills aarch64 and PE, as cyrius's `docs/platform-status.md` records).
+The six kimiya carriers include `lib/bayan.cyr`, whose tables are string literals DCE keeps (cyrius issue
+2026-10-29-anuenue-dce-keeps-literals-of-dead-code, open).
+
+**What it pins.** Every run fails (exit 1) on a failed build; a warning line (any line holding `warning`, any case) but
+one advisory; a binary of the wrong machine or a size other than cycc reported; a run other than exactly `bhava ready`,
+nothing on stderr, exit 0 (a qemu or wine run is retried once, a pass on the retry shown `ok*`: a cold wine prints to
+stderr); DCE notes other than those asked for (on, with x86_64 ELF alone compacting; off with `--no-dce`); `[features]`
+other than the eight recorded, or a `[deps.<dep>]` block without exactly `optional = true` and `modules =
+["dist/<dep>.cyr"]`; a single whose static data or string pool does not exceed the core's (atomic_time adds the least:
+12,736 B and 624 B on ELF), or a core byte for byte a single; a reading that disagrees with cycc (the advisory exactly
+past 131,072 B; ELF's `.rodata` against `string_data`); a binary built and never run, or a build neither read nor
+failed. `--check` adds CLAUDE.md's rule (no core, one-bridge or store set prints the advisory but `L10_CROSSINGS`) and
+`SHAPE`'s record of each set's advisory per target. A usage error exits 2 with nothing on stdout; `--help` and `-h`
+print the docstring (8,933 B) and exit 0, after other options too, unless `parse` raised a usage error while reading the
+options before them (`--bogus -h` exits 2, `--check --no-dce -h` 0).
+
+**The self-test** builds and runs nothing and opens only the script. Its 198 cases, each against its expected verdict:
+15 DCE notes, 22 build logs, 24 synthetic binaries, 17 runs, 32 manifests, 11 carries, 18 shapes, 10 runs added up, 3
+environments, 16 runs of `main` against `_Host` (a stand-in for `Host`, `main`'s one seam to the outside), 1 host seam,
+5 record checks and 24 option lines. Then it loads the script 108 times, each with one check removed or weakened
+(`MUTANTS`), and requires each to fail a case: 108 of 108. An emptied `MUTANTS` passes (`0 of 0`), so gates.sh holds
+floors: at least 198 cases and 108 mutants, every one caught. A reviewed change to `SHAPE` or `L10_CROSSINGS` must also
+change the stand-in's sizes, the cases naming a crossing and the mutants quoting them.
+
+**Cost.** The gate's 33 builds and runs: 41.9–56.3 s over fifteen real-tree runs (+39–53 % on §13's 107 s; 112.2 s once,
+at a load average of 14.8); ELF alone (`--ci`), 13.7–15.9 s over thirteen (32.5 s once, at 18.5). The self-test:
+5.3–5.5 s in nine real-tree runs (round 7's three at a load average of 1.8–3.3), 6.5–11.9 s in twelve at 10.7–18.6.
+`--all --check` (by hand, when a dependency's tag, the lock or the pin moves): 163.4 s and 167.8 s.
+
+**Not pinned.**
+- Sizes, counts and times beyond each single exceeding the core: an unused 4,000-byte global in the core passes.
+- The pairs outside `--all --check`, and whether a pair or `bridges` exceeds its parts; a clash between two siblings'
+  names (none injected: a build re-vendors `lib/`) or one an `#ifdef` hides; composition in another order; bhava's real
+  bundles (M9–M10); what the siblings do when called; a message a binary prints only on a path the smoke `main` never
+  takes; the binaries' contents beyond their sections.
+- The advisory's hint line; ELF's eliminated count against the NOPed count; aarch64's string pool (cycc prints no stats
+  there); real Windows and aarch64 hardware, and CI's wine.
+- How row 14 took its figures (357,600 B against 357,664, 403 KB, 1.58 s); why bhava's core adds 8 B less static data in
+  `bridges` (47,352 B) than alone (47,360); why six bayan-using singles failed in one run at round 3 with `cyrius.lock
+  and the pinned stdlib snapshot DISAGREE` (concurrent cyrius runs; retries clean).
+- `Host`'s methods, which only real runs reach; a weakening no mutant models: 4 of 28 and 3 of 31 further mutants by two
+  verifiers survive (three in `Host`, `cyrius --version`'s environment, an untimed build, two with no reachable effect).
+- `_Host`'s model (held to real logs by hand), the table (read by no check) and the self-test's own cases (reviewed).
+- The summary's case count adds each group's declared size: declared one too many, it printed `ok (199 cases` with 198
+  run, and the floors passed it. A `MUTANTS` row modelling a stronger fault than its name says passes too.
+- A `parse` honouring help only among the first two arguments, only last, anywhere before its loop, or after its later
+  checks fails no case (`--sets core -h`, `-h --check`, `--bogus -h`, `--check --no-dce -h` then exit 2, 2, 0, 2).
+- `python3 -OO` (`--help` prints `None`; the self-test fails 1 case); a host without a C.UTF-8 locale (here Python sets
+  `LC_CTYPE=C.UTF-8` under `env -i python3 -I`, so the environment is not empty; with an empty one the self-test fails).
+
+### 14.8 P10, `dyn BhvStore` through patra: `p10_store.cyr`
+
+`scripts/probes/p10_store.cyr` (1,320 lines), `p10_store.compile` (24 lines, 13 facts), `p10_store.expected` (122 lines,
+one reference for all three targets) and `p10_store.features` (2 lines: `store`, so every build takes patra 1.16.6's
+bundle from `lib/`) hold a store trait of ADR 013 Decision 1's shape to cyrius 6.7.18 and patra 1.16.6 on x86_64 ELF,
+aarch64 (qemu-aarch64 11.1.4) and x86_64 PE (wine 11.23). Six rounds of fixing and independent verification shaped it:
+in the last, 14 faults ran through `run.sh`, each caught on all three targets; its verifier re-ran 3 and added 4,
+catching all but one. patra's own faults were built directly by `include` of a modified copy of `lib/patra.cyr`, round
+1's through a throwaway `CYRIUS_HOME` (cyrius 6.7.18 refuses an edited cached checkout; a build re-vendors `lib/`).
+
+**The trait**, `BhvP10Store`, has six members of ADR 013's shapes and one default: a five-argument `save`; `load` and
+`remove`, which write found or existed (and the document) through out-pointers; `list`; `count(): Result`; `raw()`, the
+backend's last native code; and `spread(a..h)`, eight arguments, nine words with `self`: 3 on the stack on ELF and
+aarch64 and 5 on PE (cyrius passes 6 in registers on x86_64 and aarch64, not AAPCS64's 8, and 4 on PE: its
+`docs/ffi/fncall-abi.md`). `BhvP10Mem` keeps 16 records a table and refuses an id over 255 bytes at every member taking
+one (Decision 4). `BhvP10Patra` follows ADR 013 (`id STR`, `data TEXT`, values bound, DELETE + INSERT in a transaction
+rolled back on any failure) and checks no id length, so the lines show patra's answers; its mode 1, for P10-07, saves by
+UPDATE, then INSERT when no row changed. patra's log lives from a `patra_begin` to its rollback (P10-06.01) or commit
+(patra.cyr:1624). The probe removes both files first and last; P10-08 shows a decoy log removed and counts the lines.
+
+**What the lines pin** (identical on the three targets):
+- **P10-01.** Before `patra_init`, `patra_open` answers 0 and creates no file, and the store's open refuses. A record of
+  an i64 and a dyn is 24 bytes and one of two dyns 32: a dyn is two words (`sizeof(dyn T)` is refused, not pinned).
+- **P10-02 and P10-03**, the round trip through each store (41 lines each, equal but at .28–.30, .33–.34 and .36's raw
+  code), repeat the plan's planning probe (the five-argument save, the `Result` count). Documents of 33, 300 (every byte
+  value), 10,000 (three of patra's 4,072-byte chain pages), 0 (found, length 0), 16 (UTF-8), 4,072 and 4,073 bytes
+  round-trip, as do the empty id and a 255-byte id. A save replaces (one row per id); "not found" is code 0 with found 0
+  (`"A"` beside `"a"` too), a missing table code 1 (Decision 2); a 100-byte buffer gives code 3 and the length needed;
+  tables stay apart; `count()?` in a fn returning `Ok(2 × rows)` unwraps `Ok(8)` (.23 prints 16). `list` orders `""` <
+  `"B"` < `"a"` < `"ab"` < `"a"`0x7F < `"b"` < 255×`"k"` < `"été"` on both stores: memcmp then length, SQLite's binary
+  collation, 2.1.0's `ORDER BY id` (for ids without a NUL). A 256-byte id is code 2 at the memory store's save, load and
+  remove, but patra refuses only its save (`PATRA_ERR_ROWSZ`, raw 8, no row), answering a load not found and a remove
+  not existed: only bhava's check (Decision 4, L9) makes it an error throughout. patra finds spirit id `"n"` NUL `"x"`
+  by `"n"`, not by its 3 bytes (a STR slot is NUL-terminated; .32–.34). `spread(1..8)` gives 12345678 through each dyn.
+  A save of length -1 keeps the old document (.36–.37): the memory store refuses it first, patra after its DELETE,
+  rolled back.
+- **P10-04**, a transaction open at the close. .01 `0 0 1 1 0 0 0 6`: in a `patra_begin`, the store's remove of id 1
+  answers existed 1 with the log present; through the dyn on that handle id 1 is not found and `count()` is `Ok(6)`. .02
+  `0 1 0`: the close returns 0, clears the handle and leaves no log, so the transaction was resolved on the real handle
+  (`patra_close` rolls back an open one, patra.cyr:6511); the dyn then answers `Err(1)` and code 1 (.03–.05), and the
+  reopened file's 7 ids and id 1's old document show the rollback (.07, .08). `patra_close(0)` also returns 0, so .06's
+  last value checks the close: the descriptor read through `DB_FD` (patra.cyr:6066) before it equals the reopened
+  store's, true by POSIX's lowest-free rule only when it was released (wine alike; real Windows not measured).
+- **The stop.** P10-04 stops after .02, and P10-06 after .04, when the log is left: the reopen's `patra_open` does not
+  wait (`LOCK_NB`, patra.cyr:6393), but its first statement waits with no timeout (`flock`, :265). Without it, a close
+  clearing the handle before `patra_close` hung there on all three targets (scratch: a marker after its `patra_open`
+  printed, one after its `CREATE TABLE` did not).
+- **P10-05**: dyns in records (`struct { id; o: dyn BhvP10Store; }`), called through the field, copied out and assigned.
+  **P10-06**: a store closed in a transaction leaves no log and a new raw handle reuses its descriptor (.03 `1 0 1`); a
+  second raw handle beside it reads another `DB_FD` value (.04 `1 1`), so the field tells live handles apart.
+- **P10-07**, repeated saves of one id (Decision 5). Per mode, on a new file, id 0 is saved once (10,000 bytes, 3 chain
+  pages), 16 more times after a reopen (the last another document), and loaded after a second reopen. DELETE + INSERT
+  keeps the file at 36,864 bytes (9 pages of 4,096) after the first save, the 17th and the reopen; UPDATE ends at 49,152
+  bytes (12 pages), 3 more, as many as the chain. In both, all 16 saves answer 0, one row is left, and the reopened file
+  holds the last save's document (.06, .13). .01's and .08's last value, 1: the new store and a raw handle beside it
+  reuse P10-06's two descriptors, so a handle left open from P10-06 through the first mode fails .01 or .08 everywhere.
+
+**Measured in scratch, not pinned** (ELF; counts are `HDR_PGCOUNT`, the file one page more). On ADR 013's unindexed
+tables, 200 saves of one id held the first save's count by DELETE + INSERT (6 for 33 bytes, 8 for 10,000) or P3's INSERT
+then DELETE; UPDATE grew once, at the second save, then held. With `CREATE INDEX ON personality_profiles (id)` (both
+tables, 33 bytes), DELETE + INSERT grew from 7 to 9 at the 64th save, then one every 32, 13 at the 192nd; a `VACUUM
+personality_profiles` after the 200th returned 0 and gave no page back (it compacts the index's leaves): growth resumed
+at save 263, and 400 saves left 77,824 bytes (19 pages) against 81,920 (20) without it. §14.9's growth is this case,
+patra indexing a table whose first column is INT (patra.cyr:4841): P3's cycle gave 6 after the 63rd cycle (the first as
+1), one every 32, 16 after the 383rd (69,632 bytes after 400); `VACUUM p3` after the 200th returned 0 and left 10,
+growth resumed after the 264th, 15 after the 392nd (65,536 bytes). An `(id STR, name TEXT)` table held 5 over 200.
+
+**Compile facts** (13, ELF: 12 refuse, 1 warns). A call through a dyn refuses named arguments (`P10_NAMED`) and a
+generic, variadic or multiple-value member or one without an untyped `self` first (`P10_GENERIC`, `P10_VARIADIC`,
+`P10_MULTI`, `P10_NOSELF`). Forming refuses an 8-byte struct `self` by value (`P10_SELFVAL`), an untyped parameter where
+the trait says `*i64` (`P10_PARAMTYPE`) and an untyped name (`P10_UNTYPED`); also refused: an impl's `: i64` `count` for
+a `: Result` member (`P10_RETTYPE`), and `return h.o;` of a dyn field (`P10_RETFIELD`; cyrius issue
+2026-12-06-return-of-a-dyn-field-is-refused, open). A wrong argument count (`P10_COUNT`) and a one-name `: Result` bind
+(`P10_ONEBIND`) are refused as at every call. A `#deprecated` vtable method warns at each forming (`P10_DEPRECATED`).
+
+**Also measured, not pinned.** The probe, one file holding the trait and both impls, lints clean (0 warnings, exit 0).
+In scratch an impl's file alone fails lint (exit 1, no warning line), while the trait's file alone and the impl's file
+with an `include` of the trait's lint clean, so L17 bites `[lib]` modules, which never include one another. A save that
+drops its rollback leaves its transaction open; the next `patra_begin` returns `PATRA_OK` inside it (patra.cyr:8089),
+and its commit commits the dangling DELETE. A 16-byte `self` by value forms a dyn. Not measured: threads, the snapshot
+`seq`, crash recovery, real Windows, and the stderr line patra writes before `patra_init` (stderr is not compared).
+
+**Cost** (load average about 13). Builds take 943–1,243 ms, warning-free; binaries are 262,320 (ELF), 552,928 (aarch64)
+and 508,928 (PE) bytes. A run's median is 1,313 ms on ELF, 1,557 under qemu and 1,413 under wine (ten each). P10-07's 34
+synced saves cost at most 19–22 ms each (rounds 4–5). `run.sh p10_store`: 21.2 s in scratch, 20.8 s in the real tree.
+
+**Not pinned** (each measured as shown):
+- `P10_ONEBIND` with a direct call in place of the dyn's passes too: the refusal is the general `Result` rule.
+- Equivalent: the page count as bytes / 4,072 or rounded up (still 9 and 12); the first store's mode unset; sizes read
+  before each close (synced at commit); a `patra_rollback` before the close; P10-04.01's code and found swapped (both
+  0); the `patra_initialized` check or the first file removal dropped; P10-07 making only its 16th save but counting 16;
+  the memory store's negative-length check dropped (`alloc(0)` returns 0: still refused).
+- Leaks (memory is P3's, §14.9) print the reference: `patra_finalize` or `patra_result_free` dropped in load (round 1),
+  a `patra_close` without its free (built directly). A rollback leaking the log's descriptor (built directly) prints the
+  122 lines on ELF (wine fails at P10-03.34): P10-04.06 and P10-06.03 read the database's descriptor, and P10-07
+  compares with descriptors read after every leak. A leaking commit fails at P10-07.08 on ELF, at P10-03.03 under wine.
+- P10-06.04 shows that `_bhv_p10_fd`'s field differs between live handles, not that it is the descriptor. Returning the
+  handle pointer, which also differs and recurs after a close, prints the 122 lines on all three (B1 still caught); a
+  `patra_close` without `sys_close` (built directly) then passes on ELF, not wine. A pin move re-checks `DB_FD`.
+- Saves past 17 a mode, an index, VACUUM and the lock wait (scratch; left to M9); descriptor reuse on real Windows.
+
+### 14.9 P3, the memory soak: `p3_soak.cyr`
+
+`scripts/probes/p3_soak.cyr` (1,381 lines, 66 fns), `p3_soak.compile` (5 lines, 1 fact: `clean P3_LONG`),
+`p3_soak.expected` (52 lines, one reference for the three targets) and `p3_soak.features` (1 line: `store`) soak,
+through the cyrius 6.7.18 stdlib, what M1a's `src/owned.cyr` will stand on (D14; sharira 2.1.1's ADR 007):
+`lib/freelist.cyr` (the probe includes it, vendored as `store`'s leaf, not in `[deps]` stdlib) with `lib/poison.cyr`'s
+run-time poison mode, and `lib/alloc.cyr`'s bump heap; and the memory, page slab and descriptors of bhava's store, patra
+1.16.6 (D8, ADR 013; P10, §14.8, probes its calls). The builds are 249,304 bytes (ELF), 556,256 (aarch64) and 504,320
+(PE). Eight rounds of fixing, seven independently verified, shaped it; the last re-ran the earlier rounds' faults and 3
+new ones in a scratch copy (617 target runs). Each is caught, listed under Not pinned, or harmless where it passes: an
+edit that writes or hides nothing, or a large block unmapped a page short on PE, where munmap is VirtualFree with
+MEM_RELEASE (since 6.6.20), which frees the whole mapping.
+
+**The soaks** run W warm-up cycles, a snapshot, M measured cycles and a snapshot, and print what changed (W = 4, M = 16;
+the store 8 and 16). **P3-01** (11 lines): 16-, 40- and 72-byte record arrays pushed to 120, 100 and 37, each growth an
+fl_alloc of the doubled capacity, a copy and an fl_free of the old block (sharira's `_shar_arr_reserve`), through the
+classes from 128 B to 4 KiB and two large mappings. **P3-02** (11): a name arena of 48 names, most in 1,024-byte chunks,
+3 in chunks of their own, 1 in a large one, 5 empty. **P3-03** (14): both under `fl_poison_enable()` (blocks 88 bytes
+larger with two redzones, on the live list until freed; a freed class block filled with `fl_poison_byte()`). **P3-04**
+(16): the store, poisoned through .13; a cycle runs patra_open, patra_begin, an UPDATE of the one row, patra_commit (a
+WAL made and removed), a SELECT reading it back and patra_close. Page buffers come from patra's slab (`pg_alloc`), a
+per-thread stack of up to 32 that never frees one; the poisoned setup leaves some there, listed. A hook refuses, each
+cycle, the 16-byte array's 16 → 32 growth (P3-01.03), name 21's own chunk (P3-02.03) and the second head chunk
+(P3-02.04); each leaves its array or arena as it was and the retry succeeds (20 20 0 each; P3-03.03 = 60 20 20 20 0).
+
+**The snapshot** reads internals, since 6.7.18 has no public freelist or slab accounting (a pin move renaming one fails
+the build), and prints counts and differences, never an address: alloc_used(), the nine class lists' lengths
+(`_fl_heads`; -1 for a list not ending within 10,000,000 blocks), the arena's chunk and bump, the live list's length and
+the slab's depth (`TLS_SLAB_TOP`). Plain, a large block is seen by its address: on the three targets a freed mapping's
+address went to the next one of its size in every cycle (16 of 16; 16,000 of 16,000 under P3_LONG). poison_sweep() walks
+the live list with no bound (a planted double free hung it), so the probe's sweeps go through `_bhv_p3_sweep`, whose
+guard walks at most `_poison_fl_n` blocks with a copy of `_poison_fl_check`'s header test; a list that never ends adds 1
+to the damage, unswept. poison's own sweep (from the 1,024th poisoned allocation; a run has 958) is unguarded.
+
+**Writes after free.** fl_alloc fills a block again when it hands it out and never checks the old fill, so poison mode
+alone sees no write into a freed block (patra_close writing into its freed handle passed all 52 lines before the count).
+After each patra call from the setup's patra_open to the end of the measured cycles (172 counts), `_bhv_p3_unfilled`
+counts the class-list blocks whose capacity (16 << c bytes on list c) is not all fill; the most is 16 (P3-04.05's second
+value), blocks P3-01 and P3-02 freed plain. The control frees a 96-byte block, checks that its class word is a class and
+it heads that list (else -1 -1), writes a 0 word over the last 8 bytes of its 256-byte capacity (by `_fl_capacity`),
+counts, restores and counts: 1 0. In scratch, a count stopping short of a capacity's end reads 1 16 0 0.
+
+**What it pins** (each line the same on the three targets; a fault's values were measured in scratch):
+- **Steady state** (P3-01 to P3-03): lists same (1), arena 1 0, alloc_used() up 0, no fl_free failing, large blocks at
+  fixed addresses (0 16; P3-01.08, P3-03.09), all read back (20), P3-03's live list up 0 (.04, .08), no redzone damage
+  (P3-03.10 = 0 0 200). A read after free: the record plain, fill poisoned (P3-01.09 = 16 0, P3-03.11 = 0 16).
+- **The store**: P3-04.01 = 0 3; .02 = 8 16 1 0 (the warm-up's live list up 1, the dedup list below, the slab up 0;
+  a block kept once there reads 8 16 2 0, a page buffer 8 16 1 -1); .03 = 16 16 16 16 (PATRA_OK and read back, a WAL in
+  each transaction and none after, the page count held); .04 = 512 32 0; .05's 1 16 (a word written after every
+  patra_close's free reads 17); .06 = 1 0; .07 = 0 0 0 (live list and slab growth, fl_poison_violations(); a byte past
+  every WAL before-image reads 0 0 72); .08's 0 (a sweep of the live list, the slab's page buffers on it); .09 = 16 1
+  (descriptors); .13 = 0 10 0 (a sweep of 10 after the patra_close control's repair; patra_init run plain reads 7);
+  .16 = 0 0 0 (the probe's three files gone).
+- **Eight controls** put in a leak, overrun or write, then repair and check it, so a pin move that blinds the accounting
+  changes a line: an fl_free dropped in 4 cycles (P3-01.10 = -1 1 3120, 3 × the 1 KiB class's 1,040 bytes; repaired 4 1
+  0); an arena never freed (P3-02.10 = -8 1 25856; 24 1 0); a large fl_free dropped (P3-03.12 = 4 1 0 1; 0 2); a byte
+  past a live block (P3-03.14 = 1 1); the count's control (P3-04.05's 1 0); a byte past the slab's top page buffer,
+  restored (P3-04.08's 1 0); patra_close skipped in 4 cycles (P3-04.10 = 1 0; .11 = 6 -2 -1 816, 4 handles and 2 page
+  buffers listed, 3 handles' 272-byte blocks bumped; .12 = 4 1 2 2), run only after clean cycles, since a kept
+  transaction's lock (flock; LockFileEx on PE) would stall the next patra_begin; and a descriptor kept above one closed
+  again (P3-04.14 = 1 0; .15 = 1). Two sweeps also print poison's report line to stderr, which run.sh ignores.
+
+**What it found.**
+- **Steady after one cycle**: with one warm-up cycle only lines counting cycles change. The dedup list (wal_start's 512
+  bytes; found in scratch) stays in its WAL slot; lib/patra.cyr says patra_close frees it, but at 1.16.6 it does not.
+- **patra 1.16.6 leaks bump heap at every open** (L18): its WAL path, round8(strlen(path) + 5) bytes ("bump-allocated
+  and cannot be returned"), 32 for P3's 26-byte path (P3-04.04; 51,200 over P3_LONG). 1.17.0 (2026-12-07) frees it;
+  1.16.6 with that change (scratch) reads P3-04.04 = 0 0 0 and P3-04.11 = 10 -2 -2 1248 on the three targets, and no
+  other line changes.
+- **The slab hides page buffers from fl_free's checks**: with the setup plain, a byte past every page buffer and a
+  header buffer kept in a measured cycle passed; poisoned, they read P3-04.08 = 4 4 4 and P3-04.07 = 0 -1 0.
+- **One descriptor cannot show a leak**: descriptors and wine's HANDLEs are lowest free first, so a leak above a freed
+  one hides: one open missed a dropped WAL close in wal_commit (ELF, aarch64); 8 held opens catch it (P3-04.09, .14).
+- **INSERT + DELETE grows the file; VACUUM does not shrink it** (scratch, the three targets alike; not pinned). The
+  counts are `HDR_PGCOUNT`, which counts the header as page 0; the file is one page longer (20,480 bytes at 4, 45,056 at
+  10). With one INSERT and one DELETE of id 7 a cycle on P3's `(id INT, name STR)` table reopened each cycle, the count
+  stayed at 4 for 62 cycles; the 63rd took it to 6, then one every 32 (the 95th, 127th, 159th, 191st): 10 after 200, 16
+  after 400. patra indexes the first INT column itself; DELETE leaves a tombstone. `VACUUM p3` after the 200th returned
+  PATRA_OK and removed the 200 tombstones from the index leaves but freed no page (count 10, free list empty); growth
+  resumed at the 264th cycle, against the 223rd without it. UPDATE in place holds it (P3-04.03; P3_LONG's 1,600 cycles);
+  a DELETE + INSERT cycle (5 page buffers, UPDATE's 3) fails first at P3-04.02 (8 16 2 1): P3 pins no such growth.
+
+**P3_LONG and cost.** `-D P3_LONG` (by hand) multiplies the measured cycles by 1,000 (16,000) and the store's by 100
+(1,600): the 19 lines printing a cycle count or a total change, the rest match (P3-04.05's 1 16 1 0 over 11,260 counts).
+In scratch it ran in 34.7 s (ELF), 81.9 s (aarch64) and 33.4 s (PE), load 2.3 to 2.7. `run.sh p3_soak` took 4.6 s twice
+in the real tree (load 1.0); in scratch (rounds 7 and 8, loads 0.9 to 17.4) a run took 0.32 to 0.39 s on ELF, 0.44 to
+0.61 s on aarch64 and 0.33 to 11.30 s on PE.
+
+**Not pinned.**
+- Real Windows and CI's wine 9.0 (every PE value is wine 11.23's); aarch64's kernel (qemu-user runs on x86_64's); the
+  mapping and handle reuse P3 relies on (kernel and wine behaviour, no API promise); threads; patra's BATCH mode,
+  several handles; PE's run-time spread.
+- A PE run that stops writing: three batch runs stopped in the store after 36 or 37 lines with exit 0, each whole when
+  run alone; 52 clean runs (rounds 6 and 7) and the 209 that finished in round 8's batches did not. run.sh reports it
+  as a failure (in CI, a false one).
+- No line prints alloc_used() after patra_init (53,272 bytes on ELF and aarch64, 50,200 on PE: TLS blocks of 4,096 and
+  1,024), descriptor numbers or addresses, or the scratch findings: the setup's 8 page buffers, 4 left on the slab; a
+  cycle's 4 large blocks and at most 3 page buffers, none new; which block the first cycle keeps.
+- A P3-04.08 sweep that bypasses `_bhv_p3_sweep` passes clean; the guard's copied test (not tried against a changed
+  stdlib); a guard that never reports a list that does not end passes clean, and the double free then hangs to a
+  timeout; P3-04.02's slab baseline read after the warm-up passes clean, and a kept page buffer then fails at P3-04.11.
+- Writes after free P3-04.05 misses: a block freed and taken again within one patra call (a word into the first class
+  block patra_begin frees passes); writes outside the counted window (the repair's closes); a count kept as the last, or
+  taken before each call (16 clean; each misses a write in one close), or only the close's taken before it (16 clean);
+  the control's word at the user pointer (1 0, then a half-capacity or word-short count passes); a count that skips the
+  4 KiB list (16, 1 0: patra frees class blocks only into the 128-, 256- and 512-byte lists there); a write of the fill
+  byte, or into a block's link or class word (not tried).
+- owned.cyr itself (M1a's suites should repeat these checks, the count and its control too); the freelist soaks' write
+  after free; a page buffer used after pg_free; RSS and mappings (a mapping leaked by code that never runs poisoned, the
+  two compared blocks aside); alloc() past PE's reserve; fd exhaustion.
+
+### 14.10 `gen_f64.py`: the open findings closed
+
+`gen_f64.py --check` now refuses the silent forms bite 1's probes measured (§9, "Integers into float slots"; §13,
+"Open") in tier code and, but for their bit idioms, in the hand-written shared files, and two kinds of comment whose
+twin may be false; §14.4's bare word in prose stays unseen (below). `scripts/gen_f64.py` grows from 2,860 lines to 4,729
+and `scripts/oracle/README.md` from 569 to 664. P0 gains 67 ids, 64 output lines and 3 compile facts (`p0_forms.cyr`
+2,670 lines to 3,512, `.compile` 77 facts to 80, `.expected` 188 lines to 252: §14.1). No `src/` file changed. Eight
+rounds of fixing and seven independent verifications shaped it; each of their 49 findings is closed or listed below.
+
+**What it refuses now** (x an f32, n an integer, q a `*f32`):
+- **`closure`**: a closure literal (`|x| x * k`, `|| 42`), in tier code and a hand-written shared file. No other rule
+  reads its body, and a captured f32 left of `*` multiplies the bit patterns (P0-11.01).
+- **`int-slot`**: an integer into a float slot keeps its bits (P0F-07, P0F-08). The slots: a variable, a typed global, a
+  field, an element (`*(q + 1)`, `*f(p)`), a parameter (`f64_sqrt(4)`), a struct literal's field, positional or named
+  (P0F-07.70–.71; given 7 it warns: P0F_07_72), a `: f64` or `# f32` return. The integers: an i64 name, an integer const
+  or enum member, negated or not, any integer literal, an integer chain whole, in parentheses, negated or led by a
+  parenthesized group, `~n` and `!n` (P0F-07.77–.85), a known fn's integer result or a load's (P0-12.07–.09), a `*i64`'s
+  element or deref (P0F-07.73–.74), a comparison's, `&&`'s or `||`'s 0 or 1 (P0F-07.75), a pointer with its deref
+  forgotten (P0F-07.88), an untyped field, and an untyped local bound to anything but a typed copy. 0 has its own
+  message: it is right only because its bits are +0.0's (P0F-07.45).
+- **`untyped-param`**: an untyped parameter, the integer the compiler takes it for (P0F-01.20, P0F-05.20, P0F-07.68–.69;
+  `x * n` warns: P0F_05_21), refused by name beside a float or in a float slot; no local takes its name (P0F_07_76).
+- **Untyped globals, locals and consts.** A global given an integer literal or an integer chain, and a const given such
+  a chain, are integers (`x < G7` on `var G7 = 3 + 4;` is 0 for x = 0.5, Rust's 1: P0F-01.21). A global given a float, a
+  float literal chain or a float const's name holds the binary64's word (P0F-09.16, .19–.20); it, one given a float
+  global's negation and a tier module's untyped local given a float are refused (`untyped-float`); one given a typed
+  float global's name holds its word and keeps its type (P0F-09.15, .17–.18). A const given a float literal chain is an
+  f64 (P0F-01.24, .28), one given a negative float literal or a float const's name, negated or not, a float
+  (P0F-01.25–.27): beside an f32 each is refused, `mix` or `lit-f32`.
+- **Chains of float literals** are f64s (P0F-09.14): beside an f32, in parentheses or as a const, `mix` (P0F-01.23–.24,
+  .28). Into an f32 slot one is computed in binary64 and rounded once (`var y: f32 = 0.1 * 0.1` is 0x3C23D70A, Rust's
+  0x3C23D70B: P0F-07.89–.91), `narrow`, its message naming the f32_from form (Rust's bits: P0F-07.92). Returned by an
+  `# f32` fn it is the binary64's word (`lit-return`: P0F-08.13). Into an f64 it passes.
+- **Typed addresses.** A deref of a parenthesized address is a typed pointer q's element when q stands either side of a
+  sum (`*(1 + q)`: P0F-10.28) or left of a difference, and a `: *T` fn's result is its typed pointer: `*f(p) = x` and
+  `*(f(p) + 1) = x` pass (P0F-10.29–.30), `= n` there or at `*(q + 1)` is `int-slot` (P0F-07.86–.87). `x < q` is
+  `int-mix` (q's low 32 bits: P0F-01.22). A tier module's call of a shared fn returning `*f32` with no twin is `banned`.
+- **`untyped-ptr`**: a float stored through an address with no typed pointer and an untyped word (an untyped parameter,
+  local, field or global, a pointer's untyped copy, an integer, `*(q | 0)`): an f32 writes 8 bytes, zeroing the f32
+  after it (P0F-10.10–.15, .19–.20, .22–.23, .32); an f64 its own 8 (P0F-10.16), refused for the convention.
+- **`int-ptr`**: a float stored through an integer pointer or array: through a `*i64` an f32 zeroes the f32 after it
+  (P0F-10.17–.18, .21), through a `*u8` it writes its low byte (P0F-10.25); and a float passed to store8, store16 or
+  store64 (`store64(v, x)` zeroes the next f32: P0F-10.26). In a hand-written shared file an f64 passed to store32 is
+  refused too (it writes its low word: P0F-10.31), and an f64 into store64 and an f32 into store32 pass.
+- **`rust-cast`**: Rust's `as f32` in a comment's code span (CommonMark's rule, each span tested alone). Kept in the
+  twin, it changes 5 comment lines of sharira 2.1.1's twins: right in 3 island crossings, false in 2 suite formulas
+  whose twin computes `as f64`.
+- **`precisions`**: a comment pairing the precisions in either order by and, or, to, into, vs, versus, `&`, a hyphenated
+  -to-, -and-, -or- or -vs-, or an arrow (`-`, `=` or `~` repeated with `<` before, `>` after or both, or a character of
+  U+2190–U+21FF or U+27F0–U+27FF; the self-test pins 19 arrows), with an article or none, in a code span or possessive.
+  Both comment rules read a paragraph of full-line comments as one text. Elsewhere the bare word f32 becomes f64, except
+  in a path or file name.
+
+**The hand-written shared files** are those no script generates or vendors (`GENERATED_SHARED`'s constants.cyr,
+crmath_data.cyr, crmath.cyr and, from M1b, fmtf.cyr and ucd.cyr; and every `_data.cyr`): today `src/mathx.cyr`,
+`src/crf32.cyr` and `src/main.cyr`. Every mode but `--file` holds them to the type-aware check and the closure rule,
+accepting the math helpers' three forms: a value bound untyped in a fn, a float's address into `load*` / `store*`, and a
+bit idiom in a float slot or returned as f32 bits. A bit idiom is a hex literal given whole, f32_from's result, a load
+of a float's address (`&x`, or one led by a float pointer or array), a word fn's call, a chain whose last top-level
+operator is a bit operator or a shift, holding one of those calls or a bit local, or a bit local or parameter; a hex
+literal inside a chain is none. Per file, to a fixpoint: each binding of a bit local is a bit idiom, judged once in
+source order; a bit parameter's fn gets one at each call in its file, is named in no other file and has no pointer
+taken; every return of a word fn is a bit idiom, or one is that is no lone hex literal (today 5 bit parameters of 4 fns,
+17 word fns). The three files give 0 refusals. Nine silent forms injected into mathx.cyr helpers compile with no warning
+and fail only the parity corpus (`_bhv_clamp_or`'s `x < 0.5`: 123 failing rows); the check refuses each before a build,
+and in a helper with no parity rows too (both measured on earlier versions).
+
+**Running time.** `Typer.primary` types each parenthesized group once per fn, in a slot's value and out of one, so its
+calls grow linearly with nesting: the self-test's 24-deep chain takes 1,154 (bound: 4,000 calls and 2 s), and an 18-deep
+integer polynomial checks in 0.1 s, where typing each group twice at each level took 15.8 s. Time grows faster (on an
+earlier version: an i64-slot chain 0.281 s at depth 192 and 3.825 s into an f32, nested derefs 1.192 s at 96).
+
+**Verified** on the real tree: `--self-test` passes, three runs byte-identical (the sample's 160 lines and fixpoint; 253
+refused, 7 suite and 33 accepted forms; 62 refused and 20 accepted shared-file forms; strings, includes, the header, 215
+shared names, 4 doctored files; 27 `--check` and write steps and 9 `--file` steps; 5 compiler outputs; the 24-deep
+chain). `--check .` passes (0 tier modules, 6 shared files, 3 hand-written, 0 twins); `--build` gives both tiers and
+`[lib.dual]`, 65,584 bytes each, 0 warnings; `run.sh p0_forms` passes; P11's twin is byte-identical to bite 1's.
+
+**Mutants and faults.** Of 324 mutants (all rounds' and verifications'), each applied alone, 14 mutate code that is gone
+and 301 of the 310 that apply make `--self-test` fail. Of the 9 survivors, 7 change no outcome a compiling form reaches
+and 2 only forms a hostile author writes (two typed pointers in one address; `*(1 - q)`, `*(q - p)`). Of 48 tree faults,
+each in a tree copy with a tier module and its suite, the 37 wrong forms are refused, and the 11 that should pass pass,
+10 building with 0 warnings (T8, the 18-deep polynomial, compiled with none at the fourth verification).
+
+**Audits.** On jantu 2.0.1 (24 tier modules, 28 hand-written shared files) and sharira 2.1.1 (18 and 14), prefixes
+renamed, read by bhava's file rules (§8's 23 and 16 are the tier modules each sibling twins in `src/f64/`, its
+`_data.cyr` twins aside; bhava's rules add both siblings' `debug.cyr` and sharira's `preset.cyr`): 416 and 380
+refusals, the same file, line, key and message on the last three versions. On 3,510 other sibling `src/**/*.cyr`
+files read as hand-written shared files (1,347 with float code): 28,565 refusals by file, line and key, on 24,944 lines
+(int-slot 21,529, untyped-param 4,692, undeclared-f64 1,702, 642 of seven other keys), the same on the previous
+version. **Cost** (three interleaved runs, load average 1.9 to 4.4): `--check` 0.139–0.141 s, `--self-test`
+3.259–3.305 s, `--build` 0.642–0.660 s.
+
+**Not pinned, and limits:**
+- `GENERATED_SHARED`'s choice for M1b's fmtf.cyr and ucd.cyr, which have not landed.
+- Passing in a comment, its twin saying f64: the bare word meaning binary32 ("has no f32"); a pairing worded otherwise
+  (`f32, not f64`) or joined by no arrow (`f32 + f64`); one run across a blank `#`, into a `#` line with no space after
+  it, or on from a comment after code.
+- Untyped, so passing (values not measured): `x < bhv_n()`, a known fn's integer result; `x < q + 1`; `x < B` on
+  `const B = A * 2.0;`, `= A + C;` or `= -(A);`, A a float const; a global given a `: f64` call (a local's is an f64:
+  P0F-09.04) or another global's name the check cannot type.
+- An untyped global given a float const's name is refused at its declaration; its uses are untyped (`H > 2` on
+  `var H = B;`, B a float const 0.5, is 1, Rust's 0: scratch, x86_64 ELF).
+- A store through an untypable address passes: a call with no signature (`*(alloc(16) + 4) = x`), and `= x` or `= n`
+  through `*(a + 1)` on a local `f32[N]` (the float store stopped with SIGSEGV: scratch, x86_64 ELF).
+- `*(1 - q)`, `*(q - p)` (an element count, P0-01) and `*(q * 2)` are typed as q's element: a float stored there passes;
+  what the compiler stores is not measured.
+- An `f32[N]` name with its subscript forgotten (`x < a`, `var e: f32 = a`) passes: the compiler reads the word there
+  (`var e: f64 = T` on a global `f32[4]` gave 0x000000003f000000: scratch, x86_64 ELF).
+- Refused on scratch values alone (x86_64 ELF, no warning): `x < -(0.5 + 0.25)` is 1 for x = −0.5, `x < K` on
+  `const K = (0.5);` 0 for x = 0.25, `GG > 2` on `var GG = -GF;` (GF: f64 −1.0) 1, where Rust's are 0, 1 and 0.
+- Refused though right: an f64 through an untyped pointer or a `*i64` and an f32 through a `*u32` (P0F-10.16, .27, .24);
+  `var y: f32 = 1.0 / 3.0` (Rust's bits) and u read into an f64 after the refused `var u = 1.0 / 3.0;` (int-slot, its
+  word right; scratch, x86_64 ELF).
+- In a shared file, passing as bit idioms: `store32(p, load64(&d))` (no hand-written file calls store32); an integer
+  field of a float's bits (`(load64(&x) >> 52) & 0x7FF`); a word fn's integer key (`_bhv_total_key`) or integer return
+  beside its bit return; a bit local's copy made in a loop before the local is given an integer.
+- Also there: a load at any offset from a float pointer reads bits (`load64(p + 8 * k)` steps 8·k elements: P0-01); the
+  bit analysis is per file and a least fixpoint (another file's word fn is no bit idiom; a parameter given bits only by
+  its own recursion is none); a local typed anywhere in its fn is no bit local; `load64(&x) + 1` is refused.
+- A long flat chain costs cubic time (`b + b + …` in an i64 slot: 1.8 s at 200 terms, 14.5 s at 400; 1,000 raise
+  RecursionError; an earlier version), state.md's open item.
+
 ## 15. Not yet measured
 
-Probes P3–P7, P9, P10 and P12 (M0 part 3b, bites 2 and 3): the memory soak (P3), JSON (P4), Unicode (P5's Python half
-runs from M0 part 2c, §11: `text_ref.py --agree`; its Cyrius half comes with `ucd.cyr` and `text.cyr` at M1b), the f32
-drift (P6, its table into ADR 012), the cost of the library paths and the eight primitives (P7; §5 has only the cost
-of the NaN test), the bundle sizes and the static-data advisory (P9), `dyn BhvStore` (P10) and the seven dependency
-bundles (P12). Class F (1) of each module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI
-workflow is measured on its first run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3).
+Probes P4–P7 (M0 part 3b, bite 3): JSON (P4), Unicode (P5's Python half runs from M0 part 2c, §11: `text_ref.py
+--agree`; its Cyrius half comes with `ucd.cyr` and `text.cyr` at M1b), the f32 drift (P6, its table into ADR 012) and
+the cost of the library paths and the eight primitives (P7; §5 has only the cost of the NaN test). Class F (1) of each
+module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI workflow is measured on its first
+run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3, §14.7, §14.9).
+
+**Pending: the sibling re-pin**, the next step after bite 2's commit. The siblings' repairs are released
+(dependency-watch.md, "Sibling repairs"), but cyrius.cyml and cyrius.lock still pin the old tags, so every bundle figure
+in §14.6 and §14.7 is the old tags', and P9 holds its two single-bridge crossings (core plus physiology, core plus
+neuroscience) as recorded L10 exceptions. The re-pin bumps the tags and `vendor_crmath.py`'s `KIMIYA_TAG`, re-vendors
+every feature, re-runs P12 and P9's `--all --check`, re-records P9's `SHAPE` and `L10_CROSSINGS`, and drops ADR 010
+Decision 5's signaling-NaN wrappers (§5); none of that is measured yet. tanmatra 2.1.0's `TmTimeContext` and
+`TmSimulationClock`, the TimeContext and SimulationClock P12 does not call (§14.6), come with it.
+
+**Pending: the toolchain pin move** past 6.7.18, scheduled. It stops P12's gate step by design (`TOOLCHAIN`, §14.6)
+until §14.6's re-arm procedure re-measures the name check's rules at the new release.

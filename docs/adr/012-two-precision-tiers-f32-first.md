@@ -164,10 +164,27 @@ and integer constants are shared by both, and so is every file that holds no sin
    reads the same against either tier, and `[lib.dual]` links both tiers without a clash.
    - **Shared files** hold precision-free code or both tiers' pairs, and `gen_f64.py` never transforms them. Each is
      written by hand or by its own generator (`vendor_crmath.py` writes `crmath.cyr` and `crmath_data.cyr`, `gen.py`
-     writes `constants.cyr`). They are `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr` and
-     `constants.cyr` today, and `time.cyr`, `ucd.cyr`, `text.cyr`, `fmtf.cyr`, `error.cyr`, `logging.cyr`,
-     `json.cyr` and `owned.cyr` as they land (plan §4.1, M1a and M1b). This extends D4's shared list from names to
-     files, as sharira's `SHARED` list does (`sharira/scripts/gen_f64.py:62`).
+     writes `constants.cyr`). They are `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr`, `constants.cyr` and
+     `main.cyr` today, and `time.cyr`, `ucd.cyr`, `text.cyr`, `fmtf.cyr`, `error.cyr`, `logging.cyr`, `json.cyr` and
+     `owned.cyr` as they land (plan §4.1, M1a and M1b). This extends D4's shared list from names to files, as sharira's
+     `SHARED` list does (`sharira/scripts/gen_f64.py:62`).
+   - *(Added 2026-12-08, M0 part 3b bite 2.)* `gen_f64.py` never transforms a shared file, but every mode but `--file`
+     holds the hand-written ones to its type-aware check and its closure rule, since the compiler types their code as it
+     types a tier module's. The hand-written ones are every shared file except those a script generates or vendors:
+     `constants.cyr`, `crmath_data.cyr`, `crmath.cyr` and, from M1b, `fmtf.cyr` and `ucd.cyr` (`GENERATED_SHARED`),
+     and every `_data.cyr`. Three forms are accepted there, the math helpers' own: a value bound untyped in a fn (a
+     module-level global given a float untyped is refused), a float's address into `load*` / `store*`, and a bit idiom
+     into a float slot or returned as f32 bits. A bit idiom is a hex literal given whole; f32_from's result or a load of
+     a float's address (`&x` of an f32 or f64, or an address led by a float pointer or array); a word fn's call; a chain
+     whose last top-level operator is a bit operator or a shift and that holds one of these calls or a bit local; or a
+     bit local or bit parameter. A hex literal inside a chain is none, as a mask or spliced in by `|` or `^`. The check
+     finds these per file, to a fixpoint: a bit local is an untyped local every binding of which is a bit idiom, each
+     judged once in source order; a bit parameter is an untyped parameter that every call of its fn in the file gives
+     one, when no other file the check reads names the fn and no pointer to it is taken; a word fn returns only bit
+     idioms, or at least one that is no lone hex literal. A declared integer, an untyped parameter that is no bit
+     parameter, a decimal literal, any other fn's result, a load of any other address, a chain on no float's bits, a bit
+     local later given an integer or whose address is taken, an f32 passed to store64 and an f64 passed to store32 are
+     refused there; port-parity.md §14.10 lists the integers that still read as bit idioms.
    - A shared file's precision-free types and functions keep one name in both tiers (`BhvTime`, `bhv_time_now`,
      `_bhv_utf8_next`; ADR 014). Its f64-tier names are written by hand, not generated: `crf32.cyr`'s `_bhv64_cr_*`
      (ADR 010 Decision 2), `mathx.cyr`'s `_bhv64_*` helpers and `text.cyr`'s `_bhv64_text_fixed` (ADR 014).
@@ -264,11 +281,12 @@ and integer constants are shared by both, and so is every file that holds no sin
     multiplication with no warning (I/2026-11-15-f32-returns-consts-and-f16, sharira's section). The migration guide
     (`docs/guides/migration-3.0.md`, M11) and every example bind `var r: f32`.
   - The two tiers' signatures differ: an f32-tier function returns an `i64`, and its f64 twin a `: f64`.
-  - The compiler does not check the conventions. `gen_f64.py --check` refuses code outside them, and the gates'
-    warning-free builds (plan §7) catch the misread f64 literal the compiler warns about. Most mixed-precision forms
-    compile with no warning at all (of 18 measured at M0 part 2b, only 3 warn; `docs/development/port-parity.md` §9),
-    so `gen_f64.py`'s type-aware check, which types each expression as 6.7.18 does, is what catches them (added
-    2026-12-07).
+  - The compiler does not check the conventions. `gen_f64.py --check` refuses code outside them, in tier files and,
+    but for their bit idioms, in the hand-written shared files, and the gates' warning-free builds (plan §7) catch the
+    misread f64 literal the compiler warns about. Most mixed-precision forms compile with no warning at all (of 18
+    measured at M0 part 2b, only 3 warn; `docs/development/port-parity.md` §9), so `gen_f64.py`'s type-aware check,
+    which types each expression as 6.7.18 does, is what catches them (added 2026-12-07; the shared files' check added
+    2026-12-08, M0 part 3b bite 2).
   - `f32_from(<decimal>)` rounds twice, decimal to f64 to f32. It misses the nearest f32 only when the decimal's f64
     is exactly an f32 midpoint (I/2026-11-12-no-f32-decimal-parse). None of the 123 distinct float literal texts in
     2.1.0's library code (2,289 literals) is such a decimal: `gen.py`'s self-check counts them on every run and stops

@@ -133,8 +133,107 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     every target with their pair's warnings), generated twins (`.twin`; `--twins`), rules on a probe's files, every
     probe in `PROBES`, every run under `env -i` with six fixed variables, one run per checkout.
 
+- **port: M0 part 3b, bite 2** (2026-12-09) — dependencies and storage (plan §5 step 9;
+  [port-parity.md](docs/development/port-parity.md) §14.6–§14.10), each piece hardened over six to eight rounds of
+  fixing and independent verification:
+  - **probe P12** — `scripts/probes/p12_bundles.cyr` links and runs every sibling function, field and enum member
+    2.1.0's bridges name on three targets (tanmatra 2.0.2 has no TimeContext), and `scripts/p12_names.py` (gated)
+    holds the eight vendored bundles' names apart from bhava's, each other's and the stdlib leaves', checked against
+    cyrius.lock (port-parity.md §14.6).
+  - **scripts/p12_matrix.py** — P12's compiler side, a developer tool the gates do not run: it compiles p12_names.py's
+    measured texts under every flag set and compares the result with the check's reading; run it on a toolchain pin
+    move, with the new release active, before p12_names.py's TOOLCHAIN moves. It measures nothing (exit 2) when the
+    cyrius it runs is not the release cyrius.cyml pins.
+  - **scripts/p9_bundles.py** — probe P9 (bundle sizes and the static-data advisory, D5, L10), with a no-build
+    `--self-test` (198 cases, among them `envs` checked exactly and `main` run against a stand-in for cyrius and the
+    runners; 108 mutants); the core plus physiology and the core plus neuroscience print the advisory, held as
+    recorded L10 exceptions until the sibling re-pin, which is pending (port-parity.md §14.7).
+  - **probe P10** — `scripts/probes/p10_store.cyr`: a store trait shaped like ADR 013's, called through `dyn` on a
+    memory store and on patra 1.16.6 (feature `store`; `[lib.store]` lands at M9). 122 lines are identical on x86_64
+    ELF, aarch64 and PE, and 13 compile facts pin what a `dyn` and a call refuse (12) and the warning a `#deprecated`
+    member gives at each forming of a dyn (1). P10-04 and P10-06 pin that a transaction left open at the store's close
+    is resolved on the store's real handle and its log removed, and that the close releases the handle's descriptor
+    (P10-04.06 and P10-06.03, read through patra's handle layout; P10-06.04 checks that the field read differs between
+    two live handles). P10-04 shows the transaction rolled back: a profile removed inside it is gone on that handle
+    before the close, with one row fewer, and back after a reopen. P10-07.01 and .08 show that P10-06's raw handles
+    and P10-07's first mode left no handle open. P10-07 pins the file over 17 saves of one id, and how many of them
+    answered 0. DELETE + INSERT keeps 36,864 bytes (9 pages), UPDATE ends at 49,152 bytes (12 pages), and the
+    reopened file holds the last save's document (port-parity.md §14.8).
+  - **probe P3** — `scripts/probes/p3_soak.cyr` soaks the substrate of owned.cyr (freelist record arrays grown by
+    doubling and a name arena, plain and under the freelist's poison mode) and patra 1.16.6's open, transaction, read
+    and close cycles under poison mode, from patra_init through the sweep after its patra_close control, the setup and
+    the page slab included. It prints 52 lines, identical on the three targets, and reaches steady state after one
+    cycle. It checks the store's warm-up (live list and page slab growth), the patra_close control's redzones, and
+    writes after free in patra's class blocks that are still on their class list after each patra call (poison mode
+    alone does not see one), and has eight built-in controls (a dropped fl_free, a kept arena, a kept large block, a
+    redzone overrun, a word written into a freed block, a byte past a slab page buffer's end, a skipped patra_close, a
+    kept descriptor). `-D P3_LONG` runs by hand (16,000 cycles; 1,600 for the store). It found that patra 1.16.6
+    keeps each open's WAL path on the bump heap (L18; patra 1.17.0 frees it; port-parity.md §14.9).
+
 ### Changed
 
+- **scripts/gen_f64.py** (M0 part 3b, bite 2) — closes M0 part 2b's open findings. It now refuses: a closure literal; an
+  integer into a float slot in every slot whose address it can type (a variable, field, element, parameter, struct
+  literal field or return, a deref of a parenthesized address `*(q + 1)` or of a `: *T` fn's result `*(f(p) + 1)`
+  included) and in every form P0 measured, whole, in parentheses, negated or led by a parenthesized group (any literal,
+  0 included, an integer chain, `(7)`, `-K`, `~n`, `f64_sqrt(4)`, a known fn's integer result, a `*i64` element or
+  deref, a comparison's or `!`'s 0 or 1, a pointer whose deref is forgotten); an untyped parameter, an untyped global
+  given an integer chain (`= 3 + 4;`) and a typed pointer (`x < q`), beside a float or into a float slot; a chain of
+  float literals into an f32 slot (computed in binary64 and rounded once: `var y: f32 = 0.1 * 0.1` is 0x3C23D70A where
+  Rust's is 0x3C23D70B), returned as f32 bits, or beside an f32 in parentheses or as a const; a const given a float
+  const's name, negated or not, beside an f32; an untyped global or local given a float (a literal, a chain of float
+  literals, a float const's name), a module-level one in a hand-written shared file too; a float stored through an
+  address with no pointer type (`*v`, `*(v)`, `*t.p` through an untyped field, `*(v + 4)`, `*(p + 4)`, `*(4 + p)` and
+  `*((p) + 4)` on an allocated untyped local or a pointer's untyped copy, `*g` on an untyped global), through an integer
+  pointer (`*v`, `v[i]`, `*(v + 1)`, v a `*i64`, `*u32` or `*u8`) or by store64 (`store64(p, x)` of an f32); Rust's cast
+  `as f32` inside a comment's code span; and a comment that pairs the precisions (joined by and, or, to, into, vs,
+  versus, `&`, an arrow (`->`, `-->`, `<-`, `=>`, `<=>`, `~>` and the like, or one character of Unicode's Arrows block
+  or its long arrows: `→`, `⇒`, `⟶`) or a hyphen, in code spans, possessive, and wrapped across a paragraph of comment
+  lines). A `: *T` fn's result is its typed pointer (`*f(p) = x` is accepted), an untyped global copy of a typed float
+  global keeps its type, and a shared fn returning `*f32` with no twin is refused in a tier module. It holds the
+  hand-written shared files (`mathx.cyr`, `crf32.cyr`, `main.cyr`, each `_shared.cyr`) to its type-aware check,
+  accepting only their bit idioms (found per file: bit locals, bit parameters whose fn no other file names, word fns; a
+  load only of a float's address; no hex literal inside a chain) and refusing an f64 passed to store32 there. It types
+  each parenthesized group once, so its calls of `Typer.primary` grow linearly with an expression's nesting and its time
+  no longer doubles per level: an 18-deep integer chain that took 15.8 s to check takes 0.1 s. `--self-test`: 253
+  refused, 7 suite and 33 accepted forms, 62 refused and 20 accepted shared-file forms, 27 scratch-tree steps, a 24-deep
+  chain within 4,000 typings. The mutants of rounds 1–8 and of the seven verifications: 301 of the 310 that apply make
+  it fail; of the 9 survivors, 7 change no outcome a compiling form reaches and 2 change only forms a hostile author
+  writes (port-parity.md §14.10).
+- **scripts/probes/p0_forms** (M0 part 3b, bite 2) — 67 ids for gen_f64.py's rules: an untyped parameter (P0F-01.20,
+  P0F-05.20, P0F_05_21, P0F-07.68–.69, P0F_07_76), an untyped global given an integer chain (P0F-01.21), a typed pointer
+  beside an f32 (P0F-01.22), untyped globals that hold a float's word or keep a typed global's type (P0F-09.14–.20), a
+  chain of float literals or a const given one, a negative float literal or a float const's name beside an f32
+  (P0F-01.23–.28), into an f32 slot, with f32_from, and returned (P0F-07.89–.92, P0F-08.13), a named struct literal's
+  field (P0F-07.70–.71, P0F_07_72), a `*i64`'s element and deref and a comparison's 0 or 1 (P0F-07.73–.75), the 0 or 1
+  in parentheses, returned and `!`'s and an integer chain in parentheses (P0F-07.77–.80), a chain led by a parenthesized
+  group and `~n` (P0F-07.81–.85), an i64 through a parenthesized address or a `: *f32` fn's result (P0F-07.86–.87), that
+  fn's pointer into an f64 (P0F-07.88), and a float stored through an address with no pointer type, an integer pointer
+  of each width, store64 or store32, a typed pointer right of an integer, and a `: *f32` fn's result (P0F-10.10–.32). 80
+  facts and 252 lines, the same on the three targets.
+- **cyrius.cyml**, **cyrius.lock** (M0 part 3b, bite 2) — patra 1.16.6 joined as the eighth optional dependency, under
+  the feature `store` (`[deps.patra]`; D8, ADR 013), for probes P10 and P3. The seven bridges' siblings and patra are
+  vendored into `lib/` with the stdlib leaves they include and locked by commit (58 sha256 lines: 8 bundles, 50
+  leaves; P12); a plain build takes none of them. The siblings' repair releases are not pinned yet: the re-pin is
+  pending ([dependency-watch.md](docs/development/dependency-watch.md), "Sibling repairs").
+- **scripts/probes/run.sh** (M0 part 3b, bite 2) — P3, P10 and P12 join `PROBES` (9 probes). A probe's
+  `<stem>.features` names the `cyrius.cyml` features every build of it takes; one naming every feature but `default`
+  (P12) is a `[lib.full]` build, whose static-data advisory, printed once a build, is not counted as a warning, and its
+  ok line prints the advisory's size. A compiler message with no column (`:L: `, as for a call through a dyn with the
+  wrong argument count) is read.
+- **scripts/gates.sh** (M0 part 3b, bite 2) — step 0 also checks the lock with every optional feature on, before
+  anything resolves; section 1 runs `p12_names.py --self-test` and `--check .`, and `p9_bundles.py --self-test` held to
+  its floors (at least 198 cases and 108 mutants, every one caught); section 5 runs `p9_bundles.py --check` on the
+  probe targets.
+- **docs** (M0 part 3b, bite 2) — CLAUDE.md: P9 holds the static-data rule on the three targets, and a bundle that
+  prints the advisory anyway is the maintainer's decision under L10; the forms `gen_f64.py --check` now refuses, and
+  how it types untyped names. ADR 012: the hand-written shared files held to the type-aware check. ADR 013: P10's
+  measurements (the `dyn` refusals, decision 5's saves on disk, a store closed with a transaction open, an id holding
+  a NUL, an index on `id`). ADR 014: P9 has run. The port plan: §5 step 9's P9 and P12 rows and bite 2's note, row
+  14 re-measured, L8 resolved upstream (tanmatra 2.1.0, not in the pin), L10 measured, L18 added. port-parity.md:
+  §14.6–§14.10, §14's title widened to bite 2, and §8, §9, §13, §14.1, §14.4, §14.5 and §15 corrected.
+  dependency-watch.md: patra as the eighth optional dependency, the toolchain pin move's stop of P12, and the sibling
+  repairs, released, their re-pin pending.
 - **CLAUDE.md** (M0 part 3b, from probe P0's measurements) — the language rules corrected: an integer into a float
   slot warns only for a bare nonzero literal of magnitude below 2^52, its negation or an integer const, stored into a
   variable, parameter, field or element, and keeps its bits silently everywhere else; `f32_from(n)` reads an integer's
@@ -207,6 +306,8 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
 
 ### Fixed
 
+- **scripts/gen_f64.py `--self-test`** exited 2 and dropped its failures when the sample was refused on its scratch
+  tree. A failed write step is now reported, the tree's later steps are skipped, and the exit is 1 (M0 part 3b, bite 2).
 - **gen_ucd.py's self-test** ran git with the caller's environment: under an inherited `GIT_DIR` or `GIT_INDEX_FILE`
   (a git hook's, a linked worktree's) it committed and tagged into another repository. Every git call now runs without
   `GIT_*` variables, system or global configuration, or hooks (M0 part 3a).

@@ -1,0 +1,24 @@
+# Probe P10's compile-time facts (scripts/probes/run.sh): each a -D variant of p10_store.cyr adding one form to the main
+# build, on x86_64 ELF. What a dyn cannot carry, and what a call or a forming refuses; then one form that warns.
+facts 13
+# A trait member a call through a dyn cannot run.
+refuse P10_GENERIC 'pick' is generic - a call through a dyn BhvP10Store has no instance of it to run
+refuse P10_NOSELF 'bare' takes no untyped `self` first - a call through a dyn BhvP10Store passes its data word
+refuse P10_VARIADIC 'many' is variadic - a call through a dyn BhvP10Store passes a fixed argument list
+refuse P10_MULTI 'pair' returns multiple values - a call through a dyn BhvP10Store returns one value
+# At forming: an impl whose `self` is an 8-byte struct taken by value.
+refuse P10_SELFVAL cannot form dyn BhvP10Pick from BhvP10Word - its method 'pick' takes `self: BhvP10Word` by value
+# At a call through a dyn: arguments by position.
+refuse P10_NAMED named arguments need a direct call - a call through a dyn BhvP10Store passes arguments by position
+# At a call, through a dyn as at every call, each the general rule and not a dyn limit: as many arguments as the member
+# takes (the message names the dyn's member and, as a direct call's does, has no column), and both names bound for a
+# `: Result` call.
+refuse P10_COUNT 'dyn BhvP10Store.save' expects 5 arguments, got 4
+refuse P10_ONEBIND a `: stack` enum returns two values — bind both: `var tag, val = f();`
+# At forming, or at the impl.
+refuse P10_PARAMTYPE its method 'remove' does not match its declaration in trait BhvP10Store: parameter 'existed' has
+refuse P10_RETTYPE 'BhvP10Mem.count' returns i64, trait 'BhvP10Store' declares Result
+refuse P10_UNTYPED cannot form dyn BhvP10Store from 'u' - an untyped name may hold a pointer (ADR-002)
+refuse P10_RETFIELD dyn BhvP10Store 'o' (a field) used as a value - call one of its methods, or copy it whole into a dyn
+# A #deprecated method in the vtable: one warning at the one forming of a dyn from BhvP10Mem.
+warn P10_DEPRECATED 1 'BhvP10Mem.raw' is deprecated: a deprecated member: every dyn formed from BhvP10Mem warns

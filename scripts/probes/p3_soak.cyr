@@ -1,0 +1,1381 @@
+# Probe 3 (port plan §5 step 9, P3): the memory soak. bhava's owned data (D14; sharira 2.1.1's ADR 007, which
+# src/owned.cyr will follow at M1a; CLAUDE.md, "Logging, errors and memory") lives in freelist-owned record arrays and
+# name arenas whose growth returns an error instead of aborting, and its store (D8, ADR 013) is patra 1.16.6. owned.cyr
+# does not exist yet, so P3 soaks the substrate it will stand on, through the cyrius 6.7.18 stdlib: lib/freelist.cyr
+# (fl_alloc, fl_free and its run-time poison mode, lib/poison.cyr), lib/alloc.cyr's global bump heap, and patra, which
+# p3_soak.features (`store`) builds in. Four soaks, each a run of cycles that build things and free them all:
+#   P3-01  record arrays: three arrays of 16-, 40- and 72-byte records, pushed in turn to 120, 100 and 37 records, each
+#          growth an fl_alloc of the doubled capacity (from 8), a copy and an fl_free of the old block (sharira's
+#          _shar_arr_reserve), so the blocks pass through the classes from 128 B to 4 KiB and, at the 40- and 72-byte
+#          arrays' last growths (5,120 and 4,608 bytes), the large path, its own mapping; every record read back, then
+#          the three dropped;
+#   P3-02  a name arena (sharira's SharArena): 48 names copied into chunks of 1,024 bytes, three 1,500-byte names in
+#          chunks of their own, one of 5,000 bytes in a large one, five empty names that take no room; every name read
+#          back once all are copied (a name's bytes never move), then every chunk freed;
+#   P3-03  P3-01's and P3-02's cycles together under fl_poison_enable(): each block is then classed 88 bytes larger,
+#          carries two redzones and sits on the poison core's live list (_poison_fl_n) until it is freed; a freed class
+#          block is filled with fl_poison_byte(), a freed large block unmapped;
+#   P3-04  the store, under fl_poison_enable() too from patra_init to the end of its patra_close control (P3-04.01 to
+#          .13; the descriptor control and the clean-up, .14 to .16, run plain): patra_open, a transaction
+#          (patra_begin, an UPDATE of the one row, patra_commit, so a WAL made and removed), a SELECT that reads the
+#          row back, patra_close, on one database file. patra takes its blocks from the freelist, large ones too: each
+#          cycle maps three 4,112-byte WAL before-images and one 8,192-byte plan_refs of their own (measured in
+#          scratch, fl's mmap counted: 48 and 16 over the 16 measured cycles), which the class lists and the arena
+#          never see; the live list does. Its 4,096-byte page buffers come from patra's page slab (pg_alloc), which
+#          keeps them for reuse and never frees them: the setup leaves 4 there, and a cycle takes at most 3 of them at
+#          once and no new one (measured in scratch). The setup runs poisoned, so all 4 carry redzones and sit on the
+#          live list: the sweeps after the measured cycles (P3-04.08) and after the patra_close control (P3-04.13)
+#          check their redzones, and the slab's depth shows one not given back, in the warm-up (P3-04.02) or in a
+#          measured cycle (P3-04.07). P3-04.02 also prints the live list's growth over the warm-up: 1 block, the WAL
+#          slot's dedup list, which wal_start makes at the first transaction and patra keeps. From the setup's
+#          patra_open to the end of the measured cycles, the class lists are checked after each patra call for a block
+#          written after its free (P3-04.05; below).
+# The probe's allocation hook (as fl_alloc refuses memory the system will not give) refuses one fl_alloc in each
+# record-array cycle, the 7th (the 16-byte array's 16 -> 32 growth: P3-01.03), and two in each name-arena cycle, one
+# from each branch of the arena's take that allocates: the 3rd, name 21's own chunk (P3-02.03), then, re-armed, the
+# second head chunk, which name 22 asks for while 18 names fill the first (P3-02.04). Each refusal is counted under the
+# branch that asked, and P3-03.03 counts the three kinds. A refused growth must leave its array, and a refused chunk its
+# arena, exactly as it was, and the retry must succeed.
+#
+# Steady state. Each soak runs W warm-up cycles, takes a snapshot, runs M measured cycles and takes another, and prints
+# what changed between the two. A snapshot holds what 6.7.18 exposes, every printed value a count or a difference taken
+# on one target, never an address: the global heap's alloc_used() (bytes handed out; the bump heap never frees, so it is
+# its high-water mark), the length of each of the freelist's nine class lists (_fl_heads, 16 B to 4 KiB), the freelist's
+# arena chunk and bump position (_fl_arena, _fl_arena_pos: printed as [same chunk, bytes bumped], or `0 -1` when a new
+# 64 KiB chunk was mapped between the two), the poison live list's length (printed for the poisoned soaks, P3-03 and
+# P3-04, only: in plain mode no block joins it), and the depth of patra's page slab (printed for the store only). The
+# freelist has no public accounting at 6.7.18, nor patra's slab: these are their internals, read and never written, so a
+# pin move that renames one fails the build. A block freed comes back on its class list and a block the lists could not
+# serve is bumped from the arena, so equal lists and nothing bumped mean every block a cycle took came back. A large
+# block (> 4 KiB) is its own mapping, which fl_free unmaps (it returns munmap's result, counted when not 0), and the
+# lists never see it: what sees one that is never freed is the live list, in poison mode, and in plain mode only its
+# address, compared from cycle to cycle and never printed (P3-01.08, P3-03.09): each target's mmap (and VirtualAlloc,
+# and qemu-user's guest mmap) gave a freed mapping's address to the next mapping of its size in every cycle measured.
+# patra's large blocks are not compared by address; they are seen by the store's live list (P3-04.07). The store's
+# descriptors are compared the same way: each measured patra_open's with the first warm-up cycle's, and 8 plain opens of
+# p3_soak.fd, all held at once, after the loop with 8 before it, printed as counts or same-or-not flags, never a number.
+# One open would not do: a descriptor is the lowest free one, so a leak above a number that is freed again (the WAL's,
+# above the database's) leaves the next open's number as it was (measured in scratch: wal_commit's close of the WAL
+# dropped passed a one-open check on ELF and aarch64); 8 see any leak while a cycle holds fewer than 8 at once.
+#
+# Controls. Each soak ends with controls: cycles run again with one leak put in on purpose, then repaired (the kept
+# blocks freed, the kept handles closed) and the repair checked; in the poisoned soaks one byte written past a live
+# block's end, and in the store one word written into a freed block. So every run shows, on every target, that the
+# accounting sees the leak or the damage it is there for; were a pin move to blind it (a list no longer walked, a mode
+# that no longer lists, a mapping or a descriptor no longer reused, patra's blocks no longer from the freelist), a
+# control's line would change. The controls:
+#   P3-01.10  an fl_free dropped in each of 4 cycles (the 40-byte array's old block at its 16 -> 32 growth, 640 bytes
+#             in the 1 KiB class): one list block gone, then the arena bumped 1,040 bytes (the class's block) a cycle;
+#   P3-02.10  an arena never freed in each of 4 cycles: its chunks kept;
+#   P3-03.12  a large block's fl_free dropped in each of 4 cycles (the 72-byte array's last block): the live list
+#             grows by one a cycle and the mapping moves, while the lists and the arena show nothing;
+#   P3-03.14  one byte written past the end of a live block (its trailing redzone's first byte): a sweep finds it, and
+#             so does its fl_free. The sweep's detection prints poison's report line, which holds an address, to
+#             stderr, which run.sh does not compare; the fl_free that follows counts the block but prints nothing
+#             (poison reports a block once);
+#   P3-04.05  after the store's measured cycles, a 96-byte block from fl_alloc freed at once, then a 0 word written over
+#             the last 8 bytes of its capacity: the write-after-free count (below) sees it, and once the word is put
+#             back it does not. The word is the capacity's last, so the line shows that the count reads each block to
+#             the end of its capacity. A block that does not head its class list (found at the wrong place) reads -1 -1;
+#   P3-04.08  one byte changed past the end of a page buffer on patra's slab, one the poisoned setup made: a sweep finds
+#             it (and prints poison's report line to stderr), and once the byte is put back the next sweep finds
+#             nothing. The buffer is taken with pg_alloc and given back with pg_free, so the slab is as it was;
+#   P3-04.10  patra_close skipped in each of 4 cycles, poisoned: the descriptors are not reused (.10), and the live list
+#             grows by the 4 handles and 2 page buffers (.11). It runs only when the measured cycles were clean, else
+#             its four lines print -1: a kept handle whose transaction is still open holds the file's lock, and the
+#             next patra_begin would wait for it forever. Repaired (.12), the live list is 2 blocks longer than before
+#             the control, and patra's page slab (pg_alloc's reuse stack, up to 32 page buffers, never freed) holds
+#             those 2. Then a sweep of the blocks still listed, and fl_poison_violations() counted since P3-04.07,
+#             check the redzones of the blocks the control's cycles and its repair used (.13);
+#   P3-04.14  a plain descriptor kept above one closed again in each of 4 cycles (wal_commit's pattern, its close
+#             dropped): a single open's number is unchanged, 8 opens' are not.
+# A use after free: the 16-byte array's block, read at once after it is freed, still holds its first record in plain
+# mode and only fl_poison_byte() in poison mode (P3-01.09, P3-03.11), in every measured cycle. A write after free is
+# another matter: poison mode fills a freed class block, but fl_alloc fills it again when it hands it out and never
+# checks the old fill, so poison mode alone never sees one (measured in scratch: patra_close writing its handle's first
+# word after its free passed every other line). So from the store's setup's patra_open to the end of its measured
+# cycles, the class-list blocks whose capacity is not all fl_poison_byte() are counted after each patra call, and
+# P3-04.05 prints the most: 16, the blocks the plain soaks freed (never filled) that no poisoned allocation took since
+# (measured in scratch), and 1 more for each block written after its free and still on its list when a count is taken;
+# its control (above) follows. A write past a block's end counts in fl_poison_violations() when the block is freed, and
+# in poison_sweep() while it is live: poison_sweep() checks only blocks still on the live list, so each poisoned cycle
+# sweeps once its blocks are built, before it frees them (P3-03.10, whose third value, the blocks on the list at those
+# sweeps, shows they had blocks to check). The store's blocks that outlive its cycles, the slab's page buffers among
+# them, are swept after the measured cycles (P3-04.08) and after the patra_close control's repair (P3-04.13, whose
+# second value is the blocks that sweep walked).
+#
+# What it found. The freelist soaks reach steady state after their first cycle (measured in scratch with one warm-up
+# cycle: every steady line held), and stay there: from then on no block is bumped from the arena, the lists and the
+# live list do not change, the global heap is never touched, and the large blocks are mapped where they were. patra
+# 1.16.6 (the pin's) keeps each patra_open's WAL path on the global heap (lib/patra.cyr's patra_open: "wpath is
+# bump-allocated and cannot be returned"), so every open adds round8(strlen(path) + 5) bytes to alloc_used() for the
+# life of the process: 32 bytes for this probe's 26-byte path (P3-04.04). Its freelist use reaches steady state, large
+# blocks and the page slab included (P3-04.07). patra 1.17.0 (2026-12-07) takes the path from the freelist and frees it
+# in patra_close (its issue 2026-10-20, archived); 6.7.18 vendors 1.16.6, so the leak is pinned here until the pin
+# moves. A pin move to 1.17.0 changes P3-04.04 and P3-04.11 (measured in scratch with its change emulated).
+#
+# The three targets print the same lines (measured): the freelist and the soaks are one code path on each, and every
+# value is a difference taken on one target. What differs is printed by no line: the absolute alloc_used() after
+# patra_init, 53,272 bytes on ELF and aarch64 and 50,200 on PE (measured in scratch), because patra_init's
+# thread_local_init takes a 4,096-byte TLS block on Linux (TLOCAL_BLOCK_SIZE) and a 1,024-byte one on PE
+# (_TLOCAL_MAX_SLOTS * 8), the other 49,176 bytes alike; the descriptor numbers (PE's are HANDLE values, handed out
+# lowest free first as Linux's descriptors are); and the mappings' addresses. PE's alloc_used() is its bump offset in
+# its VirtualAlloc reserve (lib/alloc_windows.cyr), Linux's the bytes it handed out, the same count for the same
+# requests, so the cycles' growth agrees. PE's fl_free of a large block returns 0 (the stdlib's munmap route to
+# VirtualFree since 6.6.20, which frees the whole region whatever the length).
+#
+# -D P3_LONG multiplies the measured cycles (P3-01 to P3-03 by 1,000, P3-04 by 100) for a soak run by hand: only the
+# lines that print a cycle count or a total over the cycles change. It is a `clean` fact in p3_soak.compile (ELF,
+# warning-free); its runs are recorded in docs/development/port-parity.md §14.9.
+#
+#   bash scripts/probes/run.sh p3                       # the three targets, against p3_soak.expected
+#   cyrius build --features store -D P3_LONG scripts/probes/p3_soak.cyr build/probes/p3-long && ./build/probes/p3-long
+#                                                       # from the repository root; --aarch64 or --win for the others
+#
+# Files: build/probes/p3_soak.patra, its WAL p3_soak.patra.wal, and p3_soak.fd, all removed first and last
+# (P3-04.16). Each output line is `<id> <description> = <values>`, sent with one write.
+
+include "lib/freelist.cyr"
+
+# ── output: `<id> <description> = <values>`, one write a line ──
+
+# The line being built.
+var BHV_P3_LINE: u8[256];
+var BHV_P3_LEN = 0;
+
+# Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long description is cut, never overflows.
+fn _bhv_p3_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P3_LEN >= 200) { return 0; }
+        store8(&BHV_P3_LINE + BHV_P3_LEN, load8(s + i));
+        BHV_P3_LEN = BHV_P3_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `<id> <desc> =`.
+fn _bhv_p3_open(id, desc): i64 {
+    BHV_P3_LEN = 0;
+    _bhv_p3_put(id);
+    _bhv_p3_put(" ");
+    _bhv_p3_put(desc);
+    _bhv_p3_put(" =");
+    return 0;
+}
+
+# Appends a space and n in signed decimal.
+fn _bhv_p3_dec(n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    _bhv_p3_put(" ");
+    _bhv_p3_put(&tmp);
+    return 0;
+}
+
+# Ends the line with a newline and writes it with one write.
+fn _bhv_p3_close(): i64 {
+    store8(&BHV_P3_LINE + BHV_P3_LEN, 10);
+    file_write(STDOUT, &BHV_P3_LINE, BHV_P3_LEN + 1);
+    return 0;
+}
+
+# One line with one value.
+fn _bhv_p3_1(id, desc, a): i64 {
+    _bhv_p3_open(id, desc);
+    _bhv_p3_dec(a);
+    _bhv_p3_close();
+    return 0;
+}
+
+# One line with two values.
+fn _bhv_p3_2(id, desc, a, b): i64 {
+    _bhv_p3_open(id, desc);
+    _bhv_p3_dec(a);
+    _bhv_p3_dec(b);
+    _bhv_p3_close();
+    return 0;
+}
+
+# One line with three values.
+fn _bhv_p3_3(id, desc, a, b, c): i64 {
+    _bhv_p3_open(id, desc);
+    _bhv_p3_dec(a);
+    _bhv_p3_dec(b);
+    _bhv_p3_dec(c);
+    _bhv_p3_close();
+    return 0;
+}
+
+# One line with four values.
+fn _bhv_p3_4(id, desc, a, b, c, d): i64 {
+    _bhv_p3_open(id, desc);
+    _bhv_p3_dec(a);
+    _bhv_p3_dec(b);
+    _bhv_p3_dec(c);
+    _bhv_p3_dec(d);
+    _bhv_p3_close();
+    return 0;
+}
+
+# ── snapshots of the allocators ──
+
+# A snapshot is 14 words: 0 the freelist's arena chunk (_fl_arena), 1 its bump position (_fl_arena_pos), 2
+# alloc_used(), 3 the poison live list's length (_poison_fl_n), 4-12 the lengths of the class lists 0-8, 13 the depth
+# of patra's page slab. Words 0 and 1 are addresses: only their differences are printed.
+var BHV_P3_S0: i64[14];
+var BHV_P3_S1: i64[14];
+
+# The depth of patra's page slab (lib/patra.cyr's pg_alloc and pg_free): 4,096-byte page buffers it keeps for reuse,
+# up to PG_SLAB_MAX (32), in this thread's TLS slot TLS_SLAB_TOP, or 0 before patra claims its slots (TLS_SLAB_TOP is
+# -1 until then); read, never written. A buffer the slab keeps is never fl_free'd: one made in poison mode stays on the
+# live list with its redzones, one made plain is on no list. The store's setup runs poisoned, so the 4 buffers it
+# leaves on the slab, from which the cycles take theirs (at most 3 at once), are listed.
+fn _bhv_p3_slab(): i64 {
+    if (TLS_SLAB_TOP < 0) { return 0; }
+    return thread_local_get(TLS_SLAB_TOP);
+}
+
+# The length of class list c (0-8), walking _fl_heads[c]; -1 past 10,000,000 blocks (a list that links to itself).
+fn _bhv_p3_class_len(c): i64 {
+    var n = 0;
+    var b = load64(&_fl_heads + c * 8);
+    while (b != 0) {
+        n = n + 1;
+        if (n > 10000000) { return 0 - 1; }
+        b = load64(b);
+    }
+    return n;
+}
+
+# Takes a snapshot into the 14 words at s.
+fn _bhv_p3_snap(s): i64 {
+    store64(s, _fl_arena);
+    store64(s + 8, _fl_arena_pos);
+    store64(s + 16, alloc_used());
+    store64(s + 24, _poison_fl_n);
+    var c = 0;
+    while (c < 9) {
+        store64(s + 32 + c * 8, _bhv_p3_class_len(c));
+        c = c + 1;
+    }
+    store64(s + 104, _bhv_p3_slab());
+    return 0;
+}
+
+# 1 when the snapshots a and b have the same nine class-list lengths.
+fn _bhv_p3_lists_same(a, b): i64 {
+    var c = 0;
+    while (c < 9) {
+        if (load64(a + 32 + c * 8) != load64(b + 32 + c * 8)) { return 0; }
+        c = c + 1;
+    }
+    return 1;
+}
+
+# The blocks on all nine class lists in snapshot b less those in a.
+fn _bhv_p3_lists_delta(a, b): i64 {
+    var d = 0;
+    var c = 0;
+    while (c < 9) {
+        d = d + load64(b + 32 + c * 8) - load64(a + 32 + c * 8);
+        c = c + 1;
+    }
+    return d;
+}
+
+# 1 when the freelist's arena is in the same chunk in snapshots a and b.
+fn _bhv_p3_same_chunk(a, b): i64 {
+    if (load64(a) == load64(b)) { return 1; }
+    return 0;
+}
+
+# The bytes bumped from the freelist's arena between snapshots a and b, or -1 when a new chunk was mapped between them
+# (the difference would then be one of addresses).
+fn _bhv_p3_bumped(a, b): i64 {
+    if (load64(a) != load64(b)) { return 0 - 1; }
+    return load64(b + 8) - load64(a + 8);
+}
+
+# The blocks on the nine class lists whose capacity (16 << c bytes on list c, from the block's + 16) is not all
+# fl_poison_byte(), or -1 when a list does not end within 10,000,000 blocks. In poison mode fl_free fills a freed class
+# block's capacity, but fl_alloc fills it again when it hands the block out and never checks the old fill
+# (lib/freelist.cyr), so poison alone never sees a write into a freed block: this count sees one in a block still on its
+# list. A block freed plain is never filled, so the plain soaks' blocks still listed count too. Reads only; P3-04.05's
+# control (_bhv_p3_unf_control) shows that it reads each block's capacity to its last word.
+fn _bhv_p3_unfilled(): i64 {
+    var fw = 0;
+    var k = 0;
+    while (k < 8) {
+        fw = (fw << 8) | fl_poison_byte();
+        k = k + 1;
+    }
+    var n = 0;
+    var c = 0;
+    while (c < 9) {
+        var len = _bhv_p3_class_len(c);
+        if (len < 0) { return 0 - 1; }
+        var cap = 16 << c;
+        var b = load64(&_fl_heads + c * 8);
+        var j = 0;
+        while (j < len) {
+            var bad = 0;
+            var i = 0;
+            while (i < cap) {
+                if (load64(b + 16 + i) != fw) {
+                    bad = 1;
+                    i = cap;
+                }
+                i = i + 8;
+            }
+            n = n + bad;
+            b = load64(b);
+            j = j + 1;
+        }
+        c = c + 1;
+    }
+    return n;
+}
+
+# Prints the snapshot s's nine class-list lengths as one line.
+fn _bhv_p3_lists_line(id, desc, s): i64 {
+    _bhv_p3_open(id, desc);
+    var c = 0;
+    while (c < 9) {
+        _bhv_p3_dec(load64(s + 32 + c * 8));
+        c = c + 1;
+    }
+    _bhv_p3_close();
+    return 0;
+}
+
+# The three lines every soak prints for its measured cycles (S0 before, S1 after): the class lists the same, the bytes
+# bumped from the arena in one chunk, and the global heap's growth.
+fn _bhv_p3_steady(n1, n2, n3): i64 {
+    _bhv_p3_1(n1, "the nine class lists after the measured cycles are the ones before them [same]",
+      _bhv_p3_lists_same(&BHV_P3_S0, &BHV_P3_S1));
+    _bhv_p3_2(n2, "the freelist arena over the measured cycles [same chunk, bytes bumped]",
+      _bhv_p3_same_chunk(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1));
+    _bhv_p3_1(n3, "the global heap's growth over the measured cycles, alloc_used() [bytes]",
+      load64(&BHV_P3_S1 + 16) - load64(&BHV_P3_S0 + 16));
+    return 0;
+}
+
+# The poison live list's growth from snapshot a to snapshot b, in blocks.
+fn _bhv_p3_live_delta(a, b): i64 {
+    return load64(b + 24) - load64(a + 24);
+}
+
+# The page slab's growth from snapshot a to snapshot b, in buffers.
+fn _bhv_p3_slab_delta(a, b): i64 {
+    return load64(b + 104) - load64(a + 104);
+}
+
+# ── the allocation hook, and the controls' kept blocks ──
+
+# fl_alloc calls left before the one the hook refuses (0: not armed), and its second arming: the calls left, counted
+# from the first refusal, before the next one it refuses (0: none).
+var BHV_P3_FAIL_LEFT = 0;
+var BHV_P3_FAIL_NEXT = 0;
+# Who asks for the fl_alloc in flight: 0 a record array's growth, 1 a long name's own chunk, 2 a head chunk.
+var BHV_P3_ASK = 0;
+# For each asker (0-2): the refusals made, those that left the array or arena exactly as it was, and the retries
+# refused again.
+var BHV_P3_REF: i64[3];
+var BHV_P3_UNCH: i64[3];
+var BHV_P3_TW: i64[3];
+# fl_free calls that returned nonzero (a large block's munmap refused).
+var BHV_P3_FREE_BAD = 0;
+# The control in force (0: none): 1 drops the 40-byte array's old block at its 16 -> 32 growth, 2 keeps an arena
+# undropped, 3 skips patra_close, 4 drops the 72-byte array's final block. What it keeps is listed for the repair.
+var BHV_P3_DROP = 0;
+var BHV_P3_KEPT: i64[64];
+var BHV_P3_NKEPT = 0;
+
+# Adds 1 to word BHV_P3_ASK of the three at t (a per-asker count).
+fn _bhv_p3_count(t): i64 {
+    store64(t + BHV_P3_ASK * 8, load64(t + BHV_P3_ASK * 8) + 1);
+    return 0;
+}
+
+# Zeroes the per-asker counts.
+fn _bhv_p3_hook_reset(): i64 {
+    var k = 0;
+    while (k < 3) {
+        store64(&BHV_P3_REF + k * 8, 0);
+        store64(&BHV_P3_UNCH + k * 8, 0);
+        store64(&BHV_P3_TW + k * 8, 0);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# A block of n bytes from fl_alloc, or 0 when the armed hook refuses this one (as fl_alloc does when the system refuses
+# the memory); a refusal takes up the second arming.
+fn _bhv_p3_alloc(n): i64 {
+    if (BHV_P3_FAIL_LEFT > 0) {
+        BHV_P3_FAIL_LEFT = BHV_P3_FAIL_LEFT - 1;
+        if (BHV_P3_FAIL_LEFT == 0) {
+            _bhv_p3_count(&BHV_P3_REF);
+            BHV_P3_FAIL_LEFT = BHV_P3_FAIL_NEXT;
+            BHV_P3_FAIL_NEXT = 0;
+            return 0;
+        }
+    }
+    return fl_alloc(n);
+}
+
+# Gives p back with fl_free (0 is ignored), counting a nonzero result.
+fn _bhv_p3_free(p): i64 {
+    if (p == 0) { return 0; }
+    if (fl_free(p) != 0) { BHV_P3_FREE_BAD = BHV_P3_FREE_BAD + 1; }
+    return 0;
+}
+
+# Lists p as kept by a control (up to 64; a control keeps one a cycle).
+fn _bhv_p3_keep(p): i64 {
+    if (BHV_P3_NKEPT < 64) {
+        store64(&BHV_P3_KEPT + BHV_P3_NKEPT * 8, p);
+        BHV_P3_NKEPT = BHV_P3_NKEPT + 1;
+    }
+    return 0;
+}
+
+# ── record arrays (sharira 2.1.1's SharArray) ──
+
+# A growable array of len records of stride bytes at data, with room for cap; data is 0 until the first growth.
+struct BhvP3Array { data; len; cap; stride; }
+
+# Sets *a to an empty array of stride-byte records.
+fn _bhv_p3_arr_init(a: *BhvP3Array, stride): i64 {
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    a.stride = stride;
+    return 0;
+}
+
+# Makes room for n records: 0, or 1 (out of memory) with *a unchanged. The capacity starts at 8 and doubles; the
+# records are copied to the new block and the old one freed (control 1 keeps the 40-byte array's at 16 -> 32).
+fn _bhv_p3_arr_reserve(a: *BhvP3Array, n): i64 {
+    if (n <= a.cap) { return 0; }
+    var cap = a.cap;
+    if (cap < 8) { cap = 8; }
+    while (cap < n) { cap = cap * 2; }
+    BHV_P3_ASK = 0;
+    var p = _bhv_p3_alloc(cap * a.stride);
+    if (p == 0) { return 1; }
+    if (a.len > 0) { memcpy(p, a.data, a.len * a.stride); }
+    if (BHV_P3_DROP == 1 && a.stride == 40 && a.cap == 16) {
+        _bhv_p3_keep(a.data);
+    } else {
+        _bhv_p3_free(a.data);
+    }
+    a.data = p;
+    a.cap = cap;
+    return 0;
+}
+
+# Appends a copy of the stride bytes at rec: 0, or 1 (out of memory) with *a unchanged.
+fn _bhv_p3_arr_push(a: *BhvP3Array, rec): i64 {
+    if (_bhv_p3_arr_reserve(a, a.len + 1) != 0) { return 1; }
+    memcpy(a.data + a.len * a.stride, rec, a.stride);
+    a.len = a.len + 1;
+    return 0;
+}
+
+# Frees the records and leaves *a empty.
+fn _bhv_p3_arr_drop(a: *BhvP3Array): i64 {
+    _bhv_p3_free(a.data);
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    return 0;
+}
+
+# Word k of record j of array x in cycle c: every word differs, so a stale or misplaced record shows.
+fn _bhv_p3_word(c, x, j, k): i64 {
+    return (c << 24) ^ (x << 20) ^ (j << 8) ^ k ^ 0x5A5A0000;
+}
+
+# Pushes record j of array x in cycle c onto *a; a refused push must leave *a as it was (data, len and cap), and is
+# retried once.
+fn _bhv_p3_push(a: *BhvP3Array, c, x, j): i64 {
+    var rec[72];
+    var w = a.stride / 8;
+    var k = 0;
+    while (k < w) {
+        store64(&rec + k * 8, _bhv_p3_word(c, x, j, k));
+        k = k + 1;
+    }
+    var d0 = a.data;
+    var l0 = a.len;
+    var c0 = a.cap;
+    if (_bhv_p3_arr_push(a, &rec) == 0) { return 0; }
+    if (a.data == d0 && a.len == l0 && a.cap == c0) { _bhv_p3_count(&BHV_P3_UNCH); }
+    if (_bhv_p3_arr_push(a, &rec) != 0) { _bhv_p3_count(&BHV_P3_TW); }
+    return 0;
+}
+
+# 1 when *a holds n records, each record j array x's for cycle c.
+fn _bhv_p3_arr_check(a: *BhvP3Array, c, x, n): i64 {
+    if (a.len != n) { return 0; }
+    var w = a.stride / 8;
+    var j = 0;
+    while (j < n) {
+        var k = 0;
+        while (k < w) {
+            if (load64(a.data + j * a.stride + k * 8) != _bhv_p3_word(c, x, j, k)) { return 0; }
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Cycles in which the 16-byte array's block, read at once after its drop, still held its first record, and cycles in
+# which those 16 bytes were all fl_poison_byte() (the use-after-free reads).
+var BHV_P3_UAF_STALE = 0;
+var BHV_P3_UAF_FILL = 0;
+
+# Reads the 16 bytes at p, the 16-byte array's first record a moment after its block was freed, and counts what they
+# hold: the record (words w0 and w1), or the fill byte in every one.
+fn _bhv_p3_uaf(p, w0, w1): i64 {
+    if (load64(p) == w0 && load64(p + 8) == w1) { BHV_P3_UAF_STALE = BHV_P3_UAF_STALE + 1; }
+    var fill = 1;
+    var i = 0;
+    while (i < 16) {
+        if (load8(p + i) != fl_poison_byte()) { fill = 0; }
+        i = i + 1;
+    }
+    BHV_P3_UAF_FILL = BHV_P3_UAF_FILL + fill;
+    return 0;
+}
+
+# The blocks poison_sweep() found damaged, and the blocks on the live list when it ran, summed over the sweeps.
+var BHV_P3_SWEPT = 0;
+var BHV_P3_WALKED = 0;
+
+# 1 when poison_sweep() would return. Its walk of the fl live list (lib/poison.cyr's _poison_fl_head, linked at a
+# block's + 24) has no bound, so a list that links back on itself (a block handed out twice) would hold it forever
+# (measured in scratch: a record array that frees its old block before its growth is checked hung the store's last
+# sweep). Walks the list as the sweep does, at most _poison_fl_n blocks, and stops where the sweep stops, at a header
+# _poison_fl_check cannot decode (its link is not followed): 0 when the walk passes _poison_fl_n blocks. Reads only.
+fn _bhv_p3_live_ends(): i64 {
+    var n = 0;
+    var b = _poison_fl_head;
+    while (b != 0) {
+        n = n + 1;
+        if (n > _poison_fl_n) { return 0; }
+        var meta = load64(b + 32);
+        var cap = _poison_fl_cap(b);
+        if ((meta >> 56) == 0 || ((meta >> 48) & 15) != 3 || cap < 0 || (meta & 0xFFFFFFFFFFFF) > cap) { return 1; }
+        if (load64(b + 8) > 8 && (b & 4095) != 0) { return 1; }
+        b = load64(b + 24);
+    }
+    return 1;
+}
+
+# In poison mode only: sweeps the live list now, while a cycle's blocks are live (poison_sweep() checks only listed
+# blocks, so a sweep after the drops would check none of them), and adds to the two sums. A live list that does not
+# end is not swept: it adds 1 to the damage and 0 to the blocks walked.
+fn _bhv_p3_sweep(): i64 {
+    if (fl_poison_active() != 1) { return 0; }
+    if (_bhv_p3_live_ends() != 1) {
+        BHV_P3_SWEPT = BHV_P3_SWEPT + 1;
+        return 0;
+    }
+    BHV_P3_WALKED = BHV_P3_WALKED + _poison_fl_n;
+    BHV_P3_SWEPT = BHV_P3_SWEPT + poison_sweep();
+    return 0;
+}
+
+# The two large blocks' addresses in the first cycle since they were reset to 0 (compared, never printed), and the
+# cycles since then whose two large blocks were at those addresses: a block that was never unmapped moves the next.
+var BHV_P3_MAP_B = 0;
+var BHV_P3_MAP_D = 0;
+var BHV_P3_MAP_SAME = 0;
+
+# Forgets the large blocks' addresses, so the next cycle sets them.
+fn _bhv_p3_map_reset(): i64 {
+    BHV_P3_MAP_B = 0;
+    BHV_P3_MAP_D = 0;
+    BHV_P3_MAP_SAME = 0;
+    return 0;
+}
+
+# One cycle of the record arrays, numbered c (the hook refuses the cycle's 7th fl_alloc, the 16-byte array's 16 -> 32
+# growth): 1 when every record read back.
+fn _bhv_p3_arrays(c): i64 {
+    var a: BhvP3Array;
+    var b: BhvP3Array;
+    var d: BhvP3Array;
+    _bhv_p3_arr_init(&a, 16);
+    _bhv_p3_arr_init(&b, 40);
+    _bhv_p3_arr_init(&d, 72);
+    BHV_P3_FAIL_LEFT = 7;
+    BHV_P3_FAIL_NEXT = 0;
+    var j = 0;
+    while (j < 120) {
+        _bhv_p3_push(&a, c, 1, j);
+        if (j < 100) { _bhv_p3_push(&b, c, 2, j); }
+        if (j < 37) { _bhv_p3_push(&d, c, 3, j); }
+        j = j + 1;
+    }
+    BHV_P3_FAIL_LEFT = 0;
+    var ok = _bhv_p3_arr_check(&a, c, 1, 120) & _bhv_p3_arr_check(&b, c, 2, 100) & _bhv_p3_arr_check(&d, c, 3, 37);
+    if (BHV_P3_MAP_B == 0) {
+        BHV_P3_MAP_B = b.data;
+        BHV_P3_MAP_D = d.data;
+    }
+    if (b.data == BHV_P3_MAP_B && d.data == BHV_P3_MAP_D) { BHV_P3_MAP_SAME = BHV_P3_MAP_SAME + 1; }
+    _bhv_p3_sweep();
+    var freed = a.data;
+    _bhv_p3_arr_drop(&a);
+    _bhv_p3_uaf(freed, _bhv_p3_word(c, 1, 0, 0), _bhv_p3_word(c, 1, 0, 1));
+    _bhv_p3_arr_drop(&b);
+    if (BHV_P3_DROP == 4) {
+        _bhv_p3_keep(d.data);
+    } else {
+        _bhv_p3_arr_drop(&d);
+    }
+    return ok;
+}
+
+# ── name arenas (sharira 2.1.1's SharArena) ──
+
+# An owner's names: chunks linked through their first word (the newest at head), each filled from the front; used of
+# the head chunk's size bytes are taken. A name's bytes never move once copied.
+struct BhvP3Arena { head; used; size; }
+
+# Where every empty name points: it takes no room, and its address is never 0 (0 is a refused copy).
+var BHV_P3_EMPTY = 0;
+
+# Sets *ar to an empty arena.
+fn _bhv_p3_arena_init(ar: *BhvP3Arena): i64 {
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}
+
+# Room for n bytes: their address, or 0 when a new chunk is refused, *ar unchanged. A name longer than a chunk gets a
+# chunk of its own behind the open one; a chunk is 1,024 bytes, its 8-byte link included.
+fn _bhv_p3_arena_take(ar: *BhvP3Arena, n): i64 {
+    if (n <= 0) { return &BHV_P3_EMPTY; }
+    if (ar.head != 0 && ar.used + n > ar.size && n + 8 > 1024) {
+        BHV_P3_ASK = 1;
+        var own = _bhv_p3_alloc(n + 8);
+        if (own == 0) { return 0; }
+        store64(own, load64(ar.head));
+        store64(ar.head, own);
+        return own + 8;
+    }
+    if (ar.head == 0 || ar.used + n > ar.size) {
+        var size = 1024;
+        if (n + 8 > size) { size = n + 8; }
+        BHV_P3_ASK = 2;
+        var ch = _bhv_p3_alloc(size);
+        if (ch == 0) { return 0; }
+        store64(ch, ar.head);
+        ar.head = ch;
+        ar.used = 8;
+        ar.size = size;
+    }
+    var q = ar.head + ar.used;
+    ar.used = ar.used + n;
+    return q;
+}
+
+# Frees the chunk chain that starts at ch.
+fn _bhv_p3_chain_free(ch): i64 {
+    while (ch != 0) {
+        var next = load64(ch);
+        _bhv_p3_free(ch);
+        ch = next;
+    }
+    return 0;
+}
+
+# Frees every chunk and leaves *ar empty (control 2 keeps the chain instead).
+fn _bhv_p3_arena_drop(ar: *BhvP3Arena): i64 {
+    if (BHV_P3_DROP == 2) {
+        _bhv_p3_keep(ar.head);
+    } else {
+        _bhv_p3_chain_free(ar.head);
+    }
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}
+
+# The names' source bytes (the longest is 5,000), and each copy's address and length.
+var BHV_P3_SRC: u8[5008];
+var BHV_P3_NAMEP: i64[48];
+var BHV_P3_NAMEL: i64[48];
+
+# The length of name i: 5,000 for name 40 (a large chunk), 1,500 every 16th from 5 (a chunk of its own), 0 every 11th
+# from 3 (no room), else 1 to 120 bytes. The same in every cycle, so every cycle needs the same chunks.
+fn _bhv_p3_name_len(i): i64 {
+    if (i == 40) { return 5000; }
+    if (i % 16 == 5) { return 1500; }
+    if (i % 11 == 3) { return 0; }
+    return 1 + (i * 37) % 120;
+}
+
+# Byte b of name i in cycle c.
+fn _bhv_p3_name_byte(c, i, b): i64 {
+    return (i * 13 + b * 7 + c * 3 + 1) & 0xFF;
+}
+
+# One cycle of the name arena, numbered c: 1 when every name read back once all were copied. The hook refuses two
+# chunks a cycle, one from each branch of _bhv_p3_arena_take that allocates: the cycle's 3rd fl_alloc, name 21's own
+# chunk, and then (its second arming, 2 calls on: the retry, then the next chunk) the second head chunk, which name 22
+# asks for while 18 names fill the first. Each refusal is counted under the branch that asked (BHV_P3_ASK).
+fn _bhv_p3_names(c): i64 {
+    var ar: BhvP3Arena;
+    _bhv_p3_arena_init(&ar);
+    BHV_P3_FAIL_LEFT = 3;
+    BHV_P3_FAIL_NEXT = 2;
+    var i = 0;
+    while (i < 48) {
+        var n = _bhv_p3_name_len(i);
+        var b = 0;
+        while (b < n) {
+            store8(&BHV_P3_SRC + b, _bhv_p3_name_byte(c, i, b));
+            b = b + 1;
+        }
+        var h0 = ar.head;
+        var u0 = ar.used;
+        var s0 = ar.size;
+        var q = _bhv_p3_arena_take(&ar, n);
+        if (q == 0) {
+            if (ar.head == h0 && ar.used == u0 && ar.size == s0) { _bhv_p3_count(&BHV_P3_UNCH); }
+            q = _bhv_p3_arena_take(&ar, n);
+            if (q == 0) {
+                _bhv_p3_count(&BHV_P3_TW);
+                q = &BHV_P3_EMPTY;
+                n = 0;
+            }
+        }
+        if (n > 0) { memcpy(q, &BHV_P3_SRC, n); }
+        store64(&BHV_P3_NAMEP + i * 8, q);
+        store64(&BHV_P3_NAMEL + i * 8, n);
+        i = i + 1;
+    }
+    BHV_P3_FAIL_LEFT = 0;
+    BHV_P3_FAIL_NEXT = 0;
+    var ok = 1;
+    i = 0;
+    while (i < 48) {
+        var p = load64(&BHV_P3_NAMEP + i * 8);
+        var len = load64(&BHV_P3_NAMEL + i * 8);
+        if (len != _bhv_p3_name_len(i)) { ok = 0; }
+        var k = 0;
+        while (k < len) {
+            if (load8(p + k) != _bhv_p3_name_byte(c, i, k)) { ok = 0; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    _bhv_p3_sweep();
+    _bhv_p3_arena_drop(&ar);
+    return ok;
+}
+
+# ── the soaks ──
+
+# Warm-up and measured cycles of the freelist soaks and of the store, and the cycles of each control.
+var BHV_P3_WARM = 4;
+var BHV_P3_MEAS = 16;
+var BHV_P3_STORE_WARM = 8;
+var BHV_P3_STORE_MEAS = 16;
+var BHV_P3_CTL = 4;
+
+# Runs cycles first .. first + n - 1 of soak k (1 the record arrays, 2 the name arena, 3 both); returns the cycles in
+# which everything read back.
+fn _bhv_p3_run(k, first, n): i64 {
+    var good = 0;
+    var c = first;
+    while (c < first + n) {
+        var ok = 1;
+        if (k != 2) { ok = ok & _bhv_p3_arrays(c); }
+        if (k != 1) { ok = ok & _bhv_p3_names(c); }
+        good = good + ok;
+        c = c + 1;
+    }
+    return good;
+}
+
+# Frees what a control kept: blocks (controls 1 and 4) or chunk chains (control 2).
+fn _bhv_p3_repair(chains): i64 {
+    var i = 0;
+    while (i < BHV_P3_NKEPT) {
+        var p = load64(&BHV_P3_KEPT + i * 8);
+        if (chains == 1) { _bhv_p3_chain_free(p); } else { _bhv_p3_free(p); }
+        i = i + 1;
+    }
+    BHV_P3_NKEPT = 0;
+    return 0;
+}
+
+# A freelist soak: soak k (1 or 2) printed under id P3-0k, with its control (control k).
+fn _bhv_p3_soak(k): i64 {
+    _bhv_p3_hook_reset();
+    BHV_P3_FREE_BAD = 0;
+    var good = _bhv_p3_run(k, 0, BHV_P3_WARM);
+    _bhv_p3_map_reset();
+    BHV_P3_UAF_STALE = 0;
+    BHV_P3_UAF_FILL = 0;
+    _bhv_p3_snap(&BHV_P3_S0);
+    good = good + _bhv_p3_run(k, BHV_P3_WARM, BHV_P3_MEAS);
+    _bhv_p3_snap(&BHV_P3_S1);
+    var cyc = BHV_P3_WARM + BHV_P3_MEAS;
+    if (k == 1) {
+        _bhv_p3_2("P3-01.01", "record-array cycles [warm-up, measured]", BHV_P3_WARM, BHV_P3_MEAS);
+        _bhv_p3_1("P3-01.02", "cycles whose 257 records all read back", good);
+        _bhv_p3_3("P3-01.03", "refused growths, each leaving its array as it was, and retried pushes refused again",
+          load64(&BHV_P3_REF), load64(&BHV_P3_UNCH), load64(&BHV_P3_TW));
+        _bhv_p3_lists_line("P3-01.04", "the class lists after the measured cycles, 16 B to 4 KiB", &BHV_P3_S1);
+        _bhv_p3_steady("P3-01.05", "P3-01.06", "P3-01.07");
+        var d08 = "the two large blocks [fl_free results not 0, cycles mapping both where the first cycle did]";
+        _bhv_p3_2("P3-01.08", d08, BHV_P3_FREE_BAD, BHV_P3_MAP_SAME);
+        var d09 = "the 16-byte array's block read at once after its drop [cycles holding its record, only the fill]";
+        _bhv_p3_2("P3-01.09", d09, BHV_P3_UAF_STALE, BHV_P3_UAF_FILL);
+    } else {
+        _bhv_p3_2("P3-02.01", "name-arena cycles [warm-up, measured]", BHV_P3_WARM, BHV_P3_MEAS);
+        _bhv_p3_1("P3-02.02", "cycles whose 48 names all read back", good);
+        var d03 = "refused own chunks (a long name's), each leaving the arena as it was, and retries refused again";
+        _bhv_p3_3("P3-02.03", d03, load64(&BHV_P3_REF + 8), load64(&BHV_P3_UNCH + 8), load64(&BHV_P3_TW + 8));
+        var d04 = "refused head chunks (names already in one), each leaving the arena as it was, retries refused again";
+        _bhv_p3_3("P3-02.04", d04, load64(&BHV_P3_REF + 16), load64(&BHV_P3_UNCH + 16), load64(&BHV_P3_TW + 16));
+        _bhv_p3_lists_line("P3-02.05", "the class lists after the measured cycles, 16 B to 4 KiB", &BHV_P3_S1);
+        _bhv_p3_steady("P3-02.06", "P3-02.07", "P3-02.08");
+        _bhv_p3_1("P3-02.09", "fl_free calls that returned nonzero", BHV_P3_FREE_BAD);
+    }
+    # The control: the same cycles with one leak a cycle, measured, then repaired.
+    _bhv_p3_snap(&BHV_P3_S0);
+    BHV_P3_DROP = k;
+    _bhv_p3_run(k, cyc, BHV_P3_CTL);
+    BHV_P3_DROP = 0;
+    _bhv_p3_snap(&BHV_P3_S1);
+    var gained = _bhv_p3_lists_delta(&BHV_P3_S0, &BHV_P3_S1);
+    var same = _bhv_p3_same_chunk(&BHV_P3_S0, &BHV_P3_S1);
+    var bumped = _bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1);
+    var ctl = "P3-01.10";
+    var d10 = "control, an fl_free dropped in each of 4 cycles [list blocks gained, same chunk, bytes bumped]";
+    if (k == 2) {
+        ctl = "P3-02.10";
+        d10 = "control, an arena never freed in each of 4 cycles [list blocks gained, same chunk, bytes bumped]";
+    }
+    _bhv_p3_3(ctl, d10, gained, same, bumped);
+    _bhv_p3_repaired(k, cyc + BHV_P3_CTL);
+    return 0;
+}
+
+# Repairs control k (1 or 2: blocks or arena chains) after its cycles, then runs two more cycles from cycle c and prints
+# [the blocks the repair gave back to the lists, the second cycle's lists the first's, bytes it bumped].
+fn _bhv_p3_repaired(k, c): i64 {
+    _bhv_p3_snap(&BHV_P3_S0);
+    _bhv_p3_repair(k - 1);
+    _bhv_p3_snap(&BHV_P3_S1);
+    var back = _bhv_p3_lists_delta(&BHV_P3_S0, &BHV_P3_S1);
+    _bhv_p3_run(k, c, 1);
+    _bhv_p3_snap(&BHV_P3_S0);
+    _bhv_p3_run(k, c + 1, 1);
+    _bhv_p3_snap(&BHV_P3_S1);
+    var id = "P3-01.11";
+    if (k == 2) { id = "P3-02.11"; }
+    var d = "the control repaired [blocks given back to the lists, then a cycle's lists the same, bytes bumped]";
+    _bhv_p3_3(id, d, back, _bhv_p3_lists_same(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1));
+    return 0;
+}
+
+# The soak under the freelist's poison mode: the record arrays and the name arena together.
+fn _bhv_p3_poison(): i64 {
+    fl_poison_enable();
+    fl_poison_reset();
+    poison_reset();
+    _bhv_p3_hook_reset();
+    BHV_P3_FREE_BAD = 0;
+    BHV_P3_SWEPT = 0;
+    BHV_P3_WALKED = 0;
+    var live0 = _poison_fl_n;
+    var good = _bhv_p3_run(3, 0, BHV_P3_WARM);
+    var live1 = _poison_fl_n;
+    _bhv_p3_map_reset();
+    BHV_P3_UAF_STALE = 0;
+    BHV_P3_UAF_FILL = 0;
+    _bhv_p3_snap(&BHV_P3_S0);
+    good = good + _bhv_p3_run(3, BHV_P3_WARM, BHV_P3_MEAS);
+    _bhv_p3_snap(&BHV_P3_S1);
+    var cyc = BHV_P3_WARM + BHV_P3_MEAS;
+    _bhv_p3_2("P3-03.01", "poisoned cycles of both [warm-up, measured]", BHV_P3_WARM, BHV_P3_MEAS);
+    _bhv_p3_1("P3-03.02", "cycles whose records and names all read back", good);
+    var made = load64(&BHV_P3_REF) + load64(&BHV_P3_REF + 8) + load64(&BHV_P3_REF + 16);
+    var twice = load64(&BHV_P3_TW) + load64(&BHV_P3_TW + 8) + load64(&BHV_P3_TW + 16);
+    var d03 = "refusals [made; left as they were: growths, own chunks, head chunks; retries refused again]";
+    _bhv_p3_open("P3-03.03", d03);
+    _bhv_p3_dec(made);
+    _bhv_p3_dec(load64(&BHV_P3_UNCH));
+    _bhv_p3_dec(load64(&BHV_P3_UNCH + 8));
+    _bhv_p3_dec(load64(&BHV_P3_UNCH + 16));
+    _bhv_p3_dec(twice);
+    _bhv_p3_close();
+    _bhv_p3_1("P3-03.04", "the live list's growth over the warm-up [blocks]", live1 - live0);
+    _bhv_p3_steady("P3-03.05", "P3-03.06", "P3-03.07");
+    _bhv_p3_1("P3-03.08", "the poison live list's growth over the measured cycles, _poison_fl_n [blocks]",
+      _bhv_p3_live_delta(&BHV_P3_S0, &BHV_P3_S1));
+    var d09 = "the two large blocks [fl_free results not 0, cycles mapping both where the first cycle did]";
+    _bhv_p3_2("P3-03.09", d09, BHV_P3_FREE_BAD, BHV_P3_MAP_SAME);
+    var d10 = "redzone damage [found at fl_free, by sweeps with each cycle's blocks live; blocks the sweeps walked]";
+    _bhv_p3_3("P3-03.10", d10, fl_poison_violations(), BHV_P3_SWEPT, BHV_P3_WALKED);
+    var d11 = "the 16-byte array's block read at once after its drop [cycles holding its record, only the fill]";
+    _bhv_p3_2("P3-03.11", d11, BHV_P3_UAF_STALE, BHV_P3_UAF_FILL);
+    _bhv_p3_map_reset();
+    _bhv_p3_snap(&BHV_P3_S0);
+    BHV_P3_DROP = 4;
+    _bhv_p3_run(3, cyc, BHV_P3_CTL);
+    BHV_P3_DROP = 0;
+    _bhv_p3_snap(&BHV_P3_S1);
+    var d12 = "control, a large fl_free dropped in each of 4 cycles [live growth, lists same, bumped, mapped same]";
+    _bhv_p3_open("P3-03.12", d12);
+    _bhv_p3_dec(_bhv_p3_live_delta(&BHV_P3_S0, &BHV_P3_S1));
+    _bhv_p3_dec(_bhv_p3_lists_same(&BHV_P3_S0, &BHV_P3_S1));
+    _bhv_p3_dec(_bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1));
+    _bhv_p3_dec(BHV_P3_MAP_SAME);
+    _bhv_p3_close();
+    _bhv_p3_repair(0);
+    _bhv_p3_map_reset();
+    _bhv_p3_run(3, cyc + BHV_P3_CTL, 2);
+    var d13 = "the control repaired [live list against the soak's start, then 2 cycles mapping both alike]";
+    _bhv_p3_2("P3-03.13", d13, _poison_fl_n - live0, BHV_P3_MAP_SAME);
+    _bhv_p3_redzone_control();
+    fl_poison_disable();
+    return 0;
+}
+
+# The redzone control (poison mode): one byte written past the end of a live 100-byte block (the first byte of its
+# trailing redzone), then [the blocks a sweep finds damaged, the violations its fl_free counts]. The sweep goes through
+# _bhv_p3_sweep, as P3-03.10's middle value and the store's four sweeps (P3-04.08's three, P3-04.13's) do, so a sum
+# that stops adding fails this line. A sweep of P3-04.08's that bypasses _bhv_p3_sweep is not seen while its clean
+# value is 0 (its first and third); P3-04.13's would print 0 blocks walked. Its detection prints poison's report line
+# to stderr, which run.sh does not compare (the line holds an address); the fl_free counts the block but prints
+# nothing, since poison reports a block once.
+fn _bhv_p3_redzone_control(): i64 {
+    var found = 0 - 1;
+    var atfree = 0 - 1;
+    var p = fl_alloc(100);
+    if (p != 0) {
+        store8(p + 100, 0);
+        var sw0 = BHV_P3_SWEPT;
+        _bhv_p3_sweep();
+        found = BHV_P3_SWEPT - sw0;
+        var v0 = fl_poison_violations();
+        _bhv_p3_free(p);
+        atfree = fl_poison_violations() - v0;
+    }
+    var d14 = "control, a byte written past a live block's end [found by a sweep, then at its fl_free]";
+    _bhv_p3_2("P3-03.14", d14, found, atfree);
+    return 0;
+}
+
+# ── the store ──
+
+# The probe's files, relative to the repository root.
+var BHV_P3_DB = "build/probes/p3_soak.patra";
+var BHV_P3_WAL = "build/probes/p3_soak.patra.wal";
+var BHV_P3_FD = "build/probes/p3_soak.fd";
+
+# Removes the probe's three files (a missing one gives an error, ignored).
+fn _bhv_p3_clean(): i64 {
+    xunlink(BHV_P3_DB);
+    xunlink(BHV_P3_WAL);
+    xunlink(BHV_P3_FD);
+    return 0;
+}
+
+# The descriptors 8 plain opens of p3_soak.fd get now, all open at once, into the 8 words at out (each then closed),
+# or an open's negative error. A system hands out the lowest free descriptor (Linux; a HANDLE value under wine, measured
+# alike), so a leaked descriptor above a freed one would not move a single open's number: it moves one of 8, as long as
+# a cycle holds fewer than 8 at once (the database's, its WAL's and a directory's for a sync).
+fn _bhv_p3_fds(out): i64 {
+    var k = 0;
+    while (k < 8) {
+        store64(out + k * 8, file_open(BHV_P3_FD, O_RDWR | O_CREAT, 420));
+        k = k + 1;
+    }
+    k = 0;
+    while (k < 8) {
+        var fd = load64(out + k * 8);
+        if (fd >= 0) { sys_close(fd); }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The 8 descriptors before the store's loop, and those of the last _bhv_p3_fds_same.
+var BHV_P3_FDS0: i64[8];
+var BHV_P3_FDS1: i64[8];
+
+# 1 when 8 plain opens now get the 8 descriptors they got before the store's loop (none of them an error), else 0.
+fn _bhv_p3_fds_same(): i64 {
+    _bhv_p3_fds(&BHV_P3_FDS1);
+    var k = 0;
+    while (k < 8) {
+        if (load64(&BHV_P3_FDS1 + k * 8) != load64(&BHV_P3_FDS0 + k * 8)) { return 0; }
+        if (load64(&BHV_P3_FDS0 + k * 8) < 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends the NUL-terminated s to the buffer buf at pos; returns the new pos.
+fn _bhv_p3_cat(buf, pos, s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        store8(buf + pos, load8(s + i));
+        pos = pos + 1;
+        i = i + 1;
+    }
+    store8(buf + pos, 0);
+    return pos;
+}
+
+# Appends n in decimal to the buffer buf at pos; returns the new pos.
+fn _bhv_p3_cat_dec(buf, pos, n): i64 {
+    var tmp[24];
+    fmt_int_buf(n, &tmp);
+    return _bhv_p3_cat(buf, pos, &tmp);
+}
+
+# The name cycle c writes: `p3-<c>`, into buf; returns its length.
+fn _bhv_p3_row_name(buf, c): i64 {
+    var n = _bhv_p3_cat(buf, 0, "p3-");
+    return _bhv_p3_cat_dec(buf, n, c);
+}
+
+# Store-cycle results: cycles whose statements all returned PATRA_OK and whose name read back; cycles that left no
+# WAL; cycles whose database had the first cycle's page count; the first cycle's descriptor and page count; cycles
+# whose descriptor was the first one's.
+var BHV_P3_ST_OK = 0;
+var BHV_P3_ST_WAL = 0;
+var BHV_P3_ST_NOWAL = 0;
+var BHV_P3_ST_PAGES = 0;
+var BHV_P3_ST_FD0 = 0 - 1;
+var BHV_P3_ST_PG0 = 0 - 1;
+var BHV_P3_ST_SAMEFD = 0;
+
+# While BHV_P3_UNF_ON is 1 (the store, from its setup's patra_open to the end of its measured cycles), the most blocks
+# _bhv_p3_unfilled() has counted, or -1 once it counted -1.
+var BHV_P3_UNF_ON = 0;
+var BHV_P3_UNF_MAX = 0;
+
+# While BHV_P3_UNF_ON is 1: counts the class-list blocks not all fill now and keeps the most. The store calls it after
+# each patra call, so a block written after its free is counted before a later call takes it again. Once a count is
+# -1 (a list that does not end) it counts no more: each walk of such a list takes 10,000,000 steps.
+fn _bhv_p3_unf_note(): i64 {
+    if (BHV_P3_UNF_ON != 1 || BHV_P3_UNF_MAX < 0) { return 0; }
+    var u = _bhv_p3_unfilled();
+    if (u < 0) {
+        BHV_P3_UNF_MAX = 0 - 1;
+        return 0;
+    }
+    if (u > BHV_P3_UNF_MAX) { BHV_P3_UNF_MAX = u; }
+    return 0;
+}
+
+# The count's control (poison mode, after the store's measured cycles, so outside BHV_P3_UNF_MAX): a 96-byte block from
+# fl_alloc, freed at once (fl_free fills its capacity and lists it), then a 0 word written over the last 8 bytes of its
+# capacity (lib/freelist.cyr's _fl_capacity, from the block's + 16), counted, put back and counted again. Stores [the
+# count's change with the word written, with it put back] at out, 1 0 when the count reads the capacity to its end, or
+# -1 -1 when poison mode is off (a block's capacity is then not where this looks), fl_alloc refuses, the freed block's
+# class word is not a class or the block does not head that class's list, where fl_free pushed it (found at the wrong
+# place), or a count reads -1.
+fn _bhv_p3_unf_control(out): i64 {
+    store64(out, 0 - 1);
+    store64(out + 8, 0 - 1);
+    if (fl_poison_active() != 1) { return 0; }
+    var p = fl_alloc(96);
+    if (p == 0) { return 0; }
+    fl_free(p);
+    var u0 = _bhv_p3_unfilled();
+    if (u0 < 0) { return 0; }
+    var blk = p - _FL_PHDR - _POISON_RZ;
+    var cls = load64(blk + 8);
+    if (cls < 0 || cls > 8) { return 0; }
+    if (load64(&_fl_heads + cls * 8) != blk) { return 0; }
+    var w = blk + 16 + _fl_capacity(blk) - 8;
+    var was = load64(w);
+    store64(w, 0);
+    var u1 = _bhv_p3_unfilled();
+    store64(w, was);
+    var u2 = _bhv_p3_unfilled();
+    if (u1 < 0 || u2 < 0) { return 0; }
+    store64(out, u1 - u0);
+    store64(out + 8, u2 - u0);
+    return 0;
+}
+
+# One store cycle, numbered c: open, a transaction that renames row 1 `p3-<c>`, a SELECT that reads it back, close
+# (control 3 keeps the handle open instead). Up to the end of the measured cycles, the class lists are checked for a
+# block written after its free after each patra call (_bhv_p3_unf_note).
+fn _bhv_p3_store_cycle(c): i64 {
+    var db = patra_open(BHV_P3_DB);
+    if (db == 0) { return 0; }
+    _bhv_p3_unf_note();
+    var fd = _db_fd(db);
+    if (BHV_P3_ST_FD0 < 0) { BHV_P3_ST_FD0 = fd; }
+    if (fd == BHV_P3_ST_FD0) { BHV_P3_ST_SAMEFD = BHV_P3_ST_SAMEFD + 1; }
+    var name[32];
+    var nl = _bhv_p3_row_name(&name, c);
+    var sql[96];
+    var n = _bhv_p3_cat(&sql, 0, "UPDATE p3 SET name = '");
+    n = _bhv_p3_cat(&sql, n, &name);
+    _bhv_p3_cat(&sql, n, "' WHERE id = 1");
+    var ok = 1;
+    if (patra_begin(db) != PATRA_OK) { ok = 0; }
+    _bhv_p3_unf_note();
+    if (patra_exec(db, &sql) != PATRA_OK) { ok = 0; }
+    _bhv_p3_unf_note();
+    if (file_exists(BHV_P3_WAL) == 1) { BHV_P3_ST_WAL = BHV_P3_ST_WAL + 1; }
+    if (patra_commit(db) != PATRA_OK) { ok = 0; }
+    _bhv_p3_unf_note();
+    if (file_exists(BHV_P3_WAL) == 0) { BHV_P3_ST_NOWAL = BHV_P3_ST_NOWAL + 1; }
+    var rs = patra_query(db, "SELECT name FROM p3 WHERE id = 1");
+    _bhv_p3_unf_note();
+    if (patra_result_count(rs) != 1) { ok = 0; }
+    if (patra_result_count(rs) == 1) {
+        if (patra_result_get_str_len(rs, 0, 0) != nl) { ok = 0; }
+        if (patra_result_get_str_len(rs, 0, 0) == nl && memeq(patra_result_get_str(rs, 0, 0), &name, nl) == 0) {
+            ok = 0;
+        }
+    }
+    patra_result_free(rs);
+    _bhv_p3_unf_note();
+    var pages = load64(_db_hdr(db) + HDR_PGCOUNT);
+    if (BHV_P3_ST_PG0 < 0) { BHV_P3_ST_PG0 = pages; }
+    if (pages == BHV_P3_ST_PG0) { BHV_P3_ST_PAGES = BHV_P3_ST_PAGES + 1; }
+    if (BHV_P3_DROP == 3) {
+        _bhv_p3_keep(db);
+    } else {
+        if (patra_close(db) != PATRA_OK) { ok = 0; }
+    }
+    _bhv_p3_unf_note();
+    BHV_P3_ST_OK = BHV_P3_ST_OK + ok;
+    return 0;
+}
+
+# Runs store cycles first .. first + n - 1, counting each result afresh.
+fn _bhv_p3_store_run(first, n): i64 {
+    BHV_P3_ST_OK = 0;
+    BHV_P3_ST_WAL = 0;
+    BHV_P3_ST_NOWAL = 0;
+    BHV_P3_ST_PAGES = 0;
+    BHV_P3_ST_SAMEFD = 0;
+    var c = first;
+    while (c < first + n) {
+        _bhv_p3_store_cycle(c);
+        c = c + 1;
+    }
+    return 0;
+}
+
+# The page-buffer control (poison mode, after the store's measured cycles): sweeps once, then takes a buffer from
+# patra's slab with pg_alloc (the slab's top, one the poisoned setup made), changes the first byte past its 4,096 (its
+# trailing redzone's), sweeps, puts the byte back, sweeps again and gives the buffer back with pg_free, so the slab is
+# as it was. Prints [damage found, found with the byte changed, found with it put back]; the second sweep's detection
+# prints poison's report line to stderr.
+fn _bhv_p3_page_control(): i64 {
+    var sw0 = BHV_P3_SWEPT;
+    _bhv_p3_sweep();
+    var before = BHV_P3_SWEPT - sw0;
+    var found = 0 - 1;
+    var after = 0 - 1;
+    var pb = pg_alloc();
+    if (pb != 0) {
+        var was = load8(pb + PAGE_SIZE);
+        store8(pb + PAGE_SIZE, was ^ 255);
+        sw0 = BHV_P3_SWEPT;
+        _bhv_p3_sweep();
+        found = BHV_P3_SWEPT - sw0;
+        store8(pb + PAGE_SIZE, was);
+        sw0 = BHV_P3_SWEPT;
+        _bhv_p3_sweep();
+        after = BHV_P3_SWEPT - sw0;
+        pg_free(pb);
+    }
+    var d08 = "sweeps after the measured cycles [damage found; then a byte past a slab page buffer's end; put back]";
+    _bhv_p3_3("P3-04.08", d08, before, found, after);
+    return 0;
+}
+
+# The store's control, run poisoned as the store's cycles are: patra_close skipped in each of 4 cycles, measured, then
+# the kept handles closed. It runs only when the measured cycles were clean (every statement PATRA_OK and no WAL left):
+# a kept handle whose transaction is still open holds the file's lock, and the next cycle's patra_begin would wait for
+# it forever (measured in scratch with patra_commit dropped: run.sh's 600 s timeout), so then its four lines print -1.
+# After the repair, a sweep and fl_poison_violations() less viol (its reading after the measured cycles) check the
+# redzones of what the control's cycles and the repair used: the page buffers back on the slab are swept, and the WAL
+# before-images, plan_refs and handles fl_free checks when it frees them.
+fn _bhv_p3_store_control(viol): i64 {
+    var d10 = "control, patra_close skipped in 4 cycles: descriptors [opens given the first fd, 8 plain opens same]";
+    var d11 = "that control's blocks [live list growth, page slab's, class-list blocks gained, bytes bumped]";
+    var d12 = "the control repaired [handles closed with PATRA_OK, 8 plain opens same, live list growth, slab's]";
+    var d13 = "redzones after that repair [damage a sweep finds, blocks it walked, violations at fl_free since .07]";
+    if (BHV_P3_ST_OK != BHV_P3_STORE_MEAS || BHV_P3_ST_NOWAL != BHV_P3_STORE_MEAS) {
+        _bhv_p3_2("P3-04.10", d10, 0 - 1, 0 - 1);
+        _bhv_p3_4("P3-04.11", d11, 0 - 1, 0 - 1, 0 - 1, 0 - 1);
+        _bhv_p3_4("P3-04.12", d12, 0 - 1, 0 - 1, 0 - 1, 0 - 1);
+        _bhv_p3_3("P3-04.13", d13, 0 - 1, 0 - 1, 0 - 1);
+        return 0;
+    }
+    _bhv_p3_snap(&BHV_P3_S0);
+    BHV_P3_DROP = 3;
+    _bhv_p3_store_run(BHV_P3_STORE_WARM + BHV_P3_STORE_MEAS, 4);
+    BHV_P3_DROP = 0;
+    _bhv_p3_snap(&BHV_P3_S1);
+    var same2 = _bhv_p3_fds_same();
+    var closed = 0;
+    var i = 0;
+    while (i < BHV_P3_NKEPT) {
+        if (patra_close(load64(&BHV_P3_KEPT + i * 8)) == PATRA_OK) { closed = closed + 1; }
+        i = i + 1;
+    }
+    BHV_P3_NKEPT = 0;
+    _bhv_p3_2("P3-04.10", d10, BHV_P3_ST_SAMEFD, same2);
+    _bhv_p3_4("P3-04.11", d11, _bhv_p3_live_delta(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_slab_delta(&BHV_P3_S0, &BHV_P3_S1),
+      _bhv_p3_lists_delta(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1));
+    var same3 = _bhv_p3_fds_same();
+    _bhv_p3_snap(&BHV_P3_S1);
+    _bhv_p3_4("P3-04.12", d12, closed, same3, _bhv_p3_live_delta(&BHV_P3_S0, &BHV_P3_S1),
+      _bhv_p3_slab_delta(&BHV_P3_S0, &BHV_P3_S1));
+    var atfree = fl_poison_violations() - viol;
+    var sw0 = BHV_P3_SWEPT;
+    var wk0 = BHV_P3_WALKED;
+    _bhv_p3_sweep();
+    _bhv_p3_3("P3-04.13", d13, BHV_P3_SWEPT - sw0, BHV_P3_WALKED - wk0, atfree);
+    return 0;
+}
+
+# The descriptor a single plain open of p3_soak.fd gets now (closed again at once), or the open's negative error.
+fn _bhv_p3_fd1(): i64 {
+    var fd = file_open(BHV_P3_FD, O_RDWR | O_CREAT, 420);
+    if (fd >= 0) { sys_close(fd); }
+    return fd;
+}
+
+# The descriptors' control: in each of 4 cycles two plain opens, the first closed again and the second kept
+# (wal_commit's pattern, its close dropped), then [a single open gets the number it got before, 8 opens get theirs];
+# then the kept descriptors closed and the 8 checked again.
+fn _bhv_p3_fd_control(): i64 {
+    var one0 = _bhv_p3_fd1();
+    var i = 0;
+    while (i < 4) {
+        var a = file_open(BHV_P3_FD, O_RDWR | O_CREAT, 420);
+        var b = file_open(BHV_P3_FD, O_RDWR | O_CREAT, 420);
+        if (a >= 0) { sys_close(a); }
+        _bhv_p3_keep(b);
+        i = i + 1;
+    }
+    var one = 0;
+    if (_bhv_p3_fd1() == one0) { one = 1; }
+    var eight = _bhv_p3_fds_same();
+    i = 0;
+    while (i < BHV_P3_NKEPT) {
+        var fd = load64(&BHV_P3_KEPT + i * 8);
+        if (fd >= 0) { sys_close(fd); }
+        i = i + 1;
+    }
+    BHV_P3_NKEPT = 0;
+    var d14 = "control, a descriptor kept above one closed in 4 cycles [1 open's number as before, 8 opens' as before]";
+    _bhv_p3_2("P3-04.14", d14, one, eight);
+    var d15 = "that control repaired: its descriptors closed, 8 opens get the 8 before the loop [same]";
+    _bhv_p3_1("P3-04.15", d15, _bhv_p3_fds_same());
+    return 0;
+}
+
+# The store soak, its setup, its cycles and its patra_close control under fl_poison_enable(), so every block patra takes
+# from the freelist sits on the live list with its redzones until it is freed: its large ones, and its page buffers,
+# which the slab never frees. From the setup's patra_open to the end of the measured cycles, the class lists are checked
+# after each patra call for a block written after its free (_bhv_p3_unf_note; P3-04.05), and then a word written into a
+# freed block shows that the count sees one (_bhv_p3_unf_control). fl_poison_violations() counts from patra_init on;
+# P3-04.07 reads it after the measured cycles, and P3-04.13 its growth since then after the patra_close control's
+# repair. The descriptor control and the clean-up run plain.
+fn _bhv_p3_store(): i64 {
+    fl_poison_enable();
+    fl_poison_reset();
+    var init = patra_init();
+    var db = patra_open(BHV_P3_DB);
+    var made = 0;
+    BHV_P3_UNF_MAX = 0;
+    BHV_P3_UNF_ON = 1;
+    if (db != 0) {
+        _bhv_p3_unf_note();
+        if (patra_exec(db, "CREATE TABLE p3 (id INT, name STR)") == PATRA_OK) { made = made + 1; }
+        _bhv_p3_unf_note();
+        if (patra_exec(db, "INSERT INTO p3 VALUES (1, 'p3-start')") == PATRA_OK) { made = made + 1; }
+        _bhv_p3_unf_note();
+        if (patra_close(db) == PATRA_OK) { made = made + 1; }
+        _bhv_p3_unf_note();
+    }
+    var d01 = "patra_init(), then CREATE TABLE, INSERT and patra_close() returning PATRA_OK [result, count]";
+    _bhv_p3_2("P3-04.01", d01, init, made);
+    _bhv_p3_fds(&BHV_P3_FDS0);
+    var live0 = _poison_fl_n;
+    var slab0 = _bhv_p3_slab();
+    _bhv_p3_store_run(0, BHV_P3_STORE_WARM);
+    _bhv_p3_snap(&BHV_P3_S0);
+    _bhv_p3_store_run(BHV_P3_STORE_WARM, BHV_P3_STORE_MEAS);
+    _bhv_p3_snap(&BHV_P3_S1);
+    BHV_P3_UNF_ON = 0;
+    var viol = fl_poison_violations();
+    var uc[16];
+    _bhv_p3_unf_control(&uc);
+    var same = _bhv_p3_fds_same();
+    var grow = load64(&BHV_P3_S1 + 16) - load64(&BHV_P3_S0 + 16);
+    var d02 = "poisoned store cycles [warm-up, measured; the warm-up's live list growth, page slab's]";
+    _bhv_p3_4("P3-04.02", d02, BHV_P3_STORE_WARM, BHV_P3_STORE_MEAS, load64(&BHV_P3_S0 + 24) - live0,
+      load64(&BHV_P3_S0 + 104) - slab0);
+    var d03 = "measured cycles [all PATRA_OK and read back, a WAL in the transaction, none after, pages same]";
+    _bhv_p3_4("P3-04.03", d03, BHV_P3_ST_OK, BHV_P3_ST_WAL, BHV_P3_ST_NOWAL, BHV_P3_ST_PAGES);
+    var d04 = "the global heap's growth over the measured cycles, alloc_used() [bytes, per cycle, remainder]";
+    _bhv_p3_3("P3-04.04", d04, grow, grow / BHV_P3_STORE_MEAS, grow % BHV_P3_STORE_MEAS);
+    var d05 = "class lists [same after the cycles; most unfilled after a patra call; freed block written, put back]";
+    _bhv_p3_4("P3-04.05", d05, _bhv_p3_lists_same(&BHV_P3_S0, &BHV_P3_S1), BHV_P3_UNF_MAX, load64(&uc),
+      load64(&uc + 8));
+    _bhv_p3_2("P3-04.06", "the freelist arena over the measured cycles [same chunk, bytes bumped]",
+      _bhv_p3_same_chunk(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_bumped(&BHV_P3_S0, &BHV_P3_S1));
+    var d07 = "the poisoned store [live list and page slab growth over the measured cycles, fl_poison_violations()]";
+    _bhv_p3_3("P3-04.07", d07, _bhv_p3_live_delta(&BHV_P3_S0, &BHV_P3_S1), _bhv_p3_slab_delta(&BHV_P3_S0, &BHV_P3_S1),
+      viol);
+    _bhv_p3_page_control();
+    var d09 = "descriptors [measured opens given the first cycle's, 8 plain opens after the loop the 8 before]";
+    _bhv_p3_2("P3-04.09", d09, BHV_P3_ST_SAMEFD, same);
+    _bhv_p3_store_control(viol);
+    fl_poison_disable();
+    _bhv_p3_fd_control();
+    _bhv_p3_clean();
+    var d16 = "the probe's files left after the clean-up [database, WAL, p3_soak.fd]";
+    _bhv_p3_3("P3-04.16", d16, file_exists(BHV_P3_DB), file_exists(BHV_P3_WAL), file_exists(BHV_P3_FD));
+    return 0;
+}
+
+# Every soak, in order.
+fn main(): i64 {
+    alloc_init();
+    #ifdef P3_LONG
+    BHV_P3_MEAS = BHV_P3_MEAS * 1000;
+    BHV_P3_STORE_MEAS = BHV_P3_STORE_MEAS * 100;
+    #endif
+    _bhv_p3_clean();
+    _bhv_p3_soak(1);
+    _bhv_p3_soak(2);
+    _bhv_p3_poison();
+    _bhv_p3_store();
+    return 0;
+}
+
+var BHV_P3_RC = main();
+sys_exit_group(BHV_P3_RC);

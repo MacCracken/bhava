@@ -1,0 +1,881 @@
+# Probe 12 (port plan §5 step 9, P12; D5, D8, ADRs 008 and 013; port-parity.md §14.6): the seven bridge siblings and
+# patra, vendored into lib/ by `cyrius deps --features <all eight>` and pinned by commit in cyrius.lock, compose with
+# bhava's math layer and link into one program, as [lib.full] will hold them (M10). p12_bundles.features names the eight
+# features, so run.sh builds this file with `cyrius build --features instinct,psychology,sociology,physiology,
+# microbiology,neuroscience,atomic_time,store` on every target, which prepends lib/jantu.cyr, bodh, sangha, sharira,
+# jivanu, mastishk, tanmatra and patra and the stdlib leaves they include; the file itself includes [lib]'s shared files
+# in their order, as p11_curves.cyr does.
+#
+# It names every sibling item 2.1.0's bridge modules name outside their test modules (rust-old/src/compat.rs for
+# jantu, psychology.rs for bodh, sociology.rs for sangha, physiology.rs for sharira, microbiology.rs for jivanu,
+# neuroscience.rs for mastishk, read as text): it calls each sibling function, constructor and method a bridge body
+# calls (jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4: 34 calls), reads or writes each struct field a body names
+# (52), and prints each enum member a body names (41), the two bodh members only the doc examples name
+# (BasicEmotion::Happiness, AttributionType::External), and sangha's DUNBAR_LAYERS. A call takes the bridge's doc
+# example's inputs, the first call of the example where it has several, as the bridge hands them to the sibling (its
+# clamps, which leave these inputs unchanged, and its f32-to-f64 widenings, applied); where a body maps its input to
+# several members (regulation_effectiveness), each is called. A line's label says what it was given.
+# atomic_time.rs (tanmatra) calls only TimeContext's effective_elapsed_s, multiplier, is_paused and
+# is_real_time, and tanmatra 2.0.2 does not port TimeContext (its roadmap defers it, with SimulationClock, until bhava
+# ports: tanmatra/docs/development/roadmap.md), so P12-07 calls two of tanmatra's own bridge functions instead and the
+# bundle is linked and run all the same. For patra it makes the calls ADR 013's BhvPatraStore makes (decisions 5 and 7:
+# patra_initialized, patra_init, a bound INSERT inside patra_begin / patra_commit, a bound SELECT). So the gate fails
+# when a vendored bundle stops composing with another or with bhava's names, when a sibling item the bridges name is
+# renamed or dropped (the build fails on the missing name), or when a call returns other bits on one target.
+# scripts/p12_names.py checks the names behind it (§14.6). No value is held to a model: the bridges' rows against their
+# Python models are M10's.
+#
+# Every line is `P12-<gg>.<nn> <sibling> <what> = <value>`, sent with one write, so a run that stops early (wine can
+# stop writing and still exit 0) loses whole lines, which run.sh counts. <what> is a call, a field or a list of enum
+# members. A value is one or more of: `f64 0x<16 hex digits> ...` or `f32 0x<8 hex digits> ...` (bit patterns),
+# `int <signed decimal> ...` (codes, indices, flags or enum members, in the order <what> names them), `ok` or
+# `err int <code>` before a Result's payload, and `text "<bytes>"`. The groups:
+#   P12-01  jantu 2.0.1 (compat.rs): HierarchyPosition::value, dominant_instinct, StimulusResponse::response_multiplier;
+#           the fields Instinct's priority and instinct_type, StressState's acute, chronic and resilience, MemoryTrace's
+#           valence and strength, BehavioralGenome's four genotypes, Signal's intensity, honesty and function; and the
+#           ThreatResponse, InstinctType, contagion EmotionalState and SignalFunction members the bridge matches;
+#   P12-02  bodh 2.0.1 (psychology.rs): Affect::new and its fields, classify_emotion, appraise (AppraisalDimensions'
+#           five fields), RegulationStrategy::effectiveness of its three members, cronbachs_alpha,
+#           base_level_activation (ChunkHistory), retrieval_probability (noise 0.4, as the bridge passes),
+#           cognitive_load, yerkes_dodson, mood_congruent_bias (weight 0.5) and kelley_attribution (CovariationInfo);
+#           02.03 and 02.15 print BasicEmotion::Happiness and AttributionType::External beside the results the doc
+#           examples match them with;
+#   P12-03  sangha 2.0.1 (sociology.rs): EmotionalState::new, HatfieldConfig::new, hatfield_contagion_step and the
+#           states' valence, mood_propagation, contagion_threshold, SocialNetwork::new, add_edge,
+#           clustering_coefficient, DUNBAR_LAYERS, conformity_threshold, social_proof_weight, social_loafing,
+#           groupthink_risk, the AggregationMethod members, wisdom_of_crowds, CoalitionGame::new, shapley_value and its
+#           values; an adjacency list is an SngAdjacency, built with sng_adjacency_new and sng_adjacency_push;
+#   P12-04  sharira 2.1.1 (physiology.rs): bridge::body_mass_to_bmr and the GaitType members gait_emotional_valence
+#           matches;
+#   P12-05  jivanu 2.0.2 (microbiology.rs): r_naught, herd_immunity_threshold, cardinal_temperature and emax_model;
+#   P12-06  mastishk 2.0.1 (neuroscience.rs): brain_mood_modifiers(&BrainState::default()), every doc example's call,
+#           and each of the 24 BrainMoodEffect fields the bridge reads (of its 28; it does not read burnout,
+#           action_drive, habit_level or motor_quality);
+#   P12-07  tanmatra 2.0.2: utc_date_to_tai_offset and tai_to_utc_seconds, in place of TimeContext (above);
+#   P12-08  patra 1.16.6 (ADR 013): one profile document saved and loaded through a store file,
+#           build/probes/p12_bundles.patra, removed first and last; no line prints a handle (an address);
+#   P12-09  bhava's math layer in the same program: _bhv_cr_expf and _bhv64_cr_exp.
+# The build prints one warning on every target, the compiler's advisory `warning: large static data (<N> bytes)`: the
+# eight bundles' static data passes cyrius 6.7.18's line of 131,072 bytes (`_warn_large_static`,
+# src/frontend/parse/fn/def.cyr at the tag), as [lib.full]'s will (plan §1.2 row 14, L10), and CLAUDE.md accepts it in
+# [lib.full] builds only. run.sh takes this probe for one, its .features naming every feature, so it lets that one line
+# pass, counts any other warning, and prints N, each target's own (measured at M0 part 3b: §14.6). bhava's math layer
+# with physiology alone, or with neuroscience alone, passes the line too (§14.6).
+#
+#   bash scripts/probes/run.sh p12_bundles       # the three targets, one at a time, against p12_bundles.expected
+#   cyrius deps --features instinct,psychology,sociology,physiology,microbiology,neuroscience,atomic_time,store
+#   cyrius build --features instinct,psychology,sociology,physiology,microbiology,neuroscience,atomic_time,store \
+#       scripts/probes/p12_bundles.cyr build/probes/p12_bundles && ./build/probes/p12_bundles
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+# The line being built, 256 bytes, sent with one write.
+var BHV_P12_LINE: u8[256];
+var BHV_P12_LEN = 0;
+
+# ── the line ──
+
+# Appends one byte c unless the line holds 248 already, so the newline always fits.
+fn _bhv_p12_byte(c): i64 {
+    if (BHV_P12_LEN >= 248) { return 0; }
+    store8(&BHV_P12_LINE + BHV_P12_LEN, c);
+    BHV_P12_LEN = BHV_P12_LEN + 1;
+    return 0;
+}
+
+# Appends the NUL-terminated text s to the line; a long text is cut at 248 bytes, never overflows.
+fn _bhv_p12_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        _bhv_p12_byte(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends the nd low hex digits of v, lowercase, most significant first.
+fn _bhv_p12_hex(v, nd): i64 {
+    var k = nd - 1;
+    while (k >= 0) {
+        var d = (v >> (k * 4)) & 0xF;
+        var c = 48 + d;
+        if (d >= 10) { c = 87 + d; }
+        _bhv_p12_byte(c);
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Starts a line with `P12-<g>.<n> <who> <what> =`, g and n in 2 decimal digits.
+fn _bhv_p12_open(g, n, who, what): i64 {
+    BHV_P12_LEN = 0;
+    var tmp[24];
+    _bhv_p12_put("P12-");
+    if (g < 10) { _bhv_p12_put("0"); }
+    fmt_int_buf(g, &tmp);
+    _bhv_p12_put(&tmp);
+    _bhv_p12_put(".");
+    if (n < 10) { _bhv_p12_put("0"); }
+    fmt_int_buf(n, &tmp);
+    _bhv_p12_put(&tmp);
+    _bhv_p12_put(" ");
+    _bhv_p12_put(who);
+    _bhv_p12_put(" ");
+    _bhv_p12_put(what);
+    _bhv_p12_put(" =");
+    return 0;
+}
+
+# Ends the line with a newline and writes it with one write.
+fn _bhv_p12_close(): i64 {
+    store8(&BHV_P12_LINE + BHV_P12_LEN, 10);
+    file_write(STDOUT, &BHV_P12_LINE, BHV_P12_LEN + 1);
+    return 0;
+}
+
+# Appends ` 0x<16 hex digits>`, a binary64's bit pattern given as a word.
+fn _bhv_p12_more_f64w(bits): i64 {
+    _bhv_p12_put(" 0x");
+    _bhv_p12_hex(bits, 16);
+    return 0;
+}
+
+# Appends ` f64 0x<16 hex digits>`, a binary64's bit pattern given as a word.
+fn _bhv_p12_f64w(bits): i64 {
+    _bhv_p12_put(" f64");
+    _bhv_p12_more_f64w(bits);
+    return 0;
+}
+
+# Appends ` f64 0x<16 hex digits>` for x.
+fn _bhv_p12_f64(x: f64): i64 {
+    _bhv_p12_f64w(load64(&x));
+    return 0;
+}
+
+# Appends ` 0x<16 hex digits>` for x, after an `f64` value.
+fn _bhv_p12_more_f64(x: f64): i64 {
+    _bhv_p12_more_f64w(load64(&x));
+    return 0;
+}
+
+# Appends ` 0x<8 hex digits>` for x, after an `f32` value.
+fn _bhv_p12_more_f32(x: f32): i64 {
+    _bhv_p12_put(" 0x");
+    _bhv_p12_hex(load32(&x), 8);
+    return 0;
+}
+
+# Appends ` f32 0x<8 hex digits>` for x.
+fn _bhv_p12_f32(x: f32): i64 {
+    _bhv_p12_put(" f32");
+    _bhv_p12_more_f32(x);
+    return 0;
+}
+
+# Appends ` <n>`, n in signed decimal, after an `int` value.
+fn _bhv_p12_more_int(n): i64 {
+    var tmp[24];
+    _bhv_p12_put(" ");
+    fmt_int_buf(n, &tmp);
+    _bhv_p12_put(&tmp);
+    return 0;
+}
+
+# Appends ` int <n>`, n in signed decimal.
+fn _bhv_p12_int(n): i64 {
+    _bhv_p12_put(" int");
+    _bhv_p12_more_int(n);
+    return 0;
+}
+
+# Appends ` ok` for a Result's Ok tag, else ` err int <payload>`; returns 1 for Ok, else 0.
+fn _bhv_p12_tag(t, v): i64 {
+    if (is_ok(t)) {
+        _bhv_p12_put(" ok");
+        return 1;
+    }
+    _bhv_p12_put(" err");
+    _bhv_p12_int(v);
+    return 0;
+}
+
+# One line: an f64 result.
+fn _bhv_p12_line_f64(g, n, who, what, x: f64): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_f64(x);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: two f64 results.
+fn _bhv_p12_line_f64x2(g, n, who, what, x: f64, y: f64): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_f64(x);
+    _bhv_p12_more_f64(y);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: an f32 result.
+fn _bhv_p12_line_f32(g, n, who, what, x: f32): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_f32(x);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: an integer result.
+fn _bhv_p12_line_int(g, n, who, what, v): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_int(v);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: the first count words at words, as one `int` value (enum members, codes).
+fn _bhv_p12_line_ints(g, n, who, what, words, count): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_int(load64(words));
+    var k = 1;
+    while (k < count) {
+        _bhv_p12_more_int(load64(words + k * 8));
+        k = k + 1;
+    }
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: a Result whose Ok payload is a binary64's bits.
+fn _bhv_p12_line_rf64(g, n, who, what, t, v): i64 {
+    _bhv_p12_open(g, n, who, what);
+    if (_bhv_p12_tag(t, v) == 1) { _bhv_p12_f64w(v); }
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: a Result whose Ok payload is an integer.
+fn _bhv_p12_line_rint(g, n, who, what, t, v): i64 {
+    _bhv_p12_open(g, n, who, what);
+    if (_bhv_p12_tag(t, v) == 1) { _bhv_p12_int(v); }
+    _bhv_p12_close();
+    return 0;
+}
+
+# ── P12-01: jantu (compat.rs) ──
+
+# Every jantu item compat.rs names: three calls, five types' fields and four enums' members.
+fn _bhv_p12_jantu(): i64 {
+    var who = "jantu";
+    # dominance_from_rank's doc example: HierarchyPosition::new(0.9).
+    var hp: JntHierarchyPosition;
+    var rank: f32 = f32_from(0.9);
+    jnt_hierarchy_position_new(&hp, rank);
+    var hv: f32 = jnt_hierarchy_position_value(&hp);
+    _bhv_p12_line_f32(1, 1, who, "jnt_hierarchy_position_value(new(0.9))", hv);
+
+    # instinct_layer_score's doc example: [fear], fear's drive 0.9 and its priority updated.
+    var arr: JntInstinct[1];
+    var one: *JntInstinct = &arr;
+    jnt_instinct_new(one, JNT_INSTINCT_TYPE_FEAR);
+    var d: JntDriveLevel;
+    var dv: f32 = f32_from(0.9);
+    jnt_drive_level_new(&d, dv);
+    one.drive = d;
+    jnt_instinct_update_priority(one);
+    var best = jnt_dominant_instinct(one, 1);
+    _bhv_p12_line_int(1, 2, who, "jnt_dominant_instinct([fear 0.9], 1)", best);
+    var win: *JntInstinct = one + best;
+    var pr: f32 = win.priority;
+    _bhv_p12_line_f32(1, 3, who, "the dominant instinct's priority", pr);
+    _bhv_p12_line_int(1, 4, who, "its instinct_type", win.instinct_type);
+
+    # reactivity_from_habituation's doc example: twenty exposures at 0.3 under the default parameters.
+    var sr: JntStimulusResponse;
+    var par: JntHabituationParams;
+    jnt_stimulus_response_new(&sr);
+    jnt_habituation_params_default(&par);
+    var i3: f32 = f32_from(0.3);
+    var k = 0;
+    while (k < 20) {
+        jnt_stimulus_response_expose(&sr, i3, &par);
+        k = k + 1;
+    }
+    var rm: f32 = jnt_stimulus_response_response_multiplier(&sr);
+    _bhv_p12_line_f32(1, 5, who, "jnt_stimulus_response_response_multiplier(20 exposures at 0.3)", rm);
+
+    # load_from_stress's doc example: ten stressors of 0.8 from a fresh state.
+    var st: JntStressState;
+    jnt_stress_state_new(&st);
+    var s8: f32 = f32_from(0.8);
+    k = 0;
+    while (k < 10) {
+        jnt_stress_state_apply_stressor(&st, s8);
+        k = k + 1;
+    }
+    var acute: f32 = st.acute;
+    var chronic: f32 = st.chronic;
+    var res: f32 = st.resilience;
+    _bhv_p12_line_f32(1, 6, who, "JntStressState.acute after 10 apply_stressor(0.8)", acute);
+    _bhv_p12_line_f32(1, 7, who, "JntStressState.chronic", chronic);
+    _bhv_p12_line_f32(1, 8, who, "JntStressState.resilience", res);
+
+    # actr_seed_from_memory's doc example: MemoryTrace::new(MemoryType::Threat, 0.9, -0.8).
+    var mt: JntMemoryTrace;
+    var ms: f32 = f32_from(0.9);
+    var mv: f32 = f32_from(-0.8);
+    jnt_memory_trace_new(&mt, JNT_MEMORY_TYPE_THREAT, ms, mv);
+    var mtv: f32 = mt.valence;
+    var mts: f32 = mt.strength;
+    _bhv_p12_line_f32(1, 9, who, "JntMemoryTrace(THREAT, 0.9, -0.8).valence", mtv);
+    _bhv_p12_line_f32(1, 10, who, "JntMemoryTrace.strength", mts);
+
+    # trait_seeds_from_genome's doc example: (genotype, heritability) of aggression, boldness, sociability, activity
+    # and exploration; the bridge reads four genotypes.
+    var g: JntBehavioralGenome;
+    var ht: JntHeritableTrait;
+    var a1: f32 = f32_from(0.3);
+    var a2: f32 = f32_from(0.4);
+    jnt_heritable_trait_new(&ht, a1, a2);
+    g.aggression = ht;
+    a1 = f32_from(0.8);
+    a2 = f32_from(0.35);
+    jnt_heritable_trait_new(&ht, a1, a2);
+    g.boldness = ht;
+    a1 = f32_from(0.9);
+    a2 = f32_from(0.3);
+    jnt_heritable_trait_new(&ht, a1, a2);
+    g.sociability = ht;
+    a1 = f32_from(0.5);
+    a2 = f32_from(0.45);
+    jnt_heritable_trait_new(&ht, a1, a2);
+    g.activity = ht;
+    a1 = f32_from(0.7);
+    a2 = f32_from(0.3);
+    jnt_heritable_trait_new(&ht, a1, a2);
+    g.exploration = ht;
+    var ga: f32 = g.aggression.genotype;
+    var gb: f32 = g.boldness.genotype;
+    var gs: f32 = g.sociability.genotype;
+    var ge: f32 = g.exploration.genotype;
+    _bhv_p12_line_f32(1, 11, who, "JntBehavioralGenome.aggression.genotype", ga);
+    _bhv_p12_line_f32(1, 12, who, "JntBehavioralGenome.boldness.genotype", gb);
+    _bhv_p12_line_f32(1, 13, who, "JntBehavioralGenome.sociability.genotype", gs);
+    _bhv_p12_line_f32(1, 14, who, "JntBehavioralGenome.exploration.genotype", ge);
+
+    # mood_from_signal's doc example: Signal::new(SignalModality::Acoustic, SignalFunction::Alarm, 0.9).
+    var sig: JntSignal;
+    var si: f32 = f32_from(0.9);
+    jnt_signal_new(&sig, JNT_SIGNAL_MODALITY_ACOUSTIC, JNT_SIGNAL_FUNCTION_ALARM, si);
+    var sgi: f32 = sig.intensity;
+    var sgh: f32 = sig.honesty;
+    _bhv_p12_open(1, 15, who, "JntSignal(ACOUSTIC, ALARM, 0.9)'s intensity and honesty");
+    _bhv_p12_f32(sgi);
+    _bhv_p12_more_f32(sgh);
+    _bhv_p12_close();
+    _bhv_p12_line_int(1, 16, who, "its function", sig.function);
+
+    # The members each match names, in the bridge's order.
+    var m: i64[5];
+    m[0] = JNT_THREAT_RESPONSE_FIGHT;
+    m[1] = JNT_THREAT_RESPONSE_FLIGHT;
+    m[2] = JNT_THREAT_RESPONSE_FREEZE;
+    m[3] = JNT_THREAT_RESPONSE_FAWN;
+    _bhv_p12_line_ints(1, 17, who, "JNT_THREAT_RESPONSE_{FIGHT, FLIGHT, FREEZE, FAWN}", &m, 4);
+    m[0] = JNT_INSTINCT_TYPE_FEAR;
+    m[1] = JNT_INSTINCT_TYPE_AGGRESSION;
+    m[2] = JNT_INSTINCT_TYPE_HUNGER;
+    m[3] = JNT_INSTINCT_TYPE_THIRST;
+    m[4] = JNT_INSTINCT_TYPE_CURIOSITY;
+    _bhv_p12_line_ints(1, 18, who, "JNT_INSTINCT_TYPE_{FEAR, AGGRESSION, HUNGER, THIRST, CURIOSITY}", &m, 5);
+    m[0] = JNT_INSTINCT_TYPE_SOCIAL;
+    m[1] = JNT_INSTINCT_TYPE_NURTURING;
+    m[2] = JNT_INSTINCT_TYPE_REPRODUCTION;
+    m[3] = JNT_INSTINCT_TYPE_REST;
+    _bhv_p12_line_ints(1, 19, who, "JNT_INSTINCT_TYPE_{SOCIAL, NURTURING, REPRODUCTION, REST}", &m, 4);
+    m[0] = JNT_EMOTIONAL_STATE_FEAR;
+    m[1] = JNT_EMOTIONAL_STATE_AGGRESSION;
+    m[2] = JNT_EMOTIONAL_STATE_CALM;
+    m[3] = JNT_EMOTIONAL_STATE_EXCITEMENT;
+    _bhv_p12_line_ints(1, 20, who, "JNT_EMOTIONAL_STATE_{FEAR, AGGRESSION, CALM, EXCITEMENT}", &m, 4);
+    m[0] = JNT_SIGNAL_FUNCTION_ALARM;
+    m[1] = JNT_SIGNAL_FUNCTION_MATING_CALL;
+    m[2] = JNT_SIGNAL_FUNCTION_TERRITORIAL_DISPLAY;
+    m[3] = JNT_SIGNAL_FUNCTION_SUBMISSION;
+    _bhv_p12_line_ints(1, 21, who, "JNT_SIGNAL_FUNCTION_{ALARM, MATING_CALL, TERRITORIAL_DISPLAY, SUBMISSION}", &m, 4);
+    m[0] = JNT_SIGNAL_FUNCTION_THREAT;
+    m[1] = JNT_SIGNAL_FUNCTION_BEGGING;
+    m[2] = JNT_SIGNAL_FUNCTION_CONTACT;
+    m[3] = JNT_SIGNAL_FUNCTION_FOOD_CALL;
+    _bhv_p12_line_ints(1, 22, who, "JNT_SIGNAL_FUNCTION_{THREAT, BEGGING, CONTACT, FOOD_CALL}", &m, 4);
+    return 0;
+}
+
+# ── P12-02: bodh (psychology.rs) ──
+
+# affect_from_mood's call: Affect::new(f64::from((joy − frustration + trust) / 3), f64::from(arousal)), the sum and
+# the quotient in f32 as the bridge computes them (its clamps to [−1, 1] leave the doc examples' values unchanged).
+# Returns BdhAffect_new's code.
+fn _bhv_p12_affect_of(out: *BdhAffect, joy: f32, frustration: f32, trust: f32, arousal: f32): i64 {
+    var s: f32 = joy - frustration;
+    s = s + trust;
+    var q: f32 = s / f32_from(3.0);
+    var v: f64 = _bhv_widen(q);
+    var a: f64 = _bhv_widen(arousal);
+    return BdhAffect_new(out, v, a);
+}
+
+# Every bodh call psychology.rs makes, and the fields of the four types it builds or reads.
+fn _bhv_p12_bodh(): i64 {
+    var who = "bodh";
+    # affect_from_mood's doc example: joy 0.8, arousal 0.6, trust 0.5, frustration 0.1.
+    var a: BdhAffect;
+    var rc = _bhv_p12_affect_of(&a, f32_from(0.8), f32_from(0.1), f32_from(0.5), f32_from(0.6));
+    _bhv_p12_line_int(2, 1, who, "BdhAffect_new(affect_from_mood's doc mood)", rc);
+    _bhv_p12_line_f64x2(2, 2, who, "its valence and arousal", a.valence, a.arousal);
+
+    # classify_mood's doc example: joy 0.9, arousal 0.3, trust 0.5, frustration 0.
+    # Its doc example matches BasicEmotion::Happiness, printed beside the result.
+    var h: BdhAffect;
+    rc = _bhv_p12_affect_of(&h, f32_from(0.9), f32_from(0.0), f32_from(0.5), f32_from(0.3));
+    var cm: i64[2];
+    cm[0] = bdh_classify_emotion(&h);
+    cm[1] = BDH_BASIC_EMOTION_HAPPINESS;
+    var cw = "bdh_classify_emotion(classify_mood's doc mood), BDH_BASIC_EMOTION_HAPPINESS";
+    _bhv_p12_line_ints(2, 3, who, cw, &cm, 2);
+
+    # affect_from_appraisal's doc example, Appraisal::event("good news", 0.9): likelihood 1, praiseworthiness 0, not
+    # self, so novelty 1 − 1, pleasantness and goal_conduciveness f64::from(0.9), coping −0.2, norm 0.
+    var dims: BdhAppraisalDimensions;
+    var des: f32 = f32_from(0.9);
+    var lik: f32 = f32_from(1.0);
+    var nov: f32 = f32_from(1.0) - lik;
+    dims.novelty = _bhv_widen(nov);
+    dims.pleasantness = _bhv_widen(des);
+    dims.goal_conduciveness = _bhv_widen(des);
+    dims.coping_potential = -0.2;
+    dims.norm_compatibility = 0.0;
+    var out: BdhAffect;
+    rc = bdh_appraise(&dims, &out);
+    _bhv_p12_line_int(2, 4, who, "bdh_appraise(0, f64(0.9), f64(0.9), -0.2, 0)", rc);
+    _bhv_p12_line_f64x2(2, 5, who, "its valence and arousal", out.valence, out.arousal);
+
+    # regulation_effectiveness: Suppress, Reappraise and Distract map to these three members.
+    var e1: f64 = bdh_regulation_strategy_effectiveness(BDH_REGULATION_STRATEGY_RESPONSE_MODULATION);
+    var e2: f64 = bdh_regulation_strategy_effectiveness(BDH_REGULATION_STRATEGY_COGNITIVE_CHANGE);
+    var e3: f64 = bdh_regulation_strategy_effectiveness(BDH_REGULATION_STRATEGY_ATTENTIONAL_DEPLOYMENT);
+    _bhv_p12_line_f64(2, 6, who, "bdh_regulation_strategy_effectiveness(RESPONSE_MODULATION)", e1);
+    _bhv_p12_line_f64(2, 7, who, "bdh_regulation_strategy_effectiveness(COGNITIVE_CHANGE)", e2);
+    _bhv_p12_line_f64(2, 8, who, "bdh_regulation_strategy_effectiveness(ATTENTIONAL_DEPLOYMENT)", e3);
+
+    # trait_reliability's doc example: three items, five respondents each, as an f32 matrix (one item per row).
+    var items: f32[15];
+    var sc: i64[15];
+    sc[0] = 3;
+    sc[1] = 4;
+    sc[2] = 5;
+    sc[3] = 3;
+    sc[4] = 4;
+    sc[5] = 2;
+    sc[6] = 3;
+    sc[7] = 4;
+    sc[8] = 3;
+    sc[9] = 3;
+    sc[10] = 4;
+    sc[11] = 5;
+    sc[12] = 5;
+    sc[13] = 4;
+    sc[14] = 5;
+    var j = 0;
+    while (j < 15) {
+        var x: f32 = _bhv_of_int(sc[j]);
+        items[j] = x;
+        j = j + 1;
+    }
+    var t0, v0 = bdh_cronbachs_alpha(&items, 3, 5);
+    _bhv_p12_line_rf64(2, 9, who, "bdh_cronbachs_alpha(trait_reliability's 3 x 5 items)", t0, v0);
+
+    var ages: f64[3];
+    ages[0] = 10.0;
+    ages[1] = 100.0;
+    ages[2] = 1000.0;
+    var hist: BdhChunkHistory;
+    hist.ages = &ages;
+    hist.n = 3;
+    var t1, v1 = bdh_base_level_activation(&hist, 0.5);
+    _bhv_p12_line_rf64(2, 10, who, "bdh_base_level_activation([10, 100, 1000], 0.5)", t1, v1);
+    var t2, v2 = bdh_retrieval_probability(1.0, 0.5, 0.4);
+    _bhv_p12_line_rf64(2, 11, who, "bdh_retrieval_probability(1.0, 0.5, 0.4)", t2, v2);
+
+    # cognitive_load's doc example: (intrinsic, extraneous) pairs (0.3, 0.1) and (0.2, 0.1), capacity 7.
+    var loads: f64[4];
+    loads[0] = 0.3;
+    loads[1] = 0.1;
+    loads[2] = 0.2;
+    loads[3] = 0.1;
+    var t3, v3 = bdh_cognitive_load(&loads, 2, 7.0);
+    _bhv_p12_line_rf64(2, 12, who, "bdh_cognitive_load([(0.3, 0.1), (0.2, 0.1)], 7.0)", t3, v3);
+
+    # yerkes_dodson_performance's doc example (0.5, 0.5, 0.3), each f32 widened as the bridge does.
+    var spread: f32 = f32_from(0.3);
+    var sw: f64 = _bhv_widen(spread);
+    var t4, v4 = bdh_yerkes_dodson(0.5, 0.5, sw);
+    _bhv_p12_line_rf64(2, 13, who, "bdh_yerkes_dodson(0.5, 0.5, f64(0.3))", t4, v4);
+
+    # mood_congruent_bias's doc example: base 0.5, mood joy 0.8, arousal 0.3, trust 0.5, frustration 0; memory
+    # valence 0.7, so the memory's affect is Affect::new(f64::from(0.7), 0).
+    var cur: BdhAffect;
+    var mem: BdhAffect;
+    rc = _bhv_p12_affect_of(&cur, f32_from(0.8), f32_from(0.0), f32_from(0.5), f32_from(0.3));
+    var mvf: f32 = f32_from(0.7);
+    var mvw: f64 = _bhv_widen(mvf);
+    rc = rc + BdhAffect_new(&mem, mvw, 0.0);
+    var t5, v5 = bdh_mood_congruent_bias(0.5, &cur, &mem, 0.5);
+    _bhv_p12_line_rf64(2, 14, who, "bdh_mood_congruent_bias(0.5, the doc mood's affect, (f64(0.7), 0), 0.5)", t5, v5);
+
+    # attribution_type's doc example (0.9, 0.9, 0.9), which matches AttributionType::External, printed beside it.
+    var info: BdhCovariationInfo;
+    info.consensus = 0.9;
+    info.distinctiveness = 0.9;
+    info.consistency = 0.9;
+    var ka: i64[2];
+    ka[0] = bdh_kelley_attribution(&info);
+    ka[1] = BDH_ATTRIBUTION_TYPE_EXTERNAL;
+    _bhv_p12_line_ints(2, 15, who, "bdh_kelley_attribution(0.9, 0.9, 0.9), BDH_ATTRIBUTION_TYPE_EXTERNAL", &ka, 2);
+    return rc;
+}
+
+# ── P12-03: sangha (sociology.rs) ──
+
+# Pushes (nbr, w) onto node's list of a; returns the code.
+fn _bhv_p12_push(a: *SngAdjacency, node, nbr, w: f64): i64 {
+    return sng_adjacency_push(a, node, nbr, w);
+}
+
+# The three-node triangle of contagion_threshold's and clustering_coefficient's doc examples, each weight w, into a.
+# Returns the codes' sum.
+fn _bhv_p12_triangle(a: *SngAdjacency, w: f64): i64 {
+    var rc = sng_adjacency_new(a, 3);
+    rc = rc + _bhv_p12_push(a, 0, 1, w) + _bhv_p12_push(a, 0, 2, w);
+    rc = rc + _bhv_p12_push(a, 1, 0, w) + _bhv_p12_push(a, 1, 2, w);
+    rc = rc + _bhv_p12_push(a, 2, 0, w) + _bhv_p12_push(a, 2, 1, w);
+    return rc;
+}
+
+# Every sangha call sociology.rs makes, with the members and the table it names.
+fn _bhv_p12_sangha(): i64 {
+    var who = "sangha";
+    # hatfield_mood_delta's doc example: states [0.8, 0.2, 0.5] (f32, each widened), susceptibility 0.8, config
+    # (1.0, 0.5), its 3-node adjacency, dt 0.1.
+    var sts: SngEmotionalState[3];
+    var ps: *SngEmotionalState = &sts;
+    var f0: f32 = f32_from(0.8);
+    var f1: f32 = f32_from(0.2);
+    var f2: f32 = f32_from(0.5);
+    var w0: f64 = _bhv_widen(f0);
+    var w1: f64 = _bhv_widen(f1);
+    var w2: f64 = _bhv_widen(f2);
+    var c: i64[4];
+    c[0] = sng_emotional_state_new(ps, w0, 0.8);
+    c[1] = sng_emotional_state_new(ps + 1, w1, 0.8);
+    c[2] = sng_emotional_state_new(ps + 2, w2, 0.8);
+    _bhv_p12_line_ints(3, 1, who, "sng_emotional_state_new(f64([0.8, 0.2, 0.5]), 0.8), each", &c, 3);
+    var cfg: SngHatfieldConfig;
+    _bhv_p12_line_int(3, 2, who, "sng_hatfield_config_new(1.0, 0.5)", sng_hatfield_config_new(&cfg, 1.0, 0.5));
+    var adj: SngAdjacency;
+    var rc = sng_adjacency_new(&adj, 3);
+    rc = rc + _bhv_p12_push(&adj, 0, 1, 0.5) + _bhv_p12_push(&adj, 0, 2, 0.3);
+    rc = rc + _bhv_p12_push(&adj, 1, 0, 0.5) + _bhv_p12_push(&adj, 1, 2, 0.4);
+    rc = rc + _bhv_p12_push(&adj, 2, 0, 0.3) + _bhv_p12_push(&adj, 2, 1, 0.4);
+    _bhv_p12_line_int(3, 3, who, "sng_adjacency_new(3) and 6 sng_adjacency_push, the codes' sum", rc);
+    var outs: SngEmotionalState[3];
+    var po: *SngEmotionalState = &outs;
+    var t, v = sng_hatfield_contagion_step(ps, 3, &adj, &cfg, 0.1, po, 3);
+    _bhv_p12_line_rint(3, 4, who, "sng_hatfield_contagion_step(those, that adjacency, dt 0.1)", t, v);
+    var q0: *SngEmotionalState = po;
+    var q1: *SngEmotionalState = po + 1;
+    var q2: *SngEmotionalState = po + 2;
+    _bhv_p12_open(3, 5, who, "the stepped states' valence");
+    _bhv_p12_f64(q0.valence);
+    _bhv_p12_more_f64(q1.valence);
+    _bhv_p12_more_f64(q2.valence);
+    _bhv_p12_close();
+    sng_adjacency_drop(&adj);
+
+    # mood_propagation's doc example: moods [0.9, 0.1, 0.5], adjacency [[(1, 0.5)], [(0, 0.5)], []], decay 0.1,
+    # dt 0.1.
+    var moods: f64[3];
+    moods[0] = 0.9;
+    moods[1] = 0.1;
+    moods[2] = 0.5;
+    rc = sng_adjacency_new(&adj, 3);
+    rc = rc + _bhv_p12_push(&adj, 0, 1, 0.5) + _bhv_p12_push(&adj, 1, 0, 0.5);
+    var mo: f64[3];
+    var t2, v2 = sng_mood_propagation(&moods, 3, &adj, 0.1, 0.1, &mo, 3);
+    _bhv_p12_line_rint(3, 6, who, "sng_mood_propagation([0.9, 0.1, 0.5], [[(1, 0.5)], [(0, 0.5)], []], 0.1, 0.1)", t2,
+      v2);
+    var m0: f64 = mo[0];
+    var m1: f64 = mo[1];
+    var m2: f64 = mo[2];
+    _bhv_p12_open(3, 7, who, "the moods");
+    _bhv_p12_f64(m0);
+    _bhv_p12_more_f64(m1);
+    _bhv_p12_more_f64(m2);
+    _bhv_p12_close();
+    sng_adjacency_drop(&adj);
+
+    # contagion_threshold's doc example: the triangle, each weight 1.0.
+    rc = rc + _bhv_p12_triangle(&adj, 1.0);
+    var t3, v3 = sng_contagion_threshold(&adj);
+    _bhv_p12_line_rf64(3, 8, who, "sng_contagion_threshold(the triangle, weights 1.0)", t3, v3);
+    sng_adjacency_drop(&adj);
+
+    # clustering_coefficient's doc example: the triangle, node 0; the bridge adds each unordered pair once.
+    var net: SngSocialNetwork;
+    c[0] = sng_network_new(&net, 3);
+    c[1] = sng_network_add_edge(&net, 0, 1, 1.0);
+    c[2] = sng_network_add_edge(&net, 0, 2, 1.0);
+    c[3] = sng_network_add_edge(&net, 1, 2, 1.0);
+    _bhv_p12_line_ints(3, 9, who, "sng_network_new(3), sng_network_add_edge(0-1, 0-2, 1-2, 1.0)", &c, 4);
+    var t4, v4 = sng_clustering_coefficient(&net, 0);
+    _bhv_p12_line_rf64(3, 10, who, "sng_clustering_coefficient(that network, 0)", t4, v4);
+    sng_network_drop(&net);
+
+    # dunbar_layer reads DUNBAR_LAYERS and its length.
+    _bhv_p12_line_ints(3, 11, who, "SNG_DUNBAR_LAYERS[0 .. SNG_DUNBAR_LAYERS_LEN)", &SNG_DUNBAR_LAYERS,
+      SNG_DUNBAR_LAYERS_LEN);
+
+    var t5, v5 = sng_conformity_threshold(0.2, 0.9, 5);
+    _bhv_p12_line_rint(3, 12, who, "sng_conformity_threshold(0.2, 0.9, 5)", t5, v5);
+    var t6, v6 = sng_social_proof_weight(30, 100);
+    _bhv_p12_line_rf64(3, 13, who, "sng_social_proof_weight(30, 100)", t6, v6);
+    var t7, v7 = sng_social_loafing(1, 1.0, 0.1);
+    _bhv_p12_line_rf64(3, 14, who, "sng_social_loafing(1, 1.0, 0.1)", t7, v7);
+    var t8, v8 = sng_groupthink_risk(0.9, 0.8, 0.9);
+    _bhv_p12_line_rf64(3, 15, who, "sng_groupthink_risk(0.9, 0.8, 0.9)", t8, v8);
+
+    # wisdom_of_crowds maps "median", "trimmed" and anything else to these members; its doc example is "mean".
+    c[0] = SNG_AGGREGATION_METHOD_MEDIAN;
+    c[1] = SNG_AGGREGATION_METHOD_TRIMMED_MEAN;
+    c[2] = SNG_AGGREGATION_METHOD_MEAN;
+    _bhv_p12_line_ints(3, 16, who, "SNG_AGGREGATION_METHOD_{MEDIAN, TRIMMED_MEAN, MEAN}", &c, 3);
+    var est: f64[5];
+    est[0] = 42.0;
+    est[1] = 45.0;
+    est[2] = 38.0;
+    est[3] = 50.0;
+    est[4] = 40.0;
+    var t9, v9 = sng_wisdom_of_crowds(&est, 5, SNG_AGGREGATION_METHOD_MEAN);
+    _bhv_p12_line_rf64(3, 17, who, "sng_wisdom_of_crowds([42, 45, 38, 50, 40], MEAN)", t9, v9);
+
+    # shapley_values' doc example: two players, values [0, 1, 1, 3].
+    var vals: f64[4];
+    vals[0] = 0.0;
+    vals[1] = 1.0;
+    vals[2] = 1.0;
+    vals[3] = 3.0;
+    var game: SngCoalitionGame;
+    var gc = sng_coalition_game_new(&game, 2, &vals, 4);
+    _bhv_p12_line_int(3, 18, who, "sng_coalition_game_new(2, [0, 1, 1, 3])", gc);
+    var sv: SngShapleyValues;
+    _bhv_p12_line_int(3, 19, who, "sng_shapley_value(that game)", sng_shapley_value(&game, &sv));
+    _bhv_p12_open(3, 20, who, "its count and values");
+    _bhv_p12_int(sv.count);
+    if (sv.count == 2) {
+        _bhv_p12_f64w(load64(sv.values));
+        _bhv_p12_more_f64w(load64(sv.values + 8));
+    }
+    _bhv_p12_close();
+    sng_shapley_values_drop(&sv);
+    sng_coalition_game_drop(&game);
+    return rc;
+}
+
+# ── P12-04: sharira (physiology.rs) ──
+
+# bridge::body_mass_to_bmr and the GaitType members.
+fn _bhv_p12_sharira(): i64 {
+    var who = "sharira";
+    # metabolic_load's doc example: 70 kg.
+    var mkg: f32 = f32_from(70.0);
+    var bmr: f64 = shar_body_mass_to_bmr(mkg);
+    _bhv_p12_line_f64(4, 1, who, "shar_body_mass_to_bmr(70)", bmr);
+    var m: i64[5];
+    m[0] = SHAR_GAIT_TYPE_WALK;
+    m[1] = SHAR_GAIT_TYPE_RUN;
+    m[2] = SHAR_GAIT_TYPE_CRAWL;
+    m[3] = SHAR_GAIT_TYPE_HOP;
+    m[4] = SHAR_GAIT_TYPE_FLY;
+    _bhv_p12_line_ints(4, 2, who, "SHAR_GAIT_TYPE_{WALK, RUN, CRAWL, HOP, FLY}", &m, 5);
+    m[0] = SHAR_GAIT_TYPE_SWIM;
+    m[1] = SHAR_GAIT_TYPE_TROT;
+    m[2] = SHAR_GAIT_TYPE_CANTER;
+    m[3] = SHAR_GAIT_TYPE_GALLOP;
+    m[4] = SHAR_GAIT_TYPE_SLITHER;
+    _bhv_p12_line_ints(4, 3, who, "SHAR_GAIT_TYPE_{SWIM, TROT, CANTER, GALLOP, SLITHER}", &m, 5);
+    _bhv_p12_line_int(4, 4, who, "SHAR_GAIT_TYPE_COUNT", SHAR_GAIT_TYPE_COUNT);
+    return 0;
+}
+
+# ── P12-05: jivanu (microbiology.rs) ──
+
+# r_naught, herd_immunity_threshold, cardinal_temperature and emax_model, with their bridges' doc examples' inputs.
+fn _bhv_p12_jivanu(): i64 {
+    var who = "jivanu";
+    # contagion_avoidance(1.5, 0.2).
+    var t, v = jvn_r_naught(1.5, 0.2);
+    _bhv_p12_line_rf64(5, 1, who, "jvn_r_naught(1.5, 0.2)", t, v);
+    # herd_safety(0.2, 3.0).
+    var t2, v2 = jvn_herd_immunity_threshold(3.0);
+    _bhv_p12_line_rf64(5, 2, who, "jvn_herd_immunity_threshold(3.0)", t2, v2);
+    # temperature_stress(37, 15, 37, 45).
+    var t3, v3 = jvn_cardinal_temperature(37.0, 15.0, 37.0, 45.0);
+    _bhv_p12_line_rf64(5, 3, who, "jvn_cardinal_temperature(37, 15, 37, 45)", t3, v3);
+    # drug_cognitive_effect(0.5, 1, 5, 1).
+    var t4, v4 = jvn_emax_model(0.5, 1.0, 5.0, 1.0);
+    _bhv_p12_line_rf64(5, 4, who, "jvn_emax_model(0.5, 1, 5, 1)", t4, v4);
+    return 0;
+}
+
+# ── P12-06: mastishk (neuroscience.rs) ──
+
+# brain_mood_modifiers(&BrainState::default()) and the 24 fields the bridge reads, in the struct's order.
+fn _bhv_p12_mastishk(): i64 {
+    var who = "mastishk";
+    var bs: MskBrainState;
+    var t, v = msk_brain_state_default(&bs);
+    _bhv_p12_line_rint(6, 1, who, "msk_brain_state_default", t, v);
+    var e: MskBrainMoodEffect;
+    msk_brain_mood_modifiers(&bs, &e);
+    _bhv_p12_line_f64(6, 2, who, "msk_brain_mood_modifiers: mood_offset", e.mood_offset);
+    _bhv_p12_line_f64(6, 3, who, "reward_sensitivity", e.reward_sensitivity);
+    _bhv_p12_line_f64(6, 4, who, "arousal", e.arousal);
+    _bhv_p12_line_f64(6, 5, who, "anxiety", e.anxiety);
+    _bhv_p12_line_f64(6, 6, who, "focus", e.focus);
+    _bhv_p12_line_f64(6, 7, who, "pain_dampening", e.pain_dampening);
+    _bhv_p12_line_f64(6, 8, who, "stress_multiplier", e.stress_multiplier);
+    _bhv_p12_line_f64(6, 9, who, "energy_penalty", e.energy_penalty);
+    _bhv_p12_line_f64(6, 10, who, "recovery_rate", e.recovery_rate);
+    _bhv_p12_line_f64(6, 11, who, "drowsiness", e.drowsiness);
+    _bhv_p12_line_f64(6, 12, who, "rumination_stress", e.rumination_stress);
+    _bhv_p12_line_f64(6, 13, who, "regulation_boost", e.regulation_boost);
+    _bhv_p12_line_f64(6, 14, who, "growth_plasticity", e.growth_plasticity);
+    _bhv_p12_line_f64(6, 15, who, "executive_control", e.executive_control);
+    _bhv_p12_line_f64(6, 16, who, "working_memory", e.working_memory);
+    _bhv_p12_line_f64(6, 17, who, "fear_level", e.fear_level);
+    _bhv_p12_line_f64(6, 18, who, "emotional_salience", e.emotional_salience);
+    _bhv_p12_line_f64(6, 19, who, "learning_rate", e.learning_rate);
+    _bhv_p12_line_f64(6, 20, who, "sickness_behavior", e.sickness_behavior);
+    _bhv_p12_line_f64(6, 21, who, "sympathetic", e.sympathetic);
+    _bhv_p12_line_f64(6, 22, who, "parasympathetic", e.parasympathetic);
+    _bhv_p12_line_f64(6, 23, who, "hrv", e.hrv);
+    _bhv_p12_line_f64(6, 24, who, "interoceptive_anxiety", e.interoceptive_anxiety);
+    _bhv_p12_line_f64(6, 25, who, "seasonal_modifier", e.seasonal_modifier);
+    msk_brain_state_drop(&bs);
+    return 0;
+}
+
+# ── P12-07: tanmatra (atomic_time.rs's TimeContext is not in tanmatra 2.0.2; the header) ──
+
+# Two functions of tanmatra's own bridge module, in place of the TimeContext calls the bundle does not have.
+fn _bhv_p12_tanmatra(): i64 {
+    var who = "tanmatra";
+    _bhv_p12_line_int(7, 1, who, "utc_date_to_tai_offset(2026, 12)", utc_date_to_tai_offset(2026, 12));
+    var tai: f64 = 2172268837.0;
+    var utc: f64 = tai_to_utc_seconds(tai, 2026, 12);
+    _bhv_p12_line_f64(7, 2, who, "tai_to_utc_seconds(2172268837, 2026, 12)", utc);
+    return 0;
+}
+
+# ── P12-08: patra (ADR 013) ──
+
+# The store file, relative to the repository root.
+fn _bhv_p12_path(): i64 {
+    return "build/probes/p12_bundles.patra";
+}
+
+# One document saved (DELETE-free first save: a bound INSERT inside a transaction) and read back with a bound SELECT.
+fn _bhv_p12_patra(): i64 {
+    var who = "patra";
+    var id = "npc-1";
+    var doc = "{\"name\":\"p12\"}";
+    xunlink(_bhv_p12_path());
+    _bhv_p12_line_int(8, 1, who, "patra_initialized() before patra_init", patra_initialized());
+    _bhv_p12_line_int(8, 2, who, "patra_init()", patra_init());
+    _bhv_p12_line_int(8, 3, who, "patra_initialized()", patra_initialized());
+    var db = patra_open(_bhv_p12_path());
+    _bhv_p12_line_int(8, 4, who, "patra_open(build/probes/p12_bundles.patra) opened", db != 0);
+    if (db == 0) { return 0; }
+    var rc = patra_exec(db, "CREATE TABLE personality_profiles (id STR, data TEXT)");
+    _bhv_p12_line_int(8, 5, who, "patra_exec(CREATE TABLE personality_profiles (id STR, data TEXT))", rc);
+    _bhv_p12_line_int(8, 6, who, "patra_begin", patra_begin(db));
+    var ins = patra_prepare(db, "INSERT INTO personality_profiles VALUES (?, ?)");
+    _bhv_p12_line_int(8, 7, who, "patra_prepare(INSERT ... VALUES (?, ?)) prepared", ins != 0);
+    var b0 = patra_bind_text(ins, 0, id, strlen(id));
+    var b1 = patra_bind_text(ins, 1, doc, strlen(doc));
+    _bhv_p12_line_int(8, 8, who, "patra_bind_text, both", b0 + b1);
+    _bhv_p12_line_int(8, 9, who, "patra_exec_prepared", patra_exec_prepared(db, ins));
+    patra_finalize(ins);
+    _bhv_p12_line_int(8, 10, who, "patra_commit", patra_commit(db));
+    var sel = patra_prepare(db, "SELECT data FROM personality_profiles WHERE id = ?");
+    patra_bind_text(sel, 0, id, strlen(id));
+    var rs = patra_query_prepared(db, sel);
+    _bhv_p12_line_int(8, 11, who, "patra_query_prepared(SELECT data ... WHERE id = ?) answered", rs != 0);
+    if (rs != 0) {
+        _bhv_p12_line_int(8, 12, who, "patra_result_count", patra_result_count(rs));
+        var n = patra_result_get_text_len(rs, 0, 0);
+        _bhv_p12_line_int(8, 13, who, "patra_result_get_text_len(0, 0)", n);
+        if (n > 0 && n < 64) {
+            var buf[64];
+            var r = patra_result_read_text(db, rs, 0, 0, &buf);
+            _bhv_p12_open(8, 14, who, "patra_result_read_text(0, 0)");
+            _bhv_p12_int(r);
+            _bhv_p12_put(" text \"");
+            store8(&buf + n, 0);
+            _bhv_p12_put(&buf);
+            _bhv_p12_put("\"");
+            _bhv_p12_close();
+        }
+        patra_result_free(rs);
+    }
+    patra_finalize(sel);
+    _bhv_p12_line_int(8, 15, who, "patra_close", patra_close(db));
+    _bhv_p12_line_int(8, 16, who, "xunlink(the store file)", xunlink(_bhv_p12_path()));
+    return 0;
+}
+
+# ── P12-09: bhava's math layer ──
+
+# One correctly rounded primitive of each tier, from the shared files, in the same program as the eight bundles.
+fn _bhv_p12_bhava(): i64 {
+    var who = "bhava";
+    var x: f32 = f32_from(-0.5);
+    var e: f32 = _bhv_cr_expf(x);
+    _bhv_p12_line_f32(9, 1, who, "_bhv_cr_expf(-0.5)", e);
+    var y: f64 = 0.5;
+    var e64: f64 = _bhv64_cr_exp(y);
+    _bhv_p12_line_f64(9, 2, who, "_bhv64_cr_exp(0.5)", e64);
+    return 0;
+}
+
+# Runs every group in order; returns 0.
+fn main(): i64 {
+    alloc_init();
+    _bhv_p12_jantu();
+    _bhv_p12_bodh();
+    _bhv_p12_sangha();
+    _bhv_p12_sharira();
+    _bhv_p12_jivanu();
+    _bhv_p12_mastishk();
+    _bhv_p12_tanmatra();
+    _bhv_p12_patra();
+    _bhv_p12_bhava();
+    return 0;
+}
+
+var BHV_P12_RC = main();
+sys_exit_group(BHV_P12_RC);

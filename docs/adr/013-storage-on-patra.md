@@ -61,7 +61,16 @@ DB/decode errors → `Result<Option<T>>`; add `delete_*`/`prune_snapshots`; `PRA
   checks against the trait. A call through a `dyn` takes any number of arguments by position and returns one value
   or a `: Result` pair; a generic member, a variadic member or one without an untyped `self` cannot be called through
   it (cyrius `CHANGELOG.md` [6.7.0] and [6.7.8]; `docs/guides/cyrius-guide.md` §"Trait objects: `dyn` (6.7.8)").
-  Ported libraries already use both: pramana 2.0.1 (`src/rng.cyr:15`, `trait PmnRng`, called as `dyn PmnRng` by
+  Measured at 6.7.18 by P10's compile facts (`scripts/probes/p10_store.compile`; port-parity.md §14.8), which pin
+  those three refusals and a fourth, a member returning several values (`P10_GENERIC`, `P10_VARIADIC`, `P10_NOSELF`,
+  `P10_MULTI`): a call through a `dyn` refuses named arguments (`P10_NAMED`) and, as every call does, a wrong argument
+  count (`P10_COUNT`). At forming it refuses an impl whose `self` is an 8-byte struct taken by value (`P10_SELFVAL`; a
+  16-byte one forms, measured in scratch, not pinned), and an impl whose parameter type differs from the trait's
+  (`P10_PARAMTYPE`: an untyped parameter, which is i64, where the trait says `*i64`). It also refuses `return h.o;` of
+  a dyn field (`P10_RETFIELD`; I/2026-12-06-return-of-a-dyn-field-is-refused, open at 6.7.18), so a field is copied
+  into a local first. A record of two dyns is 32 bytes (P10-01.04). A one-name bind of a `: Result` member is refused
+  (`P10_ONEBIND`), as it is for a direct call (measured, not pinned): that is the general `Result` rule, not a dyn
+  limit. Ported libraries already use both: pramana 2.0.1 (`src/rng.cyr:15`, `trait PmnRng`, called as `dyn PmnRng` by
   `src/monte_carlo.cyr:442`) and sandhi at tag 1.14.0 (`src/http/conn.cyr:1073`, `trait SandhiClientTransport`,
   called through a `dyn` from `:1142`; `src/server/mod.cyr:3112`, `trait SandhiServerTransport`, with a
   `dyn SandhiServerTransport` struct field at `:3124`).
@@ -152,7 +161,12 @@ store), and, as proposals awaiting the maintainer's confirmation (decision 9), r
 5. **Replace is DELETE + INSERT in one transaction.** A save runs `patra_begin`, deletes the id's row, inserts the new
    one and commits; on any failure it rolls back, and the old document stays. patra has no `PRIMARY KEY` or
    `REPLACE`, so this is how a save keeps exactly one row per id. The insert is a bound SQL `INSERT` (decision 7),
-   never `patra_insert_row_or_ignore`, whose index probe a long id could mislead (the table above).
+   never `patra_insert_row_or_ignore`, whose index probe a long id could mislead (the table above). P10-07
+   (port-parity.md §14.8) measures its cost on disk at patra 1.16.6: 17 saves of one id, each of a 10,000-byte document
+   (the 17th a different one), keep the file at the 36,864 bytes (9 pages) of the first save, and after a reopen the id
+   holds the 17th save's document. An UPDATE in place, then INSERT when no row changed, ends at 49,152 bytes (12
+   pages): 3 pages more, as many as the document's chain. In scratch (not pinned) that growth came at the second save
+   and then held over 200.
 6. **The snapshot `seq` is computed in code**, inside the append's transaction. The append reads the id's highest
    `seq`, telling "no snapshot yet" apart from a highest `seq` of 0 (which `MAX` alone cannot), and inserts the next
    one, starting at 0 as 2.1.0 does. The transaction's exclusive lock covers the read and the insert, so two writers
@@ -209,18 +223,39 @@ store), and, as proposals awaiting the maintainer's confirmation (decision 9), r
   candidate row; `test_load_snapshots_huge_limit`, `storage.rs:642-650`, passes `usize::MAX`);
 - whether `delete_profile`, creating the tables on open and the importer's writes run inside a transaction, so that
   no bhava write holds patra's statement mutex while it waits for the lock (the table above; Consequences);
+- a store closed with a transaction open. P10-04 measures patra 1.16.6's close with a transaction open (port-parity.md
+  §14.8). `patra_close` resolves it and unlinks its log (P10-04.02), rolls it back (a profile removed inside it is not
+  found on the same handle before the close, and is found with its old document after a reopen: P10-04.01 and .08),
+  and releases the handle's descriptor (P10-04.06; the descriptor is read from patra's handle layout and compared, and
+  its reuse was measured under wine, not on real Windows). A second handle opens on a file whose first handle holds a
+  transaction, since `patra_open`'s own lock does not wait (`LOCK_EX + LOCK_NB`, patra.cyr:6393), and its first
+  statement then waits on the lock with no timeout (`flock`, patra.cyr:265). P10-04 stops when the close leaves the
+  log. Without that stop, a run whose close cleared the handle before calling `patra_close`, so the first handle
+  stayed open with its transaction, hung at the reopen's `CREATE TABLE` on all three targets (measured in scratch,
+  built directly, not pinned: a marker after the reopen's `patra_open` printed and one after its first `CREATE TABLE`
+  did not). This is decision 9's wait for a held lock (a blocking `flock` with no timeout), met inside one process;
 - whether `bhv_patra_store_import` copies each document's text unchanged or decodes and re-encodes it, and what it
   does with a document the port cannot read (one 2.1.0 could not decode either, or a `usize` above `i64::MAX`);
 - ids containing a NUL byte. Read from patra 1.16.6, a `STR` slot is NUL-terminated and `_streq_pl` (line 3569)
   compares `strlen`, so such an id would be stored and never found, and the id made of its bytes before the NUL would
-  match it. A test row at M9 settles it;
+  match it. P10 measures it at patra 1.16.6 (P10-03.32–.34, port-parity.md §14.8): the document saved under spirit
+  id `"n"` NUL `"x"` is found by `"n"` and not by its own 3 bytes. M9 decides what bhava does with such an id;
 - whether `list_profile_ids` and `load_snapshots` keep skipping a row they cannot read, and `load_snapshots` one that
   fails to decode (the second half of `test_corrupt_rows_return_none`), or report it;
 - a schema version, which is what 2.1.0's `PRAGMA user_version` item asked for (patra has no `PRAGMA`);
-- an index on `id`, if M9's measurements call for one;
+- an index on `id`, if M9's measurements call for one. Measured in scratch on x86_64 ELF at patra 1.16.6
+  (port-parity.md §14.8, not pinned), with `CREATE INDEX ON personality_profiles (id)` and a 33-byte document:
+  decision 5's saves of one id grow the file by 2 pages at the 64th save and by a page every 32 saves after it. With
+  `personality_profiles` and `spirits` in the file, it goes from 8 pages after the first save to 14 after the 200th
+  (patra's page count 7 to 13). A `VACUUM personality_profiles` after the 200th returned 0 and gave no page back: it
+  compacts the index's leaves in place (on P3's table it removed the 200 tombstones and freed no page, port-parity.md
+  §14.9), and the growth resumed at the 263rd save; after 400 saves the file was 19 pages (77,824 bytes) against 20
+  (81,920 bytes) without the VACUUM. Without an index (decision 3's tables as they stand) the file keeps the pages of
+  the first save: P10-07 pins 17 saves, and scratch held it over 200;
 - how the 17 tests map. If decision 9 is confirmed, 15 of the 16 that open through `open_in_memory` open a scratch
-  file and the 16th, `test_busy_timeout_set`, is decision 9's; if not, they follow the maintainer's decision. The concurrent-connections test keeps its shape, one store per thread
-  (decision 8), with `patra_init()` run on the main thread first and each statement parsed on the thread that runs it.
+  file and the 16th, `test_busy_timeout_set`, is decision 9's; if not, they follow the maintainer's decision. The
+  concurrent-connections test keeps its shape, one store per thread (decision 8), with `patra_init()` run on the main
+  thread first and each statement parsed on the thread that runs it.
 
 **Left to M12**, because neither D8 nor ADR 012 decides it: whether the f64 tier stores. As accepted, M12 gives every
 module an f64 twin (plan §7), and neither `src/store.cyr` nor `src/patra_store.cyr` is one of ADR 012's shared files, so
@@ -232,11 +267,13 @@ maintainer confirms ADR 012 Decision 3's proposal, twins come with their modules
 transforms or excludes `store.cyr` and `patra_store.cyr`, and M12 settles only the bundle and whether the tiers share
 a file.
 
-**Measured later.** Probes **P3** (memory soak: owned arrays, arenas, the store) and **P10** (`dyn BhvStore` through a
-patra round trip) run at M0 part 3; nothing is measured yet. The plan records a planning probe that passed five
-arguments and a `Result` through a `dyn`, but its code is not on file. M9's golden grid is round trips for every stored
-type, refused ids, and a migration from a 2.x `.db` fixture (plan §7). Per-operation costs are first measured at M9.
-2.1.0 has no storage benchmarks, so there is no Rust column to compare against.
+**Measured later.** Probe **P10** ran at M0 part 3b (2026-12-08; port-parity.md §14.8): a trait of decision 1's
+shape, called through a `dyn` on a memory store and on patra 1.16.6, on x86_64 ELF, aarch64 and x86_64 PE. Its
+five-argument save and its `Result` count repeat the plan's planning probe. Probe **P3** (memory soak: owned arrays,
+arenas, the store) ran at M0 part 3b too (2026-12-09; port-parity.md §14.9). M9's golden grid is round trips for every
+stored type, refused ids, and a migration from a 2.x `.db` fixture (plan §7). Per-operation costs are first benchmarked
+at M9 (P10's run times are no benchmark). 2.1.0 has no storage benchmarks, so there is no Rust column to compare
+against.
 
 ## Consequences
 
@@ -275,12 +312,15 @@ type, refused ids, and a migration from a 2.x `.db` fixture (plan §7). Per-oper
     copied from them would pass the file with lint silently skipped: on the issue's reproduction, cyrius 6.7.18's lint
     exits 1 and prints no warning line, and the loop counts no failure. This is the "grep-read lint" gap of plan §11.
     bhava's gate must fail on lint's exit status. This is ledger L17 (plan §10): the gate fails on lint's exit
-    status, and the stand-in for the refusal, marked `UPSTREAM(L17)`, is chosen at M9.
+    status, and the stand-in for the refusal, marked `UPSTREAM(L17)`, is chosen at M9. Measured at 6.7.18 in
+    scratch, not pinned (P10, port-parity.md §14.8): the impl's file alone exits 1 and prints no warning line. The same
+    file with an `include` of the trait's file lints clean, and so does a single file holding both, as the P10 probe
+    does. `src/` never includes, so the refusal falls on `src/patra_store.cyr`.
 - **Neutral**
   - secureyeoman is unaffected: it does not enable `sqlite`, and stays on 2.x (D19).
-  - `delete_*` and `prune_snapshots`, from the same 2.1.0 item, wait for 3.3+ (the roadmap's "Folded into 3.0.0" storage item,
-    plan §12). A Cyrius trait member may have a default body (cyrius 6.7.0), so adding them later need not break an
-    implementor.
+  - `delete_*` and `prune_snapshots`, from the same 2.1.0 item, wait for 3.3+ (the roadmap's "Folded into 3.0.0"
+    storage item, plan §12). A Cyrius trait member may have a default body (cyrius 6.7.0), so adding them later need
+    not break an implementor.
   - ADR 005's design, one trait and one JSON document per id, carries over. Its `SqliteStore` half is what this ADR
     replaces.
   - When the pin moves to patra 1.17.0, bhava's length check duplicates patra's own refusal; whether to keep it is

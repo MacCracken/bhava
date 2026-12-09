@@ -26,7 +26,19 @@ with bhava's names and these changes:
 - string literals are data and are never rewritten (CLAUDE.md: text is byte for byte); a literal may run across lines;
 - the checks are made on the code with every string blanked, so text inside a string is never refused;
 - comments: every bhava name (`_bhv_`, `bhv_`, `Bhv`, a float `BHV_`) is renamed as in code, and the word `f32` is
-  `f64` except in a file name or a path (`-f32-`, `/f32`, `f32/`), as sharira's;
+  `f64` except in a file name or a path (`-f32-`, `/f32`, `f32/`), as sharira's; two kinds of comment it cannot carry
+  are refused: Rust's cast `as f32` inside a code span, each span tested alone (`` `as f32` ``, `` `k as f32 / n as
+  f32` ``, a double-backtick span ``` ``as f32`` ```; prose between two spans is no span), which may cite the spec's
+  text (the same in both tiers: an island's narrowing) or write this tier's arithmetic in Rust's notation (the twin's
+  is `as f64`), and a comment that pairs the precisions, whose twin would pair f64 with itself: the two words joined
+  by and, or, to, into, vs, versus, `&` or an arrow (`-`, `=` or `~` repeated, with `<` before, `>` after or both:
+  `->`, `-->`, `<-`, `<->`, `=>`, `==>`, `<=>`, `~>`; or one character of Unicode's Arrows block or its long arrows,
+  U+2190-U+21FF and U+27F0-U+27FF: `→`, `⇒`, `↦`, `⟶`), an article (a, an, the) or none on either side (`f32 and
+  f64`, `an f32 into an f64`, `f64 to the f32`), or by a hyphenated -to-, -and-, -or- or -vs- (`f32-to-f64`), each
+  word in a code span or not and with a possessive or not (`` `f32` and `f64` ``, `the f32's bits and the f64's`), in
+  either order. Both rules read a paragraph of full-line comments as one text (a run of `#` lines with prose, ended by
+  code, a blank `#` or a directive such as `#must_use`), so a span or a pairing wrapped from one line to the next is
+  seen; a comment after code is a paragraph of its own;
 - a type-aware check of each function (below), which neither sibling has: Cyrius 6.7.18 is silent on most of what it
   catches;
 - module-level definitions must carry a name the transform renames, so `[lib.dual]` never meets a name twice;
@@ -34,6 +46,8 @@ with bhava's names and these changes:
 - `--check` checks the conventions always, the freshness of every twin that exists (a module's twins all or none), and
   that each tier module and src/*_shared.cyr / *_data.cyr is in some `[lib…]` bundle; it requires a twin only for the
   modules in TWINS_REQUIRED (empty: ADR 012 Decision 3), and never writes the main.cyr block (gen.py's) or a bundle;
+- every mode but `--file` (and `--self-test`, on its scratch tree) holds the hand-written shared files to the type-aware
+  check (below), which accepts there only their bit idioms, and neither sibling does;
 - `--build` compiles fresh transforms in build/gen-f64/, with the self-test sample, so it proves the island path and
   the shims before any module exists;
 - each module's fuzz harness (`.fcyr`) is transformed with its suite and bench, and a `--file` mode (jantu's) serves
@@ -71,6 +85,9 @@ the parity harness (tests/parity.tcyr, parity_core.cyr, parity_const.cyr, ulp.cy
 themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free smoke, bench floor and fuzz entry).
 
 **What it refuses** (each as `<file>:<line>: <what>`), in a tier module and in its suite, bench and fuzz harness:
+- a closure literal (`|x| x * k`, `|| 42`, `|a, b| { … }`: a `|` or `||` where an operand starts), whose body no other
+  rule reads: a captured float is untyped in its body, so a captured f32 left of `*` multiplies the bit patterns as
+  integers with no warning (probe P0-11.01; CLAUDE.md: no closures in src/);
 - what the transform cannot carry: `f32_to` and every other `f32_*` builtin but `f32_from(<decimal>)`; an `f32v*`
   vector; `load32` / `store32`; a hex literal (float bit patterns are gen.py's, in src/constants.cyr); an `f32_from`
   of anything but a decimal literal (a narrowing is `_bhv_narrow`); a `_bhv_cr_*f` not called directly; an `# f32`
@@ -80,7 +97,8 @@ themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free
   the self-test's `sample`;
 - the text: a CR (a twin is written with LF, and a CR with no LF after it ends no line for Cyrius, so after a comment
   it hides the code that follows: measured); a non-ASCII character in code (a compile error outside strings and
-  comments, a UTF-8 BOM included); a line whose twin would be wider than cyrius lint's 120 characters;
+  comments, a UTF-8 BOM included); a line whose twin would be wider than cyrius lint's 120 characters; in a comment,
+  Rust's cast `as f32` inside a code span and a pairing of the precisions (above);
 - names: a vendored internal (`_bhv_km_`, `_BHV_KM_`); a crf32.cyr internal (its fns but the `_bhv_cr_*f` /
   `_bhv64_cr_*` wrappers); a shared name the transform keeps as it is that holds or takes f32: a global of f32, *f32
   or an f32 array (a `BHV_` one outside src/constants.cyr and the _data.cyr files included), a struct with an f32
@@ -93,30 +111,82 @@ themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free
   without `bhv_` / `_bhv_` / `Bhv`, an f64-tier name, a shared file's name, or a name whose twin a shared file defines;
 - the type-aware check, per function, from the declared types of parameters, locals, globals, consts, enum members,
   struct fields and signatures. An expression has the type the compiler gives it: one operand's own, or, for a chain
-  of + - * / at its top level, its first operand's (parentheses looked through, a deref `*p` and `p[i]` the element's).
+  of + - * / at its top level, its first operand's (a float literal's an f64: a chain of float literals is computed in
+  binary64, P0F-09.14; parentheses looked through; a `: *T` fn's result its typed
+  pointer; a deref `*p`, `p[i]` and a deref of a parenthesized address, `*(q + 1)` or `*(1 + q)` on a typed pointer
+  q, the element's, `*f(p)` and `*(f(p) + 1)` on a `: *f32` fn f too; each parenthesized group is typed once, so
+  Typer.primary's calls grow linearly with an expression's nesting, and its time no longer doubles per level).
   An operator's operands are its whole operands at the compiler's levels (`||`; `&&`; one comparison; + - & | ^;
   * / % << >> >>>; the unary prefixes), so the left operand of `<` in `a * f32_from(2.0) < b` is `a * f32_from(2.0)`
   and that of `+` in `a * 0.5 + c` is `a * 0.5`. A chain is typed by its last top-level operator: an integer after a
   bit operator, `%` or a shift; else its left operand's type when that is a float (a builtin's result an f32 or f64, a
   float literal an f64), an integer when both are. An untyped `var u = <init>;` is typed only as the compiler types
-  it: a bare name's or a field's, f64 for a float const's or a `: f64` fn's call; anything else makes u an integer.
+  it: a bare name's or a field's, f64 for a float const's or a `: f64` fn's call, a struct literal's struct; any other
+  value makes u an integer (a literal, an expression, a builtin's or a known fn's result), and a name, field or call
+  the check cannot type leaves u not known. An untyped parameter (`fn _bhv_powi(x: f32, n)`), an untyped field
+  (`struct S { k; }`) and an untyped global given an integer literal or an integer chain of literals and integer
+  names (`var bhv_g = -7;`, `= 3 + 4;`, `= BHV_K;`; a const given such a chain too) are integers too, as the compiler
+  takes them; an untyped global given a typed f32's or f64's bare name keeps that type (P0F-09.17-.18), a const
+  given a chain of float literals is an f64 (P0F-01.24, .28), and a const given a float const's name, negated or not,
+  is that float (P0F-01.26-.27).
   It flags only what it can type:
   - a bare literal right of an f32 `+ - * / < > <= >= == != += -= *= /=`, an integer literal right of an f64 one
     (probe P1-04.40: the operator reads the literal's low 32 bits or its integer bits, and a comparison does not warn),
     and a float literal left of an f32 operand or an integer literal left of any float (the left operand types it);
   - an f32 and an f64 in one such operator; an integer (an i64 name, an integer const or enum member, an untyped local
-    holding an integer literal, an integer chain such as `n * 2` or `n & 1`) and a float in one; a float deref `*p` as
-    an operand (in the f64 tier `*p` of a `*f64` is an integer operand); the bits an `# f32` fn returns as any
-    operator's operand, or bound untyped; f32_from's result as a comparison's whole left operand, alone, in
+    holding an integer literal, an integer chain such as `n * 2` or `n & 1`) and a float in one, and a pointer (its
+    deref forgotten: `x < q` on a `*f32` q compares with q's low 32 bits, silently) and a float in one; a float
+    deref `*p` as an operand (in the f64 tier `*p` of a `*f64` is an integer operand); the bits an `# f32` fn returns
+    as any operator's operand, or bound untyped; f32_from's result as a comparison's whole left operand, alone, in
     parentheses or negated (compared as an integer: inside a chain it is a float operand), and any other builtin's
     (CLAUDE.md: bind it to a typed local first);
-  - an f32 expression into an f64 variable, field, parameter or return (its bits are copied), an f64 into an f32 one (an
-    implicit narrowing), a literal or an f64 returned by an `# f32` fn, an f32 returned by an unmarked fn, an f64 by a
-    fn not declared `: f64`;
-  - a bit operation or `%` on a float, a float's address into `load*` / `store*`, a float tested for truth (`!x`, an
+  - an f32 expression into an f64 variable, field, element, parameter, struct literal's field or return (its bits are
+    copied), an f64 into an f32 one (an implicit narrowing; a chain of float literals too, which the compiler computes
+    in binary64 and rounds once where Rust's f32 arithmetic rounds each operation, so `var y: f32 = 0.1 * 0.1` is
+    0x3C23D70A where Rust's is 0x3C23D70B, P0F-07.89-.91: write its literals with f32_from, P0F-07.92), a literal or
+    an f64 returned by an `# f32` fn (a chain of float literals hands its caller the binary64's word, P0F-08.13), an
+    f32 returned by an unmarked fn, an f64 by a fn not declared `: f64`;
+  - an integer into any of those float slots (P0F-07, P0F-08: its bits are kept, not its value): an i64 name, an
+    integer local or global, an untyped parameter or field, an integer chain (`3 + 4`, `n & 1`, `bhv_n() + 1`), a
+    chain led by a parenthesized integer chain or 0 or 1 (`(n - m) / 2`, `(n > 0) + (m > 0)`), `~n`, `(7)`, `-K`,
+    `-E`, any literal (0 and a magnitude of 2^52 or more, which the compiler takes silently, included), a literal for a
+    builtin's float parameter (`f64_sqrt(4)`), `return 7` from a `: f64` fn, `*v = 7` through a `*f64` (and
+    `*(q + 1) = n` through a `*f32`'s parenthesized address, and `*(f(p) + 1) = n` through a `: *f32` fn's result: its
+    low 32 bits, P0F-07.86-.87), a pointer (a `: *T` fn's result, a pointer variable: the address's bits,
+    P0F-07.88), a known fn's
+    result that is no float and a load's (typed so in a slot's value only: `var k: f32 = _bhv_to_u32(x);`,
+    `f64_sqrt(bhv_n())`), an element or deref of a `*i64` or an `i64[N]`, and a comparison's, `&&`'s, `||`'s or `!`'s
+    0 or 1 (`var e: f64 = n > 0;`); each in parentheses or negated too (`(n & 1)`, `(n > 0)`, `-(n > 0)`, `(!n)`); a
+    positional struct literal's elements fill its leaves in declaration order (or its fields, a nested struct given
+    whole), in parentheses or not, a named one's its fields; an untyped parameter here and beside a float is named as
+    one (declare its type). A parenthesized integer chain or 0 or 1, `~n` and `!n` are integers as operators'
+    operands too (`x * (n - 1)` is an integer beside a float);
+  - a float stored through an address with no pointer type (`*v = x`, `*v += x`): an address in which no typed
+    pointer stands (Typer.address) and one of whose top-level operands, parentheses stripped, is an untyped parameter,
+    local or global (`var bhv_g = alloc(16);`), an integer, or an untyped or integer field: `*v`, `*(v)`, `*t.p`,
+    `*(v + 4)`, `*(8 + v)`, `*((p) + 4)` and `*(4 + p)` on `var p = alloc(16);` or on a pointer's untyped copy, `*g`,
+    `*(bhv_base() + 4)` on a known fn's `: i64` result (a `: *T` fn's result is its typed pointer: `*f(p) = x` and
+    `*(f(p) + 1) = x` store the element's 4 bytes, P0F-10.29-.30), `*u` on `var u = f(p);` (a pointer's untyped copy,
+    P0F-10.32), and an integer expression (`*(q | 0)`): no `*T` tells the store its
+    width, so it writes 8 bytes and an f32 overwrites the f32 after it (P0F-10.10-.15, .19-.20, .22-.23); declare
+    `v: *f32` (`v[0]` on such a v does not compile). An f64 stored so writes its own 8 bytes (P0F-10.16): refused for
+    the convention, not for a wrong value;
+  - a float stored through an integer pointer or into an integer array (`*v = x`, `v[i] = x`, `*(v + 1) = x`, v a
+    `*i64`, `*u32`, `*u8`, `i64[N]` or `u8[N]`): the store takes the element type, so through a `*i64` it writes 8
+    bytes and an f32 zeroes the f32 after it (P0F-10.17-.18, .21), and through a `*u8` it writes the low byte
+    (P0F-10.25); refused at every width, those that write the float's own bytes too (an f32 through a `*u32`,
+    P0F-10.24; an f64 through a `*i64`, P0F-10.27), since a float lives in an element-typed array;
+  - a float passed as the value of store8, store16 or store64: each writes its own width, so store64 writes an f32 as
+    its 8-byte word and zeroes the f32 after it (P0F-10.26); in a shared file an f64 into store64 is accepted, and an
+    f64 into store32 refused (it writes the f64's low 32 bits, P0F-10.31; an f32 there is accepted);
+  - a bit operation or `%` on a float (and its integer result into a float slot), a float's address into `load*` /
+    `store*`, a float tested for truth (`!x`, an
     `if`, `while` or `for` condition, an operand of `&&` or `||`, each typed whole: `if (a * b)`, `n > 0 && -x`), and a
     float bound untyped where the compiler makes it an integer (`var u = -x;`, `var u = v[i];`, `var u = a * b;`, a
-    literal, `f32_from` or a builtin's result).
+    literal, a chain of float literals, `f32_from` or a builtin's result), an untyped global given a float const's
+    bare name too (`var bhv_g = BHV_K;` on `const BHV_K = -1.0;` is an integer holding the const's word, P0F-09.19,
+    and on `const BHV_K = 1.0 / 3.0;` too, P0F-09.20, where a local's copy is an f64, P0F-09.03); a module-level one
+    in a hand-written shared file too.
 
 **Measured at 6.7.18** (the forms the check relies on; each compiled and run, x86_64): `x < 0.5`, `x == 0.5`, `x < 1`,
 `x < n` (n: i64), `x > K` (K an integer const), `(a + b) < 0.5` and `*v < 0.5` on f32 compile with no warning and
@@ -137,13 +207,94 @@ bits with no warning; `var u = x;` and `var u = p.joy;` keep the f32 type, `var 
 `var u = -x;`, `(x)`, `v[i]`, `*v` and `f64_sqrt(d)` give an integer u; `*v` of a `*f32` is an f32 operand but `*v` of a
 `*f64` an integer one (`*v < h` compares wrong, with a "mixes f64 and integer" warning), while `v[0]` is an f64; loads
 (`var x: f64 = *v;`) and stores (`*v = y;`) through either are exact; a per-item `private fn` does not compile
-(`public fn` does); a CRLF after a comment hides nothing, a lone CR does; cyrius lint counts characters.
+(`public fn` does); a CRLF after a comment hides nothing, a lone CR does; cyrius lint counts characters. An integer
+keeps its bits in every float slot, silently but for a nonzero literal, const or enum member below 2^52 (probe P0,
+groups P0F-07 and P0F-08, on the three targets), and so do a `: i64` call's result (p0_lang's P0-12.07-.09), an
+element or deref of a `*i64` (P0F-07.73-.74), a comparison's 0 or 1 (P0F-07.75), in parentheses too, returned from a
+`: f64` fn and `!`'s (P0F-07.77-.79), an integer chain in parentheses (P0F-07.80), a chain led by one or by a
+parenthesized 0 or 1 into an f32, returned from a `: f64` fn and to an f64 parameter (P0F-07.81-.83, .85), `~n`
+(P0F-07.84), and an i64 stored through a `*f32`'s parenthesized address, `*(v + 1) = n`, keeps its low 32 bits
+there (P0F-07.86). An untyped parameter is an integer: `x < n` (x: f32, n = 1) is 0 (P0F-01.20), `var e: f64 = n` and
+`g(n)` for an f64 parameter keep 7's bits
+(P0F-07.68-.69), and so does `n * x`, an integer product of the bits (P0F-05.20), with no warning, while `x * n` warns
+(P0F_05_21); a local named like a parameter is refused, "duplicate variable" (P0F_07_76), so a parameter's name means
+the parameter throughout its fn. A named struct literal's field given an i64 keeps its bits silently (P0F-07.70-.71),
+and given 7 warns (P0F_07_72). A float stored through an untyped parameter (`*v = x`) writes its whole 8-byte word:
+the f32 after it gets x's high half, zeros (P0F-10.10), and `v[0]` on an untyped v does not compile; so does a store
+through `*(v)`, an untyped field `*t.p`, `*(v + 4)`, an untyped local given an array's address and a typed pointer's
+untyped copy (P0F-10.11-.15), an offset from an untyped local given alloc's result or a typed pointer's untyped copy
+(P0F-10.19-.20), the untyped local second (`*(4 + p)`, P0F-10.22), an untyped global given a call's result
+(P0F-10.23), a `*i64`, by deref, by element and through a parenthesized address (P0F-10.17-.18, .21), and store64 of
+an f32 (P0F-10.26); through a `*u8` an f32 writes its low byte (P0F-10.25) and through a `*u32` its own 4 bytes
+(P0F-10.24), while an f64 stored through an untyped v or a `*i64` leaves the f64 after it intact (P0F-10.16, .27). A
+typed pointer stepped by an integer stays typed, on either side of a sum: `*(q + 1) = x` and `*(1 + q) = x` each
+store q[1]'s 4 bytes, the f32 after it intact (P0F-10.28), and an i64 stored through `*(q + 1)` keeps its bits
+(P0F-07.86). A `: *f32` fn's result is a typed pointer: `*f(p) = x` and `*(f(p) + 1) = x` store the element's 4
+bytes, the f32 after it intact (P0F-10.29-.30); an i64 stored through `*(f(p) + 1)` keeps its low 32 bits
+(P0F-07.87), the pointer into an f64 keeps the address's bits (P0F-07.88), and `var u = f(p); *u = x` writes 8 bytes
+(P0F-10.32). An untyped global given `3 + 4` is an integer: `x < g` is 0 for x = 0.5 (P0F-01.21); one given a float
+chain or a typed f64 global's copy holds the float's word (P0F-09.14-.15), and an f32 slot given the first reads its
+low 32 bits (P0F-09.16); a typed f64's or f32's copy keeps the type (P0F-09.17-.18) and a float const's is an integer
+(P0F-09.19-.20). A chain of float literals is an f64 beside an f32, in parentheses or as a const (`x < (1.0 / 3.0)` is
+1 for x = 0.5: P0F-01.23-.24, .28); into an f32 slot it is rounded once from binary64 (P0F-07.89-.91), and with
+f32_from it is binary32 arithmetic (P0F-07.92). A const given a negative float literal is a float literal
+(P0F-01.25), and a const given a float const's name, negated or not, is that const (P0F-01.26-.27). A typed pointer
+beside an f32 compares as its low 32 bits read as a binary32: q holding 0x3F800000, `x < q` is 1 for x = 0.5 and 0
+for 1.5 (P0F-01.22). In a shared file, store32 of an f64 0.5 writes 0x00000000, its low 32 bits (P0F-10.31).
 
 **Not seen** (the check cannot type these; review them by hand): a literal byte size (`n * 4` for an f32, an
-`alloc(n * 4)`, a raw `var buf[16]` reached through a `*f32`), which the twin keeps, so its buffers are half the size
-an f64 needs (write `sizeof(f32)` and element-typed arrays); an untyped parameter or a call to an unmarked fn used as
-a float, or one leading a chain (`u * n < x` is not typed); a lib/ fn's float result (lib/math.cyr's
-`f64_lerp` and friends return `: i64`); a bridge bundle's modules, which --build lists but does not compile.
+`alloc(n * 4)`, a raw `var buf[16]` reached through a `*f32`), which the twin keeps, so its buffers are half the size an
+f64 needs (write `sizeof(f32)` and element-typed arrays); a call to an unmarked fn used as a float, or a name the check
+cannot type leading a chain; a known fn's integer result as an operator's operand (`x < bhv_n()`: only a slot's value
+types it); a lib/ fn's float result (lib/math.cyr's `f64_lerp` and friends return `: i64`); a store through an address
+whose words the check cannot type (a lib/ fn's result: `*(alloc(16) + 4) = x`; a local array plus an offset,
+`*(a + 1) = x` or `= n` on an `f32[N]`, which is no typed pointer to the check); an address that is no element of its
+typed pointer but is typed as one: a typed pointer right of `-` (`*(1 - q)`), a difference of two typed pointers
+(`*(q - p)`, an element count: P0-01) and a product (`*(q * 2)`), each typed as q's element (unmeasured; no realistic
+code writes them); a const given a chain that holds a float const's name (`const B = A * 2.0;`, `= A + C;`, `= -(A);`:
+unmeasured); a typed pointer stepped inside an operator's operand (`x < q + 1`: a pointer's chain has no type here); an
+`f32[N]` array's name with its subscript forgotten (`x < a`, `var e: f32 = a`: the compiler reads the word at the array;
+a scratch probe); a bridge bundle's modules, which --build lists but does not compile; and in a comment, prose that
+means binary32 in both tiers by the bare word f32 ("Cyrius has no f32 return type"), whose twin says f64 (write
+binary32), a pairing of the precisions worded otherwise (`f32, not f64`, `in f64, then rounded to f32`,
+`into f64 from f32`) or joined by an operator that is no arrow (`f32 >> f64`, `f32 && f64`, `f32 | f64`, `f32 + f64`),
+whose twin pairs f64 with itself, and a code span or a pairing that runs from a comment after code into the next line's
+comment. In a hand-written shared file (below), each of which reads as a bit idiom: an f64's word passed to store32
+(`store32(p, load64(&d))`; not measured: store32 of an f64 writes its low 32 bits, P0F-10.31); an integer field of a
+float's bits (`(load64(&x) >> 52) & 0x7FF`, a biased exponent) or a word fn's integer key (`_bhv_total_key`) into a
+float slot; a word fn's integer return beside its bit return (`return load64(&x); … return 3;`); and a copy of a bit
+local made in a loop before the local is given an integer (`c = b; b = n;` in a loop body: Typer.bit_words judges each
+binding once, in source order, and follows no loop).
+
+**The shared files' check.** The hand-written shared files (every shared file but GENERATED_SHARED's and the _data.cyr
+files: src/mathx.cyr, src/crf32.cyr, src/main.cyr and each _shared.cyr today) are never transformed, so no line rule,
+rename, definition rule or width applies to them, but the compiler types their code as it types a tier module's: every
+mode but --file refuses there what the type-aware check refuses in a tier module (every operator's and truth test's
+rule, a slot's, an unmarked f32 or undeclared f64 return, a float through an untyped or integer pointer, an f32 passed
+to store64, an f64 to store32 and a float to store8 or store16) and a closure, but for three forms that are the math
+helpers' own
+(SHARED_ACCEPTED): a value bound untyped in a fn (`var c = f32_from(y);`; a module-level global bound so is refused), a
+float's address into load* / store* (`load64(&x)`), and a bit idiom (Typer.bit_idiom) into a float slot or returned as
+f32 bits: a hex literal given whole (`return 0x7FC00000;`); f32_from's result or a load of a float's address (`&x` of an
+f32 or f64, or an address led by a float pointer or array: `load64(&x)`, `load32(p)`, p a `*f32`); a call of a word fn;
+a chain whose last top-level operator is a bit operator or a shift and that holds one of these calls or a bit local
+(`load32(&x) & 0x7FFFFFFF`, `b & m`); a bit local (`var r: f64 = b;`). A hex literal inside a chain is no float's bits,
+as a mask (`n & 0xFFFF_FFFF`) or spliced in by `|` or `^` (`n | 0x1`, `(m & 0xF_FFFF_FFFF_FFFF) | 0x3FF0_0000_0000_0000`
+on an untyped m, `(0 - o) | 0x80000000`). Typer.bit_words finds these per file, to a fixpoint: a bit local is an untyped
+local every binding of which (`var b = …;`, `b = …;`, `b &= m`) is a bit idiom (`b += 1`, the other arithmetic compounds
+and `&b` end one), each binding judged once in source order; a bit parameter an untyped parameter that every call of its
+fn in the file gives a bit idiom (`_bhv_round_core(load64(&x), 52, 11)`'s b), none for a fn whose address is taken or
+that another file the check reads names (a tier module, a test file, a shared file: Context.named_outside), whose
+callers it does not judge; and a word fn one whose returns are all bit idioms, or one of whose returns is a bit idiom
+other than a lone hex literal (`_bhv_f32_pick` returns f32_from's bits beside `_bhv_f32_unord`'s step to the next float,
+which is none). Refused there as in a tier module, being how a dropped f64_from or _bhv_of_int reads: a declared
+integer, an untyped parameter that is no bit parameter, an integer field, a decimal literal, a known fn's integer result
+(a call given a float's bits included, as a bit count `_bhv_t_len(load64(&x))` is, and a count whose only bit return is
+a hex sentinel), a load of any other address (an integer word: `load64(p + 8)` through a `*i64`, `load64(&n)`,
+`load64(&x + 8)`, and an untyped pointer's or table's, `load32(q + 4 * k)`, whose type nothing states), a chain on no
+float's bits (`(n >> 1) | (n & 1)`, `n & 0xFFFF_FFFF`, `n | 0x1`, `1 << sh`), and a bit local later given an integer (`b
+= n;`) or whose address is taken (`store64(&b, n)`, and a read through it, `load64(&b)`, too). What reads as a bit
+idiom but is none is under "Not seen".
 
 Integrity of the shared files (every mode but `--file`): each float constant `BHV_<NAME>: f32` has its
 `BHV64_<NAME>: f64`; mathx.cyr defines the shims `_bhv_widen(x: f32): f64` and `_bhv_narrow(x: f64)` (`# f32`) and
@@ -151,20 +302,23 @@ their identities `_bhv64_widen` / `_bhv64_narrow`; each `_bhv_cr_<fn>f` of crf32
 
 `--self-test` runs the transform on an embedded sample module (SAMPLE_F32, with its shared part SAMPLE_SHARED) that uses
 every rule and accepted form, against its expected f64 text (SAMPLE_F64); the f64 text must be a fixpoint of the
-transform; each refused form (REFUSED, as a module; SUITE_FORMS, as a suite) must give exactly its refusals, line by
-line (and builtin-cmp's two f64 reasons as measured), and each accepted form (ACCEPTED) none; this checkout's shared
-files must classify the sample's names as the expected text assumes; --file's header must be its text, within its width
-rule; each DOCTORED shared file must give exactly its integrity problem; TREE_STEPS run --check and write mode on a
-scratch tree under build/gen-f64/selftest/ (stale, CRLF, missing, orphaned and required twins, a module in no bundle, a
-reserved name, a refused write), then FILE_STEPS run --file there from another directory (relative, absolute and dotted
-paths, each twin file_header's text, then transform()'s, the width boundary, a refusal writing nothing, an OUT that is
-its IN refused); and
-build_status must read BUILD_OUTPUTS' canned compiler output. `--build` writes the sample, its twin and a fresh twin of
-every tier module under build/gen-f64/ and compiles, through `cyrius build`, three programs: [lib] with the sample (the
-f32 tier), [lib] with each of its tier modules replaced by its twin and the sample's twin ([lib.f64]), and both
-([lib.dual]); each must compile with no warning (the core never prints the large static data advisory, CLAUDE.md). A
-tier module that only another bundle takes (a bridge's, M10) is listed as not compiled there; one that no bundle takes
-is refused.
+transform; each refused form (REFUSED, as a module; SUITE_FORMS, as a suite; SHARED_FORMS, as a hand-written shared
+file) must give exactly its refusals, line by line (builtin-cmp's two f64 reasons as measured, and each new rule's
+reason naming its form), and each accepted form (ACCEPTED; SHARED_ACCEPTED, as a shared file) none; a comment's f32
+must be the twin's f64 but in a path or a file name; this checkout's shared files must classify the sample's
+names as the expected text assumes; --file's header must be its text, within its width rule; each DOCTORED shared file
+must give exactly its integrity problem; TREE_STEPS run --check and write mode on a scratch tree under
+build/gen-f64/selftest/ (stale, CRLF, missing, orphaned and required twins, a module in no bundle, a reserved name, a
+refused write, a shared file's silent form, a bit parameter given an integer by a tier module, a shared suite, bench
+and fuzz harness, a test helper and a second shared file), then FILE_STEPS run --file there from another directory
+(relative, absolute and dotted paths, each twin file_header's text, then transform()'s, the width boundary, a refusal
+writing nothing, an OUT that is its IN refused); build_status must read BUILD_OUTPUTS' canned compiler output; and a
+NEST_DEPTH-deep integer chain must be checked within NEST_CALLS calls of Typer.primary and NEST_SECONDS. `--build`
+writes the sample, its twin and a fresh twin of every tier module under build/gen-f64/ and compiles, through
+`cyrius build`, three programs: [lib] with the sample (the f32 tier), [lib] with each of its tier modules replaced by
+its twin and the sample's twin ([lib.f64]), and both ([lib.dual]); each must compile with no warning (the core never
+prints the large static data advisory, CLAUDE.md). A tier module that only another bundle takes (a bridge's, M10) is
+listed as not compiled there; one that no bundle takes is refused.
 
 UPSTREAM(L11): cyrius:docs/development/issues/2026-12-02-generics-refuse-f32-type-argument.md (jantu's, with sharira's
   section; open at 6.7.18)
@@ -176,6 +330,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 
 # ── the files ──
 
@@ -183,6 +338,10 @@ import sys
 # Every src/<module>_data.cyr (gen.py's) and src/<module>_shared.cyr is shared too (shared_paths).
 SHARED = ("constants", "crmath_data", "crmath", "crf32", "mathx",
           "time", "ucd", "text", "fmtf", "error", "logging", "json", "owned", "main")
+# The shared files a script generates or vendors (gen.py: constants.cyr and every _data.cyr; vendor_crmath.py:
+# crmath_data.cyr and crmath.cyr, kimiya's binary64 code; from M1b, vendor_fmtf.py's printers fmtf.cyr and gen_ucd.py's
+# tables ucd.cyr): the type-aware check reads the hand-written ones only (hand_written_shared), whose fix is here.
+GENERATED_SHARED = ("src/constants.cyr", "src/crmath_data.cyr", "src/crmath.cyr", "src/fmtf.cyr", "src/ucd.cyr")
 # tests/ files that serve both tiers or neither: the parity harness and the scaffold's smoke test, bench and fuzz.
 SHARED_TESTS = ("bhava", "parity", "parity_core", "parity_const", "ulp")
 # A tier module may not take one of these names: its suite would be a shared file, or the self-test sample's name.
@@ -212,6 +371,10 @@ WHAT = {".tcyr": "suite", ".bcyr": "bench", ".fcyr": "fuzz harness"}
 
 class Refusal(Exception):
     """A root, manifest or file the script cannot read (exit 2)."""
+
+
+class Budget(Exception):
+    """The self-test's bound on Typer.primary's calls for one text was passed (self_test's nested chains)."""
 
 
 def read_text(root, rel):
@@ -427,6 +590,7 @@ F64_ARG_LIBFNS = {"f64_min", "f64_max", "f64_clamp", "f64_lerp", "f64_sign", "f6
 F64_ARG_BUILTINS = (F64_RESULT_BUILTINS - {"f64_from"}) | {"f64_to", "f64_lt", "f64_gt", "f64_le", "f64_ge",
                                                          "f64_eq"} | F64_ARG_LIBFNS
 BITS_BUILTINS = {"load8", "load16", "load64", "store8", "store16", "store64"}   # load32 / store32: refused outright
+LOADS = {"load8", "load16", "load32", "load64"}       # an integer read from memory: a float's bits, in a shared file
 
 
 def parse_type(toks, i, stop):
@@ -456,7 +620,7 @@ def parse_type(toks, i, stop):
         arr = True
     b = base if base in FLOAT_TYPES else "int" if base in INT_TYPES else "S:" + base if base[:1].isupper() else "other"
     if arr:
-        return ("A:" + b if b in FLOAT_TYPES else "other"), i
+        return ("A:" + b if b in FLOAT_TYPES + ("int",) else "other"), i
     if ptr == 1:
         return "*" + b, i
     return (b if ptr == 0 else "other"), i
@@ -464,8 +628,9 @@ def parse_type(toks, i, stop):
 
 class Fn:
     """One fn: its name, parameters [(name, type)], return ("f32" for an `# f32` marker on its `{` line, "f64",
-    "other"), the index of its body's `{` and `}`, and the line of its name."""
-    __slots__ = ("name", "params", "ret", "body", "end", "line")
+    "other"), its pointer return type or None (ptr: "*f32", "*f64", "*int", "*S:<Name>" for `: *T`), the index of its
+    body's `{` and `}`, and the line of its name."""
+    __slots__ = ("name", "params", "ret", "ptr", "body", "end", "line")
 
 
 def scan(text):
@@ -492,7 +657,8 @@ def scan(text):
             f.params = []
             for a, b in split_args(toks, i + 3, close):
                 if b - a >= 1 and toks[a].kind == "id":
-                    ty = "other"
+                    # A parameter with no type (`n`, `n = 2`) is "untyped": an integer to the compiler (Env).
+                    ty = "untyped" if b - a == 1 or toks[a + 1].text == "=" else "other"
                     if b - a >= 3 and toks[a + 1].text == ":":
                         ty, _ = parse_type(toks, a + 2, b)
                     f.params.append((toks[a].text, ty))
@@ -500,11 +666,14 @@ def scan(text):
             j = close + 1
             while j < n and toks[j].text not in ("{", ";"):
                 j = pairs[j] + 1 if toks[j].text in ("(", "[") else j + 1
-            ret = "other"
+            ret, f.ptr = "other", None
             if j < n and toks[close + 1].text == ":":
                 ty, e = parse_type(toks, close + 2, j)
                 if e == j:
                     ret = "f64" if ty == "f64" else "i64" if ty == "int" and toks[e - 1].text == "i64" else "other"
+                    # A `: *T` fn's result is its typed pointer (P0-04: the warning-free way to one): `*f(p) = x` and
+                    # `*(f(p) + 1) = x` store its element (measured, P0F-10.29-.30; Typer.call_type).
+                    f.ptr = ty if ty.startswith("*") else None
             if j < n and toks[j].text == "{":
                 marker = (comments.get(toks[j].line) or "").strip() == "f32"
                 f.ret = "f32" if ret == "i64" and marker else "f64" if ret == "f64" else "other"
@@ -523,11 +692,39 @@ def scan(text):
                 ty, _ = parse_type(toks, i + 3, n)
                 if t.text == "var":
                     globals_[name] = ty
-            elif t.text == "const" and i + 3 < n and toks[i + 2].text == "=":
-                # `const K = <literal>;` or `-<literal>`: an integer constant is an integer operand to the compiler.
+            elif t.text in ("const", "var") and i + 3 < n and toks[i + 2].text == "=":
+                # `const K = <literal>;` or `-<literal>`: an integer constant is an integer operand to the compiler,
+                # and so is an untyped global given an integer literal (`var bhv_n = 7;`, `= -7;`) or an integer
+                # chain of literals and names (`= 3 + 4;`, `= BHV_K;`, `= -(1 << 4);`: P0F-01.21), the chain's names
+                # resolved by Env.lookup (INT_INIT: an integer when each is). An untyped global given anything else
+                # (`var bhv_g = alloc(16);`; a float chain or a float global's copy, which holds the float's word,
+                # P0F-09.14-.15, and whose declaration Typer.var_decl refuses when it is a float, untyped-float) is
+                # "untyped": no rule types its value, but it is no typed pointer (Typer.untyped_store; measured:
+                # `*bhv_g = x` writes 8 bytes, P0F-10.23). A const given a chain of float literals is an f64 (`x < K`
+                # with `const K = 1.0 / 3.0;` compares with its binary64's low 32 bits, P0F-01.24), and a global given
+                # a bare name is a copy, which keeps a typed global's type (COPY_INIT: `var GC = GF;` on GF: f64
+                # compares as an f64, P0F-09.17-.18), as a const given a const's bare name, negated or not, does
+                # (`const B = -A;`, P0F-01.27). A const's entry carries CONST_INIT, so Env.lookup tells a float
+                # const's copy in a global (an integer, P0F-09.19-.20) from one in a const (that float, P0F-01.26).
                 k = i + 3 + (toks[i + 3].text == "-")
+                names = int_chain(toks, i + 3, n)
+                semi = k
+                while semi < n and toks[semi].text != ";":
+                    semi += 1
+                const = CONST_INIT if t.text == "const" else ""
                 if k + 1 < n and toks[k].kind == "num" and toks[k + 1].text == ";":
-                    globals_[name] = "flit" if is_float_literal(toks[k].text) else "int"
+                    if t.text == "const":
+                        globals_[name] = const + ("flit" if is_float_literal(toks[k].text) else "int")
+                    elif not is_float_literal(toks[k].text):
+                        globals_[name] = "int"
+                elif names is not None and semi == k + 1 and toks[k].kind == "id" and (k == i + 3 or const):
+                    globals_[name] = const + COPY_INIT + toks[k].text
+                elif names is not None:
+                    globals_[name] = const + INT_INIT + " ".join(names)
+                elif t.text == "const" and literal_chain(toks, i + 3, semi):
+                    globals_[name] = const + "f64"
+                elif t.text == "var":
+                    globals_[name] = "untyped"
             defs.append((toks[i + 1].line, t.text, name, ty))
             if t.text in ("struct", "union") and i + 2 < n and toks[i + 2].text == "{":
                 structs[name] = struct_fields(toks, i + 3, pairs[i + 2])
@@ -540,13 +737,61 @@ def scan(text):
     return fns, structs, globals_, defs, toks, comments, pairs
 
 
+# An untyped global's or a const's integer chain: "?int|<names>", an integer when each name is one (Env.lookup), else
+# "untyped", a word no rule types but no typed pointer.
+INT_INIT = "?int|"
+# An untyped global's or a const's bare name (`var GC = GF;`), or a const's negated one (`const B = -A;`, of A's type):
+# "?copy|<name>", that name's type when it is an integer, a typed f32 or a typed f64 (P0F-09.17-.18), else "untyped"
+# (Env.lookup). A float const's copy (a float literal's or a chain's) is that float in a const (the compiler reads
+# `const B = A;` as A, and `= -A;` as A negated: P0F-01.26-.27) and an integer that holds its binary64's word in a
+# global (P0F-09.19-.20), whose declaration Typer.var_decl refuses.
+COPY_INIT = "?copy|"
+# Leads a const's entry (`?const|flit`, `?const|?copy|A`), so Env.lookup and Env.float_const tell a const from a global.
+CONST_INIT = "?const|"
+INT_CHAIN_OPS = {"+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", ">>>", "~", "!", "(", ")"}
+
+
+LITERAL_CHAIN_TOKENS = {"+", "-", "*", "/", "(", ")"}
+
+
+def literal_chain(toks, a, b):
+    """toks[a:b] is number literals, + - * /, parentheses and unary minus only, its first literal a float literal: a
+    chain of float literals (`0.1 * 0.1`, `1.0 / 3.0`, `-(0.5 + 0.25)`), which the compiler computes in binary64
+    (P0F-09.14), so into an f32 slot it rounds that result once (P0F-07.89-.91), where Rust's f32 arithmetic rounds
+    each operation to binary32; or a parenthesized one (`(0.5)`: a const given it is a float operand, `x < K` reading
+    its binary64's low 32 bits, a scratch probe). A lone literal (`0.5`, `-0.5`) matches too: where this is asked
+    (scan's const, Typer.slot, Typer.ret) its own rule is asked first."""
+    nums = [k for k in range(a, b) if toks[k].kind == "num"]
+    if not nums or not is_float_literal(toks[nums[0]].text):
+        return False
+    return all(toks[k].kind == "num" or toks[k].text in LITERAL_CHAIN_TOKENS for k in range(a, b))
+
+
+def int_chain(toks, a, n):
+    """The names of the integer chain toks[a:<;>] (integer literals, names and INT_CHAIN_OPS, no call, field or
+    element), or None when it is no such chain."""
+    names, operand, k = [], False, a
+    while k < n and toks[k].text != ";":
+        t = toks[k]
+        if t.kind == "num" and not is_float_literal(t.text):
+            operand = True
+        elif t.kind == "id" and t.text not in KEYWORDS and not (k + 1 < n and toks[k + 1].text in ("(", ".", "[")):
+            names.append(t.text)
+            operand = True
+        elif t.kind != "op" or t.text not in INT_CHAIN_OPS:
+            return None
+        k += 1
+    return names if operand and k < n else None
+
+
 def is_float_literal(text):
     """A numeric token is a float literal (a decimal point or an exponent, not hex)."""
     return bool(re.search(r"\.\d|[eE]", text)) and not text.lower().startswith("0x")
 
 
 def struct_fields(toks, a, b):
-    """{field: type} of a struct body toks[a:b] (fields `name: type;`, separated by `;` or `,`)."""
+    """{field: type} of a struct body toks[a:b] in declaration order (fields `name: type;`, separated by `;` or `,`),
+    an untyped field (`k;`) as None, so a positional struct literal's elements line up with them."""
     fields, k = {}, a
     while k < b:
         if toks[k].kind == "id" and k + 1 < b and toks[k + 1].text == ":":
@@ -554,6 +799,9 @@ def struct_fields(toks, a, b):
             fty, k = parse_type(toks, k + 2, b)
             fields[name] = fty
             continue
+        if toks[k].kind == "id" and (k == a or toks[k - 1].text in (";", ",")) \
+                and (k + 1 == b or toks[k + 1].text in (";", ",")):
+            fields[toks[k].text] = None
         k += 1
     return fields
 
@@ -575,6 +823,18 @@ def split_args(toks, a, b):
     return out
 
 
+_CODE_NAMES = {}
+
+
+def code_names(text):
+    """The names in a file's code, strings and comments excepted (cached by text: the self-test reads the same files
+    for each scratch-tree step)."""
+    if text not in _CODE_NAMES:
+        _CODE_NAMES[text] = frozenset(m.group(0) for segs, _ in lex(text)
+                                      for m in re.finditer(r"[A-Za-z_]\w*", masked(segs)[0]))
+    return _CODE_NAMES[text]
+
+
 class Context:
     """What every check and the transform need from the shared files and the tier modules: the float constants, the
     shared files' definitions and which of their names the transform keeps or a module may not use, and the
@@ -587,6 +847,8 @@ class Context:
         shared = [(rel, overrides[rel] if rel in overrides else read_text(root, rel)) for rel in shared_paths(root)]
         shared += list(extra_shared)
         tier = [(f"src/{m}.cyr", read_text(root, f"src/{m}.cyr")) for m in tier_modules(root)] + list(extra_tier)
+        self.texts = shared + tier
+        self.tests = None                # [(path, text)] of tests/'s files (named_outside), read on first use
         self.consts, self.const_twins = set(), set()
         for rel, text in shared:
             if rel.endswith(("constants.cyr", "_data.cyr")):
@@ -620,7 +882,8 @@ class Context:
                 if kind == "var" and self.holds_f32(ty, f32_structs):
                     precision.add(name)
             for f in fns:
-                if f.ret == "f32" or any(self.holds_f32(ty, f32_structs) for _, ty in f.params):
+                if f.ret == "f32" or self.holds_f32(f.ptr, f32_structs) \
+                        or any(self.holds_f32(ty, f32_structs) for _, ty in f.params):
                     precision.add(f.name)
                 if rel.endswith("crf32.cyr") and not re.match(r"_bhv(64)?_cr_", f.name):
                     self.crf32_internal.add(f.name)
@@ -644,6 +907,17 @@ class Context:
             return name in self.keep
         m = re.fullmatch(r"BHV_(\w+)", name)
         return not (m and m.group(1) in self.consts)
+
+    def named_outside(self, name, rel):
+        """name occurs in the code of a file the check reads other than rel (None: in any): a shared file, a tier
+        module, or a file of tests/ (a tier module's suite, bench or fuzz harness, a shared test file). A shared fn
+        named so has callers the shared-file check does not judge (Typer.bit_words)."""
+        if self.tests is None:
+            tests = os.path.join(self.root, "tests")
+            self.tests = [(f"tests/{f}", read_text(self.root, f"tests/{f}")) for f in sorted(os.listdir(tests))
+                          if f.endswith(TEST_EXTS + (".cyr",)) and os.path.isfile(os.path.join(tests, f))] \
+                if os.path.isdir(tests) else []
+        return any(path != rel and name in text and name in code_names(text) for path, text in self.texts + self.tests)
 
     def integrity(self):
         """The shared files' pairs the transform relies on, as problems (an empty list when they hold)."""
@@ -671,6 +945,37 @@ class Context:
 RETURN_MARKED = re.compile(r"^\s*(?:public\s+)?fn \w+\(.*\): i64 \{\s*$")
 F32_LITERAL = re.compile(r"\bf32_from\((-?\d[\d_]*\.\d[\d_]*)\)")
 INCLUDE = re.compile(r'^include "src/(\w+)\.cyr"', re.M)
+
+
+PROSE_F32 = re.compile(r"(?<![-/])\bf32\b(?!/)")
+# Rust's cast to f32 quoted in a comment's code span: refused, since the twin cannot tell a citation of the spec (the
+# same in both tiers) from this tier's arithmetic in Rust's notation (measured on sharira 2.1.1's tier files: three
+# island crossings of the first kind, two suite formulas of the second).
+# Each code span is tested alone, so prose between two spans ("`r` as f32 bits; `x`") is no span. A span is a run of
+# backticks, its text, and a run of as many (CommonMark's rule: ``as f32`` is one span), and the comment rules read a
+# paragraph of full-line comments as one text (comment_paragraphs), so a span may wrap from one line to the next.
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.*?)(?<!`)\1(?!`)", re.S)
+RUST_CAST = re.compile(r"\bas\s+f32\b")
+# A comment that pairs the two precisions: its twin would pair f64 with itself. They are joined by and, or, to, into,
+# vs, versus, `&` or an arrow (_ARROW: `-`, `=` or `~` repeated with `<` before it, `>` after it or both, as `->`,
+# `-->`, `<-`, `<->`, `=>`, `==>`, `<=>` and `~>`, or one character of Unicode's Arrows block or of its long arrows,
+# U+2190-U+21FF and U+27F0-U+27FF, as `→`, `⇒`, `↦` and `⟶`), with an article (a, an, the) or none on either side of
+# the word (`f32 and f64`, `an f32 into an f64`, `f64 to the f32`, `f32 ↔ f64`), or by a hyphenated `-to-`, `-and-`,
+# `-or-` or `-vs-` (`f32-to-f64`; in `f64-to-f32` the f32 is a name's, kept); each word may sit in a code span
+# (`` `f32` and `f64` ``) and take a possessive, with or without one word after it (`f32's and f64's`, `the f32's bits
+# and the f64's`). NAMED stands for a bare f32 the transform rewrites.
+NAMED = "\x01"
+_ARROW = r"<?[-=~]+>|<[-=~]+|[\u2190-\u21ff\u27f0-\u27ff]"
+_JOIN = (rf"(?:\s*(?:and|or|to|into|vs\.?|versus|&|{_ARROW})\s*(?:(?:an?|the)\s+)?"
+         r"|-(?:to|and|or|vs)-)")
+_OWN = r"(?:'s(?:\s+\w+)?)?"
+PAIRED = re.compile(rf"`?\x01`?{_OWN}{_JOIN}`?f64\b|\bf64`?{_OWN}{_JOIN}`?\x01")
+
+
+def comment_f32(comment, to="f64"):
+    """A comment with the word f32 made the twin's f64, except where it names a file or a path (after a `-` or `/`,
+    or before a `/`: a filed issue's name, which the f64 tier cites unchanged; "f32-tier" is prose and changes)."""
+    return PROSE_F32.sub(to, comment)
 
 
 def transform(text, consts, keep, tiers=None):
@@ -702,10 +1007,7 @@ def transform(text, consts, keep, tiers=None):
             comment = re.sub(r"\b_bhv_cr_(\w+?)f\b", r"_bhv64_cr_\1", comment)
             comment = BHAVA_NAME.sub(rename, comment)
             comment = re.sub(r"\bBHV_(\w+)", const, comment)
-            # The word after a `-` or `/`, or before a `/`, is part of a file name or a path (a filed issue's name),
-            # which the f64 tier cites unchanged; "f32-tier" is prose and changes.
-            comment = re.sub(r"(?<![-/])\bf32\b(?!/)", "f64", comment)
-            line = line + "#" + comment
+            line = line + "#" + comment_f32(comment)
         ends_in_string = bool(segs) and segs[-1][0] == "str" and comment is None and not segs[-1][1].endswith('"')
         out.append(line if ends_in_string else line.rstrip())
     return "\n".join(out)
@@ -785,6 +1087,66 @@ def line_violations(lines, raw_lines, ctx, module, out):
                 out.add(n, "assert", "a `#assert`: the transform cannot carry a size or a value into the f64 tier")
             if module and re.match(r"define\b", comment):
                 out.add(n, "define", "a `#define` in a tier module: both tiers would define its name")
+    comment_violations(lines, out)
+
+
+def comment_paragraphs(lines):
+    """[(first line, text, [the offset where each of its lines starts])] of a file's comments, each with its bare f32
+    words made NAMED (comment_f32): a run of full-line prose comments (no code on the line, text after the `#` that
+    starts with a space: a directive such as `#must_use` ends a run, and so does a blank `#`) is one paragraph, its
+    lines joined by a newline, so a code span or a pairing that wraps from one line to the next is read whole; a
+    comment after code is a paragraph of its own."""
+    out, run = [], []
+
+    def close():
+        if run:
+            text, starts = "", []
+            for _, t in run:
+                starts.append(len(text))
+                text += t + "\n"
+            out.append((run[0][0], text, starts))
+            run.clear()
+
+    for n, (segs, comment) in enumerate(lines, 1):
+        if comment is None:
+            close()
+            continue
+        prose = not masked(segs)[0].strip() and comment[:1].isspace() and comment.strip()
+        if not prose:
+            close()
+            out.append((n, comment_f32(comment, NAMED) + "\n", [0]))
+            continue
+        run.append((n, comment_f32(comment, NAMED)))
+    close()
+    return out
+
+
+def comment_violations(lines, out):
+    """The comment rules, on each paragraph (comment_paragraphs): Rust's cast `as f32` inside a code span, and a
+    pairing of the precisions; each refused once, at the line where its first match starts."""
+    for first, text, starts in comment_paragraphs(lines):
+        def line_of(pos):
+            return first + sum(1 for s in starts[1:] if s <= pos)
+        seen = set()
+        for m in PAIRED.finditer(text):
+            n = line_of(m.start())
+            if (n, "precisions") in seen:
+                continue
+            seen.add((n, "precisions"))
+            pair = " ".join(m.group(0).replace(NAMED, "f32").replace("`", "").split())
+            out.add(n, "precisions", f"a comment that pairs the precisions (`{pair}`): the twin would read "
+                                     f"`{pair.replace('f32', 'f64')}`; name the formats binary32 and binary64")
+        for m in CODE_SPAN.finditer(text):
+            n = line_of(m.start())
+            if not RUST_CAST.search(m.group(2).replace(NAMED, "f32")) or (n, "rust-cast") in seen:
+                continue
+            seen.add((n, "rust-cast"))
+            span = " ".join(m.group(0).replace(NAMED, "f32").split())
+            out.add(n, "rust-cast", f"Rust's cast to f32 quoted in a comment ({span}): the twin would say "
+                                    "`as f64`, false where it cites the spec (an island's narrowing) and true where it "
+                                    "writes this tier's arithmetic, which the transform cannot tell apart; name the "
+                                    "crossing by its shim (_bhv_narrow) or the format (binary32), or write the formula "
+                                    "in prose")
 
 
 def module_definitions(defs, ctx, out):
@@ -829,6 +1191,7 @@ FLOATV = F32V + F64V + ("f32ret",)
 # left-associative), then the unary prefixes (- ! ~ * &).
 ADD_OPS = {"+", "-", "&", "|", "^", "+|", "-|", "+?", "-?"}
 MUL_OPS = {"*", "/", "%", "<<", ">>", ">>>", "*|", "*?"}
+BIT_CHAIN_OPS = {"&", "|", "^", "<<", ">>", ">>>"}                  # a shared file's bit idiom's last operator
 INT_RESULT_OPS = (ADD_OPS | MUL_OPS) - {"+", "-", "*", "/"}       # an integer whatever their operands are
 PREFIX = {"-", "!", "~", "*", "&"}
 # A chain's operand as the compiler's float arms read it: a builtin's result is an f32 or f64 operand of + - * /, a
@@ -841,31 +1204,93 @@ class Env:
 
     def __init__(self, ctx, file_globals, params=(), locals_=None):
         self.ctx, self.file_globals = ctx, file_globals
-        self.params = dict(params)
+        # An untyped parameter is an integer to the compiler (measured at 6.7.18 on the three targets: `x < n` on an
+        # f32 x compares n's low 32 bits, `var e: f64 = n`, `g(n)` and `n * x` keep or multiply its bits, silently).
+        self.untyped = {n for n, ty in params if ty == "untyped"}
+        self.params = {n: ("int" if ty == "untyped" else ty) for n, ty in params}
         self.locals = locals_ or {}
+        self.copies = []                # [(name, start, end)] of each `var u = <init>;`, in order (locals_of)
+        self.declared = set()           # the locals declared with a type
+        self.untyped_locals = set()     # the locals only ever declared `var u = …;`
+        self.bit_locals = set()         # a shared file's untyped locals bound to bit idioms (Typer.bit_words)
+        self.groups = None              # {(open, in_slot): (type, text)} of each parenthesized group once the
+                                        # locals are typed (Typer.primary, locals_of, run); None before
 
-    def lookup(self, name):
+    def lookup(self, name, seen=frozenset()):
         for scope in (self.locals, self.params, self.file_globals, self.ctx.globals):
             if name in scope:
-                return scope[name]
+                ty = scope[name]
+                const = ty is not None and ty.startswith(CONST_INIT)
+                if const:                                           # a const's entry (scan, CONST_INIT)
+                    ty = ty[len(CONST_INIT):]
+                if ty is not None and ty.startswith(INT_INIT):     # a global's integer chain (scan, INT_INIT)
+                    names = ty[len(INT_INIT):].split()
+                    if name not in seen and all(self.global_type(m, seen | {name}) == "int" for m in names):
+                        return "int"
+                    return "untyped"
+                if ty is not None and ty.startswith(COPY_INIT):    # a copy of a name (scan, COPY_INIT)
+                    src_name = ty[len(COPY_INIT):]
+                    src = self.global_type(src_name, seen | {name}) if name not in seen else None
+                    if src in ("flit", "f64") and self.is_const(src_name):    # src is its type: no second walk
+                        return src if const else "untyped"          # a const's is that float; a global's an integer
+                    return src if src in ("int", "f32", "f64") else "untyped"
+                return ty
         return None
+
+    def is_const(self, name):
+        """name is a const (scan, CONST_INIT), not a global, a local or an enum member."""
+        for scope in (self.file_globals, self.ctx.globals):
+            if name in scope:
+                ty = scope[name]
+                return ty is not None and ty.startswith(CONST_INIT)
+        return False
+
+    def float_const(self, name):
+        """name is a const given a float (a float literal, a chain of float literals, a float const's name, negated or
+        not), not a global, a local or an enum member."""
+        return self.is_const(name) and self.global_type(name, frozenset()) in ("flit", "f64")
+
+    def global_type(self, name, seen):
+        """A global's or a const's type, its chain resolved (a global's initializer names no local)."""
+        for scope in (self.file_globals, self.ctx.globals):
+            if name in scope:
+                return Env(self.ctx, self.file_globals).lookup(name, seen)
+        return None
+
+    def untyped_param(self, text):
+        """text is the name of an untyped parameter (a local of that name is a "duplicate variable" at 6.7.18)."""
+        return text in self.untyped
 
 
 class Typer:
-    """The type-aware check of one file's tokens (see the module docstring)."""
+    """The type-aware check of one file's tokens (see the module docstring). shared: a hand-written shared file, which
+    gets every rule, but accepts three forms that are the math helpers' own there (SHARED_ACCEPTED): a value bound
+    untyped, a float's address into load* / store*, and a bit idiom (bit_idiom) into a float slot or returned as f32
+    bits."""
 
-    def __init__(self, ctx, fns, structs, globals_, toks, pairs, out):
+    def __init__(self, ctx, fns, structs, globals_, toks, pairs, out, shared=False, rel=None):
         self.ctx, self.toks, self.pairs, self.out = ctx, toks, pairs, out
+        self.rel = rel              # the file's repo-relative path (None: a text in no file, a self-test form)
         self.structs = dict(ctx.structs)
         self.structs.update(structs)
         self.sigs = dict(ctx.sigs)
         self.sigs.update({f.name: f for f in fns})
         self.globals = globals_
         self.fns = fns
+        self.shared = shared
+        self.in_slot = False        # value() is typing a value stored into a slot (call_type)
+        self.word_fns = set()       # a shared file's fns that return a bit idiom (run, bit_idiom)
+        self.calls = 0              # primary()'s calls so far, which the self-test bounds (budget: Budget past it)
+        self.budget = None
 
     # ── operands ──
 
     def call_type(self, name):
+        """A call's result type. A `: *T` fn's is its typed pointer (Fn.ptr), in a slot's value and out of one: `*f(p)`
+        is its element and `f(p) + 1` a typed pointer (measured: `*f(p) = x` and `*(f(p) + 1) = x` store the element's
+        4 bytes, P0F-10.29-.30). Inside a slot's value (value(), in_slot) a known fn's other result that is no float and
+        a load's are integers too ("int"), as the compiler takes them (P0-12.07-.09: a `: i64` call's word kept in a
+        float slot); as an operator's operand they stay not known (None)."""
         if name == "f32_from":
             return "f32b"
         if name in F64_RESULT_BUILTINS:
@@ -874,12 +1299,17 @@ class Typer:
             return "int"
         f = self.sigs.get(name)
         if f is None:
-            return None
-        return {"f32": "f32ret", "f64": "f64"}.get(f.ret)
+            return "int" if self.in_slot and name in LOADS else None
+        if f.ptr is not None:
+            return f.ptr
+        t = {"f32": "f32ret", "f64": "f64"}.get(f.ret)
+        return "int" if t is None and self.in_slot else t
 
     def member(self, ty, field):
+        """A field's type: an untyped field (`k;`) is an integer to the compiler, as an untyped variable is."""
         if ty and ty.startswith(("S:", "*S:")):
-            return self.structs.get(ty.split(":", 1)[1], {}).get(field)
+            fields = self.structs.get(ty.split(":", 1)[1], {})
+            return ("int" if fields[field] is None else fields[field]) if field in fields else None
         return None
 
     @staticmethod
@@ -888,14 +1318,21 @@ class Typer:
             return "f32"
         if ty in ("*f64", "A:f64"):
             return "f64"
+        if ty in ("*int", "A:int"):                 # an integer pointer's or array's element (`v[0]`, `*v`)
+            return "int"
         if ty and ty.startswith("*S:"):
             return ty[1:]
         return None
 
     def primary(self, i, stop, env):
         """(value type, index after, text) of the operand at toks[i]: an optional unary minus, then a literal, a
-        string, a deref, a name or field chain with its calls and subscripts, or a parenthesized expression (type
-        None); (None, i, "") when none starts there."""
+        string, a deref, a name or field chain with its calls and subscripts, `~` or `!` and an operand (an integer
+        whatever it takes: `~n`, `!n`), or a parenthesized expression (its expression's type: a float chain's, an
+        integer for an integer chain or a 0 or 1, `(n - m)`, `(n > 0)`, else None); (None, i, "") when none starts
+        there."""
+        self.calls += 1
+        if self.budget is not None and self.calls > self.budget:
+            raise Budget(f"Typer.primary called more than {self.budget} times")
         toks = self.toks
         j = i
         if j < stop and toks[j].text == "-":
@@ -903,6 +1340,11 @@ class Typer:
         if j >= stop:
             return None, i, ""
         t = toks[j]
+        if t.text in ("~", "!"):                            # a bit not or a logical not: an integer
+            _, e, what = self.primary(j + 1, stop, env)
+            if e == j + 1:
+                return None, i, ""
+            return "int", e, ("-" if j > i else "") + t.text + what
         if t.kind == "num":
             v = "flit" if is_float_literal(t.text) else "ilit"
             return v, j + 1, ("-" if j > i else "") + t.text
@@ -911,6 +1353,14 @@ class Typer:
         if t.text == "*" and j + 1 < stop and toks[j + 1].kind == "id":
             v, k, what = self.chain(j + 1, stop, env)
             return self.element(v), k, "*" + what
+        if t.text == "*" and j + 1 < stop and toks[j + 1].text == "(":
+            # A deref of a parenthesized address has its address's element type: `*(q + 1)` and `*(1 + q)` on a `*f32`
+            # are its f32 q[1] (measured: each stores q[1]'s 4 bytes, P0F-10.28, and an i64 stored so keeps its low 32
+            # bits there, P0F-07.86).
+            close = self.pairs[j + 1]
+            if close == j + 1 or close >= stop:
+                return None, i, ""
+            return self.element(self.address(j + 2, close, env)), close + 1, "*" + self.text_of(j + 1, close + 1)
         if t.kind == "id" and t.text not in KEYWORDS:
             return self.chain(j, stop, env)
         if t.text == "(":
@@ -920,7 +1370,18 @@ class Typer:
                 return None, i, ""
             if close >= stop:
                 return None, stop, ""
-            v, what = self.expr(j + 1, close, env)
+            # Each group is typed once per fn and mode (env.groups), once its locals are typed: expr() and
+            # operand_type() both reach a nested group, so typing it afresh each time costs time exponential in its
+            # depth (NEST_DEPTH).
+            key = (j, self.in_slot)
+            if env.groups is None or key not in env.groups:
+                v, what = self.expr(j + 1, close, env)
+                if v is None and (self.operand_type(j + 1, close, env)[0] == "int" or self.logical(j + 1, close)):
+                    v, what = "int", self.text_of(j + 1, close)     # an integer chain or a 0 or 1 (P0F-07.81)
+                if env.groups is None:
+                    return v, close + 1, f"({what})" if what else ""
+                env.groups[key] = (v, what)
+            v, what = env.groups[key]
             return v, close + 1, f"({what})" if what else ""
         return None, i, ""
 
@@ -1087,6 +1548,66 @@ class Typer:
         rv = CHAIN_TYPE.get(self.operand_type(root + 1, b, env)[0])
         return ("int" if lv == rv == "int" else None), text, False
 
+    def strip(self, a, b):
+        """(a, b) of toks[a:b] with the parentheses around the whole of it removed (`((p))` is p)."""
+        toks, pairs = self.toks, self.pairs
+        while a < b and toks[a].text == "(" and pairs[a] == b - 1:
+            a, b = a + 1, b - 1
+        return a, b
+
+    def operands(self, a, b):
+        """[(start, end, operator before it or None)] of the top-level operands of toks[a:b], split at each binary
+        operator outside brackets (`p + 4 * k` gives p, 4 and k)."""
+        toks, pairs = self.toks, self.pairs
+        out, start, before, k = [], a, None, a
+        while k < b:
+            t = toks[k]
+            if t.text in ("(", "[") and k < pairs[k] < b:
+                k = pairs[k] + 1
+                continue
+            if t.kind == "op" and t.text != "." and k > start and self.ends_operand(k - 1):
+                out.append((start, k, before))
+                start, before = k + 1, t.text
+            k += 1
+        out.append((start, b, before))
+        return out
+
+    def address(self, a, b, env):
+        """The type of the address toks[a:b] that a deref `*(…)` stores through or reads, as the compiler types it
+        (measured at 6.7.18): parentheses looked through; one operand's own type (a `: *T` fn's result its typed
+        pointer: `*(f(p) + 1)`, P0F-10.30); for a sum or difference (no additive operator but + and -), the type of a
+        typed pointer among its operands (a typed pointer steps by elements, P0-01: `*(q + 1)`, `*(1 + q)`, `*(q + k)`
+        and `*((q) + 1)` each store q[1]'s 4 bytes, P0F-10.28, `*(q - 1)` the element before q's); else None (`p + 4`
+        on an untyped p, an integer chain, an unknown call). Not seen: a typed pointer right of `-` (`*(1 - q)`), a
+        difference of two (`*(q - p)`, an element count) and a product (`*(q * 2)`) are typed as q's element too."""
+        a, b = self.strip(a, b)
+        if a >= b:
+            return None
+        parts = self.operands(a, b)
+        if len(parts) == 1:
+            v, e, _ = self.primary(a, b, env)
+            return v if e == b else None
+        if any(op in ADD_OPS - {"+", "-"} or op in CMP or op in ("&&", "||") for _, _, op in parts):
+            return None
+        ptrs = [t for t in (self.address(s, e, env) for s, e, _ in parts) if t and t.startswith("*")]
+        return ptrs[0] if ptrs else None
+
+    def untyped_word(self, a, b, env):
+        """toks[a:b], an operand of an address, is a word with no pointer type: an untyped parameter, local or global,
+        or an integer (an i64 name, an integer field or const, `~n`, a known fn's `: i64` result; a `: *T` fn's result
+        is its typed pointer, call_type)."""
+        a, b = self.strip(a, b)
+        if b - a == 1 and self.toks[a].kind == "id":
+            name = self.toks[a].text
+            if name in env.untyped_locals or env.lookup(name) == "untyped":     # an integer name: primary's
+                return True
+        in_slot, self.in_slot = self.in_slot, True          # a known fn's integer result is an integer here
+        try:
+            v, e, _ = self.primary(a, b, env)
+        finally:
+            self.in_slot = in_slot
+        return e == b and v == "int"
+
     def is_deref(self, i):
         """toks[i] starts a deref operand (`*p`, `-*p`)."""
         toks = self.toks
@@ -1102,8 +1623,11 @@ class Typer:
     def expr(self, a, b, env):
         """(value type, text) of the expression toks[a:b] as the compiler types it: one operand's own type; for a chain
         of + - * / at its top level, its first operand's (the left operand sets each operator's type, measured), with
-        f32_from's or a builtin's result as f32 or f64; (None, text) for a literal or an untyped first operand, or
-        when a comparison, a logical, bit or other operator sits at the top level (no float, or not known)."""
+        f32_from's or a builtin's result as f32 or f64 and a float literal as f64 (a chain of float literals is
+        computed in binary64: `var e: f64 = GH` on `var GH = 0.5 + 0.25;` reads 0x3FE8000000000000, P0F-09.14, and
+        `var y: f32 = 0.1 * 0.1` rounds that binary64 once, P0F-07.89); (None, text) for an integer literal or an
+        untyped first operand, or when a comparison, a logical, bit or other operator sits at the top level (no float,
+        or not known)."""
         if a >= b:
             return None, ""
         v, e, what = self.primary(a, b, env)
@@ -1124,9 +1648,13 @@ class Typer:
         text = self.text_of(a, b)
         if v in F32V:
             return "f32", text
-        if v in F64V:
+        if v in F64V or v == "flit":
             return "f64", text
         return None, text
+
+    def float_chain(self, a, b):
+        """toks[a:b] is a chain of float literals (literal_chain)."""
+        return literal_chain(self.toks, a, b)
 
     def text_of(self, a, b):
         """toks[a:b] as compact source text for a message (a string as "…", cut at 40 columns)."""
@@ -1164,6 +1692,106 @@ class Typer:
             return "f64"
         return v if v in ("f32", "f64", "int") else None
 
+    def local_type(self, a, b, env):
+        """The type of an untyped local `var u = <toks[a:b]>;`, as the compiler gives it (measured at 6.7.18): a typed
+        copy's (copy_type); a struct literal's struct; not known (None) for a name or field chain of no known scalar
+        type or a call of a fn the check has no signature for (a lib/ fn's result may be typed); else an integer: a
+        literal, an expression, a known fn's or a builtin's result."""
+        ty = self.copy_type(a, b, env)
+        if ty is not None:
+            return ty
+        lit = self.literal_struct(a, b)
+        if lit is not None:
+            return "S:" + self.toks[lit].text
+        toks = self.toks
+        if a < b and toks[a].kind == "id" and toks[a].text not in KEYWORDS:
+            if a + 1 < b and toks[a + 1].text == "(" and self.pairs[a + 1] + 1 == b:
+                name = toks[a].text
+                known = name in self.sigs or name in F64_RESULT_BUILTINS or name in BITS_BUILTINS \
+                    or name in ("f32_from", "load32", "sizeof")
+                return "int" if known else None
+            k = a + 1
+            while k + 1 < b and toks[k].text == "." and toks[k + 1].kind == "id":
+                k += 2
+            if k == b:
+                return None
+        return "int" if a < b else None
+
+    def literal_struct(self, a, b):
+        """The index of the struct's name when toks[a:b] is a struct literal `S { … }` of a known struct, in
+        parentheses or not; else None."""
+        toks, pairs = self.toks, self.pairs
+        while a < b and toks[a].text == "(" and pairs[a] == b - 1:
+            a, b = a + 1, b - 1
+        if b - a >= 3 and toks[a].kind == "id" and toks[a + 1].text == "{" and pairs[a + 1] == b - 1 \
+                and toks[a].text in self.structs:
+            return a
+        return None
+
+    def leaves(self, name, seen):
+        """The types of a struct's leaves in declaration order, each nested struct field's own leaves in its place (a
+        positional struct literal fills them so)."""
+        out = []
+        for ty in self.structs.get(name, {}).values():
+            inner = ty[2:] if ty and ty.startswith("S:") else None
+            if inner in self.structs and inner not in seen:
+                out += self.leaves(inner, seen | {name})
+            else:
+                out.append(ty)
+        return out
+
+    def struct_literal(self, line, a, b, env):
+        """A declaration's initializer toks[a:b] that is a struct literal: each element into its field, named
+        (`S { k: 0, s: n }`) or positional (`S { 0, n }`: the leaves in declaration order, or the fields when a nested
+        struct is given whole; neither count, not known)."""
+        s0 = self.literal_struct(a, b)
+        if s0 is None:
+            return
+        toks = self.toks
+        fields = self.structs[toks[s0].text]
+        elems = [(s, e) for s, e in split_args(toks, s0 + 2, self.pairs[s0 + 1]) if e > s]
+        if elems and all(e - s >= 3 and toks[s].kind == "id" and toks[s + 1].text == ":" for s, e in elems):
+            for s, e in elems:
+                v, what = self.value(s + 2, e, env)
+                self.slot(toks[s].line, "struct literal's field", fields.get(toks[s].text), v, what, env, (s + 2, e))
+            return
+        leaves = self.leaves(toks[s0].text, set())
+        targets = leaves if len(elems) == len(leaves) else list(fields.values()) if len(elems) == len(fields) else []
+        for (s, e), ty in zip(elems, targets):
+            v, what = self.value(s, e, env)
+            self.slot(toks[s].line, "struct literal's field", ty, v, what, env, (s, e))
+
+    def value(self, a, b, env):
+        """(value type, text) of toks[a:b] stored into a slot: expr()'s, with a known fn's result that is no float
+        and a load's typed as the integers they are (call_type); "int" for an integer chain (`3 + 4`, `n & 1`,
+        `bhv_n() + 1`, `(n - m) / 2`), which expr() leaves untyped, and for a comparison's, `&&`'s or `||`'s 0 or 1 at
+        the top level (`n > 0`: measured, P0F-07.75). primary() types the rest: a parenthesized group or a negated one
+        has its inner expression's type (`(n & 1)`, `-(n > 0)`, P0F-07.77-.80), and `!n` and `~n` are integers."""
+        self.in_slot = True
+        try:
+            v, what = self.expr(a, b, env)
+            if v is None and a < b and (self.operand_type(a, b, env)[0] == "int" or self.logical(a, b)):
+                return "int", self.text_of(a, b)
+            return v, what
+        finally:
+            self.in_slot = False
+
+    def logical(self, a, b):
+        """toks[a:b] is a comparison, `&&` or `||` at its top level: a 0 or 1."""
+        toks = self.toks
+        if a >= b:
+            return False
+        k = a
+        while k < b:
+            t = toks[k]
+            if t.text in ("(", "[") and k < self.pairs[k] < b:
+                k = self.pairs[k] + 1
+                continue
+            if t.kind == "op" and (t.text in CMP or t.text in ("&&", "||")) and k > a and self.ends_operand(k - 1):
+                return True
+            k += 1
+        return False
+
     def statement_end(self, a, stop):
         """The index of the `;` (or the closing bracket) that ends the expression starting at toks[a]."""
         depth = 0
@@ -1187,13 +1815,284 @@ class Typer:
         t = self.toks[k]
         return t.kind in ("num", "str") or (t.kind == "id" and t.text not in KEYWORDS) or t.text in (")", "]")
 
-    def slot(self, line, slot, target, v, what):
-        """A value of type v stored into a slot of type target (a variable, field, parameter or return)."""
+    def slot(self, line, slot, target, v, what, env=None, rng=None):
+        """A value of type v, toks[rng[0]:rng[1]], stored into a slot of type target (a variable, field, element,
+        parameter, struct literal's field or return)."""
         if target == "f64" and v in F32V + ("f32ret",):
             self.out.add(line, "widen", f"an f32 ({what}) into an f64 {slot} keeps its bits: widen with _bhv_widen")
+        elif target == "f32" and v in F64V and rng is not None and self.float_chain(*rng):
+            # No bare decimal: Rust computes `0.1 * 0.1` in binary32 for an f32, the compiler in binary64, rounded
+            # once into the slot (P0F-07.89-.91).
+            self.out.add(line, "narrow", f"a chain of float literals ({what}) into an f32 {slot}: the compiler "
+                                         "computes it in binary64 and rounds the result once (P0F-07.89: `0.1 * 0.1` "
+                                         "gives 0x3C23D70A, Rust's f32 arithmetic 0x3C23D70B), silently; write each "
+                                         "literal as f32_from(<decimal>), or one decimal")
         elif target == "f32" and v in F64V:
             self.out.add(line, "narrow", f"an f64 ({what}) into an f32 {slot}, an implicit narrowing: narrow with "
                                          "_bhv_narrow")
+        elif target in FLOAT_TYPES and v and v.startswith("*"):
+            # A typed pointer is an integer word: a `: *T` fn's result or a pointer variable, its deref forgotten.
+            ptr = self.text_of(*rng) if rng is not None else what
+            self.out.add(line, "int-slot", f"a pointer ({ptr}) into an {target} {slot} keeps the address's bits "
+                                           f"(P0F-07.88), silently: dereference it (`*{ptr}`) or index it")
+        elif target in FLOAT_TYPES and v in ("int", "ilit") and not (
+                self.shared and rng is not None and self.bit_idiom(rng[0], rng[1], env)):  # a shared file's bits
+            if env is not None and env.untyped_param(what):
+                self.out.add(line, "untyped-param", f"{what}, an untyped parameter, into an {target} {slot}: the "
+                                                    "compiler takes an untyped parameter as an integer, so its bits "
+                                                    f"are kept, silently; declare its type (`{what}: i64`, then "
+                                                    "convert)")
+            elif v == "ilit" and what.strip("()-") == "0":
+                self.out.add(line, "int-slot", f"an integer ({what}) into an {target} {slot}: right only because 0's "
+                                               "bits are +0.0's (P0F-07.45; `-0` is +0.0 too), as no other integer's "
+                                               "are; write the decimal (0.0, or -0.0)")
+            else:
+                self.out.add(line, "int-slot", f"an integer ({what}) into an {target} {slot} keeps its bits, not its "
+                                               "value (P0F-07, P0F-08): convert it with "
+                                               f"{'_bhv_of_int' if target == 'f32' else 'f64_from'} into a typed "
+                                               "local, or write a decimal")
+
+    def bit_idiom(self, a, b, env):
+        """toks[a:b] is one of a hand-written shared file's bit idioms, the only integers it may store into a float slot
+        or return as f32 bits: a hex literal given whole (`0x7FC00000`); f32_from's result or a load of a float's
+        address (`load64(&x)`, bits_call); a call of a word fn (bit_words: `_bhv_f32_pick`, and `_bhv_round_core`,
+        whose parameter b every call gives a float's bits); a chain whose last top-level operator is a bit operator or
+        a shift and that holds one of these calls or a bit local (takes_bits: `load32(&x) & 0x7FFFFFFF`); a bit local
+        (env.bit_locals: an untyped local every binding of which is one of these, or a bit parameter). Never a
+        declared integer, an untyped parameter that is no bit parameter, an integer field, a decimal literal, a call of
+        any other fn (one given a float's bits included), a load of any other address (`load64(p + 8)`), or a chain on
+        none of these (`(n >> 1) | (n & 1)`, `n & 0xFFFF_FFFF`, `n | 0x1`, `1 << sh`: an integer that lost its
+        f64_from, a hex literal masked or spliced in)."""
+        toks, pairs = self.toks, self.pairs
+        while a < b and toks[a].text == "(" and pairs[a] == b - 1:
+            a, b = a + 1, b - 1
+        if a >= b:
+            return False
+        t = toks[a]
+        if b - a == 1:
+            if t.kind == "num":
+                return t.text.lower().startswith("0x")
+            return t.kind == "id" and t.text in env.bit_locals
+        if t.kind == "id" and toks[a + 1].text == "(" and pairs[a + 1] == b - 1:
+            return self.bits_call(a, env)
+        ops, k = [], a
+        while k < b:
+            x = toks[k]
+            if x.text in ("(", "["):
+                if not k < pairs[k] < b:
+                    return False
+                k = pairs[k] + 1
+                continue
+            if x.kind == "op" and x.text != "." and k > a and self.ends_operand(k - 1):
+                if x.text not in ADD_OPS | MUL_OPS:
+                    return False
+                ops.append(k)
+            k += 1
+        adds = [k for k in ops if toks[k].text in ADD_OPS]
+        return bool(ops) and toks[(adds or ops)[-1]].text in BIT_CHAIN_OPS and self.takes_bits(a, b, env)
+
+    def takes_bits(self, a, b, env):
+        """toks[a:b] holds a float's bits: a load of a float's address, an f32_from call, a word fn's call or a bit
+        local anywhere in it (not a field of that name). A hex literal is none, as a mask (`n & 0xFFFF_FFFF`) or
+        spliced in (`n | 0x1`, `(0 - o) | 0x80000000`): an integer with a pattern or'd in is an integer."""
+        toks = self.toks
+        for k in range(a, b):
+            t = toks[k]
+            call = k + 1 < b and toks[k + 1].text == "("
+            if t.kind == "id" and call and self.bits_call(k, env):
+                return True
+            if t.kind == "id" and not call and t.text in env.bit_locals and not (k > 0 and toks[k - 1].text == "."):
+                return True
+        return False
+
+    def bits_call(self, k, env):
+        """toks[k] calls a fn whose result is a float's bits: f32_from, a word fn (bit_words), or a load whose address
+        is a float's: `&x` of an f32 or f64 (a local, a parameter, a global, an element), or an address led by a float
+        pointer or array (`load32(p)`, `load64(p + k)`, p a `*f32`, `*f64`, `f32[N]` or `f64[N]`). A load of any
+        other address reads an integer word: a stored count or exponent (`load64(p + 8)` through a `*i64`), and an
+        untyped pointer's or table's word (`load32(q + 4 * k)`, `load64(&T + ti)`), whose type nothing states."""
+        toks, name = self.toks, self.toks[k].text
+        if name == "f32_from" or name in self.word_fns:
+            return True
+        if name not in LOADS:
+            return False
+        a, b = k + 2, self.pairs[k + 1]
+        if a < b and toks[a].text == "&":
+            return self.single(a + 1, b, env)[0] in FLOAT_TYPES
+        e = self.operand_end(a, b)                          # the address's leading operand
+        return e is not None and self.single(a, e, env)[0] in ("*f32", "*f64", "A:f32", "A:f64")
+
+    def bindings_of(self, f, env):
+        """[(name, start, end, how)] of each binding of an untyped local or parameter in fn f, in source order: `var u =
+        …;` and `u = …;` ("set": a bit idiom or not), a compound bit operator (`u &= m`, `u <<= 1`: "keep", its bits
+        stay bits), any other compound operator (`u += 1`: "other"), and its address taken (`&u`: "other", since a
+        store through it, `store64(&u, n)`, is not read)."""
+        toks = self.toks
+        names = ({n for n, _, _ in env.copies} | env.untyped) - env.declared     # a declared local is never one
+        out = []
+        for k in range(f.body + 1, f.end - 1):
+            t, nxt = toks[k], toks[k + 1]
+            if toks[k - 1].text == "var" and nxt.text == "=":
+                continue                                    # env.copies has it
+            if t.kind == "id" and t.text in names and toks[k - 1].text == "&" and not self.ends_operand(k - 2):
+                out.append((t.text, k, k, "other"))         # its address taken: a store through it is unseen
+                continue
+            if t.kind != "id" or t.text not in names or nxt.kind != "op" or toks[k - 1].text in (".", "*", "&", "var"):
+                continue
+            if nxt.text == "=":
+                out.append((t.text, k + 2, self.statement_end(k + 2, f.end), "set"))
+            elif nxt.text in ("&=", "|=", "^=", "<<=", ">>=", ">>>="):
+                out.append((t.text, k + 2, k + 2, "keep"))
+            elif nxt.text in ("+=", "-=", "*=", "/=", "%="):
+                out.append((t.text, k + 2, k + 2, "other"))
+        out += [(n, s, e, "set") for n, s, e in env.copies if n in names]
+        return sorted(out, key=lambda x: x[1])
+
+    def lone_hex(self, a, b):
+        """toks[a:b] is one hex literal, in parentheses or not."""
+        toks, pairs = self.toks, self.pairs
+        while a < b and toks[a].text == "(" and pairs[a] == b - 1:
+            a, b = a + 1, b - 1
+        return b - a == 1 and toks[a].kind == "num" and toks[a].text.lower().startswith("0x")
+
+    def bit_words(self, envs):
+        """A shared file's bit locals, bit parameters and word fns, to a fixpoint (each grows only as the others do).
+        A bit local is an untyped local every binding of which (`var u = …;`, `u = …;`) is a bit idiom, each binding
+        judged once, in source order, against the bit locals bound before it: a loop is not followed, so a copy made
+        before its source is given an integer stays one (`c = b; b = n;` in a loop body), while the straight-line
+        copy after it is none. A bit parameter is an untyped parameter that every call of its fn in the file gives a
+        bit idiom, and that every binding in its fn keeps one (`_bhv_round_core(load64(&x), 52, 11)`'s b): none for
+        a fn named outside a call, outside any fn, or in another file the check reads (a tier module, a suite, a
+        shared test file or another shared file: Context.named_outside), whose callers it does not judge. A declared
+        local is neither. A word fn returns bit idioms: every one of its returns is a bit idiom, or one is a bit idiom
+        other than a lone hex literal (`var c = f32_from(y); … return c;` beside `return _bhv_f32_unord(…);` makes
+        `_bhv_f32_pick` one, whose call another fn may return as f32 bits); a count with one hex sentinel (`return
+        0xFFFF; … return 3;`) is none, and so is `_bhv_f32_unord`, whose `(0 - o) | 0x80000000` holds no float's
+        bits."""
+        toks = self.toks
+        by_name = {f.name: (a, b, f, env) for a, b, f, env in envs}
+        binds = {f.name: self.bindings_of(f, env) for _, _, f, env in envs}
+        calls, escapes = [], set()                          # (callee, args, the caller's env); fns named, not called
+        scope = {k: env for a, b, _, env in envs for k in range(a + 1, b)}
+        for k, t in enumerate(toks):
+            if t.kind != "id" or t.text not in by_name or (k > 0 and toks[k - 1].text in ("fn", ".")):
+                continue
+            if k + 1 < len(toks) and toks[k + 1].text == "(" and k in scope:
+                calls.append((t.text, split_args(toks, k + 2, self.pairs[k + 1]), scope[k]))
+            else:                                           # a fn pointer, or a call outside any fn: callers unseen
+                escapes.add(t.text)
+        params = {}                                         # fn name -> its bit parameters
+        while True:
+            for _, _, f, env in envs:
+                bit, other = set(params.get(f.name, ())), set()
+                for name, s, e, how in binds[f.name]:
+                    env.bit_locals = bit - other
+                    if how == "other" or (how == "set" and not self.bit_idiom(s, e, env)):
+                        other.add(name)
+                    elif how == "set":
+                        bit.add(name)
+                env.bit_locals = bit - other
+            words = set()
+            for a, b, f, env in envs:
+                rets = []
+                for k in range(a + 1, b):
+                    if toks[k].kind == "id" and toks[k].text == "return":
+                        e = self.statement_end(k + 1, b)
+                        if e > k + 1:
+                            rets.append((k + 1, e))
+                bits = [(s, e) for s, e in rets if self.bit_idiom(s, e, env)]
+                if bits and (len(bits) == len(rets) or not all(self.lone_hex(s, e) for s, e in bits)):
+                    words.add(f.name)
+            new = {}
+            for name, (_, _, f, env) in by_name.items():
+                mine = [(args, cenv) for callee, args, cenv in calls if callee == name]
+                if not mine or name in escapes or self.ctx.named_outside(name, self.rel):
+                    continue
+                for i, (p, ty) in enumerate(f.params):
+                    if ty == "untyped" and p in env.untyped and all(
+                            i < len(args) and self.bit_idiom(args[i][0], args[i][1], cenv) for args, cenv in mine):
+                        new.setdefault(name, set()).add(p)
+            if words == self.word_fns and new == params:
+                return
+            self.word_fns, params = words, new
+
+    def untyped_store(self, line, s, k, env, v, what):
+        """`*p = <float>` (or `*p += <float>`, …) at toks[s:k], the address p with no pointer type (address() finds
+        no typed pointer in it) and one of its top-level operands, parentheses stripped, a word with no pointer type
+        (untyped_word): an untyped parameter, local or global (`var bhv_g = alloc(16);`), an integer, an untyped or
+        integer field (`*t.p`); so `*v`, `*(v)`, `*(v + 4)`, `*(8 + v)`, `*((p) + 4)` and `*(4 + p)` on `var p =
+        alloc(16);` or on a pointer's untyped copy `var p = q;` or `var p = f(p0);` of a `: *f32` fn (arithmetic on an
+        untyped word gives no typed pointer), and an integer expression (`*(4 + 8)`). No `*T` tells the store its width,
+        so it writes 8 bytes (measured: an f32 stored so zeroes the f32 after it, P0F-10.10-.15, .19-.20, .22-.23, .32);
+        declare p's pointer type. A `: *T` fn's result is a typed pointer (call_type): `*f(p) = x`. (`p[0]` on
+        such a p does not compile.) Not seen: an address whose words the check cannot type (a lib/ fn's result:
+        `*(alloc(16) + 4)`)."""
+        toks = self.toks
+        if s is None or toks[s].text != "*" or not (v in FLOATV or v == "flit"):
+            return
+        a, b = self.strip(s + 1, k)
+        if a >= b:
+            return
+        ty = self.address(a, b, env)
+        if ty is not None and ty.startswith("*"):           # a typed pointer: its element's store (int_store, slot)
+            return
+        bad = self.operand_type(a, b, env)[0] == "int" or any(
+            self.untyped_word(p, q, env) for p, q, _ in self.operands(a, b))
+        if b - a == 1 and toks[a].kind == "id":
+            name = toks[a].text
+            fix = f"declare `{name}: *f32` (or `*f64`)"
+        else:
+            name = self.text_of(a, b)
+            fix = "give the field or the pointer the type `*f32` (or `*f64`)"
+        if bad:
+            self.out.add(line, "untyped-ptr", f"a float ({what}) stored through {name}, an address with no pointer "
+                                              "type: with no `*T` the store writes 8 bytes, so an f32 zeroes the f32 "
+                                              f"after it (P0F-10.10), silently; {fix}")
+
+    def int_store(self, line, s, k, env, lv, v, what):
+        """`*p = <float>` or `p[i] = <float>` at toks[s:k] where p is an integer pointer or array (`*i64`, `*u32`,
+        `*u8`, `i64[N]`, `u8[N]`; a deref of a parenthesized address on one, `*(v + 1)`): the store takes the element's
+        type, not the float's, so through a `*i64` an f32 writes 8 bytes and zeroes the f32 after it (P0F-10.17-.18,
+        .21), and through a `*u8` it writes the float's low byte (P0F-10.25), silently. Every width is refused, those
+        that write the float's own bytes too (an f32 through a 32-bit pointer, P0F-10.24; an f64 through a `*i64`,
+        P0F-10.27): a float lives in an element-typed array (CLAUDE.md), and the check reads every integer width as
+        one type."""
+        toks = self.toks
+        if s is None or lv != "int" or not (v in FLOATV or v == "flit"):
+            return
+        if toks[s].text == "*" or toks[k - 1].text == "]":
+            self.out.add(line, "int-ptr", f"a float ({what}) stored through {self.text_of(s, k)}, an integer pointer "
+                                          "or array: the store takes its element type, not the float's (through a "
+                                          "`*i64` an f32 writes 8 bytes and zeroes the f32 after it, P0F-10.17; "
+                                          "through a `*u8`, its low byte, P0F-10.25), silently; declare it `*f32` or "
+                                          "`f32[N]` (or the f64 forms)")
+
+    def store_word(self, line, name, arg, env):
+        """A float passed as the value of store8, store16, store32 or store64 (toks[arg]): the store writes its own
+        width, so store64 writes an f32 as its 8-byte word and zeroes the f32 after it (measured, P0F-10.26), store32
+        writes an f64's low 32 bits (P0F-10.31), and store8 or store16 keeps a float's low bytes. In a tier module every
+        float is refused (a float's bits are the math helpers'; store32 is refused there outright); in a shared file a
+        float of the store's own width is a bit idiom and accepted: an f64 into store64, an f32 into store32."""
+        v, what, _ = self.operand_type(arg[0], arg[1], env)
+        if v not in FLOATV or (self.shared and name == "store64" and v in F64V) \
+                or (self.shared and name == "store32" and v not in F64V):
+            return
+        if name == "store32":
+            self.out.add(line, "int-ptr", f"an f64 ({what}) passed to store32: it writes the f64's low 32 bits "
+                                          "(P0F-10.31), silently; store an f64's bits with store64, or narrow it "
+                                          "with _bhv_narrow first")
+            return
+        fix = "store an f32's bits with store32" if self.shared else "store a float through a `*f32` or `*f64`"
+        self.out.add(line, "int-ptr", f"a float ({what}) passed to {name}, an integer store: it writes its own width, "
+                                      "so store64 writes an f32's 8-byte word and zeroes the f32 after it "
+                                      f"(P0F-10.26), silently; {fix}")
+
+    def bits_hint(self):
+        """Where a float's bits come from: in a tier file the math helpers, in a shared file (the math helpers' own) an
+        explicit load of the float's address."""
+        if self.shared:
+            return "take its bits explicitly first (load32(&x), load64(&x))"
+        return "its bits are the math helpers' (src/mathx.cyr)"
 
     def truth(self, line, a, b, env, shape):
         """toks[a:b], a condition or an operand of `&&` / `||`, tested for truth: refused when the compiler types it as
@@ -1212,9 +2111,8 @@ class Typer:
                                                 f"compiler: declare it `: f32` or `: f64`")
 
     def locals_of(self, f, env):
-        """{name: type} of a fn's locals: `var x: T` declared, `var u = <init>;` as copy_type gives it (a bare name, a
-        field chain, a `: f64` fn's call) or "int" for an integer literal; a name declared with two types is not
-        known."""
+        """{name: type} of a fn's locals: `var x: T` declared, `var u = <init>;` as local_type gives it (a typed copy,
+        a struct literal, an integer, or not known); a name declared with two types is not known."""
         toks = self.toks
         declared, copies = {}, []
         for k in range(f.body + 1, f.end):
@@ -1230,14 +2128,15 @@ class Typer:
                 declared.setdefault(name, set()).add(None)
         local = {n: (tys.pop() if len(tys) == 1 else None) for n, tys in declared.items()}
         env.locals = local
+        env.copies, env.declared = copies, set(declared)
+        env.untyped_locals = {name for name, _, _ in copies} - env.declared
         for name, a, b in copies:
-            ty = self.copy_type(a, b, env)
-            if ty is None and self.single(a, b, env)[0] == "ilit":
-                ty = "int"
+            ty = self.local_type(a, b, env)
             if name in local and local[name] != ty:
                 local[name] = None
             else:
                 local[name] = ty
+        env.groups = {}                 # the locals typed: each group's type is kept from here (primary)
         return local
 
     def run(self):
@@ -1248,12 +2147,18 @@ class Typer:
             env = Env(self.ctx, self.globals, f.params)
             self.locals_of(f, env)
             envs.append((a, b, f, env))
+        if self.shared:
+            self.bit_words(envs)
         top = Env(self.ctx, self.globals)
+        top.groups = {}                             # the globals' initializers: no locals to type first
         scope = [(None, top)] * len(toks)          # each token's fn and its env (fns do not nest: no closures)
         for a, b, f, env in envs:
             for k in range(a + 1, b):
                 scope[k] = (f, env)
+        inside = self.closures()
         for k, t in enumerate(toks):
+            if k in inside:                             # refused whole: its captures are untyped
+                continue
             f, env = scope[k]
             stop = f.end if f else len(toks)
             if t.kind == "id" and t.text == "const" and k + 3 < len(toks) and toks[k + 2].text == ":" \
@@ -1261,49 +2166,101 @@ class Typer:
                 self.out.add(t.line, "const-f32", "an f32 const (Cyrius refuses `const K: f32`): a float constant is a "
                                                   "typed global in src/constants.cyr (gen.py's)")
             if t.kind == "id" and t.text == "var" and k + 2 < len(toks) and toks[k + 1].kind == "id":
-                self.var_decl(k, env, stop)
+                self.var_decl(k, env, stop, f is None)
             elif t.kind == "id" and t.text == "return" and f is not None:
                 self.ret(k, f, env, stop)
             elif t.kind == "id" and t.text in ("if", "while", "for") and k + 1 < len(toks) and toks[k + 1].text == "(":
-                close = self.pairs[k + 1]
-                a, b = k + 2, close
-                if t.text == "for":                         # `for (init; cond; step)`: its condition
-                    semis = [j for j in range(k + 2, close) if toks[j].text == ";"]
-                    if len(semis) != 2:
-                        continue
-                    a, b = semis[0] + 1, semis[1]
-                self.truth(t.line, a, b, env, t.text + " ({})" if t.text != "for" else "for (…; {}; …)")
+                self.condition(k, env)
             elif t.kind == "id" and k + 1 < len(toks) and toks[k + 1].text == "(" and t.text not in KEYWORDS \
                     and not (k > 0 and toks[k - 1].text in ("fn", ".")):
                 self.call(k, env)
             elif t.kind == "op":
                 self.operator(k, env, stop)
 
-    def var_decl(self, k, env, stop):
+    def condition(self, k, env):
+        """The condition of the `if`, `while` or `for` at toks[k], tested for truth."""
+        toks = self.toks
+        t = toks[k]
+        close = self.pairs[k + 1]
+        a, b = k + 2, close
+        if t.text == "for":                                 # `for (init; cond; step)`: its condition
+            semis = [j for j in range(k + 2, close) if toks[j].text == ";"]
+            if len(semis) != 2:
+                return
+            a, b = semis[0] + 1, semis[1]
+        self.truth(t.line, a, b, env, t.text + " ({})" if t.text != "for" else "for (…; {}; …)")
+
+    def closures(self):
+        """Refuses each closure literal (a `|` or `||` where an operand starts: `|x| x * k`, `|| 42`, `|a, b| { … }`)
+        and returns the indices of its tokens, which no other rule reads: a captured float is untyped in its body, so
+        a captured f32 left of `*` multiplies the bit patterns as integers, silently (P0-11.01)."""
+        toks = self.toks
+        inside = set()
+        k = 0
+        while k < len(toks):
+            t = toks[k]
+            if t.kind != "op" or t.text not in ("|", "||") or (k > 0 and self.ends_operand(k - 1)):
+                k += 1
+                continue
+            j = k + 1
+            if t.text == "|":                               # past the parameters' closing `|`
+                while j < len(toks) and toks[j].text != "|":
+                    j += 1
+                j += 1
+            end = self.pairs[j] if j < len(toks) and toks[j].text == "{" else self.statement_end(j, len(toks)) - 1
+            self.out.add(t.line, "closure", f"a closure literal (`{self.text_of(k, min(end + 1, k + 6))}`): a captured "
+                                            "float is untyped in its body, so a captured f32 left of `*` multiplies "
+                                            "the bit patterns, silently (P0-11.01); no closures in src/ or a tier "
+                                            "file: write a named fn")
+            inside.update(range(k, end + 1))
+            k = end + 1
+        return inside
+
+    def var_decl(self, k, env, stop, top=False):
+        """A `var` at toks[k]: a typed one's value into its slot; an untyped one given a float, refused (untyped-float:
+        the compiler makes it an integer that holds the float's word, P0F-09.12, .14, .16), but for a hand-written
+        shared file's local, which may hold a float's bits (`var c = f32_from(y);`, SHARED_ACCEPTED). A typed copy
+        keeps its type (copy_type), but a global's copy of a float const, a literal's or a chain's, is an integer
+        holding its word (P0F-09.19-.20). top: a module-level global, which is no bit idiom in a shared file either
+        (`var _bhv_k = 1.0 / 3.0;`)."""
         toks = self.toks
         name, line = toks[k + 1].text, toks[k + 1].line
         if toks[k + 2].text == ":":
             ty, j = parse_type(toks, k + 3, stop)
             if j < stop and toks[j].text == "=":
-                v, what = self.expr(j + 1, self.statement_end(j + 1, stop), env)
-                self.slot(line, "variable", ty, v, what)
+                e = self.statement_end(j + 1, stop)
+                v, what = self.value(j + 1, e, env)
+                self.slot(line, "variable", ty, v, what, env, (j + 1, e))
+                self.struct_literal(line, j + 1, e, env)
         elif toks[k + 2].text == "=":
             a, b = k + 3, self.statement_end(k + 3, stop)
-            if self.copy_type(a, b, env) is None:          # a typed copy keeps its type; anything else is an integer
-                v, what = self.expr(a, b, env)
+            copy = self.copy_type(a, b, env)
+            if top and b - a == 1 and env.float_const(toks[a].text):    # a global's copy of a float const is an
+                copy = None                                             # integer holding its word (P0F-09.19-.20)
+            if copy is None and (top or not self.shared):       # a typed copy keeps its type; else an integer (a
+                v, what = self.expr(a, b, env)                  # shared file's local bits, bound so, excepted)
                 self.untyped(line, name, v, what)
+            self.struct_literal(line, a, b, env)
 
     def ret(self, k, f, env, stop):
         line = self.toks[k].line
-        v, what = self.expr(k + 1, self.statement_end(k + 1, stop), env)
+        e = self.statement_end(k + 1, stop)
+        v, what = self.value(k + 1, e, env)
         if f.ret == "f32":
-            if v in ("flit", "ilit"):
+            if v in ("flit", "ilit") and self.shared and self.bit_idiom(k + 1, e, env):
+                pass                                        # a hex bit pattern returned as f32 bits: a shared idiom
+            elif v in ("flit", "ilit"):
                 self.out.add(line, "lit-return", f"a literal ({what}) returned by an `# f32` fn comes back as its "
                                                  "binary64 or integer bits: return f32_from(<decimal>) or a typed f32")
+            elif self.float_chain(k + 1, e):
+                self.out.add(line, "lit-return", f"a chain of float literals ({what}) returned by an `# f32` fn comes "
+                                                 "back as its binary64's bits, whose low 32 its caller's f32 reads "
+                                                 "(P0F-08.13): bind it to a typed f32, its literals as "
+                                                 "f32_from(<decimal>)")
             else:
-                self.slot(line, "return", "f32", v, what)
+                self.slot(line, "return", "f32", v, what, env, (k + 1, e))
         elif f.ret == "f64":
-            self.slot(line, "return", "f64", v, what)
+            self.slot(line, "return", "f64", v, what, env, (k + 1, e))
         elif v in F32V + ("f32ret",):
             self.out.add(line, "unmarked", f"{f.name} returns an f32 ({what}) but is not marked: end its signature "
                                            "`fn …(…): i64 {  # f32`")
@@ -1316,7 +2273,15 @@ class Typer:
         close = self.pairs[k + 1]
         args = split_args(toks, k + 2, close)
         line = toks[k].line
+        if name == "store32" and self.shared:            # a tier module's store32 is refused outright (LINE_RULES)
+            if len(args) == 2:
+                self.store_word(line, name, args[1], env)
+            return
         if name in BITS_BUILTINS and args:
+            if name.startswith("store") and len(args) == 2:
+                self.store_word(line, name, args[1], env)
+            if self.shared:                                 # a shared file's own way to a float's bits
+                return
             a, b = args[0]
             if toks[a].text == "&":
                 v, what = self.single(a + 1, b, env)
@@ -1331,8 +2296,8 @@ class Typer:
         else:
             return
         for (a, b), (_, ty) in zip(args, params):
-            v, what = self.expr(a, b, env)
-            self.slot(line, "parameter", ty, v, what)
+            v, what = self.value(a, b, env)
+            self.slot(line, "parameter", ty, v, what, env, (a, b))
 
     def operator(self, k, env, stop):
         toks = self.toks
@@ -1346,7 +2311,7 @@ class Typer:
                 if v in FLOATV and not (e < stop and toks[e].text in (".", "[")):
                     key, msg = (("truth", f"a float tested for truth (`!{what}`): it tests the bits, so −0.0 is true; "
                                           "compare explicitly") if op == "!" else
-                                ("bitop", f"a bit operation (`~{what}`) on a float: its bits are the math helpers'"))
+                                ("bitop", f"a bit operation (`~{what}`) on a float: {self.bits_hint()}"))
                     self.out.add(line, key, msg)
             return
         if not binary:
@@ -1354,8 +2319,11 @@ class Typer:
         if op == "=":
             lv, lwhat, s = self.left(k, env)                # `*p = …`: left() gives p's element
             if s is not None and not (s > 0 and toks[s - 1].text in ("var", ":")):
-                v, what = self.expr(k + 1, self.statement_end(k + 1, stop), env)
-                self.slot(line, "variable or field", lv, v, what)
+                e = self.statement_end(k + 1, stop)
+                v, what = self.value(k + 1, e, env)
+                self.slot(line, "variable, field or element", lv, v, what, env, (k + 1, e))
+                self.untyped_store(line, s, k, env, v, what)
+                self.int_store(line, s, k, env, lv, v, what)
             return
         if op in ("&&", "||"):
             # Each whole operand, by the levels: `a * b && n > 0` tests a * b, `n > 0 && a * b` too, and `x < a * b
@@ -1380,6 +2348,8 @@ class Typer:
             lone = s is not None
         e = self.right_end(k + 1, stop, op)
         rv, rwhat, rone = self.operand_type(k + 1, e, env) if e is not None else (None, "", False)
+        if op in ARITH and op.endswith("="):                # `*p += x` through an untyped p
+            self.untyped_store(line, s, k, env, rv, rwhat)
         lderef = lone and lv in FLOATV and self.is_deref(s)
         rderef = rone and rv in FLOATV and self.is_deref(k + 1)
         if (lderef or rderef) and op not in BITOPS:
@@ -1390,8 +2360,8 @@ class Typer:
             return
         if op in BITOPS:
             if lv in FLOATV or rv in FLOATV:
-                self.out.add(line, "bitop", f"a bit operation or % (`{op}`) on a float: its bits are the math helpers' "
-                                            "(src/mathx.cyr), and `%` is _bhv64_rem_euclid's")
+                self.out.add(line, "bitop", f"a bit operation or % (`{op}`) on a float: {self.bits_hint()}, and `%` "
+                                            "is _bhv64_rem_euclid's")
             return
         if lv == "f32ret" or rv == "f32ret":
             name = lwhat if lv == "f32ret" else rwhat
@@ -1429,11 +2399,29 @@ class Typer:
         elif (lv in F32V and rv in F64V) or (lv in F64V and rv in F32V):
             self.out.add(line, "mix", f"an f32 and an f64 in one `{op}` ({lwhat}, {rwhat}): cross with _bhv_widen or "
                                       "_bhv_narrow first")
-        elif (lv in F32V + F64V and rv == "int") or (lv == "int" and rv in F32V + F64V):
-            iwhat, fwhat = (rwhat, lwhat) if rv == "int" else (lwhat, rwhat)
-            self.out.add(line, "int-mix", f"an integer ({iwhat}) and a float ({fwhat}) in one `{op}`: the operator "
-                                          "reads the integer's bits (an f32 comparison does not warn); convert it with "
-                                          "_bhv_of_int or f64_from into a typed local first")
+        elif (lv in F32V + F64V and (rv == "int" or is_ptr(rv))) or ((lv == "int" or is_ptr(lv)) and rv in F32V + F64V):
+            iwhat, fwhat = (rwhat, lwhat) if rv == "int" or is_ptr(rv) else (lwhat, rwhat)
+            if is_ptr(lv) or is_ptr(rv):
+                # A pointer is an integer word: `x < q` compares x with q's low 32 bits read as a binary32, silently
+                # (P0F-01.22), as an integer does.
+                ptr = self.text_of(k + 1, e) if is_ptr(rv) else self.text_of(s, k)
+                self.out.add(line, "int-mix", f"a pointer ({ptr}) and a float ({fwhat}) in one `{op}`: the operator "
+                                              "reads the pointer's bits (an f32 comparison does not warn, P0F-01.22): "
+                                              f"dereference it (`*{ptr}`) or index it")
+            elif env.untyped_param(iwhat):
+                self.out.add(line, "untyped-param", f"{iwhat}, an untyped parameter, beside a float ({fwhat}) in "
+                                                    f"`{op}`: the compiler takes an untyped parameter as an integer, "
+                                                    "so the operator reads its bits, silently; declare its type "
+                                                    f"(`{iwhat}: i64`, then convert)")
+            else:
+                self.out.add(line, "int-mix", f"an integer ({iwhat}) and a float ({fwhat}) in one `{op}`: the operator "
+                                              "reads the integer's bits (an f32 comparison does not warn); convert it "
+                                              "with _bhv_of_int or f64_from into a typed local first")
+
+
+def is_ptr(v):
+    """v is a typed pointer's type (`*f32`, `*int`, `*S:<Name>`): an integer word to the compiler."""
+    return v is not None and v.startswith("*")
 
 
 LINT_WIDTH = 120     # cyrius lint's limit, in characters (measured at 6.7.18: 121 characters warn, whatever the bytes)
@@ -1456,6 +2444,22 @@ def violations(text, ctx, module=True, tiers=None):
             out.add(n, "width", f"its twin's line is {len(line)} columns, past cyrius lint's {LINT_WIDTH} (each "
                                 "rename adds 2): wrap this line")
     return out.sorted()
+
+
+def shared_violations(text, ctx, rel=None):
+    """[(line, key, message)] of the type-aware check of one hand-written shared file (Typer, shared), rel its path
+    (None for a text in no file): it is never transformed, so no line rule, rename or width applies, and three forms
+    are the math helpers' own there (SHARED_ACCEPTED)."""
+    out = Problems()
+    fns, structs, globals_, _, toks, _, pairs = scan(text)
+    Typer(ctx, fns, structs, globals_, toks, pairs, out, shared=True, rel=rel).run()
+    return out.sorted()
+
+
+def hand_written_shared(root):
+    """The shared files written by hand, repo-relative: every shared file but those a script generates
+    (GENERATED_SHARED, every src/*_data.cyr)."""
+    return [p for p in shared_paths(root) if p not in GENERATED_SHARED and not p.endswith("_data.cyr")]
 
 
 # ── generate, check and write ──
@@ -1484,6 +2488,9 @@ def generate(root, ctx):
             if len(line) > LINT_WIDTH:
                 bad.append(f"{path}:{n}: the generated header is {len(line)} columns, past cyrius lint's "
                            f"{LINT_WIDTH}: the module's name is too long for it")
+    for rel in hand_written_shared(root):
+        bad += [f"{rel}:{n}: {msg} (a shared file's check)"
+                for n, _, msg in shared_violations(read_text(root, rel), ctx, rel)]
     return files, bad
 
 
@@ -1562,7 +2569,8 @@ def check_problems(root, required=TWINS_REQUIRED):
     for path in on_disk(root):
         if path not in files:
             bad.append(f"{path}: no f32 source (a twin of no tier module, suite, bench or fuzz harness)")
-    summary = (f"{len(tiers)} tier modules, {len(shared_paths(root))} shared files; {current} twins current, "
+    summary = (f"{len(tiers)} tier modules, {len(shared_paths(root))} shared files ({len(hand_written_shared(root))} "
+               f"hand-written, their type-aware check held); {current} twins current, "
                f"{waiting} not generated (ADR 012 Decision 3: TWINS_REQUIRED lists {len(required)})")
     return bad, summary
 
@@ -1685,6 +2693,12 @@ fn _bhv_sample_scaled(x: f32): i64 {  # f32
 # module (a float constant is gen.py's, with its BHV64_ twin; a module's float struct is its own, renamed).
 var BHV_SAMPLE_GAIN: f32 = 0.25;
 
+# The binary32 slots at p, as a typed pointer, with no f64 twin: kept by the transform, so refused in a tier module.
+#must_use
+fn _bhv_sample_slots(p): *f32 {
+    return p;
+}
+
 struct BhvSamplePair {
     a: f32;
     b: f32;
@@ -1704,8 +2718,8 @@ struct BhvSampleMood {
     half_life_secs: f64;
 }
 
-# The decay factor 1 − 2^(−elapsed / half-life), as bits (f32): the power in f64, narrowed once (`as f32`), and the
-# subtraction in f32, as `apply_decay` computes it (rust-old/src/mood/types.rs:338).
+# The decay factor 1 − 2^(−elapsed / half-life), as bits (f32): the power in f64, narrowed once (_bhv_narrow), and
+# the subtraction in f32, as `apply_decay` computes it (rust-old/src/mood/types.rs:338).
 #must_use
 fn bhv_sample_decay_factor(p: *BhvSampleMood, elapsed_secs: f64): i64 {  # f32
     var e: f64 = -elapsed_secs;
@@ -1867,8 +2881,8 @@ struct Bhv64SampleMood {
     half_life_secs: f64;
 }
 
-# The decay factor 1 − 2^(−elapsed / half-life), as bits (f64): the power in f64, narrowed once (`as f64`), and the
-# subtraction in f64, as `apply_decay` computes it (rust-old/src/mood/types.rs:338).
+# The decay factor 1 − 2^(−elapsed / half-life), as bits (f64): the power in f64, narrowed once (_bhv64_narrow), and
+# the subtraction in f64, as `apply_decay` computes it (rust-old/src/mood/types.rs:338).
 #must_use
 fn bhv64_sample_decay_factor(p: *Bhv64SampleMood, elapsed_secs: f64): f64 {
     var e: f64 = -elapsed_secs;
@@ -2032,6 +3046,8 @@ REFUSED = [
     ("an f32 vector", "fn bhv_t(): i64 {\n    var v: f32v4;\n    return 0;\n}", [(2, "f32-builtin")]),
     ("load32 and a mask", "fn bhv_t(x: f32): i64 {\n    var b = load32(&x);\n    return b & 0x7FFFFFFF;\n}",
      [(2, "load32"), (3, "hex")]),
+    # store32 in a tier module is refused outright, once: the store32 rule on an f64's low 32 bits is the shared files'.
+    ("store32 of an f64", "fn bhv_t(p: *f32, d: f64): i64 {\n    store32(p, d);\n    return 0;\n}", [(2, "load32")]),
     ("a non-literal f32_from", "fn bhv_t(d: f64): i64 {  # f32\n    var y: f32 = f32_from(d);\n    return y;\n}",
      [(2, "f32_from")]),
     ("an expression in f32_from",
@@ -2098,7 +3114,7 @@ REFUSED = [
                                  "    return 0;\n}", [(3, "widen")]),
     ("an f32 stored through an *f64", "fn bhv_t(p: *f64, x: f32) {\n    *p = x;\n    return 0;\n}", [(2, "widen")]),
     ("a literal left of an f32", "fn bhv_t(x: f32): i64 {  # f32\n    var y: f32 = 1.0 - x;\n    return y;\n}",
-     [(2, "lit-left")]),
+     [(2, "lit-left"), (2, "narrow")]),
     ("0 - x on an f64", "fn bhv_t(d: f64): f64 {\n    var y: f64 = 0 - d;\n    return y;\n}", [(2, "lit-left")]),
     ("an f32 returned as an f64", "fn bhv_t(x: f32): f64 {\n    return x;\n}", [(2, "widen")]),
     ("an f32 returned unmarked", "fn bhv_t(x: f32): i64 {\n    return x;\n}", [(2, "unmarked")]),
@@ -2106,7 +3122,7 @@ REFUSED = [
     ("a literal returned as f32 bits", "fn bhv_t(): i64 {  # f32\n    return 0.5;\n}", [(2, "lit-return")]),
     ("an f64 returned as f32 bits", "fn bhv_t(d: f64): i64 {  # f32\n    return d;\n}", [(2, "narrow")]),
     ("a % on floats", "fn bhv_t(x: f32, y: f32): i64 {  # f32\n    var r: f32 = x % y;\n    return r;\n}",
-     [(2, "bitop")]),
+     [(2, "bitop"), (2, "int-slot")]),
     ("a bit and on a float", "fn bhv_t(d: f64): i64 {\n    var b = d & 1;\n    return b;\n}", [(2, "bitop")]),
     ("a float's bits through load64", "fn bhv_t(d: f64): i64 {\n    return load64(&d);\n}", [(2, "bitop")]),
     ("a float tested by if", "fn bhv_t(x: f32): i64 {\n    if (x) { return 1; }\n    return 0;\n}", [(2, "truth")]),
@@ -2253,6 +3269,8 @@ REFUSED = [
     # Shared names that hold f32 and the transform keeps.
     ("a shared BHV_ f32 global", "fn bhv_t(x: f32): i64 {  # f32\n    var k: f32 = BHV_SAMPLE_GAIN;\n"
                                  "    var r: f32 = x * k;\n    return r;\n}", [(2, "banned")]),
+    ("a kept name that returns *f32", "fn bhv_t(p): i64 {  # f32\n    var y: f32 = *_bhv_sample_slots(p);\n"
+                                      "    return y;\n}", [(2, "banned")]),
     ("a shared struct of f32 fields", "fn bhv_t(p: *BhvSamplePair): i64 {  # f32\n    var a: f32 = p.a;\n"
                                       "    return a;\n}", [(1, "banned")]),
     # The text itself.
@@ -2263,6 +3281,315 @@ REFUSED = [
     ("a non-ASCII name", "fn bhv_t(): i64 {\n    var τ = 0;\n    return 0;\n}", [(2, "non-ascii")]),
     ("a lone CR after a comment", "# a comment\rvar bhv_t_hidden = 1;\nfn bhv_t(): i64 {\n    return 0;\n}",
      [(1, "cr")]),
+    # Closures (P0-11.01): refused whole, their bodies unread.
+    ("a closure literal", "fn bhv_t(x: f32): i64 {  # f32\n    var k: f32 = f32_from(3.0);\n    var cl = |y| k * y;\n"
+                          "    var r: f32 = callptr(cl, x);\n    return r;\n}", [(3, "closure")]),
+    ("a block closure", "fn bhv_t(n: i64): i64 {\n    var f = |a, b| {\n        var s: f64 = a;\n        return s;\n"
+                        "    };\n    return callptr(f, n, 1);\n}", [(2, "closure")]),
+    ("a thunk", "fn bhv_t(): i64 {\n    var t = || 42;\n    return callptr(t);\n}", [(2, "closure")]),
+    ("a closure passed", "fn bhv_t(x: f32): i64 {\n    return bhv_t_apply(|y| y * 2, x);\n}", [(2, "closure")]),
+    # An integer into a float slot keeps its bits (P0F-07, P0F-08): each slot, then each value the compiler does not
+    # judge.
+    ("an i64 into an f64 variable", "fn bhv_t(n: i64): f64 {\n    var e: f64 = n;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("an i64 assigned to an f32", "fn bhv_t(n: i64): i64 {  # f32\n    var f: f32 = f32_from(0.5);\n    f = n;\n"
+                                  "    return f;\n}", [(3, "int-slot")]),
+    ("an integer local for an f32 parameter", "fn bhv_t(x: f32): i64 {  # f32\n    var n = 7;\n"
+                                              "    var r: f32 = _bhv_clamp(x, n, f32_from(1.0));\n    return r;\n}",
+     [(3, "int-slot")]),
+    ("an i64 into an f32 field", "struct BhvT { s: f32; }\nfn bhv_t(p: *BhvT, n: i64) {\n    p.s = n;\n"
+                                 "    return 0;\n}",
+     [(3, "int-slot")]),
+    ("an i64 into a positional struct literal", "struct BhvT { k; s: f32; }\nfn bhv_t(n: i64): i64 {\n"
+                                                "    var p = BhvT { 0, n };\n    return p.k;\n}", [(3, "int-slot")]),
+    ("an i64 into a named struct literal", "struct BhvT { k; w: f64; }\nfn bhv_t(n: i64): i64 {\n"
+                                           "    var p: BhvT = BhvT { k: 0, w: n };\n    return p.k;\n}",
+     [(3, "int-slot")]),
+    ("an i64 into a nested struct's leaf", "struct BhvT2 { a: f32; b: f32; }\nstruct BhvT { k; t: BhvT2; }\n"
+                                           "fn bhv_t(n: i64): i64 {\n    var p = BhvT { 0, 0.5, n };\n"
+                                           "    return p.k;\n}", [(4, "int-slot")]),
+    ("an i64 into an f64 element", "fn bhv_t(v: *f64, n: i64) {\n    v[0] = n;\n    return 0;\n}", [(2, "int-slot")]),
+    ("7 stored through a *f64", "fn bhv_t(v: *f64) {\n    *v = 7;\n    return 0;\n}", [(2, "int-slot")]),
+    ("an i64 stored through a *f32", "fn bhv_t(v: *f32, n: i64) {\n    *v = n;\n    return 0;\n}", [(2, "int-slot")]),
+    ("an i64 returned as an f64", "fn bhv_t(n: i64): f64 {\n    return n;\n}", [(2, "int-slot")]),
+    ("7 returned as an f64", "fn bhv_t(): f64 {\n    return 7;\n}", [(2, "int-slot")]),
+    ("an i64 returned as f32 bits", "fn bhv_t(n: i64): i64 {  # f32\n    return n;\n}", [(2, "int-slot")]),
+    ("(7) into an f32", "fn bhv_t(): i64 {  # f32\n    var f: f32 = (7);\n    return f;\n}", [(2, "int-slot")]),
+    ("3 + 4 into an f32", "fn bhv_t(): i64 {  # f32\n    var f: f32 = 3 + 4;\n    return f;\n}", [(2, "int-slot")]),
+    ("a negated integer const into an f32", "fn bhv_t(): i64 {  # f32\n    var f: f32 = -BHV_CMP_UNORDERED;\n"
+                                            "    return f;\n}", [(2, "int-slot")]),
+    ("a negated enum member into an f64", "fn bhv_t(): f64 {\n    var e: f64 = -BHV_SAMPLE_KIND_ALERT;\n"
+                                          "    return e;\n}",
+     [(2, "int-slot")]),
+    ("2^52 into an f64", "fn bhv_t(): f64 {\n    var e: f64 = 4503599627370496;\n    return e;\n}", [(2, "int-slot")]),
+    ("0 into an f32", "fn bhv_t(): i64 {  # f32\n    var f: f32 = 0;\n    return f;\n}", [(2, "int-slot")]),
+    ("an integer for a builtin's f64 parameter", "fn bhv_t(): f64 {\n    var e: f64 = f64_sqrt(4);\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a global integer into an f32", "var bhv_t_n = 7;\nfn bhv_t(): i64 {  # f32\n    var f: f32 = bhv_t_n;\n"
+                                     "    return f;\n}", [(3, "int-slot")]),
+    ("an integer chain into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = n & 1;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("an integer chain returned as an f64", "fn bhv_t(n: i64): f64 {\n    return n * 2;\n}", [(2, "int-slot")]),
+    ("an integer chain for an f64 parameter", "fn bhv_t(n: i64): f64 {\n    var e: f64 = _bhv64_cr_exp(n + 1);\n"
+                                              "    return e;\n}", [(2, "int-slot")]),
+    ("an integer chain into an f32 field", "struct BhvT { s: f32; }\nfn bhv_t(p: *BhvT, n: i64) {\n"
+                                           "    p.s = n - 1;\n    return 0;\n}", [(3, "int-slot")]),
+    ("a struct literal local's f32 into an f64", "struct BhvT { s: f32; }\nfn bhv_t(): f64 {\n"
+                                                 "    var p = BhvT { f32_from(0.5) };\n    var e: f64 = p.s;\n"
+                                                 "    return e;\n}", [(4, "widen")]),
+    ("an untyped field into an f64", "struct BhvT { k; }\nfn bhv_t(p: *BhvT): f64 {\n    var e: f64 = p.k;\n"
+                                     "    return e;\n}", [(3, "int-slot")]),
+    ("a call's integer bound untyped, into an f32", "fn bhv_t(x: f32): i64 {  # f32\n    var n = _bhv_to_u32(x);\n"
+                                                    "    var f: f32 = n;\n    return f;\n}", [(3, "int-slot")]),
+    # A known fn's integer result, an integer element, a load and a 0/1 in a slot: integers too (P0-12.07-.09,
+    # P0F-07.73-.75).
+    ("a known fn's integer into an f32", "fn bhv_t(x: f32): i64 {  # f32\n    var k: f32 = _bhv_to_u32(x);\n"
+                                         "    return k;\n}", [(2, "int-slot")]),
+    ("a known fn's integer returned as an f64", "fn bhv_t_cnt(): i64 {\n    return 7;\n}\nfn bhv_t(): f64 {\n"
+                                                "    return bhv_t_cnt();\n}", [(5, "int-slot")]),
+    ("a known fn's integer in a chain", "fn bhv_t_cnt(): i64 {\n    return 7;\n}\nfn bhv_t(p: *f64) {\n"
+                                        "    *p = bhv_t_cnt() + 1;\n    return 0;\n}", [(5, "int-slot")]),
+    ("a known fn's integer for a builtin's f64 parameter",
+     "fn bhv_t_cnt(): i64 {\n    return 7;\n}\nfn bhv_t(): f64 {\n    var e: f64 = f64_sqrt(bhv_t_cnt());\n"
+     "    return e;\n}", [(5, "int-slot")]),
+    ("a *i64 element into an f64", "fn bhv_t(v: *i64): f64 {\n    var e: f64 = v[0];\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a *i64 deref into an f64", "fn bhv_t(v: *i64): f64 {\n    var e: f64 = *v;\n    return e;\n}", [(2, "int-slot")]),
+    ("an i64 array's element into an f32 field", "struct BhvT { s: f32; }\nfn bhv_t(p: *BhvT) {\n    var a: i64[2];\n"
+                                                 "    a[0] = 7;\n    p.s = a[0];\n    return 0;\n}", [(5, "int-slot")]),
+    ("a load into an f64", "fn bhv_t(q): f64 {\n    var e: f64 = load64(q);\n    return e;\n}", [(2, "int-slot")]),
+    ("a comparison into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = n > 0;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a logical and returned as f32 bits", "fn bhv_t(n: i64, m: i64): i64 {  # f32\n    return n && m;\n}",
+     [(2, "int-slot")]),
+    ("a logical not for an f32 parameter", "fn bhv_t(x: f32, n: i64): i64 {  # f32\n"
+                                           "    var r: f32 = _bhv_max(x, !n);\n    return r;\n}", [(2, "int-slot")]),
+    # Struct literals in parentheses, and with a nested struct given whole (both compile, measured at 6.7.18).
+    ("a struct literal in parentheses", "struct BhvT { k; s: f32; }\nfn bhv_t(n: i64): i64 {\n"
+                                        "    var p = (BhvT { 0, n });\n    return p.k;\n}", [(3, "int-slot")]),
+    ("a nested struct given whole", "struct BhvT2 { a: f32; b: f32; }\nstruct BhvU { w: f64; u: BhvT2; }\n"
+                                    "fn bhv_t(n: i64, t: BhvT2): i64 {\n    var p = BhvU { n, t };\n    return 0;\n}",
+     [(4, "int-slot")]),
+    # A float stored through a name with no pointer type: an 8-byte store (P0F-10.10).
+    ("a float through an untyped parameter", "fn bhv_t(v, x: f32): i64 {\n    *v = x;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("a float through an untyped local", "fn bhv_t(x: f32): i64 {\n    var a: f32[2];\n    var p = &a;\n"
+                                         "    *p = x;\n    return 0;\n}", [(4, "untyped-ptr")]),
+    ("a float through a pointer's untyped copy", "fn bhv_t(q: *f32, x: f32): i64 {\n    var p = q;\n    *p = x;\n"
+                                                 "    return 0;\n}", [(3, "untyped-ptr")]),
+    ("a float added through an i64", "fn bhv_t(v: i64, d: f64): i64 {\n    *v += d;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("a literal through an untyped parameter", "fn bhv_t(v): i64 {\n    *v = 0.5;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("an f32 fn's bits through an untyped parameter", "fn bhv_t(v, x: f32): i64 {\n    *v = _bhv_abs(x);\n"
+                                                      "    return 0;\n}", [(2, "untyped-ptr")]),
+    ("a float through a parenthesized untyped parameter", "fn bhv_t(v, x: f32): i64 {\n    *(v) = x;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("a float through a parenthesized untyped local", "fn bhv_t(x: f32): i64 {\n    var p = alloc(8);\n"
+                                                      "    *(p) = x;\n    return p;\n}", [(3, "untyped-ptr")]),
+    ("a float through an untyped field", "struct BhvT { p; }\nfn bhv_t(t: *BhvT, x: f32): i64 {\n    *t.p = x;\n"
+                                         "    return 0;\n}", [(3, "untyped-ptr")]),
+    ("a float through an untyped address plus an offset", "fn bhv_t(v, x: f32): i64 {\n    *(v + 4) = x;\n"
+                                                          "    return 0;\n}", [(2, "untyped-ptr")]),
+    ("a float through an integer address led by a literal", "fn bhv_t(v, x: f32): i64 {\n    *(8 + v) = x;\n"
+                                                            "    return 0;\n}", [(2, "untyped-ptr")]),
+    # A comparison's or `!`'s 0 or 1 in parentheses or negated is the same integer (P0F-07.77-.79).
+    ("a parenthesized comparison into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = (n > 0);\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a parenthesized not returned as an f64", "fn bhv_t(n: i64): f64 {\n    return (!n);\n}", [(2, "int-slot")]),
+    ("a negated comparison into an f32", "fn bhv_t(n: i64): i64 {  # f32\n    var f: f32 = -(n > 0);\n"
+                                         "    return f;\n}", [(2, "int-slot")]),
+    ("a parenthesized integer chain into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = (n & 1);\n"
+                                                  "    return e;\n}", [(2, "int-slot")]),
+    ("a parenthesized sum returned as f32 bits", "fn bhv_t(): i64 {  # f32\n    return (3 + 4);\n}",
+     [(2, "int-slot")]),
+    # A chain led by a parenthesized integer chain or 0 or 1 is an integer too, and so is `~n` (P0F-07.81-.85).
+    ("a chain led by a parenthesized difference into an f32", "fn bhv_t(n: i64, m: i64): i64 {  # f32\n"
+                                                             "    var e: f32 = (n - m) / 2;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a parenthesized sum doubled, returned as an f64", "fn bhv_t(n: i64): f64 {\n    return (n + 1) * 2;\n}",
+     [(2, "int-slot")]),
+    ("two comparisons summed into an f64", "fn bhv_t(n: i64, m: i64): f64 {\n    var e: f64 = (n > 0) + (m > 0);\n"
+                                           "    return e;\n}", [(2, "int-slot")]),
+    ("a bit not into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = ~n;\n    return e;\n}", [(2, "int-slot")]),
+    ("a logical not in a chain into an f64", "fn bhv_t(n: i64): f64 {\n    var e: f64 = !n + 1;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a parenthesized difference beside an f32", "fn bhv_t(x: f32, n: i64): i64 {  # f32\n"
+                                                 "    var r: f32 = x * (n - 1);\n    return r;\n}", [(2, "int-mix")]),
+    # A float stored at an offset from an untyped local or an integer (P0F-10.19-.20), and through an integer pointer
+    # or into an integer array (P0F-10.17-.18): each writes 8 bytes.
+    ("a float at an offset from an allocated untyped local", "fn bhv_t(x: f32): i64 {\n    var p = alloc(16);\n"
+                                                             "    *(p + 4) = x;\n    return p;\n}",
+     [(3, "untyped-ptr")]),
+    ("a float at an offset from a pointer's untyped copy", "fn bhv_t(q: *f32, x: f32): i64 {\n    var p = q;\n"
+                                                           "    *(p + 4) = x;\n    return 0;\n}",
+     [(3, "untyped-ptr")]),
+    ("a float at an unknown offset from an i64", "fn bhv_t(v: i64, x: f32): i64 {\n    *(v + BHV_LIB_OFF) = x;\n"
+                                                 "    return 0;\n}", [(2, "untyped-ptr")]),
+    ("floats stored through an integer pointer and array", "fn bhv_t(v: *i64, x: f32): i64 {\n    *v = x;\n"
+                                                           "    v[1] = x;\n    *v = 0.5;\n    var a: i64[2];\n"
+                                                           "    a[0] = x;\n    return 0;\n}",
+     [(2, "int-ptr"), (3, "int-ptr"), (4, "int-ptr"), (6, "int-ptr")]),
+    ("floats passed to integer stores", "fn bhv_t(p: *f32, x: f32, d: f64): i64 {\n    store64(p, x);\n"
+                                        "    store64(p, d);\n    store8(p, _bhv_abs(x));\n    return 0;\n}",
+     [(2, "int-ptr"), (3, "int-ptr"), (4, "int-ptr")]),
+    ("floats through a byte pointer and array", "fn bhv_t(pu8: *u8, x: f32): i64 {\n    *pu8 = x;\n"
+                                                "    var au8: u8[8];\n    au8[0] = x;\n    return 0;\n}",
+     [(2, "int-ptr"), (4, "int-ptr")]),
+    # A deref of a parenthesized address is its address's element (P0F-07.86, P0F-10.21): every slot rule sees it.
+    ("integers through a parenthesized f32 address", "fn bhv_t(q: *f32, n: i64): i64 {\n    *(q + 1) = n;\n"
+                                                     "    *(q) = n;\n    *(1 + q) = 7;\n    *((q) + 1) = n;\n"
+                                                     "    return 0;\n}",
+     [(2, "int-slot"), (3, "int-slot"), (4, "int-slot"), (5, "int-slot")]),
+    ("an f32 through a parenthesized f64 address", "fn bhv_t(d: *f64, x: f32): i64 {\n    *(d + 1) = x;\n"
+                                                   "    return 0;\n}", [(2, "widen")]),
+    ("an f64 through a parenthesized f32 address", "fn bhv_t(q: *f32, d: f64): i64 {\n    *(q - 1) = d;\n"
+                                                   "    return 0;\n}", [(2, "narrow")]),
+    ("floats through a parenthesized integer address", "fn bhv_t(v: *i64, x: f32): i64 {\n    *(v) = x;\n"
+                                                       "    *(v + 1) = x;\n    return 0;\n}",
+     [(2, "int-ptr"), (3, "int-ptr")]),
+    ("a parenthesized deref compared with a literal", "fn bhv_t(q: *f32): i64 {\n"
+                                                      "    if (*(q + 1) < 0.5) { return 1; }\n    return 0;\n}",
+     [(2, "deref-operand")]),
+    # An untyped word anywhere among the address's operands, in parentheses too, and an untyped global (P0F-10.22-.23).
+    ("a float beside a parenthesized or trailing untyped local", "fn bhv_t(x: f32): i64 {\n    var p = alloc(16);\n"
+                                                                 "    *((p) + 4) = x;\n    *(4 + p) = x;\n"
+                                                                 "    return p;\n}",
+     [(3, "untyped-ptr"), (4, "untyped-ptr")]),
+    ("a float through an untyped global", "var bhv_t_buf = alloc(16);\nfn bhv_t(x: f32): i64 {\n    *bhv_t_buf = x;\n"
+                                          "    *(bhv_t_buf + 4) = x;\n    return 0;\n}",
+     [(3, "untyped-ptr"), (4, "untyped-ptr")]),
+    ("a float through a typed pointer or'd", "fn bhv_t(q: *f32, x: f32): i64 {\n    *(q | 0) = x;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("a float at an offset from a known fn's integer", "fn bhv_t_base(): i64 {\n    return 0;\n}\n"
+                                                       "fn bhv_t(x: f32): i64 {\n    *(bhv_t_base() + 4) = x;\n"
+                                                       "    return 0;\n}", [(5, "untyped-ptr")]),
+    # A `: *T` fn's result is its typed pointer (P0F-10.29-.30): an integer stored through it keeps its bits
+    # (P0F-07.87), the pointer into a float slot keeps the address's (P0F-07.88), and its deref is a float operand.
+    ("integers through a `: *f32` fn's result", "fn bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                                "fn bhv_t(p, n: i64): i64 {\n    *(bhv_t_as(p) + 1) = n;\n"
+                                                "    *bhv_t_as(p) = n;\n    return 0;\n}",
+     [(5, "int-slot"), (6, "int-slot")]),
+    ("a pointer into a float slot", "fn bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                    "fn bhv_t(p, q: *f32): f64 {\n    var e: f64 = bhv_t_as(p);\n"
+                                    "    var f: f32 = q;\n    return e;\n}", [(5, "int-slot"), (6, "int-slot")]),
+    ("a pointer beside a float", "fn bhv_t(x: f32, q: *f32): i64 {\n    if (x < q) { return 1; }\n"
+                                 "    if (q > x) { return 1; }\n    return 0;\n}", [(2, "int-mix"), (3, "int-mix")]),
+    ("a `: *f32` fn's deref compared", "fn bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                       "fn bhv_t(p, y: f32): i64 {\n    if (*bhv_t_as(p) < y) { return 1; }\n"
+                                       "    return 0;\n}", [(5, "deref-operand")]),
+    ("a `: *i64` fn's result given a float", "fn bhv_t_iv(p): *i64 {\n    return p;\n}\n"
+                                             "fn bhv_t(p, x: f32): i64 {\n    *bhv_t_iv(p) = x;\n"
+                                             "    *(bhv_t_iv(p) + 1) = x;\n    return 0;\n}",
+     [(5, "int-ptr"), (6, "int-ptr")]),
+    # An untyped global given a negative literal, or an integer chain of literals and integer names, is an integer.
+    ("a negative global integer beside an f32", "var bhv_t_m = -7;\nfn bhv_t(x: f32): i64 {\n"
+                                                "    if (x < bhv_t_m) { return 1; }\n    return 0;\n}",
+     [(3, "int-mix")]),
+    ("a global integer chain beside an f32", "var bhv_t_c = 3 + 4;\nvar bhv_t_k = BHV_CMP_UNORDERED;\n"
+                                             "var bhv_t_j = -(bhv_t_c << 1);\nfn bhv_t(x: f32): i64 {\n"
+                                             "    if (x < bhv_t_c) { return 1; }\n    if (x < bhv_t_k) { return 1; }\n"
+                                             "    if (x < bhv_t_j) { return 1; }\n    return 0;\n}",
+     [(5, "int-mix"), (6, "int-mix"), (7, "int-mix")]),
+    # A chain of float literals is an f64, computed in binary64 (P0F-09.14): bound untyped it makes an integer that
+    # holds the binary64's word (an f32 slot then reads its low 32 bits, P0F-09.16), beside an f32 in parentheses it
+    # is an f64 (P0F-01.23), into an f32 slot it is rounded once (P0F-07.89-.91), and returned as f32 bits it is the
+    # binary64's word (P0F-08.13).
+    ("untyped globals given a float literal chain", "var bhv_t_h = 0.5 + 0.25;\nvar bhv_t_k = 1.0 / 3.0;\n"
+                                                    "fn bhv_t(x: f32): i64 {\n    if (x < bhv_t_k) { return 1; }\n"
+                                                    "    return 0;\n}", [(1, "untyped-float"), (2, "untyped-float")]),
+    ("an untyped local given a float literal chain", "fn bhv_t(): f64 {\n    var u = 1.0 / 3.0;\n    var e: f64 = u;\n"
+                                                     "    return e;\n}", [(2, "untyped-float"), (3, "int-slot")]),
+    ("parenthesized float literal chains beside an f32", "fn bhv_t(x: f32): i64 {\n"
+                                                         "    if (x < (1.0 / 3.0)) { return 1; }\n"
+                                                         "    if (x < (0.5 + 0.25)) { return 1; }\n"
+                                                         "    if (x < -(0.5 + 0.25)) { return 1; }\n    return 0;\n}",
+     [(2, "mix"), (3, "mix"), (4, "mix")]),
+    ("float literal chains into f32 slots", "fn bhv_t_id(y: f32): i64 {  # f32\n    return y;\n}\n"
+                                            "fn bhv_t(v: *f32): i64 {  # f32\n    var y: f32 = 0.1 * 0.1;\n"
+                                            "    var r: f32 = bhv_t_id(0.1 + 0.6);\n    v[0] = 0.1 * 0.1;\n"
+                                            "    var t: f32 = 1.0 / 3.0;\n    return r;\n}",
+     [(5, "narrow"), (6, "narrow"), (7, "narrow"), (8, "narrow")]),
+    ("a float literal chain returned", "fn bhv_t(): i64 {  # f32\n    return 0.1 * 0.1;\n}\n"
+                                       "fn bhv_t_u(): i64 {\n    return 1.0 / 3.0;\n}\n"
+                                       "fn bhv_t_w(x: f32): i64 {  # f32\n    return 1.0 - x;\n}",
+     [(2, "lit-return"), (5, "undeclared-f64"), (8, "lit-left"), (8, "narrow")]),
+    # An untyped global given a typed float global's bare name keeps its type, as a local copy does (P0F-09.17-.18).
+    ("untyped global copies of typed float globals beside other floats",
+     "var bhv_t_f: f64 = 0.5;\nvar bhv_t_c = bhv_t_f;\nvar bhv_t_x: f32 = 0.5;\nvar bhv_t_d = bhv_t_x;\n"
+     "fn bhv_t(x: f32): f64 {\n    if (x < bhv_t_c) { return 0.0; }\n    var y: f32 = bhv_t_c;\n"
+     "    var w: f64 = bhv_t_d;\n    return w;\n}", [(6, "mix"), (7, "narrow"), (8, "widen")]),
+    # An untyped global given a float global's negation is an integer that holds the float's word (`var GN = -GF;`
+    # with GF: f64 -1.0 gives `GN > 2` 1, silently: a scratch probe), as a local's `var u = -x;` is (P0F-09.05).
+    # Its uses are not typed (a global's negation is no copy, scan): its declaration is the one refusal.
+    ("an untyped global given a float global's negation", "var bhv_t_f: f64 = 0.5;\nvar bhv_t_g = -bhv_t_f;\n"
+                                                          "fn bhv_t(x: f32): f64 {\n    var e: f64 = bhv_t_g;\n"
+                                                          "    if (x < bhv_t_g) { return e; }\n    return e;\n}",
+     [(2, "untyped-float")]),
+    # An untyped parameter is an integer to the compiler (measured: `x < n` and `n * x` read its bits, silently).
+    ("an untyped parameter beside an f32", "fn bhv_t(x: f32, n): i64 {\n    if (x < n) { return 1; }\n    return 0;\n}",
+     [(2, "untyped-param")]),
+    ("an untyped parameter left of an f32", "fn bhv_t(x: f32, n): i64 {  # f32\n    var r: f32 = n * x;\n"
+                                            "    return r;\n}", [(2, "untyped-param")]),
+    ("an untyped parameter into an f64", "fn bhv_t(n): f64 {\n    var e: f64 = n;\n    return e;\n}",
+     [(2, "untyped-param")]),
+    ("an untyped parameter for an f32 parameter", "fn bhv_t(x: f32, n): i64 {  # f32\n"
+                                                  "    var r: f32 = _bhv_max(x, n);\n    return r;\n}",
+     [(2, "untyped-param")]),
+    ("an untyped parameter returned as f32 bits", "fn bhv_t(n): i64 {  # f32\n    return n;\n}",
+     [(2, "untyped-param")]),
+    # A comment that pairs the precisions: its twin would read "f64 to f64".
+    ("a comment pairing the precisions", "# widens the f32 to f64 here\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them the other way", "fn bhv_t(): i64 {\n    return 0;  # an f64 or f32 value\n}",
+     [(2, "precisions")]),
+    ("a comment pairing them by and", "# the f32 and f64 tiers\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them with articles", "# widens an f32 to an f64 here\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them by into", "fn bhv_t(): i64 {\n    return 0;  # an f32 into an f64, exactly\n}",
+     [(2, "precisions")]),
+    ("a comment pairing them by a hyphen", "# the f32-to-f64 widening\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them the other way with an article", "# rounds the f64 to the f32\nfn bhv_t(): i64 {\n"
+                                                             "    return 0;\n}", [(1, "precisions")]),
+    ("a comment pairing them by vs", "# f32 vs f64 rounding\nfn bhv_t(): i64 {\n    return 0;\n}", [(1, "precisions")]),
+    ("a comment pairing them by an arrow", "fn bhv_t(): i64 {\n    return 0;  # f32 → f64, exactly\n}",
+     [(2, "precisions")]),
+    ("a comment pairing them in code spans", "# `f32` and `f64` agree here\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them possessively", "# the f32's bits and the f64's\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them by versus", "# f32 versus f64 rounding\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions")]),
+    ("a comment pairing them by &", "fn bhv_t(): i64 {\n    return 0;  # f32 & f64 agree\n}", [(2, "precisions")]),
+    ("a comment pairing them by each arrow", "# f32 -> f64\n# f32 <- f64\n# f32 <-> f64\n# f32 => f64\n# f32 <=> f64\n"
+                                             "# f32 ← f64\n# f32 ↔ f64\n# f32 ⇒ f64\n# f32 ⇐ f64\n# f32 ⇔ f64\n"
+                                             "# f32 --> f64\n# f32 ==> f64\n# f32 ~> f64\n# f32 <-- f64\n"
+                                             "# f32 ⟶ f64\n# f32 ⟹ f64\n# f32 ↦ f64\n# f32 ⇢ f64\n"
+                                             "fn bhv_t(): i64 {\n    return 0;\n}",
+     [(n, "precisions") for n in range(1, 19)]),
+    ("a comment pairing them by each hyphenated word", "# the f32-and-f64 pair\n# an f32-or-f64 value\n"
+                                                       "# the f32-vs-f64 table\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "precisions"), (2, "precisions"), (3, "precisions")]),
+    ("a comment pairing them in code spans, f64 first", "# `f64` and `f32` agree here\nfn bhv_t(): i64 {\n"
+                                                        "    return 0;\n}", [(1, "precisions")]),
+    ("a comment pairing them possessively, f64 first", "# the f64's bits and the f32's\nfn bhv_t(): i64 {\n"
+                                                       "    return 0;\n}", [(1, "precisions")]),
+    # A paragraph of full-line comments is read whole: a pairing or a code span may wrap.
+    ("a pairing wrapped across comment lines", "# widened from an f32 to\n# an f64 here\nfn bhv_t(): i64 {\n"
+                                               "    return 0;\n}", [(1, "precisions")]),
+    ("a pairing on a paragraph's second line", "# the value, widened\n# from an f32 to an f64\nfn bhv_t(): i64 {\n"
+                                               "    return 0;\n}", [(2, "precisions")]),
+    # Rust's cast quoted in a comment: a citation of the spec, or this tier's arithmetic in Rust's notation.
+    ("Rust's cast quoted in a comment", "# the power, narrowed once (Rust's `as f32`)\nfn bhv_t(): i64 {\n"
+                                        "    return 0;\n}", [(1, "rust-cast")]),
+    ("a Rust formula quoted in a comment", "fn bhv_t(): i64 {\n    return 0;  # as Rust's `k as f32 / n as f32`\n}",
+     [(2, "rust-cast")]),
+    ("Rust's cast in a code span wrapped across lines", "# x scaled, as bits: Rust's `(x * n as\n# f32)` here\n"
+                                                        "fn bhv_t(): i64 {\n    return 0;\n}", [(1, "rust-cast")]),
+    ("Rust's cast in a double-backtick span", "# the bits, Rust's ``as f32`` here\nfn bhv_t(): i64 {\n    return 0;\n}",
+     [(1, "rust-cast")]),
 ]
 
 # Forms in a suite, bench or fuzz harness (violations(module=False)): its own consts and unprefixed helpers are
@@ -2275,6 +3602,11 @@ SUITE_FORMS = [
     ("a suite's expression into an f64", "fn t_w(a: f32): f64 {\n    return a * a;\n}", [(2, "widen")]),
     ("a suite's float const", "const K = 0.5;\nfn t_k(x: f32): i64 {\n    var u = K;\n    if (u < x) { return 1; }\n"
                               "    if (x < K) { return 1; }\n    return 0;\n}", [(4, "mix"), (5, "lit-f32")]),
+    ("a suite's closure", "fn t_c(x: f32): i64 {\n    var f = |y| y;\n    return callptr(f, x);\n}", [(2, "closure")]),
+    ("a suite's integer into an f32", "fn t_i(n: i64): i64 {  # f32\n    var f: f32 = n;\n    return f;\n}",
+     [(2, "int-slot")]),
+    ("a suite's bits through an untyped parameter", "fn t_bits(b): f64 {\n    var x: f64 = b;\n    return x;\n}",
+     [(2, "untyped-param")]),
 ]
 
 # Forms the conventions accept: each tier module text must give no refusal.
@@ -2343,6 +3675,332 @@ ACCEPTED = [
                                             "    for (n = 0; a - b < x && n < 3; n = n + 1) { return 3; }\n"
                                             "    while (x < a * b) { return 4; }\n"
                                             "    return 0;\n}"),
+    # An untyped parameter used as the integer it is, and integers converted into float slots.
+    ("an untyped parameter used as an integer", "fn bhv_t(x: f32, n): i64 {  # f32\n    var b = n;\n"
+                                                "    var r: f32 = x;\n    while (b > 1) {\n        r = r * x;\n"
+                                                "        b = b - 1;\n    }\n"
+                                                "    if (n < 0 || (n & 1) == 1) { return r; }\n    return x;\n}"),
+    ("integers converted into float slots", "struct BhvT { s: f32; w: f64; }\n"
+                                            "fn bhv_t(p: *BhvT, n: i64, v: *f64): i64 {  # f32\n"
+                                            "    var e: f64 = f64_from(n);\n    var f: f32 = _bhv_of_int(n);\n"
+                                            "    p.s = f;\n    p.w = e;\n    v[0] = e;\n    *v = 0.0;\n"
+                                            "    var q = BhvT { f, e };\n    var z: f32 = 0.0;\n    return z;\n}"),
+    ("comments that name the formats", "# narrowed by _bhv_narrow, as f32 bits; f64 islands (Rust's `as f64`), "
+                                       "binary32 and binary64, f32/f64 paths\n"
+                                       "fn bhv_t(): i64 {\n    return 0;\n}"),
+    # Prose between two code spans is no span (CODE_SPAN pairs the backticks left to right), on one line or across a
+    # paragraph's lines; a paragraph ends at a blank comment line and at a directive, so a lone backtick pairs with
+    # none after either.
+    ("prose between code spans", "# returns `r` as f32 bits (`# f32`); `apply_decay` reads them as f32\n"
+                                 "fn bhv_t(): i64 {\n    return 0;\n}"),
+    ("prose between code spans across lines", "# returns `r` as\n# f32 bits; `apply_decay` reads them\n"
+                                              "fn bhv_t(): i64 {\n    return 0;\n}"),
+    ("a lone backtick before a blank comment line", "# a lone ` here\n# \n# as f32` there\nfn bhv_t(): i64 {\n"
+                                                    "    return 0;\n}"),
+    ("backtick runs of unequal length", "# a run ```as f32`` of unequal backticks\nfn bhv_t(): i64 {\n"
+                                        "    return 0;\n}"),
+    ("a lone backtick before a directive", "# a lone ` here\n#must_use\n# as f32` there\nfn bhv_t(): i64 {\n"
+                                           "    return 0;\n}"),
+    ("a trailing comment is a paragraph of its own", "fn bhv_t(): i64 {  # a lone ` here\n    # as f32` there\n"
+                                                     "    return 0;\n}"),
+    # Names the check cannot type stay not known (None), so neither is taken for an integer: a call of a fn it has no
+    # signature for (a lib/ fn's result may be a float) and a name it cannot type (a lib/ global).
+    ("an unknown call and an unknown name bound untyped", "fn bhv_t(d: f64): f64 {\n    var u = bhv_lib_mean(d);\n"
+                                                         "    var w = BHV_LIB_GAIN;\n    var e: f64 = u;\n"
+                                                         "    var g: f64 = w;\n    return e;\n}"),
+    # The untyped-pointer rule is a float's: an integer through an untyped pointer is an integer's 8-byte store, and a
+    # float through a typed pointer is its element's.
+    ("stores through pointers", "fn bhv_t(v, q: *f32, n: i64, x: f32): i64 {\n    *v = n;\n    *q = x;\n"
+                                "    return 0;\n}"),
+    # A typed pointer stepped by + or -, from either side, is still typed (`*(1 + q)` stores q[1]'s 4 bytes:
+    # P0F-10.28).
+    ("stores through typed addresses", "fn bhv_t(q: *f32, d: *f64, k: i64, x: f32, e: f64): i64 {  # f32\n"
+                                       "    *(q + 1) = x;\n    *(1 + q) = x;\n    *(q + k) = x;\n"
+                                       "    *((q) + 1) = x;\n    *(q - 1) = x;\n    *(q + 2 * k) = x;\n"
+                                       "    *(d + k) = e;\n    *((q + 1) + k) = x;\n    var y: f32 = *(q + k);\n"
+                                       "    return y;\n}"),
+    # A `: *T` fn's result is its typed pointer, as a typed local is (P0F-10.29-.30: each stores the element's 4 bytes).
+    ("stores through a `: *T` fn's result", "fn bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                            "fn bhv_t_d(p): *f64 {\n    return p;\n}\n"
+                                            "fn bhv_t(p, x: f32, e: f64): i64 {  # f32\n    *bhv_t_as(p) = x;\n"
+                                            "    *(bhv_t_as(p) + 1) = x;\n    *(1 + bhv_t_as(p)) = x;\n"
+                                            "    *bhv_t_d(p) = e;\n    var q: *f32 = bhv_t_as(p);\n"
+                                            "    var y: f32 = *(bhv_t_as(p) + 1);\n    return y;\n}"),
+    # A global's chain on a name the check cannot type (a lib/ global) stays not known, as that name does.
+    ("a global chain on an unknown name beside an f32", "var bhv_t_u = BHV_LIB_GAIN + 1;\nfn bhv_t(x: f32): i64 {\n"
+                                                        "    if (x < bhv_t_u) { return 1; }\n    return 0;\n}"),
+    # The same when a known integer leads the chain: a global given a name is a copy only when the name is its whole
+    # value (scan), so this chain is no copy of bhv_t_n.
+    ("a global chain led by a known integer with an unknown name beside an f32",
+     "var bhv_t_n: i64 = 3;\nvar bhv_t_g = bhv_t_n + BHV_LIB_X;\nfn bhv_t(x: f32): i64 {\n"
+     "    if (x < bhv_t_g) { return 1; }\n    return 0;\n}"),
+    # An untyped global given a typed float global's bare name keeps its type (P0F-09.15, .17-.18): an f64 copy read
+    # into an f64 and compared with one, an f32 copy beside an f32.
+    ("untyped global copies of typed float globals", "var bhv_t_f: f64 = 0.5;\nvar bhv_t_c = bhv_t_f;\n"
+                                                     "var bhv_t_x: f32 = 0.5;\nvar bhv_t_d = bhv_t_x;\n"
+                                                     "fn bhv_t(e: f64, y: f32): f64 {\n    var g: f64 = bhv_t_c;\n"
+                                                     "    if (bhv_t_c < e && bhv_t_d < y) { return g; }\n"
+                                                     "    return e;\n}"),
+    # A chain of float literals where an f64 goes, and its f32 form: each literal f32_from's (P0F-07.92).
+    ("float literal chains where an f64 goes", "fn bhv_t_g(d: f64): f64 {\n    return d;\n}\n"
+                                               "fn bhv_t(x: f32): f64 {\n    var e: f64 = 1.0 / 3.0;\n"
+                                               "    var g: f64 = bhv_t_g(0.5 + 0.25);\n"
+                                               "    var y: f32 = f32_from(0.1) * f32_from(0.1);\n"
+                                               "    var z: f32 = -0.5;\n    if (x < y || x < z) { return e; }\n"
+                                               "    return 1.0 / 3.0;\n}"),
+    # A known fn's integer result is typed only in a slot's value: as an operator's operand after a slot it stays
+    # not known (the module docstring's "Not seen"; a slot's typing does not leak into the next operator).
+    ("a known fn's integer beside a float after a slot", "fn bhv_t_cnt(): i64 {\n    return 7;\n}\n"
+                                                         "fn bhv_t(x: f32, d: f64): f64 {\n    var e: f64 = d;\n"
+                                                         "    if (x < bhv_t_cnt()) { return e; }\n    return d;\n}"),
+    # The same call in parentheses, typed in a slot's value and then as an operator's operand: a group's type is kept
+    # per mode (Typer.primary's env.groups), so the slot's typing does not reach the operator either.
+    ("a parenthesized call typed in a slot, then beside a float", "fn bhv_t_cnt(): i64 {\n    return 7;\n}\n"
+                                                                  "fn bhv_t(d: f64): f64 {\n    var e: f64 = d;\n"
+                                                                  "    e = (bhv_t_cnt()) * d;\n    return e;\n}"),
+]
+
+# Forms in a hand-written shared file (shared_violations): the type-aware check holds there too, each refused as in a
+# tier module (port-parity.md §13's open finding: `if (x < 0.5)` on an f32 in src/mathx.cyr passed every gate step).
+SHARED_FORMS = [
+    ("a bare literal right of an f32", "fn _bhv_t(x: f32): i64 {\n    if (x < 0.5) { return 1; }\n    return 0;\n}",
+     [(2, "lit-f32")]),
+    ("an untyped parameter beside an f32", "fn _bhv_t(x: f32, n): i64 {\n    if (x < n) { return 1; }\n"
+                                           "    return 0;\n}", [(2, "untyped-param")]),
+    ("an integer local beside an f32", "fn _bhv_t(x: f32): i64 {\n    var n = 3;\n    if (x < n) { return 1; }\n"
+                                       "    return 0;\n}", [(3, "int-mix")]),
+    ("an f32 and an f64 compared", "fn _bhv_t(x: f32, d: f64): i64 {\n    if (x < d) { return 1; }\n    return 0;\n}",
+     [(2, "mix")]),
+    ("a float tested for truth", "fn _bhv_t(d: f64): i64 {\n    if (d) { return 1; }\n    return 0;\n}",
+     [(2, "truth")]),
+    ("an f32 fn's bits as an operand", "fn _bhv_t(x: f32, y: f32): i64 {\n    if (_bhv_abs(x) < y) { return 1; }\n"
+                                       "    return 0;\n}", [(2, "f32ret-operand")]),
+    ("% on floats", "fn _bhv_t(x: f64, y: f64): f64 {\n    var r: f64 = x % y;\n    return r;\n}",
+     [(2, "bitop"), (2, "int-slot")]),
+    ("an f32 into an f64 variable", "fn _bhv_t(x: f32): f64 {\n    var d: f64 = x;\n    return d;\n}", [(2, "widen")]),
+    ("an f64 returned as f32 bits", "fn _bhv_t(d: f64): i64 {  # f32\n    return d;\n}", [(2, "narrow")]),
+    ("an f32 returned unmarked", "fn _bhv_t(x: f32): i64 {\n    return x;\n}", [(2, "unmarked")]),
+    ("a closure", "fn _bhv_t(): i64 {\n    var t = || 1;\n    return callptr(t);\n}", [(2, "closure")]),
+    # Integers that are no bit idiom (Typer.bit_idiom): refused in a shared file too.
+    ("an i64 into an f32 field", "struct BhvT { s: f32; }\nfn _bhv_t(p: *BhvT, n: i64) {\n    p.s = n;\n"
+                                 "    return 0;\n}", [(3, "int-slot")]),
+    ("an untyped parameter into an f64", "fn _bhv_t(n): f64 {\n    var d: f64 = n;\n    return d;\n}",
+     [(2, "untyped-param")]),
+    ("an integer field returned as an f64", "struct BhvT { k; }\nfn _bhv_t(p: *BhvT): f64 {\n    return p.k;\n}",
+     [(3, "int-slot")]),
+    ("a bit chain on no float's bits", "fn _bhv_t(n): f64 {\n    var h = (n >> 1) | (n & 1);\n    var hd: f64 = h;\n"
+                                       "    return hd;\n}", [(3, "int-slot")]),
+    ("a shift on no float's bits", "fn _bhv_t(sh): f64 {\n    var s: f64 = 1 << sh;\n    return s;\n}",
+     [(2, "int-slot")]),
+    ("a sum on a float's bits", "fn _bhv_t(x: f64): f64 {\n    var r: f64 = load64(&x) + 1;\n    return r;\n}",
+     [(2, "int-slot")]),
+    ("a decimal returned as f32 bits", "fn _bhv_t(): i64 {  # f32\n    return 0.5;\n}", [(2, "lit-return")]),
+    ("a known fn's integer into an f32", "fn _bhv_t(x: f32): i64 {  # f32\n    var k: f32 = _bhv_to_u32(x);\n"
+                                         "    return k;\n}", [(2, "int-slot")]),
+    ("a float through an untyped pointer", "fn _bhv_t(v, x: f32): i64 {\n    *v = x;\n    return 0;\n}",
+     [(2, "untyped-ptr")]),
+    ("a parenthesized comparison into an f64", "fn _bhv64_t(n: i64): f64 {\n    var e: f64 = (n > 0);\n"
+                                               "    return e;\n}", [(2, "int-slot")]),
+    # A hex mask is no float's bits (only a hex pattern spliced in by `|` or `^` is): f64_from dropped.
+    ("a hex-masked bit chain on no float's bits", "fn _bhv64_t_u(n): f64 {\n    var h = (n >> 1) | (n & 0x1);\n"
+                                                  "    var hd: f64 = h;\n    return hd;\n}", [(3, "int-slot")]),
+    ("a hex spliced inside a masked group", "fn _bhv64_t_g(n: i64, m: i64): f64 {\n"
+                                            "    var r: f64 = (n | 0x10 | m) & 0xFF;\n    return r;\n}",
+     [(2, "int-slot")]),
+    ("a hex mask on no float's bits", "fn _bhv64_t_lo(n): f64 {\n    var lo: f64 = n & 0xFFFF_FFFF;\n    return lo;\n}",
+     [(2, "int-slot")]),
+    # A call is a bit idiom only for a word fn: not for any fn given a float's bits, nor for one whose bit return is
+    # a lone hex sentinel.
+    ("an integer fn given a float's bits", "fn _bhv_t_len(b): i64 {\n    var c = 0;\n"
+                                           "    while (b != 0) { b = b >> 1; c = c + 1; }\n    return c;\n}\n"
+                                           "fn _bhv64_t_len(x: f64): f64 {\n    var e: f64 = _bhv_t_len(load64(&x));\n"
+                                           "    return e;\n}", [(7, "int-slot")]),
+    ("a count with one hex sentinel", "fn _bhv_t_cnt(x: f64): i64 {\n    if (x != x) { return 0xFFFF; }\n"
+                                      "    return 3;\n}\nfn _bhv64_t_cnt(x: f64): f64 {\n"
+                                      "    var e: f64 = _bhv_t_cnt(x);\n    return e;\n}", [(6, "int-slot")]),
+    # A bit local is one every binding of which is a bit idiom, `u = …;` included, and no declared local is one.
+    ("a bit local later assigned an integer", "fn _bhv64_t_pick(x: f64, n: i64): f64 {\n    var b = load64(&x);\n"
+                                              "    if (n > 0) { b = n; }\n    var r: f64 = b;\n    return r;\n}",
+     [(4, "int-slot")]),
+    ("a copy of a local bound to bits and an integer", "fn _bhv64_t_pick(x: f64, n: i64): f64 {\n"
+                                                       "    var b = load64(&x);\n    b = n;\n    var c = b & n;\n"
+                                                       "    var r: f64 = c;\n    return r;\n}", [(5, "int-slot")]),
+    ("a bit local stepped by +=", "fn _bhv64_t_up(x: f64): f64 {\n    var b = load64(&x);\n    b += 1;\n"
+                                  "    var r: f64 = b;\n    return r;\n}", [(4, "int-slot")]),
+    ("a count with a parenthesized hex sentinel",
+     "fn _bhv_t_cnt(x: f64): i64 {\n    if (x != x) { return (0xFFFF); }\n    return 3;\n}\n"
+     "fn _bhv64_t_cnt(x: f64): f64 {\n    var e: f64 = _bhv_t_cnt(x);\n    return e;\n}", [(6, "int-slot")]),
+    # A parameter is a bit parameter only when every call of its fn in the file gives it a float's bits, and no
+    # pointer to the fn is taken (its callers would be unseen).
+    ("a fn given bits at one call and an integer at another", "fn _bhv_t_core(b) {\n    return b & 0x7FFF;\n}\n"
+                                                             "fn _bhv64_t_a(x: f64, n: i64): f64 {\n"
+                                                             "    var r: f64 = _bhv_t_core(load64(&x));\n"
+                                                             "    var s: f64 = _bhv_t_core(n);\n    return r;\n}",
+     [(5, "int-slot"), (6, "int-slot")]),
+    ("a fn whose address is taken", "fn _bhv_t_core(b) {\n    return b & 0x7FFF;\n}\n"
+                                    "fn _bhv64_t_a(x: f64): f64 {\n    var r: f64 = _bhv_t_core(load64(&x));\n"
+                                    "    var p = &_bhv_t_core;\n    return r;\n}", [(5, "int-slot")]),
+    ("a field named like a bit local", "struct BhvT { b; }\nfn _bhv64_t_f(p: *BhvT, x: f64, n: i64): f64 {\n"
+                                       "    var b = load64(&x);\n    var r: f64 = p.b & n;\n    return r;\n}",
+     [(4, "int-slot")]),
+    ("a declared integer named like a bit local", "fn _bhv64_t_d(x: f64, n: i64): f64 {\n    if (n > 0) {\n"
+                                                  "        var b: i64 = n;\n        var r: f64 = b;\n"
+                                                  "        return r;\n    }\n    var b = load64(&x);\n"
+                                                  "    return x;\n}", [(4, "int-slot")]),
+    # A hex literal spliced in by `|` or `^` is no float's bits: an integer with a pattern or'd in stays an integer.
+    ("an i64 with a hex spliced in", "fn _bhv64_t_odd(n: i64): f64 {\n    var d: f64 = n | 0x1;\n    return d;\n}",
+     [(2, "int-slot")]),
+    ("an i64 xor a hex", "fn _bhv64_t_x(n: i64): f64 {\n    var e: f64 = n ^ 0x8000;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a hex mask placed first", "fn _bhv64_t_lo(n: i64): f64 {\n    var e: f64 = 0xFFFF_FFFF & n;\n    return e;\n}",
+     [(2, "int-slot")]),
+    ("a hex pattern spliced into an untyped parameter",
+     "fn _bhv64_t_one_plus(m): f64 {\n    var r: f64 = (m & 0xF_FFFF_FFFF_FFFF) | 0x3FF0_0000_0000_0000;\n"
+     "    return r;\n}", [(2, "int-slot")]),
+    ("a tag fn's call", "fn _bhv_t_tag(n: i64): i64 {\n    return n | 0x8;\n}\nfn _bhv64_t_tag(n: i64): f64 {\n"
+                        "    var e: f64 = _bhv_t_tag(n);\n    return e;\n}", [(5, "int-slot")]),
+    ("a fn whose only bits are a hex spliced in", "fn _bhv_t_unord(o): i64 {\n"
+                                                  "    if (o < 0) { return (0 - o) | 0x80000000; }\n    return o;\n}\n"
+                                                  "fn _bhv_t_next(y: f64): i64 {  # f32\n    var c = f32_from(y);\n"
+                                                  "    return _bhv_t_unord(c + 1);\n}", [(7, "int-slot")]),
+    # A load is a float's bits only from a float's address: any other reads an integer word (a count, an exponent).
+    ("a load of an integer word", "fn _bhv64_t_cnt(p: *i64): f64 {\n    var d: f64 = load64(p + 8);\n    return d;\n}",
+     [(2, "int-slot")]),
+    ("a load of an integer's address", "fn _bhv64_t_w(n: i64): f64 {\n    var d: f64 = load64(&n);\n    return d;\n}",
+     [(2, "int-slot")]),
+    ("a load past a float's address", "fn _bhv64_t_w(x: f64): f64 {\n    var d: f64 = load64(&x + 8);\n"
+                                      "    return d;\n}", [(2, "int-slot")]),
+    ("a load through an untyped pointer", "fn _bhv_t_at(q, k: i64): i64 {  # f32\n    var x: f32 = load32(q + 4 * k);\n"
+                                          "    return x;\n}", [(2, "int-slot")]),
+    ("a bit parameter given a loaded integer word", "fn _bhv64_t_v(m, e): f64 {\n    var s: f64 = e;\n"
+                                                    "    return s;\n}\nfn _bhv64_t_u(p: *i64): f64 {\n"
+                                                    "    var r: f64 = _bhv64_t_v(load64(p), load64(p + 8));\n"
+                                                    "    return r;\n}", [(2, "untyped-param")]),
+    # A bit local ends at an arithmetic compound (each a fn of its own, so each operator is pinned) and when its
+    # address is taken.
+    ("bit locals stepped by -=, *=, /= and %=", "fn _bhv64_t_a(x: f64): f64 {\n    var b = load64(&x);\n    b -= 1;\n"
+                                                "    var r: f64 = b;\n    return r;\n}\n"
+                                                "fn _bhv64_t_b(x: f64): f64 {\n    var b = load64(&x);\n    b *= 3;\n"
+                                                "    var r: f64 = b;\n    return r;\n}\n"
+                                                "fn _bhv64_t_c(x: f64): f64 {\n    var b = load64(&x);\n    b /= 3;\n"
+                                                "    var r: f64 = b;\n    return r;\n}\n"
+                                                "fn _bhv64_t_d(x: f64): f64 {\n    var b = load64(&x);\n    b %= 3;\n"
+                                                "    var r: f64 = b;\n    return r;\n}",
+     [(4, "int-slot"), (10, "int-slot"), (16, "int-slot"), (22, "int-slot")]),
+    ("a bit local written through its address", "fn _bhv64_t_st(x: f64, n: i64): f64 {\n    var b = load64(&x);\n"
+                                                "    store64(&b, n);\n    var r: f64 = b;\n    return r;\n}",
+     [(4, "int-slot")]),
+    # A deref of a parenthesized address is its element there too.
+    ("an integer through a parenthesized f32 address", "fn _bhv_t(q: *f32, n: i64): i64 {\n    *(q + 1) = n;\n"
+                                                       "    return 0;\n}", [(2, "int-slot")]),
+    ("floats passed to integer stores of another width", "fn _bhv_t(p: *f32, x: f32, d: f64): i64 {\n"
+                                                         "    store64(p, x);\n    store16(p, d);\n    return 0;\n}",
+     [(2, "int-ptr"), (3, "int-ptr")]),
+    ("an f32 through a parenthesized integer address", "fn _bhv_t(v: *i64, x: f32): i64 {\n    *(v + 1) = x;\n"
+                                                       "    return 0;\n}", [(2, "int-ptr")]),
+    ("a float through an untyped global", "var _bhv_t_buf = alloc(16);\nfn _bhv_t(x: f32): i64 {\n"
+                                          "    *(_bhv_t_buf + 4) = x;\n    return 0;\n}", [(3, "untyped-ptr")]),
+    ("an f64 passed to store32", "fn _bhv_t(p: *f32, d: f64): i64 {\n    store32(p, d);\n    return 0;\n}",
+     [(2, "int-ptr")]),
+    ("integers through a `: *f32` fn's result", "fn _bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                                "fn _bhv_t(p, n: i64): i64 {\n    *(_bhv_t_as(p) + 1) = n;\n"
+                                                "    *_bhv_t_as(p) = n;\n    return 0;\n}",
+     [(5, "int-slot"), (6, "int-slot")]),
+    ("a const's integer chain beside an f32", "const _BHV_T_K = 1 << 4;\nfn _bhv_t(x: f32): i64 {\n"
+                                              "    if (x < _BHV_T_K) { return 1; }\n    return 0;\n}",
+     [(3, "int-mix")]),
+    # A const given a negative float literal is a float literal, as a positive one is (a scratch probe: `x < K` with
+    # `const K = -0.5;` gives 1 for x = -0.25), and one given a chain of float literals an f64 (P0F-01.24).
+    ("a const given a negative float literal beside an f32", "const _BHV_T_H = -0.5;\nfn _bhv_t(x: f32): i64 {\n"
+                                                             "    if (x < _BHV_T_H) { return 1; }\n    return 0;\n}",
+     [(3, "lit-f32")]),
+    ("a const's float literal chain beside an f32", "const _BHV_T_K = 1.0 / 3.0;\nfn _bhv_t(x: f32): i64 {\n"
+                                                    "    if (x < _BHV_T_K) { return 1; }\n    return 0;\n}",
+     [(3, "mix")]),
+    ("a const given a parenthesized float literal beside an f32", "const _BHV_T_P = (0.5);\nfn _bhv_t(x: f32): i64 {\n"
+                                                                  "    if (x < _BHV_T_P) { return 1; }\n"
+                                                                  "    return 0;\n}", [(3, "mix")]),
+    # A module-level global given a float, untyped, is no local's bits: an integer holding the binary64's word.
+    ("untyped globals given a float", "var _bhv_t_k = 0.75;\nvar _bhv_t_c = 1.0 / 3.0;\nfn _bhv_t(x: f32): i64 {\n"
+                                      "    return 0;\n}", [(1, "untyped-float"), (2, "untyped-float")]),
+    # A global's copy of a float const is an integer holding its word (P0F-09.19), unlike a local's (P0F-09.03).
+    ("an untyped global copy of a float const", "const _BHV_T_KF = -1.0;\nvar _bhv_t_g = _BHV_T_KF;\n"
+                                                "fn _bhv_t(x: f32): i64 {\n    if (x < _bhv_t_g) { return 1; }\n"
+                                                "    return 0;\n}", [(2, "untyped-float")]),
+    # So is one of a const given a chain of float literals (`-G` gives 0xC02AAAAAAAAAAAAB, P0F-09.20) or another float
+    # const's name; a const given a float const's name, negated or not, is that float (P0F-01.26-.27), and a const
+    # given a chain with a minus an f64 (P0F-01.28).
+    ("untyped global copies of a float const chain and a const alias",
+     "const _BHV_T_K = 1.0 / 3.0;\nvar _bhv_t_g = _BHV_T_K;\nconst _BHV_T_A = 0.5;\nconst _BHV_T_B = _BHV_T_A;\n"
+     "var _bhv_t_h = _BHV_T_B;\nfn _bhv64_t(): f64 {\n    var e: f64 = -_bhv_t_g;\n    return e;\n}",
+     [(2, "untyped-float"), (5, "untyped-float")]),
+    ("const aliases of float consts beside an f32",
+     "const _BHV_T_A = 0.5;\nconst _BHV_T_B = _BHV_T_A;\nconst _BHV_T_N = -_BHV_T_A;\nconst _BHV_T_K = 1.0 / 3.0;\n"
+     "const _BHV_T_C = _BHV_T_K;\nfn _bhv_t(x: f32): i64 {\n    if (x < _BHV_T_B) { return 1; }\n"
+     "    if (x < _BHV_T_N) { return 2; }\n    if (x < _BHV_T_C) { return 3; }\n    return 0;\n}",
+     [(7, "lit-f32"), (8, "lit-f32"), (9, "mix")]),
+    ("a const's float literal chain with a minus beside an f32", "const _BHV_T_K = 1.0 - 0.25;\n"
+                                                                 "fn _bhv_t(x: f32): i64 {\n"
+                                                                 "    if (x < _BHV_T_K) { return 1; }\n"
+                                                                 "    return 0;\n}", [(3, "mix")]),
+]
+
+# The shared files' own forms, which the check refuses in a tier module: accepted in a shared file (src/mathx.cyr's
+# _bhv64_abs, _bhv64_copysign, _bhv_nan and _bhv64_round, src/crf32.cyr's _bhv_f32_pick, _bhv_cr_expf and
+# _bhv_f32_val, _bhv_is_finite, _bhv_sqrt).
+SHARED_ACCEPTED = [
+    ("an integer's bits into an f64", "fn _bhv64_t_abs(x: f64): f64 {\n"
+                                      "    var b = load64(&x) & 0x7FFF_FFFF_FFFF_FFFF;\n    var r: f64 = b;\n"
+                                      "    return r;\n}"),
+    ("an integer's bits assigned to an f64", "fn _bhv64_t_neg(x: f64): f64 {\n    var r: f64 = x;\n"
+                                             "    r = load64(&x) ^ 0x8000_0000_0000_0000;\n    return r;\n}"),
+    ("a bit pattern returned as f32 bits", "fn _bhv_t_nan(): i64 {  # f32\n    return 0x7FC00000;\n}"),
+    ("f32_from's bits bound untyped", "fn _bhv_t_pick(y: f64): i64 {\n    var c = f32_from(y);\n    return c;\n}"),
+    ("a float's bits through load32", "fn _bhv_t_fin(x: f32): i64 {\n"
+                                      "    return (load32(&x) & 0x7F800000) != 0x7F800000;\n}"),
+    ("a narrowing through f32_from", "fn _bhv_t_sqrt(d: f64): i64 {  # f32\n    var s: f64 = f64_sqrt(d);\n"
+                                     "    return f32_from(s);\n}"),
+    ("a word's value", "fn _bhv_t_val(b): f64 {\n    var v: f64 = f32_to(b);\n    var big: f64 = 0x47F0000000000000;\n"
+                       "    if (v > big) { return big; }\n    return v;\n}"),
+    # A call's bits: a word fn's (one of this file's fns that returns bit idioms, as _bhv_f32_pick returns f32_from's
+    # bits), one by its bit parameter (src/mathx.cyr's _bhv_round_core, whose every call gives b a float's bits),
+    # and one with one bit return beside a step to the next float (src/crf32.cyr's _bhv_f32_pick).
+    ("a word fn's bits returned as f32 bits", "fn _bhv_t_pick(y: f64): i64 {\n    var c = f32_from(y);\n"
+                                              "    return c;\n}\nfn _bhv_t_exp(y: f64): i64 {  # f32\n"
+                                              "    return _bhv_t_pick(y);\n}"),
+    ("a word fn by its bit parameter", "fn _bhv_t_core(b, mb) {\n    if (mb > 52) { return b; }\n"
+                                       "    var m = (1 << mb) - 1;\n    b = b & ~m;\n    return b;\n}\n"
+                                       "fn _bhv64_t_round(x: f64): f64 {\n"
+                                       "    var r: f64 = _bhv_t_core(load64(&x), 52);\n    return r;\n}"),
+    ("a word fn by one bit return", "fn _bhv_t_unord(o): i64 {\n    if (o < 0) { return (0 - o) | 0x80000000; }\n"
+                                    "    return o;\n}\nfn _bhv_t_pick(y: f64, s): i64 {\n    var c = f32_from(y);\n"
+                                    "    if (s == 0) { return c; }\n    return _bhv_t_unord(c + s);\n}\n"
+                                    "fn _bhv_t_exp(y: f64): i64 {  # f32\n    return _bhv_t_pick(y, 1);\n}"),
+    # A bit chain whose float bits are a bit local (a float's bits masked), in parentheses or not, and a bit local
+    # masked again.
+    ("a bit local masked", "fn _bhv64_t_mask(x: f64, m): f64 {\n    var b = load64(&x);\n    var r: f64 = b & m;\n"
+                           "    return r;\n}"),
+    ("a bit chain in parentheses", "fn _bhv64_t_mask(x: f64, m): f64 {\n    var r: f64 = (load64(&x) & m);\n"
+                                   "    return r;\n}"),
+    # A load through a float pointer or array reads a float's bits (its address is a float's).
+    ("loads through a float pointer and array", "fn _bhv64_t_at(p: *f64, k: i64): f64 {\n    var d: f64 = load64(p);\n"
+                                                "    var e: f64 = load64(p + k);\n    var a: f64[2];\n"
+                                                "    var g: f64 = load64(a);\n    return d;\n}"),
+    ("an f64's bits through store64", "fn _bhv64_t_st(p: *f64, d: f64): i64 {\n    store64(p, d);\n    return 0;\n}"),
+    ("loads through an f32 pointer and array", "fn _bhv_t_at(p: *f32, k: i64): i64 {  # f32\n"
+                                               "    var d: f32 = load32(p);\n    var e: f32 = load32(p + k);\n"
+                                               "    var a: f32[2];\n    var g: f32 = load32(a);\n    return d;\n}"),
+    ("a bit local masked from the right", "fn _bhv64_t_mask(x: f64, m): f64 {\n    var b = load64(&x);\n"
+                                          "    var r: f64 = m & b;\n    return r;\n}"),
+    ("a field named like a bit local, assigned", "struct BhvT { b; }\nfn _bhv64_t_f(p: *BhvT, x: f64, n: i64): f64 {\n"
+                                                 "    var b = load64(&x);\n    p.b = n;\n    var r: f64 = b;\n"
+                                                 "    return r;\n}"),
+    ("a bit local masked in place", "fn _bhv64_t_mask(x: f64, m): f64 {\n    var b = load64(&x);\n    b &= m;\n"
+                                    "    b = b | 1;\n    var r: f64 = b;\n    return r;\n}"),
+    ("an f32's bits through store32", "fn _bhv_t_st(p: *f32, x: f32): i64 {\n    store32(p, x);\n    return 0;\n}"),
+    ("stores through a `: *f32` fn's result", "fn _bhv_t_as(p): *f32 {\n    return p;\n}\n"
+                                              "fn _bhv_t(p, x: f32): i64 {\n    *_bhv_t_as(p) = x;\n"
+                                              "    *(_bhv_t_as(p) + 1) = x;\n    return 0;\n}"),
 ]
 
 
@@ -2377,6 +4035,58 @@ def self_test(root):
         have = [(n, key) for n, key, _ in violations(text, ctx, module=False)]
         if sorted(set(have)) != sorted(set(want)):
             fails.append(f"{what}: refused as {have}, not {want}")
+    for what, text, want in SHARED_FORMS:
+        have = [(n, key) for n, key, _ in shared_violations(text, ctx)]
+        if sorted(set(have)) != sorted(set(want)):
+            fails.append(f"{what}, in a shared file: refused as {have}, not {want}")
+    for what, text in SHARED_ACCEPTED:
+        have = shared_violations(text, ctx)
+        if have:
+            fails.append(f"{what}, in a shared file: refused ({'; '.join(f'{n}: {m}' for n, _, m in have)})")
+    # Each new refusal names its form.
+    for what, words in (("0 into an f32", "0's bits are +0.0's"), ("7 returned as an f64", "keeps its bits, not its"),
+                        ("an untyped parameter beside an f32", "n, an untyped parameter"),
+                        ("an untyped parameter into an f64", "n, an untyped parameter"),
+                        ("a closure literal", "P0-11.01"), ("a comment pairing the precisions", "`f64 to f64`"),
+                        ("Rust's cast quoted in a comment", "_bhv_narrow"),
+                        ("a known fn's integer into an f32", "an integer (_bhv_to_u32) into an f32 variable"),
+                        ("a float through an untyped parameter", "declare `v: *f32`"),
+                        ("a comment pairing them with articles", "`f64 to an f64`"),
+                        ("a float through an untyped field", "stored through t.p, an address with no pointer type"),
+                        ("a pairing wrapped across comment lines", "`f64 to an f64`"),
+                        ("Rust's cast in a code span wrapped across lines", "(`(x * n as f32)`)"),
+                        ("a parenthesized comparison into an f64", "an integer ((n > 0)) into an f64 variable"),
+                        ("a chain led by a parenthesized difference into an f32",
+                         "an integer ((n - m) / 2) into an f32 variable"),
+                        ("a float at an offset from an allocated untyped local",
+                         "stored through p + 4, an address with no pointer type"),
+                        ("floats stored through an integer pointer and array", "an integer pointer or array"),
+                        ("floats through a parenthesized integer address", "stored through *(v + 1), an integer"),
+                        ("a float through a parenthesized untyped parameter", "stored through v, an address"),
+                        ("a float through an untyped global", "stored through bhv_t_buf, an address with no pointer"),
+                        ("a float beside a parenthesized or trailing untyped local",
+                         "stored through 4 + p, an address with no pointer type"),
+                        ("floats passed to integer stores", "passed to store64, an integer store"),
+                        ("a pointer into a float slot", "a pointer (bhv_t_as(p)) into an f64 variable keeps the "
+                                                        "address's bits"),
+                        ("a pointer beside a float", "a pointer (q) and a float (x) in one `<`"),
+                        ("float literal chains into f32 slots",
+                         "a chain of float literals (0.1 * 0.1) into an f32 variable: the compiler computes it in "
+                         "binary64"),
+                        ("a float literal chain returned", "a chain of float literals (0.1 * 0.1) returned by an "
+                                                           "`# f32` fn comes back as its binary64's bits")):
+        if not any(words in m for _, _, m in violations(forms[what], ctx)):
+            fails.append(f"{what}: its reason does not say '{words}'")
+    shared_forms = {what: text for what, text, _ in SHARED_FORMS}
+    if not any("load64(&x)" in m for _, _, m in shared_violations(shared_forms["% on floats"], ctx)):
+        fails.append("% on floats, in a shared file: its reason does not say to load the float's bits")
+    if not any("passed to store32: it writes the f64's low 32 bits" in m
+               for _, _, m in shared_violations(shared_forms["an f64 passed to store32"], ctx)):
+        fails.append("an f64 passed to store32, in a shared file: its reason does not say what store32 writes")
+    # A comment's f32 is the twin's f64, but in a file name or a path.
+    got = transform("    return 0;  # as f32 bits, `: f32`, f32::MAX, a-f32-name, f32/vec3.rs, /f32", set(), set())
+    if got != "    return 0;  # as f64 bits, `: f64`, f64::MAX, a-f32-name, f32/vec3.rs, /f32":
+        fails.append(f"a comment's f32: {got}")
     for what, text in ACCEPTED:
         have = violations(text, ctx)
         if have:
@@ -2422,9 +4132,12 @@ def self_test(root):
     wrong = [n for n in renamed if n in ctx.keep or n not in ctx.shared_defs]
     wrong += [n for n in ("_bhv_round_core", "_bhv_fmod_core") if n not in ctx.keep]
     wrong += [n for n in ("BHV_CMP_UNORDERED",) if n not in ctx.shared_defs]
-    wrong += [n for n in ("_bhv_f32_ord", "_bhv_f32_pick", "_BHV_SAMPLE_SCALE", "BHV_SAMPLE_GAIN", "BhvSamplePair")
-              if n not in ctx.banned]
+    wrong += [n for n in ("_bhv_f32_ord", "_bhv_f32_pick", "_BHV_SAMPLE_SCALE", "BHV_SAMPLE_GAIN", "BhvSamplePair",
+                          "_bhv_sample_slots") if n not in ctx.banned]
     wrong += [n for n in ("_bhv_sign", "_bhv_exp_side", "_bhv_td_side") if n not in ctx.crf32_internal]
+    hand = hand_written_shared(root)
+    wrong += [p for p in ("src/mathx.cyr", "src/crf32.cyr") if p not in hand]
+    wrong += [p for p in ("src/crmath.cyr", "src/crmath_data.cyr", "src/constants.cyr") if p in hand]
     wrong += [n for n in ("_bhv_cr_expf", "_bhv64_cr_exp", "_bhv64_rem_euclid", "BHV_BELIEF_REINFORCE_DELTA",
                           "BhvSampleKind") if n in ctx.crf32_internal | ctx.banned]
     if "CMP_UNORDERED" in ctx.consts or "BELIEF_REINFORCE_DELTA" not in ctx.consts:
@@ -2435,15 +4148,72 @@ def self_test(root):
     fails += self_test_integrity(root)
     fails += self_test_tree(root)
     fails += self_test_build_status()
+    fails += self_test_nested(ctx)
     if fails:
         print("gen_f64 --self-test: FAILED\n  " + "\n  ".join(fails))
         return 1
     print(f"gen_f64 --self-test: ok (the sample's {SAMPLE_F32.count(chr(10))} lines and its fixpoint, {len(REFUSED)} "
-          f"refused, {len(SUITE_FORMS)} suite and {len(ACCEPTED)} accepted forms, strings, includes, --file's header, "
-          f"this checkout's "
+          f"refused, {len(SUITE_FORMS)} suite and {len(ACCEPTED)} accepted forms, {len(SHARED_FORMS)} refused and "
+          f"{len(SHARED_ACCEPTED)} accepted shared-file forms, strings, includes, --file's header, this checkout's "
           f"{len(ctx.shared_defs)} shared names, {len(DOCTORED)} doctored shared files, {len(TREE_STEPS)} --check and "
-          f"write steps and {len(FILE_STEPS)} --file steps on a scratch tree, {len(BUILD_OUTPUTS)} compiler outputs)")
+          f"write steps and {len(FILE_STEPS)} --file steps on a scratch tree, {len(BUILD_OUTPUTS)} compiler outputs, a "
+          f"{NEST_DEPTH}-deep integer chain within {NEST_CALLS} typings)")
     return 0
+
+
+# A deeply nested integer chain, `((((a * b + 1) * b + 2) …) * b + N)`, in a typed global's initializer, an i64 slot,
+# an if condition and an f32 slot: each parenthesized group is typed once (Typer.primary, env.groups), so the check's
+# cost grows with the depth, not exponentially (1,154 primary() calls at depth 24 here; round 4, which typed a group
+# again inside its parent's typing, twice at each level, made 589,670 for the fn alone at depth 14). The self-test
+# bounds the calls (Typer.budget) and the time.
+NEST_DEPTH, NEST_CALLS, NEST_SECONDS = 24, 4000, 2.0
+
+
+def nested_chain(depth):
+    """A tier module's text with a depth-deep integer chain in a typed global's initializer and in each of a fn's three
+    statements, wrapped at 100 columns."""
+    def chain(a, b, lead):
+        text = a
+        for k in range(1, depth + 1):
+            text = f"({text} * {b} + {k})"
+        lines, line = [], lead
+        for word in text.split(" "):
+            if len(line) + len(word) > 100:
+                lines.append(line)
+                line = "       "
+            line += " " + word
+        return "\n".join(lines + [line])
+    body = chain("a", "b", "")
+    return (f"var bhv_t_a: i64 = 3;\nvar bhv_t_b: i64 = 5;\n{chain('bhv_t_a', 'bhv_t_b', 'var bhv_t_g: f32 =')};\n"
+            f"fn bhv_t(a: i64, b: i64): i64 {{\n    var k: i64 ={body};\n    if ({body.lstrip()} > k) {{ return k; }}\n"
+            f"    var f: f32 ={body};\n    return 0;\n}}\n")
+
+
+def self_test_nested(ctx):
+    """The nested chain's refusals (the two f32 slots' int-slot), within NEST_CALLS calls of Typer.primary and
+    NEST_SECONDS."""
+    text = nested_chain(NEST_DEPTH)
+    out = Problems()
+    fns, structs, globals_, _, toks, _, pairs = scan(text)
+    typer = Typer(ctx, fns, structs, globals_, toks, pairs, out)
+    typer.budget = NEST_CALLS
+    start = time.monotonic()
+    try:
+        typer.run()
+    except Budget:
+        return [f"a {NEST_DEPTH}-deep integer chain: Typer.primary called more than {NEST_CALLS} times (each "
+                "parenthesized group must be typed once)"]
+    fails = []
+    took = time.monotonic() - start
+    if took > NEST_SECONDS:
+        fails.append(f"a {NEST_DEPTH}-deep integer chain took {took:.1f} s to check, past {NEST_SECONDS} s")
+    lines = text.split("\n")
+    want = [(1 + lines.index(next(ln for ln in lines if ln.startswith(start))), "int-slot")
+            for start in ("var bhv_t_g: f32", "    var f: f32")]
+    have = [(n, key) for n, key, _ in out.sorted()]
+    if have != want:
+        fails.append(f"a {NEST_DEPTH}-deep integer chain: refused as {have}, not {want}")
+    return fails
 
 
 # The shared files' integrity, doctored one break at a time: (path, old text, new text, the problem it must give).
@@ -2491,9 +4261,106 @@ fn test_smp(): i64 {
 # give, each a substring of exactly one problem). A change is ("gen",) (write mode, which must succeed), ("write",
 # path, text), ("append", path, text), ("crlf", path), ("rm", path), ("lib", path) or ("unlib", path) (a [lib] entry
 # added or removed); a step is ("check", the TWINS_REQUIRED stand-in), ("write", its exit status) or ("absent", path).
+# A hand-written shared file with a bit parameter: the f64 whose bits b are, and its one call, given a float's bits.
+SMPB_SHARED = """\
+# smpb_shared.cyr — a bit parameter (scripts/gen_f64.py --self-test).
+
+# The f64 whose bits are b.
+fn _bhv64_smpb_val(b): f64 {
+    var r: f64 = b;
+    return r;
+}
+
+# x, through its bits.
+fn _bhv64_smpb_id(x: f64): f64 {
+    var r: f64 = _bhv64_smpb_val(load64(&x));
+    return r;
+}
+"""
+
+# A shared test file that names the bit parameter's fn in a comment and a string only: no call, so no escape.
+SMPB_NAMED = """\
+# bhava.tcyr — _bhv64_smpb_val, named in a comment.
+
+# 0, naming _bhv64_smpb_val in a string.
+fn test_smpb(): i64 {
+    println("_bhv64_smpb_val");
+    return 0;
+}
+"""
+
+# A caller that gives the bit parameter an integer, as a bench, fuzz harness or test helper writes it.
+SMPB_CALLER = """\
+# A caller of _bhv64_smpb_val (scripts/gen_f64.py --self-test).
+
+# 7's bits read as an f64.
+fn t_smpb(): i64 {
+    var e: f64 = _bhv64_smpb_val(7);
+    return 0;
+}
+"""
+
+# The same call in a second hand-written shared file.
+SMPC_SHARED = """\
+# smpc_shared.cyr — a caller of _bhv64_smpb_val (scripts/gen_f64.py --self-test).
+
+# n's bits read as an f64.
+fn _bhv64_smpc_of(n: i64): f64 {
+    var e: f64 = _bhv64_smpb_val(n);
+    return e;
+}
+"""
+
 TREE_STEPS = [
     ("nothing generated", [], ("check", frozenset()), []),
     ("all twins current", [("gen",)], ("check", frozenset()), []),
+    ("a shared file's silent form", [("append", "src/smp_shared.cyr", "\n# 1 when x is below one half.\n"
+                                                                     "fn _bhv_smp_half(x: f32): i64 {\n"
+                                                                     "    if (x < 0.5) { return 1; }\n"
+                                                                     "    return 0;\n}\n")],
+     ("check", frozenset()), ["src/smp_shared.cyr:"]),
+    ("the shared file mended", [("write", "src/smp_shared.cyr", SAMPLE_SHARED)], ("check", frozenset()), []),
+    ("a generated _data.cyr's form, unchecked", [("write", "src/smp_data.cyr", "# smp_data.cyr — gen.py's (a stand-in)."
+                                                                             "\nfn _bhv_smp_d(x: f32): i64 {\n"
+                                                                             "    if (x < 0.5) { return 1; }\n"
+                                                                             "    return 0;\n}\n"),
+                                                 ("lib", "src/smp_data.cyr")], ("check", frozenset()), []),
+    ("the _data.cyr gone", [("unlib", "src/smp_data.cyr"), ("rm", "src/smp_data.cyr")], ("check", frozenset()), []),
+    # A bit parameter is judged on its own file's calls, and is none when another file the check reads names its fn
+    # (Context.named_outside): here a tier module, then a shared test file, gives it an integer.
+    ("a bit parameter its own file's calls give bits", [("write", "src/smpb_shared.cyr", SMPB_SHARED),
+                                                        ("lib", "src/smpb_shared.cyr"),
+                                                        ("write", "tests/bhava.tcyr", SMPB_NAMED)],
+     ("check", frozenset()), []),
+    ("a bit parameter a tier module calls", [("rm", "tests/bhava.tcyr"),
+                                             ("write", "src/smpt.cyr", "# smpt.cyr\n\n# n as an f64, through bits.\n"
+                                                                       "fn bhv_smpt_of(n: i64): f64 {\n"
+                                                                       "    var e: f64 = _bhv64_smpb_val(n);\n"
+                                                                       "    return e;\n}\n"),
+                                             ("lib", "src/smpt.cyr")], ("check", frozenset()),
+     ["src/smpb_shared.cyr:5:"]),
+    ("a bit parameter a shared test file calls", [("unlib", "src/smpt.cyr"), ("rm", "src/smpt.cyr"),
+                                                  ("write", "tests/bhava.tcyr", "# bhava.tcyr\n\n# 7 as an f64.\n"
+                                                                                "fn test_smpb(): i64 {\n"
+                                                                                "    var e: f64 = _bhv64_smpb_val(7);\n"
+                                                                                "    return 0;\n}\n")],
+     ("check", frozenset()), ["src/smpb_shared.cyr:5:"]),
+    # Every other kind of file the check reads: a shared bench and fuzz harness, a test helper (tests/*.cyr) and a
+    # second hand-written shared file.
+    ("a bit parameter a shared bench calls", [("rm", "tests/bhava.tcyr"), ("write", "tests/bhava.bcyr", SMPB_CALLER)],
+     ("check", frozenset()), ["src/smpb_shared.cyr:5:"]),
+    ("a bit parameter a shared fuzz harness calls", [("rm", "tests/bhava.bcyr"),
+                                                     ("write", "tests/bhava.fcyr", SMPB_CALLER)],
+     ("check", frozenset()), ["src/smpb_shared.cyr:5:"]),
+    ("a bit parameter a test helper calls", [("rm", "tests/bhava.fcyr"), ("write", "tests/smpb_help.cyr", SMPB_CALLER)],
+     ("check", frozenset()), ["src/smpb_shared.cyr:5:"]),
+    ("a bit parameter another shared file calls", [("rm", "tests/smpb_help.cyr"),
+                                                   ("write", "src/smpc_shared.cyr", SMPC_SHARED),
+                                                   ("lib", "src/smpc_shared.cyr")], ("check", frozenset()),
+     ["src/smpb_shared.cyr:5:"]),
+    ("the bit parameter's callers gone", [("unlib", "src/smpc_shared.cyr"), ("rm", "src/smpc_shared.cyr"),
+                                          ("unlib", "src/smpb_shared.cyr"), ("rm", "src/smpb_shared.cyr")],
+     ("check", frozenset()), []),
     ("a stale module twin", [("append", "src/f64/smp.cyr", "# edited\n")], ("check", frozenset()),
      ["src/f64/smp.cyr: stale"]),
     ("a CRLF suite twin", [("gen",), ("crlf", "tests/f64/smp.tcyr")], ("check", frozenset()),
@@ -2547,12 +4414,15 @@ def self_test_tree(root):
 
     write_bytes(os.path.join(base, "cyrius.cyml"), manifest())
     fails = []
+    stopped = False
     for what, changes, step, want in TREE_STEPS:
         for c in changes:
             full = os.path.join(base, c[1]) if len(c) > 1 else None
             if c[0] == "gen":
-                if write(base, quiet=True) != 0:
-                    fails.append(f"{what}: write mode failed on the scratch tree")
+                if write(base, quiet=True) != 0:            # the steps after it read the twins it writes
+                    fails.append(f"{what}: write mode failed on the scratch tree; the later steps not run")
+                    stopped = True
+                    break
             elif c[0] == "write":
                 write_bytes(full, c[2])
             elif c[0] == "append":
@@ -2567,6 +4437,8 @@ def self_test_tree(root):
                 else:
                     lib.remove(c[1])
                 write_bytes(os.path.join(base, "cyrius.cyml"), manifest())
+        if stopped:
+            break
         if step[0] == "check":
             have, _ = check_problems(base, step[1])
             miss = [w for w in want if sum(w in p for p in have) != 1]

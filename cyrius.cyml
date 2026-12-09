@@ -22,8 +22,10 @@ dce = true
 stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono"]
 
 # The bridge siblings (port plan D5, M10), each optional under its Rust feature name, never the dependency's own
-# name (I/2026-12-03: a feature named like its dependency never activates it). Only `cyrius deps --features <name>`
-# resolves one, and only that feature's bridge-only bundle (dist/bhava-<feature>.cyr, from M10) compiles against it.
+# name (I/2026-12-03: a feature named like its dependency never activates it). `cyrius deps --features <name>`
+# resolves one, vendoring its bundle and the stdlib leaves it needs into lib/, and only `cyrius build --features
+# <name>` compiles against it (that feature's bridge-only bundle, dist/bhava-<feature>.cyr, from M10). All seven, and
+# `store`, are vendored and locked since M0 part 3b (probe P12); a plain build takes none of them.
 [deps.jantu]
 git = "https://github.com/MacCracken/jantu.git"
 tag = "2.0.1"
@@ -66,6 +68,15 @@ tag = "2.0.2"
 modules = ["dist/tanmatra.cyr"]
 optional = true
 
+# Storage (port plan D8, ADR 013): BhvPatraStore's patra at the tag 6.7.18 vendors (its dist/patra.cyr is 6.7.18's
+# lib/patra.cyr byte for byte), optional under the feature name `store` ([lib.store], M9). Probes P10 and P3 build
+# against it from M0 part 3b.
+[deps.patra]
+git = "https://github.com/MacCracken/patra.git"
+tag = "1.16.6"
+modules = ["dist/patra.cyr"]
+optional = true
+
 [features]
 default = []
 instinct = ["jantu"]
@@ -75,6 +86,7 @@ physiology = ["sharira"]
 microbiology = ["jivanu"]
 neuroscience = ["mastishk"]
 atomic_time = ["tanmatra"]
+store = ["patra"]
 
 # Test / bench / fuzz compiles only. `bench` is here by hand: the port template leaves it out (I/2026-11-08). `overflow`
 # gives the parity harness's ulp distance its saturating subtraction (tests/ulp.cyr).

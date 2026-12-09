@@ -21,9 +21,79 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
 | M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, CI running it whole) | done 2026-12-07 |
-| M0 part 3b: step 9 (probes P0 and P2–P12) | bite 1 (P0, P2, P8, P11, the probe harness) done 2026-12-08; bites 2–3 next |
+| M0 part 3b: step 9 (probes P0 and P2–P12) | bite 1 done 2026-12-08, bite 2 2026-12-09; bite 3 (P4–P7) next |
 | M0 part 3c: step 10 (the upstream drafts and their ledger) | — |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+
+**M0 part 3b, bite 2, 2026-12-09** (every measurement: [`port-parity.md`](port-parity.md) §14.6–§14.10):
+- **P12, the dependency bundles** (§14.6): the eight optional bundles locked, no shared names, and the bridges' sibling
+  items linked and run on three targets. patra 1.16.6 joined `cyrius.cyml` as the eighth optional dependency
+  (`[deps.patra]`, feature `store`). `cyrius deps --features <all eight>` vendors the seven bridges' siblings and patra
+  into `lib/` with their stdlib leaves, and `cyrius.lock` pins the eight by commit (58 sha256 lines: 8 bundles, 50
+  leaves). `scripts/probes/p12_bundles.cyr` (881 lines; 110 lines, identical on the three targets) links and runs every
+  sibling function (34 calls), struct field (52) and enum member (43) 2.1.0's bridges name; tanmatra 2.0.2 has no
+  TimeContext, so the probe calls two other tanmatra functions. It builds with every feature, a `[lib.full]` build, and
+  `run.sh` accepts its one static-data advisory. `scripts/p12_names.py` (1,655 lines; gated: `--self-test` and
+  `--check .`) finds no name shared among the bundles (7,496 names), bhava's `src/` (206) and the 50 leaves (3,631),
+  compares `#define`s by PP_HASH, as the preprocessor keys a flag, and holds each bundle and each leaf a bundle includes
+  (48) to `cyrius.lock`. Its self-test runs 68 planted cases, 8 plants in the real tree's texts, 37 lock faults and 13
+  runs on a small tree; 187 of its 199 mutants fail it. When `cyrius.cyml` pins a cyrius other than its `TOOLCHAIN`,
+  6.7.18, `--check` exits 2 and the self-test fails. `scripts/p12_matrix.py` (201 lines; no gate runs it) compiles the
+  check's measured texts again on a pin move.
+- **P9, bundle sizes and the static-data advisory** (§14.7): `scripts/p9_bundles.py` (1,599 lines), run by `gates.sh`
+  rather than `run.sh`. Its `--self-test` builds nothing: 198 cases, and 108 of 108 mutants caught, held to those
+  floors. `--check` builds `src/main.cyr` for 11 sets (the core, each of the eight features alone, the seven bridges,
+  all eight) on three targets and runs each binary (33 builds); `--all --check` adds the 28 pairs (39 sets, 117 builds)
+  and runs by hand when a dependency's tag, the lock or the pin moves. The core plus `physiology` (137,480 B of static
+  data on ELF) and the core plus `neuroscience` (132,952 B) print the advisory on all three targets, since six siblings
+  each carry kimiya's tables (33,512–53,152 B); P9 holds both as recorded L10 exceptions (`L10_CROSSINGS`, `SHAPE`)
+  until the sibling re-pin (Next).
+- **P10, `dyn BhvStore` through patra** (§14.8): `scripts/probes/p10_store.cyr` (1,320 lines; 122 lines, identical on
+  the three targets; 13 compile facts), a trait of ADR 013's shape called through `dyn` on a memory store and on patra
+  1.16.6. It repeats the plan's planning probe (the five-argument save, the `Result` count), pins a transaction left
+  open at the close (rolled back on the store's real handle, its log removed, the descriptor released), and pins 17
+  saves of one id (DELETE + INSERT keeps the file at 36,864 bytes; UPDATE ends at 49,152).
+- **P3, the memory soak** (§14.9): `scripts/probes/p3_soak.cyr` (1,381 lines; 52 lines, identical on the three
+  targets; 1 compile fact) soaks the freelist's record arrays and name arena, plain and under poison mode, and patra
+  1.16.6's open, transaction, read and close cycle, with eight built-in controls; it is steady after one cycle.
+  `-D P3_LONG` (16,000 cycles; 1,600 for the store) runs by hand. It found that patra 1.16.6 leaks each open's WAL path
+  on the bump heap (L18: 32 bytes an open for P3's path; 1.17.0 frees it), and that poison mode alone does not see a
+  write after free (P3-04.05 counts, after each patra call, the class-list blocks whose capacity is not all fill).
+- **`gen_f64.py`'s open findings closed** (§14.10): `--check` now refuses a closure, an integer into a float slot in
+  every form P0 measured, an untyped parameter beside a float or in a float slot, a chain of float literals into an
+  f32, a float stored through an untyped or integer pointer, Rust's `as f32` in a comment's code span and a comment
+  pairing the precisions. It holds the hand-written shared files (`mathx.cyr`, `crf32.cyr`, `main.cyr`) to its
+  type-aware check, their bit idioms accepted. `--self-test`: 253 refused, 7 suite and 33 accepted forms, 62 refused
+  and 20 accepted shared-file forms, 27 scratch-tree steps; 301 of the 310 mutants that apply fail it. `p0_forms` grows
+  to 80 facts and 252 lines (67 new ids).
+- **The harness:** `run.sh` lists 9 probes (P3, P10 and P12 joined). A probe's `<stem>.features` builds it with
+  `cyrius.cyml` features, and a probe naming every feature but `default` (P12) is a `[lib.full]` build, whose one
+  static-data advisory per build is not counted as a warning. `gates.sh` checks the lock with every feature on before
+  anything resolves, and runs `p12_names.py` and `p9_bundles.py`.
+- **Sibling repairs** (dependency-watch.md): what bhava needs from its siblings was surveyed in this bite; the
+  maintainer tagged repair releases at the source on 2026-12-08 and 2026-12-09 (which surveyed items each holds is
+  checked at the re-pin). `cyrius.cyml` and `cyrius.lock` still pin the old tags: the re-pin is pending (Next).
+- **Verification:** each piece took six to eight rounds of fixing, re-checked by independent verifiers (P12, P3 and
+  `gen_f64.py` eight rounds, P9 seven, P10 six); the faults planted in scratch copies were caught, change no
+  behaviour, or are listed in the piece's Not pinned.
+- **Open:**
+  - the two L10 crossings break CLAUDE.md's rule that no bridge-only bundle prints the advisory; the sibling releases
+    take the tables out of static data, and the re-pin re-measures them (pending);
+  - `gen_f64.py`, in a hand-written shared file: an f64's word passed to store32 (`store32(p, load64(&d))`), an integer
+    field of a float's bits, a word fn's integer key or integer return beside its bit return, and a copy of a bit local
+    made in a loop before the local is given an integer read as bit idioms; in any file, an `f32[N]` name with its
+    subscript forgotten (`x < a`) passes (port-parity §14.10, "Not pinned, and limits");
+  - P12's re-measure on a pin move is enforced only by review: with the pin and `TOOLCHAIN` moved together, both
+    `p12_names.py` commands pass (§14.6);
+  - for M9 (ADR 013): with an index on `id`, DELETE + INSERT saves of one id grow the file, and at patra 1.16.6 a
+    VACUUM gives no page back (scratch, not pinned; §14.8, §14.9);
+  - three PE runs of `p3_soak` in loaded batch runs stopped after 36 or 37 lines with exit 0, each whole when run again
+    alone; if CI's PE run fails that way, run it again before reading it as a regression (§14.9);
+  - upstream candidates for part 3c (Next).
+- **Checks:** `bash scripts/probes/run.sh`: 9 probes on 3 targets, 33 checks, all ok (71.0 s); alone, `p12_bundles`
+  (9.9 s), `p10_store` (20.8 s), `p3_soak` (4.6 s) and `p0_forms` (252 lines), each ok; `p12_names.py --self-test`
+  and `--check .` (ok, 12 lines); `p9_bundles.py --self-test` and `--check` (33 builds and runs, 0 problems);
+  `gen_f64.py --self-test` (three runs byte-identical), `--check .` and `--build` (0 warnings).
 
 **M0 part 3b, bite 1, 2026-12-08** (every measurement: [`port-parity.md`](port-parity.md) §14):
 - **P0, the language facts.** `scripts/probes/p0_lang.cyr` (64 compile facts, 88 lines) pins CLAUDE.md's toolchain
@@ -49,8 +119,6 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   payloads of any size, the hex threshold.
 - **Toolchain:** chrono joined `[deps] stdlib` for `clock_epoch_ns()` (ADR 014, Time 5), ahead of `time.cyr`.
 - **Open:**
-  - `gen_f64.py` accepts closures, an integer into a float slot in most forms, and untyped integer parameters, and its
-    comment rule rewrites the bare word `f32` in prose (CLAUDE.md names each; port-parity §9);
   - the PE pins were recorded on wine 11.23; CI's apt wine has run none (its first run decides);
   - upstream candidates for part 3c: cyrius's struct-redefinition check ignores an 8-byte field's kind; PE's sharing
     violations and patra's directory sync on PE; `#deprecated` / `#assert` print their string raw.
@@ -83,8 +151,6 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   - **proposal (d)** awaits the maintainer: once `rust-old/` is gone the gate runs `spec_facts.py --tools`, the same
     TOOLS from the record, their refusals gating;
   - the CI workflow has not yet run on a GitHub runner; its first push is its measurement;
-  - a silent mixed-precision form in a shared file (`src/mathx.cyr`) passes every gate step, since `gen_f64.py
-    --check` applies its operand rules to tier modules only: joins part 2b's open `gen_f64.py` findings;
   - the upstream ledger checker (`scripts/upstream_ledger.py`) lands with part 3c.
 - **Checks:** `bash scripts/gates.sh` exit 0 (107 s) and `--ci` exit 0 (92 s); `gen_ucd.py --self-test` (244),
   `rfc3339_ref.py --self-test` (1,581,454), `spec_facts.py --self-test` (72) and `--tools` (0 problems); the fetch loop
@@ -167,10 +233,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   `spec_facts.py --check` exits 0. `rustsrc.py` gained the inventories (the public surface, the tests, the benches,
   2.1.0's bench runs); its self-test has 194 checks.
 - **`scripts/gen_f64.py`**, the f64 tier's generator (ADR 012 Decisions 3–6), with a type-aware check of the
-  mixed-precision forms cyrius 6.7.18 compiles silently. `--self-test` (127 refused and 14 accepted forms), `--check`
-  (no tier module yet) and `--build` (both tiers and `[lib.dual]`, 0 warnings) pass. Its transform reproduces sharira's
-  committed twins on every code and string line of 16 modules, and its check found a latent bug in sharira's suites
-  (tests/gait.tcyr:365).
+  mixed-precision forms cyrius 6.7.18 compiles silently. `--self-test` (127 refused and 14 accepted forms; 253 and 33,
+  with 62 refused and 20 accepted shared-file forms, since part 3b bite 2), `--check` (no tier module yet) and
+  `--build` (both tiers and `[lib.dual]`, 0 warnings) pass. Its transform reproduces sharira's committed twins on
+  every code and string line of 16 modules, and its check found a latent bug in sharira's suites (tests/gait.tcyr:365).
 - **Compiler facts** (port-parity.md §9): of 18 mixed-precision forms in one probe only 3 warn, and no comparison
   with an f32 left operand warned in any probe; a CR with no LF after it hides the code after a `#` comment, a CRLF
   does not (`gen.py`'s docstring and the oracle README had said otherwise).
@@ -178,18 +244,16 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
   lines 11,237 and M3 1,284, `src/<module>_shared.cyr`, §7's `--build` question settled); ADRs 008, 010 and 012;
   CLAUDE.md's float rules.
 - **Open:**
-  - the third review's findings, not yet fixed (a fix pass was stopped unverified; its partial scripts are in
-    `build/round4-partial/`, uncommitted):
+  - the third review's findings, not yet fixed (a fix pass was stopped unverified; its partial scripts were never
+    committed and were deleted on 2026-12-08):
     - `libm_model.py`'s tripwire misses an MPFR value cached across the two runs, one computed at import, and a
       `_call` bound before the swap (or `mpfr_ref.excess`), so "a bypass is refused where it happens" overclaims. The
       proposed fixes are a nudged rerun (every hook one ulp up) and counting at `mpfr_ref._m`. Its labels name the
       function MPFR computed, not always the bypassed row. Its self-test never checks that `_call` is restored, and
       pins only one of `MPFR_ROW`'s eight entries. (The README's count, 737, was corrected to 739 at part 2c.);
     - `gen_f64.py`: a 1,000-term chain, which cyrius compiles, ends in a RecursionError after minutes (cubic typing).
-      `--self-test` exits 2 and drops its failures when the sample is refused on the scratch tree. A raw control byte
-      is silently dropped by the transform. No self-test form pins the brackets fix, and three truth-rule mutants
-      survive (`!` on a field, call or parenthesis; a builtin's result tested; `]` after `&&`). port-parity §8's line
-      count is stale (2,714 lines);
+      A raw control byte is silently dropped by the transform. No self-test form pins the brackets fix, and three
+      truth-rule mutants survive (`!` on a field, call or parenthesis; a builtin's result tested; `]` after `&&`);
     - `cr_verify.py`: the special section runs on the first target only, so the per-target claim for invalid
       operations rests on the review's measurement (all 133 identical on all three targets). A gated MPFR mismatch on
       an invalid-operation argument is printed as a non-gated NaN difference. 133 counts rows; there are 129 distinct
@@ -341,8 +405,14 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 ## Dependencies
 
 - **stdlib** (`[deps]`): string, fmt, alloc, str, syscalls, io, math, chrono (`clock_epoch_ns()` only, since part 3b).
-- **optional** (D5): jantu 2.0.1 (`instinct`), bodh 2.0.1 (`psychology`), sangha 2.0.1 (`sociology`), sharira 2.1.1
-  (`physiology`), jivanu 2.0.2 (`microbiology`), mastishk 2.0.1 (`neuroscience`), tanmatra 2.0.2 (`atomic_time`).
+- **optional** (D5, D8): jantu 2.0.1 (`instinct`), bodh 2.0.1 (`psychology`), sangha 2.0.1 (`sociology`), sharira
+  2.1.1 (`physiology`), jivanu 2.0.2 (`microbiology`), mastishk 2.0.1 (`neuroscience`), tanmatra 2.0.2 (`atomic_time`)
+  and, since part 3b, patra 1.16.6 (`store`). All eight are vendored into `lib/` with the stdlib leaves they include
+  and locked by commit in `cyrius.lock` (P12); a plain build takes none of them.
+- **sibling releases, re-pin pending:** the repairs bhava needs (dependency-watch.md, "Sibling repairs") are released
+  as kimiya 2.0.2, jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra
+  2.1.0, with pramana 2.0.2 (sangha's source of kimiya) and ushma 2.0.1 (bodh's source of its tanh). `cyrius.cyml`,
+  `cyrius.lock` and `scripts/vendor_crmath.py` still pin the tags above; the re-pin is the next step (Next).
 - **test stdlib**: assert, bench, overflow.
 
 ## Consumers
@@ -355,18 +425,32 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Next
 
-**M0 part 3b, bites 2 and 3**, step 9's remaining probes (plan §5 step 9; each written up in port-parity.md and joining
-`scripts/probes/run.sh`): bite 2, dependencies and storage: P12 (the seven dependency bundles locked; no shared names),
-P9 (bundle sizes and the static-data advisory), P10 (`dyn BhvStore` through patra) and P3 (memory soak); bite 3, data
-and measurement: P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5 (Unicode), P6 (f32 drift) and P7
-(cost).
+In order:
 
-Then **M0 part 3c**, step 10: the upstream drafts and `scripts/upstream_ledger.py` (among them a cyrius request for the
-arithmetic warning on f32 comparisons, P1-04.40, and the silent forms of port-parity.md §9, and L2, L3 and L4 with part
-2c's numbers, and part 3b's candidates: the struct-redefinition check that ignores an 8-byte field's kind, PE's sharing
-violations and patra's directory sync on PE, and `#deprecated` / `#assert` printing their string raw; each after a
-duplicate check).
+1. **The sibling re-pin**, the next step after bite 2's commit (dependency-watch.md, "Sibling repairs"): move each
+   `[deps.<lib>] tag` to its release, re-vendor and re-lock with every feature (`cyrius deps --features <all>`), move
+   `KIMIYA_TAG` in `scripts/vendor_crmath.py` to kimiya 2.0.2, drop the signaling-NaN wrappers of ADR 010 Decision 5,
+   re-record P9's `SHAPE` and `L10_CROSSINGS`, re-run P12 and `p9_bundles.py --all --check`, and correct L10 and
+   CLAUDE.md's advisory note. Until then P9 holds the core plus physiology and the core plus neuroscience as recorded
+   L10 exceptions.
+2. **M0 part 3b, bite 3**, data and measurement (plan §5 step 9; each probe written up in port-parity.md and joining
+   `scripts/probes/run.sh`): P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5 (Unicode), P6 (f32 drift)
+   and P7 (cost).
+3. **M0 part 3c**, step 10: the upstream drafts, for cyrius and the stdlib only, and `scripts/upstream_ledger.py`.
+   Among them: a cyrius request for the arithmetic warning on f32 comparisons (P1-04.40) and the silent forms of
+   port-parity.md §9; L2, L3 and L4 with part 2c's numbers; bite 1's candidates (the struct-redefinition check that
+   ignores an 8-byte field's kind, PE's sharing violations and patra's directory sync on PE, `#deprecated` / `#assert`
+   printing their string raw); bite 2's: a build that rewrites `cyrius.lock`'s line for an edited `lib/` file outside
+   its declared footprint (P12), and, optional, the preprocessor's flag table keyed by PP_HASH alone and a `var` after
+   a top-level statement that makes a second storage (P12); `poison_sweep()`'s unbounded walk and `fl_alloc`'s
+   unchecked quarantine fill (P3); bhava's measured cost for cyrius's two open DCE issues (P9). Each after a duplicate
+   check.
+4. **M1a**, the foundation (plan §7): `types`, `curves`, errors and logging on the math layer.
 
-Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s deep chains and self-test gaps (and part
-3a's shared-file finding, and part 3b's: closures, integers into float slots, untyped integer parameters, the comment
-rule), `cr_verify.py`'s per-target special section; partly started in `build/round4-partial/`.
+A toolchain pin move past 6.7.18 is scheduled. P12's `TOOLCHAIN` stop and its re-arm procedure are part of it
+(port-parity.md §14.6): on the move, `p12_names.py --check` exits 2 and its self-test fails until `TOOLCHAIN` is set
+to the new pin, which comes after its reading rules are re-measured at the new tag and `scripts/p12_matrix.py`, run
+with the new release active, prints `matrix: ok` (review alone enforces those two).
+
+Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s long flat chains (cubic typing), the
+raw control byte its transform drops and its self-test gaps, and `cr_verify.py`'s per-target special section.

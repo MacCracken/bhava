@@ -1,0 +1,5 @@
+# Probe P3's compile-time facts (scripts/probes/run.sh): its one -D variant builds warning-free for x86_64 ELF (with
+# p3_soak.features' `store`, as every build of the probe). P3_LONG multiplies the measured cycles (P3-01 to P3-03 by
+# 1,000, P3-04 by 100) for a soak run by hand; the gate never runs it, as the header of scripts/probes/p3_soak.cyr says.
+facts 1
+clean P3_LONG
