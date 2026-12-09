@@ -2,7 +2,7 @@
 # math").
 #
 # The f64 tier's `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos` are the vendored binary64 functions of
-# src/crmath.cyr (kimiya 2.0.1's), under the names the f64 tier calls. The f32 tier's f64 islands (ADR 012's Context
+# src/crmath.cyr (kimiya 2.0.2's), under the names the f64 tier calls. The f32 tier's f64 islands (ADR 012's Context
 # table: the f64 sides of the bridges to f64 siblings, actr, rhythm, circadian, curves, the decay half-life's
 # `2.0f64.powf` and smaller sites) call them by these same names: scripts/gen_f64.py's renaming never touches a
 # `_bhv64_` name, so an island reads the same in both tiers.
@@ -27,31 +27,35 @@
 # is a class C row of tests/golden/midpoints.tsv; plain narrowing would misround 9 of the 18. Rust 2.1.0's glibc
 # `expf`, `logf` and `powf` are not correctly rounded everywhere (glibc 2.44 misrounded `logf` on 5 of sharira's 532
 # class C rows): class F, measured, not gated.
-# Signaling NaNs: MPFR and kimiya have none, but IEEE 754-2019 (§6.2: an sNaN operand signals invalid and delivers a
-# quiet NaN) and glibc 2.44, which 2.1.0's f64 and f32 methods call, do, so no function here returns a signaling NaN:
-# a NaN result is a quiet one.
-# - kimiya's exp, ln, sin and cos return a NaN argument as it is, a signaling one included. `_bhv64_cr_exp`, `_log`,
-#   `_sin` and `_cos` return x + x for a NaN x before kimiya is called: a signaling NaN quieted with its sign and
-#   payload kept, a quiet one unchanged. Those are glibc's bits: through ctypes on x86_64, its exp, log, sin and cos
-#   return x with the quiet bit set for every NaN x that scripts/oracle/cr_verify.py passes (signaling, negative,
-#   largest-payload and quiet), and the port gives those bits on x86_64 ELF, PE and aarch64 (M0 part 2b, measured
-#   under wine and qemu-aarch64). cr_verify.py gates the quiet bit on every target.
-# - Both pow wrappers return x + y for an sNaN operand before kimiya is called, as glibc's pow and powf do for a NaN
-#   y. They differ from the quiet-NaN result at pow(sNaN, ±0) and pow(+1, sNaN), which would otherwise be 1 (glibc
-#   2.44 through ctypes: those 12 of 176 sNaN pairs per width; e_powf.c, e_pow.c). With a quiet NaN first and a
-#   signaling one second, x86 keeps the first operand and aarch64 the quieted second: that is each target's hardware
-#   rule for x + y. One more difference from glibc for a NaN operand: for a negative NaN x and an odd integer y, glibc
-#   2.44 returns the NaN with its sign cleared, and the port keeps the sign. Among cr_verify.py's special arguments
-#   that is pow(−NaN, 1.0) for its two negative NaNs, in each width; on x86_64 the port has glibc's bits on every other
-#   argument with a NaN operand there (114 of 116 for pow, 111 of 113 for powf). Rust leaves a NaN's sign and payload
-#   unspecified, and cr_verify.py reports these without gating them.
+# Signaling NaNs: MPFR has none, but IEEE 754-2019 (§6.2: an sNaN operand signals invalid and delivers a quiet NaN)
+# and glibc 2.44, which 2.1.0's f64 and f32 methods call, do, so no function here returns a signaling NaN: a NaN
+# result is a quiet one.
+# - The binary64 functions are kimiya 2.0.2's, and `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos` call them with
+#   no test of their own. kimiya's NaN branches return x + x (x + y for pow): a signaling NaN quieted with its sign
+#   and payload kept, a quiet one unchanged. Those are glibc's bits: through ctypes on x86_64, its exp, log, sin and
+#   cos return x with the quiet bit set for every NaN x that scripts/oracle/cr_verify.py passes (signaling, negative,
+#   largest-payload and quiet). kimiya's pow tests for a signaling operand before its pow(x, ±0) = 1 and
+#   pow(+1, y) = 1 rules, as glibc's pow and powf do, so pow(sNaN, ±0) and pow(+1, sNaN) give a quiet NaN, not 1
+#   (glibc 2.44 through ctypes: those 12 of 176 sNaN pairs per width; e_powf.c, e_pow.c). kimiya 2.0.1 returned a
+#   signaling NaN as it was, so until the re-pin to 2.0.2 these names tested for a NaN before calling it (ADR 010
+#   Decision 5). kimiya 2.0.2 gives the bits those tests gave at every NaN argument, on x86_64 ELF, PE and aarch64
+#   (M0 part 3b's re-pin, measured under wine and qemu-aarch64). cr_verify.py gates the quiet bit of every NaN
+#   result on every target, the vendored names' and their `_fast` and `_acc` paths' included.
+# - With a quiet NaN first and a signaling one second, pow's x + y keeps x86's first operand and aarch64's quieted
+#   second: that is each target's hardware rule. One more difference from glibc for a NaN operand: for a negative NaN
+#   x and an odd integer y, glibc 2.44 returns the NaN with its sign cleared, and the port keeps the sign. Among
+#   cr_verify.py's special arguments that is pow(−NaN, 1.0) for its two negative NaNs, in each width; on x86_64 the
+#   port has glibc's bits on every other argument with a NaN operand there (114 of 116 for pow, 111 of 113 for powf).
+#   Rust leaves a NaN's sign and payload unspecified, and cr_verify.py reports these without gating them.
 # - An invalid operation on non-NaN arguments (the log of a negative, sin or cos of an infinity, pow of a negative
 #   base with a non-integer exponent, and logf and powf likewise) gives the positive default NaN on every target,
 #   where glibc on x86_64 gives the negative one (all 133 such special arguments of cr_verify.py, which reports them
 #   on every run; docs/development/port-parity.md §5): reported, not gated, for the same reason.
 # - `_bhv_cr_expf` and `_logf` need no test. f32_to quiets a binary32 sNaN as it widens (probe P1-24.27, on every
-#   target), kimiya returns that quiet NaN as it is, and f32_from's narrowing keeps the quiet bit, the top bit of the
-#   significand. `_bhv_cr_powf` returns the binary32 x + y for an sNaN operand, and otherwise goes the same way.
+#   target), kimiya's x + x keeps that quiet NaN, and f32_from's narrowing keeps the quiet bit, the top bit of the
+#   significand. `_bhv_cr_powf` keeps its own test, which kimiya cannot make for it: past f32_to kimiya sees a quiet
+#   NaN, so pow(sNaN, ±0) and pow(+1, sNaN) would give 1 where glibc's powf gives a quiet NaN. It returns the binary32
+#   x + y for an sNaN operand, tested on the bits, and otherwise goes the same way.
 #   UPSTREAM(L1): ganita:docs/development/issues/archived/2026-11-09-correctly-rounded-exp-sin-cos-hypot.md
 #     replace with ganita's `ganita_f32_<f>_cr` / `ganita_f64_<f>_cr` tier when the pin carries ganita >= 1.3.0
 #     (6.7.18 vendors 1.2.15); parity: every class C row at 0 ulp, P2's midpoint rows included
@@ -233,9 +237,9 @@ fn _bhv_cr_logf(x: f32): i64 {  # f32
 
 # x^y, correctly rounded to binary32, as bits. A negative result (x < 0, y an odd integer) is −|x|^y, so the side is
 # taken on magnitudes. An sNaN operand gives x + y, a quiet NaN (the header's signaling NaNs), tested on the bits
-# before f32_to, which would quiet it: the common path pays one bit test, bit 31 of |x| + 0x7FFFFF or |y| + 0x7FFFFF,
-# set exactly when one of them is a NaN. Mirrors `f32::powf` (environment's wind chill, `wind_kmh.powf(0.16)`, and
-# intuition's geometric mean of three, `product.powf(1.0 / count as f32)`).
+# before f32_to, which would quiet it and so hide it from kimiya's own test: the common path pays one bit test, bit 31
+# of |x| + 0x7FFFFF or |y| + 0x7FFFFF, set exactly when one of them is a NaN. Mirrors `f32::powf` (environment's wind
+# chill, `wind_kmh.powf(0.16)`, and intuition's geometric mean of three, `product.powf(1.0 / count as f32)`).
 #must_use
 fn _bhv_cr_powf(x: f32, y: f32): i64 {  # f32
     var mx = load32(&x) & 0x7FFFFFFF;
@@ -258,69 +262,48 @@ fn _bhv_cr_powf(x: f32, y: f32): i64 {  # f32
 }
 
 # ── the f64 tier and the f64 islands: correctly rounded binary64 ──
+#
+# Each name is kimiya's function under the name the f64 tier calls, `#inline`, so that every call is a call of
+# kimiya's own: interleaved A/B runs at the re-pin to kimiya 2.0.2 (x86_64 ELF, two sessions of 15 rounds) measured
+# each inlined name 0.9 to 5.3 ns a call faster than the same body as a plain call, with the same bits.
 
-# e^x, correctly rounded. A NaN x gives x + x, a quiet NaN with x's sign and payload (the header's signaling NaNs):
-# kimiya's exp would return a signaling x as it is. Mirrors `f64::exp`.
+# e^x, correctly rounded; a NaN x gives x + x, quiet, with x's sign and payload (kimiya's; the header's signaling
+# NaNs). Mirrors `f64::exp`.
 #must_use
+#inline
 fn _bhv64_cr_exp(x: f64): f64 {
-    if (x != x) {
-        var q: f64 = x + x;
-        return q;
-    }
-    var r: f64 = _bhv_km_cr_exp(x);
-    return r;
+    return _bhv_km_cr_exp(x);
 }
 
-# ln x, correctly rounded. A NaN x gives x + x, a quiet NaN with x's sign and payload (the header's signaling NaNs):
-# kimiya's ln would return a signaling x as it is. Mirrors `f64::ln`.
+# ln x, correctly rounded; a NaN x gives x + x, quiet, with x's sign and payload (kimiya's; the header's signaling
+# NaNs). Mirrors `f64::ln`.
 #must_use
+#inline
 fn _bhv64_cr_log(x: f64): f64 {
-    if (x != x) {
-        var q: f64 = x + x;
-        return q;
-    }
-    var r: f64 = _bhv_km_cr_ln(x);
-    return r;
+    return _bhv_km_cr_ln(x);
 }
 
-# sin x, correctly rounded. A NaN x gives x + x, a quiet NaN with x's sign and payload (the header's signaling NaNs):
-# kimiya's sin would return a signaling x as it is. Mirrors `f64::sin`.
+# sin x, correctly rounded; a NaN x gives x + x, quiet, with x's sign and payload (kimiya's; the header's signaling
+# NaNs). Mirrors `f64::sin`.
 #must_use
+#inline
 fn _bhv64_cr_sin(x: f64): f64 {
-    if (x != x) {
-        var q: f64 = x + x;
-        return q;
-    }
-    var r: f64 = _bhv_km_cr_sin(x);
-    return r;
+    return _bhv_km_cr_sin(x);
 }
 
-# cos x, correctly rounded. A NaN x gives x + x, a quiet NaN with x's sign and payload (the header's signaling NaNs):
-# kimiya's cos would return a signaling x as it is. Mirrors `f64::cos`.
+# cos x, correctly rounded; a NaN x gives x + x, quiet, with x's sign and payload (kimiya's; the header's signaling
+# NaNs). Mirrors `f64::cos`.
 #must_use
+#inline
 fn _bhv64_cr_cos(x: f64): f64 {
-    if (x != x) {
-        var q: f64 = x + x;
-        return q;
-    }
-    var r: f64 = _bhv_km_cr_cos(x);
-    return r;
+    return _bhv_km_cr_cos(x);
 }
 
-# x^y, correctly rounded. An sNaN operand gives x + y, a quiet NaN (the header's signaling NaNs): the common path pays
-# one bit test, bit 63 of |x| + 0xFFFFFFFFFFFFF or |y| + 0xFFFFFFFFFFFFF, set exactly when one of them is a NaN.
-# Mirrors `f64::powf` (the decay half-life's `2.0f64.powf`).
+# x^y, correctly rounded; a NaN operand gives x + y, a quiet NaN, and so do pow(sNaN, ±0) and pow(+1, sNaN), where a
+# quiet NaN gives 1 (kimiya's; the header's signaling NaNs). Mirrors `f64::powf` (the decay half-life's
+# `2.0f64.powf`).
 #must_use
+#inline
 fn _bhv64_cr_pow(x: f64, y: f64): f64 {
-    var mx = load64(&x) & 0x7FFFFFFFFFFFFFFF;
-    var my = load64(&y) & 0x7FFFFFFFFFFFFFFF;
-    if (((mx + 0xFFFFFFFFFFFFF) | (my + 0xFFFFFFFFFFFFF)) < 0) {
-        if ((mx > 0x7FF0000000000000 && mx < 0x7FF8000000000000)
-            || (my > 0x7FF0000000000000 && my < 0x7FF8000000000000)) {
-            var q: f64 = x + y;
-            return q;
-        }
-    }
-    var r: f64 = _bhv_km_cr_pow(x, y);
-    return r;
+    return _bhv_km_cr_pow(x, y);
 }

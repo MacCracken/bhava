@@ -112,8 +112,10 @@ included: CI is the gate. `bash scripts/gates.sh --ci` is only for a host withou
 
 The compiler's *large static data* advisory is accepted only in `[lib.full]` builds (plan §1.2 row 14, L10); the core
 bundle and each bridge-only bundle must never print it. Probe P9 (`scripts/p9_bundles.py`, port-parity.md §14.7)
-holds the rule on the three targets, for `[lib.store]` too. A bundle that prints it anyway goes to the maintainer
-(L10); until it is resolved, P9 records the crossing exactly (`L10_CROSSINGS`, `SHAPE`), and §14.7 names each one.
+holds the rule on the three targets, for `[lib.store]` too: its `--check` fails any core, one-bridge or store build
+that prints the advisory, except a crossing `L10_CROSSINGS` records. A bundle that prints it anyway goes to the
+maintainer (L10); until it is resolved, P9 records the crossing exactly (`L10_CROSSINGS`, `SHAPE`), and §14.7 names
+each one.
 
 ### Work Loop / Working Loop (continuous)
 

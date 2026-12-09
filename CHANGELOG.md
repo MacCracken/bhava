@@ -26,7 +26,8 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     spec's readers: modules by path, all 63 const items classified, every float literal and clamp pair), `gen.py`
     (`--write` / `--check` / `--digests`; the Python models of Rust 1.100's exact operations), `midpoints32.tsv`.
   - **src/crmath_data.cyr, src/crmath.cyr** — kimiya 2.0.1's correctly rounded exp, ln, pow, sin and cos, vendored by
-    `scripts/vendor_crmath.py` from kimiya's tag (48 functions, 47,056 B of tables; `UPSTREAM(L1)`).
+    `scripts/vendor_crmath.py` from kimiya's tag (48 functions, 47,056 B of tables; `UPSTREAM(L1)`); kimiya 2.0.2's
+    since the sibling re-pin (under Changed).
   - **src/crf32.cyr** — binary32 `expf`, `logf`, `powf` with the midpoint tie-break, and the binary64 wrappers; pow
     with a signaling NaN gives a quiet NaN, as IEEE 754-2019 and glibc do.
   - **src/mathx.cyr** — 47 Rust-semantics helpers at both precisions (NaN-ignoring min / max, `clamp`, `clamp_or`,
@@ -137,17 +138,18 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   [port-parity.md](docs/development/port-parity.md) §14.6–§14.10), each piece hardened over six to eight rounds of
   fixing and independent verification:
   - **probe P12** — `scripts/probes/p12_bundles.cyr` links and runs every sibling function, field and enum member
-    2.1.0's bridges name on three targets (tanmatra 2.0.2 has no TimeContext), and `scripts/p12_names.py` (gated)
-    holds the eight vendored bundles' names apart from bhava's, each other's and the stdlib leaves', checked against
-    cyrius.lock (port-parity.md §14.6).
+    2.1.0's bridges name on three targets (tanmatra 2.0.2 had no TimeContext; the re-pin, under Changed, adds it), and
+    `scripts/p12_names.py` (gated) holds the eight vendored bundles' names apart from bhava's, each other's and the
+    stdlib leaves', checked against cyrius.lock (port-parity.md §14.6).
   - **scripts/p12_matrix.py** — P12's compiler side, a developer tool the gates do not run: it compiles p12_names.py's
     measured texts under every flag set and compares the result with the check's reading; run it on a toolchain pin
     move, with the new release active, before p12_names.py's TOOLCHAIN moves. It measures nothing (exit 2) when the
     cyrius it runs is not the release cyrius.cyml pins.
   - **scripts/p9_bundles.py** — probe P9 (bundle sizes and the static-data advisory, D5, L10), with a no-build
     `--self-test` (198 cases, among them `envs` checked exactly and `main` run against a stand-in for cyrius and the
-    runners; 108 mutants); the core plus physiology and the core plus neuroscience print the advisory, held as
-    recorded L10 exceptions until the sibling re-pin, which is pending (port-parity.md §14.7).
+    runners; 108 mutants); at bite 2's tags the core plus physiology and the core plus neuroscience printed the
+    advisory, held as recorded L10 exceptions until the sibling re-pin (under Changed) removed both (port-parity.md
+    §14.7).
   - **probe P10** — `scripts/probes/p10_store.cyr`: a store trait shaped like ADR 013's, called through `dyn` on a
     memory store and on patra 1.16.6 (feature `store`; `[lib.store]` lands at M9). 122 lines are identical on x86_64
     ELF, aarch64 and PE, and 13 compile facts pin what a `dyn` and a call refuse (12) and the warning a `#deprecated`
@@ -172,6 +174,60 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
 
 ### Changed
 
+- **the sibling re-pin** (M0 part 3b, 2026-12-09) — `cyrius.cyml`'s optional dependencies move to the siblings' repair
+  releases: jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0
+  (patra stays 1.16.6, the stdlib's). `cyrius.lock` pins each by commit, with the same 50 leaves, and `lib/` is
+  re-vendored with every feature, each bundle byte-identical to its tag's `dist/` file. The six siblings that carry
+  kimiya's correctly rounded code carry 2.0.2's, which holds its tables as `const` string literals and quiets signaling
+  NaNs; pramana 2.0.2 reaches bhava only inside sangha's, jantu's, bodh's and jivanu's bundles, and ushma 2.0.1 only
+  inside bodh's. No P9 set (the core, each feature, each pair, the seven bridges, all eight) prints the static-data
+  advisory on any target any more (L10 resolved; P9 below) ([dependency-watch.md](docs/development/dependency-watch.md),
+  "Sibling repairs").
+- **scripts/vendor_crmath.py**, **src/crmath_data.cyr**, **src/crmath.cyr** (the re-pin) — vendors kimiya 2.0.2 (tag
+  `2.0.2`, a4e70e2). It gathers the `const` tables of kimiya's `src/mathx_data.cyr` with its `var` scalars, and
+  `--check` verifies that each table's const line is copied byte for byte but its name. The six tables (46,792 B) are
+  `const` string literals read without `&`; the 33 scalars stay 264 B of `var`s. Their bytes equal the copies in all six
+  siblings' bundles (bodh's, jivanu's and sangha's hold four of the six), and cycc stores equal literal bytes once: each
+  table's bytes occur once in every P9 gate binary (measured, not gated). The core's static data falls from 51,224 to
+  4,408 B on x86_64 ELF (aarch64 51,096 → 4,304, PE 49,688 → 2,872).
+- **src/crf32.cyr** (the re-pin) — ADR 010 Decision 5's signaling-NaN tests are gone from `_bhv64_cr_exp`, `_log`,
+  `_pow`, `_sin` and `_cos`, because kimiya 2.0.2 quiets a signaling NaN itself. The five are `#inline` forwarders,
+  and every result keeps its bits on x86_64 ELF, PE and aarch64 (two independent scratch probes, NaN patterns
+  included). `_bhv_cr_powf` keeps its binary32 test, since `f32_to` would quiet the sNaN before kimiya sees it: without
+  the test, `cr_verify.py --quick` fails on 18 sweep pairs and the parity corpus on 9 `f32::powf` rows (in scratch).
+- **scripts/oracle/cr_verify.py** (the re-pin) — every region is gated on the quiet bit, the vendored `_bhv_km_cr_*`
+  with their fast and accurate paths and the binary64 under each binary32 function included; before, 252
+  signaling-NaN results a target were counted, not gated. pow's reference applies IEEE's sNaN rule in every region.
+  NaN payloads that differ between targets are still reported, not gated: 35 in `--quick`, 14 before.
+  `scripts/oracle/README.md` matches.
+- **probe P12** (the re-pin) — P12-07 links and runs tanmatra 2.1.0's `TmTimeContext` and `TmSimulationClock` (its
+  ADR 0008): the twelve items 2.1.0's atomic_time.rs names, four in its bridge bodies and eight more in its doc
+  examples and tests (`TimeContext::real_time`, `from_simulation_clock`, `tai_seconds`, `effective_elapsed_s`,
+  `multiplier`, `is_paused`, `is_real_time`; `SimulationClock::new`, `set_multiplier`, `pause`, `resume`,
+  `simulation_time`), each on the first input the spec gives it, and the five accessors on four contexts: the module
+  doc example's `real_time(3600)`, `growth_rate_scale`'s two (5x and paused, at TAI 10) and the `resume` test's (TAI
+  210). 17 lines are new (127 in all, identical on x86_64 ELF, aarch64 and PE): 07.03 prints the kind members, and the
+  other 16 were computed exactly from tanmatra's formulas in Python, 11 of them also matching rows of tanmatra's
+  golden corpus (15 rows). The TimeContext exception is gone, and no `BhvTimeContext` stand-in is needed (D11, L8).
+  The build prints no static-data advisory on any target. `scripts/p12_names.py` finds no shared name at the new tags
+  (7,527 bundle names); only its `ALLOWED` note's tags changed (port-parity.md §14.6).
+- **scripts/p9_bundles.py** (the re-pin) — `SHAPE` re-recorded from the real tree's `--all --check` on x86_64 ELF,
+  aarch64 and PE: no set of the 39 prints the static-data advisory on any target, `full` included. `L10_CROSSINGS`,
+  which held physiology and neuroscience, is empty, so `--check` fails any core, one-bridge or store build that prints
+  it (L10, resolved). Static data on x86_64 ELF: core 51,224 → 4,408 B, physiology 137,480 → 22,904, neuroscience
+  132,952 → 24,760, bridges 405,016 → 50,712, full 409,464 → 55,152. The self-test's stand-in sizes are the new
+  table's. Its cases and mutants cover a crossing that appears, one recorded in `SHAPE` alone, and `SHAPE` recording a
+  single, a pair or `full` as printing: 205 cases (198 before) and 113 of 113 mutants (108) (port-parity.md §14.7).
+- **docs** (the re-pin) — three facts from the sibling survey of 2026-12-08 are now bhava's own: ADR 009 rows 35 and
+  36 (sangha 2.x sums a trimmed mean's kept values in ascending total order; jantu 2.x ranks a NaN priority below
+  every number in `dominant_instinct`), and ADR 010's *What the siblings call* (2.1.0 built bodh, jantu, sangha and
+  tanmatra with `default-features = false`, so their transcendentals were the `libm` crate's, not glibc's, which
+  class F (1)'s model does not describe). ADR 009 also notes row 27's tanmatra 2.1.0 and the sibling tags its rows
+  name; ADR 010 names kimiya 2.0.2 and the retired signaling-NaN tests; ADR 011 and ADR 012 are re-read at the new
+  tags. The port plan, `port-parity.md` (§2, §5, §14.6, §14.7, §15) and CLAUDE.md's advisory rule follow the re-pin.
+  `state.md`: the re-pin's block, the dependencies and Next (bite 3, then part 3c, then M1a). `dependency-watch.md`:
+  the pins held, each with its commit; "Sibling repairs" re-pinned, with what was checked at the re-pin; ganita
+  1.5.0's tier quieting a signaling NaN except in pow's two rules (L1); the survey's three facts with their sources.
 - **scripts/gen_f64.py** (M0 part 3b, bite 2) — closes M0 part 2b's open findings. It now refuses: a closure literal; an
   integer into a float slot in every slot whose address it can type (a variable, field, element, parameter, struct
   literal field or return, a deref of a parenthesized address `*(q + 1)` or of a `: *T` fn's result `*(f(p) + 1)`
@@ -214,13 +270,13 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
 - **cyrius.cyml**, **cyrius.lock** (M0 part 3b, bite 2) — patra 1.16.6 joined as the eighth optional dependency, under
   the feature `store` (`[deps.patra]`; D8, ADR 013), for probes P10 and P3. The seven bridges' siblings and patra are
   vendored into `lib/` with the stdlib leaves they include and locked by commit (58 sha256 lines: 8 bundles, 50
-  leaves; P12); a plain build takes none of them. The siblings' repair releases are not pinned yet: the re-pin is
-  pending ([dependency-watch.md](docs/development/dependency-watch.md), "Sibling repairs").
+  leaves; P12); a plain build takes none of them. The siblings' repair releases are pinned by the re-pin (above;
+  [dependency-watch.md](docs/development/dependency-watch.md), "Sibling repairs").
 - **scripts/probes/run.sh** (M0 part 3b, bite 2) — P3, P10 and P12 join `PROBES` (9 probes). A probe's
   `<stem>.features` names the `cyrius.cyml` features every build of it takes; one naming every feature but `default`
-  (P12) is a `[lib.full]` build, whose static-data advisory, printed once a build, is not counted as a warning, and its
-  ok line prints the advisory's size. A compiler message with no column (`:L: `, as for a call through a dyn with the
-  wrong argument count) is read.
+  (P12) is a `[lib.full]` build, whose static-data advisory, at most one a build, is not counted as a warning, and its
+  ok line prints the advisory's size (P12's builds print none since the sibling re-pin). A compiler message with no
+  column (`:L: `, as for a call through a dyn with the wrong argument count) is read.
 - **scripts/gates.sh** (M0 part 3b, bite 2) — step 0 also checks the lock with every optional feature on, before
   anything resolves; section 1 runs `p12_names.py --self-test` and `--check .`, and `p9_bundles.py --self-test` held to
   its floors (at least 198 cases and 108 mutants, every one caught); section 5 runs `p9_bundles.py --check` on the
@@ -230,10 +286,10 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   how it types untyped names. ADR 012: the hand-written shared files held to the type-aware check. ADR 013: P10's
   measurements (the `dyn` refusals, decision 5's saves on disk, a store closed with a transaction open, an id holding
   a NUL, an index on `id`). ADR 014: P9 has run. The port plan: §5 step 9's P9 and P12 rows and bite 2's note, row
-  14 re-measured, L8 resolved upstream (tanmatra 2.1.0, not in the pin), L10 measured, L18 added. port-parity.md:
-  §14.6–§14.10, §14's title widened to bite 2, and §8, §9, §13, §14.1, §14.4, §14.5 and §15 corrected.
+  14 re-measured, L8 resolved upstream (tanmatra 2.1.0, not in the pin until the re-pin), L10 measured, L18 added.
+  port-parity.md: §14.6–§14.10, §14's title widened to bite 2, and §8, §9, §13, §14.1, §14.4, §14.5 and §15 corrected.
   dependency-watch.md: patra as the eighth optional dependency, the toolchain pin move's stop of P12, and the sibling
-  repairs, released, their re-pin pending.
+  repairs, released, their re-pin then pending (done since: under Changed, above).
 - **CLAUDE.md** (M0 part 3b, from probe P0's measurements) — the language rules corrected: an integer into a float
   slot warns only for a bare nonzero literal of magnitude below 2^52, its negation or an integer const, stored into a
   variable, parameter, field or element, and keeps its bits silently everywhere else; `f32_from(n)` reads an integer's
@@ -259,10 +315,11 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   Final_Sigma skip rule, Rust's other fast paths, an open question on leap seconds after a second other than :59, and
   corrected citations; ADR 009 row 16 to match.
 - **src/crf32.cyr** — `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` now quiet a signaling-NaN argument (`x + x`: sign and
-  payload kept), as glibc 2.44, which 2.1.0 calls, does; they returned it unchanged, as the vendored kimiya code does.
-  A quiet NaN is returned unchanged. Cost on finite arguments, interleaved A/B on x86_64 over ten runs on a shared
+  payload kept), as glibc 2.44, which 2.1.0 calls, does; they returned it unchanged, as the vendored kimiya 2.0.1 code
+  did. A quiet NaN is returned unchanged. Cost on finite arguments, interleaved A/B on x86_64 over ten runs on a shared
   host: exp +0.76 ns per call (median, +1.7%), sin +2.4 ns (+2.6%); the run medians spread from +0.6 to +1.1 ns and
-  from +1.3 to +3.3 ns. `scripts/oracle/cr_verify.py` gates the quiet bit on every target.
+  from +1.3 to +3.3 ns. `scripts/oracle/cr_verify.py` gates the quiet bit on every target. (Retired at the sibling
+  re-pin, above, when kimiya 2.0.2 took the quieting over, with the same bits.)
 - **scripts/oracle/rustsrc.py** — every reader of `rust-old/` is a spec fact that answers from `spec_facts.txt` (D17).
   New readers: the public surface, the tests, the benches, the example, `Cargo.toml` and 2.1.0's bench runs. Its
   self-test has 194 checks (was 161).
@@ -326,6 +383,15 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
 
 - The scaffold's getting-started guide and `docs/examples/.gitkeep` (not scaffolded empty: the migration guide and
   the example land at M11).
+
+### Performance
+
+- **_bhv64_cr_exp / _log / _pow / _sin / _cos** (the sibling re-pin) — with the signaling-NaN tests gone and the five
+  `#inline` forwarders, interleaved against 9bfabfc on x86_64 ELF (the medians of two sessions of 15 rounds; a third
+  session of 14 rounds gave the same direction and size): exp 47.3–47.5 → 43.2–43.7 ns (about −8%), log
+  55.7–56.7 → 53.8–54.2 ns (about −3.5%), pow 137.1–137.2 → 133.4–133.7 ns (about −2.3%), sin 92.4–92.5 → 84.8–85.7 ns
+  (about −7.8%), cos 90.4–90.8 → 85.4–85.9 ns (about −5.5%). `#inline` alone, against plain forwarders, accounts for
+  about 1–5 ns of it. `_bhv_cr_expf`, `_logf` and `_powf` moved by less than 1 ns. aarch64 and PE are not measured.
 
 ## [2.1.0] — 2026-12-04
 

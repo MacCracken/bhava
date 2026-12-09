@@ -35,10 +35,18 @@ i64 `as` casts, `>>` (logical) and `>>>` (arithmetic), and wrapping i64 `+` / `*
 
 ## 2. The math layer (M0 part 2a, 2026-12-07)
 
-`src/crmath_data.cyr` and `src/crmath.cyr` are kimiya 2.0.1's correctly rounded `exp`, `ln`, `pow`, `sin` and `cos`
-with their closure (48 functions, 39 tables, 1 constant; 47,056 B of tables), vendored by `scripts/vendor_crmath.py`
-from kimiya's tag (`--check` holds them to it). `src/crf32.cyr` narrows `exp`, `ln` and `pow` to binary32 with the
-accurate path's midpoint tie-break (sharira 2.1.1's, cut to these three).
+`src/crmath_data.cyr` and `src/crmath.cyr` are kimiya 2.0.2's correctly rounded `exp`, `ln`, `pow`, `sin` and `cos`
+with their closure (48 functions, 6 tables, 33 scalars, 1 constant), vendored by `scripts/vendor_crmath.py` from
+kimiya's tag (`--check` holds them to it, and each table's `const` line byte for byte but its name). They were kimiya
+2.0.1's until M0 part 3b's sibling re-pin (2026-12-09), when the six tables (46,792 B) became `const` string literals,
+which count as no static data; the 33 scalars stay 264 B of `var`s. The core's static data fell from 51,224 to 4,408 B
+on x86_64 ELF (§14.7). `src/crf32.cyr` narrows `exp`, `ln` and `pow` to binary32 with the accurate path's midpoint
+tie-break (sharira 2.1.1's, cut to these three).
+
+The measurements below were made on kimiya 2.0.1's code. 2.0.2 changes only its NaN branches and the form of its table
+reads (read in the vendored code's diff; kimiya's CHANGELOG says every non-NaN result is bit-identical to 2.0.1's; not
+re-run on every argument). Since the re-pin, `cr_verify.py --quick` (§5) and the parity corpus (§4, 23,849 rows on ELF,
+`--bounds`, PE and aarch64) pass.
 
 - **Against MPFR 4.2.2, bit for bit** (the build's own check): 48,708 rows over the eight functions (specials, range
   edges, seeded draws, sin / cos near k·π/2, C99 Annex F's pow specials), 0 failures; the same bits on all three
@@ -63,7 +71,8 @@ accurate path's midpoint tie-break (sharira 2.1.1's, cut to these three).
   pow(sNaN, ±0) and pow(+1, sNaN), where MPFR, having no sNaN, gives 1. `_bhv_cr_powf` and `_bhv64_cr_pow` follow IEEE:
   on 2,048 NaN / special pairs the port agrees with glibc 2.44 in NaN-ness on all three targets, and in value wherever
   glibc is correctly rounded (three f64 values differ where it is not, and the port equals MPFR). The extra bit test
-  cost +1.7 % (powf) and +0.6 % (pow) in an interleaved A/B on this shared host.
+  cost +1.7 % (powf) and +0.6 % (pow) in an interleaved A/B on this shared host. Since the re-pin, `_bhv64_cr_pow`
+  leaves the test to kimiya 2.0.2's pow, which makes it itself, with the same bits; `_bhv_cr_powf` keeps its own (§5).
 
 ## 3. The Rust-semantics helpers (M0 part 2a, 2026-12-07)
 
@@ -96,7 +105,8 @@ B 986, C 6,897, in both tiers. `tests/parity.tcyr` replays every row at 0 ulp:
   and moving functions (`abs`, `copysign`, `clamp`, `clamp_or`, `min`, `max`) and the constants. 194 mutations of the
   corpus and the harness, plus 16 NaN-exact cases and 5 exit-status cases, give their intended outcome; on aarch64 and
   PE a 23-case subset does too. Breaking the port is caught: the tie-break removed fails 9 rows, the wrong side 18, the
-  sNaN branch removed 3 `powf` rows per tier, and `abs`, `min` and `clamp` NaN bugs each fail.
+  sNaN branch removed 3 `powf` rows per tier (M0 part 2a's measurement; since the re-pin the f64 tier's test is kimiya
+  2.0.2's, and `_bhv_cr_powf`'s removed fails 9 `f32::powf` rows, §5), and `abs`, `min` and `clamp` NaN bugs each fail.
 - `scripts/litlen.py` checks every literal-plus-length call: the harness fix found two `eprint` lengths that counted
   the literal's NUL; 62 calls in 14 files are now clean.
 
@@ -115,7 +125,9 @@ libm.
 The full run exits 0. Over six runs on this shared host it took 200–235 s, most of it argument generation and MPFR,
 with a peak of 486–488 MB; `--quick` (a fixed tenth of each sampled section, the forced sections whole, all three
 targets) took 36–37 s. **Every result is correctly rounded on all three targets, and every bit and fast-path flag is
-identical across targets, apart from 14 NaN payloads (below).**
+identical across targets, apart from 14 NaN payloads (below).** Since the sibling re-pin (kimiya 2.0.2, 2026-12-09),
+`--quick` passes on the three targets in 34 s, identical across targets apart from 35 NaN payloads (below); the full
+run was not re-run, and the tables below are M0 part 2b's.
 
 | Function | Arguments | Accurate path forced | Fast path fell back | Round-to-nearest worst cases (fast test failed; farthest from a midpoint) | Mismatches | Fast/full differ |
 |---|---|---|---|---|---|---|
@@ -158,36 +170,65 @@ No binary32 result was a signaling NaN, and the driver's midpoint test agreed wi
   narrowing agrees.
 - **The near-midpoint screens** (arguments within 2^16 binary64 ulps of a binary32 midpoint, from seeded pools of
   8·10^6 screened with the host libm) found no midpoint beyond P2's.
-- **NaN payloads.** `_bhv64_cr_pow` and `_bhv_cr_powf` return `x + y` for a signaling operand, glibc's expression. With
-  one quiet and one signaling NaN the bits are the hardware's: x86 (ELF and PE) keeps the first operand, aarch64 the
-  quieted signaling one. `_bhv64_cr_pow(7ff8000000000001, fff0000000000001)` gives `7ff8000000000001` on ELF and
-  `fff8000000000001` on aarch64. That is 7 pairs per function. Rust leaves these bits unspecified and the corpus
-  accepts any NaN, so the sweep reports them and does not gate them.
-- **Signaling NaNs.** kimiya's vendored exp, ln, sin and cos return a signaling-NaN argument unchanged. The f64 tier's
-  `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` quiet a NaN argument before calling them (`x + x` sets the quiet bit and
-  keeps the sign and payload), which gives glibc 2.44's bits. Every run gates the quiet bit of every NaN result of
-  `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, on every target. The binary32 functions needed no change:
-  `f32_to` quiets a binary32 sNaN as it widens (probe P1-24.27), and `_bhv_cr_powf` returns the binary32 `x + y` for a
-  signaling operand.
-  - **Not gated.** The vendored code's signaling-NaN results are counted, not gated: 252 per target, 4 per region for
-    exp, ln, sin and cos, and 67, 67 and 70 for pow's full, fast and accurate paths.
+- **NaN payloads.** kimiya's pow (and so `_bhv64_cr_pow`) and `_bhv_cr_powf` return `x + y` for a signaling
+  operand, glibc's expression. With one quiet and one signaling NaN the bits are the hardware's: x86 (ELF and PE)
+  keeps the first operand, aarch64 the quieted signaling one. `_bhv64_cr_pow(7ff8000000000001, fff0000000000001)`
+  gives `7ff8000000000001` on ELF and `fff8000000000001` on aarch64. That is 7 pairs per region. There were 14 a run
+  with kimiya 2.0.1, and 35 in `--quick` since the re-pin (2026-12-09), all aarch64 against ELF: kimiya 2.0.2's pow
+  takes `x + y` in its full, fast and accurate regions too (pow 28, powf 7). Rust leaves these bits unspecified and the
+  corpus accepts any NaN, so the sweep reports them and does not gate them.
+- **Signaling NaNs.** kimiya 2.0.1's vendored exp, ln, sin and cos returned a signaling-NaN argument unchanged. So
+  until M0 part 3b's re-pin, the f64 tier's `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` quieted a NaN argument before
+  calling them (`x + x` sets the quiet bit and keeps the sign and payload), and `_bhv64_cr_pow` returned `x + y` for a
+  signaling operand. These are glibc 2.44's bits. kimiya 2.0.2 does both itself (each NaN branch returns `x + x`, and
+  pow tests for a signaling operand before its pow(x, ±0) = 1 and pow(+1, y) = 1 rules), so those tests are gone and
+  the five f64 names are `#inline` forwarders. A scratch differential probe covered 28 binary64 arguments (12 NaN
+  patterns) with their 784 pow pairs, and 24 binary32 arguments (9 NaN patterns) with their 576 powf pairs; an
+  independent check's probe covered 40 and 32 arguments (26 NaN patterns) with 1,600 and 1,024 pairs. Every result of
+  the f64 names and the binary32 functions keeps the 9bfabfc tree's bits on x86_64 ELF, PE and aarch64. Every run
+  gates the quiet bit of every NaN result in every region, on every target. `f32_to` quiets a binary32 sNaN as it
+  widens (probe P1-24.27), so `_bhv_cr_expf` and `_logf` need no test. `_bhv_cr_powf` keeps its test on the binary32
+  bits, which kimiya cannot make once `f32_to` has quieted them. Without the test, powf(sNaN, ±0) and powf(+1, sNaN)
+  give 1 (15 of the first probe's 576 pairs on each target), where glibc 2.44's powf gives a quiet NaN; in a scratch
+  copy without it, `cr_verify.py --quick` failed on 18 sweep pairs and the parity corpus on 9 `f32::powf` rows.
+  - **Gated since the re-pin.** With kimiya 2.0.1 the vendored code's signaling-NaN results were counted, not gated:
+    252 per target, 4 per region for exp, ln, sin and cos, and 67, 67 and 70 for pow's full, fast and accurate
+    paths. With 2.0.2 there are none on any target, and the sweep gates them. A scratch copy whose
+    `_bhv_km_cr_exp_acc` returned a NaN argument unchanged failed `--quick --only exp` with 4 signaling NaNs. For exp,
+    ln, sin and cos the sweep is the only gate on the quiet bit: with kimiya 2.0.1 re-vendored behind the forwarders
+    (a scratch copy), it failed with 16 signaling NaNs for each of the four, while the parity corpus, whose class C
+    accepts any NaN, failed only on pow (9 `f64::powf` rows).
   - **Against glibc on x86_64.** For every NaN argument of the special sections the port has glibc's exact bits: 6 of
     6 for exp, ln, sin, cos, expf and logf, and the one-argument functions give the same bits on aarch64 and PE. The
     exceptions are 2 of pow's 116 and 2 of powf's 113: pow(−NaN, 1.0), where glibc clears a negative NaN's sign for
     an odd-integer y and the port keeps it. This is reported, not gated, because Rust leaves a NaN's sign unspecified.
+    The re-pin's `--quick` gives the same counts (on ELF, the special sections' target).
   - **Invalid operations against glibc.** An invalid operation on non-NaN arguments (the log of a negative or of −∞,
     sin and cos of ±∞, pow of a negative base with a non-integer exponent, and logf and powf likewise) gives the
     positive default NaN (0x7ff8000000000000, 0x7fc00000); glibc 2.44 on x86_64 gives x86's negative one
     (0xfff8000000000000, 0xffc00000). `cr_verify.py`'s special section reports it on every run: on ELF, 0 of the 133
     such arguments have glibc's bits (log 15, pow 49, sin 2, cos 2, logf 15, powf 50), each differing in the sign
-    only. M0 part 2b's review measured 17 of them on aarch64 and PE too, with the same positive NaN. Reported, not
-    gated, for the same reason.
+    only (0 of 133 again in the re-pin's `--quick`). M0 part 2b's review measured 17 of them on aarch64 and PE too,
+    with the same positive NaN. Reported, not gated, for the same reason.
   - **Cost.** Interleaved A/B on finite arguments, x86_64 ELF, this shared host, ten runs of 15 to 31 rounds by three
     runners. The run medians were exp +0.6 to +1.1 ns per call (+1.4 to +2.5%), median +0.76 ns (+1.7%), on calls of
     about 42–46 ns; sin +1.3 to +3.3 ns (+1.4 to +3.6%), median +2.4 ns (+2.6%), on about 90–98 ns. The spread is the
     host's noise: the paired medians held at +0.5 to +0.9 ns and +1.9 to +2.7 ns. Of three forms timed in one 4-way
     run, the `x != x` test before the call was the cheapest (exp +2.0%, sin +1.4%); a bit test before the call cost
     +3.7% / +3.9%, and a test of the result after the call +6.6% / +3.2%.
+  - **Cost since the re-pin** (2026-12-09). The tests are gone and the f64 names are `#inline` forwarders. Interleaved
+    A/B on x86_64 ELF, this shared host, a scratch bench of 1,024 varied finite arguments × 2,000 a row, in three
+    sessions: two of 15 rounds, each round running 9bfabfc, plain forwarders and `#inline` forwarders in rotating
+    order, and an independent check's one of 14 rounds, 9bfabfc against the working tree. Paired medians against
+    9bfabfc: `_bhv64_cr_exp` about −4 ns (−3.7 to −4.2; 47.3–47.5 → 43.2–43.7 ns, about −8%), `_log` about −2 ns
+    (−1.8 to −2.0; 55.7–56.7 → 53.8–54.2 ns, about −3.4%), `_pow` about −3 ns (−3.0 to −3.3; 137.1–137.2 →
+    133.4–133.7 ns, about −2.3%), `_sin` about −7 ns (−6.9 to −7.3; 92.4–92.5 → 84.8–85.7 ns, about −7.8%), `_cos`
+    about −5 ns (−4.8 to −5.3; 90.4–90.8 → 85.4–85.9 ns, about −5.5%); the before → after medians are the first two
+    sessions'. `#inline` alone, against plain forwarders (the first two sessions): −2.7 to −2.9, −0.9 to −1.0, −1.2 to
+    −1.5, −4.8 to −5.3 and −4.8 to −5.1 ns. The vendored `_bhv_km_cr_*` called directly moved by less than 1 ns,
+    except sin: −4.6 to −4.9 ns (cause not pinned: kimiya 2.0.2 changed only NaN branches and table reads).
+    `_bhv_cr_expf`, `_logf` and `_powf` moved by less than 1 ns. The bench checksum is the same in every arm. Only
+    x86_64 ELF was timed.
 - **glibc** (2.1.0's libm, reached through `libm_model.py`; reported, not gated) differs from MPFR on the special,
   hard and round-to-nearest worst-case arguments: exp 35, ln 44, pow 47, sin 72, cos 59, and none of the binary32
   ones. On the special values and kimiya's hard cases alone the counts are 1, 0, 2, 2 and 3 (exp's is exp(2^-53),
@@ -285,6 +326,19 @@ glibc misrounds: 9 (FMA) or 8 (SSE2) of 2.1.0's calls and 10 of the 18 midpoint 
 NaN payloads differ and which the harness matches. Class F is measured, never gated (plan §6.1); its report goes into
 ADR 012 at M11. Not modelled: glibc's FMA4 variants (no FMA4 host), other glibc versions, a consumer build that inlines
 a 2.1.0 call with a constant argument and folds it, and the siblings' own libm calls behind the bridges.
+
+Four of those siblings' float math is not glibc's (read, not run; recorded 2026-12-09 from the sibling survey of
+2026-12-08; ADR 010's Context, *What the siblings call*, names the items bhava calls). 2.1.0 depends on jantu 1.2.0,
+bodh 1.1.0, sangha 1.1.0 and tanmatra 1.2.1 with `default-features = false` and turns on none of their features
+(`rust-old/Cargo.toml`: the dependencies at lines 51, 54, 57 and 66, the features at lines 24–26 and 29), and
+`rust-old/Cargo.lock` lists libm 0.2.16 as a dependency of each, and of no other package. In those versions' crates.io
+sources, bodh's and sangha's `std` feature (a default) is off and jantu's (not a default) is not turned on, so their
+`src/math.rs` shims call the libm crate, not std's float methods (bodh's and sangha's binary64 `exp`, `log`, `pow` and
+others; jantu's binary32 `expf`, `powf`, `sinf`, `cosf` and `log1pf`); tanmatra 1.2.1 calls `libm::` directly whatever
+its features. So the siblings' transcendentals behind the instinct, psychology and sociology bridges are the libm
+crate's, which `libm_model.py`'s glibc model does not describe. The atomic_time bridge reaches only tanmatra's
+`TimeContext` and `SimulationClock` (`src/bridge.rs` at 1.2.1), which call no libm function. sharira 1.2.0, jivanu 1.1.0
+and mastishk 1.3.0 have no libm dependency in the lock (their sources were not read).
 
 `--report` takes about 1.4 s and runs without `rust-old/` (§7).
 
@@ -649,10 +703,12 @@ three targets 35.8 s, `spec_facts.py --check` 22.4 s, `text_ref.py --self-test` 
 `build/gates/steps/` (29 files), and a failing step prints its own last 20 lines.
 
 **CI is the gate.** `.github/workflows/ci.yml` runs the script whole on ubuntu-latest: Python 3.14, MPFR, qemu-user,
-wine registered through binfmt (jivanu's recipe, `WINEDEBUG=-all`), and kimiya 2.0.1, selah 1.0.2 and bijli 2.0.1
+wine registered through binfmt (jivanu's recipe, `WINEDEBUG=-all`), and kimiya 2.0.2, selah 1.0.2 and bijli 2.0.1
 fetched beside the checkout, each tag held to its recorded commit. So CI is not the subset plan §11 warns of; `--ci`
-remains for a host without qemu or wine. The workflow has not yet run on a GitHub runner: its sibling fetch loop was run
-under bash against `file://` copies of the three repositories, and the rest follows jivanu's working CI.
+remains for a host without qemu or wine. The kimiya pin moved from 2.0.1 to 2.0.2 with the sibling re-pin (2026-12-09),
+and a `gates.sh` step fails when it and `vendor_crmath.py`'s `KIMIYA_TAG` differ. The workflow has not yet run on a
+GitHub runner: its sibling fetch loop was run under bash against `file://` copies of the three repositories, and the
+rest follows jivanu's working CI.
 
 **Fault injection, three rounds**, each fault in a replica of the tree (rsync with `.git`, the siblings linked beside
 it), one wine or qemu run at a time:
@@ -702,7 +758,8 @@ independent re-verifier tried to refute the fix, and from bite 1's fourth round 
 Bite 1's six programs ran on the three targets in about 40 s; the nine ran in 71.0 s (`run.sh` in the real tree,
 2026-12-09, load average 1.3–1.6: `probes: all ok (9 probes on 3 targets, 33 checks)`, as in an untimed run just
 before). Every rule CLAUDE.md states about the language rests on a pinned line or fact here; what a probe measured only
-in scratch is named as not pinned.
+in scratch is named as not pinned. The sibling re-pin after bite 2 (2026-12-09, §15) re-measured P12 and P9 at the new
+tags: §14.6 and §14.7 give the re-pin's figures, and mark bite 2's as such.
 
 ### 14.1 P0, the language facts: `p0_lang.cyr` and `p0_forms.cyr`
 
@@ -916,7 +973,8 @@ forgotten fact, an edit that drops a pin), not a hostile probe written to forge 
   `[features]` name but `default` is a `[lib.full]` build (P12): each of its builds may print the compiler's
   `warning: large static data (N bytes)` once, which is not counted as a warning line, and the ok line prints each
   target's N. A second advisory counts, as does one in any other probe's build, so CLAUDE.md's rule (the advisory in
-  `[lib.full]` builds only) holds for the probes.
+  `[lib.full]` builds only) holds for the probes. Since the sibling re-pin, P12's builds print none, so the allowance
+  goes unused, but one coming back would still pass (§14.6).
 - **Listed:** a run of every probe (as `gates.sh` runs it) fails on a probe file (a `.features` among them) whose stem
   is not in `PROBES`, a `.cyr` no listed probe is or includes among them, so a probe never sits unchecked; `gates.sh`
   runs `cyrius fmt`, `lint` and `doc --check` on every probe file.
@@ -939,25 +997,28 @@ forgotten fact, an edit that drops a pin), not a hostile probe written to forge 
 ### 14.6 P12, the dependency bundles: `p12_bundles.cyr`, `scripts/p12_names.py` and `scripts/p12_matrix.py`
 
 P12 checks the eight bundles bhava vendors against cyrius.lock, holds their names apart from bhava's, each other's and
-the stdlib leaves', and links and runs every sibling item 2.1.0's bridges name, tanmatra's missing TimeContext aside.
-`scripts/probes/p12_bundles.cyr` (881 lines, with `p12_bundles.features`, 1 line naming the eight features, and
-`p12_bundles.expected`, 110 lines) runs under run.sh on the three targets. gates.sh runs the name check,
-`scripts/p12_names.py` (1,655 lines; it runs no compiler), as `--self-test` and `--check .`. `scripts/p12_matrix.py`
-(201 lines), a developer tool no gate runs, compiles the name check's measured texts again. Both are `python3 -I -B`,
-standard library only. In eight rounds, faults planted in scratch copies of the tree, the probe and both scripts were
-each caught or are listed below. The rules were measured by small programs compiled with cyrius 6.7.18 on x86_64 ELF,
-kept in the rounds' uncommitted records and cited by round and id (`r5 gv2`: round 5's gv2; `r4v`: round 4's verifier).
+the stdlib leaves', and links and runs every sibling item 2.1.0's bridges name, tanmatra's TimeContext and
+SimulationClock included. `scripts/probes/p12_bundles.cyr` (984 lines, with `p12_bundles.features`, 1 line naming the
+eight features, and `p12_bundles.expected`, 127 lines) runs under run.sh on the three targets. gates.sh runs the name
+check, `scripts/p12_names.py` (1,655 lines; it runs no compiler), as `--self-test` and `--check .`.
+`scripts/p12_matrix.py` (200 lines), a developer tool no gate runs, compiles the name check's measured texts again. Both
+are `python3 -I -B`, standard library only. In eight rounds, faults planted in scratch copies of the tree, the probe and
+both scripts were each caught or are listed below. The rules were measured by small programs compiled with cyrius 6.7.18
+on x86_64 ELF, kept in the rounds' uncommitted records and cited by round and id (`r5 gv2`: round 5's gv2; `r4v`: round
+4's verifier).
 
-**The bundles.** cyrius.cyml selects jantu 2.0.1 (feature `instinct`), bodh 2.0.1 (`psychology`), sangha 2.0.1
-(`sociology`), sharira 2.1.1 (`physiology`), jivanu 2.0.2 (`microbiology`), mastishk 2.0.1 (`neuroscience`), tanmatra
-2.0.2 (`atomic_time`) and patra 1.16.6 (`store`). `cyrius deps --features <all eight>` vendors each as `lib/<name>.cyr`
-with its leaves, and cyrius.lock pins the eight by commit, with 58 sha256 lines (8 bundles, 50 leaves). A build
-re-vendors only its own features' footprint (r2, r3v): after a line was appended to lib/jantu.cyr, `cyrius build
---features store` noted that lib/ and cyrius.lock keep the files outside its footprint, yet rewrote the lock's line for
-lib/jantu.cyr; the name check then passed, and `cyrius deps --locked --features <all eight>` exited 1. A build naming
-all eight restored edited files from the tags (r1). So P12's build compiles the tags' bundles, a fault planted in one
-reaches only the name check, which compares lib/ with cyrius.lock as they stand, and gates step 0 (`cyrius deps --locked
---features "$ALL_FEATURES"`), run first, proves that lib/ and cyrius.lock are what the tags resolve.
+**The bundles.** Since the sibling re-pin (2026-12-09), cyrius.cyml selects jantu 2.0.2 (feature `instinct`), bodh 2.0.2
+(`psychology`), sangha 2.0.2 (`sociology`), sharira 2.1.2 (`physiology`), jivanu 2.0.3 (`microbiology`), mastishk 2.0.2
+(`neuroscience`), tanmatra 2.1.0 (`atomic_time`) and patra 1.16.6 (`store`); rounds r1 to r8 ran at jantu 2.0.1, bodh
+2.0.1, sangha 2.0.1, sharira 2.1.1, jivanu 2.0.2, mastishk 2.0.1 and tanmatra 2.0.2.
+`cyrius deps --features <all eight>` vendors each as `lib/<name>.cyr` with its leaves, and cyrius.lock pins the eight by
+commit, with 58 sha256 lines (8 bundles, 50 leaves). A build re-vendors only its own features' footprint (r2, r3v):
+after a line was appended to lib/jantu.cyr, `cyrius build --features store` noted that lib/ and cyrius.lock keep the
+files outside its footprint, yet rewrote the lock's line for lib/jantu.cyr; the name check then passed, and
+`cyrius deps --locked --features <all eight>` exited 1. A build naming all eight restored edited files from the tags
+(r1). So P12's build compiles the tags' bundles, a fault planted in one reaches only the name check, which compares lib/
+with cyrius.lock as they stand, and gates step 0 (`cyrius deps --locked --features "$ALL_FEATURES"`), run first, proves
+that lib/ and cyrius.lock are what the tags resolve.
 
 **What the check reads.** It reads each selected bundle, bhava's `src/*.cyr` (and `src/f64/*.cyr` once it exists) and
 the other 50 `.cyr` files under lib/, as cyrius 6.7.18's preprocessor, lexer and top-level parser read them, except
@@ -996,11 +1057,14 @@ another source set (bhava's sources, a bundle, the leaves together) tests, or of
 it does not read (`mod`, `use`, `#pe_import`, `#derive`, `#ref`, an unknown `#ifplat`, a top-level statement outside
 `src/main.cyr`, a conditional line at another brace depth than its opening); and a bundle, or a leaf of a bundle's
 include closure, that is not cyrius.lock's. It exits 2 on an input it cannot read; then, the pin aside, the self-test
-skips its real-tree plants and lock faults and passes (r7 R7-F1 to R7-F3). In the real tree (r8 real-check) the bundles
-hold 7,496 definitions of 7,496 names, bhava's src/ 206 and the 50 leaves 3,631 names: none shared, none in bhava's
-namespace, no conflicting duplicate, nothing unread, no `#define` crossing sources, and the bundles and the 48 leaves of
-their closures locked. The self-test runs the parser's forms, 68 planted cases, 8 plants in the real tree's texts, 37
-lock faults and 13 runs on a small tree it writes and removes. Of 199 mutants of the script, 187 fail it (r7).
+skips its real-tree plants and lock faults and passes (r7 R7-F1 to R7-F3). In the real tree at the re-pin (2026-12-09;
+r8 real-check counted 7,496 at the old tags) the bundles hold 7,527 definitions of 7,527 names (jantu 1,063, bodh 713,
+sangha 605, sharira 1,416, jivanu 707, mastishk 1,755, tanmatra 586, patra 682), bhava's src/ 206 and the 50 leaves
+3,631 names: none shared, none in bhava's namespace, no conflicting duplicate, nothing unread, no `#define` crossing
+sources, and the bundles and the 48 leaves of their closures locked. Only `ALLOWED`'s note changed at the re-pin (its
+tags); `--check .` and `--self-test` pass unchanged. The self-test runs the parser's forms, 68 planted cases, 8 plants
+in the real tree's texts, 37 lock faults and 13 runs on a small tree it writes and removes. Of 199 mutants of the
+script, 187 fail it (r7).
 
 **The toolchain pin.** `TOOLCHAIN = "6.7.18"` names the release the rules were measured on; a pin move can change one
 (the check, like 6.7.18, reads `#cold fn g` as a comment). When cyrius.cyml's `[package].cyrius` is another release or
@@ -1019,29 +1083,70 @@ its builds ran 6.7.18), so it exits 2, building nothing, on a release other than
 
 **The probe.** It includes `[lib]`'s five shared files; the eight features prepend the bundles and leaves. Its lines
 (`P12-gg.nn <sibling> <what> = <value>`) fall in groups P12-01 jantu 22, -02 bodh 15, -03 sangha 20, -04 sharira 4, -05
-jivanu 4, -06 mastishk 25, -07 tanmatra 2, -08 patra 16 and -09 bhava 2. It names every sibling item the bridge bodies
-of 2.1.0's compat.rs, psychology.rs, sociology.rs, physiology.rs, microbiology.rs and neuroscience.rs name: 34 calls
-(jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4), 52 struct fields and 43 enum members (two only in doc examples),
-each call with its doc example's first inputs, f32 arguments widened. mastishk's bodies call nothing, so it calls
-`brain_mood_modifiers`; tanmatra 2.0.2 lacks the TimeContext atomic_time.rs calls, so it calls `utc_date_to_tai_offset`
-and `tai_to_utc_seconds`; for patra it makes ADR 013's sequence, printing no handle. The 110 lines are identical on the
-three targets (qemu-aarch64 11.1.4, wine 11.23); 22, in every group but mastishk's and patra's, were recomputed in
-Python (`struct`, `mpfr_ref.py`) and match bit for bit. Of 17 faults, all caught, a renamed call, member or field fails
-the build, and a dropped widening prints 0 for 1 at P12-02.13, silently.
+jivanu 4, -06 mastishk 25, -07 tanmatra 19, -08 patra 16 and -09 bhava 2. It names every sibling item the bridge
+bodies of 2.1.0's compat.rs, psychology.rs, sociology.rs, physiology.rs, microbiology.rs, neuroscience.rs and
+atomic_time.rs name: 38 calls (jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4, tanmatra 4), 52 struct fields and 43
+enum members (two only in doc examples), each call with its doc example's first inputs, f32 arguments widened.
+mastishk's bodies call nothing, so it calls `brain_mood_modifiers`; for patra it makes ADR 013's sequence, printing no
+handle. atomic_time.rs's doc examples and tests name eight more tanmatra items (the atomic_time benches, in
+`benches/benchmarks.rs`, name no other): `TimeContext::real_time`, `from_simulation_clock` and `tai_seconds`, and
+`SimulationClock::new`, `set_multiplier`, `pause`, `resume` and `simulation_time`. tanmatra 2.1.0 ports both types as
+`TmTimeContext` and `TmSimulationClock` (its `src/clock.cyr`, ADR 0008), and P12-07.03 to .19 call all twelve items:
+each constructor, each clock method and `tai_seconds` on the first input the spec gives it (a test's for `resume`,
+`simulation_time` and `tai_seconds`, which no doc example calls), and the five accessors on four contexts: the module
+doc example's `real_time(3600)`, `growth_rate_scale`'s two (5× and paused, at TAI 10) and the `resume` test's (TAI
+210). A context prints as its kind and its three fields, and a clock as its three fields, the forms tanmatra's golden
+corpus writes; 07.03 prints the three `TmTimeContextKind` members, which atomic_time.rs names only in its doc prose.
+P12-07.01 and .02 keep the two calls the probe made at tanmatra 2.0.2, which had no TimeContext:
+`utc_date_to_tai_offset` and `tai_to_utc_seconds`. The 127 lines are identical on the three targets (qemu-aarch64
+11.1.4, wine 11.23); 22, in every group but mastishk's and patra's, were recomputed in Python (`struct`,
+`mpfr_ref.py`) and match bit for bit. P12-07.04 to .19 were computed in Python, in exact arithmetic, from tanmatra
+1.2.1's formulas as tanmatra's ADR 0008 states them; each input is a small integer, so each operation is exact in
+binary64, and each also matched the IEEE result in the spec's order, zero signs included. 11 of those 16 lines are
+fully covered by tanmatra 2.1.0's golden corpus (`tests/golden/bridge.tsv`: 15 rows matched; the other 18 lookups lie
+outside its grid). Of 17 faults, all caught, a renamed call, member or field fails the build, and a dropped widening
+prints 0 for 1 at P12-02.13, silently. Of 8 faults planted at the re-pin (ELF), 6 were caught: a renamed TimeContext
+method, kind member, context field or clock field fails the build, and a wrong receiver or a changed input fails the
+line comparison. The 2 others are equivalent forms: a context passed by value as `self` (`*x`) and a struct-returning
+call bound untyped (tanmatra's own style) print the same lines. An independent check's wrong expected value (07.14 to
+.16 as if `resume` kept the origin) failed on the three targets.
 
-**Sizes and cost.** Binaries are 1,364,528 B on ELF, 4,406,616 on aarch64 and 4,398,592 on PE, with 409,728, 408,560 and
-408,208 B of static data: past 131,072 B, each prints `warning: large static data (N bytes)`, accepted (CLAUDE.md) in
-[lib.full] builds only: run.sh lets exactly one such line pass per build, in a probe whose `.features` names every
-feature but `default`, and prints each N. One feature at a time on ELF (r2; a main calling only `alloc_init` and
-`println`): only physiology (137,480 B of static data) and neuroscience (132,952 B) cross, and only with bhava's math
-layer. The seven bridges: 920,808 B with 405,016 B of static data (873,456 and 357,664 without the math layer); all
-eight: 930,128 and 409,464 (882,776 and 362,112). The math layer adds 47,352 B. Round 8, at a load average of 1.4–1.5:
-`run.sh p12_bundles` 9.9 s wall, `--check` 1.26 s and `--self-test` 3.16 s user, `p12_matrix.py` 1.42 s wall.
+**Sizes and cost.** At the re-pin (2026-12-09) no build of the probe prints the advisory
+`warning: large static data (N bytes)`, on any target, and every build log has 0 warning lines. With the re-pin's math
+layer (`src/crmath_data.cyr` and `crmath.cyr` re-vendored from kimiya 2.0.2, `crf32.cyr`'s forwarders) binaries are
+1,082,648 B on
+ELF, 4,145,400 on aarch64 and 4,155,392 on PE, with 55,424, 54,440 and 53,904 B of static data; with commit 9bfabfc's
+math layer (bhava's own copy of kimiya 2.0.1's tables, still writable arrays) they were 1,129,448, 4,192,192 and
+4,202,496 B, with 102,224, 101,232 and 100,704 B. Static data is ELF's and aarch64's `.bss`, and PE's `.rdata` less the
+`string_data` CYRIUS_STATS=1 prints for it (486,188 B), as P9 reads them. Before the re-pin (round 8) binaries were
+1,364,528 B on ELF, 4,406,616 on aarch64 and 4,398,592 on PE, with 409,728, 408,560 and 408,208 B of static data, so
+each build printed the advisory. CLAUDE.md accepts it in [lib.full] builds only, and run.sh lets one such line pass per
+build in a probe whose `.features` names every feature but `default`, printing its N; since the re-pin that allowance
+goes unused. One feature at a time on ELF (a main calling only `alloc_init` and `println`), at the new tags with
+9bfabfc's math layer: physiology 69,720 B of static data and neuroscience 71,576 B (22,360 and 24,216 without the math
+layer); the seven bridges 672,880 B with 97,528 B of static data (625,520 and 50,168 without); all eight 682,184 and
+101,960 (634,832 and 54,608). That math layer adds 47,360 B (47,352 beside all eight); the re-pin's adds 544 B on P9's
+programs (§14.7).
+In r2, at the old tags, only physiology (137,480 B) and neuroscience (132,952 B) crossed alone, and only with the math
+layer; the seven bridges were 920,808 B with 405,016 B of static data (873,456 and 357,664 without the math layer), and
+all eight 930,128 and 409,464 (882,776 and 362,112). Round 8, at a load average of 1.4–1.5: `run.sh p12_bundles` 9.9 s
+wall, `--check` 1.26 s and `--self-test` 3.16 s user, `p12_matrix.py` 1.42 s wall. At the re-pin (a 1-minute load
+average of 1.6 just after): `run.sh p12_bundles` 10.9 s wall, `--check` 1.23 s and `--self-test` 3.17 s wall.
 
 **Not pinned:**
-- values against the models (M10), paths other than the doc examples' (errors too), TimeContext and SimulationClock,
-  memory (P3, §14.9) and the advisory's N; that lib/ and cyrius.lock are the tags' (gates step 0's); the bytes of a lib/
-  file only bhava's sources include (an unlocked one src/mathx.cyr includes passes; src/ includes none today);
+- values against the models (M10), paths other than the doc examples' (errors too), memory (P3, §14.9) and the static
+  data's size (no gate holds it; run.sh would pass one advisory in P12's [lib.full] build, and P9 holds only whether
+  each bundle set prints the advisory, §14.7): with a 40,000-byte global added to the probe (a check's scratch fault, on
+  9bfabfc's math layer), run.sh passed on the three targets, printing each N (142,232 B on ELF); `simulation_time`'s
+  operation order (P12-07's inputs are small integers, where every order gives the same bits; tanmatra's golden corpus
+  pins the order, and bhava's gates do not run it); a TimeContext's JSON form (tanmatra ships no codec, its ADR 0008,
+  decision 3; 2.1.0's two serde tests, atomic_time.rs:361–375, need bhava's own at M10); that lib/ and cyrius.lock are
+  the tags' (gates step 0's); the bytes of a lib/ file only bhava's sources include (an unlocked one src/mathx.cyr
+  includes passes; src/ includes none today);
+- that the probe keeps calling each item: with `tai_seconds` read as its field and `is_paused` and `is_real_time` as
+  kind tests (the calls left in an uncalled fn), the probe printed the same 127 lines on the three targets, and fmt,
+  lint, doc and the name check passed (a check's scratch fault). Only the build's dead-fn count showed it (5,762
+  unreachable fns against 5,758), which no gate reads, so "calls all twelve items" holds by review;
 - the re-measure on a pin move: with the pin and TOOLCHAIN moved to 6.7.19, both commands pass (r6v V6-2, V6-2s).
   p12_matrix.py compiles only MEASURED and ATTRS, nothing makes anyone run it, and its exit-2 remedy (`cyriusly use`)
   was not run, nor were the paths it names under a set CYRIUS_HOME measured;
@@ -1059,7 +1164,7 @@ eight: 930,128 and 409,464 (882,776 and 362,112). The math layer adds 47,352 B. 
 
 ### 14.7 P9, bundle sizes and the static-data advisory: `scripts/p9_bundles.py`
 
-`scripts/p9_bundles.py` (1,599 lines; `python3 -I -B`, standard library only) is P9's tool, not a `run.sh` probe: it
+`scripts/p9_bundles.py` (1,634 lines; `python3 -I -B`, standard library only) is P9's tool, not a `run.sh` probe: it
 builds, runs and measures, and holds a recorded shape, not a printed reference. gates.sh runs its `--self-test`
 (section 1) and `--check` (section 5). Until the bridge-only bundles, `[lib.store]` and `[lib.full]` land (M9–M10), "the
 core plus a bundle" is `src/main.cyr` (`[lib]` and a smoke `main`) built with `cyrius build --features <set>`. Of the 39
@@ -1069,73 +1174,110 @@ run on its target. Static data is the var area the advisory measures (ELF's `.bs
 Builds get the caller's environment less every `CYRIUS_*` but `CYRIUS_HOME`, plus `CYRIUS_STATS=1`; runs see only PATH,
 HOME, `LANG=C.UTF-8`, `WINEDEBUG=-all`, and WINEPREFIX and USER when set. In scratch, a `--features` build rewrote
 `cyrius.lock` and re-vendored its dependency's bundle in `lib/`, and a build restored a hand-edited `lib/` file it
-includes; the real tree's sha256 over both held across each round's runs (rounds 2 to 7). Each fault that escaped one of
-seven rounds of fixing and independent verification was caught later, changes no behaviour, or is under Not pinned.
+includes; the real tree's sha256 over both held across each round's runs (rounds 2 to 7, and the re-pin's). Each fault
+that escaped one of seven rounds of fixing and independent verification was caught later, changes no behaviour, or is
+under Not pinned.
 
-**The finding (L10): two bridges cross alone.** cycc 6.7.18 prints `warning: large static data (<N> bytes)` past 131,072
-bytes of static data. It prints for the core plus `physiology` (sharira 2.1.1: 137,480 B on ELF, 137,200 on aarch64,
-135,960 on PE; 6,408 / 6,128 / 4,888 over) and the core plus `neuroscience` (mastishk 2.0.1: 132,952 / 132,512 /
-131,416; 1,880 / 1,440 / 344 over), though no bridge-only bundle may (CLAUDE.md); the maintainer decides. Six of the
-seven siblings each vendor their own copy of kimiya's tables beside bhava's, and DCE drops no global (cyrius issue
-2026-12-07-dce-keeps-globals-only-dead-fns-use, open). Declared: bhava 46,792 B, jantu 46,792, bodh 39,872, sangha
-33,512, sharira 53,152, jivanu 33,512, mastishk 46,792 (tanmatra and patra none), together 300,424 B of `full`'s 409,464
-on ELF. Either copy removed puts each crossing 40,384–46,744 B under on ELF (declared bytes, not a build); the stand-in
-lacks bhava's bridge code (M10), whose globals DCE will keep too.
+**L10, resolved at the sibling re-pin (2026-12-09).** cycc 6.7.18 prints `warning: large static data (<N> bytes)`
+past 131,072 bytes of static data. At bite 2's tags (2026-12-08) it printed for the core plus `physiology` (sharira
+2.1.1: 137,480 B on ELF, 137,200 on aarch64, 135,960 on PE) and the core plus `neuroscience` (mastishk 2.0.1: 132,952 /
+132,512 / 131,416), though no bridge-only bundle may (CLAUDE.md). Six of the seven siblings then held a writable copy
+of kimiya 2.0.1's tables beside bhava's (declared 33,512–53,152 B each; the seven copies, bhava's 46,792 B included,
+were 300,424 B of `full`'s 409,464 on ELF), and DCE drops no global (cyrius issue
+2026-12-07-dce-keeps-globals-only-dead-fns-use, open). At the re-pin's tags (jantu 2.0.2, bodh 2.0.2, sangha 2.0.2,
+sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6), with bhava's own tables from kimiya 2.0.2,
+no set of the 39 prints the advisory on any target, `full` included. `SHAPE` records `---` for every set and
+`L10_CROSSINGS` is empty. The largest static data is `full`'s: 55,152 B on ELF, 54,176 on aarch64 and 53,632 on PE,
+75,920 / 76,896 / 77,440 B under the line. The largest single is `neuroscience` (24,760 B on ELF, 106,312 under), and
+the largest pair `neuroscience+atomic_time` (37,208 B, 93,864 under). The siblings' copies are now kimiya 2.0.2's
+`const` literals, with the same bytes as bhava's (jantu, mastishk and sharira hold all six tables; bodh, jivanu and
+sangha four), and the tables are stored once: the seven bridges' string pool is 480,795 B on ELF both in the real tree
+(with bhava's math layer) and on P9's empty program (src/main.cyr with no include, in scratch), so bhava's six tables
+(46,792 B) add no byte to the string pool when the siblings carry them, and each table's bytes occur exactly once in
+every one of the gate's 33 binaries. That is measured at the re-pin, not gated: a sibling that vendored different
+table bytes would add up to 46,792 B of strings and fail no gate (string literals are not static data). The stand-in
+still lacks bhava's bridge code (M10), whose globals DCE will keep.
 
 | set | ELF bytes | aarch64 bytes | PE bytes | static ELF / aarch64 / PE | strings (ELF) | advisory |
 |---|---|---|---|---|---|---|
-| core | 65,472 | 315,200 | 315,904 | 51,224 / 51,096 / 49,688 | 1,601 | — |
-| instinct | 517,224 | 1,794,912 | 1,751,040 | 115,528 / 115,344 / 114,008 | 368,569 | — |
-| psychology | 526,440 | 1,710,008 | 1,658,880 | 97,528 / 97,352 / 96,008 | 367,113 | — |
-| sociology | 519,696 | 1,801,560 | 1,747,968 | 115,160 / 114,976 / 113,624 | 375,511 | — |
-| physiology | 539,112 | 2,013,320 | 1,941,504 | 137,480 / 137,200 / 135,960 | 368,509 | all three |
-| microbiology | 508,000 | 1,703,688 | 1,643,008 | 93,304 / 92,960 / 91,768 | 365,185 | — |
-| neuroscience | 540,632 | 1,945,048 | 1,892,352 | 132,952 / 132,512 / 131,416 | 370,461 | all three |
-| atomic_time | 103,408 | 590,392 | 606,720 | 63,960 / 63,520 / 62,424 | 2,225 | — |
-| store | 96,936 | 592,336 | 584,704 | 65,048 / 64,912 / 63,528 | 2,858 | — |
-| bridges | 920,816 | 4,134,952 | 4,160,512 | 405,016 / 403,864 / 403,496 | 388,471 | all three |
-| full | 930,136 | 4,402,304 | 4,368,384 | 409,464 / 408,296 / 407,944 | 389,247 | all three |
+| core | 65,448 | 315,200 | 315,392 | 4,408 / 4,304 / 2,872 | 48,399 | — |
+| instinct | 470,392 | 1,748,128 | 1,704,960 | 21,904 / 21,760 / 20,384 | 415,367 | — |
+| psychology | 460,120 | 1,676,504 | 1,633,280 | 10,816 / 10,688 / 9,296 | 420,273 | — |
+| sociology | 486,136 | 1,768,056 | 1,714,688 | 10,200 / 10,072 / 8,664 | 446,912 | — |
+| physiology | 492,256 | 1,966,536 | 1,895,424 | 22,904 / 22,696 / 21,384 | 436,230 | — |
+| microbiology | 474,440 | 1,670,176 | 1,609,728 | 12,952 / 12,656 / 11,416 | 411,983 | — |
+| neuroscience | 493,800 | 1,898,264 | 1,845,760 | 24,760 / 24,368 / 23,224 | 431,820 | — |
+| atomic_time | 103,416 | 590,416 | 610,304 | 17,176 / 16,752 / 15,640 | 49,023 | — |
+| store | 96,920 | 592,344 | 584,704 | 18,240 / 18,120 / 16,720 | 49,656 | — |
+| bridges | 626,072 | 3,938,688 | 3,914,240 | 50,712 / 49,744 / 49,192 | 480,795 | — |
+| full | 635,384 | 4,140,504 | 4,122,112 | 55,152 / 54,176 / 53,632 | 481,571 | — |
 
-(The real tree's `--all --check`, 2026-12-08, round 2; round 5's verifier's printed the same 117 rows, times aside.)
-**The pairs**: 19 of 28 print the advisory on all three targets, every pair of two kimiya-carrying siblings (the least
-over, psychology+microbiology, 134,888 B on ELF) and every pair with physiology or neuroscience (the most over,
-physiology+neuroscience, 205,000 B on ELF); the 9 others print it on none, the closest, sociology+store, 2,408 B under
-on ELF. Static data falls strictly from ELF to aarch64 to PE in all 39 sets (by at most 1,536 B), so the gate checks
-each target. **Row 14 (§1.2)**: the seven bridges on an empty program are 873,464 B with 357,664 B of static data
-(row 14: 873 KB, 357,600 B). Its "bayan alone is a 403 KB floor" does not reproduce: the empty program with bayan is
-390,272 B on ELF, 364,933 of it strings. Its "1.58 s compile" is near the seven's build less the dependency resolve
-(2.92 s less 1.43 s: 1.49 s, in scratch). **Composition and DCE.** All 117 builds print no warning but the advisory, and
-their binaries print `bhava ready`, nothing on stderr, and exit 0: no two bundles clash at their locked tags (a bhava fn
-named like jantu's, injected, fails instinct, `bridges` and `full`). DCE is read from each build's notes, never from
-`dce = true`; only x86_64 ELF compacts (cycc NOP-fills aarch64 and PE, as cyrius's `docs/platform-status.md` records).
-The six kimiya carriers include `lib/bayan.cyr`, whose tables are string literals DCE keeps (cyrius issue
-2026-10-29-anuenue-dce-keeps-literals-of-dead-code, open).
+(The real tree's `--all --check` at the re-pin, 2026-12-09, ran twice. Before `SHAPE` was re-recorded it failed on
+exactly the 69 rows of the 23 sets that stopped printing; after, it passed. Both printed the same 117 rows, times aside,
+and so did an independent check's run. Bite 2's table, at the old tags (the real tree's `--all --check`, 2026-12-08,
+round 2), had on ELF: core 65,472 B with 51,224 of static data, physiology 539,112 / 137,480, neuroscience 540,632 /
+132,952, bridges 920,816 / 405,016, full 930,136 / 409,464.) **The pairs** print the advisory on no target; at the old
+tags 19 of 28 printed it on all three (from psychology+microbiology, 134,888 B on ELF, to physiology+neuroscience,
+205,000 B). Static data falls strictly from ELF to aarch64 to PE in all 39 sets (by at most 1,536 B), so the gate checks
+each target. **Row 14 (§1.2)**: at the re-pin, the seven bridges on P9's empty program are 625,528 B with 50,168 B of
+static data on ELF (873,464 B and 357,664 B at the old tags; row 14: 873 KB, 357,600 B), and with patra 634,840 B and
+54,608 B (882,776 and 362,112 at the old tags, on P12's r2 program, §14.6). bhava's math layer adds 544 B of static data
+alone (3,864 → 4,408 B), in `bridges` (50,168 → 50,712) and in `full` (54,608 → 55,152). Measured at the old tags and
+not re-measured: row 14's "bayan alone is a 403 KB floor" does not reproduce (the empty program with bayan was 390,272 B
+on ELF, 364,933 of it strings), and its "1.58 s compile" is near the seven's build less the dependency resolve (2.92 s
+less 1.43 s: 1.49 s, in scratch). **Composition and DCE.** At the re-pin all 117 builds print no warning at all (at bite
+2's tags, none but the advisory), and their binaries print `bhava ready`, nothing on stderr, and exit 0: no two bundles
+clash at their locked tags (a bhava fn named like jantu's, injected, fails instinct, `bridges` and `full`). DCE is read
+from each build's notes, never from `dce = true`; only x86_64 ELF compacts (cycc NOP-fills aarch64 and PE, as cyrius's
+`docs/platform-status.md` records). The six kimiya carriers include `lib/bayan.cyr`, whose tables are string literals
+DCE keeps (cyrius issue 2026-10-29-anuenue-dce-keeps-literals-of-dead-code, open).
 
 **What it pins.** Every run fails (exit 1) on a failed build; a warning line (any line holding `warning`, any case) but
 one advisory; a binary of the wrong machine or a size other than cycc reported; a run other than exactly `bhava ready`,
 nothing on stderr, exit 0 (a qemu or wine run is retried once, a pass on the retry shown `ok*`: a cold wine prints to
 stderr); DCE notes other than those asked for (on, with x86_64 ELF alone compacting; off with `--no-dce`); `[features]`
-other than the eight recorded, or a `[deps.<dep>]` block without exactly `optional = true` and `modules =
-["dist/<dep>.cyr"]`; a single whose static data or string pool does not exceed the core's (atomic_time adds the least:
-12,736 B and 624 B on ELF), or a core byte for byte a single; a reading that disagrees with cycc (the advisory exactly
-past 131,072 B; ELF's `.rodata` against `string_data`); a binary built and never run, or a build neither read nor
-failed. `--check` adds CLAUDE.md's rule (no core, one-bridge or store set prints the advisory but `L10_CROSSINGS`) and
-`SHAPE`'s record of each set's advisory per target. A usage error exits 2 with nothing on stdout; `--help` and `-h`
-print the docstring (8,933 B) and exit 0, after other options too, unless `parse` raised a usage error while reading the
-options before them (`--bogus -h` exits 2, `--check --no-dce -h` 0).
+other than the eight recorded, or a `[deps.<dep>]` block without exactly `optional = true` and
+`modules = ["dist/<dep>.cyr"]`; a single whose static data or string pool does not exceed the core's (at the re-pin
+sociology adds the least static data, 5,792 B on ELF, and atomic_time the least string pool, 624 B), or a core byte for
+byte a single; a reading that disagrees with cycc (the advisory exactly past 131,072 B; ELF's `.rodata` against
+`string_data`); a binary built and never run, or a build neither read nor failed. `--check` adds CLAUDE.md's rule (no
+core, one-bridge or store set prints the advisory but `L10_CROSSINGS`, empty since the re-pin) and `SHAPE`'s record of
+each set's advisory per target. A usage error exits 2 with nothing on stdout; `--help` and `-h` print the docstring
+(9,013 B) and exit 0, after other options too, unless `parse` raised a usage error while reading the options before them
+(`--bogus -h` exits 2, `--check --no-dce -h` 0).
 
-**The self-test** builds and runs nothing and opens only the script. Its 198 cases, each against its expected verdict:
-15 DCE notes, 22 build logs, 24 synthetic binaries, 17 runs, 32 manifests, 11 carries, 18 shapes, 10 runs added up, 3
-environments, 16 runs of `main` against `_Host` (a stand-in for `Host`, `main`'s one seam to the outside), 1 host seam,
-5 record checks and 24 option lines. Then it loads the script 108 times, each with one check removed or weakened
-(`MUTANTS`), and requires each to fail a case: 108 of 108. An emptied `MUTANTS` passes (`0 of 0`), so gates.sh holds
-floors: at least 198 cases and 108 mutants, every one caught. A reviewed change to `SHAPE` or `L10_CROSSINGS` must also
-change the stand-in's sizes, the cases naming a crossing and the mutants quoting them.
+**The self-test** builds and runs nothing and opens only the script. Its 205 cases (198 at bite 2), each against its
+expected verdict: 15 DCE notes, 22 build logs, 24 synthetic binaries, 17 runs, 32 manifests, 11 carries, 24 shapes, 10
+runs added up, 3 environments, 17 runs of `main` against `_Host` (a stand-in for `Host`, `main`'s one seam to the
+outside), 1 host seam, 5 record checks and 24 option lines. Then it loads the script 113 times (108 at bite 2), each
+with one check removed or weakened (`MUTANTS`), and requires each to fail a case: 113 of 113. An emptied `MUTANTS`
+passes (`0 of 0`), so gates.sh holds floors on both counts, every mutant caught: at least 205 cases and 113 mutants
+since the re-pin (198 and 108 at bite 2). With five of the six new mutants deleted (a check's scratch copy), the
+self-test printed `ok (205 cases: …; 108 of 108 mutants caught`, which those floors refuse. A reviewed change to `SHAPE`
+or `L10_CROSSINGS` must also change the stand-in's sizes, the cases naming a crossing and the mutants quoting them. At
+the re-pin both were re-recorded, and the stand-in's sizes are the new ELF table's (`_CORE` and each single less it;
+their sum for `full` is 108,096 B, 22,976 under the line, against a real 55,152). Neither record now holds a print by a
+core, single or store set, so a shapes case that needs a recorded print or crossing gives its own. A crossing recorded
+and printed passes. One printed and recorded in `SHAPE` alone fails, and so does one printed while another set is
+recorded. With 109,000 B more static data in its core, `_Host` puts physiology and neuroscience over the line again, and
+`--check --targets elf` fails with 6 problems. New mutants: the never-rule dropped, the never-rule skipped where `SHAPE`
+records the advisory, `L10_CROSSINGS` given physiology, and `SHAPE` recording physiology, a pair or `full` as printing;
+each is caught (`SHAPE` recording a pair by one case only, `main`'s `--all --check` on elf, since a pair may print the
+advisory). The mutant that dropped neuroscience from the old record no longer applies and is gone. In a scratch copy of
+the tree with a 110,000-byte global added to the core, the real `--check --targets elf --sets
+core,instinct,physiology,neuroscience,store,full` failed with 7 problems: instinct, physiology and neuroscience two each
+(the rule and the shape), `full` one (the shape). An independent check's scratch faults were each caught by a gate step:
+a core grown by 108,220 B, so that physiology crosses on ELF alone and neuroscience on all three targets (`--check` on
+the three, 14 problems), a stale `SHAPE` row (`--check` and the self-test), `L10_CROSSINGS` left at the old two (the
+self-test alone, by design), pairs crossing with no single (`--all --check` on ELF, 5 problems, `bridges` and `full`
+among them, so the gate's sets catch it too), and a stale pair row (the self-test alone).
 
 **Cost.** The gate's 33 builds and runs: 41.9–56.3 s over fifteen real-tree runs (+39–53 % on §13's 107 s; 112.2 s once,
 at a load average of 14.8); ELF alone (`--ci`), 13.7–15.9 s over thirteen (32.5 s once, at 18.5). The self-test:
 5.3–5.5 s in nine real-tree runs (round 7's three at a load average of 1.8–3.3), 6.5–11.9 s in twelve at 10.7–18.6.
-`--all --check` (by hand, when a dependency's tag, the lock or the pin moves): 163.4 s and 167.8 s.
+`--all --check` (by hand, when a dependency's tag, the lock or the pin moves): 163.4 s and 167.8 s at bite 2;
+178.9 s, 177.5 s and an independent check's 184.4 s at the re-pin, at load averages of 0.5–1.4. At the re-pin the
+gate's 33 builds took 46.9 s and 46.8 s, and the self-test 5.7 s (four runs).
 
 **Not pinned.**
 - Sizes, counts and times beyond each single exceeding the core: an unused 4,000-byte global in the core passes.
@@ -1145,12 +1287,18 @@ at a load average of 14.8); ELF alone (`--ci`), 13.7–15.9 s over thirteen (32.
   takes; the binaries' contents beyond their sections.
 - The advisory's hint line; ELF's eliminated count against the NOPed count; aarch64's string pool (cycc prints no stats
   there); real Windows and aarch64 hardware, and CI's wine.
-- How row 14 took its figures (357,600 B against 357,664, 403 KB, 1.58 s); why bhava's core adds 8 B less static data in
-  `bridges` (47,352 B) than alone (47,360); why six bayan-using singles failed in one run at round 3 with `cyrius.lock
-  and the pinned stdlib snapshot DISAGREE` (concurrent cyrius runs; retries clean).
+- How row 14 took its figures (357,600 B against 357,664, 403 KB, 1.58 s); why, at bite 2's tags, bhava's core added 8 B
+  less static data in `bridges` (47,352 B) than alone (47,360) (at the re-pin it adds 544 B in both); why six
+  bayan-using singles failed in one run at round 3 with `cyrius.lock and the pinned stdlib snapshot DISAGREE`
+  (concurrent cyrius runs; retries clean).
 - `Host`'s methods, which only real runs reach; a weakening no mutant models: 4 of 28 and 3 of 31 further mutants by two
   verifiers survive (three in `Host`, `cyrius --version`'s environment, an untimed build, two with no reachable effect).
 - `_Host`'s model (held to real logs by hand), the table (read by no check) and the self-test's own cases (reviewed).
+- Why aarch64's string pool (`.rodata`) is 75 B smaller than ELF's in the 28 sets with instinct, physiology,
+  neuroscience or store, and PE's `string_data` 9 B smaller than ELF's in the 9 sets with store (measured at the re-pin;
+  bite 2's table recorded ELF's strings only).
+- `--no-dce` at the re-pin (the self-test's DCE-off logs are 2026-12-08's); that the tables are stored once (measured,
+  above, but held by no gate).
 - The summary's case count adds each group's declared size: declared one too many, it printed `ok (199 cases` with 198
   run, and the floors passed it. A `MUTANTS` row modelling a stronger fault than its name says passes too.
 - A `parse` honouring help only among the first two arguments, only last, anywhere before its loop, or after its later
@@ -1495,19 +1643,25 @@ version. **Cost** (three interleaved runs, load average 1.9 to 4.4): `--check` 0
 
 ## 15. Not yet measured
 
-Probes P4–P7 (M0 part 3b, bite 3): JSON (P4), Unicode (P5's Python half runs from M0 part 2c, §11: `text_ref.py
---agree`; its Cyrius half comes with `ucd.cyr` and `text.cyr` at M1b), the f32 drift (P6, its table into ADR 012) and
-the cost of the library paths and the eight primitives (P7; §5 has only the cost of the NaN test). Class F (1) of each
-module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI workflow is measured on its first
-run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3, §14.7, §14.9).
+Probes P4–P7 (M0 part 3b, bite 3, the next step after the sibling re-pin; part 3c's upstream drafts for cyrius and the
+stdlib, then M1a, follow it): JSON (P4), Unicode (P5's Python half runs from M0 part 2c, §11: `text_ref.py --agree`; its
+Cyrius half comes with `ucd.cyr` and `text.cyr` at M1b), the f32 drift (P6, its table into ADR 012) and the cost of the
+library paths and the eight primitives (P7; §5 has only the A/B costs of the NaN test and of its removal at the re-pin).
+Class F (1) of each module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI workflow is
+measured on its first run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3, §14.7, §14.9).
 
-**Pending: the sibling re-pin**, the next step after bite 2's commit. The siblings' repairs are released
-(dependency-watch.md, "Sibling repairs"), but cyrius.cyml and cyrius.lock still pin the old tags, so every bundle figure
-in §14.6 and §14.7 is the old tags', and P9 holds its two single-bridge crossings (core plus physiology, core plus
-neuroscience) as recorded L10 exceptions. The re-pin bumps the tags and `vendor_crmath.py`'s `KIMIYA_TAG`, re-vendors
-every feature, re-runs P12 and P9's `--all --check`, re-records P9's `SHAPE` and `L10_CROSSINGS`, and drops ADR 010
-Decision 5's signaling-NaN wrappers (§5); none of that is measured yet. tanmatra 2.1.0's `TmTimeContext` and
-`TmSimulationClock`, the TimeContext and SimulationClock P12 does not call (§14.6), come with it.
+**The sibling re-pin** (M0 part 3b, 2026-12-09) is done and measured, in the working tree after bite 2's commit
+(9bfabfc), uncommitted at this writing and to be committed as its own change. Every sibling release is pinned where
+bhava pins it: kimiya 2.0.2 in `vendor_crmath.py`'s `KIMIYA_TAG`, and jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira
+2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0 in cyrius.cyml and cyrius.lock, with lib/ re-vendored with every
+feature (patra stays 1.16.6); pramana 2.0.2 and ushma 2.0.1 reach bhava only through the siblings that copy from them.
+The math part is done (§2, §5): kimiya 2.0.2's tables are `const` literals, ADR 010 Decision 5's signaling-NaN tests are
+gone from the five f64 names, and `_bhv_cr_powf` keeps its binary32 test. P12 calls tanmatra 2.1.0's `TmTimeContext` and
+`TmSimulationClock` (§14.6). P9's `SHAPE` and `L10_CROSSINGS` are re-recorded, and no P9 set prints the static-data
+advisory (§14.7). §14.6's and §14.7's sizes and P9's records are the re-pin's; the figures they mark as bite 2's are the
+old tags'. Not re-measured at the re-pin: the full `cr_verify.py` run (§5; `--quick` passes), P9's `--no-dce` (§14.7)
+and `p12_matrix.py` (the toolchain pin did not move). gates.sh holds P9's self-test to the re-pin's counts (§14.7), and
+CI fetches kimiya 2.0.2, held to `KIMIYA_TAG` by a gates.sh step (§13).
 
 **Pending: the toolchain pin move** past 6.7.18, scheduled. It stops P12's gate step by design (`TOOLCHAIN`, §14.6)
 until §14.6's re-arm procedure re-measures the name check's rules at the new release.

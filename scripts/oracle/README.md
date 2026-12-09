@@ -23,7 +23,7 @@ python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against
 python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (267 checks)
 python3 -I -B scripts/oracle/rustsrc.py --report .   # what the readers find in the spec
 python3 -I -B scripts/oracle/golden.py               # format 1's codec self-test (61 checks)
-python3 -I -B scripts/vendor_crmath.py --check       # src/crmath*.cyr against kimiya's 2.0.1 tag
+python3 -I -B scripts/vendor_crmath.py --check       # src/crmath*.cyr against kimiya's 2.0.2 tag
 cyrius test tests/parity.tcyr                        # the replay (also --bounds, --aarch64, --win)
 ```
 
@@ -109,7 +109,7 @@ comment records the release that wrote them, and the self-check line names the h
 | `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). From M0 part 2b also the inventories the surface-parity tool, the Rust-test ledger and the bench record need (every public item with its normalized signature, every unit, integration and doc test, every bench id, 2.1.0's bench runs). From M0 part 2c the text and time sites (below). Each reader of `rust-old/` is a spec fact (D17) that answers from `spec_facts.txt`. `SPEC_FACTS` freezes the spec's counts. Its self-test has 267 checks |
 | `spec_facts.py` | The spec's facts (D17, below): the fact machinery (jivanu 2.0.2's `spec.py`, with domains, a codec exact for NaN and signed zero, a whole-record `--freeze`, a guard on every read of `rust-old/`, and a `--check` that runs the tools without `rust-old/`). Its self-test has 72 checks |
 | `spec_facts.txt` | The record: 380 facts from 32 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
-| `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the vendored binary64 `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (full, fast and accurate paths), the f64 tier's `_bhv64_cr_*`, and the binary32 `_bhv_cr_expf`, `_logf` and `_powf` with their narrowing and midpoint tie-break, on x86_64 ELF, aarch64 and PE. NaN payloads and the vendored code's signaling-NaN results are reported, not gated; the f64 tier's names and the binary32 functions must return quiet NaNs (gated). glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
+| `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the vendored binary64 `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (full, fast and accurate paths), the f64 tier's `_bhv64_cr_*`, and the binary32 `_bhv_cr_expf`, `_logf` and `_powf` with their narrowing and midpoint tie-break, on x86_64 ELF, aarch64 and PE. Every NaN result must be a quiet one, in every region (gated); NaN payloads that differ between targets are reported, not gated. glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
 | `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 739 checks |
 | `gen.py` | The generator: each module's input vectors, the accurate outputs in both tiers, and the generated files. It holds the Python models of Rust 1.100's exact operations, which its self-check holds to probe P1's checklist values and glibc's signaling-NaN pow (91 checks) |
 | `midpoints32.tsv` | Probe P2's list of the binary32 midpoint arguments, with provenance comments (below). `gen.py` checks every column against MPFR on every run |
@@ -348,13 +348,14 @@ A seed draws the same arguments on every host: the generators' powers and logari
 
 What fails the run (exit 1): a result that is not correctly rounded; a fast result that differs from the full one; a
 disagreement in the midpoint test or the plain narrowing; a P2 row not as `midpoints32.tsv` says; a bit or a flag that
-differs between targets; a listed worst case that is not within 2^-40 ulp; a signaling NaN from `_bhv64_cr_*`,
-`_bhv_cr_expf`, `_logf` or `_powf` (every NaN result of those must be quiet); a failing self-check. Reported, not
-gated:
+differs between targets; a listed worst case that is not within 2^-40 ulp; a signaling NaN result in any region (every
+NaN result must be quiet: `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, and since kimiya 2.0.2 also the
+vendored `_bhv_km_cr_*` with their fast and accurate paths and the binary64 each binary32 function narrows; kimiya
+2.0.1 returned a signaling argument as it was, so the sweep counted the vendored names' 252 a target and did not gate
+them); a failing self-check. Reported, not gated:
 - a NaN whose payload or sign differs between targets: `x + y` of a quiet and a signaling NaN, in pow's and powf's
-  sNaN branch, keeps x86's first operand and aarch64's quieted second;
-- the vendored `_bhv_km_cr_*` code's signaling-NaN results (kimiya returns a signaling argument as it is; no module
-  calls those names);
+  sNaN branch, keeps x86's first operand and aarch64's quieted second (7 pairs per region in `--quick`: pow's full,
+  fast, accurate and f64-tier regions and powf, 35 in all);
 - glibc's results on the special values, hard cases and worst cases (through `libm_model.call_bits`).
 
 Results are read from the driver's result file, which ends in a trailer and must have its exact size, never from

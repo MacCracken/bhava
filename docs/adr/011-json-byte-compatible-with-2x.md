@@ -354,7 +354,10 @@ and writes f64 text.
     M11's bench twins give bhava's numbers.
 - **Neutral**
   - tanmatra's `TimeContext` and `SimulationClock` JSON (round-tripped by `atomic_time.rs`'s tests, lines 364–373)
-    comes from tanmatra 2.1's codecs or from the `BhvTimeContext` stand-in (D11, L8), not from this ADR.
+    comes from tanmatra 2.1's codecs or from the `BhvTimeContext` stand-in (D11, L8), not from this ADR. *(2026-12-09,
+    the sibling re-pin: bhava pins tanmatra 2.1.0, which ships both types with no JSON codec (its ADR 0008, decision
+    3), and no stand-in is written, so the two round-trip tests (lines 361–375; the first text said 364–373) need a
+    codec of bhava's own at M10, ADR 009 row 27. How that codec relates to this ADR is decided then.)*
   - Numbers read as the nearest value, so a text 2.1.0 misreads loads differently in 3.0 (Decision 3, ADR 009 row 31).
     Where it does, 3.0 has the value the text names.
   - When the pin moves, `JSON_OPT_KEEP_DUPLICATES` can retire ADR 009 row 19, and 1.11.2's own strings and numbers can

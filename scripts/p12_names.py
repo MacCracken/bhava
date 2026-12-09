@@ -90,8 +90,8 @@ import sys
 import tomllib
 
 # Bundle pairs whose conflicting names are accepted: (name, bundle, bundle, what was measured, why it is harmless or
-# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.0.1, bodh 2.0.1, sangha 2.0.1, sharira 2.1.1,
-# jivanu 2.0.2, mastishk 2.0.1, tanmatra 2.0.2, patra 1.16.6) no two bundles share a name.
+# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
+# jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6) no two bundles share a name.
 ALLOWED = []
 
 # The cyrius release whose preprocessor, lexer and top-level parser this reads sources as: every rule here and every

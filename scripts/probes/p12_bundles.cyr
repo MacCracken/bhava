@@ -8,20 +8,24 @@
 #
 # It names every sibling item 2.1.0's bridge modules name outside their test modules (rust-old/src/compat.rs for
 # jantu, psychology.rs for bodh, sociology.rs for sangha, physiology.rs for sharira, microbiology.rs for jivanu,
-# neuroscience.rs for mastishk, read as text): it calls each sibling function, constructor and method a bridge body
-# calls (jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4: 34 calls), reads or writes each struct field a body names
-# (52), and prints each enum member a body names (41), the two bodh members only the doc examples name
-# (BasicEmotion::Happiness, AttributionType::External), and sangha's DUNBAR_LAYERS. A call takes the bridge's doc
-# example's inputs, the first call of the example where it has several, as the bridge hands them to the sibling (its
-# clamps, which leave these inputs unchanged, and its f32-to-f64 widenings, applied); where a body maps its input to
-# several members (regulation_effectiveness), each is called. A line's label says what it was given.
-# atomic_time.rs (tanmatra) calls only TimeContext's effective_elapsed_s, multiplier, is_paused and
-# is_real_time, and tanmatra 2.0.2 does not port TimeContext (its roadmap defers it, with SimulationClock, until bhava
-# ports: tanmatra/docs/development/roadmap.md), so P12-07 calls two of tanmatra's own bridge functions instead and the
-# bundle is linked and run all the same. For patra it makes the calls ADR 013's BhvPatraStore makes (decisions 5 and 7:
-# patra_initialized, patra_init, a bound INSERT inside patra_begin / patra_commit, a bound SELECT). So the gate fails
-# when a vendored bundle stops composing with another or with bhava's names, when a sibling item the bridges name is
-# renamed or dropped (the build fails on the missing name), or when a call returns other bits on one target.
+# neuroscience.rs for mastishk, atomic_time.rs for tanmatra, read as text): it calls each sibling function, constructor
+# and method a bridge body calls (jantu 3, bodh 11, sangha 15, sharira 1, jivanu 4, tanmatra 4: 38 calls), reads or
+# writes each struct field a body names (52), and prints each enum member a body names (41), the two bodh members only
+# the doc examples name (BasicEmotion::Happiness, AttributionType::External), and sangha's DUNBAR_LAYERS. A call takes
+# the bridge's doc example's inputs, the first call of the example where it has several, as the bridge hands them to the
+# sibling (its clamps, which leave these inputs unchanged, and its f32-to-f64 widenings, applied); where a body maps its
+# input to several members (regulation_effectiveness), each is called. A line's label says what it was given.
+# atomic_time.rs's bodies call TimeContext's effective_elapsed_s, multiplier, is_paused and is_real_time. Its doc
+# examples, tests and benches build contexts with TimeContext::real_time and from_simulation_clock and clocks with
+# SimulationClock::new, set_multiplier, pause and resume, and its tests call TimeContext::tai_seconds and
+# SimulationClock::simulation_time. tanmatra 2.1.0 ports both types as TmTimeContext and TmSimulationClock (its
+# src/clock.cyr and ADR 0008), so P12-07 calls all twelve: each constructor, clock method and tai_seconds on the first
+# input the spec gives it (resume, simulation_time and tai_seconds appear in no doc example, so a test's), and the five
+# accessors on each of the four contexts the doc examples and resume's test build. For patra it makes the calls ADR
+# 013's BhvPatraStore makes (decisions 5 and 7: patra_initialized, patra_init, a bound INSERT inside patra_begin /
+# patra_commit, a bound SELECT). So the gate fails when a vendored bundle stops composing with another or with bhava's
+# names, when a sibling item the bridges name is renamed or dropped (the build fails on the missing name), or when a
+# call returns other bits on one target.
 # scripts/p12_names.py checks the names behind it (§14.6). No value is held to a model: the bridges' rows against their
 # Python models are M10's.
 #
@@ -30,37 +34,42 @@
 # members. A value is one or more of: `f64 0x<16 hex digits> ...` or `f32 0x<8 hex digits> ...` (bit patterns),
 # `int <signed decimal> ...` (codes, indices, flags or enum members, in the order <what> names them), `ok` or
 # `err int <code>` before a Result's payload, and `text "<bytes>"`. The groups:
-#   P12-01  jantu 2.0.1 (compat.rs): HierarchyPosition::value, dominant_instinct, StimulusResponse::response_multiplier;
+#   P12-01  jantu 2.0.2 (compat.rs): HierarchyPosition::value, dominant_instinct, StimulusResponse::response_multiplier;
 #           the fields Instinct's priority and instinct_type, StressState's acute, chronic and resilience, MemoryTrace's
 #           valence and strength, BehavioralGenome's four genotypes, Signal's intensity, honesty and function; and the
 #           ThreatResponse, InstinctType, contagion EmotionalState and SignalFunction members the bridge matches;
-#   P12-02  bodh 2.0.1 (psychology.rs): Affect::new and its fields, classify_emotion, appraise (AppraisalDimensions'
+#   P12-02  bodh 2.0.2 (psychology.rs): Affect::new and its fields, classify_emotion, appraise (AppraisalDimensions'
 #           five fields), RegulationStrategy::effectiveness of its three members, cronbachs_alpha,
 #           base_level_activation (ChunkHistory), retrieval_probability (noise 0.4, as the bridge passes),
 #           cognitive_load, yerkes_dodson, mood_congruent_bias (weight 0.5) and kelley_attribution (CovariationInfo);
 #           02.03 and 02.15 print BasicEmotion::Happiness and AttributionType::External beside the results the doc
 #           examples match them with;
-#   P12-03  sangha 2.0.1 (sociology.rs): EmotionalState::new, HatfieldConfig::new, hatfield_contagion_step and the
+#   P12-03  sangha 2.0.2 (sociology.rs): EmotionalState::new, HatfieldConfig::new, hatfield_contagion_step and the
 #           states' valence, mood_propagation, contagion_threshold, SocialNetwork::new, add_edge,
 #           clustering_coefficient, DUNBAR_LAYERS, conformity_threshold, social_proof_weight, social_loafing,
 #           groupthink_risk, the AggregationMethod members, wisdom_of_crowds, CoalitionGame::new, shapley_value and its
 #           values; an adjacency list is an SngAdjacency, built with sng_adjacency_new and sng_adjacency_push;
-#   P12-04  sharira 2.1.1 (physiology.rs): bridge::body_mass_to_bmr and the GaitType members gait_emotional_valence
+#   P12-04  sharira 2.1.2 (physiology.rs): bridge::body_mass_to_bmr and the GaitType members gait_emotional_valence
 #           matches;
-#   P12-05  jivanu 2.0.2 (microbiology.rs): r_naught, herd_immunity_threshold, cardinal_temperature and emax_model;
-#   P12-06  mastishk 2.0.1 (neuroscience.rs): brain_mood_modifiers(&BrainState::default()), every doc example's call,
+#   P12-05  jivanu 2.0.3 (microbiology.rs): r_naught, herd_immunity_threshold, cardinal_temperature and emax_model;
+#   P12-06  mastishk 2.0.2 (neuroscience.rs): brain_mood_modifiers(&BrainState::default()), every doc example's call,
 #           and each of the 24 BrainMoodEffect fields the bridge reads (of its 28; it does not read burnout,
 #           action_drive, habit_level or motor_quality);
-#   P12-07  tanmatra 2.0.2: utc_date_to_tai_offset and tai_to_utc_seconds, in place of TimeContext (above);
+#   P12-07  tanmatra 2.1.0 (atomic_time.rs): utc_date_to_tai_offset and tai_to_utc_seconds (07.01 and 07.02, kept
+#           from tanmatra 2.0.2, which had no TimeContext); the TmTimeContextKind members; TimeContext::real_time,
+#           SimulationClock::new, set_multiplier, pause and resume and TimeContext::from_simulation_clock, a context
+#           printed as its kind and three fields and a clock as its three fields, the forms tanmatra's golden corpus
+#           writes (ADR 0008); effective_elapsed_s, multiplier, tai_seconds, is_paused and is_real_time on each
+#           context; simulation_time; and tai_seconds on the serde test's context;
 #   P12-08  patra 1.16.6 (ADR 013): one profile document saved and loaded through a store file,
 #           build/probes/p12_bundles.patra, removed first and last; no line prints a handle (an address);
 #   P12-09  bhava's math layer in the same program: _bhv_cr_expf and _bhv64_cr_exp.
-# The build prints one warning on every target, the compiler's advisory `warning: large static data (<N> bytes)`: the
-# eight bundles' static data passes cyrius 6.7.18's line of 131,072 bytes (`_warn_large_static`,
-# src/frontend/parse/fn/def.cyr at the tag), as [lib.full]'s will (plan §1.2 row 14, L10), and CLAUDE.md accepts it in
-# [lib.full] builds only. run.sh takes this probe for one, its .features naming every feature, so it lets that one line
-# pass, counts any other warning, and prints N, each target's own (measured at M0 part 3b: §14.6). bhava's math layer
-# with physiology alone, or with neuroscience alone, passes the line too (§14.6).
+# The build prints no warning on any target. The siblings hold kimiya's correctly rounded tables as const string
+# literals (kimiya 2.0.2), which are no static data, so the program's static data stays under cyrius 6.7.18's line of
+# 131,072 bytes (`_warn_large_static`, src/frontend/parse/fn/def.cyr at the tag) and the compiler's advisory `warning:
+# large static data (<N> bytes)` does not print (each target's static data: §14.6). run.sh takes this probe for a
+# [lib.full] build, its .features naming every feature, so it would let one advisory line pass (CLAUDE.md accepts the
+# advisory in [lib.full] builds only) and print its N; it counts any other warning.
 #
 #   bash scripts/probes/run.sh p12_bundles       # the three targets, one at a time, against p12_bundles.expected
 #   cyrius deps --features instinct,psychology,sociology,physiology,microbiology,neuroscience,atomic_time,store
@@ -779,15 +788,109 @@ fn _bhv_p12_mastishk(): i64 {
     return 0;
 }
 
-# ── P12-07: tanmatra (atomic_time.rs's TimeContext is not in tanmatra 2.0.2; the header) ──
+# ── P12-07: tanmatra (atomic_time.rs) ──
 
-# Two functions of tanmatra's own bridge module, in place of the TimeContext calls the bundle does not have.
+# One line: a TmSimulationClock's origin_tai_s, accumulated_s and multiplier, as tanmatra's golden corpus writes it.
+fn _bhv_p12_line_clock(g, n, who, what, c: *TmSimulationClock): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_f64(c.origin_tai_s);
+    _bhv_p12_more_f64(c.accumulated_s);
+    _bhv_p12_more_f64(c.multiplier);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: a TmTimeContext's kind, then its tai_seconds, sim_elapsed_s and multiplier fields, as tanmatra's golden
+# corpus writes a context (a field the kind lacks is +0.0).
+fn _bhv_p12_line_ctx(g, n, who, what, x: *TmTimeContext): i64 {
+    _bhv_p12_open(g, n, who, what);
+    _bhv_p12_int(x.kind);
+    _bhv_p12_f64(x.tai_seconds);
+    _bhv_p12_more_f64(x.sim_elapsed_s);
+    _bhv_p12_more_f64(x.multiplier);
+    _bhv_p12_close();
+    return 0;
+}
+
+# One line: x's effective_elapsed_s, multiplier and tai_seconds, then its is_paused and is_real_time, the four calls
+# atomic_time.rs's bodies make and the one its tests make.
+fn _bhv_p12_line_ctx_calls(g, n, who, x: *TmTimeContext): i64 {
+    var e: f64 = TmTimeContext_effective_elapsed_s(x);
+    var m: f64 = TmTimeContext_multiplier(x);
+    var t: f64 = TmTimeContext_tai_seconds(x);
+    var p = TmTimeContext_is_paused(x);
+    var r = TmTimeContext_is_real_time(x);
+    _bhv_p12_open(g, n, who, "its effective_elapsed_s, multiplier, tai_seconds, is_paused and is_real_time");
+    _bhv_p12_f64(e);
+    _bhv_p12_more_f64(m);
+    _bhv_p12_more_f64(t);
+    _bhv_p12_int(p);
+    _bhv_p12_more_int(r);
+    _bhv_p12_close();
+    return 0;
+}
+
+# Two functions of tanmatra's own bridge module (07.01, 07.02, kept from tanmatra 2.0.2, which had no TimeContext), then
+# every TimeContext and SimulationClock item atomic_time.rs names, each on the first input the spec gives it. From 07.04
+# on every value is exact: the inputs are small integers, so simulation_time's `accumulated + multiplier × (current −
+# origin)` rounds nowhere in binary64, and an accessor returns a field, 1.0 or 0.0 by kind. The 16 lines were
+# computed from those formulas in Python, and 11 of them are also rows of tanmatra 2.1.0's golden corpus
+# (tests/golden/bridge.tsv; §14.6). 07.03's members are ADR 0008's.
 fn _bhv_p12_tanmatra(): i64 {
     var who = "tanmatra";
     _bhv_p12_line_int(7, 1, who, "utc_date_to_tai_offset(2026, 12)", utc_date_to_tai_offset(2026, 12));
     var tai: f64 = 2172268837.0;
     var utc: f64 = tai_to_utc_seconds(tai, 2026, 12);
     _bhv_p12_line_f64(7, 2, who, "tai_to_utc_seconds(2172268837, 2026, 12)", utc);
+
+    # The kinds the context lines print.
+    var k: i64[3];
+    k[0] = TM_TIME_CONTEXT_REAL_TIME;
+    k[1] = TM_TIME_CONTEXT_SIMULATED;
+    k[2] = TM_TIME_CONTEXT_PAUSED;
+    _bhv_p12_line_ints(7, 3, who, "TM_TIME_CONTEXT_{REAL_TIME, SIMULATED, PAUSED}", &k, 3);
+
+    # The module's doc example: TimeContext::real_time(3600.0).
+    var rt: TmTimeContext = TmTimeContext_real_time(3600.0);
+    _bhv_p12_line_ctx(7, 4, who, "TmTimeContext_real_time(3600)", &rt);
+    _bhv_p12_line_ctx_calls(7, 5, who, &rt);
+
+    # growth_rate_scale's doc example: SimulationClock::new(0.0).set_multiplier(0.0, 5.0), at TAI 10.
+    var c0: TmSimulationClock = TmSimulationClock_new(0.0);
+    _bhv_p12_line_clock(7, 6, who, "TmSimulationClock_new(0)", &c0);
+    var c5: TmSimulationClock = TmSimulationClock_set_multiplier(&c0, 0.0, 5.0);
+    _bhv_p12_line_clock(7, 7, who, "TmSimulationClock_set_multiplier(that, 0, 5)", &c5);
+    var sim: TmTimeContext = TmTimeContext_from_simulation_clock(&c5, 10.0);
+    _bhv_p12_line_ctx(7, 8, who, "TmTimeContext_from_simulation_clock(that, 10)", &sim);
+    _bhv_p12_line_ctx_calls(7, 9, who, &sim);
+
+    # The same example's paused clock: SimulationClock::new(0.0).pause(0.0), at TAI 10.
+    var p0: TmSimulationClock = TmSimulationClock_pause(&c0, 0.0);
+    _bhv_p12_line_clock(7, 10, who, "TmSimulationClock_pause(new(0), 0)", &p0);
+    var pc: TmTimeContext = TmTimeContext_from_simulation_clock(&p0, 10.0);
+    _bhv_p12_line_ctx(7, 11, who, "TmTimeContext_from_simulation_clock(that, 10)", &pc);
+    _bhv_p12_line_ctx_calls(7, 12, who, &pc);
+
+    # delta_seconds_across_pause_boundary, the one call of resume: new(0.0).pause(150.0).resume(200.0), at TAI 210.
+    var p150: TmSimulationClock = TmSimulationClock_pause(&c0, 150.0);
+    _bhv_p12_line_clock(7, 13, who, "TmSimulationClock_pause(new(0), 150)", &p150);
+    var r200: TmSimulationClock = TmSimulationClock_resume(&p150, 200.0);
+    _bhv_p12_line_clock(7, 14, who, "TmSimulationClock_resume(that, 200)", &r200);
+    var later: TmTimeContext = TmTimeContext_from_simulation_clock(&r200, 210.0);
+    _bhv_p12_line_ctx(7, 15, who, "TmTimeContext_from_simulation_clock(that, 210)", &later);
+    _bhv_p12_line_ctx_calls(7, 16, who, &later);
+
+    # serde_roundtrip_simulation_clock, the one call of simulation_time: new(100.0).set_multiplier(100.0, 5.0), at 200.
+    var c100: TmSimulationClock = TmSimulationClock_new(100.0);
+    var s100: TmSimulationClock = TmSimulationClock_set_multiplier(&c100, 100.0, 5.0);
+    _bhv_p12_line_clock(7, 17, who, "TmSimulationClock_set_multiplier(new(100), 100, 5)", &s100);
+    var st: f64 = TmSimulationClock_simulation_time(&s100, 200.0);
+    _bhv_p12_line_f64(7, 18, who, "TmSimulationClock_simulation_time(that, 200)", st);
+
+    # serde_roundtrip_time_context, tai_seconds's first call: TimeContext::real_time(12345.0).
+    var r12: TmTimeContext = TmTimeContext_real_time(12345.0);
+    var t12: f64 = TmTimeContext_tai_seconds(&r12);
+    _bhv_p12_line_f64(7, 19, who, "TmTimeContext_tai_seconds(TmTimeContext_real_time(12345))", t12);
     return 0;
 }
 

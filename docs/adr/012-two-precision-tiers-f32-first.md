@@ -41,6 +41,13 @@ tag):
 - mastishk changed precision: 1.3.0 kept its state, parameters and `dt` in f32 and gave bhava f64 bridge outputs;
   2.0 is f64 throughout (`mastishk/docs/adr/005-f64-everywhere.md`).
 
+*(2026-12-09, M0 part 3b's sibling re-pin: bhava now pins jantu 2.0.2, sharira 2.1.2, bodh 2.0.2, sangha 2.0.2,
+jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0. Read at those tags, the precisions above hold: sangha's, jivanu's
+and tanmatra's `src/` declare no `f32`, and mastishk's names it only in comments; bodh's `f32` declarations sit in
+the same files, as many in each, as at 2.0.1; jantu's bundle defines no `jnt64_` function, and jantu 2.1.0 is still
+unreleased; sharira 2.1.2 still carries `src/f64/`, and its two `body_mass_to_bmr` lines Decision 7 cites are where
+it cites them. Decision 7's table names the tags of 2026-12-07; its crossings are those at the new tags too.)*
+
 Among the consumers, agnosai scores in f64 (`agnosai/src/orchestrator/scoring.cyr`), and secureyeoman stays on
 crates.io 2.x (D19).
 
@@ -87,12 +94,12 @@ and integer constants are shared by both, and so is every file that holds no sin
    `BHV_*` float constants (D4). It keeps 2.1.0's types, its f64 islands included.
    - Every operation is correctly rounded to the precision it runs in (D1): every f32 one to binary32 and every f64
      one to binary64, in 2.1.0's operation order (plan §3's method).
-   - Every transcendental is correctly rounded at its operand's precision (ADR 010). The binary64 set is kimiya
-     2.0.1's `exp`, `ln`, `pow`, `sin` and `cos`, copied from kimiya's tag by bhava's copy of sharira 2.1.1's
-     `vendor_crmath.py` (ADR 010 Decision 2). `crf32.cyr`, sharira 2.1.1's narrowing layer, narrows `exp`, `ln` and
-     `pow` to binary32; `sin` and `cos`, which 2.1.0 calls only in f64, stay binary64 (ADR 010 Decision 3). The
-     pinned ganita 1.2.15 has no correctly rounded tier; ganita 1.3.0's opt-in tier is the release that would retire
-     the vendored set once the pin moves (L1).
+   - Every transcendental is correctly rounded at its operand's precision (ADR 010). The binary64 set is kimiya 2.0.2's
+     (2.0.1's until M0 part 3b's re-pin) `exp`, `ln`, `pow`, `sin` and `cos`, copied from kimiya's tag by bhava's copy
+     of sharira 2.1.1's `vendor_crmath.py` (ADR 010 Decision 2). `crf32.cyr`, sharira 2.1.1's narrowing layer, narrows
+     `exp`, `ln` and `pow` to binary32; `sin` and `cos`, which 2.1.0 calls only in f64, stay binary64 (ADR 010 Decision
+     3). The pinned ganita 1.2.15 has no correctly rounded tier; ganita 1.3.0's opt-in tier is the release that would
+     retire the vendored set once the pin moves (L1).
    - Its JSON is byte-compatible with 2.x documents both ways, for every value its reader keeps (D6; ADR 011,
      Decision 4). A number reads as the nearest binary32 of its text (binary64 for an f64-island field), which differs
      from 2.1.0 only on texts serde_json 1.0.154's default parse misreads (ADR 009 row 31). For an f32 field every text

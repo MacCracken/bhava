@@ -54,8 +54,9 @@ must never print it (plan §1.2 row 14, L10). Every run, --check or not, fails (
   passes 131,072 bytes, with that count, and x86_64 ELF's `.rodata` must equal the compiler's string_data (the
   aarch64 compiler prints no stats).
 `--check` adds CLAUDE.md's rule and the table's shape. It fails when
-- the advisory prints for a set of class core, one or store, except the crossings L10_CROSSINGS records (a finding for
-  the maintainer, gated as it stands so that a change shows);
+- the advisory prints for a set of class core, one or store, except a crossing L10_CROSSINGS records (a finding for
+  the maintainer, gated as it stands so that a change shows; none is recorded since the sibling re-pin, so any such
+  set that prints it fails);
 - the table's shape changes: a set's advisory, on any target checked, is not the one SHAPE records (a set that starts
   or stops printing it), or SHAPE does not hold exactly one record of three for every set.
 Sizes, counts and times are recorded, not gated, beyond each single's exceeding the core: they move with every module
@@ -132,37 +133,43 @@ READY = "bhava ready\n"
 # The sets the gate runs (scripts/gates.sh): the core, each feature alone, the seven bridges and all eight.
 GATE = ("core",) + FEATURES + ("bridges", "full")
 
-# Each set's advisory on elf, aarch64 and win ('A' prints it, '-' does not), measured 2026-12-08 on cyrius 6.7.18 with
-# DCE on (cyrius.cyml [build] dce): the table's shape. A set that starts or stops printing it on a target fails
-# --check, which shows the change; the record is then updated by hand, after review, and with it the self-test's
-# stand-in sizes (_CORE, _ADDS: the new table's x86_64 ELF core and each single less it), the cases in _cases that name
-# a crossing or a set that does not cross, and the MUTANTS rows that quote SHAPE or L10_CROSSINGS.
+# Each set's advisory on elf, aarch64 and win ('A' prints it, '-' does not), measured 2026-12-09 on cyrius 6.7.18 with
+# DCE on (cyrius.cyml [build] dce), at the sibling re-pin (jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
+# jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6; bhava's own tables from kimiya 2.0.2): the table's
+# shape. No set prints it on any target, `full` included: kimiya 2.0.2's tables are `const` string literals, which the
+# advisory does not count. (Measured 2026-12-08 at the old tags, 23 of the 39 sets printed it on all three targets,
+# among them physiology and neuroscience alone.) A set that starts or stops printing it on a target fails --check,
+# which shows the change; the record is then updated by hand, after review, and with it the self-test's stand-in sizes
+# (_CORE, _ADDS: the new table's x86_64 ELF core and each single less it), the cases in _cases that name a crossing or
+# a set that does or does not print, and the MUTANTS rows that quote SHAPE or L10_CROSSINGS.
 SHAPE = {
     "core": "---",
-    "instinct": "---", "psychology": "---", "sociology": "---", "physiology": "AAA", "microbiology": "---",
-    "neuroscience": "AAA", "atomic_time": "---", "store": "---",
-    "instinct+psychology": "AAA", "instinct+sociology": "AAA", "instinct+physiology": "AAA",
-    "instinct+microbiology": "AAA", "instinct+neuroscience": "AAA", "instinct+atomic_time": "---",
+    "instinct": "---", "psychology": "---", "sociology": "---", "physiology": "---", "microbiology": "---",
+    "neuroscience": "---", "atomic_time": "---", "store": "---",
+    "instinct+psychology": "---", "instinct+sociology": "---", "instinct+physiology": "---",
+    "instinct+microbiology": "---", "instinct+neuroscience": "---", "instinct+atomic_time": "---",
     "instinct+store": "---",
-    "psychology+sociology": "AAA", "psychology+physiology": "AAA", "psychology+microbiology": "AAA",
-    "psychology+neuroscience": "AAA", "psychology+atomic_time": "---", "psychology+store": "---",
-    "sociology+physiology": "AAA", "sociology+microbiology": "AAA", "sociology+neuroscience": "AAA",
+    "psychology+sociology": "---", "psychology+physiology": "---", "psychology+microbiology": "---",
+    "psychology+neuroscience": "---", "psychology+atomic_time": "---", "psychology+store": "---",
+    "sociology+physiology": "---", "sociology+microbiology": "---", "sociology+neuroscience": "---",
     "sociology+atomic_time": "---", "sociology+store": "---",
-    "physiology+microbiology": "AAA", "physiology+neuroscience": "AAA", "physiology+atomic_time": "AAA",
-    "physiology+store": "AAA",
-    "microbiology+neuroscience": "AAA", "microbiology+atomic_time": "---", "microbiology+store": "---",
-    "neuroscience+atomic_time": "AAA", "neuroscience+store": "AAA",
+    "physiology+microbiology": "---", "physiology+neuroscience": "---", "physiology+atomic_time": "---",
+    "physiology+store": "---",
+    "microbiology+neuroscience": "---", "microbiology+atomic_time": "---", "microbiology+store": "---",
+    "neuroscience+atomic_time": "---", "neuroscience+store": "---",
     "atomic_time+store": "---",
-    "bridges": "AAA", "full": "AAA",
+    "bridges": "---", "full": "---",
 }
 
-# L10's finding (plan §1.2 row 14): the core plus `physiology` (sharira 2.1.1) and the core plus `neuroscience`
-# (mastishk 2.0.1) print the advisory on all three targets at M0, though CLAUDE.md says a bridge-only bundle never may.
-# Each sibling vendors kimiya's tables (L10); the counts and the margins are in port-parity.md §14's P9 section. They
-# go to the maintainer; until a decision, --check holds them exactly as SHAPE records them, and any other set of
-# class core, one or store that prints the advisory fails. A reviewed change here goes with SHAPE's, and changes the
-# self-test's stand-in sizes, cases and MUTANTS rows as SHAPE's comment says.
-L10_CROSSINGS = ("physiology", "neuroscience")
+# L10's crossings: the sets of class core, one or store that print the advisory, though CLAUDE.md says the core, a
+# bridge-only bundle and [lib.store] never may. Each is a finding for the maintainer (plan §1.2 row 14, L10); until a
+# decision, --check holds it exactly as SHAPE records it, and any other such set that prints the advisory fails. None
+# since the sibling re-pin (2026-12-09), so every such set that prints it fails --check. At M0 part 3b, bite 2
+# (2026-12-08), two were recorded: the core plus physiology (sharira 2.1.1, 137,480 B of static data on x86_64 ELF)
+# and the core plus neuroscience (mastishk 2.0.1, 132,952 B), each sibling's writable copy of kimiya 2.0.1's tables
+# beside bhava's; port-parity.md §14's P9 section has both tables. A reviewed change here goes with SHAPE's, and
+# changes the self-test's stand-in sizes, cases and MUTANTS rows as SHAPE's comment says.
+L10_CROSSINGS = ()
 
 
 def all_sets():
@@ -769,8 +776,8 @@ _DUP = ("compile src/main.cyr -> build/p9/instinct.elf [x86_64] warning:src/math
         "'jnt_error_name' (last definition wins; first defined in lib/jantu.cyr)\n")
 
 # cyrius.cyml's sections that P9 reads, as the tree writes them (comments and the other keys cut).
-_DEPS = (("jantu", "2.0.1"), ("bodh", "2.0.1"), ("sangha", "2.0.1"), ("sharira", "2.1.1"), ("jivanu", "2.0.2"),
-         ("mastishk", "2.0.1"), ("tanmatra", "2.0.2"), ("patra", "1.16.6"))
+_DEPS = (("jantu", "2.0.2"), ("bodh", "2.0.2"), ("sangha", "2.0.2"), ("sharira", "2.1.2"), ("jivanu", "2.0.3"),
+         ("mastishk", "2.0.2"), ("tanmatra", "2.1.0"), ("patra", "1.16.6"))
 _MANIFEST = ('[package]\nname = "bhava"\ncyrius = "6.7.18"\n\n[build]\nentry = "src/main.cyr"\ndce = true\n\n'
              '# stdlib leaves\n[deps]\nstdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", '
              '"chrono"]\n\n'
@@ -825,7 +832,7 @@ _MANIFESTS = [
     ("an unclosed modules array in [deps.jivanu] (it swallows [deps.mastishk])",
      [(_block("jivanu", "modules"), 'modules = ["dist/jivanu.cyr"')], 2),
     ("[deps.jivanu] renamed [deps.jivanu2]", [("[deps.jivanu]", "[deps.jivanu2]")], 1),
-    ("no [deps.sharira] block", [('[deps.sharira]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.1.1"\n'
+    ("no [deps.sharira] block", [('[deps.sharira]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.1.2"\n'
                                   + _block("sharira", "optional") + "\n\n", "")], 1),
     ("a feature added", [('store = ["patra"]', 'store = ["patra"]\nextra = ["jantu"]')], 1),
     ("instinct dropped from [features]", [('instinct = ["jantu"]\n', "")], 1),
@@ -865,12 +872,13 @@ def _pe(machine, secs, sig=b"PE\0\0"):
 
 
 # _Host's model of what bhava's core holds (static data, strings, code) and of what each feature adds to it (static
-# data, strings), in bytes: the x86_64 ELF table's core, and each single less the core (2026-12-08), the same on every
-# target. Added up, they put each of the 39 sets past the line exactly where SHAPE records 'A'.
-_CORE = (51224, 1601, 11424)
-_ADDS = {"instinct": (64304, 366968), "psychology": (46304, 365512), "sociology": (63936, 373910),
-         "physiology": (86256, 366908), "microbiology": (42080, 363584), "neuroscience": (81728, 368860),
-         "atomic_time": (12736, 624), "store": (13824, 1257)}
+# data, strings), in bytes: the x86_64 ELF table's core, and each single less the core (2026-12-09, at the sibling
+# re-pin), the same on every target. Added up, they put each of the 39 sets past the line exactly where SHAPE records
+# 'A': nowhere. The largest sum is `full`'s, 108,096 B, 22,976 under the line; the real build of `full` has 55,152 B.
+_CORE = (4408, 48399, 11424)
+_ADDS = {"instinct": (17496, 366968), "psychology": (6408, 371874), "sociology": (5792, 398513),
+         "physiology": (18496, 387831), "microbiology": (8544, 363584), "neuroscience": (20352, 383421),
+         "atomic_time": (12768, 624), "store": (13832, 1257)}
 
 
 class _Host:
@@ -1161,7 +1169,9 @@ def _cases(m):
         _case(fails, f"carries, {what}", one)
     group("carries", len(carry))
 
-    # check: SHAPE and L10_CROSSINGS against rows that print the advisory where a pattern says.
+    # check: SHAPE and L10_CROSSINGS against rows that print the advisory where a pattern says. Since the re-pin SHAPE
+    # records no set that prints it and L10_CROSSINGS no crossing, so a case that needs a recorded print or crossing
+    # gives its own SHAPE or crossings.
     def srows(pats, names=None):
         rows = []
         for name in names or pats:
@@ -1182,23 +1192,38 @@ def _cases(m):
               ("instinct prints on elf", lambda: srows(moved(instinct="A--")), None, None, 2),
               ("store prints on win", lambda: srows(moved(store="--A")), None, None, 2),
               ("core prints on aarch64", lambda: srows(moved(core="-A-")), None, None, 2),
-              ("physiology stops on win", lambda: srows(moved(physiology="AA-")), None, None, 1),
-              ("a pair stops on elf", lambda: srows(moved(**{"instinct+psychology": "-AA"})), None, None, 1),
+              ("physiology prints, as before the re-pin", lambda: srows(moved(physiology="AAA")), None, None, 6),
+              ("the core, each single and store print on elf", lambda: srows(moved(
+                  **{s: "A--" for s, c, _ in m.all_sets() if c in ("core", "one", "store")})), None, None, 18),
               ("a pair starts on aarch64", lambda: srows(moved(**{"instinct+atomic_time": "-A-"})), None, None, 1),
-              ("bridges stops", lambda: srows(moved(bridges="---")), None, None, 3),
-              ("a crossing moved to instinct", own, None, ("instinct", "neuroscience"), 3),
-              ("a crossing moved, SHAPE with it", own, lambda: moved(instinct="AAA", physiology="---"),
-               ("instinct", "neuroscience"), 9),
-              ("no crossing recorded", own, None, (), 6),
+              ("full prints", lambda: srows(moved(full="AAA")), None, None, 3),
+              ("full prints, as recorded", lambda: srows(moved(full="AAA")), lambda: moved(full="AAA"), None, 0),
+              ("a pair prints, as recorded", lambda: srows(moved(**{"physiology+neuroscience": "AAA"})),
+               lambda: moved(**{"physiology+neuroscience": "AAA"}), None, 0),
+              ("a recorded pair stops on elf", lambda: srows(moved(**{"instinct+psychology": "-AA"})),
+               lambda: moved(**{"instinct+psychology": "AAA"}), None, 1),
+              ("recorded bridges stop", own, lambda: moved(bridges="AAA"), None, 3),
+              ("a crossing recorded, and printed", lambda: srows(moved(physiology="AAA")),
+               lambda: moved(physiology="AAA"), ("physiology",), 0),
+              ("a crossing printed, recorded in SHAPE alone", lambda: srows(moved(physiology="AAA")),
+               lambda: moved(physiology="AAA"), None, 3),
+              ("a crossing printed, another recorded", lambda: srows(moved(physiology="AAA")),
+               lambda: moved(physiology="AAA"), ("neuroscience",), 3),
+              ("a recorded crossing stops on win", lambda: srows(moved(physiology="AA-")),
+               lambda: moved(physiology="AAA"), ("physiology",), 1),
+              ("a crossing moved, SHAPE with it", lambda: srows(moved(physiology="AAA")), lambda: moved(instinct="AAA"),
+               ("instinct",), 9),
               ("a set without a record", own, lambda: {k: v for k, v in m.SHAPE.items() if k != "store"}, None, 1),
               ("a record of no set", own, lambda: moved(nosuch="---"), None, 1),
               ("a record of two", own, lambda: moved(core="--"), None, 1),
               ("a record that differs by target", lambda: srows(moved(neuroscience="AA-")),
-               lambda: moved(neuroscience="AA-"), None, 0),
-              ("it, the advisory on win too", own, lambda: moved(neuroscience="AA-"), None, 1),
-              ("a failed build", lambda: [dict(r, size=None, advisory=None) for r in own()], None, None, 0),
-              ("the gate's sets on elf only", lambda: [r for r in srows(m.SHAPE, [s for s in m.SHAPE if "+" not in s])
-                                                       if r["target"] == "elf"], None, None, 0)]
+               lambda: moved(neuroscience="AA-"), ("neuroscience",), 0),
+              ("it, the advisory on win too", lambda: srows(moved(neuroscience="AAA")),
+               lambda: moved(neuroscience="AA-"), ("neuroscience",), 1),
+              ("a failed build", lambda: [dict(r, size=None, advisory=None) for r in srows(moved(full="AAA"))],
+               lambda: moved(full="AAA"), None, 0),
+              ("the gate's sets on elf only", lambda: [r for r in srows(moved(full="AAA"), [
+                  s for s in m.SHAPE if "+" not in s]) if r["target"] == "elf"], lambda: moved(full="AAA"), None, 0)]
     for what, rows, shape, crossings, w in shapes:
         def one(rows=rows, shape=shape, crossings=crossings, w=w):
             got = []
@@ -1266,19 +1291,22 @@ def _cases(m):
     hostile = {"PATH": "/usr/bin", "HOME": "/home/p9", "USER": "p9", "WINEPREFIX": "/w", "CYRIUS_HOME": "/c",
                "CYRIUS_DCE": "0", "CYRIUS_STATS": "0", "LD_DEBUG": "all", "QEMU_STRACE": "1", "WINEDEBUG": "+all"}
     mains = [("--check, the gate's sets", ["--check"], {}, 0, " --check: 33 builds (11 sets on 3 targets), 33 built "
-              "and 33 ran clean; the advisory on 12; 0 problem(s)", "DCE on in all 33 builds", 0),
-             ("--check, 16,000 B more static data", ["--check", "--targets", "elf"], {"extra": 16000}, 1,
-              " --check: 11 builds (11 sets on 1 target), 11 built and 11 ran clean; the advisory on 6; 4 problem(s)",
-              "DCE on in all 11 builds", 0),
-             ("no --check, 16,000 B more static data", ["--targets", "elf"], {"extra": 16000}, 0,
-              ": 11 builds (11 sets on 1 target), 11 built and 11 ran clean; the advisory on 6; 0 problem(s)",
+              "and 33 ran clean; the advisory on 0; 0 problem(s)", "DCE on in all 33 builds", 0),
+             ("--check, 109,000 B more static data (physiology and neuroscience cross again)",
+              ["--check", "--targets", "elf"], {"extra": 109000}, 1, " --check: 11 builds (11 sets on 1 target), 11 "
+              "built and 11 ran clean; the advisory on 4; 6 problem(s)", "DCE on in all 11 builds", 0),
+             ("no --check, 109,000 B more static data", ["--targets", "elf"], {"extra": 109000}, 0,
+              ": 11 builds (11 sets on 1 target), 11 built and 11 ran clean; the advisory on 4; 0 problem(s)",
               "DCE on", 0),
+             ("--check, 107,000 B more static data (neuroscience crosses on three targets)",
+              ["--check", "--sets", "core,neuroscience,full"], {"extra": 107000}, 1, " --check: 9 builds (3 sets on 3 "
+              "targets), 9 built and 9 ran clean; the advisory on 6; 9 problem(s)", "DCE on in all 9 builds", 0),
              ("a line on stderr under qemu", ["--targets", "aarch64,win"], {"noisy": {"aarch64"}}, 1,
-              ": 22 builds (11 sets on 2 targets), 22 built and 11 ran clean; the advisory on 8; 11 problem(s)",
+              ": 22 builds (11 sets on 2 targets), 22 built and 11 ran clean; the advisory on 0; 11 problem(s)",
               "DCE on", 11),
              ("--check, each binary's first run under qemu or wine printing to stderr",
               ["--check", "--sets", "core,physiology"], {"flaky": {"aarch64", "win"}}, 0, " --check: 6 builds (2 sets "
-              "on 3 targets), 6 built and 6 ran clean; the advisory on 3; 0 problem(s)", "DCE on in all 6 builds", 4),
+              "on 3 targets), 6 built and 6 ran clean; the advisory on 0; 0 problem(s)", "DCE on in all 6 builds", 4),
              ("store's build fails on win", ["--sets", "core,store", "--targets", "win"], {"fail": {"store.exe"}}, 1,
               ": 2 builds (2 sets on 1 target), 1 built and 1 ran clean; the advisory on 0; 1 problem(s)", "DCE on", 0),
              ("a warning line in the core's ELF build", ["--sets", "core", "--targets", "elf"], {"warn": {"core.elf"}},
@@ -1294,7 +1322,7 @@ def _cases(m):
               " --check: 6 builds (2 sets on 3 targets), 6 built and 6 ran clean; the advisory on 0; 0 problem(s)",
               "DCE on in all 6 builds", 0),
              ("--all --check on elf", ["--all", "--check", "--targets", "elf"], {}, 0, " --check: 39 builds (39 sets "
-              "on 1 target), 39 built and 39 ran clean; the advisory on 23; 0 problem(s)", "DCE on in all 39 builds",
+              "on 1 target), 39 built and 39 ran clean; the advisory on 0; 0 problem(s)", "DCE on in all 39 builds",
               0),
              ("no qemu-aarch64", ["--sets", "core"], {"missing": {"qemu-aarch64"}}, 2, None, None, 0),
              ("no qemu-aarch64, elf and win", ["--sets", "core", "--targets", "elf,win"], {"missing": {"qemu-aarch64"}},
@@ -1474,10 +1502,17 @@ MUTANTS = [
     ("check", "misses a record of no set", "if n not in every:", "if False:"),
     ("check", "misses a malformed record", 'if n not in shape or re.fullmatch(r"[A-]{3}", shape[n]) is None:',
      "if n not in shape:"),
-    ("records", "L10_CROSSINGS loses neuroscience", 'L10_CROSSINGS = ("physiology", "neuroscience")',
-     'L10_CROSSINGS = ("physiology",)'),
+    ("check", "drops the never-rule", "if got and cls[name] in NEVER and name not in crossings:", "if False:"),
+    ("check", "skips the never-rule where SHAPE records the advisory",
+     "if got and cls[name] in NEVER and name not in crossings:",
+     "if got and not want and cls[name] in NEVER and name not in crossings:"),
+    ("records", "L10_CROSSINGS gains physiology", "L10_CROSSINGS = ()", 'L10_CROSSINGS = ("physiology",)'),
     ("records", "SHAPE has instinct cross", '"instinct": "---", "psychology": "---"',
      '"instinct": "AAA", "psychology": "---"'),
+    ("records", "SHAPE has physiology cross again", '"physiology": "---", "microbiology": "---"',
+     '"physiology": "AAA", "microbiology": "---"'),
+    ("records", "SHAPE has a pair print", '"physiology+neuroscience": "---"', '"physiology+neuroscience": "AAA"'),
+    ("records", "SHAPE has full print", '"bridges": "---", "full": "---"', '"bridges": "---", "full": "AAA"'),
     ("records", "GATE loses store", 'GATE = ("core",) + FEATURES + ("bridges", "full")',
      'GATE = ("core",) + BRIDGES + ("bridges", "full")'),
     ("records", "store leaves the never-classes", 'NEVER = ("core", "one", "store")', 'NEVER = ("core", "one")'),

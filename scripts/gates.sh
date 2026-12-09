@@ -66,8 +66,9 @@ KNOWN='^warning:lib/'
 # The compiler's whole-program advisory past 131,072 bytes of static data. It is accepted only in [lib.full] builds
 # (plan §1.2 row 14, L10), which do not exist before M10: until then no build, suite or bench may print it, so it is
 # counted as a warning line like any other. Two stand-ins read it themselves: probe P12 (all eight features, a
-# [lib.full] build; run.sh accepts its one advisory) and P9's --features builds (scripts/p9_bundles.py, which holds
-# the advisory to its recorded shape, L10's crossings included).
+# [lib.full] build; run.sh would accept one advisory, and since the sibling re-pin none prints) and P9's --features
+# builds (scripts/p9_bundles.py, which holds the advisory to its recorded shape and fails a core, one-bridge or store
+# build that prints it outside L10_CROSSINGS).
 ADVISORY='^warning: large static data \('
 if [ "$GATES_CI" -eq 1 ]; then
     TESTS=('' --bounds)
@@ -185,6 +186,11 @@ verdict() { # verdict <grep -E> <what>: a cross-check must give its verdict (or,
     grep -qE "$1" "$STEP" || { [ "$GATES_CI" -eq 1 ] && grep -qi 'unverified' "$STEP"; } || fail "$2 (no verdict)"
 }
 verdict '^vendor_crmath: ok ' "vendor_crmath.py --check"
+# CI fetches kimiya at the tag vendor_crmath.py reads (.github/workflows/ci.yml, `kimiya:<tag>:<commit>`); a re-vendor
+# that moves KIMIYA_TAG and leaves CI's fetch behind fails --check on CI only, so the two are held together here.
+KM_TAG=$(sed -nE 's/^KIMIYA_TAG = "([0-9.]+)"$/\1/p' scripts/vendor_crmath.py)
+grep -qE "kimiya:${KM_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
+    fail "ci.yml's kimiya fetch is not at vendor_crmath.py's KIMIYA_TAG (${KM_TAG:-none})"
 skip "vendor_fmtf.py --check and the RFC 3339 transcription's check (M1b, when src/fmtf.cyr and src/time.cyr land)"
 [ "$GATES_CI" -eq 1 ] && skip "cr_verify.py on aarch64 and PE (--ci: no qemu or wine)"
 PAT='MISMATCH|DIFFER|cr_verify|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
@@ -242,8 +248,8 @@ grep -q '^p12_names: ok: ' "$STEP" || fail "p12_names.py --check (no 'ok' verdic
 # runs, manifests, rows and environments, and its main against a stand-in for cyrius and the runners; then each of
 # its mutants (the script with one check removed or weakened), every one caught. The floors rise with the counts.
 PAT='p9_bundles' run python3 -I -B scripts/p9_bundles.py --self-test
-P9ST='^p9_bundles --self-test: ok \((19[8-9]|[2-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 198 cases
-P9ST+='(10[8-9]|1[1-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 108, every one caught
+P9ST='^p9_bundles --self-test: ok \((20[5-9]|2[1-9][0-9]|[3-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 205 cases
+P9ST+='(11[3-9]|1[2-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 113, every one caught
 grep -qE "$P9ST" "$STEP" || fail "p9_bundles.py --self-test (no 'ok' verdict at its floors)"
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
@@ -384,8 +390,8 @@ PAT='probe|FAIL|ok' TAILN=30 run bash scripts/probes/run.sh --targets "$PROBE_TA
 # there (`bhava ready` on stdout, nothing on stderr, exit 0; a binary built and never run fails too). DCE on by every
 # build's own notes; each feature alone carries its sibling and the core none (cyrius.cyml's [deps.<dep>] blocks, and
 # each single's static data and string pool above the core's). No warning line but the static-data advisory; the
-# advisory exactly where p9_bundles.py's SHAPE records it, and in a core, one-bridge or store build nowhere but L10's
-# recorded crossings (physiology, neuroscience). The 28 pairs are `--all --check`'s, run by hand when a dependency's
+# advisory exactly where p9_bundles.py's SHAPE records it, and in a core, one-bridge or store build nowhere but a
+# crossing L10_CROSSINGS records (none since the sibling re-pin). The 28 pairs are `--all --check`'s, run by hand when a dependency's
 # tag, the lock or the pin moves.
 PAT='p9_bundles|FAILED' TAILN=12 run python3 -I -B scripts/p9_bundles.py --check --targets "$PROBE_TARGETS"
 # Every build built and every binary ran clean (the backreference, GNU grep's extension to ERE), and 0 problems.

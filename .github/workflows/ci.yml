@@ -47,14 +47,14 @@ jobs:
           echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
 
       - name: The sibling checkouts the cross-checks read
-        # Each at the tag its tool reads (`git show refs/tags/<tag>:<file>`): kimiya 2.0.1 (vendor_crmath.py: the
+        # Each at the tag its tool reads (`git show refs/tags/<tag>:<file>`): kimiya 2.0.2 (vendor_crmath.py: the
         # vendored correctly rounded set), selah 1.0.2 (rfc3339_ref.py --xcheck: chrono's recorded rows; gen_ucd.py:
         # rustc 1.100.0's is_alphanumeric) and bijli 2.0.1 (gen_ucd.py: rustc 1.100.0's White_Space), beside the
         # checkout as on the maintainer's host. A tag is a name and can move, so each must be the commit it was checked
         # at (the tools also pin the files they read by sha256).
         run: |
           set -e
-          for s in kimiya:2.0.1:9cb39368b6ae7b7ecc8564b3ee0df0cd47a0e102 \
+          for s in kimiya:2.0.2:a4e70e2a4c58b8e3b282ca1d98e7465191e7f23f \
                    selah:1.0.2:5609740497491e078b9ed0666ad648cb94644718 \
                    bijli:2.0.1:d34fec1612e1296463daf186fb9aa300d04470ca; do
             IFS=: read -r name tag sha <<< "$s"

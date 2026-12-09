@@ -4,6 +4,8 @@
 
 **Date:** 2026-12-07, at M0 part 2. It records D1's accuracy rule and the primitives behind it, which the maintainer
 accepted with the port plan on 2026-12-05 ("Accept all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)).
+Revised 2026-12-09 at M0 part 3b's sibling re-pin: kimiya 2.0.2 (the Decision's headline, Decisions 2, 5 and 6, and
+Consequences), and the siblings' `libm` crate (Context, *What the siblings call*; Decision 4).
 
 ## Context
 
@@ -58,6 +60,30 @@ libcalls (`rem_euclid` then adds `|rhs|` in IEEE arithmetic). Those three are ex
 whether the link takes glibc's or the weak copies in Rust's compiler_builtins, which it probably does (the link line
 was not observed). `libm_model.py --lowerings` holds the spec's 50 sites to this reading.
 
+**What the siblings call** (added 2026-12-09 at M0 part 3b's sibling re-pin; found by the sibling survey of
+2026-12-08 and read in the files named here, not run). The table above is bhava's own code. 2.1.0 declares all seven
+siblings with `default-features = false` (`rust-old/Cargo.toml:51–69`), and `rust-old/Cargo.lock` gives four of them,
+and no other package, the `libm` crate 0.2.16 as a dependency: bodh 1.1.0, jantu 1.2.0, sangha 1.1.0 and tanmatra
+1.2.1. Their transcendentals come from that crate, not from glibc:
+- bodh 1.1.0, jantu 1.2.0 and sangha 1.1.0 call them through a `std_or_libm!` shim (`src/math.rs` at each tag), which
+  takes std's float method only under the crate's `std` feature and `libm::<f>` otherwise. bhava's build leaves `std`
+  off: bodh's and sangha's default is `["std"]`, which `default-features = false` drops, and jantu's default is empty.
+  bodh's and sangha's `powi` is `libm::pow` on that path; jantu's shim is binary32 (`expf`, `cosf`, `sinf`, `powf`,
+  `log1pf`).
+- tanmatra 1.2.1 calls `libm::exp`, `pow`, `sqrt` and `cbrt` directly in every build (`src/decay.rs:82`, `:419`;
+  `src/atomic.rs`; `src/nucleus.rs`).
+
+Three of 2.1.0's bridges reach them. Among the items the bridge bodies call: bodh's `base_level_activation` (`pow`,
+`log`, `exp`) and `retrieval_probability` (`exp`), `src/memory.rs:39` and `:126` (psychology.rs:321, :357); sangha's
+`conformity_threshold` (`exp`, `src/influence.rs:47`) and `social_loafing` (`log`, `src/group.rs:46`) (sociology.rs:308,
+:356). The `instinct` bodies call no jantu transcendental; jantu's values reach them from the caller, as in
+`alertness_from_activity`'s doc example and test, which pass it what `CircadianClock::activity_level` returns (`cosf`,
+`src/circadian.rs:74`; compat.rs:508–509, :979–980). bhava's `atomic_time` bridge calls only tanmatra's `TimeContext`
+and `SimulationClock`, whose code (`src/bridge.rs` at tag 1.2.1) calls no `libm` function. So 2.1.0's transcendental
+bits behind `psychology`, `instinct` and `sociology` are the `libm` crate's, which class F (1)'s glibc model does not
+describe (Decision 4).
+`libm_model.py` already lists "the siblings' own libm calls behind the bridges" among what it does not model.
+
 **What the pin offers is not correctly rounded.**
 - cyrius 6.7.18's `f64_exp` and `f64_ln` are x87 instructions on x86 and fdlibm ports on aarch64. Their contract is
   "within 1 ulp of the correctly rounded value", and their results "are NOT promised bit-identical across targets"
@@ -103,8 +129,8 @@ narrowing, and closes ganita's issue `2026-11-09-correctly-rounded-exp-sin-cos-h
 
 **Every `+ − × ÷ √` is rounded once to the precision it runs in, in the spec's operation order, and every
 transcendental is correctly rounded (the round-to-nearest-even of the exact value) at that precision, in both tiers
-and on every target. bhava vendors kimiya 2.0.1's binary64 functions and narrows them to binary32 with sharira's
-midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
+and on every target. bhava vendors kimiya 2.0.2's binary64 functions (2.0.1's until M0 part 3b's re-pin) and narrows
+them to binary32 with sharira's midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
 
 1. **Arithmetic (class B).**
    - f32 code runs in binary32 and the f64 islands in binary64. Each operation is rounded once, in the spec's order:
@@ -139,19 +165,26 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
      ships, and with them 2.1.0's own `clamp_or`, which is then rebuilt on the stdlib's `clamp`. `sqrt` and `ceil`
      (exact on the builtins) and `powi` (plain arithmetic in a fixed order) are not marked.
 
-2. **binary64: kimiya 2.0.1's functions, vendored.**
+2. **binary64: kimiya 2.0.2's functions, vendored** (2.0.1's until M0 part 3b's re-pin, 2026-12-09).
    - `scripts/vendor_crmath.py` (sharira's; jantu's, mastishk's, pramana's and soorat's before it) copies, from
-     kimiya's git tag `2.0.1` and never its working tree, the dependency closure of `_km_cr_exp`, `_km_cr_ln`,
+     kimiya's git tag `2.0.2` and never its working tree, the dependency closure of `_km_cr_exp`, `_km_cr_ln`,
      `_km_cr_pow`, `_km_cr_sin` and `_km_cr_cos`: their fast and accurate paths, the accurate-path internals the
      binary32 tie-break reads, and the tables they use. It writes `src/crmath.cyr` and `src/crmath_data.cyr`, renaming
-     `_km_` → `_bhv_km_` and `_KM_` → `_BHV_KM_` (D4). `--check` re-derives both files from the tag.
+     `_km_` → `_bhv_km_` and `_KM_` → `_BHV_KM_` (D4). `--check` re-derives both files from the tag. Since kimiya 2.0.2
+     the six tables bhava reads are `const` string literals (46,792 B), and `--check` also requires each table's line
+     to come out byte for byte but its name; the 33 scalars stay `var`s (264 B). A string literal is not static data,
+     and cycc 6.7.18 stores equal literal bytes once whatever their escapes' spelling (measured), so the tables' bytes,
+     identical in bhava and in the siblings that carry them, are stored once in a program. Measured at the re-pin, not
+     gated: each table's bytes occur once in every binary of P9's gate sets on the three targets, and the core's
+     static data falls from 51,224 to 4,408 B on x86_64 ELF.
    - Module code calls them only through `src/crf32.cyr`'s `_bhv64_cr_exp`, `_bhv64_cr_log`, `_bhv64_cr_pow`,
      `_bhv64_cr_sin` and `_bhv64_cr_cos`. The f32 tier's f64 islands call these names too. `scripts/gen_f64.py` never
      renames a `_bhv64_` name, so an island reads the same in both tiers.
    - `src/crmath.cyr`, `src/crmath_data.cyr` and `src/crf32.cyr` are shared files
      ([ADR 012](012-two-precision-tiers-f32-first.md)'s shared-files clause): `gen_f64.py` never transforms them. The
-     `_bhv_km_` names keep one form in both tiers, and the five `_bhv64_cr_*` wrappers are written by hand in
-     `crf32.cyr`, beside the binary32 functions, not generated.
+     `_bhv_km_` names keep one form in both tiers, and the five `_bhv64_cr_*` names are written by hand in
+     `crf32.cyr`, beside the binary32 functions, not generated. Since the re-pin they are `#inline` forwarders to
+     kimiya's functions with no test of their own (Decision 5).
 
 3. **binary32: narrowed, with the midpoint tie-break.** `src/crf32.cyr` is sharira 2.1.1's narrowing layer, cut to
    the three functions bhava's f32 code calls: `_bhv_cr_expf`, `_bhv_cr_logf` and `_bhv_cr_powf`, each returning its
@@ -189,7 +222,9 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
      bits depend on more than glibc's version (added 2026-12-07, M0 part 2b): on the build's opt-level (the decay's
      `exp2` and the constant folds, Context) and on glibc's ifunc variant, which picks FMA or SSE2 builds of `exp`,
      `log`, `pow`, `sin` and `cos` by CPU, with different bits on some arguments. The report measures both
-     variants, with the release build as its headline and the debug build's differences beside it.
+     variants, with the release build as its headline and the debug build's differences beside it. Behind the
+     `psychology`, `instinct` and `sociology` bridges 2.1.0's transcendental bits are the `libm` crate's, not glibc's
+     (Context, *What the siblings call*; added 2026-12-09), so the glibc model does not describe them there.
    - Functional parity is unchanged: results, error codes, check order and branches follow the spec. If a correctly
      rounded value takes another branch than glibc's would (a clamp edge, a `classify` threshold), the reference takes
      it, and so must the port.
@@ -218,31 +253,47 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
      follow at M0 part 3 (corrected 2026-12-07: the first text dated them all to M0 part 3). This ADR quotes none of
      them. It adds the per-call costs to P7, beside its library paths, as plan §5 step 9's P7 row now lists them (added
      2026-12-07).
-   - **Signaling NaNs** (added 2026-12-07, M0 part 2b). kimiya's `exp`, `ln`, `sin` and `cos` return a signaling-NaN
-     argument unchanged, where IEEE 754-2019 (§6.2) and glibc 2.44, which 2.1.0 calls, give it quieted. So
-     `_bhv64_cr_exp`, `_log`, `_sin` and `_cos` return `x + x` for a NaN x before calling kimiya: a signaling NaN
-     quieted with its sign and payload kept, which are glibc's bits, and a quiet NaN unchanged. The pow wrappers
-     return `x + y` for a signaling operand (M0 part 2a), and the binary32 functions already return quiet NaNs,
-     because `f32_to` quiets a binary32 signaling NaN as it widens (probe P1-24.27). `cr_verify.py` gates the quiet
-     bit of every NaN result of the f64 tier's names and the three binary32 functions, on every target; the vendored
-     `_bhv_km_` names, which no module calls, are counted and not gated, and so are NaN payloads that differ between
-     targets. For a NaN argument, the one NaN the port gives differently from glibc 2.44 is the sign of pow(−NaN, y)
-     for an odd-integer y, which glibc clears and the port keeps. An invalid operation on non-NaN arguments (log of a
-     negative or of −∞, sin or cos of ±∞, pow of a negative base with a non-integer exponent, and their binary32
-     forms) gives the positive default NaN on every target (0x7ff8000000000000 / 0x7fc00000), where glibc on x86_64
-     gives x86's negative one (0xfff8000000000000 / 0xffc00000), on all 133 such arguments of `cr_verify.py`'s
-     special section, which reports them on every run (corrected 2026-12-07, M0 part 2b's review: the first text
-     called pow(−NaN, y) the only difference). Rust leaves a NaN's sign unspecified and the harness accepts any NaN,
-     so both are reported, not gated. `src/crf32.cyr`'s header has the rule, and `port-parity.md` §5 the
-     measurements and the test's cost.
+   - **Signaling NaNs** (added 2026-12-07, M0 part 2b; revised 2026-12-09, M0 part 3b's re-pin). IEEE 754-2019 (§6.2)
+     and glibc 2.44, which 2.1.0's own code calls, give a signaling-NaN argument quieted, and glibc keeps its sign and
+     payload. kimiya 2.0.1's `exp`, `ln`, `sin` and `cos` returned it unchanged, so until the re-pin `_bhv64_cr_exp`,
+     `_log`, `_sin` and `_cos` returned `x + x` for a NaN x, and the pow wrappers `x + y` for a signaling operand (M0
+     part 2a), before calling kimiya. kimiya 2.0.2 does both itself: each NaN branch returns `x + x` (`x + y` for pow),
+     and pow tests for a signaling operand before its pow(x, ±0) = 1 and pow(+1, y) = 1 rules. The five f64 names are
+     now `#inline` forwarders with no test, and every result keeps its bits from before the re-pin on x86_64 ELF, PE and
+     aarch64 (measured by two scratch differential probes, of 28 and 40 binary64 arguments, 12 and 14 of them NaNs, with
+     all their pow pairs). `_bhv_cr_expf` and `_logf` need no test: `f32_to` quiets a binary32 signaling NaN as it
+     widens (probe P1-24.27). `_bhv_cr_powf` keeps its test on the binary32 bits: after `f32_to`, kimiya sees only a
+     quiet NaN, and without the test powf(sNaN, ±0) and powf(+1, sNaN) give 1 (15 of a scratch probe's 576 pairs on each
+     target), where glibc 2.44's powf gives a quiet NaN. Without that test, in scratch on x86_64 ELF,
+     `cr_verify.py --quick` fails on 18 sweep pairs and the parity corpus on 9 `f32::powf` rows. `cr_verify.py` gates
+     the quiet bit of every NaN result in every region and on every target. Since the re-pin, that includes the vendored
+     `_bhv_km_` names with their fast and accurate paths, which were counted and not gated before (252 signaling-NaN
+     results a target). Class C accepts any NaN, so for `exp`, `ln`, `sin` and `cos` `cr_verify.py` is the only gate on
+     the quiet bit: kimiya 2.0.1 re-vendored behind the forwarders, in scratch, failed it in all four regions, and the
+     parity corpus only on pow. NaN payloads that differ between targets are reported, not gated: 35 in `--quick` since
+     the re-pin, 14 before, because kimiya's pow regions now take `x + y` too. For a NaN argument, the one NaN the port
+     gives differently from glibc 2.44 is the sign of pow(−NaN, y) for an odd-integer y, which glibc clears and the port
+     keeps. An invalid operation on non-NaN arguments (log of a negative or of −∞, sin or cos of ±∞, pow of a negative
+     base with a non-integer exponent, and their binary32 forms) gives the positive default NaN on every target
+     (0x7ff8000000000000 / 0x7fc00000), where glibc on x86_64 gives x86's negative one (0xfff8000000000000 /
+     0xffc00000), on all 133 such arguments of `cr_verify.py`'s special section, which reports them on every run
+     (corrected 2026-12-07, M0 part 2b's review: the first text called pow(−NaN, y) the only difference). Rust leaves a
+     NaN's sign unspecified and the harness accepts any NaN, so both are reported, not gated. `src/crf32.cyr`'s header
+     has the rule, and `port-parity.md` §5 the measurements, the test's cost and the cost after its removal.
 
 6. **Upstream (L1, L15, L16).**
    - The vendored files and `src/crf32.cyr` carry `UPSTREAM(L1)`. ganita 1.3.0's tier is the replacement, but 6.7.18
-     vendors ganita 1.2.15, so kimiya's set stays vendored and nothing is filed (plan §10: resolved upstream, not in
-     the pin). When bhava's pin moves to a cyrius release that vendors ganita 1.3.0 or later, the eight wrappers call
-     `ganita_f32_exp_cr`, `ganita_f32_ln_cr`, `ganita_f32_pow_cr`, `ganita_f64_exp_cr`, `ganita_f64_ln_cr`,
-     `ganita_f64_pow_cr`, `ganita_f64_sin_cr` and `ganita_f64_cos_cr`, and the vendored files go. Every class C row,
-     at 0 ulp, decides the swap.
+     vendors ganita 1.2.15, so kimiya's set stays vendored and nothing is filed (plan §10: resolved upstream, not in the
+     pin). When bhava's pin moves to a cyrius release that vendors ganita 1.3.0 or later, the eight functions of
+     `crf32.cyr` call `ganita_f32_exp_cr`, `ganita_f32_ln_cr`, `ganita_f32_pow_cr`, `ganita_f64_exp_cr`,
+     `ganita_f64_ln_cr`, `ganita_f64_pow_cr`, `ganita_f64_sin_cr` and `ganita_f64_cos_cr`, and the vendored files go.
+     Every class C row, at 0 ulp, and `cr_verify.py`'s quiet-NaN gate decide the swap. Read at ganita's tag 1.5.0 (not
+     run): its kernels keep kimiya 2.0.1's `if (x != x) { return x; }` branches (`src/crmath.cyr:539`), but since ganita
+     1.3.2 its public binary64 `_cr` names pass each result through `_gcr_api_quiet` (`src/crmath_api.cyr:89`), which
+     quiets a signaling NaN with its sign and payload kept: kimiya 2.0.2's bits for `exp`, `ln`, `sin` and `cos`. Its
+     pow keeps pow(x, ±0) = 1 and pow(+1, y) = 1 for a signaling NaN (`src/crmath.cyr:1522–1523`), where kimiya 2.0.2
+     and glibc 2.44 give a quiet NaN, so a swap needs the signaling-NaN test back in `_bhv64_cr_pow`, or a ganita pow
+     that makes it.
    - L15 is the exact f64 remainder under `rem_euclid`: cyrius
      `docs/development/proposals/2026-12-02-exact-f64-fmod-and-rem-euclid.md`, open at 6.7.18. ganita 1.3.0's exact
      `ganita_f64_fmod` (2026-12-07; it closes ganita's `2026-11-11-no-fmod`, for which that proposal is the concrete
@@ -263,15 +314,23 @@ midpoint tie-break, until a pinned ganita has its correctly rounded tier (L1).**
   - Golden values come from the formula and MPFR alone, so classes B and C gate at 0 ulp with no tolerance to tune. A
     regrouped expression or a misplaced `as f32` fails a row instead of hiding inside a tolerance.
   - One set of functions serves both tiers: the f32 tier's f64 islands now, and the f64 tier at 3.1.0.
-  - Moving to ganita's tier later is a rename: ganita 1.3.0 vendors the same kimiya 2.0.1 code and sharira 2.1.1's
-    narrowing.
+  - Moving to ganita's tier later is a rename: ganita 1.3.0 vendors kimiya 2.0.1's code, which gives 2.0.2's bits on
+    every non-NaN argument, and sharira 2.1.1's narrowing. That equality is read, not run on every argument: the
+    vendored code's diff from 2.0.1 to 2.0.2 touches only NaN branches and the table reads' `&`, and kimiya 2.0.2's
+    CHANGELOG states it (its probe's NaN-blind hash is 2.0.1's). ganita's pow differs on two signaling-NaN rules
+    (Decision 6).
 - **Negative**
   - bhava carries one more private copy of kimiya's functions, and a binary32 layer, until a pinned ganita has the
-    tier. Every bridge except `atomic_time` links a sibling that vendors kimiya 2.0.1's tables under its own prefix
+    tier. Every bridge except `atomic_time` links a sibling that vendors kimiya's tables under its own prefix
     (sharira for `physiology`, jantu `instinct`, mastishk `neuroscience`, bodh `psychology`, jivanu `microbiology`,
-    sangha `sociology`), so the core bundle plus one bridge carries them twice, and `[lib.full]` up to seven times
-    (L10). Plan §1.2 row 14 accepts the static-data advisory only in `full` builds; as its M0 part 2a note says, the
-    core plus one bridge may cross the line too. P9 measures the core with each bridge.
+    sangha `sociology`). Up to kimiya 2.0.1 they were writable arrays, so the core bundle plus one bridge carried them
+    twice and `[lib.full]` up to seven times (L10). Since the re-pin every copy is kimiya 2.0.2's `const` literals,
+    with the same bytes, so they cost no static data and are stored once (measured at the re-pin, not gated: each
+    table's bytes occur once in every binary of P9's gate sets, on the three targets). Plan §1.2 row 14 accepts the
+    static-data advisory only in `full` builds. At bite 2's tags the core plus `physiology` and the core plus
+    `neuroscience` crossed the line; at the re-pin no set of P9's 39 prints the advisory on any target, `full`
+    included (55,152 B of static data on x86_64 ELF), and P9's `--check` fails any core, one-bridge or store build
+    that prints it. P9 measures the core with each bridge.
   - Correct rounding costs more than the builtins. sharira's P9 timed the primitives one at a time (its M0 part 3,
     2026-12-02, cyrius 6.7.18: x86_64, one pinned core, 1,024 varied arguments; sharira
     `docs/development/port-parity.md` §6). The eight bhava vendors cost 45–154 ns there, the figures ADR 008 quotes.

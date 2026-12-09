@@ -11,7 +11,7 @@
     python3 -I -B scripts/oracle/cr_verify.py --quick --tamper ln    # self-test: must report mismatches and exit 1
 
 The functions (ADR 010's table; port plan §5 step 5, and step 9's P2 row for the dense sweep):
-- binary64: src/crmath.cyr's `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (kimiya 2.0.1's, vendored by
+- binary64: src/crmath.cyr's `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (kimiya 2.0.2's, vendored by
   scripts/vendor_crmath.py), each with its `_fast` path checked against the full result wherever its rounding test
   passes and its `_acc` path forced; and, on every argument, src/crf32.cyr's f64-tier names `_bhv64_cr_exp`, `_log`,
   `_pow`, `_sin` and `_cos`, which the f64 tier and the f32 tier's f64 islands call;
@@ -22,9 +22,9 @@ The functions (ADR 010's table; port plan §5 step 5, and step 9's P2 row for th
 `--tamper` takes one of the eight names (the result word: the full result, the accurate one where it is forced, the
 binary32 bits), `<exp|ln|pow|sin|cos>_fast` (a fast result where its test passed) or `bhv64_<exp|log|pow|sin|cos>` (the
 f64 tier's result), and flips its last bit at one argument per driver run. Exit status 1 on any mismatch, signaling
-NaN from a gated function (the f64 tier's names and the binary32 functions), fast/full disagreement, midpoint-test or
-narrowing disagreement, P2-row disagreement, cross-target difference, listed round-to-nearest worst case that is not
-one, or failing self-check (a 'self-check failed' line names it); 2 on a usage error, a missing runner, a missing or
+NaN result (any function, path or region checked), fast/full disagreement, midpoint-test or narrowing disagreement,
+P2-row disagreement, cross-target difference, listed round-to-nearest worst case that is not one, or failing
+self-check (a 'self-check failed' line names it); 2 on a usage error, a missing runner, a missing or
 malformed input (MPFR, scripts/oracle/midpoints32.tsv, the golden corpus), a run under `python3 -O` (which would drop
 the self-checks' asserts), or a build or run failure; else 0.
 
@@ -35,25 +35,24 @@ bhava's set, with these changes:
   families, hard cases (HARD_ASIN, HARD_ACOS, HARD_ATAN, the bond and dihedral angles) and jantu's sin / cos midpoint
   arguments are gone.
 - The f64 tier's names are new: the driver's result file has a third region, `_bhv64_cr_<f>` at the same arguments,
-  compared with MPFR on every argument and target. For pow the reference applies IEEE 754-2019's signaling-NaN rule
-  (§6.2: an sNaN operand gives a quiet NaN), as `_bhv64_cr_pow` and `_bhv_cr_powf` do and glibc's pow / powf, which
-  2.1.0 calls, do, where MPFR (no sNaN) gives pow(NaN, ±0) = pow(1, NaN) = 1; the vendored `_bhv_km_cr_pow` is
-  compared with MPFR as it is. For binary32 the third region is the target's plain narrowing `f32_from(y)`, which also
-  counts how many tie-broken midpoints plain narrowing would misround.
+  compared with MPFR on every argument and target. For pow every region's reference applies IEEE 754-2019's
+  signaling-NaN rule (§6.2: an sNaN operand gives a quiet NaN), as kimiya 2.0.2's pow (and so `_bhv64_cr_pow`, its
+  `_fast` and `_acc` paths), `_bhv_cr_powf` and glibc's pow / powf, which 2.1.0 calls, do, where MPFR (no sNaN) gives
+  pow(NaN, ±0) = pow(1, NaN) = 1. For binary32 the third region is the target's plain narrowing `f32_from(y)`, which
+  also counts how many tie-broken midpoints plain narrowing would misround.
 - NaN arguments are carried as their bit patterns (`NaNBits`), so a signaling NaN reaches the driver as itself:
   Python's float of a binary32 sNaN, and from_bits of any NaN pattern, are quiet NaNs. Every special section has sNaN,
   −sNaN, the largest-payload sNaN and payload qNaNs, and the golden corpus's NaN rows keep their bits. A NaN result
-  matches any NaN in value, as in sharira's and the corpus's class C, but the names the modules call must return a
-  quiet one: every result of `_bhv64_cr_*` and of `_bhv_cr_expf`, `_logf` and `_powf` where the reference is a NaN
-  is gated on its quiet bit, on every target (IEEE 754-2019 §6.2: an sNaN operand gives a quiet NaN; glibc 2.44,
-  which 2.1.0 calls, returns one; src/crf32.cyr's header has the rule). The vendored `_bhv_km_cr_*` and their
-  `_fast` and `_acc` paths return a signaling NaN argument as it is (kimiya's code; Rust's "unchanged NaN
-  propagation" allows it, and no module calls them directly): their signaling-NaN results, and those of the binary64
-  under a binary32 function (the vendored function at the widened argument), are counted and printed, per region, and
-  not gated. Across targets a NaN whose payload or sign differs is counted
-  and reported, not gated, because an arithmetic NaN's bits are unspecified (x86's default NaN is negative,
-  aarch64's positive, and `x + y` of a quiet and a signaling NaN keeps x86's first operand but aarch64's quieted
-  signaling one, as in pow's and powf's sNaN branch): every other bit must agree.
+  matches any NaN in value, as in sharira's and the corpus's class C, but it must be a quiet one: every result where
+  the reference is a NaN is gated on its quiet bit, on every target, in every region (IEEE 754-2019 §6.2: an sNaN
+  operand gives a quiet NaN; glibc 2.44, which 2.1.0 calls, returns one; src/crf32.cyr's header has the rule). That
+  covers the f64 tier's `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, and since kimiya 2.0.2 (M0 part 3b's
+  re-pin) the vendored `_bhv_km_cr_*` with their `_fast` and `_acc` paths and the binary64 under a binary32 function
+  (the vendored function at the widened argument) too. kimiya 2.0.1 returned a signaling NaN argument as it was, so
+  those regions were counted and not gated before (252 signaling-NaN results a target). Across targets a NaN whose
+  payload or sign differs is counted and reported, not gated, because an arithmetic NaN's bits are unspecified (x86's
+  default NaN is negative, aarch64's positive, and `x + y` of a quiet and a signaling NaN keeps x86's first operand
+  but aarch64's quieted signaling one, as in pow's and powf's sNaN branch): every other bit must agree.
 - The seeds are bhava's own, 8001 to 8402, a range no sibling's cr_verify.py uses (kimiya's, ganita's, ushma's,
   rasayan's, mastishk's, sangha's, jantu's, sharira's and bijli's, read 2026-12-07: theirs are below 7300 or from
   9000 up). kimiya's families draw afresh with 8001 (exp), 8004 (ln), 8006 (pow), 8007 (sin) and 8008 (cos), so the
@@ -1776,27 +1775,6 @@ def snan32(b):
     return b >> 32 == 0 and (b >> 22) & 0x1FF == 0x1FE and b & 0x3FFFFF != 0
 
 
-def snan_report(name, by_target, examples):
-    """One line for the signaling-NaN results of a function's vendored regions, which modules never call directly:
-    kimiya's `_bhv_km_cr_*`, its `_fast` and `_acc` paths, and the binary64 under a binary32 function. They are not
-    gated: kimiya's code returns a signaling NaN argument as it is, which Rust's NaN rules allow and IEEE 754-2019 §6.2
-    does not; the names the modules call are gated where they are checked. by_target is {target: [(label, count)]};
-    up to three examples from the first target. Returns the first target's total."""
-    first = next(iter(by_target.values()))
-    if not any(c for counts in by_target.values() for _, c in counts):
-        return 0
-
-    def text(counts):
-        return ", ".join(f"{label} {c}" for label, c in counts if c)
-    if all(v == first for v in by_target.values()):
-        where = f"on every target ({', '.join(by_target)}): {text(first)}"
-    else:
-        where = "; ".join(f"{t}: {text(v) or 'none'}" for t, v in by_target.items())
-    print(f"      {name}: the vendored code's signaling-NaN results (IEEE 754 wants a quiet NaN; not gated) {where}; "
-          + "e.g. " + "; ".join(examples[:3]))
-    return sum(c for _, c in first)
-
-
 def ref_of(ref, a):
     return ref(*a) if isinstance(a, tuple) else ref(a)
 
@@ -1925,10 +1903,9 @@ def special_checks(work, target, funcs, spec):
 def check64(work, targets, f, xs, acc, spans, t0):
     """One binary64 function on every target. (failed, summary)."""
     fid, name, full, wrap, ref, _, _ = f
-    want = wants(ref, xs, False)
-    want_w = wants(ref, xs, False, True) if fid == 5 else want
-    want_acc = wants(ref, acc, False)
-    nanw = [j for j in range(len(xs)) if is_nan64(want[j]) or is_nan64(want_w[j])]   # where a NaN result is right
+    want = wants(ref, xs, False, True)        # with the sNaN rule, which kimiya 2.0.2's pow applies in every region
+    want_acc = wants(ref, acc, False, True)
+    nanw = [j for j in range(len(xs)) if is_nan64(want[j])]   # where a NaN result is right
     nana = [j for j in range(len(acc)) if is_nan64(want_acc[j])]
     rn = next(((a, b) for tag, a, b in spans if tag == RN_SECTION), None)
     rn_bad, rn_short, rn_far = [], False, None
@@ -1948,7 +1925,6 @@ def check64(work, targets, f, xs, acc, spans, t0):
     failed = bool(rn_bad) or rn_short
     first = None
     summary = {"name": name, "args": len(xs), "acc": len(acc), "targets": [], "bad": len(rn_bad) + rn_short}
-    sn_by_t, sn_eg = {}, []
     for t in targets:
         t1 = time.time()
         g0, g1, g2, flags = run_probe(work, t, fid, 0, xs)
@@ -1956,39 +1932,41 @@ def check64(work, targets, f, xs, acc, spans, t0):
         t_run = time.time() - t1
         n = len(xs)
         bad = [j for j in range(n) if g0[j] != want[j] and not same(g0[j], want[j])]
-        bad_w = [j for j in range(n) if g2[j] != want_w[j] and not same(g2[j], want_w[j])]
+        bad_w = [j for j in range(n) if g2[j] != want[j] and not same(g2[j], want[j])]
         bad_acc = [j for j in range(len(acc)) if a0[j] != want_acc[j] and not same(a0[j], want_acc[j])]
         bad_fast = [j for j in range(n) if flags[j] == 1 and g1[j] != g0[j]]
         for j in bad[:5]:
             print(f"  MISMATCH {call(full, xs[j])} on {t}: got {g0[j]:016x}, want {want[j]:016x}")
         for j in bad_w[:5]:
-            print(f"  MISMATCH {call(wrap, xs[j])} on {t}: got {g2[j]:016x}, want {want_w[j]:016x}")
+            print(f"  MISMATCH {call(wrap, xs[j])} on {t}: got {g2[j]:016x}, want {want[j]:016x}")
         for j in bad_acc[:5]:
             print(f"  MISMATCH {call(full + '_acc', acc[j])} on {t}: got {a0[j]:016x}, want {want_acc[j]:016x}")
         for j in bad_fast[:5]:
             print(f"  FAST/FULL DIFFER {call(full + '_fast', xs[j])} on {t}: {g1[j]:016x} vs {g0[j]:016x}")
-        sq_w = [j for j in nanw if snan64(g2[j])]   # gated: the f64 tier's name returns a quiet NaN
-        for j in sq_w[:5]:
-            print(f"  SIGNALING NaN {call(wrap, xs[j])} on {t}: {g2[j]:016x}, want a quiet NaN")
+        # gated, every region: a NaN result is a quiet one (kimiya 2.0.2 quiets a signaling NaN argument)
+        sq = [(full, xs, g0, [j for j in nanw if snan64(g0[j])]),
+              (full + "_fast", xs, g1, [j for j in nanw if flags[j] == 1 and snan64(g1[j])]),
+              (wrap, xs, g2, [j for j in nanw if snan64(g2[j])]),
+              (full + "_acc", acc, a0, [j for j in nana if snan64(a0[j])])]
+        for label, args, words, js in sq:
+            for j in js[:5]:
+                print(f"  SIGNALING NaN {call(label, args[j])} on {t}: {words[j]:016x}, want a quiet NaN")
+        n_sq = sum(len(js) for _, _, _, js in sq)
         slow = n - sum(flags)
-        sn_by_t[t] = [(full, sum(1 for j in nanw if snan64(g0[j]))),
-                      (full + "_fast", sum(1 for j in nanw if flags[j] == 1 and snan64(g1[j]))),
-                      (full + "_acc", sum(1 for j in nana if snan64(a0[j])))]
         if first is None:
-            sn_eg = [f"{call(full, xs[j])} = {g0[j]:016x}" for j in nanw if snan64(g0[j])]
             first = (g0, g1, g2, a0, flags)
             xd = nd = 0
         else:
             xd, nd = xdiffs(t, targets[0], [(full, g0, first[0], False, xs), (full + "_fast", g1, first[1], False, xs),
                                             (wrap, g2, first[2], False, xs), (full + "_acc", a0, first[3], False, acc),
                                             ("flags", flags, first[4], False, xs)], False)
-        print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches; {wrap}: {len(bad_w)} mismatches, "
-              f"{len(sq_w)} signaling NaNs; accurate path forced on {len(acc):,}: {len(bad_acc)} mismatches; fast "
-              f"path: {len(bad_fast)} differ, fell back {slow:,} ({slow / n:.2e}); bits or flags differing from "
+        print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches; {wrap}: {len(bad_w)} mismatches; signaling "
+              f"NaNs in the four regions: {n_sq}; accurate path forced on {len(acc):,}: {len(bad_acc)} mismatches; "
+              f"fast path: {len(bad_fast)} differ, fell back {slow:,} ({slow / n:.2e}); bits or flags differing from "
               f"{targets[0]}: {xd}" + (f" (and {nd} NaN payloads, not gated)" if nd else "") + f" [{t_run:.0f} s]")
-        failed |= bool(bad or bad_w or sq_w or bad_acc or bad_fast or xd)
+        failed |= bool(bad or bad_w or n_sq or bad_acc or bad_fast or xd)
         summary["targets"].append(t)
-        summary["bad"] += len(bad) + len(bad_w) + len(sq_w) + len(bad_acc) + len(bad_fast) + xd
+        summary["bad"] += len(bad) + len(bad_w) + n_sq + len(bad_acc) + len(bad_fast) + xd
         summary["nan"] = summary.get("nan", 0) + nd
         if t == targets[0]:
             summary["slow"] = slow
@@ -2000,7 +1978,6 @@ def check64(work, targets, f, xs, acc, spans, t0):
                 print(f"      round-to-nearest worst cases: {nrn - len(rn_bad)} of {nrn} within 2^-40 ulp of a "
                       f"binary64 midpoint" + (f" (the farthest {rn_far:.3g} ulp)" if rn_far is not None else "")
                       + f"; the fast path's test failed on {summary['rn'][2]} of them")
-    summary["snan"] = snan_report(name, sn_by_t, sn_eg)
     print(f"      [{name}: {time.time() - t0:.0f} s, of which arguments and MPFR {t_ref:.0f} s]")
     return failed, summary
 
@@ -2025,15 +2002,12 @@ def check32(work, targets, f, xs, spans, t0, p2):
     p2span = next(((a, b) for tag, a, b in spans if tag == P2_SECTION), None)
     p2rows = p2.get({"logf": "ln", "powf": "powf"}.get(name), [])
     summary = {"name": name, "args": len(xs), "targets": [], "bad": 0}
-    sn_by_t, sn_eg = {}, []
     for t in targets:
         t1 = time.time()
         g0, g1, g2, flags = run_probe(work, t, fid, 0, xs)
         t_run = time.time() - t1
         sq = [j for j in nanw if snan32(g0[j])]     # gated: the binary32 function returns a quiet NaN
-        sn_by_t[t] = [("binary64 " + REF_NAME64[fid], sum(1 for j in nanw if snan64(g1[j])))]
-        if not sn_eg:
-            sn_eg = [f"binary64 under {call(full, xs[j], True)} = {g1[j]:016x}" for j in nanw if snan64(g1[j])]
+        sq64 = [j for j in nanw if snan64(g1[j])]   # gated: and so does the binary64 function it narrows
         n = len(xs)
         bad = [j for j in range(n) if g0[j] != want[j] and not same32(g0[j], want[j])]
         bad64 = [j for j in range(n) if g1[j] != want64[j] and not same(g1[j], want64[j])]
@@ -2051,6 +2025,9 @@ def check32(work, targets, f, xs, spans, t0, p2):
             print(f"  NARROWING DIFFERS f32_from({g1[j]:016x}) on {t}: got {g2[j]:08x}, want {plain32(g1[j]):08x}")
         for j in sq[:5]:
             print(f"  SIGNALING NaN {call(full, xs[j], True)} on {t}: {g0[j]:08x}, want a quiet NaN")
+        for j in sq64[:5]:
+            print(f"  SIGNALING NaN (binary64 {REF_NAME64[fid]} under {full}) at {call(full, xs[j], True)} on {t}: "
+                  f"{g1[j]:016x}, want a quiet NaN")
         mids = [j for j in range(n) if flags[j]]
         wrong = sum(1 for j in mids if g2[j] != g0[j])
         bad_p2 = []
@@ -2075,13 +2052,13 @@ def check32(work, targets, f, xs, spans, t0, p2):
             p2txt = f"; P2 rows {len(p2rows) - len(bad_p2)} of {len(p2rows)} as the file says (plain narrowing " \
                     f"wrong on {nw})"
         print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches, {len(sq)} signaling NaNs; binary64 results "
-              f"narrowed: {len(bad64)} mismatches; plain narrowing: {len(bad_nar)} disagreements; binary32 midpoints "
-              f"(tie-break) {len(mids)}, plain narrowing wrong on {wrong}; midpoint-test disagreements "
-              f"{len(bad_mid)}{p2txt}; bits or flags differing from {targets[0]}: {xd}"
+              f"narrowed: {len(bad64)} mismatches, {len(sq64)} signaling NaNs; plain narrowing: {len(bad_nar)} "
+              f"disagreements; binary32 midpoints (tie-break) {len(mids)}, plain narrowing wrong on {wrong}; "
+              f"midpoint-test disagreements {len(bad_mid)}{p2txt}; bits or flags differing from {targets[0]}: {xd}"
               + (f" (and {nd} NaN payloads, not gated)" if nd else "") + f" [{t_run:.0f} s]")
-        failed |= bool(bad or sq or bad64 or bad_mid or bad_nar or bad_p2 or xd)
+        failed |= bool(bad or sq or sq64 or bad64 or bad_mid or bad_nar or bad_p2 or xd)
         summary["targets"].append(t)
-        summary["bad"] += len(bad) + len(sq) + len(bad64) + len(bad_mid) + len(bad_nar) + len(bad_p2) + xd
+        summary["bad"] += len(bad) + len(sq) + len(sq64) + len(bad64) + len(bad_mid) + len(bad_nar) + len(bad_p2) + xd
         summary["nan"] = summary.get("nan", 0) + nd
         if t == targets[0]:
             summary["mids"], summary["wrong"] = len(mids), wrong
@@ -2089,7 +2066,6 @@ def check32(work, targets, f, xs, spans, t0, p2):
             near = [f"{b - a:,}" for tag, a, b in spans if tag.startswith(NEAR_MID)]
             print("      " + (f"screened near-midpoint arguments: {' + '.join(near)}; " if near else "")
                   + "midpoints by section: " + ("; ".join(hits) if hits else "none"))
-    summary["snan"] = snan_report(name, sn_by_t, sn_eg)
     print(f"      [{name}: {time.time() - t0:.0f} s, of which arguments and MPFR {t_ref:.0f} s]")
     return failed, summary
 
@@ -2264,13 +2240,9 @@ def main():
                   f"narrowing wrong on {s.get('wrong', 0)}): {s['bad']} failures")
     print(f"cr_verify: {time.time() - t_start:.0f} s; this script's peak memory {peak} MB")
     nan = sum(s.get("nan", 0) for s in summaries)
-    snan = sum(s.get("snan", 0) for s in summaries)
-    notes = ([f"{nan} NaN payloads differ across targets"] if nan else []) + \
-        ([f"{snan} signaling-NaN results of the vendored code, counted per result region (on {targets[0]})"]
-         if snan else [])
-    print("cr_verify: " + ("FAILED" if failed else "all results correctly rounded (and a quiet NaN where gated), "
+    print("cr_verify: " + ("FAILED" if failed else "all results correctly rounded (every NaN result a quiet one), "
                            "identical on every target")
-          + ("; not gated: " + " and ".join(notes) if notes else ""))
+          + (f"; not gated: {nan} NaN payloads differ across targets" if nan else ""))
     sys.exit(1 if failed else 0)
 
 

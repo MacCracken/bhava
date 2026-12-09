@@ -28,43 +28,43 @@ stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono"]
 # `store`, are vendored and locked since M0 part 3b (probe P12); a plain build takes none of them.
 [deps.jantu]
 git = "https://github.com/MacCracken/jantu.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/jantu.cyr"]
 optional = true
 
 [deps.bodh]
 git = "https://github.com/MacCracken/bodh.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/bodh.cyr"]
 optional = true
 
 [deps.sangha]
 git = "https://github.com/MacCracken/sangha.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/sangha.cyr"]
 optional = true
 
 [deps.sharira]
 git = "https://github.com/MacCracken/sharira.git"
-tag = "2.1.1"
+tag = "2.1.2"
 modules = ["dist/sharira.cyr"]
 optional = true
 
 [deps.jivanu]
 git = "https://github.com/MacCracken/jivanu.git"
-tag = "2.0.2"
+tag = "2.0.3"
 modules = ["dist/jivanu.cyr"]
 optional = true
 
 [deps.mastishk]
 git = "https://github.com/MacCracken/mastishk.git"
-tag = "2.0.1"
+tag = "2.0.2"
 modules = ["dist/mastishk.cyr"]
 optional = true
 
 [deps.tanmatra]
 git = "https://github.com/MacCracken/tanmatra.git"
-tag = "2.0.2"
+tag = "2.1.0"
 modules = ["dist/tanmatra.cyr"]
 optional = true
 
