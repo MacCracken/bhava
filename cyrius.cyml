@@ -138,6 +138,10 @@ modules = [
     "src/monitor.cyr",
     "src/ai_shared.cyr",
     "src/ai.cyr",
+    "src/relationship_shared.cyr",
+    "src/relationship.cyr",
+    "src/appraisal_shared.cyr",
+    "src/appraisal.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

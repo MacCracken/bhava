@@ -428,16 +428,22 @@ fn bhv_mood_trigger_to_json(sb, t: *BhvMoodTrigger): i64 {
     return w + _bhv_sb_byte(sb, 125);
 }
 
-# Appends the BhvMoodResponse records of *a, a `Vec<(Emotion, f32)>`, as serde_json writes one: each tuple a
-# two-element array of the variant's name and serde_json's f32 text. Returns its length.
+# Appends the BhvMoodResponse records of *a, a `Vec<(Emotion, f32)>`, as serde_json writes one. Returns its length.
 fn _bhv_jw_emotion_pairs(sb, a: *BhvArray): i64 {
+    return _bhv_jw_pairs(sb, a, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# Appends the BhvMoodResponse records of *a, whose emotions are members of a unit enum of nn variants, `names`
+# NUL-separated, as serde_json writes a Vec of such pairs: each tuple a two-element array of the variant's name and
+# serde_json's f32 text. Returns its length.
+fn _bhv_jw_pairs(sb, a: *BhvArray, names, nn): i64 {
     var w = _bhv_sb_byte(sb, 91);
     var k = 0;
     while (k < a.len) {
         var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
         w = w + _bhv_sb_byte(sb, 91);
-        w = w + _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, r.emotion);
+        w = w + _bhv_jw_variant(sb, names, nn, r.emotion);
         w = w + _bhv_sb_byte(sb, 44);
         var x: f32 = r.intensity;
         w = w + _bhv_jw_num(sb, x);
@@ -447,10 +453,15 @@ fn _bhv_jw_emotion_pairs(sb, a: *BhvArray): i64 {
     return w + _bhv_sb_byte(sb, 93);
 }
 
-# A `Vec<(Emotion, f32)>` node, an array whose every value is an array of a unit Emotion and a number (the binary32
-# nearest it), appended to *a as BhvMoodResponse records. BHV_ERR_NONE, or an error's code with *a part filled, the
-# caller's to drop.
+# A `Vec<(Emotion, f32)>` node, as _bhv_jr_pairs reads one over Emotion's names.
 fn _bhv_jr_emotion_pairs(doc, v, a: *BhvArray): i64 {
+    return _bhv_jr_pairs(doc, v, a, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# A node holding an array whose every value is an array of a unit variant, among the nn NUL-separated names, and a
+# number (the binary32 nearest it), appended to *a as BhvMoodResponse records. BHV_ERR_NONE, or an error's code with
+# *a part filled, the caller's to drop.
+fn _bhv_jr_pairs(doc, v, a: *BhvArray, names, nn): i64 {
     var ek[8];
     var xb: f32[2];
     var n = _bhv_jr_len(v);
@@ -460,9 +471,7 @@ fn _bhv_jr_emotion_pairs(doc, v, a: *BhvArray): i64 {
     while (k < n) {
         var q = bayan_json_v_arr_get(v, k);
         if (_bhv_jr_len(q) != 2) { return BHV_ERR_DESERIALIZE; }
-        if (_bhv_jr_unit(bayan_json_v_arr_get(q, 0), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) {
-            return BHV_ERR_DESERIALIZE;
-        }
+        if (_bhv_jr_unit(bayan_json_v_arr_get(q, 0), names, nn, &ek) == 0) { return BHV_ERR_DESERIALIZE; }
         if (_bhv_jr_num(doc, bayan_json_v_arr_get(q, 1), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
         var x: f32 = xb[0];
         var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, a.len);

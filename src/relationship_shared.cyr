@@ -1,0 +1,64 @@
+# relationship_shared.cyr — the precision-free part of 2.1.0's relationship.rs (M5 part 1): RelationshipType. Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5); Relationship and RelationshipGraph are
+# src/relationship.cyr's.
+
+# Rust's RelationshipType (relationship.rs:14, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvRelationshipType {
+    BHV_RELATIONSHIP_TYPE_NEUTRAL = 0;
+    BHV_RELATIONSHIP_TYPE_ALLY = 1;
+    BHV_RELATIONSHIP_TYPE_RIVAL = 2;
+    BHV_RELATIONSHIP_TYPE_MENTOR = 3;
+    BHV_RELATIONSHIP_TYPE_STUDENT = 4;
+    BHV_RELATIONSHIP_TYPE_TRADE_PARTNER = 5;
+    BHV_RELATIONSHIP_TYPE_FAMILY = 6;
+}
+
+# The number of RelationshipType's variants.
+const BHV_RELATIONSHIP_TYPE_COUNT = 7;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_relationship_type_names(): i64 {
+    return "Neutral\0Ally\0Rival\0Mentor\0Student\0TradePartner\0Family\0";
+}
+
+# Rust's Display of a RelationshipType (relationship.rs:24) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_relationship_type_str(x): i64 {
+    match x {
+        BHV_RELATIONSHIP_TYPE_NEUTRAL => { return "neutral"; }
+        BHV_RELATIONSHIP_TYPE_ALLY => { return "ally"; }
+        BHV_RELATIONSHIP_TYPE_RIVAL => { return "rival"; }
+        BHV_RELATIONSHIP_TYPE_MENTOR => { return "mentor"; }
+        BHV_RELATIONSHIP_TYPE_STUDENT => { return "student"; }
+        BHV_RELATIONSHIP_TYPE_TRADE_PARTNER => { return "trade_partner"; }
+        BHV_RELATIONSHIP_TYPE_FAMILY => { return "family"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a RelationshipType to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_relationship_type_display(sb, x): i64 {
+    var s = bhv_relationship_type_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_relationship_type_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_relationship_type_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_relationship_type_names(), BHV_RELATIONSHIP_TYPE_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<RelationshipType>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_relationship_type_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_relationship_type_names(), BHV_RELATIONSHIP_TYPE_COUNT);
+}

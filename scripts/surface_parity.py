@@ -41,7 +41,8 @@ rs.set_root(root)
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
           "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
-          "sentiment", "monitor", "ai"]
+          "sentiment", "monitor", "ai",
+          "relationship", "appraisal"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -98,6 +99,12 @@ TYPES = {
     "AiConfig": ("BhvAiConfig", "ai_config"),
     "PersonalityMetadata": ("BhvPersonalityMetadata", "personality_metadata"),
     "InteractionOutcome": ("BhvInteractionOutcome", "interaction_outcome"),
+    "RelationshipType": ("BhvRelationshipType", "relationship_type"),
+    "Relationship": ("BhvRelationship", "relationship"),
+    "RelationshipGraph": ("BhvRelationshipGraph", "relationship_graph"),
+    "Appraisal": ("BhvAppraisal", "appraisal"),
+    "AppraisedEmotion": ("BhvAppraisedEmotion", "appraised_emotion"),
+    "AppraisalResult": ("BhvAppraisalResult", "appraisal_result"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -113,6 +120,8 @@ VARIANT = {
     "IdentityLayer": "BHV_IDENTITY_LAYER_",
     "ValidationError": "BHV_ERR_",
     "InteractionOutcome": "BHV_INTERACTION_OUTCOME_",
+    "RelationshipType": "BHV_RELATIONSHIP_TYPE_",
+    "AppraisedEmotion": "BHV_APPRAISED_EMOTION_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -163,6 +172,9 @@ MAPPED = {
     ("sentiment", "SentimentLexicon"): ["enum BhvLexicon", "fn _bhv_sentiment_list", "fn _bhv_word_find"],
     # A slice is a count and an element by index.
     ("monitor", "results"): ["fn bhv_sentiment_monitor_sentence_count", "fn bhv_sentiment_monitor_result"],
+    ("relationship", "all"): ["fn bhv_relationship_graph_len", "fn bhv_relationship_graph_relationship"],
+    # A record's address reads and writes it.
+    ("relationship", "get_mut"): ["fn bhv_relationship_graph_get"],
     # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
     ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
     ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [

@@ -17,7 +17,8 @@
 # a memory's, ContagionParams' and DampedResponse's; part 6: AdaptiveBaseline's and ActionTendency's. M4 part 1: the
 # archetype readers, the owned copy of a text and its char count; part 2: the spirit readers; part 3:
 # the input as a text for the sentiment analyzers, and their readers; part 4: the input as a stream and as a spirit, and
-# the monitor's and ai's readers. The store joins at M9.
+# the monitor's and ai's readers. M5 part 1: the input as a run of calls on a relationship graph, and relationship's and
+# appraisal's readers. The store joins at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -50,6 +51,10 @@ include "src/sentiment.cyr"
 include "src/monitor.cyr"
 include "src/ai_shared.cyr"
 include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -57,9 +62,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[40];
-const _FZ_READERS = 40;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0";  #skip-lint
+var _fz_seen: i64[46];
+const _FZ_READERS = 46;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -74,6 +79,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds15 = "\"TradePartner\"\0{\"source\":\"a\",\"target\":\"b\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01}\0{\"relationships\":[{\"source\":\"a\",\"target\":\"b\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01},{\"source\":\"b\",\"target\":\"a\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01}]}\0\"Gratitude\"\0{\"event\":\"e\",\"desirability\":0.5,\"praiseworthiness\":-0.25,\"likelihood\":1.0,\"causal_agent\":\"x\",\"is_self\":true}\0{\"emotions\":[[\"Joy\",0.5]],\"mood_delta\":{\"joy\":0.3,\"arousal\":0.1,\"dominance\":0,\"trust\":-0.2,\"interest\":0,\"frustration\":1}}\0a b a b c a b c\0";  #skip-lint
 var _fz_seeds14 = "{\"buffer\":\"a b\",\"scale\":0.5,\"results\":[[0.5,0.5,[[\"Joy\",0.5]],[\"good\"]]],\"config\":{\"extra_trust\":[\"T\"]}}\0[3,1,1,1,0.25]\0{\"hoosh_endpoint\":\"x\",\"inject_mood\":true,\"sentiment_feedback\":false}\0\"Praised\"\0{\"name\":\"n\",\"active_traits\":[[\"humor\",\"high\"]],\"mood_state\":\"calm\",\"group_averages\":[[\"social\",0.5]]}\0Great! Not bad. So very good? I trust it... but why\0";  #skip-lint
 var _fz_seeds13 = "{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]}\0{\"text\":\"t\",\"sentiment\":{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]}}\0{\"aggregate\":{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]},\"sentences\":[[\"t\",[0,0,[],[]]]]}\0{\"extra_positive\":[\"Rad\",\"x\"],\"extra_trust\":[\"é\"]}\0I'm not very happy. This isn’t good, but great! İ ΣΟΦΟΣ trust?\0never ever bad; extremely useless: why\0";  #skip-lint
 var _fz_seeds12 = "{\"passions\":[{\"name\":\"n\",\"description\":\"d\",\"intensity\":0.5,\"is_active\":true}],\"inspirations\":[[\"s\",\"d\",0.25,false]],\"pains\":[]}\0[\"t\",\"d\",0.5,true]\0{\"name\":\"n\",\"description\":\"d\",\"intensity\":7,\"is_active\":true}\0";  #skip-lint
@@ -246,6 +252,8 @@ fn fuzz_main(data, len): i64 {
     fz_sentiment_docs(data, len);
     fz_stream(data, len);
     fz_ai(data, len);
+    fz_graph(data, len);
+    fz_appraisal(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -984,6 +992,147 @@ fn fz_ai(data, len): i64 {
     return 0;
 }
 
+# 1 when every relationship of the graph that `from` began as finite and in range still is: affinities in [-1, 1] and
+# trusts in [0, 1].
+fn fz_graph_sane(g: *BhvRelationshipGraph): i64 {
+    var lo: f32 = f32_from(-1.0);
+    var zero: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var k = 0;
+    while (k < bhv_relationship_graph_len(g)) {
+        var r: *BhvRelationship = bhv_relationship_graph_relationship(g, k);
+        var a: f32 = r.affinity;
+        var t: f32 = r.trust;
+        if (_bhv_is_finite(a) + _bhv_is_finite(t) != 2) { return 0; }
+        if (a < lo || a > hi || t < zero || t > hi) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The input as a run of calls on a graph, each byte a call between two of its 4-byte pieces: no pair is held twice,
+# every value stays in range, the lists agree with the length, and removing every pair empties it. Then the relationship
+# readers on the input: Ok, its own text reading back, or Err(BHV_ERR_DESERIALIZE) with *out untouched.
+fn fz_graph(data, len): i64 {
+    var g: BhvRelationshipGraph;
+    bhv_relationship_graph_new(&g);
+    var i = 0;
+    while (i + 8 <= len && i < 160) {
+        var b = load8(data + i);
+        var sn = b % 5;
+        var tn = (b >> 3) % 5;
+        var da: f32 = _bhv_of_int(b - 128);
+        var dt: f32 = _bhv_of_int(load8(data + i + 1) - 128);
+        da = da / f32_from(64.0);
+        if (b % 7 == 6) {
+            bhv_relationship_graph_remove(&g, data + i, sn, data + i + 4, tn);
+        } elif (b % 7 == 5) {
+            bhv_relationship_graph_decay_all(&g);
+        } else {
+            if (bhv_relationship_graph_record_interaction(&g, data + i, sn, data + i + 4, tn, da, dt) != BHV_ERR_NONE) {
+                fz_fail("an interaction was refused");
+            }
+        }
+        i = i + 3;
+    }
+    if (fz_graph_sane(&g) == 0) { fz_fail("a relationship left its range"); }
+    while (bhv_relationship_graph_len(&g) > 0) {
+        var n = bhv_relationship_graph_len(&g);
+        var r: *BhvRelationship = bhv_relationship_graph_relationship(&g, n - 1);
+        var c: BhvRelationship;
+        if (bhv_relationship_clone(&c, r) != BHV_ERR_NONE) { fz_fail("a relationship was not cloned"); }
+        var m = bhv_relationship_graph_relationships_for(&g, c.source, c.source_len, 0, 0);
+        bhv_relationship_graph_remove(&g, c.source, c.source_len, c.target, c.target_len);
+        var m2 = bhv_relationship_graph_relationships_for(&g, c.source, c.source_len, 0, 0);
+        if (bhv_relationship_graph_len(&g) != n - 1 || m2 != m - 1) { fz_fail("a pair was held twice"); }
+        bhv_relationship_drop(&c);
+    }
+    bhv_relationship_graph_drop(&g);
+
+    var t0, v0 = bhv_relationship_type_from_json(data, len);
+    fz_saw(40, t0);
+    if (is_ok(t0) == 0 && v0 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var e: BhvRelationship;
+    e.source_len = 77;
+    var t1, v1 = bhv_relationship_from_json(data, len, &e);
+    fz_saw(41, t1);
+    if (is_ok(t1) == 1) {
+        bhv_relationship_drop(&e);
+    } elif (v1 != BHV_ERR_DESERIALIZE || e.source_len != 77) {
+        fz_fail("a refused Relationship gave another error or changed *out");
+    }
+    var t2, v2 = bhv_relationship_graph_from_json(data, len, &g);
+    fz_saw(42, t2);
+    if (is_ok(t2) == 0) {
+        if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        return 0;
+    }
+    if (fz_graph_sane(&g) == 1) {
+        var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+        var w = bhv_relationship_graph_to_json(sb, &g);
+        var h: BhvRelationshipGraph;
+        if (w <= 4096) {
+            var t3, v3 = bhv_relationship_graph_from_json(&_fz_md, w, &h);
+            if (is_ok(t3) == 1) {
+                var same = bhv_relationship_graph_len(&h) == bhv_relationship_graph_len(&g);
+                if (same == 0) { fz_fail("a graph reads back changed"); }
+                bhv_relationship_graph_drop(&h);
+            }
+        }
+    }
+    bhv_relationship_graph_drop(&g);
+    return 0;
+}
+
+# The appraisal readers on the input, as the others; and an accepted Appraisal, whatever its values, appraised: at most
+# three emotions, each intensity in [0, 1], and a delta in [-1, 1].
+fn fz_appraisal(data, len): i64 {
+    var t0, v0 = bhv_appraised_emotion_from_json(data, len);
+    fz_saw(43, t0);
+    if (is_ok(t0) == 0 && v0 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var r: BhvAppraisalResult;
+    var t2, v2 = bhv_appraisal_result_from_json(data, len, &r);
+    fz_saw(45, t2);
+    if (is_ok(t2) == 1) {
+        bhv_appraisal_result_drop(&r);
+    } elif (v2 != BHV_ERR_DESERIALIZE) {
+        fz_fail("a JSON reader gave another error");
+    }
+    var a: BhvAppraisal;
+    a.event_len = 77;
+    var t1, v1 = bhv_appraisal_from_json(data, len, &a);
+    fz_saw(44, t1);
+    if (is_ok(t1) == 0) {
+        if (v1 != BHV_ERR_DESERIALIZE || a.event_len != 77) {
+            fz_fail("a refused Appraisal gave another error or changed *out");
+        }
+        return 0;
+    }
+    var d: f32 = a.desirability;
+    if (bhv_appraise(&r, &a, d) != BHV_ERR_NONE) { fz_fail("an appraisal was refused"); }
+    var lo: f32 = f32_from(-1.0);
+    var zero: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var n = bhv_appraisal_result_emotion_count(&r);
+    if (n > 3) { fz_fail("an appraisal gave more than three emotions"); }
+    var k = 0;
+    while (k < n) {
+        var q: *BhvMoodResponse = bhv_appraisal_result_emotion(&r, k);
+        var x: f32 = q.intensity;
+        if (!(x >= zero && x <= hi)) { fz_fail("an appraised intensity is out of range"); }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var y: f32 = bhv_mood_vector_get(_bhv_appraisal_result_mood_delta_at(&r), k);
+        if (!(y >= lo && y <= hi)) { fz_fail("an appraisal's delta is out of range"); }
+        k = k + 1;
+    }
+    bhv_appraisal_result_drop(&r);
+    bhv_appraisal_drop(&a);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -1146,6 +1295,7 @@ fn fz_seed_list(j): i64 {
         11 => { return _fz_seeds12; }
         12 => { return _fz_seeds13; }
         13 => { return _fz_seeds14; }
+        14 => { return _fz_seeds15; }
         _ => { return 0; }
     }
     return 0;

@@ -1,0 +1,114 @@
+# bhava — the relationship benchmarks: the twins of 2.1.0's `relationship` group (benches/benchmarks.rs:468)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its two. record_interaction makes a relationship in an empty graph, whose block and names are given back inside the
+# timing; criterion makes its graph outside it and drops it inside. decay_10 ticks a graph of ten and drops it, both
+# timed, as criterion's routine owns its graph.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _rb_sink = 0;
+
+# Times n new relationships in an empty graph.
+fn bench_record_interaction(n: i64): i64 {
+    var g: BhvRelationshipGraph;
+    bhv_relationship_graph_new(&g);
+    var da: f32 = f32_from(0.3);
+    var dt: f32 = f32_from(0.1);
+    var b = bench_new("relationship/record_interaction");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _rb_sink = bhv_relationship_graph_record_interaction(&g, "a", 1, "b", 1, da, dt);
+        bhv_relationship_graph_drop(&g);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# The graphs of one batch of decay_10.
+var _rb_graphs: i64[256];
+
+# Times `batches` batches of 64 graphs, each of ten relationships: a tick of decay, then the graph dropped, as
+# criterion's routine does, which owns its graph. Making them is outside the timing.
+fn bench_decay_10(batches: i64): i64 {
+    var da: f32 = f32_from(0.5);
+    var dt: f32 = f32_from(0.3);
+    var names = "b0b1b2b3b4b5b6b7b8b9";
+    var b = bench_new("relationship/decay_10");
+    var i = 0;
+    while (i < batches) {
+        var j = 0;
+        while (j < 64) {
+            var g: *BhvRelationshipGraph = _bhv_relationship_graph_at(&_rb_graphs, j);
+            bhv_relationship_graph_new(g);
+            var k = 0;
+            while (k < 10) {
+                _rb_sink = bhv_relationship_graph_record_interaction(g, "a", 1, names + k * 2, 2, da, dt);
+                k = k + 1;
+            }
+            j = j + 1;
+        }
+        bench_batch_start(b);
+        j = 0;
+        while (j < 64) {
+            var h: *BhvRelationshipGraph = _bhv_relationship_graph_at(&_rb_graphs, j);
+            bhv_relationship_graph_decay_all(h);
+            bhv_relationship_graph_drop(h);
+            j = j + 1;
+        }
+        bench_batch_stop(b, 64);
+        i = i + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_record_interaction(1000000);
+    bench_decay_10(10000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

@@ -1,0 +1,478 @@
+# bhava — src/relationship_shared.cyr and src/relationship.cyr: Rust 2.1.0's relationship tests, ported (M5 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# relationship.rs's unit tests and integration.rs's two on the graph. tests/golden/relationship.tsv holds runs of every
+# call on a graph, every reader's answer and the decay to rest; the last groups check the ranges over a long run
+# (plan §6.2) and what only the port has.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _rl_hdr[3];
+var _rl_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _rl_sb(): i64 {
+    return bhv_sb_on(&_rl_hdr, &_rl_buf, 4096);
+}
+
+# 1 when |a - b| < tol.
+fn _rl_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# A new relationship between the C strings s and t. Its code.
+fn _rl_new(r: *BhvRelationship, s, t): i64 {
+    return bhv_relationship_new(r, s, strlen(s), t, strlen(t));
+}
+
+# record_interaction between the C strings s and t. Its code.
+fn _rl_meet(g: *BhvRelationshipGraph, s, t, da: f32, dt: f32): i64 {
+    return bhv_relationship_graph_record_interaction(g, s, strlen(s), t, strlen(t), da, dt);
+}
+
+# get between the C strings s and t.
+fn _rl_get(g: *BhvRelationshipGraph, s, t): *BhvRelationship {
+    return bhv_relationship_graph_get(g, s, strlen(s), t, strlen(t));
+}
+
+# rust src/relationship.rs: test_relationship_new, test_interact, test_interact_clamps, test_decay
+# rust src/relationship.rs: test_decay_zero_rate, test_is_positive_negative, test_relationship_type_display
+# rust src/relationship.rs: test_relationship_serde, test_relationship_type_serde
+# rust src/relationship.rs: test_interact_ignores_non_finite_deltas, test_decay_nan_rate_is_noop
+# rust src/relationship.rs: test_interaction_count_saturates
+fn one_side(): i64 {
+    test_group("relationship: test_relationship_*, test_interact*, test_decay*, test_is_positive_negative");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var r: BhvRelationship;
+    _rl_new(&r, "alice", "bob");
+    var ok = (r.source_len == 5) + memeq(r.source, "alice", 5) + (r.target_len == 3) + memeq(r.target, "bob", 3);
+    ok = ok + (r.rel_type == BHV_RELATIONSHIP_TYPE_NEUTRAL) + (r.interaction_count == 0);
+    assert_eq(ok, 6, "alice to bob, neutral");
+    var a: f32 = r.affinity;
+    var t: f32 = r.trust;
+    assert_eq(_rl_near(a, f32_from(0.0), eps) + _rl_near(t, f32_from(0.5), eps), 2, "affinity 0, trust 0.5");
+    bhv_relationship_interact(&r, f32_from(0.3), f32_from(0.1));
+    a = r.affinity;
+    t = r.trust;
+    ok = _rl_near(a, f32_from(0.3), f32_from(0.01)) + _rl_near(t, f32_from(0.6), f32_from(0.01));
+    assert_eq(ok + r.interaction_count, 3, "interact: 0.3, 0.6, counted once");
+    bhv_relationship_interact(&r, f32_from(5.0), f32_from(5.0));
+    a = r.affinity;
+    t = r.trust;
+    assert_eq(_rl_near(a, f32_from(1.0), eps) + _rl_near(t, f32_from(1.0), eps), 2, "clamped at 1");
+    r.affinity = f32_from(0.8);
+    r.trust = f32_from(0.9);
+    r.decay_rate = f32_from(0.5);
+    bhv_relationship_decay(&r);
+    a = r.affinity;
+    t = r.trust;
+    ok = (a < f32_from(0.8)) + (a > f32_from(0.0)) + (t < f32_from(0.9)) + (t > f32_from(0.5));
+    assert_eq(ok, 4, "decay: toward 0 and toward 0.5");
+    r.affinity = f32_from(0.8);
+    r.decay_rate = f32_from(0.0);
+    bhv_relationship_decay(&r);
+    a = r.affinity;
+    assert_eq(_rl_near(a, f32_from(0.8), eps), 1, "a rate of 0: no decay");
+    var nan: f32 = _bhv_nan();
+    r.decay_rate = nan;
+    bhv_relationship_decay(&r);
+    a = r.affinity;
+    assert_eq(_rl_near(a, f32_from(0.8), eps), 1, "a NaN rate: none");
+    r.affinity = f32_from(0.5);
+    ok = bhv_relationship_is_positive(&r) * 10 + bhv_relationship_is_negative(&r);
+    r.affinity = f32_from(-0.5);
+    ok = ok * 100 + bhv_relationship_is_positive(&r) * 10 + bhv_relationship_is_negative(&r);
+    r.affinity = f32_from(0.0);
+    ok = ok * 100 + bhv_relationship_is_positive(&r) * 10 + bhv_relationship_is_negative(&r);
+    assert_eq(ok, 100100, "0.5 positive, -0.5 negative, 0 neither");
+    r.interaction_count = 4294967295;
+    bhv_relationship_interact(&r, f32_from(0.1), f32_from(0.1));
+    assert_eq(r.interaction_count, 4294967295, "the count stops at u32::MAX");
+    bhv_relationship_drop(&r);
+
+    var g: BhvRelationshipGraph;
+    bhv_relationship_graph_new(&g);
+    var inf: f32 = f32_from(1.0) / f32_from(0.0);
+    _rl_meet(&g, "a", "b", f32_from(0.3), f32_from(0.1));
+    _rl_meet(&g, "a", "b", nan, inf);
+    _rl_meet(&g, "a", "b", -inf, nan);
+    var p: *BhvRelationship = _rl_get(&g, "a", "b");
+    a = p.affinity;
+    t = p.trust;
+    ok = _rl_near(a, f32_from(0.3), f32_from(0.000001)) + _rl_near(t, f32_from(0.6), f32_from(0.000001));
+    assert_eq(ok * 10 + p.interaction_count, 23, "NaN and infinite deltas: counted, and nothing else");
+    bhv_relationship_graph_drop(&g);
+
+    var s = bhv_relationship_type_str(BHV_RELATIONSHIP_TYPE_MENTOR);
+    ok = streq(bhv_relationship_type_str(BHV_RELATIONSHIP_TYPE_ALLY), "ally") + streq(s, "mentor");
+    assert_eq(ok + streq(bhv_relationship_type_str(BHV_RELATIONSHIP_TYPE_RIVAL), "rival"), 3, "ally, rival, mentor");
+    _rl_new(&r, "a", "b");
+    r.rel_type = BHV_RELATIONSHIP_TYPE_ALLY;
+    r.affinity = f32_from(0.8);
+    var sb = _rl_sb();
+    var n = bhv_relationship_to_json(sb, &r);
+    var q: BhvRelationship;
+    var k1, v1 = bhv_relationship_from_json(load64(sb), n, &q);
+    ok = is_ok(k1) + (q.source_len == 1) + (load8(q.source) == 97) + (q.rel_type == BHV_RELATIONSHIP_TYPE_ALLY);
+    assert_eq(ok, 4, "serde: an ally of a's back");
+    bhv_relationship_drop(&r);
+    bhv_relationship_drop(&q);
+    var back = 0;
+    var k = 0;
+    while (k < BHV_RELATIONSHIP_TYPE_COUNT) {
+        sb = _rl_sb();
+        n = bhv_relationship_type_to_json(sb, k);
+        var k2, v2 = bhv_relationship_type_from_json(load64(sb), n);
+        if (is_ok(k2) == 1) { back = back + bhv_relationship_type_eq(v2, k); }
+        k = k + 1;
+    }
+    assert_eq(back, 7, "serde: each type back");
+    return 0;
+}
+
+# rust src/relationship.rs: test_graph_new, test_graph_upsert_and_get, test_graph_upsert_replaces
+# rust src/relationship.rs: test_record_interaction_creates, test_record_interaction_updates, test_remove
+# rust src/relationship.rs: test_relationships_for, test_decay_all, test_average_affinity
+# rust src/relationship.rs: test_average_affinity_empty, test_average_trust_empty, test_allies_and_rivals
+# rust src/relationship.rs: test_graph_serde
+fn graphs(): i64 {
+    test_group("relationship: test_graph_*, test_record_interaction_*, test_remove, the lists and averages");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero: f32 = f32_from(0.0);
+    var near: f32 = f32_from(0.01);
+    var g: BhvRelationshipGraph;
+    var r: BhvRelationship;
+    bhv_relationship_graph_new(&g);
+    assert_eq(bhv_relationship_graph_is_empty(&g) * 10 + bhv_relationship_graph_len(&g), 10, "new: empty");
+    var m: f32 = bhv_relationship_graph_average_affinity(&g, "nobody", 6);
+    var t: f32 = bhv_relationship_graph_average_trust(&g, "nobody", 6);
+    assert_eq(_rl_near(m, zero, eps) + _rl_near(t, f32_from(0.5), eps), 2, "nobody's averages: 0 and 0.5");
+    _rl_new(&r, "a", "b");
+    r.affinity = f32_from(0.5);
+    bhv_relationship_graph_upsert(&g, &r);
+    var p: *BhvRelationship = _rl_get(&g, "a", "b");
+    var a: f32 = p.affinity;
+    assert_eq(bhv_relationship_graph_len(&g) + _rl_near(a, f32_from(0.5), eps), 2, "upsert, then get");
+    assert_eq(r.source_len + r.target_len, 0, "the graph took the names over");
+    _rl_new(&r, "a", "b");
+    r.affinity = f32_from(-0.3);
+    bhv_relationship_graph_upsert(&g, &r);
+    p = _rl_get(&g, "a", "b");
+    a = p.affinity;
+    assert_eq(bhv_relationship_graph_len(&g) + _rl_near(a, f32_from(-0.3), near), 2, "upsert again: in its place");
+    var first = bhv_relationship_graph_remove(&g, "a", 1, "b", 1);
+    first = first * 10 + bhv_relationship_graph_is_empty(&g);
+    assert_eq(first * 10 + bhv_relationship_graph_remove(&g, "a", 1, "b", 1), 110, "removed, and not twice");
+    _rl_meet(&g, "a", "b", f32_from(0.3), f32_from(0.1));
+    p = _rl_get(&g, "a", "b");
+    a = p.affinity;
+    var ok = bhv_relationship_graph_len(&g) + _rl_near(a, f32_from(0.3), near) + p.interaction_count;
+    assert_eq(ok, 3, "record_interaction makes one");
+    _rl_meet(&g, "a", "b", f32_from(0.2), f32_from(0.05));
+    p = _rl_get(&g, "a", "b");
+    a = p.affinity;
+    ok = bhv_relationship_graph_len(&g) + _rl_near(a, f32_from(0.5), near) + p.interaction_count;
+    assert_eq(ok, 4, "and then changes it");
+    var sb = _rl_sb();
+    var n = bhv_relationship_graph_to_json(sb, &g);
+    var h: BhvRelationshipGraph;
+    var k1, v1 = bhv_relationship_graph_from_json(load64(sb), n, &h);
+    assert_eq(is_ok(k1) + bhv_relationship_graph_len(&h), 2, "serde: the graph back");
+    bhv_relationship_graph_drop(&h);
+    _rl_meet(&g, "a", "c", f32_from(0.1), zero);
+    _rl_meet(&g, "b", "a", f32_from(-0.2), zero);
+    var out: i64[4];
+    assert_eq(bhv_relationship_graph_relationships_for(&g, "a", 1, &out, 4), 2, "two of a's");
+    assert_eq((out[0] == _rl_get(&g, "a", "b")) + (out[1] == _rl_get(&g, "a", "c")), 2, "in order");
+    out[1] = 7;
+    ok = bhv_relationship_graph_relationships_for(&g, "a", 1, &out, 1) * 10 + out[1];
+    assert_eq(ok, 27, "room for one: both counted, one written");
+    bhv_relationship_graph_drop(&g);
+    _rl_new(&r, "a", "b");
+    r.affinity = f32_from(0.8);
+    r.decay_rate = f32_from(0.5);
+    bhv_relationship_graph_upsert(&g, &r);
+    bhv_relationship_graph_decay_all(&g);
+    p = _rl_get(&g, "a", "b");
+    a = p.affinity;
+    assert_eq(a < f32_from(0.8), 1, "decay_all");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.6), zero);
+    _rl_meet(&g, "a", "c", f32_from(0.2), zero);
+    m = bhv_relationship_graph_average_affinity(&g, "a", 1);
+    assert_eq(_rl_near(m, f32_from(0.4), near), 1, "an average of 0.4");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.5), zero);
+    _rl_meet(&g, "a", "c", f32_from(-0.5), zero);
+    _rl_meet(&g, "a", "d", zero, zero);
+    ok = bhv_relationship_graph_allies(&g, "a", 1, &out, 4) * 10;
+    ok = ok + bhv_relationship_graph_rivals(&g, "a", 1, &out, 4);
+    assert_eq(ok, 11, "one ally, one rival");
+    bhv_relationship_graph_drop(&g);
+    return 0;
+}
+
+# rust src/relationship.rs: test_reciprocity_mutual, test_reciprocity_asymmetric, test_reciprocity_full_range
+# rust src/relationship.rs: test_reciprocity_out_of_range_fields_clamped, test_reciprocity_missing
+# rust src/relationship.rs: test_reciprocity_ratio, test_trust_asymmetry
+fn both_sides(): i64 {
+    test_group("relationship: test_reciprocity*, test_trust_asymmetry");
+    var one: f32 = f32_from(1.0);
+    var near: f32 = f32_from(0.01);
+    var g: BhvRelationshipGraph;
+    var x: f32[2];
+    bhv_relationship_graph_new(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.5), f32_from(0.3));
+    x[0] = f32_from(7.0);
+    var ok = bhv_relationship_graph_reciprocity(&g, "a", 1, "b", 1, &x);
+    ok = ok + bhv_relationship_graph_trust_asymmetry(&g, "a", 1, "b", 1, &x);
+    var y: f32 = x[0];
+    assert_eq(ok * 10 + _rl_near(y, f32_from(7.0), near), 1, "no way back: None, nothing written");
+    _rl_meet(&g, "b", "a", f32_from(0.5), f32_from(0.3));
+    ok = bhv_relationship_graph_reciprocity(&g, "a", 1, "b", 1, &x);
+    y = x[0];
+    assert_eq(ok + _rl_near(y, one, near), 2, "alike: 1");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.8), f32_from(0.9));
+    _rl_meet(&g, "b", "a", f32_from(-0.5), f32_from(0.1));
+    ok = bhv_relationship_graph_reciprocity(&g, "a", 1, "b", 1, &x);
+    y = x[0];
+    assert_eq(ok + (y < f32_from(0.7)), 2, "unlike: below 0.7");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", one, one);
+    _rl_meet(&g, "b", "a", -one, -one);
+    ok = bhv_relationship_graph_reciprocity(&g, "a", 1, "b", 1, &x);
+    y = x[0];
+    assert_eq(ok + _rl_near(y, f32_from(0.0), BHV_CORE_EPSILON), 2, "opposite: 0");
+    var p: *BhvRelationship = _rl_get(&g, "a", "b");
+    var q: *BhvRelationship = _rl_get(&g, "b", "a");
+    p.affinity = f32_from(50.0);
+    q.affinity = f32_from(-50.0);
+    ok = bhv_relationship_graph_reciprocity(&g, "a", 1, "b", 1, &x);
+    y = x[0];
+    assert_eq(ok + (y >= f32_from(0.0)) + (y <= one), 3, "fields out of range: still 0 to 1");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.5), f32_from(0.3));
+    _rl_meet(&g, "b", "a", f32_from(0.3), f32_from(0.1));
+    _rl_meet(&g, "a", "c", f32_from(0.2), f32_from(0.1));
+    y = bhv_relationship_graph_reciprocity_ratio(&g, "a", 1);
+    assert_eq(_rl_near(y, f32_from(0.5), near), 1, "one of two returned");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.0), f32_from(0.3));
+    _rl_meet(&g, "b", "a", f32_from(0.0), f32_from(-0.2));
+    ok = bhv_relationship_graph_trust_asymmetry(&g, "a", 1, "b", 1, &x);
+    y = x[0];
+    assert_eq(ok + (y > f32_from(0.0)), 2, "a trusts b more");
+    bhv_relationship_graph_drop(&g);
+    return 0;
+}
+
+# rust tests/integration.rs: test_relationship_interaction_flow, test_relationship_decay_over_time
+fn integration(): i64 {
+    test_group("relationship: test_relationship_interaction_flow, test_relationship_decay_over_time");
+    var g: BhvRelationshipGraph;
+    var out: i64[4];
+    bhv_relationship_graph_default(&g);
+    _rl_meet(&g, "player", "npc_a", f32_from(0.2), f32_from(0.1));
+    _rl_meet(&g, "player", "npc_a", f32_from(0.2), f32_from(0.1));
+    _rl_meet(&g, "player", "npc_b", f32_from(-0.3), f32_from(-0.1));
+    var ok = bhv_relationship_graph_allies(&g, "player", 6, &out, 4) * 10;
+    assert_eq(ok + bhv_relationship_graph_rivals(&g, "player", 6, &out, 4), 11, "an ally and a rival");
+    var m: f32 = bhv_relationship_graph_average_affinity(&g, "player", 6);
+    assert_eq(m > f32_from(-0.1), 1, "and an average above -0.1");
+    bhv_relationship_graph_drop(&g);
+    var r: BhvRelationship;
+    _rl_new(&r, "a", "b");
+    r.affinity = f32_from(0.8);
+    r.trust = f32_from(0.9);
+    r.decay_rate = f32_from(0.1);
+    bhv_relationship_graph_upsert(&g, &r);
+    var k = 0;
+    while (k < 20) {
+        bhv_relationship_graph_decay_all(&g);
+        k = k + 1;
+    }
+    var p: *BhvRelationship = _rl_get(&g, "a", "b");
+    var a: f32 = p.affinity;
+    var t: f32 = p.trust;
+    ok = _rl_near(a, f32_from(0.0), f32_from(0.1)) + _rl_near(t, f32_from(0.5), f32_from(0.1));
+    assert_eq(ok, 2, "twenty ticks: near 0 and near 0.5");
+    bhv_relationship_graph_drop(&g);
+    return 0;
+}
+
+# Cyrius (plan §6.2): over 20,000 drawn interactions and decays, of any size and rate, the affinity stays in [-1, 1] and
+# the trust in [0, 1].
+fn ranges(): i64 {
+    test_group("relationship: affinity and trust stay in range");
+    var r: BhvRelationship;
+    _rl_new(&r, "a", "b");
+    var seed = 98765;
+    var bad = 0;
+    var i = 0;
+    while (i < 20000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var u: f32 = _bhv_of_int((seed >> 8) % 4001 - 2000);
+        var x: f32 = u / f32_from(1000.0);
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var v: f32 = _bhv_of_int((seed >> 8) % 4001 - 2000);
+        var y: f32 = v / f32_from(1000.0);
+        if (i % 3 == 0) {
+            r.decay_rate = y;
+            bhv_relationship_decay(&r);
+        } else {
+            bhv_relationship_interact(&r, x, y);
+        }
+        var a: f32 = r.affinity;
+        var t: f32 = r.trust;
+        if (a < f32_from(-1.0) || a > f32_from(1.0)) { bad = bad + 1; }
+        if (t < f32_from(0.0) || t > f32_from(1.0)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "20,000 calls, none out of range");
+    bhv_relationship_drop(&r);
+    return 0;
+}
+
+# Cyrius: names that are no UTF-8; a pair a document gives twice; and each allocation failing in turn, which leaves the
+# graph as it was and keeps no block.
+fn owned(): i64 {
+    test_group("relationship: odd names, doubled pairs, failed allocations");
+    var g: BhvRelationshipGraph;
+    var r: BhvRelationship;
+    bhv_relationship_graph_new(&g);
+    _rl_meet(&g, "x\xff", "", f32_from(0.2), f32_from(0.0));
+    var ok = (_rl_get(&g, "x\xEF\xBF\xBD", "") != 0) + (_rl_get(&g, "x\xfe", "") != 0) + (_rl_get(&g, "x", "") == 0);
+    assert_eq(ok, 3, "a name read lossily is the one its bytes read as");
+    bhv_relationship_graph_drop(&g);
+    _rl_meet(&g, "a", "b", f32_from(0.2), f32_from(0.0));
+    _rl_meet(&g, "c", "d", f32_from(0.3), f32_from(0.0));
+    var sb = _rl_sb();
+    var n = bhv_relationship_graph_to_json(sb, &g);
+    # The first relationship again, after the second.
+    var doc: u8[1024];
+    var one = 0;
+    while (load8(&_rl_buf + one) != 125) { one = one + 1; }
+    memcpy(&doc, &_rl_buf, n - 2);
+    store8(&doc + n - 2, 44);
+    memcpy(&doc + n - 1, &_rl_buf + 18, one + 1 - 18);
+    memcpy(&doc + n - 1 + one + 1 - 18, "]}", 2);
+    var m = n + one + 2 - 18;
+    bhv_relationship_graph_drop(&g);
+    var k1, v1 = bhv_relationship_graph_from_json(&doc, m, &g);
+    assert_eq(is_ok(k1) * 10 + bhv_relationship_graph_len(&g), 13, "a pair given twice: kept twice");
+    _rl_meet(&g, "a", "b", f32_from(0.1), f32_from(0.0));
+    var p0: *BhvRelationship = bhv_relationship_graph_relationship(&g, 0);
+    var p2: *BhvRelationship = bhv_relationship_graph_relationship(&g, 2);
+    assert_eq(p0.interaction_count * 10 + p2.interaction_count, 21, "only the first is found");
+    ok = bhv_relationship_graph_remove(&g, "a", 1, "b", 1) * 10 + bhv_relationship_graph_len(&g);
+    assert_eq(ok, 11, "and remove takes both");
+    bhv_relationship_graph_drop(&g);
+
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    var k = 1;
+    while (k <= 8) {
+        _rl_meet(&g, "a", "b", f32_from(0.2), f32_from(0.0));
+        _bhv_alloc_fail_at(k, 1);
+        var e = _rl_meet(&g, "c", "d", f32_from(0.2), f32_from(0.0));
+        _bhv_alloc_disarm();
+        if (e != BHV_ERR_NONE) {
+            oom = oom + 1;
+            if (bhv_relationship_graph_len(&g) != 1) { bad = bad + 1; }
+        }
+        var h: BhvRelationshipGraph;
+        bhv_relationship_graph_new(&h);
+        _rl_new(&r, "e", "f");
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_relationship_graph_upsert(&h, &r);
+        _bhv_alloc_disarm();
+        if (e != BHV_ERR_NONE) {
+            oom = oom + 1;
+            if (r.source_len != 1 || bhv_relationship_graph_len(&h) != 0) { bad = bad + 1; }
+        }
+        bhv_relationship_drop(&r);
+        bhv_relationship_graph_drop(&h);
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_relationship_graph_clone(&h, &g);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            bhv_relationship_graph_drop(&h);
+        } else {
+            oom = oom + 1;
+        }
+        _bhv_alloc_fail_at(k, 1);
+        var kj, vj = bhv_relationship_graph_from_json(&doc, m, &h);
+        _bhv_alloc_disarm();
+        if (is_ok(kj) == 1) {
+            bhv_relationship_graph_drop(&h);
+        } else {
+            oom = oom + 1;
+        }
+        bhv_relationship_graph_drop(&g);
+        k = k + 1;
+    }
+    assert_eq(oom >= 10, 1, "the failures were reached");
+    assert_eq(bad, 0, "a refused call changes nothing");
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    one_side();
+    graphs();
+    both_sides();
+    integration();
+    ranges();
+    owned();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

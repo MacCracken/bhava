@@ -1,0 +1,76 @@
+# bhava — the appraisal benchmarks: the twins of 2.1.0's `appraisal` group (benches/benchmarks.rs:271)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its two, the result's list of emotions given back inside the timing, as criterion drops it there.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _pb_sink = 0;
+
+# Times n appraisals of *a at the affinity and reports them as `name`.
+fn bench_appraise(name, a: *BhvAppraisal, affinity: f32, n: i64): i64 {
+    var r: BhvAppraisalResult;
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _pb_sink = bhv_appraise(&r, a, affinity);
+        bhv_appraisal_result_drop(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return bhv_appraisal_drop(a);
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    var a: BhvAppraisal;
+    bhv_appraisal_event(&a, "good news", 9, f32_from(0.8));
+    bench_appraise("appraisal/positive_event", &a, f32_from(0.0), 1000000);
+    bhv_appraisal_event(&a, "rival sabotaged", 15, f32_from(-0.7));
+    bhv_appraisal_with_praise(&a, f32_from(-0.8));
+    bhv_appraisal_caused_by(&a, "rival", 5);
+    bench_appraise("appraisal/complex_appraisal", &a, f32_from(-0.5), 1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

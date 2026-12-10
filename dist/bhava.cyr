@@ -6395,6 +6395,12 @@ fn _bhv_jw_str(sb, p, n): i64 {
     return w + _bhv_sb_byte(sb, 34);
 }
 
+# Appends an `Option<String>` as serde_json writes it: `null` for a null p. Returns its length.
+fn _bhv_jw_opt_str(sb, p, n): i64 {
+    if (p == 0) { return _bhv_sb_fit(sb, "null", 4); }
+    return _bhv_jw_str(sb, p, n);
+}
+
 # Appends the word n as an unsigned decimal (a u32, u64 or usize: a value at or past 2^63 is a negative word here).
 # Returns its length.
 fn _bhv_jw_u64(sb, n): i64 {
@@ -7028,6 +7034,19 @@ fn _bhv_jr_uint(v, max, out): i64 {
     var n = bayan_json_v_int(v);
     if (max >= 0 && (n < 0 || n > max)) { return 0; }
     store64(out, n);
+    return 1;
+}
+
+# An `Option<String>` field's node: 0 (left out) or JSON null gives a null pointer, else a string's bytes and length
+# into *pp and *np. 1, or 0 for any other value.
+#must_use
+fn _bhv_jr_opt_str(v, pp, np): i64 {
+    store64(pp, 0);
+    store64(np, 0);
+    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) { return 1; }
+    if (_bhv_jr_str(v, pp, np) == 0) { return 0; }
+    # An empty string may have no bytes to point at, and 0 is None's.
+    if (load64(pp) == 0) { store64(pp, &_bhv_empty_text); }
     return 1;
 }
 
@@ -10849,16 +10868,22 @@ fn bhv_mood_trigger_to_json(sb, t: *BhvMoodTrigger): i64 {
     return w + _bhv_sb_byte(sb, 125);
 }
 
-# Appends the BhvMoodResponse records of *a, a `Vec<(Emotion, f32)>`, as serde_json writes one: each tuple a
-# two-element array of the variant's name and serde_json's f32 text. Returns its length.
+# Appends the BhvMoodResponse records of *a, a `Vec<(Emotion, f32)>`, as serde_json writes one. Returns its length.
 fn _bhv_jw_emotion_pairs(sb, a: *BhvArray): i64 {
+    return _bhv_jw_pairs(sb, a, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# Appends the BhvMoodResponse records of *a, whose emotions are members of a unit enum of nn variants, `names`
+# NUL-separated, as serde_json writes a Vec of such pairs: each tuple a two-element array of the variant's name and
+# serde_json's f32 text. Returns its length.
+fn _bhv_jw_pairs(sb, a: *BhvArray, names, nn): i64 {
     var w = _bhv_sb_byte(sb, 91);
     var k = 0;
     while (k < a.len) {
         var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
         w = w + _bhv_sb_byte(sb, 91);
-        w = w + _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, r.emotion);
+        w = w + _bhv_jw_variant(sb, names, nn, r.emotion);
         w = w + _bhv_sb_byte(sb, 44);
         var x: f32 = r.intensity;
         w = w + _bhv_jw_num(sb, x);
@@ -10868,10 +10893,15 @@ fn _bhv_jw_emotion_pairs(sb, a: *BhvArray): i64 {
     return w + _bhv_sb_byte(sb, 93);
 }
 
-# A `Vec<(Emotion, f32)>` node, an array whose every value is an array of a unit Emotion and a number (the binary32
-# nearest it), appended to *a as BhvMoodResponse records. BHV_ERR_NONE, or an error's code with *a part filled, the
-# caller's to drop.
+# A `Vec<(Emotion, f32)>` node, as _bhv_jr_pairs reads one over Emotion's names.
 fn _bhv_jr_emotion_pairs(doc, v, a: *BhvArray): i64 {
+    return _bhv_jr_pairs(doc, v, a, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# A node holding an array whose every value is an array of a unit variant, among the nn NUL-separated names, and a
+# number (the binary32 nearest it), appended to *a as BhvMoodResponse records. BHV_ERR_NONE, or an error's code with
+# *a part filled, the caller's to drop.
+fn _bhv_jr_pairs(doc, v, a: *BhvArray, names, nn): i64 {
     var ek[8];
     var xb: f32[2];
     var n = _bhv_jr_len(v);
@@ -10881,9 +10911,7 @@ fn _bhv_jr_emotion_pairs(doc, v, a: *BhvArray): i64 {
     while (k < n) {
         var q = bayan_json_v_arr_get(v, k);
         if (_bhv_jr_len(q) != 2) { return BHV_ERR_DESERIALIZE; }
-        if (_bhv_jr_unit(bayan_json_v_arr_get(q, 0), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) {
-            return BHV_ERR_DESERIALIZE;
-        }
+        if (_bhv_jr_unit(bayan_json_v_arr_get(q, 0), names, nn, &ek) == 0) { return BHV_ERR_DESERIALIZE; }
         if (_bhv_jr_num(doc, bayan_json_v_arr_get(q, 1), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
         var x: f32 = xb[0];
         var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, a.len);
@@ -17406,12 +17434,6 @@ fn bhv_personality_metadata_clone(out: *BhvPersonalityMetadata, src: *BhvPersona
     return BHV_ERR_NONE;
 }
 
-# Appends an `Option<String>` as serde_json writes it: `null` for a null p. Returns its length.
-fn _bhv_jw_opt_str(sb, p, n): i64 {
-    if (p == 0) { return _bhv_sb_fit(sb, "null", 4); }
-    return _bhv_jw_str(sb, p, n);
-}
-
 # Rust's `serde_json::to_string(&meta)`: the five fields in order, each Option a string or `null`, `active_traits` as
 # `[["humor","high"],…]` and `group_averages` as `[["social",0.5],…]`. Returns the whole length.
 fn bhv_personality_metadata_to_json(sb, x: *BhvPersonalityMetadata): i64 {
@@ -17447,19 +17469,6 @@ fn bhv_personality_metadata_to_json(sb, x: *BhvPersonalityMetadata): i64 {
         k = k + 1;
     }
     return w + _bhv_sb_fit(sb, "]}", 2);
-}
-
-# An `Option<String>` field's node: 0 (left out) or JSON null gives a null pointer, else a string's bytes and length
-# into *pp and *np. 1, or 0 for any other value.
-#must_use
-fn _bhv_jr_opt_str(v, pp, np): i64 {
-    store64(pp, 0);
-    store64(np, 0);
-    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) { return 1; }
-    if (_bhv_jr_str(v, pp, np) == 0) { return 0; }
-    # An empty string may have no bytes to point at, and 0 is None's.
-    if (load64(pp) == 0) { store64(pp, &_bhv_empty_text); }
-    return 1;
 }
 
 # A PersonalityMetadata node as serde's derive reads it into *x, empty until now: `name`, and the two lists,
@@ -17529,6 +17538,1199 @@ fn bhv_personality_metadata_from_json(text, len, out: *BhvPersonalityMetadata): 
     }
     _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
     return Ok(0);
+}
+
+# --- relationship_shared.cyr ---
+
+# relationship_shared.cyr — the precision-free part of 2.1.0's relationship.rs (M5 part 1): RelationshipType. Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5); Relationship and RelationshipGraph are
+# src/relationship.cyr's.
+
+# Rust's RelationshipType (relationship.rs:14, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvRelationshipType {
+    BHV_RELATIONSHIP_TYPE_NEUTRAL = 0;
+    BHV_RELATIONSHIP_TYPE_ALLY = 1;
+    BHV_RELATIONSHIP_TYPE_RIVAL = 2;
+    BHV_RELATIONSHIP_TYPE_MENTOR = 3;
+    BHV_RELATIONSHIP_TYPE_STUDENT = 4;
+    BHV_RELATIONSHIP_TYPE_TRADE_PARTNER = 5;
+    BHV_RELATIONSHIP_TYPE_FAMILY = 6;
+}
+
+# The number of RelationshipType's variants.
+const BHV_RELATIONSHIP_TYPE_COUNT = 7;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_relationship_type_names(): i64 {
+    return "Neutral\0Ally\0Rival\0Mentor\0Student\0TradePartner\0Family\0";
+}
+
+# Rust's Display of a RelationshipType (relationship.rs:24) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_relationship_type_str(x): i64 {
+    match x {
+        BHV_RELATIONSHIP_TYPE_NEUTRAL => { return "neutral"; }
+        BHV_RELATIONSHIP_TYPE_ALLY => { return "ally"; }
+        BHV_RELATIONSHIP_TYPE_RIVAL => { return "rival"; }
+        BHV_RELATIONSHIP_TYPE_MENTOR => { return "mentor"; }
+        BHV_RELATIONSHIP_TYPE_STUDENT => { return "student"; }
+        BHV_RELATIONSHIP_TYPE_TRADE_PARTNER => { return "trade_partner"; }
+        BHV_RELATIONSHIP_TYPE_FAMILY => { return "family"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a RelationshipType to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_relationship_type_display(sb, x): i64 {
+    var s = bhv_relationship_type_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_relationship_type_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_relationship_type_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_relationship_type_names(), BHV_RELATIONSHIP_TYPE_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<RelationshipType>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_relationship_type_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_relationship_type_names(), BHV_RELATIONSHIP_TYPE_COUNT);
+}
+
+# --- relationship.cyr ---
+
+# relationship.cyr — 2.1.0's relationship.rs (M5 part 1): how one entity regards another (affinity, trust, how often
+# they have met), and the graph of an agent's relationships. The f32 tier's module; scripts/gen_f64.py writes the f64
+# twin.
+# RelationshipType is src/relationship_shared.cyr's.
+#
+# An entity's name is the bytes a caller gives read as `String::from_utf8_lossy` reads them (ADR 009 row 15). The
+# graph owns its relationships' names and keeps them in the order they were added; an address it gives out is valid
+# until the next call that adds, replaces or removes one.
+
+# Rust's Relationship (relationship.rs:41), one direction of a pair: the two entities' names (owned texts), a
+# BHV_RELATIONSHIP_TYPE_*, how many interactions there were (a u32), the affinity (-1 hostile to 1 devoted), the trust
+# (0 to 1) and how much of both a tick takes away (0 none, 1 all).
+struct BhvRelationship {
+    source: i64;
+    source_len: i64;
+    target: i64;
+    target_len: i64;
+    rel_type: i64;
+    interaction_count: i64;
+    affinity: f32;
+    trust: f32;
+    decay_rate: f32;
+}
+
+# Rust's RelationshipGraph (relationship.rs:115): BhvRelationship records.
+struct BhvRelationshipGraph { relationships: BhvArray; }
+
+# ── Relationship ──
+
+# Rust's `Relationship::new(source, target)` (relationship.rs:61) into *out: Neutral, affinity 0.0, trust 0.5, no
+# interaction, a decay rate of 0.01. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_relationship_new(out: *BhvRelationship, source, sn, target, tn): i64 {
+    var sl[8];
+    var tl[8];
+    var s = _bhv_own_text(source, sn, &sl);
+    if (s == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var t = _bhv_own_text(target, tn, &tl);
+    if (t == 0) {
+        _bhv_own_free(s);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.source = s;
+    out.source_len = load64(&sl);
+    out.target = t;
+    out.target_len = load64(&tl);
+    out.rel_type = BHV_RELATIONSHIP_TYPE_NEUTRAL;
+    out.interaction_count = 0;
+    out.affinity = f32_from(0.0);
+    out.trust = f32_from(0.5);
+    out.decay_rate = f32_from(0.01);
+    return BHV_ERR_NONE;
+}
+
+# Gives back the relationship's names and leaves both empty, so it can be dropped again. Returns 0.
+fn bhv_relationship_drop(r: *BhvRelationship): i64 {
+    _bhv_own_free(r.source);
+    _bhv_own_free(r.target);
+    r.source = &_bhv_empty_text;
+    r.source_len = 0;
+    r.target = &_bhv_empty_text;
+    r.target_len = 0;
+    return 0;
+}
+
+# Rust's derived `r.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_relationship_clone(out: *BhvRelationship, r: *BhvRelationship): i64 {
+    var c: BhvRelationship;
+    var e = bhv_relationship_new(&c, r.source, r.source_len, r.target, r.target_len);
+    if (e != BHV_ERR_NONE) { return e; }
+    c.rel_type = r.rel_type;
+    c.interaction_count = r.interaction_count;
+    c.affinity = r.affinity;
+    c.trust = r.trust;
+    c.decay_rate = r.decay_rate;
+    _bhv_copy_bytes(out, &c, sizeof(BhvRelationship));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `r.interact(affinity_delta, trust_delta)` (relationship.rs:78): each finite delta added and the sum clamped to
+# the field's range (a NaN sum, which only a NaN field gives, 0.0 and 0.5), any other delta ignored; the interaction
+# counted either way, up to u32::MAX. Returns 0.
+fn bhv_relationship_interact(r: *BhvRelationship, affinity_delta: f32, trust_delta: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("interact", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (_bhv_is_finite(affinity_delta) == 1) {
+        var a: f32 = r.affinity;
+        var sa: f32 = a + affinity_delta;
+        r.affinity = _bhv_clamp_or(sa, -one, one, zero);
+    }
+    if (_bhv_is_finite(trust_delta) == 1) {
+        var t: f32 = r.trust;
+        var st: f32 = t + trust_delta;
+        r.trust = _bhv_clamp_or(st, zero, one, f32_from(0.5));
+    }
+    if (r.interaction_count < 4294967295) { r.interaction_count = r.interaction_count + 1; }
+    return 0;
+}
+
+# Rust's `r.decay()` (relationship.rs:90), one tick: the affinity toward 0 and the trust toward 0.5, each by the decay
+# rate's share of what is left (the rate clamped to [0, 1], a NaN no decay). Returns 0.
+fn bhv_relationship_decay(r: *BhvRelationship): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var rate: f32 = r.decay_rate;
+    var k: f32 = _bhv_clamp_or(rate, zero, f32_from(1.0), zero);
+    if (k <= zero) { return 0; }
+    var a: f32 = r.affinity;
+    var t: f32 = r.trust;
+    r.affinity = a + (zero - a) * k;
+    r.trust = t + (half - t) * k;
+    return 0;
+}
+
+# Rust's `r.is_positive()` (relationship.rs:102): an affinity above 0.1. 1 or 0.
+#must_use
+fn bhv_relationship_is_positive(r: *BhvRelationship): i64 {
+    var a: f32 = r.affinity;
+    if (a > f32_from(0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `r.is_negative()` (relationship.rs:108): an affinity below -0.1. 1 or 0.
+#must_use
+fn bhv_relationship_is_negative(r: *BhvRelationship): i64 {
+    var a: f32 = r.affinity;
+    if (a < f32_from(-0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&r)`: the seven fields in declaration order, a NaN or an infinity `null`. Returns the
+# whole length.
+fn bhv_relationship_to_json(sb, r: *BhvRelationship): i64 {
+    var a: f32 = r.affinity;
+    var t: f32 = r.trust;
+    var d: f32 = r.decay_rate;
+    var w = _bhv_sb_fit(sb, "{\"source\":", 10);
+    w = w + _bhv_jw_str(sb, r.source, r.source_len);
+    w = w + _bhv_sb_fit(sb, ",\"target\":", 10);
+    w = w + _bhv_jw_str(sb, r.target, r.target_len);
+    w = w + _bhv_sb_fit(sb, ",\"rel_type\":", 12);
+    w = w + bhv_relationship_type_to_json(sb, r.rel_type);
+    w = w + _bhv_sb_fit(sb, ",\"affinity\":", 12);
+    w = w + _bhv_jw_num(sb, a);
+    w = w + _bhv_sb_fit(sb, ",\"trust\":", 9);
+    w = w + _bhv_jw_num(sb, t);
+    w = w + _bhv_sb_fit(sb, ",\"interaction_count\":", 21);
+    w = w + _bhv_jw_u64(sb, r.interaction_count);
+    w = w + _bhv_sb_fit(sb, ",\"decay_rate\":", 14);
+    w = w + _bhv_jw_num(sb, d);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A Relationship node as serde's derive reads it, every field required, the numbers as they are, into *out.
+# BHV_ERR_NONE, or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_relationship(doc, v, out: *BhvRelationship): i64 {
+    var slots[56];
+    var sp[8];
+    var sn[8];
+    var tp[8];
+    var tn[8];
+    var kw[8];
+    var cw[8];
+    var xs: f32[3];
+    var names = "source\0target\0rel_type\0affinity\0trust\0interaction_count\0decay_rate\0";
+    if (_bhv_jr_struct(v, names, 7, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &sp, &sn) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots + 8), &tp, &tn) == 0) { return BHV_ERR_DESERIALIZE; }
+    var kinds = _bhv_relationship_type_names();
+    if (_bhv_jr_unit(load64(&slots + 16), kinds, BHV_RELATIONSHIP_TYPE_COUNT, &kw) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 24), &xs) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 32), &xs + sizeof(f32)) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_uint(load64(&slots + 40), 4294967295, &cw) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 48), &xs + 2 * sizeof(f32)) == 0) { return BHV_ERR_DESERIALIZE; }
+    var r: BhvRelationship;
+    var e = bhv_relationship_new(&r, load64(&sp), load64(&sn), load64(&tp), load64(&tn));
+    if (e != BHV_ERR_NONE) { return e; }
+    r.rel_type = load64(&kw);
+    r.interaction_count = load64(&cw);
+    r.affinity = xs[0];
+    r.trust = xs[1];
+    r.decay_rate = xs[2];
+    _bhv_copy_bytes(out, &r, sizeof(BhvRelationship));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<Relationship>(text)`. Ok(0) with *out a new relationship; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_relationship_from_json(text, len, out: *BhvRelationship): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_relationship(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── RelationshipGraph ──
+
+# Rust's `RelationshipGraph::new()` (relationship.rs:122): no relationship. Allocates nothing. Returns 0.
+fn bhv_relationship_graph_new(out: *BhvRelationshipGraph): i64 {
+    return _bhv_arr_init(_bhv_relationship_graph_relationships_at(out), sizeof(BhvRelationship));
+}
+
+# Rust's derived `RelationshipGraph::default()`: as bhv_relationship_graph_new. Returns 0.
+fn bhv_relationship_graph_default(out: *BhvRelationshipGraph): i64 {
+    return bhv_relationship_graph_new(out);
+}
+
+# Rust's `g.len()` (relationship.rs:203).
+#must_use
+fn bhv_relationship_graph_len(g: *BhvRelationshipGraph): i64 {
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    return a.len;
+}
+
+# Rust's `g.is_empty()` (relationship.rs:209). 1 or 0.
+#must_use
+fn bhv_relationship_graph_is_empty(g: *BhvRelationshipGraph): i64 {
+    if (bhv_relationship_graph_len(g) == 0) { return 1; }
+    return 0;
+}
+
+# Rust's `&g.all()[i]` (relationship.rs:197): relationship i's address (0 ≤ i < len), or 0 for any other i.
+#must_use
+fn bhv_relationship_graph_relationship(g: *BhvRelationshipGraph, i): *BhvRelationship {
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_relationship_at(a.data, i);
+}
+
+# Gives back every relationship and the records; the graph is left empty and can be used or dropped again. Returns 0.
+fn bhv_relationship_graph_drop(g: *BhvRelationshipGraph): i64 {
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var k = 0;
+    while (k < a.len) {
+        bhv_relationship_drop(_bhv_relationship_at(a.data, k));
+        k = k + 1;
+    }
+    return _bhv_arr_drop(a);
+}
+
+# Rust's derived `g.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_relationship_graph_clone(out: *BhvRelationshipGraph, g: *BhvRelationshipGraph): i64 {
+    var c: BhvRelationshipGraph;
+    bhv_relationship_graph_new(&c);
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var ca: *BhvArray = _bhv_relationship_graph_relationships_at(&c);
+    var e = _bhv_arr_reserve(ca, a.len);
+    var k = 0;
+    while (k < a.len && e == BHV_ERR_NONE) {
+        e = bhv_relationship_clone(_bhv_relationship_at(ca.data, k), _bhv_relationship_at(a.data, k));
+        if (e == BHV_ERR_NONE) { ca.len = k + 1; }
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_relationship_graph_drop(&c);
+        return e;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvRelationshipGraph));
+    return BHV_ERR_NONE;
+}
+
+# The index of the first relationship from the sn bytes at source to the tn bytes at target, or -1. A document can
+# hold a pair twice; the graph's own calls never add a second.
+#must_use
+fn _bhv_graph_find(g: *BhvRelationshipGraph, source, sn, target, tn): i64 {
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var sv = _bhv_utf8_ok(source, sn);
+    var tv = _bhv_utf8_ok(target, tn);
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        if (_bhv_own_match(source, sn, sv, r.source, r.source_len) == 1) {
+            if (_bhv_own_match(target, tn, tv, r.target, r.target_len) == 1) { return k; }
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `g.get(source, target)` and `g.get_mut(source, target)` (relationship.rs:142, :149): the relationship's
+# address, through which its fields may be changed, or 0 for None.
+#must_use
+fn bhv_relationship_graph_get(g: *BhvRelationshipGraph, source, sn, target, tn): *BhvRelationship {
+    return bhv_relationship_graph_relationship(g, _bhv_graph_find(g, source, sn, target, tn));
+}
+
+# Rust's `g.upsert(rel)` (relationship.rs:128): *r takes the place of the graph's relationship between its two entities,
+# or is added after the last. The graph takes *r's names over (Rust moves rel): *r is left with empty ones. *r may not
+# lie in the graph itself. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the graph and *r unchanged.
+fn bhv_relationship_graph_upsert(g: *BhvRelationshipGraph, r: *BhvRelationship): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("upsert", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var k = _bhv_graph_find(g, r.source, r.source_len, r.target, r.target_len);
+    if (k < 0) {
+        var e = _bhv_arr_push(a, r);
+        if (e != BHV_ERR_NONE) { return e; }
+    } else {
+        var old: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        bhv_relationship_drop(old);
+        _bhv_copy_bytes(old, r, sizeof(BhvRelationship));
+    }
+    r.source = &_bhv_empty_text;
+    r.source_len = 0;
+    r.target = &_bhv_empty_text;
+    r.target_len = 0;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `g.record_interaction(source, target, affinity_delta, trust_delta)` (relationship.rs:160): `interact` on the
+# relationship between the two, a new one when there is none. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the graph
+# unchanged.
+fn bhv_relationship_graph_record_interaction(g: *BhvRelationshipGraph, source, sn, target, tn, affinity_delta: f32,
+    trust_delta: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("record_interaction", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var old: *BhvRelationship = bhv_relationship_graph_get(g, source, sn, target, tn);
+    if (old != 0) { return bhv_relationship_interact(old, affinity_delta, trust_delta); }
+    var r: BhvRelationship;
+    var e = bhv_relationship_new(&r, source, sn, target, tn);
+    if (e != BHV_ERR_NONE) { return e; }
+    bhv_relationship_interact(&r, affinity_delta, trust_delta);
+    e = _bhv_arr_push(_bhv_relationship_graph_relationships_at(g), &r);
+    if (e != BHV_ERR_NONE) { bhv_relationship_drop(&r); }
+    return e;
+}
+
+# Rust's `g.remove(source, target)` (relationship.rs:178): every relationship between the two taken out, the rest in
+# their order. 1 when there was one, else 0.
+fn bhv_relationship_graph_remove(g: *BhvRelationshipGraph, source, sn, target, tn): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("remove", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var sv = _bhv_utf8_ok(source, sn);
+    var tv = _bhv_utf8_ok(target, tn);
+    var w = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        var hit = _bhv_own_match(source, sn, sv, r.source, r.source_len);
+        if (hit == 1) { hit = _bhv_own_match(target, tn, tv, r.target, r.target_len); }
+        if (hit == 1) {
+            bhv_relationship_drop(r);
+        } else {
+            if (w != k) { _bhv_copy_bytes(_bhv_relationship_at(a.data, w), r, sizeof(BhvRelationship)); }
+            w = w + 1;
+        }
+        k = k + 1;
+    }
+    var gone = a.len - w;
+    a.len = w;
+    if (gone > 0) { return 1; }
+    return 0;
+}
+
+# The addresses of the relationships whose source is the n bytes at source, in order, into out as far as its cap
+# entries go: all of them, or for a `sign` of 1 or -1 the positive or the negative ones. Returns how many there are.
+fn _bhv_graph_select(g: *BhvRelationshipGraph, source, n, sign, out: *i64, cap): i64 {
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var valid = _bhv_utf8_ok(source, n);
+    var m = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        var hit = _bhv_own_match(source, n, valid, r.source, r.source_len);
+        if (hit == 1 && sign > 0) { hit = bhv_relationship_is_positive(r); }
+        if (hit == 1 && sign < 0) { hit = bhv_relationship_is_negative(r); }
+        if (hit == 1) {
+            if (m < cap) { out[m] = r; }
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    return m;
+}
+
+# Rust's `g.relationships_for(source)` (relationship.rs:188): the addresses of the source's relationships, in order,
+# into out as far as its cap entries go. Returns how many there are (cap 0 only counts them).
+fn bhv_relationship_graph_relationships_for(g: *BhvRelationshipGraph, source, n, out: *i64, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("relationships_for", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_graph_select(g, source, n, 0, out, cap);
+}
+
+# Rust's `g.allies(source)` (relationship.rs:254): as bhv_relationship_graph_relationships_for, the positive ones.
+fn bhv_relationship_graph_allies(g: *BhvRelationshipGraph, source, n, out: *i64, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("allies", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_graph_select(g, source, n, 1, out, cap);
+}
+
+# Rust's `g.rivals(source)` (relationship.rs:264): as bhv_relationship_graph_relationships_for, the negative ones.
+fn bhv_relationship_graph_rivals(g: *BhvRelationshipGraph, source, n, out: *i64, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("rivals", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_graph_select(g, source, n, 0 - 1, out, cap);
+}
+
+# Rust's `g.decay_all()` (relationship.rs:215): one tick of decay for every relationship. Returns 0.
+fn bhv_relationship_graph_decay_all(g: *BhvRelationshipGraph): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay_all", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var k = 0;
+    while (k < a.len) {
+        bhv_relationship_decay(_bhv_relationship_at(a.data, k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The mean of the source's affinities, or for a `trust` of 1 of its trusts: the sum from 0.0 in order over the count; an
+# unknown source's is `none`. Returns the bits.
+#must_use
+fn _bhv_graph_mean(g: *BhvRelationshipGraph, source, n, trust, none: f32): i64 {  # f32
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var valid = _bhv_utf8_ok(source, n);
+    var sum: f32 = f32_from(0.0);
+    var count = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        if (_bhv_own_match(source, n, valid, r.source, r.source_len) == 1) {
+            var x: f32 = r.affinity;
+            if (trust == 1) { x = r.trust; }
+            sum = sum + x;
+            count = count + 1;
+        }
+        k = k + 1;
+    }
+    if (count == 0) { return none; }
+    var c: f32 = _bhv_of_int(count);
+    var q: f32 = sum / c;
+    return q;
+}
+
+# Rust's `g.average_affinity(source)` (relationship.rs:224): 0.0 for a source with none. Returns the bits.
+#must_use
+fn bhv_relationship_graph_average_affinity(g: *BhvRelationshipGraph, source, n): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("average_affinity", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var q: f32 = _bhv_graph_mean(g, source, n, 0, f32_from(0.0));
+    return q;
+}
+
+# Rust's `g.average_trust(source)` (relationship.rs:239): 0.5 for a source with none. Returns the bits.
+#must_use
+fn bhv_relationship_graph_average_trust(g: *BhvRelationshipGraph, source, n): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("average_trust", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var q: f32 = _bhv_graph_mean(g, source, n, 1, f32_from(0.5));
+    return q;
+}
+
+# Rust's `g.reciprocity(a, b)` (relationship.rs:280): `1 - (|Δaffinity| + |Δtrust|) / 3` between a → b and b → a,
+# clamped to [0, 1] (a NaN 0.0): 1 for a bond each side feels alike, 0 for two opposite ones. 1 with it in *out, or 0
+# for None, a side missing, with *out untouched.
+fn bhv_relationship_graph_reciprocity(g: *BhvRelationshipGraph, a, an, b, bn, out: *f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reciprocity", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ab: *BhvRelationship = bhv_relationship_graph_get(g, a, an, b, bn);
+    var ba: *BhvRelationship = bhv_relationship_graph_get(g, b, bn, a, an);
+    if (ab == 0 || ba == 0) { return 0; }
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var x: f32 = ab.affinity;
+    var y: f32 = ba.affinity;
+    var d: f32 = x - y;
+    var da: f32 = _bhv_abs(d);
+    x = ab.trust;
+    y = ba.trust;
+    d = x - y;
+    var dt: f32 = _bhv_abs(d);
+    var v: f32 = one - (da + dt) / f32_from(3.0);
+    var c: f32 = _bhv_clamp_or(v, zero, one, zero);
+    out[0] = c;
+    return 1;
+}
+
+# Rust's `g.reciprocity_ratio(source)` (relationship.rs:297): the share of the source's relationships whose target has
+# one back to it; 0.0 for a source with none. Returns the bits.
+#must_use
+fn bhv_relationship_graph_reciprocity_ratio(g: *BhvRelationshipGraph, source, n): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reciprocity_ratio", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var mine = bhv_relationship_graph_relationships_for(g, source, n, 0, 0);
+    if (mine == 0) { return f32_from(0.0); }
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(g);
+    var valid = _bhv_utf8_ok(source, n);
+    var back = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvRelationship = _bhv_relationship_at(a.data, k);
+        if (_bhv_own_match(source, n, valid, r.source, r.source_len) == 1) {
+            if (_bhv_graph_find(g, r.target, r.target_len, source, n) >= 0) { back = back + 1; }
+        }
+        k = k + 1;
+    }
+    var fb: f32 = _bhv_of_int(back);
+    var fm: f32 = _bhv_of_int(mine);
+    var q: f32 = fb / fm;
+    return q;
+}
+
+# Rust's `g.trust_asymmetry(a, b)` (relationship.rs:312): a's trust in b less b's in a. 1 with it in *out, or 0 for
+# None, a side missing, with *out untouched.
+fn bhv_relationship_graph_trust_asymmetry(g: *BhvRelationshipGraph, a, an, b, bn, out: *f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("trust_asymmetry", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ab: *BhvRelationship = bhv_relationship_graph_get(g, a, an, b, bn);
+    var ba: *BhvRelationship = bhv_relationship_graph_get(g, b, bn, a, an);
+    if (ab == 0 || ba == 0) { return 0; }
+    var x: f32 = ab.trust;
+    var y: f32 = ba.trust;
+    var d: f32 = x - y;
+    out[0] = d;
+    return 1;
+}
+
+# Rust's `serde_json::to_string(&g)`: `{"relationships":[…]}`, in order. Returns the whole length.
+fn bhv_relationship_graph_to_json(sb, g: *BhvRelationshipGraph): i64 {
+    var w = _bhv_sb_fit(sb, "{\"relationships\":[", 18);
+    var k = 0;
+    while (k < bhv_relationship_graph_len(g)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_relationship_to_json(sb, bhv_relationship_graph_relationship(g, k));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# Rust's `serde_json::from_str::<RelationshipGraph>(text)`: every relationship as _bhv_jr_relationship reads it, in
+# order, a pair given twice kept twice. Ok(0) with *out a new graph; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_relationship_graph_from_json(text, len, out: *BhvRelationshipGraph): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[8];
+    var g: BhvRelationshipGraph;
+    bhv_relationship_graph_new(&g);
+    var a: *BhvArray = _bhv_relationship_graph_relationships_at(&g);
+    var rs = 0;
+    var n = 0 - 1;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "relationships\0", 1, &slots) == 1) {
+            rs = load64(&slots);
+            n = _bhv_jr_len(rs);
+        }
+        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    if (e == BHV_ERR_NONE) { e = _bhv_arr_reserve(a, n); }
+    var k = 0;
+    while (k < n && e == BHV_ERR_NONE) {
+        e = _bhv_jr_relationship(&doc, bayan_json_v_arr_get(rs, k), _bhv_relationship_at(a.data, k));
+        if (e == BHV_ERR_NONE) { a.len = k + 1; }
+        k = k + 1;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_relationship_graph_drop(&g);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &g, sizeof(BhvRelationshipGraph));
+    return Ok(0);
+}
+
+# --- appraisal_shared.cyr ---
+
+# appraisal_shared.cyr — the precision-free part of 2.1.0's appraisal.rs (M5 part 1): AppraisedEmotion, the OCC model's
+# named emotions (Ortony, Clore & Collins 1988; ADR 004). Shared by both precision tiers, never transformed (ADR 012
+# Decision 5); Appraisal, AppraisalResult and `appraise` are src/appraisal.cyr's. Relief and Disappointment are
+# reserved: `appraise` gives neither, since each needs a prospect that was disconfirmed (appraisal.rs:86-91).
+
+# Rust's AppraisedEmotion (appraisal.rs:79, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvAppraisedEmotion {
+    BHV_APPRAISED_EMOTION_JOY = 0;
+    BHV_APPRAISED_EMOTION_DISTRESS = 1;
+    BHV_APPRAISED_EMOTION_HOPE = 2;
+    BHV_APPRAISED_EMOTION_FEAR = 3;
+    BHV_APPRAISED_EMOTION_RELIEF = 4;
+    BHV_APPRAISED_EMOTION_DISAPPOINTMENT = 5;
+    BHV_APPRAISED_EMOTION_PRIDE = 6;
+    BHV_APPRAISED_EMOTION_SHAME = 7;
+    BHV_APPRAISED_EMOTION_ADMIRATION = 8;
+    BHV_APPRAISED_EMOTION_REPROACH = 9;
+    BHV_APPRAISED_EMOTION_GRATITUDE = 10;
+    BHV_APPRAISED_EMOTION_ANGER = 11;
+}
+
+# The number of AppraisedEmotion's variants.
+const BHV_APPRAISED_EMOTION_COUNT = 12;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_appraised_emotion_names(): i64 {
+    return "Joy\0Distress\0Hope\0Fear\0Relief\0Disappointment\0Pride\0Shame\0Admiration\0Reproach\0Gratitude\0Anger\0";
+}
+
+# Rust's Display of an AppraisedEmotion (appraisal.rs:102) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_appraised_emotion_str(x): i64 {
+    match x {
+        BHV_APPRAISED_EMOTION_JOY => { return "joy"; }
+        BHV_APPRAISED_EMOTION_DISTRESS => { return "distress"; }
+        BHV_APPRAISED_EMOTION_HOPE => { return "hope"; }
+        BHV_APPRAISED_EMOTION_FEAR => { return "fear"; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return "relief"; }
+        BHV_APPRAISED_EMOTION_DISAPPOINTMENT => { return "disappointment"; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return "pride"; }
+        BHV_APPRAISED_EMOTION_SHAME => { return "shame"; }
+        BHV_APPRAISED_EMOTION_ADMIRATION => { return "admiration"; }
+        BHV_APPRAISED_EMOTION_REPROACH => { return "reproach"; }
+        BHV_APPRAISED_EMOTION_GRATITUDE => { return "gratitude"; }
+        BHV_APPRAISED_EMOTION_ANGER => { return "anger"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an AppraisedEmotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_appraised_emotion_display(sb, x): i64 {
+    var s = bhv_appraised_emotion_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_appraised_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_appraised_emotion_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_appraised_emotion_names(), BHV_APPRAISED_EMOTION_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<AppraisedEmotion>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_appraised_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_appraised_emotion_names(), BHV_APPRAISED_EMOTION_COUNT);
+}
+
+# --- appraisal.cyr ---
+
+# appraisal.cyr — 2.1.0's appraisal.rs (M5 part 1; ADR 004): the OCC model (Ortony, Clore & Collins 1988), which derives
+# emotions from what an event means to an agent: how desirable it is, how likely, how praiseworthy and whose doing. The
+# f32 tier's module; scripts/gen_f64.py writes the f64 twin. AppraisedEmotion is src/appraisal_shared.cyr's.
+
+# Rust's Appraisal (appraisal.rs:18): what happened, and who caused it or 0 for None (owned texts); 1 in `is_self` for
+# the agent's own doing; how desirable (-1 to 1), how praiseworthy (-1 to 1) and how likely (0 to 1) it is.
+struct BhvAppraisal {
+    event: i64;
+    event_len: i64;
+    causal_agent: i64;
+    causal_agent_len: i64;
+    is_self: i64;
+    desirability: f32;
+    praiseworthiness: f32;
+    likelihood: f32;
+}
+
+# Rust's AppraisalResult (appraisal.rs:124): the emotions, BhvMoodResponse records whose `emotion` is a
+# BHV_APPRAISED_EMOTION_*, and what they do to a mood.
+struct BhvAppraisalResult {
+    emotions: BhvArray;
+    mood_delta: BhvMoodVector;
+}
+
+# ── Appraisal ──
+
+# Rust's `Appraisal::event(description, desirability)` (appraisal.rs:36) into *out: a certain event (a likelihood of
+# 1.0) that nobody is known to have caused, its desirability clamped to [-1, 1] (a NaN stays one). BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_appraisal_event(out: *BhvAppraisal, description, n, desirability: f32): i64 {
+    var nl[8];
+    var q = _bhv_own_text(description, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.event = q;
+    out.event_len = load64(&nl);
+    out.causal_agent = 0;
+    out.causal_agent_len = 0;
+    out.is_self = 0;
+    out.desirability = _bhv_clamp(desirability, f32_from(-1.0), f32_from(1.0));
+    out.praiseworthiness = f32_from(0.0);
+    out.likelihood = f32_from(1.0);
+    return BHV_ERR_NONE;
+}
+
+# Gives back the appraisal's texts and leaves an empty event nobody caused, which can be dropped again. Returns 0.
+fn bhv_appraisal_drop(a: *BhvAppraisal): i64 {
+    _bhv_own_free(a.event);
+    _bhv_own_free(a.causal_agent);
+    a.event = &_bhv_empty_text;
+    a.event_len = 0;
+    a.causal_agent = 0;
+    a.causal_agent_len = 0;
+    return 0;
+}
+
+# Rust's `a.with_praise(praiseworthiness)` (appraisal.rs:49), on the appraisal itself: clamped to [-1, 1], a NaN as it
+# is. Returns 0.
+fn bhv_appraisal_with_praise(a: *BhvAppraisal, praiseworthiness: f32): i64 {
+    a.praiseworthiness = _bhv_clamp(praiseworthiness, f32_from(-1.0), f32_from(1.0));
+    return 0;
+}
+
+# Rust's `a.with_likelihood(likelihood)` (appraisal.rs:56), on the appraisal itself: clamped to [0, 1], a NaN as it is.
+# Returns 0.
+fn bhv_appraisal_with_likelihood(a: *BhvAppraisal, likelihood: f32): i64 {
+    a.likelihood = _bhv_clamp(likelihood, f32_from(0.0), f32_from(1.0));
+    return 0;
+}
+
+# Rust's `a.caused_by(agent)` (appraisal.rs:63), on the appraisal itself: the n bytes at agent in place of the agent it
+# named. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the appraisal unchanged.
+fn bhv_appraisal_caused_by(a: *BhvAppraisal, agent, n): i64 {
+    var nl[8];
+    var q = _bhv_own_text(agent, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_own_free(a.causal_agent);
+    a.causal_agent = q;
+    a.causal_agent_len = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `a.by_self()` (appraisal.rs:70), on the appraisal itself: the agent's own doing. Returns 0.
+fn bhv_appraisal_by_self(a: *BhvAppraisal): i64 {
+    a.is_self = 1;
+    return 0;
+}
+
+# Rust's derived `a.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_appraisal_clone(out: *BhvAppraisal, a: *BhvAppraisal): i64 {
+    var c: BhvAppraisal;
+    var e = bhv_appraisal_event(&c, a.event, a.event_len, f32_from(0.0));
+    if (e == BHV_ERR_NONE && a.causal_agent != 0) {
+        e = bhv_appraisal_caused_by(&c, a.causal_agent, a.causal_agent_len);
+        if (e != BHV_ERR_NONE) { bhv_appraisal_drop(&c); }
+    }
+    if (e != BHV_ERR_NONE) { return e; }
+    c.is_self = a.is_self;
+    c.desirability = a.desirability;
+    c.praiseworthiness = a.praiseworthiness;
+    c.likelihood = a.likelihood;
+    _bhv_copy_bytes(out, &c, sizeof(BhvAppraisal));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&a)`: the six fields in declaration order, no agent `null`. Returns the whole length.
+fn bhv_appraisal_to_json(sb, a: *BhvAppraisal): i64 {
+    var d: f32 = a.desirability;
+    var p: f32 = a.praiseworthiness;
+    var l: f32 = a.likelihood;
+    var w = _bhv_sb_fit(sb, "{\"event\":", 9);
+    w = w + _bhv_jw_str(sb, a.event, a.event_len);
+    w = w + _bhv_sb_fit(sb, ",\"desirability\":", 16);
+    w = w + _bhv_jw_num(sb, d);
+    w = w + _bhv_sb_fit(sb, ",\"praiseworthiness\":", 20);
+    w = w + _bhv_jw_num(sb, p);
+    w = w + _bhv_sb_fit(sb, ",\"likelihood\":", 14);
+    w = w + _bhv_jw_num(sb, l);
+    w = w + _bhv_sb_fit(sb, ",\"causal_agent\":", 16);
+    w = w + _bhv_jw_opt_str(sb, a.causal_agent, a.causal_agent_len);
+    w = w + _bhv_sb_fit(sb, ",\"is_self\":", 11);
+    w = w + _bhv_jw_bool(sb, a.is_self);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An Appraisal node as serde's derive reads it into *out: every field required but causal_agent, which left out of the
+# map form is None; the numbers as they are. BHV_ERR_NONE, or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_appraisal(doc, v, out: *BhvAppraisal): i64 {
+    var slots[48];
+    var ep[8];
+    var en[8];
+    var ap[8];
+    var an[8];
+    var bw[8];
+    var xs: f32[3];
+    var names = "event\0desirability\0praiseworthiness\0likelihood\0causal_agent\0is_self\0";
+    if (_bhv_jr_struct_opt(v, names, 6, &slots, 16) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &ep, &en) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &xs) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xs + sizeof(f32)) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 24), &xs + 2 * sizeof(f32)) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_opt_str(load64(&slots + 32), &ap, &an) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_bool(load64(&slots + 40), &bw) == 0) { return BHV_ERR_DESERIALIZE; }
+    var a: BhvAppraisal;
+    var e = bhv_appraisal_event(&a, load64(&ep), load64(&en), f32_from(0.0));
+    if (e != BHV_ERR_NONE) { return e; }
+    if (load64(&ap) != 0) {
+        e = bhv_appraisal_caused_by(&a, load64(&ap), load64(&an));
+        if (e != BHV_ERR_NONE) {
+            bhv_appraisal_drop(&a);
+            return e;
+        }
+    }
+    a.is_self = load64(&bw);
+    a.desirability = xs[0];
+    a.praiseworthiness = xs[1];
+    a.likelihood = xs[2];
+    _bhv_copy_bytes(out, &a, sizeof(BhvAppraisal));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<Appraisal>(text)`. Ok(0) with *out a new appraisal; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_appraisal_from_json(text, len, out: *BhvAppraisal): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_appraisal(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── AppraisalResult ──
+
+# A result with no emotion and a neutral delta into *out. Allocates nothing. Returns 0.
+fn _bhv_appraisal_result_init(out: *BhvAppraisalResult): i64 {
+    _bhv_arr_init(_bhv_appraisal_result_emotions_at(out), sizeof(BhvMoodResponse));
+    return bhv_mood_vector_neutral(_bhv_appraisal_result_mood_delta_at(out));
+}
+
+# Gives back the result's emotions; its delta stays, and it can be dropped again. Returns 0.
+fn bhv_appraisal_result_drop(r: *BhvAppraisalResult): i64 {
+    return _bhv_arr_drop(_bhv_appraisal_result_emotions_at(r));
+}
+
+# Rust's `r.emotions.len()`.
+#must_use
+fn bhv_appraisal_result_emotion_count(r: *BhvAppraisalResult): i64 {
+    var a: *BhvArray = _bhv_appraisal_result_emotions_at(r);
+    return a.len;
+}
+
+# Rust's `&r.emotions[i]`: its address (0 ≤ i < the count), a BHV_APPRAISED_EMOTION_* and its intensity; 0 for any
+# other i.
+#must_use
+fn bhv_appraisal_result_emotion(r: *BhvAppraisalResult, i): *BhvMoodResponse {
+    var a: *BhvArray = _bhv_appraisal_result_emotions_at(r);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_response_at(a.data, i);
+}
+
+# Rust's derived `r.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_appraisal_result_clone(out: *BhvAppraisalResult, r: *BhvAppraisalResult): i64 {
+    var c: BhvAppraisalResult;
+    _bhv_appraisal_result_init(&c);
+    var a: *BhvArray = _bhv_appraisal_result_emotions_at(r);
+    var ca: *BhvArray = _bhv_appraisal_result_emotions_at(&c);
+    if (a.len > 0) {
+        if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+        _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+        ca.len = a.len;
+    }
+    var from: *BhvMoodVector = _bhv_appraisal_result_mood_delta_at(r);
+    _bhv_copy_bytes(_bhv_appraisal_result_mood_delta_at(&c), from, sizeof(BhvMoodVector));
+    _bhv_copy_words(out, &c, sizeof(BhvAppraisalResult));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&r)`: `{"emotions":[["Joy",0.8],…],"mood_delta":{…}}`. Returns the whole length.
+fn bhv_appraisal_result_to_json(sb, r: *BhvAppraisalResult): i64 {
+    var names = _bhv_appraised_emotion_names();
+    var w = _bhv_sb_fit(sb, "{\"emotions\":", 12);
+    w = w + _bhv_jw_pairs(sb, _bhv_appraisal_result_emotions_at(r), names, BHV_APPRAISED_EMOTION_COUNT);
+    w = w + _bhv_sb_fit(sb, ",\"mood_delta\":", 14);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_appraisal_result_mood_delta_at(r));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<AppraisalResult>(text)`: both fields required, the intensities as they are, the delta
+# as MoodVector reads one. Ok(0) with *out a new result; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with
+# *out untouched and nothing kept.
+fn bhv_appraisal_result_from_json(text, len, out: *BhvAppraisalResult): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var r: BhvAppraisalResult;
+    _bhv_appraisal_result_init(&r);
+    var names = _bhv_appraised_emotion_names();
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_struct(_bhv_json_root(&doc), "emotions\0mood_delta\0", 2, &slots) == 0) {
+        e = BHV_ERR_DESERIALIZE;
+    }
+    if (e == BHV_ERR_NONE) {
+        var a: *BhvArray = _bhv_appraisal_result_emotions_at(&r);
+        e = _bhv_jr_pairs(&doc, load64(&slots), a, names, BHV_APPRAISED_EMOTION_COUNT);
+    }
+    if (e == BHV_ERR_NONE) {
+        var dp: *f32 = _bhv_appraisal_result_mood_delta_at(&r);
+        if (_bhv_jr_mood_vector(&doc, load64(&slots + 8), dp) == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_appraisal_result_drop(&r);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvAppraisalResult));
+    return Ok(0);
+}
+
+# ── the model ──
+
+# Rust's `appraise(&a, affinity_to_cause)` (appraisal.rs:147) into *out, a new result: every field clamped to its range
+# again (a NaN 0.0), then in order
+# - an event of likelihood 0.7 or more: Joy or Distress, for a desirability past ±0.1;
+# - a less likely one, above 0: Hope or Fear, by how likely it is;
+# - a praiseworthiness past ±0.1: Pride or Shame for the agent's own doing, Admiration or Reproach for another's;
+# - a desirability past ±0.1 that a known other caused: Gratitude, more toward a friend, or Anger, more toward a foe.
+# `affinity` is the agent's toward that other (-1 to 1); Rust's None is 0.0, as its `unwrap_or` makes it. Each emotion
+# adds to the mood's delta, clamped to [-1, 1] at the end. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_appraise(out: *BhvAppraisalResult, a: *BhvAppraisal, affinity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("appraise", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var two: f32 = f32_from(2.0);
+    var half: f32 = f32_from(0.5);
+    var sure: f32 = f32_from(0.7);
+    var d0: f32 = a.desirability;
+    var p0: f32 = a.praiseworthiness;
+    var l0: f32 = a.likelihood;
+    var d: f32 = _bhv_clamp_or(d0, -one, one, zero);
+    var p: f32 = _bhv_clamp_or(p0, -one, one, zero);
+    var l: f32 = _bhv_clamp_or(l0, zero, one, zero);
+    var aff: f32 = _bhv_clamp_or(affinity, -one, one, zero);
+    var ad: f32 = _bhv_abs(d);
+    var ap: f32 = _bhv_abs(p);
+    var good = 0;
+    var bad = 0;
+    if (d > f32_from(0.1)) { good = 1; }
+    if (d < f32_from(-0.1)) { bad = 1; }
+
+    var es: i64[4];
+    var xs: f32[4];
+    var n = 0;
+    var joy: f32 = zero;
+    var arousal: f32 = zero;
+    var dominance: f32 = zero;
+    var trust: f32 = zero;
+    var interest: f32 = zero;
+    var frustration: f32 = zero;
+
+    # A confirmed event.
+    if (l >= sure) {
+        if (good == 1) {
+            es[n] = BHV_APPRAISED_EMOTION_JOY;
+            xs[n] = d;
+            n = n + 1;
+            joy = joy + d * f32_from(0.6);
+            arousal = arousal + d * f32_from(0.2);
+        } elif (bad == 1) {
+            es[n] = BHV_APPRAISED_EMOTION_DISTRESS;
+            xs[n] = ad;
+            n = n + 1;
+            joy = joy + d * f32_from(0.6);
+            arousal = arousal + ad * f32_from(0.2);
+            frustration = frustration + ad * f32_from(0.3);
+        }
+    }
+
+    # A prospect.
+    if (l < sure && l > zero) {
+        if (good == 1) {
+            es[n] = BHV_APPRAISED_EMOTION_HOPE;
+            xs[n] = d * l;
+            n = n + 1;
+            interest = interest + d * l * f32_from(0.4);
+            arousal = arousal + l * f32_from(0.2);
+        } elif (bad == 1) {
+            es[n] = BHV_APPRAISED_EMOTION_FEAR;
+            xs[n] = ad * l;
+            n = n + 1;
+            trust = trust - ad * l * f32_from(0.3);
+            arousal = arousal + l * f32_from(0.3);
+            dominance = dominance - ad * l * f32_from(0.2);
+        }
+    }
+
+    # Whose doing.
+    if (ap > f32_from(0.1)) {
+        xs[n] = ap;
+        if (a.is_self != 0 && p > zero) {
+            es[n] = BHV_APPRAISED_EMOTION_PRIDE;
+            dominance = dominance + p * f32_from(0.4);
+            joy = joy + p * f32_from(0.2);
+        } elif (a.is_self != 0) {
+            es[n] = BHV_APPRAISED_EMOTION_SHAME;
+            dominance = dominance - ap * f32_from(0.4);
+            joy = joy - ap * f32_from(0.2);
+        } elif (p > zero) {
+            es[n] = BHV_APPRAISED_EMOTION_ADMIRATION;
+            trust = trust + p * f32_from(0.3);
+        } else {
+            es[n] = BHV_APPRAISED_EMOTION_REPROACH;
+            trust = trust - ap * f32_from(0.3);
+            frustration = frustration + ap * f32_from(0.2);
+        }
+        n = n + 1;
+    }
+
+    # Both, and the relationship.
+    if (good == 1 && a.is_self == 0 && a.causal_agent != 0) {
+        var up: f32 = one + aff;
+        var gk: f32 = _bhv_clamp(up, zero, two);
+        var gratitude: f32 = d * gk * half;
+        es[n] = BHV_APPRAISED_EMOTION_GRATITUDE;
+        xs[n] = gratitude;
+        n = n + 1;
+        trust = trust + gratitude * f32_from(0.3);
+    }
+    if (bad == 1 && a.is_self == 0 && a.causal_agent != 0) {
+        var dn: f32 = one - aff;
+        var ak: f32 = _bhv_clamp(dn, zero, two);
+        var anger: f32 = ad * ak * half;
+        es[n] = BHV_APPRAISED_EMOTION_ANGER;
+        xs[n] = anger;
+        n = n + 1;
+        frustration = frustration + anger * f32_from(0.4);
+        dominance = dominance + anger * f32_from(0.2);
+    }
+
+    var r: BhvAppraisalResult;
+    _bhv_appraisal_result_init(&r);
+    var ra: *BhvArray = _bhv_appraisal_result_emotions_at(&r);
+    if (n > 0 && _bhv_arr_reserve(ra, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < n) {
+        var q: *BhvMoodResponse = _bhv_mood_response_at(ra.data, k);
+        var x: f32 = xs[k];
+        q.emotion = es[k];
+        q.intensity = x;
+        k = k + 1;
+    }
+    ra.len = n;
+    var f: *f32 = _bhv_appraisal_result_mood_delta_at(&r);
+    f[BHV_EMOTION_JOY] = joy;
+    f[BHV_EMOTION_AROUSAL] = arousal;
+    f[BHV_EMOTION_DOMINANCE] = dominance;
+    f[BHV_EMOTION_TRUST] = trust;
+    f[BHV_EMOTION_INTEREST] = interest;
+    f[BHV_EMOTION_FRUSTRATION] = frustration;
+    k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var y: f32 = f[k];
+        f[k] = _bhv_clamp(y, -one, one);
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvAppraisalResult));
+    return BHV_ERR_NONE;
+}
+
+# Stimulates *s with each dimension of the result's delta larger than f32's epsilon: at *now, or for a null now each at
+# its own reading of the wall clock, as 2.1.0's `stimulate` does. Returns 0.
+fn _bhv_appraisal_stimulate(s: *BhvEmotionalState, r: *BhvAppraisalResult, now: *BhvTime): i64 {
+    var f: *f32 = _bhv_appraisal_result_mood_delta_at(r);
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = f[k];
+        var ax: f32 = _bhv_abs(x);
+        if (ax > BHV_CORE_EPSILON) {
+            if (now == 0) {
+                bhv_emotional_state_stimulate(s, k, x);
+            } else {
+                bhv_emotional_state_stimulate_at(s, k, x, now);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `apply_appraisal(&mut state, &result)` (appraisal.rs:236): the result's delta into the mood, a stimulus for
+# each dimension it changes, at the wall clock's now (ADR 014 Time 6). Returns 0.
+fn bhv_apply_appraisal(s: *BhvEmotionalState, r: *BhvAppraisalResult): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_appraisal", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_appraisal_stimulate(s, r, 0);
+}
+
+# bhv_apply_appraisal with every stimulus at *now, a form 2.1.0 does not have (ADR 009 row 17). Returns 0.
+fn bhv_apply_appraisal_at(s: *BhvEmotionalState, r: *BhvAppraisalResult, now: *BhvTime): i64 {
+    return _bhv_appraisal_stimulate(s, r, now);
 }
 
 # --- layout_shared_data.cyr ---
@@ -18238,4 +19440,61 @@ fn _bhv_personality_metadata_group_averages_at(p): *BhvArray {
 #pure
 fn _bhv_personality_metadata_texts_at(p): *BhvArena {
     return p + 48 + 2 * sizeof(BhvArray);
+}
+
+# BhvRelationship: 60 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRelationship array at base.
+#must_use
+#pure
+fn _bhv_relationship_at(base, i): *BhvRelationship {
+    return base + i * sizeof(BhvRelationship);
+}
+
+# BhvRelationshipGraph: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRelationshipGraph array at base.
+#must_use
+#pure
+fn _bhv_relationship_graph_at(base, i): *BhvRelationshipGraph {
+    return base + i * sizeof(BhvRelationshipGraph);
+}
+
+# The address of `relationships` (BhvArray) in the BhvRelationshipGraph at p.
+#must_use
+#pure
+fn _bhv_relationship_graph_relationships_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvAppraisal: 52 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAppraisal array at base.
+#must_use
+#pure
+fn _bhv_appraisal_at(base, i): *BhvAppraisal {
+    return base + i * sizeof(BhvAppraisal);
+}
+
+# BhvAppraisalResult: 56 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAppraisalResult array at base.
+#must_use
+#pure
+fn _bhv_appraisal_result_at(base, i): *BhvAppraisalResult {
+    return base + i * sizeof(BhvAppraisalResult);
+}
+
+# The address of `emotions` (BhvArray) in the BhvAppraisalResult at p.
+#must_use
+#pure
+fn _bhv_appraisal_result_emotions_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `mood_delta` (BhvMoodVector) in the BhvAppraisalResult at p.
+#must_use
+#pure
+fn _bhv_appraisal_result_mood_delta_at(p): *BhvMoodVector {
+    return p + sizeof(BhvArray);
 }

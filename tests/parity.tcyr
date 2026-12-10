@@ -87,6 +87,10 @@ include "src/sentiment.cyr"
 include "src/monitor.cyr"
 include "src/ai_shared.cyr"
 include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -3774,6 +3778,433 @@ fn _par_ai(fp, fl): i64 {
     return 0;
 }
 
+# ── relationship and appraisal rows (M5 part 1) ──
+
+# Appends a relationship's tokens: its names, type, affinity, trust, count and decay rate. Returns 1.
+fn _par_got_rel(r: *BhvRelationship): i64 {
+    var a: f32 = r.affinity;
+    var t: f32 = r.trust;
+    var d: f32 = r.decay_rate;
+    _par_got_text(r.source, r.source_len);
+    _par_got_text(r.target, r.target_len);
+    _par_got_i(r.rel_type);
+    _par_got_g(a);
+    _par_got_g(t);
+    _par_got_i(r.interaction_count);
+    _par_got_g(d);
+    return 1;
+}
+
+# Appends a graph: its length, then each relationship. Returns 1.
+fn _par_got_graph(g: *BhvRelationshipGraph): i64 {
+    _par_got_seq(bhv_relationship_graph_len(g));
+    var k = 0;
+    while (k < bhv_relationship_graph_len(g)) {
+        _par_got_rel(bhv_relationship_graph_relationship(g, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Makes *r from the names at tokens s and t and the five values from token k on. 1, or 0 for a token it can't read.
+fn _par_rel_in(r: *BhvRelationship, s, t, k): i64 {
+    var sp = _par_in_cstr(s);
+    var tp = _par_in_cstr(t);
+    if (sp == 0 || tp == 0) { return 0; }
+    if (bhv_relationship_new(r, sp, strlen(sp), tp, strlen(tp)) != BHV_ERR_NONE) { return 0; }
+    if (k < 0) { return 1; }
+    var a: f32 = _par_in(k + 1);
+    var tr: f32 = _par_in(k + 2);
+    var d: f32 = _par_in(k + 4);
+    r.rel_type = _par_in(k);
+    r.affinity = a;
+    r.trust = tr;
+    r.interaction_count = _par_in(k + 3);
+    r.decay_rate = d;
+    return 1;
+}
+
+# RelationshipGraph::session: runs the row's calls on *g, then gives the graph. 1, or -1 for a token it can't read.
+fn _par_graph_session(g: *BhvRelationshipGraph): i64 {
+    bhv_relationship_graph_new(g);
+    var r: BhvRelationship;
+    var k = 0;
+    while (k < _par_in_n) {
+        var op = _par_in(k);
+        k = k + 1;
+        if (op == 3) { bhv_relationship_graph_decay_all(g); }
+        if (op == 4) {
+            var d = _par_in_cstr(k);
+            if (d == 0) { return 0 - 1; }
+            bhv_relationship_graph_drop(g);
+            var t0, v0 = bhv_relationship_graph_from_json(d, strlen(d), g);
+            if (is_ok(t0) == 0) { return 0 - 1; }
+            k = k + 1;
+        }
+        if (op < 3) {
+            var s = _par_in_cstr(k);
+            var t = _par_in_cstr(k + 1);
+            if (s == 0 || t == 0) { return 0 - 1; }
+            var e = BHV_ERR_NONE;
+            if (op == 0) {
+                var da: f32 = _par_in(k + 2);
+                var dt: f32 = _par_in(k + 3);
+                e = bhv_relationship_graph_record_interaction(g, s, strlen(s), t, strlen(t), da, dt);
+                k = k + 4;
+            } elif (op == 1) {
+                if (_par_rel_in(&r, k, k + 1, k + 2) == 0) { return 0 - 1; }
+                e = bhv_relationship_graph_upsert(g, &r);
+                k = k + 7;
+            } else {
+                _par_got_i(bhv_relationship_graph_remove(g, s, strlen(s), t, strlen(t)));
+                k = k + 2;
+            }
+            if (e != BHV_ERR_NONE) { return 0 - 1; }
+        }
+    }
+    _par_got_graph(g);
+    return bhv_relationship_graph_drop(g) + 1;
+}
+
+# Appends n addresses of *g's records as their indices. Returns 1.
+fn _par_got_picks(g: *BhvRelationshipGraph, out: *i64, n): i64 {
+    _par_got_seq(n);
+    var j = 0;
+    while (j < n) {
+        var k = 0;
+        while (k < bhv_relationship_graph_len(g) && bhv_relationship_graph_relationship(g, k) != out[j]) { k = k + 1; }
+        _par_got_i(k);
+        j = j + 1;
+    }
+    return 1;
+}
+
+# RelationshipGraph::queries: every reader of the graph in token 0, for the names in tokens 1 and 2. 1, or -1.
+fn _par_graph_queries(g: *BhvRelationshipGraph): i64 {
+    var out: i64[32];
+    var x: f32[2];
+    var d = _par_in_cstr(0);
+    var s = _par_in_cstr(1);
+    var t = _par_in_cstr(2);
+    if (d == 0 || s == 0 || t == 0) { return 0 - 1; }
+    var t0, v0 = bhv_relationship_graph_from_json(d, strlen(d), g);
+    if (is_ok(t0) == 0) { return 0 - 1; }
+    var sn = strlen(s);
+    var tn = strlen(t);
+    out[0] = bhv_relationship_graph_get(g, s, sn, t, tn);
+    if (out[0] == 0) {
+        _par_got_none();
+    } else {
+        var at = 0;
+        while (bhv_relationship_graph_relationship(g, at) != out[0]) { at = at + 1; }
+        _par_got_i(at);
+    }
+    _par_got_picks(g, &out, bhv_relationship_graph_relationships_for(g, s, sn, &out, 32));
+    _par_got_picks(g, &out, bhv_relationship_graph_allies(g, s, sn, &out, 32));
+    _par_got_picks(g, &out, bhv_relationship_graph_rivals(g, s, sn, &out, 32));
+    var a: f32 = bhv_relationship_graph_average_affinity(g, s, sn);
+    var b: f32 = bhv_relationship_graph_average_trust(g, s, sn);
+    var c: f32 = bhv_relationship_graph_reciprocity_ratio(g, s, sn);
+    _par_got_g(a);
+    _par_got_g(b);
+    _par_got_g(c);
+    if (bhv_relationship_graph_reciprocity(g, s, sn, t, tn, &x) == 1) {
+        a = x[0];
+        _par_got_g(a);
+    } else {
+        _par_got_none();
+    }
+    if (bhv_relationship_graph_trust_asymmetry(g, s, sn, t, tn, &x) == 1) {
+        a = x[0];
+        _par_got_g(a);
+    } else {
+        _par_got_none();
+    }
+    return bhv_relationship_graph_drop(g) + 1;
+}
+
+# The current row of `relationship`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_relationship(fp, fl): i64 {
+    var sb = _par_tx();
+    var r: BhvRelationship;
+    var g: BhvRelationshipGraph;
+    var k = 0;
+    if (_par_eq(fp, fl, "RelationshipGraph::session") == 1) { return _par_graph_session(&g); }
+    if (_par_eq(fp, fl, "RelationshipGraph::queries") == 1) { return _par_graph_queries(&g); }
+    if (_par_eq(fp, fl, "RelationshipType::to_string") == 1) {
+        return _par_got_sb(sb, bhv_relationship_type_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "RelationshipType::to_json") == 1) {
+        return _par_got_sb(sb, bhv_relationship_type_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "RelationshipType::eq") == 1) {
+        _par_got_i(bhv_relationship_type_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Relationship::new") == 1) {
+        if (_par_rel_in(&r, 0, 1, 0 - 1) == 0) { return 0 - 1; }
+        _par_got_rel(&r);
+        return bhv_relationship_drop(&r) + 1;
+    }
+    if (_par_eq(fp, fl, "Relationship::to_json") == 1) {
+        if (_par_rel_in(&r, 0, 1, 2) == 0) { return 0 - 1; }
+        var c: BhvRelationship;
+        if (bhv_relationship_clone(&c, &r) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_relationship_drop(&r);
+        var w = bhv_relationship_to_json(sb, &c);
+        bhv_relationship_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    if (bhv_relationship_new(&r, "a", 1, "b", 1) != BHV_ERR_NONE) { return 0 - 1; }
+    var x: f32 = _par_in(0);
+    var y: f32 = _par_in(1);
+    r.affinity = x;
+    if (_par_eq(fp, fl, "Relationship::is_positive") == 1) {
+        _par_got_i(bhv_relationship_is_positive(&r));
+        return bhv_relationship_drop(&r) + 1;
+    }
+    if (_par_eq(fp, fl, "Relationship::is_negative") == 1) {
+        _par_got_i(bhv_relationship_is_negative(&r));
+        return bhv_relationship_drop(&r) + 1;
+    }
+    r.trust = y;
+    if (_par_eq(fp, fl, "Relationship::interact") == 1) {
+        r.interaction_count = _par_in(2);
+        k = 3;
+        while (k < _par_in_n) {
+            x = _par_in(k);
+            y = _par_in(k + 1);
+            bhv_relationship_interact(&r, x, y);
+            x = r.affinity;
+            y = r.trust;
+            _par_got_g(x);
+            _par_got_g(y);
+            _par_got_i(r.interaction_count);
+            k = k + 2;
+        }
+        return bhv_relationship_drop(&r) + 1;
+    }
+    var run = _par_eq(fp, fl, "Relationship::decay");
+    if (run + _par_eq(fp, fl, "Relationship::decay_session") == 1) {
+        var d: f32 = _par_in(2);
+        r.decay_rate = d;
+        var last = 0;
+        while (k < _par_in(3)) {
+            bhv_relationship_decay(&r);
+            var x1: f32 = r.affinity;
+            var y1: f32 = r.trust;
+            if (_bhv_total_key(x1) != _bhv_total_key(x) || _bhv_total_key(y1) != _bhv_total_key(y)) { last = k + 1; }
+            x = x1;
+            y = y1;
+            if (run == 1) {
+                _par_got_g(x);
+                _par_got_g(y);
+            }
+            k = k + 1;
+        }
+        if (run == 0) {
+            _par_got_g(x);
+            _par_got_g(y);
+            _par_got_i(last);
+        }
+        return bhv_relationship_drop(&r) + 1;
+    }
+    bhv_relationship_drop(&r);
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "RelationshipType::from_json") == 1) {
+        var t1, v1 = bhv_relationship_type_from_json(text, n);
+        var names = _bhv_relationship_type_names();
+        return _par_unit_read(t1, v1, "RelationshipType", names, BHV_RELATIONSHIP_TYPE_COUNT);
+    }
+    if (_par_eq(fp, fl, "Relationship::from_json") == 1) {
+        var t2, v2 = bhv_relationship_from_json(text, n, &r);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        _par_got_rel(&r);
+        return bhv_relationship_drop(&r) + 1;
+    }
+    if (_par_eq(fp, fl, "RelationshipGraph::from_json") == 1) {
+        var t3, v3 = bhv_relationship_graph_from_json(text, n, &g);
+        if (is_ok(t3) == 0) {
+            _par_got_err(v3);
+            return 1;
+        }
+        var h: BhvRelationshipGraph;
+        if (bhv_relationship_graph_clone(&h, &g) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_relationship_graph_drop(&g);
+        _par_got_sb(sb, bhv_relationship_graph_to_json(sb, &h));
+        _par_got_graph(&h);
+        return bhv_relationship_graph_drop(&h) + 1;
+    }
+    return 0;
+}
+
+# Appends an appraisal's tokens: its event, three values, agent or none, and is_self. Returns 1.
+fn _par_got_appraisal(a: *BhvAppraisal): i64 {
+    var d: f32 = a.desirability;
+    var p: f32 = a.praiseworthiness;
+    var l: f32 = a.likelihood;
+    _par_got_text(a.event, a.event_len);
+    _par_got_g(d);
+    _par_got_g(p);
+    _par_got_g(l);
+    _par_got_opt(a.causal_agent, a.causal_agent_len);
+    _par_got_i(a.is_self);
+    return 1;
+}
+
+# Appends a result's tokens, its (emotion, intensity) pairs and its delta, and drops it. Returns 1.
+fn _par_got_appraised(r: *BhvAppraisalResult): i64 {
+    var n = bhv_appraisal_result_emotion_count(r);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var q: *BhvMoodResponse = bhv_appraisal_result_emotion(r, k);
+        var x: f32 = q.intensity;
+        _par_got_i(q.emotion);
+        _par_got_g(x);
+        k = k + 1;
+    }
+    _par_got_mood(_bhv_appraisal_result_mood_delta_at(r));
+    return bhv_appraisal_result_drop(r) + 1;
+}
+
+# Makes *a by the builder from tokens 0 to 5: the event, its desirability, then each step or none. 1, or 0.
+fn _par_appraisal_in(a: *BhvAppraisal): i64 {
+    var e = _par_in_cstr(0);
+    if (e == 0) { return 0; }
+    var d: f32 = _par_in(1);
+    if (bhv_appraisal_event(a, e, strlen(e), d) != BHV_ERR_NONE) { return 0; }
+    var x: f32 = _par_in(2);
+    if (_par_in_none(2) == 0) { bhv_appraisal_with_praise(a, x); }
+    x = _par_in(3);
+    if (_par_in_none(3) == 0) { bhv_appraisal_with_likelihood(a, x); }
+    if (_par_in_none(4) == 0) {
+        var c = _par_in_cstr(4);
+        if (c == 0) { return 0; }
+        if (bhv_appraisal_caused_by(a, "first", 5) != BHV_ERR_NONE) { return 0; }
+        if (bhv_appraisal_caused_by(a, c, strlen(c)) != BHV_ERR_NONE) { return 0; }
+    }
+    if (_par_in(5) == 1) { bhv_appraisal_by_self(a); }
+    return 1;
+}
+
+# The current row of `appraisal`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_appraisal(fp, fl): i64 {
+    var sb = _par_tx();
+    var a: BhvAppraisal;
+    var r: BhvAppraisalResult;
+    var x: f32 = _par_in(0);
+    var k = 0;
+    if (_par_eq(fp, fl, "appraise") == 1) {
+        var aff: f32 = f32_from(0.0);
+        var y: f32 = _par_in(1);
+        var z: f32 = _par_in(2);
+        if (_par_in_none(5) == 0) { aff = _par_in(5); }
+        if (bhv_appraisal_event(&a, "e", 1, x) != BHV_ERR_NONE) { return 0 - 1; }
+        # The fields as they are, past the builder, as a document can hold them.
+        a.desirability = x;
+        a.praiseworthiness = y;
+        a.likelihood = z;
+        if (_par_in(3) == 1 && bhv_appraisal_caused_by(&a, "x", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        a.is_self = _par_in(4);
+        if (bhv_appraise(&r, &a, aff) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_appraisal_drop(&a);
+        return _par_got_appraised(&r);
+    }
+    if (_par_eq(fp, fl, "AppraisedEmotion::to_string") == 1) {
+        return _par_got_sb(sb, bhv_appraised_emotion_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "AppraisedEmotion::to_json") == 1) {
+        return _par_got_sb(sb, bhv_appraised_emotion_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "AppraisedEmotion::eq") == 1) {
+        _par_got_i(bhv_appraised_emotion_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Appraisal::event") == 1) {
+        if (_par_appraisal_in(&a) == 0) { return 0 - 1; }
+        _par_got_appraisal(&a);
+        return bhv_appraisal_drop(&a) + 1;
+    }
+    if (_par_eq(fp, fl, "Appraisal::to_json") == 1) {
+        var c: BhvAppraisal;
+        if (_par_appraisal_in(&a) == 0 || bhv_appraisal_clone(&c, &a) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_appraisal_drop(&a);
+        var w = bhv_appraisal_to_json(sb, &c);
+        bhv_appraisal_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "apply_appraisal_at") == 1) {
+        var st: BhvEmotionalState;
+        var now: BhvTime;
+        if (_par_es_in(0, &st) < 0) { return 0 - 1; }
+        now.secs = _par_in(15);
+        now.nanos = _par_in(16);
+        _bhv_appraisal_result_init(&r);
+        var f: *f32 = _bhv_appraisal_result_mood_delta_at(&r);
+        while (k < 6) {
+            x = _par_in(17 + k);
+            f[k] = x;
+            k = k + 1;
+        }
+        bhv_apply_appraisal_at(&st, &r, &now);
+        return _par_got_es(&st);
+    }
+    if (_par_eq(fp, fl, "AppraisalResult::to_json") == 1) {
+        var v: BhvAppraisalResult;
+        _bhv_appraisal_result_init(&v);
+        while (k + 6 < _par_in_n) {
+            x = _par_in(k + 1);
+            var pe = _bhv_sentiment_push_pair(_bhv_appraisal_result_emotions_at(&v), _par_in(k), x);
+            if (pe != BHV_ERR_NONE) { return 0 - 1; }
+            k = k + 2;
+        }
+        var vf: *f32 = _bhv_appraisal_result_mood_delta_at(&v);
+        var j = 0;
+        while (j < 6) {
+            x = _par_in(k + j);
+            vf[j] = x;
+            j = j + 1;
+        }
+        if (bhv_appraisal_result_clone(&r, &v) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_appraisal_result_drop(&v);
+        var rw = bhv_appraisal_result_to_json(sb, &r);
+        bhv_appraisal_result_drop(&r);
+        return _par_got_sb(sb, rw);
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "AppraisedEmotion::from_json") == 1) {
+        var t1, v1 = bhv_appraised_emotion_from_json(text, n);
+        var names = _bhv_appraised_emotion_names();
+        return _par_unit_read(t1, v1, "AppraisedEmotion", names, BHV_APPRAISED_EMOTION_COUNT);
+    }
+    if (_par_eq(fp, fl, "Appraisal::from_json") == 1) {
+        var t2, v2 = bhv_appraisal_from_json(text, n, &a);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        _par_got_appraisal(&a);
+        return bhv_appraisal_drop(&a) + 1;
+    }
+    if (_par_eq(fp, fl, "AppraisalResult::from_json") == 1) {
+        var t3, v3 = bhv_appraisal_result_from_json(text, n, &r);
+        if (is_ok(t3) == 0) {
+            _par_got_err(v3);
+            return 1;
+        }
+        return _par_got_appraised(&r);
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -3806,6 +4237,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "sentiment") == 1) { return _par_sentiment(fp, fl); }
     if (_par_eq(mp, ml, "monitor") == 1) { return _par_monitor(fp, fl); }
     if (_par_eq(mp, ml, "ai") == 1) { return _par_ai(fp, fl); }
+    if (_par_eq(mp, ml, "relationship") == 1) { return _par_relationship(fp, fl); }
+    if (_par_eq(mp, ml, "appraisal") == 1) { return _par_appraisal(fp, fl); }
     return 0;
 }
 

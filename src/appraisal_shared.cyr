@@ -1,0 +1,75 @@
+# appraisal_shared.cyr — the precision-free part of 2.1.0's appraisal.rs (M5 part 1): AppraisedEmotion, the OCC model's
+# named emotions (Ortony, Clore & Collins 1988; ADR 004). Shared by both precision tiers, never transformed (ADR 012
+# Decision 5); Appraisal, AppraisalResult and `appraise` are src/appraisal.cyr's. Relief and Disappointment are
+# reserved: `appraise` gives neither, since each needs a prospect that was disconfirmed (appraisal.rs:86-91).
+
+# Rust's AppraisedEmotion (appraisal.rs:79, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvAppraisedEmotion {
+    BHV_APPRAISED_EMOTION_JOY = 0;
+    BHV_APPRAISED_EMOTION_DISTRESS = 1;
+    BHV_APPRAISED_EMOTION_HOPE = 2;
+    BHV_APPRAISED_EMOTION_FEAR = 3;
+    BHV_APPRAISED_EMOTION_RELIEF = 4;
+    BHV_APPRAISED_EMOTION_DISAPPOINTMENT = 5;
+    BHV_APPRAISED_EMOTION_PRIDE = 6;
+    BHV_APPRAISED_EMOTION_SHAME = 7;
+    BHV_APPRAISED_EMOTION_ADMIRATION = 8;
+    BHV_APPRAISED_EMOTION_REPROACH = 9;
+    BHV_APPRAISED_EMOTION_GRATITUDE = 10;
+    BHV_APPRAISED_EMOTION_ANGER = 11;
+}
+
+# The number of AppraisedEmotion's variants.
+const BHV_APPRAISED_EMOTION_COUNT = 12;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_appraised_emotion_names(): i64 {
+    return "Joy\0Distress\0Hope\0Fear\0Relief\0Disappointment\0Pride\0Shame\0Admiration\0Reproach\0Gratitude\0Anger\0";
+}
+
+# Rust's Display of an AppraisedEmotion (appraisal.rs:102) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_appraised_emotion_str(x): i64 {
+    match x {
+        BHV_APPRAISED_EMOTION_JOY => { return "joy"; }
+        BHV_APPRAISED_EMOTION_DISTRESS => { return "distress"; }
+        BHV_APPRAISED_EMOTION_HOPE => { return "hope"; }
+        BHV_APPRAISED_EMOTION_FEAR => { return "fear"; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return "relief"; }
+        BHV_APPRAISED_EMOTION_DISAPPOINTMENT => { return "disappointment"; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return "pride"; }
+        BHV_APPRAISED_EMOTION_SHAME => { return "shame"; }
+        BHV_APPRAISED_EMOTION_ADMIRATION => { return "admiration"; }
+        BHV_APPRAISED_EMOTION_REPROACH => { return "reproach"; }
+        BHV_APPRAISED_EMOTION_GRATITUDE => { return "gratitude"; }
+        BHV_APPRAISED_EMOTION_ANGER => { return "anger"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an AppraisedEmotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_appraised_emotion_display(sb, x): i64 {
+    var s = bhv_appraised_emotion_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_appraised_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_appraised_emotion_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_appraised_emotion_names(), BHV_APPRAISED_EMOTION_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<AppraisedEmotion>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_appraised_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_appraised_emotion_names(), BHV_APPRAISED_EMOTION_COUNT);
+}

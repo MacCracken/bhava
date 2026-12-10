@@ -256,8 +256,11 @@ writes the ids into the caller's words where 2.1.0 returns a static slice.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `appraisal/positive_event` | 21.6 | — | — |
-| `appraisal/complex_appraisal` | 22.8 | — | — |
+| `appraisal/positive_event` | 21.6 | 176 | — |
+| `appraisal/complex_appraisal` | 22.8 | 215 | — |
+
+*M5 part 1 (2026-12-10), `tests/appraisal.bcyr`, the minimum of seven runs, x86_64 ELF: each result's list of emotions
+is made and given back inside the timing, as criterion drops its `Vec` there.*
 
 ## ocean (3)
 
@@ -286,8 +289,12 @@ caller builder. It was 1.44 µs while each `{:.1}` built three big numbers.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `relationship/record_interaction` | 41.2 | — | — |
-| `relationship/decay_10` | 313 | — | — |
+| `relationship/record_interaction` | 41.2 | 288 | — |
+| `relationship/decay_10` | 313 | 501 | — |
+
+*M5 part 1 (2026-12-10), `tests/relationship.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the graph,
+as criterion's routines, which own theirs, do. In `decay_10` that is most of it: ten ticks alone took 166 ns, the
+minimum of three runs of the same loop without the drop.*
 
 ## markdown (2)
 

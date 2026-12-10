@@ -198,7 +198,6 @@ verdict '^vendor_fmtf: ok ' "vendor_fmtf.py --check"
 FF_TAG=$(sed -nE 's/^TAG = "([0-9.]+)"$/\1/p' scripts/vendor_fmtf.py)
 grep -qE "selah:${FF_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
     fail "ci.yml's selah fetch is not at vendor_fmtf.py's TAG (${FF_TAG:-none})"
-skip "the RFC 3339 transcription's check (M1b, when src/time.cyr lands)"
 [ "$GATES_CI" -eq 1 ] && skip "cr_verify.py on aarch64 and PE (--ci: no qemu or wine)"
 PAT='MISMATCH|DIFFER|cr_verify|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets "$CRV_TARGETS"

@@ -158,6 +158,12 @@ fn _bhv_jw_str(sb, p, n): i64 {
     return w + _bhv_sb_byte(sb, 34);
 }
 
+# Appends an `Option<String>` as serde_json writes it: `null` for a null p. Returns its length.
+fn _bhv_jw_opt_str(sb, p, n): i64 {
+    if (p == 0) { return _bhv_sb_fit(sb, "null", 4); }
+    return _bhv_jw_str(sb, p, n);
+}
+
 # Appends the word n as an unsigned decimal (a u32, u64 or usize: a value at or past 2^63 is a negative word here).
 # Returns its length.
 fn _bhv_jw_u64(sb, n): i64 {
@@ -791,6 +797,19 @@ fn _bhv_jr_uint(v, max, out): i64 {
     var n = bayan_json_v_int(v);
     if (max >= 0 && (n < 0 || n > max)) { return 0; }
     store64(out, n);
+    return 1;
+}
+
+# An `Option<String>` field's node: 0 (left out) or JSON null gives a null pointer, else a string's bytes and length
+# into *pp and *np. 1, or 0 for any other value.
+#must_use
+fn _bhv_jr_opt_str(v, pp, np): i64 {
+    store64(pp, 0);
+    store64(np, 0);
+    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) { return 1; }
+    if (_bhv_jr_str(v, pp, np) == 0) { return 0; }
+    # An empty string may have no bytes to point at, and 0 is None's.
+    if (load64(pp) == 0) { store64(pp, &_bhv_empty_text); }
     return 1;
 }
 

@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 1, relationship and appraisal** (2026-12-10) — `src/relationship_shared.cyr`:
+  `BHV_RELATIONSHIP_TYPE_*`. `src/relationship.cyr`: `BhvRelationship` (`interact`, `decay`, the signs) and
+  `BhvRelationshipGraph` (`upsert`, which takes the relationship over, `get`, `record_interaction`, `remove`,
+  `decay_all`, the averages, `reciprocity`, `reciprocity_ratio`, `trust_asymmetry`; `relationships_for`, `allies` and
+  `rivals` write addresses into the caller's array and return the count: ADR 009 row 3). `src/appraisal_shared.cyr`:
+  `BHV_APPRAISED_EMOTION_*`. `src/appraisal.cyr`: `BhvAppraisal` and its builders, `bhv_appraise` (the OCC model),
+  `BhvAppraisalResult`, `bhv_apply_appraisal` and its `_at` form (ADR 009 row 17, closed). JSON both ways, `clone` and
+  `drop` for each. 3,830 rows (231,101 in all), runs of calls on a graph and P6-11's decay to rest among them; 50 unit
+  tests and 2 integration tests (567 ported); ten scenarios after Ortony, Clore & Collins (1988); the fuzz harness runs
+  each input as calls on a graph and guards 46 readers; 4 bench twins.
 - **port: M4 part 4, monitor and ai; M4 done** (2026-12-10) — `src/monitor.cyr`: `BhvSentimentMonitor` (`new`,
   `with_config`, `feed`, `flush`, `feed_and_apply`, `apply_to_mood`, `sentence_count`, results by index,
   `average_valence`, `summary`, `reset`, `clone`, `drop`, JSON both ways) and `BhvMonitorSummary`. `feed` and `flush`

@@ -36,6 +36,10 @@ include "src/sentiment.cyr"
 include "src/monitor.cyr"
 include "src/ai_shared.cyr"
 include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1053,6 +1057,101 @@ fn main(): i64 {
     assert_eq(q46_texts.size, 107, "BhvPersonalityMetadata.texts.size through the helper");
     assert_eq(_bhv_personality_metadata_at(m46, 3), m46 + 3 * sizeof(BhvPersonalityMetadata),
       "BhvPersonalityMetadata record 3");
+    # BhvRelationship
+    assert_eq(sizeof(BhvRelationship), 48 + 3 * sizeof(f32), "sizeof(BhvRelationship)");
+    var m47 = alloc(sizeof(BhvRelationship) + 8);
+    var p47: *BhvRelationship = _bhv_relationship_at(m47, 0);
+    p47.source = 91;
+    p47.source_len = 92;
+    p47.target = 93;
+    p47.target_len = 94;
+    p47.rel_type = 95;
+    p47.interaction_count = 96;
+    var v47_7: f32 = f32_from(7.5);
+    p47.affinity = v47_7;
+    var v47_8: f32 = f32_from(8.5);
+    p47.trust = v47_8;
+    var v47_9: f32 = f32_from(9.5);
+    p47.decay_rate = v47_9;
+    assert_eq(_bhv_relationship_at(m47, 3), m47 + 3 * sizeof(BhvRelationship), "BhvRelationship record 3");
+    # BhvRelationshipGraph
+    assert_eq(sizeof(BhvRelationshipGraph), sizeof(BhvArray), "sizeof(BhvRelationshipGraph)");
+    var m48 = alloc(sizeof(BhvRelationshipGraph) + 8);
+    var p48: *BhvRelationshipGraph = _bhv_relationship_graph_at(m48, 0);
+    p48.relationships.data = 91;
+    p48.relationships.len = 92;
+    p48.relationships.cap = 93;
+    p48.relationships.stride = 94;
+    var q48_relationships: *BhvArray = _bhv_relationship_graph_relationships_at(m48);
+    assert_eq(q48_relationships.data, 91, "BhvRelationshipGraph.relationships.data through the helper");
+    assert_eq(q48_relationships.len, 92, "BhvRelationshipGraph.relationships.len through the helper");
+    assert_eq(q48_relationships.cap, 93, "BhvRelationshipGraph.relationships.cap through the helper");
+    assert_eq(q48_relationships.stride, 94, "BhvRelationshipGraph.relationships.stride through the helper");
+    assert_eq(_bhv_relationship_graph_at(m48, 3), m48 + 3 * sizeof(BhvRelationshipGraph),
+      "BhvRelationshipGraph record 3");
+    # BhvAppraisal
+    assert_eq(sizeof(BhvAppraisal), 40 + 3 * sizeof(f32), "sizeof(BhvAppraisal)");
+    var m49 = alloc(sizeof(BhvAppraisal) + 8);
+    var p49: *BhvAppraisal = _bhv_appraisal_at(m49, 0);
+    p49.event = 91;
+    p49.event_len = 92;
+    p49.causal_agent = 93;
+    p49.causal_agent_len = 94;
+    p49.is_self = 95;
+    var v49_6: f32 = f32_from(6.5);
+    p49.desirability = v49_6;
+    var v49_7: f32 = f32_from(7.5);
+    p49.praiseworthiness = v49_7;
+    var v49_8: f32 = f32_from(8.5);
+    p49.likelihood = v49_8;
+    assert_eq(_bhv_appraisal_at(m49, 3), m49 + 3 * sizeof(BhvAppraisal), "BhvAppraisal record 3");
+    # BhvAppraisalResult
+    assert_eq(sizeof(BhvAppraisalResult), sizeof(BhvArray) + sizeof(BhvMoodVector),
+      "sizeof(BhvAppraisalResult)");
+    var m50 = alloc(sizeof(BhvAppraisalResult) + 8);
+    var p50: *BhvAppraisalResult = _bhv_appraisal_result_at(m50, 0);
+    p50.emotions.data = 91;
+    p50.emotions.len = 92;
+    p50.emotions.cap = 93;
+    p50.emotions.stride = 94;
+    var v50_5: f32 = f32_from(5.5);
+    p50.mood_delta.joy = v50_5;
+    var v50_6: f32 = f32_from(6.5);
+    p50.mood_delta.arousal = v50_6;
+    var v50_7: f32 = f32_from(7.5);
+    p50.mood_delta.dominance = v50_7;
+    var v50_8: f32 = f32_from(8.5);
+    p50.mood_delta.trust = v50_8;
+    var v50_9: f32 = f32_from(9.5);
+    p50.mood_delta.interest = v50_9;
+    var v50_10: f32 = f32_from(10.5);
+    p50.mood_delta.frustration = v50_10;
+    var q50_emotions: *BhvArray = _bhv_appraisal_result_emotions_at(m50);
+    assert_eq(q50_emotions.data, 91, "BhvAppraisalResult.emotions.data through the helper");
+    assert_eq(q50_emotions.len, 92, "BhvAppraisalResult.emotions.len through the helper");
+    assert_eq(q50_emotions.cap, 93, "BhvAppraisalResult.emotions.cap through the helper");
+    assert_eq(q50_emotions.stride, 94, "BhvAppraisalResult.emotions.stride through the helper");
+    var q50_mood_delta: *BhvMoodVector = _bhv_appraisal_result_mood_delta_at(m50);
+    var r50_5: f32 = q50_mood_delta.joy;
+    assert_eq(_bhv_total_key(r50_5), _bhv_total_key(v50_5),
+      "BhvAppraisalResult.mood_delta.joy through the helper");
+    var r50_6: f32 = q50_mood_delta.arousal;
+    assert_eq(_bhv_total_key(r50_6), _bhv_total_key(v50_6),
+      "BhvAppraisalResult.mood_delta.arousal through the helper");
+    var r50_7: f32 = q50_mood_delta.dominance;
+    assert_eq(_bhv_total_key(r50_7), _bhv_total_key(v50_7),
+      "BhvAppraisalResult.mood_delta.dominance through the helper");
+    var r50_8: f32 = q50_mood_delta.trust;
+    assert_eq(_bhv_total_key(r50_8), _bhv_total_key(v50_8),
+      "BhvAppraisalResult.mood_delta.trust through the helper");
+    var r50_9: f32 = q50_mood_delta.interest;
+    assert_eq(_bhv_total_key(r50_9), _bhv_total_key(v50_9),
+      "BhvAppraisalResult.mood_delta.interest through the helper");
+    var r50_10: f32 = q50_mood_delta.frustration;
+    assert_eq(_bhv_total_key(r50_10), _bhv_total_key(v50_10),
+      "BhvAppraisalResult.mood_delta.frustration through the helper");
+    assert_eq(_bhv_appraisal_result_at(m50, 3), m50 + 3 * sizeof(BhvAppraisalResult),
+      "BhvAppraisalResult record 3");
     return assert_summary();
 }
 

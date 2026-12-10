@@ -5512,6 +5512,502 @@ def ai_rows():
     return m
 
 
+# ── relationship (M5 part 1) ──
+
+# The Displays of RelationshipType (relationship.rs:24-37) and AppraisedEmotion (appraisal.rs:102-120), hand-written
+# impls, transcribed: the variant's name in lower case, but for TradePartner's.
+def lower_display(names, **other):
+    return {v: other.get(v, v.lower()) for v in names}
+
+
+RELATIONSHIP_TYPES = ("Neutral", "Ally", "Rival", "Mentor", "Student", "TradePartner", "Family")
+APPRAISED_EMOTIONS = ("Joy", "Distress", "Hope", "Fear", "Relief", "Disappointment", "Pride", "Shame", "Admiration",
+                      "Reproach", "Gratitude", "Anger")
+
+
+def transcribed_variants(module, name, want):
+    """The spec's variants of enum `name`, after proving they are the transcription's, in order."""
+    got = enum_variants(module, name)
+    if tuple(got) != want:
+        raise SystemExit(f"gen: {module}: {name}'s variants are not the transcribed ones")
+    return got
+
+
+REL_FIELDS = ["source", "target", "rel_type", "affinity", "trust", "interaction_count", "decay_rate"]
+U32_MAX = (1 << 32) - 1
+
+
+def rel_new(src, tgt):
+    """`Relationship::new` (relationship.rs:61): [source, target, rel_type, affinity, trust, interaction_count,
+    decay_rate], the texts str and the type an index."""
+    return [src, tgt, 0, 0.0, 0.5, 0, lit32("0.01")]
+
+
+def rel_interact(r, da, dt):
+    """`interact(da, dt)` (relationship.rs:78): each finite delta added and the sum clamped, a NaN sum the middle; the
+    count saturates at u32::MAX."""
+    R = T32.rnd
+    r = list(r)
+    if math.isfinite(da):
+        r[3] = rclamp_or(R(r[3] + da), -1.0, 1.0, 0.0)
+    if math.isfinite(dt):
+        r[4] = rclamp_or(R(r[4] + dt), 0.0, 1.0, 0.5)
+    r[5] = min(r[5] + 1, U32_MAX)
+    return r
+
+
+def rel_decay(r):
+    """`decay()` (relationship.rs:90): the rate clamped, a NaN 0.0; nothing at 0.0; else each `x += (rest - x) * r`."""
+    R = T32.rnd
+    k = rclamp_or(r[6], 0.0, 1.0, 0.0)
+    if k <= 0.0:
+        return r
+    r = list(r)
+    r[3] = R(r[3] + R(R(0.0 - r[3]) * k))
+    r[4] = R(r[4] + R(R(0.5 - r[4]) * k))
+    return r
+
+
+def graph_find(rs_, s, t):
+    """The index of the first s → t, or None (`iter().find`, relationship.rs:142)."""
+    return next((k for k, r in enumerate(rs_) if r[0] == s and r[1] == t), None)
+
+
+def graph_mean(rs_, s, f, none):
+    """`average_affinity` / `average_trust` (relationship.rs:224, :239): the sum from 0.0 in order over the count."""
+    R = T32.rnd
+    total, n = 0.0, 0
+    for r in rs_:
+        if r[0] == s:
+            total, n = R(total + r[f]), n + 1
+    return none if n == 0 else R(total / R(float(n)))
+
+
+def graph_pair(rs_, a, b):
+    """(`reciprocity(a, b)`, `trust_asymmetry(a, b)`) (relationship.rs:280, :312), each None with a side missing."""
+    R = T32.rnd
+    i, j = graph_find(rs_, a, b), graph_find(rs_, b, a)
+    if i is None or j is None:
+        return None, None
+    x, y = rs_[i], rs_[j]
+    da, dt = abs(R(x[3] - y[3])), abs(R(x[4] - y[4]))
+    return rclamp_or(R(1.0 - R(R(da + dt) / 3.0)), 0.0, 1.0, 0.0), R(x[4] - y[4])
+
+
+def rel_json(r, types):
+    f = [json_ref.f32_text(T32.bits(x)) for x in (r[3], r[4], r[6])]
+    return ('{"source":' + json_ref.serde_string(r[0]) + ',"target":' + json_ref.serde_string(r[1]) + ',"rel_type":"'
+            + types[r[2]] + f'","affinity":{f[0]},"trust":{f[1]},"interaction_count":{r[5]},"decay_rate":{f[2]}}}')
+
+
+def graph_json(rs_, types):
+    return '{"relationships":[' + ",".join(rel_json(r, types) for r in rs_) + "]}"
+
+
+def json_rel_value(v, types):
+    s, t, k, a, b, n, r = json_struct_value(v, REL_FIELDS)
+    if not isinstance(s, str) or not isinstance(t, str):
+        raise JsonRefused("a text that is no string")
+    n = json_usize(n)
+    if n > U32_MAX:
+        raise JsonRefused("past a u32")
+    return [s, t, json_unit(k, types), json_f32(a), json_f32(b), n, json_f32(r)]
+
+
+def json_graph_value(v, types):
+    rs_, = json_struct_value(v, ["relationships"])
+    if not isinstance(rs_, list):
+        raise JsonRefused("relationships that are no array")
+    return [json_rel_value(x, types) for x in rs_]
+
+
+def rel_toks(r):
+    return [g.s(r[0]), g.s(r[1]), g.i(r[2]), T32.tok(r[3]), T32.tok(r[4]), g.i(r[5]), T32.tok(r[6])]
+
+
+def edge32(*lits):
+    """Each f32 literal, its neighbours and its negation's: a comparison's two sides."""
+    out = []
+    for s in lits:
+        x = lit32(s)
+        out += [x, T32.next_up(x), T32.next_down(x), -x, T32.next_up(-x), T32.next_down(-x)]
+    return out
+
+
+def relationship_rows():
+    """tests/golden/relationship.tsv. A relationship's tokens: its texts `s:`, its type `i:`, affinity and trust, its
+    count `i:`, its decay rate. Class T: `interact` and `decay` runs, the state after each call; `decay_session`, P6-11's
+    run (the values after `i:` ticks and the last tick that changed one); `RelationshipGraph::session`, a run of calls
+    (`i:0` record_interaction, `i:1` upsert, `i:2` remove, `i:3` decay_all, `i:4` a graph read from a document, which can
+    hold one pair twice), gives each remove's answer and then the graph. Class B: `queries`, every reader of a graph read
+    from a document, for a pair of names. Class A: the type, `new`, the signs and the JSON both ways."""
+    m = g.Module("relationship")
+    rng = Rng(SEED + 2600)
+    R = T32.rnd
+    types = transcribed_variants("relationship", "RelationshipType", RELATIONSHIP_TYPES)
+    disp = lower_display(types, TradePartner="trade_partner")
+    for i, v in enumerate(types):
+        m.row("RelationshipType::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("RelationshipType::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(len(types)):
+            m.row("RelationshipType::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(types):
+        try:
+            out = [g.e("RelationshipType", types[json_unit(json_doc(d), types)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("RelationshipType::from_json", "A", [g.sb(d)], out)
+    lossy = text_ref.from_utf8_lossy
+    names = [b"a", b"b", b"c", b"alice", b"", "é".encode(), b"\xff", "\ufffd".encode(), b"a much longer entity name, 37b"]
+    for a in names:
+        for b in names[:5] + names[6:7]:
+            m.row("Relationship::new", "A", [g.sb(a), g.sb(b)], rel_toks(rel_new(lossy(a), lossy(b))))
+
+    sp = list(T32.specials())
+    xs = sp + edge32("0.1", "0.5", "1.0", "0.01") + [R(x) for x in (0.3, -0.3, 5.0, -5.0)]
+
+    def some(lo, hi):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else R(rng.uniform(lo, hi))
+    for n in range(160):
+        wild = n % 4 == 0
+        r = rel_new("a", "b")
+        r[3], r[4] = (some(-1, 1), some(0, 1)) if wild else (R(rng.uniform(-1, 1)), R(rng.uniform(0, 1)))
+        r[5] = [0, 7, U32_MAX - 2, U32_MAX][rng.int(0, 3)]
+        ins, out = [T32.tok(r[3]), T32.tok(r[4]), g.i(r[5])], []
+        for _ in range(rng.int(1, 12)):
+            da, dt = some(-0.5, 0.5), some(-0.3, 0.3)
+            r = rel_interact(r, da, dt)
+            ins += [T32.tok(da), T32.tok(dt)]
+            out += [T32.tok(r[3]), T32.tok(r[4]), g.i(r[5])]
+        m.row("Relationship::interact", "T", ins, out)
+    rates = xs + [R(rng.uniform(0, 1)) for _ in range(60)]
+    for n, rate in enumerate(rates):
+        r = rel_new("a", "b")
+        r[3], r[4], r[6] = (some(-1, 1), some(0, 1), rate) if n % 2 else (lit32("0.8"), lit32("0.9"), rate)
+        ins, out = [T32.tok(r[3]), T32.tok(r[4]), T32.tok(rate), g.i(16)], []
+        for _ in range(16):
+            r = rel_decay(r)
+            out += [T32.tok(r[3]), T32.tok(r[4])]
+        m.row("Relationship::decay", "T", ins, out)
+    for a, b, rate, ticks in (("0.8", "0.9", "0.01", 12_000), ("-1.0", "0.0", "0.01", 12_000), ("1.0", "1.0", "0.001", 12_000),
+                              ("0.5", "0.1", "0.3", 600), ("0.8", "0.9", "1.0", 3)):
+        r = rel_new("a", "b")
+        r[3], r[4], r[6] = lit32(a), lit32(b), lit32(rate)
+        start, last = list(r), 0
+        for k in range(ticks):
+            q = rel_decay(r)
+            if (T32.bits(q[3]), T32.bits(q[4])) != (T32.bits(r[3]), T32.bits(r[4])):
+                last = k + 1
+            r = q
+        m.row("Relationship::decay_session", "T", [T32.tok(start[3]), T32.tok(start[4]), T32.tok(start[6]), g.i(ticks)],
+              [T32.tok(r[3]), T32.tok(r[4]), g.i(last)], "P6-11's session on the library")
+    for x in xs:
+        m.row("Relationship::is_positive", "A", [T32.tok(x)], [g.b(x > lit32("0.1"))])
+        m.row("Relationship::is_negative", "A", [T32.tok(x)], [g.b(x < lit32("-0.1"))])
+
+    def draw(s, t, wild):
+        r = rel_new(s, t)
+        r[2] = rng.int(0, len(types) - 1)
+        r[3], r[4], r[6] = R(rng.uniform(-1, 1)), R(rng.uniform(0, 1)), R(rng.uniform(0, 0.3))
+        r[5] = rng.int(0, 1000)
+        if wild:
+            fin = [x for x in xs if math.isfinite(x)]
+            r[3 + rng.int(0, 1)] = fin[rng.int(0, len(fin) - 1)]
+            r[6] = fin[rng.int(0, len(fin) - 1)]
+        return r
+    few = [names[0], names[1], names[2], names[4], names[5], names[6], names[7]]
+
+    def document(n, wild):
+        return [draw(lossy(few[rng.int(0, 6)]), lossy(few[rng.int(0, 6)]), wild and rng.unit() < 0.5) for _ in range(n)]
+    graphs = []
+    for n in range(140):
+        rs_, ins, out = [], [], []
+        pool = few[:3] if n % 2 else few
+        for _ in range(rng.int(1, 24)):
+            u = rng.unit()
+            s, t = pool[rng.int(0, len(pool) - 1)], pool[rng.int(0, len(pool) - 1)]
+            a, b = lossy(s), lossy(t)
+            k = graph_find(rs_, a, b)
+            if u < 0.5:
+                da, dt = some(-0.5, 0.5), some(-0.3, 0.3)
+                ins += [g.i(0), g.sb(s), g.sb(t), T32.tok(da), T32.tok(dt)]
+                if k is None:
+                    rs_.append(rel_interact(rel_new(a, b), da, dt))
+                else:
+                    rs_[k] = rel_interact(rs_[k], da, dt)
+            elif u < 0.7:
+                r = draw(a, b, n % 5 == 0)
+                ins += [g.i(1), g.sb(s), g.sb(t)] + rel_toks(r)[2:]
+                if k is None:
+                    rs_.append(r)
+                else:
+                    rs_[k] = r
+            elif u < 0.85:
+                ins += [g.i(2), g.sb(s), g.sb(t)]
+                left = [r for r in rs_ if not (r[0] == a and r[1] == b)]
+                out.append(g.b(len(left) < len(rs_)))
+                rs_ = left
+            elif u < 0.95:
+                ins.append(g.i(3))
+                rs_ = [rel_decay(r) for r in rs_]
+            else:
+                rs_ = document(rng.int(0, 6), False)
+                ins += [g.i(4), g.s(graph_json(rs_, types))]
+        m.row("RelationshipGraph::session", "T", ins, out + [g.v(len(rs_))] + [x for r in rs_ for x in rel_toks(r)])
+        graphs.append(rs_)
+
+    def opt(x):
+        return g.NONE if x is None else T32.tok(x)
+    docs = [graph_json(document(n % 13, n % 2 == 0), types) for n in range(80)]
+    docs.append('{"relationships":[' + ",".join(
+        f'{{"source":"{s}","target":"{t}","rel_type":"Ally","affinity":{a},"trust":{b},"interaction_count":1,"decay_rate":0}}'
+        for s, t, a, b in (("a", "b", "1e39", "0.5"), ("a", "c", "-1e39", "1e39"), ("b", "a", "1e39", "-1e39"),
+                           ("c", "a", "0.1", "1e39"))) + "]}")
+    for d in docs:
+        rs_ = json_graph_value(json_doc(d.encode()), types)
+        for _ in range(5):
+            s, t = few[rng.int(0, 6)], few[rng.int(0, 6)]
+            if rs_ and rng.unit() < 0.7:
+                r = rs_[rng.int(0, len(rs_) - 1)]
+                s, t = r[0].encode(), r[1].encode()
+            a, b = lossy(s), lossy(t)
+            mine = [k for k, r in enumerate(rs_) if r[0] == a]
+            ally = [k for k in mine if rs_[k][3] > lit32("0.1")]
+            foe = [k for k in mine if rs_[k][3] < lit32("-0.1")]
+            k = graph_find(rs_, a, b)
+            out = [g.NONE if k is None else g.i(k)]
+            for lst in (mine, ally, foe):
+                out += [g.v(len(lst))] + [g.i(x) for x in lst]
+            back = sum(graph_find(rs_, rs_[x][1], a) is not None for x in mine)
+            out += [T32.tok(graph_mean(rs_, a, 3, 0.0)), T32.tok(graph_mean(rs_, a, 4, 0.5)),
+                    T32.tok(R(R(float(back)) / R(float(len(mine)))) if mine else 0.0)]
+            m.row("RelationshipGraph::queries", "B", [g.s(d), g.sb(s), g.sb(t)], out + [opt(x) for x in graph_pair(rs_, a, b)])
+    for rs_ in graphs[::3] + [[]]:
+        d = graph_json(rs_, types)
+        if len(d.encode()) <= 4096:
+            docs.append(d)
+    for n, x in enumerate(xs):
+        r = draw(lossy(names[n % 9]), 'q"\n', False)
+        r[3 + n % 2], r[6] = x, xs[(n * 5) % len(xs)]
+        r[5] = [0, U32_MAX, 12][n % 3]
+        d = rel_json(r, types)
+        m.row("Relationship::to_json", "A", rel_toks(r), [g.s(d)])
+        docs.append('{"relationships":[' + d + "]}")
+    r0 = '{"source":"a","target":"b","rel_type":"Ally","affinity":0.5,"trust":0.25,"interaction_count":3,"decay_rate":0.01}'
+    rdocs = [r0, r0.replace("0.5", "1e39"), r0.replace("0.5", "null"), r0.replace('"a"', "1"), r0.replace('"b"', "null"),
+             r0.replace('"Ally"', '"ally"'), r0.replace('"Ally"', '{"Family":null}'), r0.replace("3,", "-1,"),
+             r0.replace("3,", "4294967295,"), r0.replace("3,", "4294967296,"), r0.replace("3,", "3.0,"),
+             r0.replace('"trust":0.25,', ""), r0.replace("{", '{"x":[],', 1), r0.replace("{", '{"trust":1,', 1),
+             '["a","b","Family",1,2,3,4]', '["a","b","Family",1,2,3]', "{}", "[]", "null", ""]
+    for d in rdocs:
+        for fn, doc, get in (("Relationship::from_json", d, lambda v: rel_toks(json_rel_value(v, types))),
+                             ("RelationshipGraph::from_json", '{"relationships":[' + r0 + "," + d + "]}", None)):
+            if get is None:
+                docs.append(doc)
+                continue
+            try:
+                out = get(json_doc(doc.encode()))
+            except JsonRefused:
+                out = [g.err("Deserialize")]
+            m.row(fn, "A", [g.s(doc)], out)
+    docs += ["[[]]", "[[" + r0 + "]]", "[]", "{}", '{"relationships":null}', '{"relationships":{}}', "null", ""]
+    for d in docs:
+        try:
+            rs_ = json_graph_value(json_doc(d.encode()), types)
+            out = [g.s(graph_json(rs_, types)), g.v(len(rs_))] + [x for r in rs_ for x in rel_toks(r)]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("RelationshipGraph::from_json", "A", [g.s(d)], out, "the graph, and its own text again")
+    return m
+
+
+# ── appraisal (M5 part 1) ──
+
+APP_FIELDS = ["event", "desirability", "praiseworthiness", "likelihood", "causal_agent", "is_self"]
+
+
+def occ_appraise(d, p, l, agent, by_self, affinity):
+    """`appraise(&a, affinity)` (appraisal.rs:147): ([(AppraisedEmotion's name, intensity)], the six deltas), each f32
+    operation one rounding in the source's order."""
+    R, L = T32.rnd, lit32
+    d, p = rclamp_or(d, -1.0, 1.0, 0.0), rclamp_or(p, -1.0, 1.0, 0.0)
+    l = rclamp_or(l, 0.0, 1.0, 0.0)
+    aff = rclamp_or(0.0 if affinity is None else affinity, -1.0, 1.0, 0.0)
+    es, dl = [], dict.fromkeys(MOOD_FIELDS, 0.0)
+
+    def add(f, x):
+        dl[f] = R(dl[f] + x)
+
+    def sub(f, x):
+        dl[f] = R(dl[f] - x)
+    good, bad = d > L("0.1"), d < L("-0.1")
+    if l >= L("0.7"):
+        if good:
+            es.append(("Joy", d))
+            add("joy", R(d * L("0.6")))
+            add("arousal", R(d * L("0.2")))
+        elif bad:
+            es.append(("Distress", abs(d)))
+            add("joy", R(d * L("0.6")))
+            add("arousal", R(abs(d) * L("0.2")))
+            add("frustration", R(abs(d) * L("0.3")))
+    if l < L("0.7") and l > 0.0:
+        if good:
+            es.append(("Hope", R(d * l)))
+            add("interest", R(R(d * l) * L("0.4")))
+            add("arousal", R(l * L("0.2")))
+        elif bad:
+            es.append(("Fear", R(abs(d) * l)))
+            sub("trust", R(R(abs(d) * l) * L("0.3")))
+            add("arousal", R(l * L("0.3")))
+            sub("dominance", R(R(abs(d) * l) * L("0.2")))
+    if abs(p) > L("0.1"):
+        q = abs(p)
+        if by_self:
+            es.append(("Pride" if p > 0.0 else "Shame", q))
+            f = add if p > 0.0 else sub
+            f("dominance", R(q * L("0.4")))
+            f("joy", R(q * L("0.2")))
+        elif p > 0.0:
+            es.append(("Admiration", p))
+            add("trust", R(p * L("0.3")))
+        else:
+            es.append(("Reproach", q))
+            sub("trust", R(q * L("0.3")))
+            add("frustration", R(q * L("0.2")))
+    if good and not by_self and agent:
+        x = R(R(d * rclamp(R(1.0 + aff), 0.0, 2.0)) * 0.5)
+        es.append(("Gratitude", x))
+        add("trust", R(x * L("0.3")))
+    if bad and not by_self and agent:
+        x = R(R(abs(d) * rclamp(R(1.0 - aff), 0.0, 2.0)) * 0.5)
+        es.append(("Anger", x))
+        add("frustration", R(x * L("0.4")))
+        add("dominance", R(x * L("0.2")))
+    out = [dl[f] for f in MOOD_FIELDS]
+    for e in range(6):
+        out = mood_set(out, e, rclamp(out[e], -1.0, 1.0))
+    return es, out
+
+
+def app_json(a):
+    f = [json_ref.f32_text(T32.bits(x)) for x in a[1:4]]
+    return ('{"event":' + json_ref.serde_string(a[0]) + f',"desirability":{f[0]},"praiseworthiness":{f[1]},"likelihood":'
+            + f'{f[2]},"causal_agent":' + json_opt(a[4], json_ref.serde_string) + ',"is_self":' + str(a[5]).lower() + "}")
+
+
+def app_result_json(es, dl):
+    return ('{"emotions":[' + ",".join(f'["{e}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in es)
+            + '],"mood_delta":' + mood_json(dl) + "}")
+
+
+def json_app_value(v):
+    e, d, p, l, c, s = json_option_struct(v, APP_FIELDS, ["causal_agent"])
+    if not isinstance(e, str) or not (c is None or isinstance(c, str)) or not isinstance(s, bool):
+        raise JsonRefused("a field of another type")
+    return [e, json_f32(d), json_f32(p), json_f32(l), c, s]
+
+
+def json_app_result_value(v, names):
+    es, dl = json_struct_value(v, ["emotions", "mood_delta"])
+    if not isinstance(es, list) or not all(isinstance(x, list) and len(x) == 2 for x in es):
+        raise JsonRefused("emotions that are no pairs")
+    return [(names[json_unit(a, names)], json_f32(b)) for a, b in es], json_mood_value(dl)
+
+
+def appraisal_rows():
+    """tests/golden/appraisal.tsv. Class B: `appraise` over each threshold with its neighbours, every special and seeded
+    draws (a public field or a document can hold any value), each side of `is_self`, an agent or none, an affinity or
+    `n:`; the emotions as (`i:` AppraisedEmotion, intensity) pairs, then the six deltas. Class A: the enum; the builders,
+    each step given or `n:`; `apply_appraisal_at`; the JSON of Appraisal and AppraisalResult both ways."""
+    m = g.Module("appraisal")
+    rng = Rng(SEED + 2700)
+    R = T32.rnd
+    names = transcribed_variants("appraisal", "AppraisedEmotion", APPRAISED_EMOTIONS)
+    disp = lower_display(names)
+    for i, v in enumerate(names):
+        m.row("AppraisedEmotion::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("AppraisedEmotion::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(len(names)):
+            m.row("AppraisedEmotion::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("AppraisedEmotion", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("AppraisedEmotion::from_json", "A", [g.sb(d)], out)
+
+    def es_toks(es):
+        return [g.v(len(es))] + [t for e, x in es for t in (g.i(names.index(e)), T32.tok(x))]
+
+    def a_toks(a):
+        return [g.s(a[0])] + [T32.tok(x) for x in a[1:4]] + [g.NONE if a[4] is None else g.s(a[4]), g.b(a[5])]
+    xs = list(T32.specials()) + edge32("0.1", "0.7", "1.0") + [R(x) for x in (0.0, -0.0, 0.3, 0.8, -0.8, 50.0, -50.0)]
+    texts = [b"got promoted", b"", "é\"\n".encode(), b"\xffx"]
+    lossy = text_ref.from_utf8_lossy
+    made = []
+    for n, x in enumerate(xs * 2):
+        tx, ag = texts[n % 4], [None, b"alice", b"", b"\xff"][(n // 4) % 4]
+        pr = None if n % 3 == 0 else xs[(n * 7) % len(xs)]
+        lk = None if n % 5 == 0 else xs[(n * 11) % len(xs)]
+        a = [lossy(tx), rclamp(x, -1.0, 1.0), 0.0 if pr is None else rclamp(pr, -1.0, 1.0),
+             1.0 if lk is None else rclamp(lk, 0.0, 1.0), None if ag is None else lossy(ag), n % 2 == 1]
+        made.append(a)
+        m.row("Appraisal::event", "A", [g.sb(tx), T32.tok(x)] + [g.NONE if y is None else T32.tok(y) for y in (pr, lk)]
+              + [g.NONE if ag is None else g.sb(ag), g.i(n % 2)], a_toks(a))
+        m.row("Appraisal::to_json", "A", a_toks(a)[:5] + [g.i(n % 2)], [g.s(app_json(a))])
+    cases = [(d, p, l) for d in xs for p in (0.0, R(0.8), R(-0.8)) for l in (1.0, R(0.4))]
+    cases += [(d, p, 1.0) for p in xs for d in (0.0, R(0.5), R(-0.5))]
+    cases += [(d, p, l) for l in xs for d in (R(0.6), R(-0.6)) for p in (0.0, R(0.3))]
+    cases += [tuple(R(rng.uniform(lo, 1.0)) for lo in (-1.0, -1.0, 0.0)) for _ in range(700)]
+    cases += [tuple(xs[rng.int(0, len(xs) - 1)] for _ in range(3)) for _ in range(200)]
+    results = []
+    for n, (d, p, l) in enumerate(cases):
+        agent, me = n % 3 != 0, n % 4 == 3
+        aff = None if n % 5 == 0 else xs[rng.int(0, len(xs) - 1)] if n % 5 == 1 else R(rng.uniform(-1.0, 1.0))
+        es, dl = occ_appraise(d, p, l, agent, me, aff)
+        results.append((es, dl))
+        m.row("appraise", "B", [T32.tok(d), T32.tok(p), T32.tok(l), g.i(int(agent)), g.i(int(me)),
+                                g.NONE if aff is None else T32.tok(aff)], es_toks(es) + [T32.tok(x) for x in dl])
+    eps = T32.from_bits(0x34000000)
+    tiny = [eps, T32.next_up(eps), T32.next_down(eps), -eps, T32.next_down(-eps)]
+    sts = feed_states(rng)
+    for n in range(240):
+        st = sts[n % len(sts)]
+        dl = results[rng.int(0, len(results) - 1)][1] if n % 3 else [
+            (xs + tiny)[rng.int(0, len(xs) + len(tiny) - 1)] if rng.unit() < 0.6 else tiny[rng.int(0, 4)] for _ in range(6)]
+        now, cur = (st[3][0] + rng.int(0, 1000), rng.int(0, 999_999_999)), st
+        for e, x in enumerate(dl):
+            if abs(x) > eps:
+                cur = es_stimulate_at(cur, e, x, now)
+        m.row("apply_appraisal_at", "A", st_toks(st) + [g.i(now[0]), g.i(now[1])] + [T32.tok(x) for x in dl], st_out(cur))
+
+    def read(fn, d, f):
+        try:
+            out = f(json_doc(d.encode()))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+    a0 = app_json(["e", R(0.5), R(-0.25), 1.0, "x", True])
+    for d in [app_json(a) for a in made[::3]] + [
+            a0, a0.replace('"causal_agent":"x",', ""), a0.replace('"x"', "null"), a0.replace('"x"', "1"),
+            a0.replace('"e"', "null"), a0.replace("0.5", "50"), a0.replace("0.5", "1e39"), a0.replace("0.5", '"1"'),
+            a0.replace("true", "1"), a0.replace(',"is_self":true', ""), a0.replace("{", '{"y":{},', 1),
+            '["e",1,2,3,null,false]', '["e",1,2,3,false]', "{}", "null", ""]:
+        read("Appraisal::from_json", d, lambda v: a_toks(json_app_value(v)))
+    r0 = app_result_json([("Joy", R(0.5)), ("Anger", R(0.25))], [R(x) for x in (0.3, 0.1, 0.0, -0.2, 0.0, 1.0)])
+    rdocs = [app_result_json(*x) for x in results[::40]] + [
+        r0, r0.replace("0.5", "null"), r0.replace("0.5", "9.5"), r0.replace("0.3", "7.5"), r0.replace('"Joy"', '"joy"'),
+        r0.replace('"Joy"', '{"Fear":null}'), r0.replace('["Joy",0.5]', '["Joy"]'), r0.replace('["Joy",0.5]', '"Joy"'),
+        r0.replace('"trust":-0.2,', ""), "[[],[0,0,0,0,0,0]]", '{"emotions":[]}', "{}", "null"]
+    for es, dl in results[::25]:
+        m.row("AppraisalResult::to_json", "A", es_toks(es)[1:] + [T32.tok(x) for x in dl], [g.s(app_result_json(es, dl))])
+    for d in rdocs:
+        read("AppraisalResult::from_json", d,
+             lambda v: (lambda x: es_toks(x[0]) + [T32.tok(y) for y in x[1]])(json_app_result_value(v, names)))
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -5913,7 +6409,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
            ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
            ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows),
-           ("monitor", monitor_rows), ("ai", ai_rows)]
+           ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
+           ("appraisal", appraisal_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

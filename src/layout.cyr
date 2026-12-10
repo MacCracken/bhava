@@ -442,3 +442,60 @@ fn _bhv_personality_metadata_group_averages_at(p): *BhvArray {
 fn _bhv_personality_metadata_texts_at(p): *BhvArena {
     return p + 48 + 2 * sizeof(BhvArray);
 }
+
+# BhvRelationship: 60 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRelationship array at base.
+#must_use
+#pure
+fn _bhv_relationship_at(base, i): *BhvRelationship {
+    return base + i * sizeof(BhvRelationship);
+}
+
+# BhvRelationshipGraph: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRelationshipGraph array at base.
+#must_use
+#pure
+fn _bhv_relationship_graph_at(base, i): *BhvRelationshipGraph {
+    return base + i * sizeof(BhvRelationshipGraph);
+}
+
+# The address of `relationships` (BhvArray) in the BhvRelationshipGraph at p.
+#must_use
+#pure
+fn _bhv_relationship_graph_relationships_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvAppraisal: 52 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAppraisal array at base.
+#must_use
+#pure
+fn _bhv_appraisal_at(base, i): *BhvAppraisal {
+    return base + i * sizeof(BhvAppraisal);
+}
+
+# BhvAppraisalResult: 56 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAppraisalResult array at base.
+#must_use
+#pure
+fn _bhv_appraisal_result_at(base, i): *BhvAppraisalResult {
+    return base + i * sizeof(BhvAppraisalResult);
+}
+
+# The address of `emotions` (BhvArray) in the BhvAppraisalResult at p.
+#must_use
+#pure
+fn _bhv_appraisal_result_emotions_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `mood_delta` (BhvMoodVector) in the BhvAppraisalResult at p.
+#must_use
+#pure
+fn _bhv_appraisal_result_mood_delta_at(p): *BhvMoodVector {
+    return p + sizeof(BhvArray);
+}

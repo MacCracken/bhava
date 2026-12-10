@@ -295,12 +295,6 @@ fn bhv_personality_metadata_clone(out: *BhvPersonalityMetadata, src: *BhvPersona
     return BHV_ERR_NONE;
 }
 
-# Appends an `Option<String>` as serde_json writes it: `null` for a null p. Returns its length.
-fn _bhv_jw_opt_str(sb, p, n): i64 {
-    if (p == 0) { return _bhv_sb_fit(sb, "null", 4); }
-    return _bhv_jw_str(sb, p, n);
-}
-
 # Rust's `serde_json::to_string(&meta)`: the five fields in order, each Option a string or `null`, `active_traits` as
 # `[["humor","high"],…]` and `group_averages` as `[["social",0.5],…]`. Returns the whole length.
 fn bhv_personality_metadata_to_json(sb, x: *BhvPersonalityMetadata): i64 {
@@ -336,19 +330,6 @@ fn bhv_personality_metadata_to_json(sb, x: *BhvPersonalityMetadata): i64 {
         k = k + 1;
     }
     return w + _bhv_sb_fit(sb, "]}", 2);
-}
-
-# An `Option<String>` field's node: 0 (left out) or JSON null gives a null pointer, else a string's bytes and length
-# into *pp and *np. 1, or 0 for any other value.
-#must_use
-fn _bhv_jr_opt_str(v, pp, np): i64 {
-    store64(pp, 0);
-    store64(np, 0);
-    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) { return 1; }
-    if (_bhv_jr_str(v, pp, np) == 0) { return 0; }
-    # An empty string may have no bytes to point at, and 0 is None's.
-    if (load64(pp) == 0) { store64(pp, &_bhv_empty_text); }
-    return 1;
 }
 
 # A PersonalityMetadata node as serde's derive reads it into *x, empty until now: `name`, and the two lists,
