@@ -1,0 +1,183 @@
+# types.cyr — 2.1.0's types.rs: Normalized01, Balanced11, ThresholdClassifier and evict_min (M1a part 3). The f32
+# tier, written by hand; its f64 twin is scripts/gen_f64.py's (M12). clamp_or and clamp_or_f64 (types.rs:277, :289)
+# are src/mathx.cyr's _bhv_clamp_or and _bhv64_clamp_or.
+#
+# A newtype of one float is that float (ADR 009 row 37): a Normalized01 or a Balanced11 is its f32, returned as its
+# bits in an i64 like any f32 (`var n: f32 = bhv_normalized01_new(x);`), so it costs nothing beyond the clamp, as in
+# Rust. Their consts are the typed globals gen.py writes into src/constants.cyr: BHV_TYPES_NORMALIZED01_ZERO, _HALF,
+# _ONE and BHV_TYPES_BALANCED11_MIN, _ZERO, _MAX. Their JSON (`#[serde(transparent)]`, the hand-written readers that
+# run `new`) lands with src/json.cyr at M1b (ADR 011 Decision 4).
+#
+# ThresholdClassifier<L> holds its table as two arrays the caller keeps alive, the thresholds and their labels, in the
+# table's order (ADR 009 row 38): Cyrius generics take no f32, and a label is an integer (an enum member). evict_min is
+# its choice of element (ADR 009 row 38): `bhv_evict_min_index` returns the index Rust's `evict_min`
+# swap-removes, from the scores the caller computed, and the caller removes that element from its own record array,
+# so it needs no closure and no generic (plan §1.2 row 13). Its scores are an f64 island (ADR 012), the same in both
+# tiers.
+
+# ── Normalized01 ──
+
+# Rust's `Normalized01::new(value)` (types.rs:55): a finite value clamped to [0.0, 1.0] (core's two comparisons, so a
+# −0 stays −0: ADR 009 row 33), and NaN or ±∞ mapped to 0.0. Returns the bits.
+#must_use
+fn bhv_normalized01_new(value: f32): i64 {  # f32
+    if (_bhv_is_finite(value) == 1) {
+        var r: f32 = _bhv_clamp(value, f32_from(0.0), f32_from(1.0));
+        return r;
+    }
+    return f32_from(0.0);
+}
+
+# Rust's `n.get()` (types.rs:66): the inner f32, which is n itself. Returns the bits.
+#must_use
+fn bhv_normalized01_get(n: f32): i64 {  # f32
+    return n;
+}
+
+# Rust's `Normalized01::default()` (types.rs:71): Normalized01::ZERO. Returns the bits.
+#must_use
+fn bhv_normalized01_default(): i64 {  # f32
+    var z: f32 = BHV_TYPES_NORMALIZED01_ZERO;
+    return z;
+}
+
+# Rust's `Normalized01::from(v)` (types.rs:78): `Normalized01::new(v)`. Returns the bits.
+#must_use
+fn bhv_normalized01_from(v: f32): i64 {  # f32
+    var r: f32 = bhv_normalized01_new(v);
+    return r;
+}
+
+# Rust's `format!("{}", n)` (types.rs:85): the f32's `{}`, its shortest digits (`0.5`, `1`, `-0`). Appends to builder
+# sb as far as its capacity allows (src/text.cyr's rule) and returns the whole text's length.
+fn bhv_normalized01_display(sb, n: f32): i64 {
+    return _bhv_text_float(sb, n);
+}
+
+# Rust's derived `a == b`: the f32s compared, NaN equal to nothing and −0 equal to +0. 1 or 0.
+#must_use
+fn bhv_normalized01_eq(a: f32, b: f32): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's derived `a.partial_cmp(&b)`: −1, 0 or 1, or BHV_CMP_UNORDERED when either is a NaN (src/mathx.cyr).
+#must_use
+fn bhv_normalized01_cmp(a: f32, b: f32): i64 {
+    return _bhv_partial_cmp(a, b);
+}
+
+# ── Balanced11 ──
+
+# Rust's `Balanced11::new(value)` (types.rs:136): a finite value clamped to [−1.0, 1.0], and NaN or ±∞ mapped to 0.0.
+# Returns the bits.
+#must_use
+fn bhv_balanced11_new(value: f32): i64 {  # f32
+    if (_bhv_is_finite(value) == 1) {
+        var r: f32 = _bhv_clamp(value, f32_from(-1.0), f32_from(1.0));
+        return r;
+    }
+    return f32_from(0.0);
+}
+
+# Rust's `b.get()` (types.rs:147): the inner f32, b itself. Returns the bits.
+#must_use
+fn bhv_balanced11_get(b: f32): i64 {  # f32
+    return b;
+}
+
+# Rust's `Balanced11::default()` (types.rs:152): Balanced11::ZERO. Returns the bits.
+#must_use
+fn bhv_balanced11_default(): i64 {  # f32
+    var z: f32 = BHV_TYPES_BALANCED11_ZERO;
+    return z;
+}
+
+# Rust's `Balanced11::from(v)` (types.rs:159): `Balanced11::new(v)`. Returns the bits.
+#must_use
+fn bhv_balanced11_from(v: f32): i64 {  # f32
+    var r: f32 = bhv_balanced11_new(v);
+    return r;
+}
+
+# Rust's `format!("{}", b)` (types.rs:166): the f32's `{}` (`-0.5`). Appends to builder sb as far as its capacity
+# allows and returns the whole text's length.
+fn bhv_balanced11_display(sb, b: f32): i64 {
+    return _bhv_text_float(sb, b);
+}
+
+# Rust's derived `a == b`, as bhv_normalized01_eq. 1 or 0.
+#must_use
+fn bhv_balanced11_eq(a: f32, b: f32): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's derived `a.partial_cmp(&b)`, as bhv_normalized01_cmp.
+#must_use
+fn bhv_balanced11_cmp(a: f32, b: f32): i64 {
+    return _bhv_partial_cmp(a, b);
+}
+
+# ── ThresholdClassifier ──
+
+# Rust's ThresholdClassifier<L> (types.rs:197): `n` thresholds in descending order, `thresholds[k]` with its label
+# `labels[k]` (Rust's `&'static [(f32, L)]`, as two arrays the caller keeps alive), and the label `fallback` for a value
+# below them all (Rust's `default`).
+struct BhvThresholdClassifier {
+    thresholds: *f32;
+    labels: *i64;
+    n: i64;
+    fallback: i64;
+}
+
+# Rust's `ThresholdClassifier::new(thresholds, default)` (types.rs:209): fills *out with the table's `n` pairs (the
+# arrays are borrowed) and the default label. Returns 0.
+fn bhv_threshold_classifier_new(out: *BhvThresholdClassifier, thresholds: *f32, labels: *i64, n: i64,
+  fallback: i64): i64 {
+    out.thresholds = thresholds;
+    out.labels = labels;
+    out.n = n;
+    out.fallback = fallback;
+    return 0;
+}
+
+# Rust's `c.classify(value)` (types.rs:217): the label of the first threshold, in the table's order, with
+# `value >= threshold`; the default label when there is none, so a NaN value always gets the default.
+#must_use
+fn bhv_threshold_classifier_classify(c: *BhvThresholdClassifier, value: f32): i64 {
+    var th: *f32 = c.thresholds;
+    var labels: *i64 = c.labels;
+    var k = 0;
+    while (k < c.n) {
+        var t: f32 = th[k];
+        if (value >= t) { return labels[k]; }
+        k = k + 1;
+    }
+    return c.fallback;
+}
+
+# ── evict_min ──
+
+# The index of the element Rust's `evict_min(vec, score)` (types.rs:252) swap-removes, given `scores[k]`, the score of
+# element k, for the `n` elements; -1 for an empty vec (Rust's None). An f64 island: each score NaN is read as +∞, so
+# NaN-scored elements lose to any finite score, and the first element strictly below every earlier one wins
+# (`i == 0 || s < min_score`), so ties, ±0 included, keep the earliest. The caller removes that element as
+# `Vec::swap_remove` does: the last element moves into its place.
+#must_use
+fn bhv_evict_min_index(scores: *f64, n: i64): i64 {
+    if (n <= 0) { return 0 - 1; }
+    var min_idx = 0;
+    var min_score: f64 = BHV64_CORE_NAN;
+    var i = 0;
+    while (i < n) {
+        var s: f64 = scores[i];
+        if (s != s) { s = BHV64_CORE_INFINITY; }
+        if (i == 0 || s < min_score) {
+            min_score = s;
+            min_idx = i;
+        }
+        i = i + 1;
+    }
+    return min_idx;
+}

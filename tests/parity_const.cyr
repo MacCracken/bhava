@@ -197,6 +197,66 @@ fn _par_const(tier): i64 {
         _par_got_i(BHV_ZODIAC_PLANET_COUNT);
         return 1;
     }
+    if (tier == 32 && _par_eq(np, nl, "types::Normalized01::ZERO") == 1) {
+        var c32: f32 = BHV_TYPES_NORMALIZED01_ZERO;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Normalized01::ZERO") == 1) {
+        var c64: f64 = BHV64_TYPES_NORMALIZED01_ZERO;
+        _par_got_f(c64);
+        return 1;
+    }
+    if (tier == 32 && _par_eq(np, nl, "types::Normalized01::HALF") == 1) {
+        var c32: f32 = BHV_TYPES_NORMALIZED01_HALF;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Normalized01::HALF") == 1) {
+        var c64: f64 = BHV64_TYPES_NORMALIZED01_HALF;
+        _par_got_f(c64);
+        return 1;
+    }
+    if (tier == 32 && _par_eq(np, nl, "types::Normalized01::ONE") == 1) {
+        var c32: f32 = BHV_TYPES_NORMALIZED01_ONE;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Normalized01::ONE") == 1) {
+        var c64: f64 = BHV64_TYPES_NORMALIZED01_ONE;
+        _par_got_f(c64);
+        return 1;
+    }
+    if (tier == 32 && _par_eq(np, nl, "types::Balanced11::MIN") == 1) {
+        var c32: f32 = BHV_TYPES_BALANCED11_MIN;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Balanced11::MIN") == 1) {
+        var c64: f64 = BHV64_TYPES_BALANCED11_MIN;
+        _par_got_f(c64);
+        return 1;
+    }
+    if (tier == 32 && _par_eq(np, nl, "types::Balanced11::ZERO") == 1) {
+        var c32: f32 = BHV_TYPES_BALANCED11_ZERO;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Balanced11::ZERO") == 1) {
+        var c64: f64 = BHV64_TYPES_BALANCED11_ZERO;
+        _par_got_f(c64);
+        return 1;
+    }
+    if (tier == 32 && _par_eq(np, nl, "types::Balanced11::MAX") == 1) {
+        var c32: f32 = BHV_TYPES_BALANCED11_MAX;
+        _par_got_g(load32(&c32));
+        return 1;
+    }
+    if (tier == 64 && _par_eq(np, nl, "types::Balanced11::MAX") == 1) {
+        var c64: f64 = BHV64_TYPES_BALANCED11_MAX;
+        _par_got_f(c64);
+        return 1;
+    }
     if (tier == 32 && _par_eq(np, nl, "core::f32::EPSILON") == 1) {
         var c32: f32 = BHV_CORE_EPSILON;
         _par_got_g(load32(&c32));

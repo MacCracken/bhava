@@ -87,9 +87,13 @@ plain narrowings, each row's spread, sharira P9's figures and the ratios.
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `types/normalized01_new` | 0.54 | — | — |
-| `types/balanced11_new` | 0.55 | — | — |
-| `types/normalized01_get` | 0.50 | — | — |
+| `types/normalized01_new` | 0.54 | 9 | — |
+| `types/balanced11_new` | 0.55 | 8 | — |
+| `types/normalized01_get` | 0.50 | 3 | — |
+
+*M1a part 3 (2026-12-10), `tests/types.bcyr`: the minimum of three runs, x86_64 ELF, a quiet host, beside the loop's
+floor of 2 ns (`noop`). Rust's figures are an inlined call under criterion's `black_box`; each Cyrius call is a real
+call, `new` making two more (`_bhv_is_finite`, `_bhv_clamp`). `bench` reports whole nanoseconds.*
 
 ## zodiac (6)
 

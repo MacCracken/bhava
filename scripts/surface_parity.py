@@ -17,6 +17,8 @@ gives each public item in the f32 tier:
 - `#[derive(Serialize)]` / `Deserialize`     -> `fn bhv_<t>_to_json(` / `fn bhv_<t>_from_json(` (D6)
 - `impl Display for T`, thiserror's Error    -> `fn bhv_<t>_display(`
 - `impl Default for T`                       -> `fn bhv_<t>_default(`
+- `impl From<f32> for T`                     -> `fn bhv_<t>_from(`
+- `impl T { pub const X }`                   -> `var BHV_<MODULE>_<T>_X` (src/constants.cyr)
 - `#[derive(Debug)]`                         -> not carried (D13; ADR 009 row 30)
 
 Where the rules give no single name, MAPPED lists the Cyrius names that carry the item, and they are checked too; an
@@ -36,10 +38,14 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
-PORTED = ["error"]
-# Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands.
+PORTED = ["error", "types"]
+# Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
+# newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
     "BhavaError": ("BhvErrorCode", "error"),
+    "Normalized01": (None, "normalized01"),
+    "Balanced11": (None, "balanced11"),
+    "ThresholdClassifier": ("BhvThresholdClassifier", "threshold_classifier"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -53,6 +59,17 @@ MAPPED = {
                               "fn bhv_error_invalid_decay_rate", "fn bhv_error_name"],
     # `Result<T>` is lib/result.cyr's value-form Result whose Err payload is a BHV_ERR_* code (D7).
     ("error", "Result"): ["enum BhvErrorCode", "const BHV_ERR_COUNT"],
+    # evict_min returns the index the caller swap-removes (ADR 009 row 38); clamp_or and clamp_or_f64 (pub(crate))
+    # are the math layer's helpers.
+    ("types", "evict_min"): ["fn bhv_evict_min_index"],
+    ("types", "clamp_or"): ["fn _bhv_clamp_or"],
+    ("types", "clamp_or_f64"): ["fn _bhv64_clamp_or"],
+}
+# Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
+# once defined.
+LATER = {
+    "fn bhv_normalized01_to_json": "M1b (src/json.cyr)", "fn bhv_normalized01_from_json": "M1b (src/json.cyr)",
+    "fn bhv_balanced11_to_json": "M1b (src/json.cyr)", "fn bhv_balanced11_from_json": "M1b (src/json.cyr)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {
@@ -85,11 +102,14 @@ def wanted(module, it):
     key = (module, it["name"])
     if key in NOT_CARRIED or (it["kind"] == "variant" and (module, f"{it['owner']}::{it['name']}") in NOT_CARRIED):
         return None
-    need = list(MAPPED.get(key, []))
     kind = it["kind"]
+    if key in MAPPED and kind not in ("enum", "struct"):
+        return list(MAPPED[key])
+    need = list(MAPPED.get(key, []))
     if kind in ("enum", "struct"):
         cy, t = TYPES[it["name"]]
-        need.append(f"{kind} {cy}")
+        if cy is not None:
+            need.append(f"{kind} {cy}")
         for attr in it.get("attrs", []):
             m = re.match(r"derive\((.*)\)$", attr)
             for d in (x.strip() for x in m.group(1).split(",")) if m else ():
@@ -109,6 +129,8 @@ def wanted(module, it):
         need.append(f"member {VARIANT[it['owner']]}{snake(it['name'])}")
     elif kind == "method":
         need.append(f"fn bhv_{TYPES[it['owner']][1]}_{it['name']}")
+    elif kind == "const" and it.get("owner"):
+        need.append(f"var BHV_{module.upper()}_{snake(it['owner'])}_{it['name']}")
     elif kind == "fn":
         need.append(f"fn bhv_{it['name']}")
     elif kind == "impl":
@@ -122,6 +144,8 @@ def wanted(module, it):
             need.append(f"fn bhv_{t}_from_json")
         elif trait == "Serialize":
             need.append(f"fn bhv_{t}_to_json")
+        elif trait == "From":
+            need.append(f"fn bhv_{t}_from")
         elif key not in MAPPED:
             raise KeyError(f"impl {trait}")
     elif kind == "field":
@@ -133,7 +157,7 @@ def wanted(module, it):
 
 def main():
     have = defined()
-    errors, checked, mapped, dropped, seen = [], 0, 0, 0, set()
+    errors, checked, mapped, dropped, seen, later = [], 0, 0, 0, set(), []
     for module in PORTED:
         for it in rs.public_items(module):
             if it.get("in_fn"):
@@ -153,19 +177,22 @@ def main():
             checked += 1
             mapped += (module, it["name"]) in MAPPED
             errors += [f"MISSING: {module}.rs:{it['line']}: {it['kind']} {it['name']} -> {n}" for n in need
-                       if n not in have]
+                       if n not in have and n not in LATER]
+            later += [n for n in need if n not in have and n in LATER]
     for key in list(MAPPED) + list(NOT_CARRIED):
         if key[0] in PORTED and key not in seen:
             errors.append(f"STALE: {key[0]}: {key[1]} names no public item of the spec")
+    errors += [f"STALE: LATER names {n}, which src/ defines now: drop it from LATER" for n in LATER if n in have]
     scheduled = {}
     for module in rs.modules():
         if module not in PORTED and module != "lib":
             scheduled[rs.milestone(module)] = scheduled.get(rs.milestone(module), 0) + 1
     for e in errors:
         print(e)
-    later = ", ".join(f"{ms} {n}" for ms, n in sorted(scheduled.items(), key=lambda x: int(re.sub(r"\D", "", x[0]))))
+    sched = ", ".join(f"{ms} {n}" for ms, n in sorted(scheduled.items(), key=lambda x: int(re.sub(r"\D", "", x[0]))))
     print(f"surface parity: {'FAILED' if errors else 'ok'}: {checked} items of {len(PORTED)} ported module(s) carried "
-          f"({mapped} mapped), {dropped} not carried; modules scheduled: {later}; the f64 tier from M12")
+          f"({mapped} mapped, {len(later)} names later: {', '.join(sorted(set(LATER[n] for n in later))) or '-'}), "
+          f"{dropped} not carried; modules scheduled: {sched}; the f64 tier from M12")
     return 1 if errors else 0
 
 

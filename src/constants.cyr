@@ -154,6 +154,40 @@ const BHV_ZODIAC_ZODIAC_SIGN_COUNT = 12;
 # Rust: zodiac::Planet::COUNT (pub usize), rust-old/src/zodiac.rs:404
 const BHV_ZODIAC_PLANET_COUNT = 14;
 
+# The newtype consts of the modules that have landed: a newtype of one float is that float in the port
+# (ADR 009 row 37), so `Normalized01::HALF` is the typed f32 global BHV_TYPES_NORMALIZED01_HALF, with its
+# f64-tier twin, as an f32 scalar const is.
+
+# Zero.
+# Rust: types::Normalized01::ZERO (pub const: Self = 0.0), rust-old/src/types.rs:42
+var BHV_TYPES_NORMALIZED01_ZERO: f32 = 0.0;
+var BHV64_TYPES_NORMALIZED01_ZERO: f64 = 0.0;
+
+# One half.
+# Rust: types::Normalized01::HALF (pub const: Self = 0.5), rust-old/src/types.rs:45
+var BHV_TYPES_NORMALIZED01_HALF: f32 = 0.5;
+var BHV64_TYPES_NORMALIZED01_HALF: f64 = 0.5;
+
+# One (maximum).
+# Rust: types::Normalized01::ONE (pub const: Self = 1.0), rust-old/src/types.rs:48
+var BHV_TYPES_NORMALIZED01_ONE: f32 = 1.0;
+var BHV64_TYPES_NORMALIZED01_ONE: f64 = 1.0;
+
+# Minimum (-1.0).
+# Rust: types::Balanced11::MIN (pub const: Self = -1.0), rust-old/src/types.rs:123
+var BHV_TYPES_BALANCED11_MIN: f32 = -1.0;
+var BHV64_TYPES_BALANCED11_MIN: f64 = -1.0;
+
+# Zero (neutral).
+# Rust: types::Balanced11::ZERO (pub const: Self = 0.0), rust-old/src/types.rs:126
+var BHV_TYPES_BALANCED11_ZERO: f32 = 0.0;
+var BHV64_TYPES_BALANCED11_ZERO: f64 = 0.0;
+
+# Maximum (1.0).
+# Rust: types::Balanced11::MAX (pub const: Self = 1.0), rust-old/src/types.rs:129
+var BHV_TYPES_BALANCED11_MAX: f32 = 1.0;
+var BHV64_TYPES_BALANCED11_MAX: f64 = 1.0;
+
 # Rust core's constants that the library code names, one per tier: the nearest binary32 and binary64 of
 # core's own decimal text, as rustc rounds a literal (rustsrc.CORE_CONSTS; Rust 1.100.0's
 # library/core/src/num/f32.rs and f64.rs). An f32 const's f64 tier is the f64 const of the same name, so
@@ -192,9 +226,7 @@ var BHV64_CORE_TAU: f64 = 6.283185307179586;
 # Rust: i64::MAX, at storage.rs:309
 const BHV_CORE_I64_MAX = 0x7FFFFFFFFFFFFFFF;
 
-# The other 36 const items are generated with their modules (all 63 are proved covered), by milestone:
-# M1a: types::Normalized01::ZERO (newtype), types::Normalized01::HALF (newtype), types::Normalized01::ONE (newtype),
-#   types::Balanced11::MIN (newtype), types::Balanced11::ZERO (newtype), types::Balanced11::MAX (newtype)
+# The other 30 const items are generated with their modules (all 63 are proved covered), by milestone:
 # M2: traits::kind::TraitKind::ALL (table), traits::kind::TraitGroup::ALL (table)
 # M3: mood::types::Emotion::ALL (table)
 # M4: archetype::IdentityLayer::ALL (table), sentiment::NEGATORS (table), sentiment::SCOPE_BREAKS (table),

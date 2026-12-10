@@ -15,6 +15,7 @@ include "src/fmtf.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
+include "src/types.cyr"
 # ── end of the generated list ──
 
 # Prints the library's readiness and returns 0.

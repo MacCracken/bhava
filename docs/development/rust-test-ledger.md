@@ -8,11 +8,11 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 11 ported, 1 attributed, 1475 not yet due. Ported modules: error.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 43 ported, 1 attributed, 4 due in a later part, 1439 not yet due. Ported modules: error, types.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
-| M1a | 65 | 11 | 1 |
+| M1a | 65 | 43 | 1 |
 | M2 | 105 | 0 | 0 |
 | M3 | 144 | 0 | 0 |
 | M4 | 170 | 0 | 0 |
@@ -40,3 +40,39 @@
 | `src/error.rs` | `test_result_alias_err` | M1a | ported: `tests/error.tcyr:157` |
 | `src/error.rs` | `test_error_is_send_sync` | M1a | not carried: ADR 009 row 30 (Rust's auto traits; plan §4.4) |
 | `src/error.rs` | `test_storage_error` | M1a | ported: `tests/error.tcyr:166` |
+| `src/types.rs` | `normalized01_clamps_high` | M1a | ported: `tests/types.tcyr:59` |
+| `src/types.rs` | `normalized01_clamps_low` | M1a | ported: `tests/types.tcyr:59` |
+| `src/types.rs` | `normalized01_passthrough` | M1a | ported: `tests/types.tcyr:59` |
+| `src/types.rs` | `normalized01_constants` | M1a | ported: `tests/types.tcyr:72` |
+| `src/types.rs` | `normalized01_default` | M1a | ported: `tests/types.tcyr:72` |
+| `src/types.rs` | `normalized01_from_f32` | M1a | ported: `tests/types.tcyr:83` |
+| `src/types.rs` | `normalized01_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
+| `src/types.rs` | `normalized01_deserialize_clamps` | M1a | later: M1b (src/json.cyr) |
+| `src/types.rs` | `normalized01_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:93` |
+| `src/types.rs` | `normalized01_display` | M1a | ported: `tests/types.tcyr:107` |
+| `src/types.rs` | `normalized01_partial_ord` | M1a | ported: `tests/types.tcyr:117` |
+| `src/types.rs` | `balanced11_clamps_high` | M1a | ported: `tests/types.tcyr:133` |
+| `src/types.rs` | `balanced11_clamps_low` | M1a | ported: `tests/types.tcyr:133` |
+| `src/types.rs` | `balanced11_passthrough` | M1a | ported: `tests/types.tcyr:133` |
+| `src/types.rs` | `balanced11_constants` | M1a | ported: `tests/types.tcyr:146` |
+| `src/types.rs` | `balanced11_default` | M1a | ported: `tests/types.tcyr:146` |
+| `src/types.rs` | `balanced11_from_f32` | M1a | ported: `tests/types.tcyr:157` |
+| `src/types.rs` | `balanced11_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:167` |
+| `src/types.rs` | `balanced11_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
+| `src/types.rs` | `balanced11_deserialize_clamps` | M1a | later: M1b (src/json.cyr) |
+| `src/types.rs` | `balanced11_display` | M1a | ported: `tests/types.tcyr:181` |
+| `src/types.rs` | `balanced11_partial_ord` | M1a | ported: `tests/types.tcyr:191` |
+| `src/types.rs` | `classifier_high` | M1a | ported: `tests/types.tcyr:203` |
+| `src/types.rs` | `classifier_medium` | M1a | ported: `tests/types.tcyr:203` |
+| `src/types.rs` | `classifier_low` | M1a | ported: `tests/types.tcyr:203` |
+| `src/types.rs` | `classifier_boundary` | M1a | ported: `tests/types.tcyr:203` |
+| `src/types.rs` | `evict_min_removes_lowest` | M1a | ported: `tests/types.tcyr:221` |
+| `src/types.rs` | `evict_min_empty` | M1a | ported: `tests/types.tcyr:251` |
+| `src/types.rs` | `evict_min_single` | M1a | ported: `tests/types.tcyr:251` |
+| `src/types.rs` | `evict_min_by_field` | M1a | ported: `tests/types.tcyr:263` |
+| `src/types.rs` | `audit_evict_min_never_prefers_nan` | M1a | ported: `tests/types.tcyr:275` |
+| `src/types.rs` | `audit_clamp_or_maps_nan` | M1a | ported: `tests/types.tcyr:290` |
+| `src/types.rs` | `doc Normalized01` | M1a | ported: `tests/types.tcyr:306` |
+| `src/types.rs` | `doc Balanced11` | M1a | ported: `tests/types.tcyr:306` |
+| `src/types.rs` | `doc ThresholdClassifier` | M1a | ported: `tests/types.tcyr:324` |
+| `src/types.rs` | `doc evict_min` | M1a | ported: `tests/types.tcyr:324` |

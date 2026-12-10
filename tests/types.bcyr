@@ -1,0 +1,78 @@
+# bhava — src/types.cyr's benchmarks: the twins of 2.1.0's `types` group (benches/benchmarks.rs:1127)
+# Stdlib auto-included via cyrius.cyml
+#
+# Each twin times what Rust's closure times, over 10^6 calls: `Normalized01::new(black_box(0.7))`,
+# `Balanced11::new(black_box(-0.3))` and `black_box(n).get()`. The input is read from a global each call, as
+# black_box hides it from the optimizer; docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/types.cyr"
+
+var _tb_in: f32 = 0.7;
+var _tb_neg: f32 = -0.3;
+var _tb_sink: f32 = 0.0;
+
+# types/normalized01_new: `Normalized01::new(black_box(0.7))`.
+fn bench_normalized01_new(n: i64): i64 {
+    var b = bench_new("types/normalized01_new");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var r: f32 = bhv_normalized01_new(_tb_in);
+        _tb_sink = r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# types/balanced11_new: `Balanced11::new(black_box(-0.3))`.
+fn bench_balanced11_new(n: i64): i64 {
+    var b = bench_new("types/balanced11_new");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var r: f32 = bhv_balanced11_new(_tb_neg);
+        _tb_sink = r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# types/normalized01_get: `black_box(n).get()` on `Normalized01::new(0.5)`.
+fn bench_normalized01_get(n: i64): i64 {
+    var v: f32 = bhv_normalized01_new(f32_from(0.5));
+    _tb_in = v;
+    var b = bench_new("types/normalized01_get");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var r: f32 = bhv_normalized01_get(_tb_in);
+        _tb_sink = r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the three twins.
+fn main(): i64 {
+    alloc_init();
+    bench_normalized01_new(1000000);
+    bench_balanced11_new(1000000);
+    bench_normalized01_get(1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

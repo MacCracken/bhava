@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1a part 3, types** (2026-12-10) — `src/types.cyr`, the first tier module (its f64 twin compiles under
+  `gen_f64.py --build`): `Normalized01` and `Balanced11` as their f32 (`new`, `get`, `default`, `from`, Display,
+  `_eq`, `_cmp`; ADR 009 row 37), their consts generated into `src/constants.cyr` as
+  `BHV_TYPES_NORMALIZED01_ZERO` … with `BHV64_` twins; `BhvThresholdClassifier` over two borrowed arrays and
+  `bhv_evict_min_index`, the index Rust's `evict_min` swap-removes (ADR 009 row 38). gen.py's `types` module (1,619
+  rows) passes; `tests/types.tcyr` ports types.rs's 28 tests and 4 doc examples (the 4 serde tests wait for
+  `json.cyr` at M1b, listed as LATER by the ledger); `tests/types.bcyr` twins the 3 `types` benches.
 - **port: M1a part 2, logging** (2026-12-10) — `src/logging.cyr` (D12; ADR 009 row 10, closed): `BHAVA_LOG` takes
   sharira's `SHARIRA_LOG` grammar with `bhava` as the target, except that an empty value or a list with no item gives
   WARN, as unset does, since PE reads an empty variable as unset (P8-02); `bhv_log_init`, `bhv_log_set_level`,
@@ -30,6 +37,8 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `types/normalized01_new` 9 ns, `types/balanced11_new` 8 ns, `types/normalized01_get` 3 ns (Rust 2.1.0: 0.54,
+  0.55, 0.50, inlined under criterion; loop floor 2 ns): `docs/benchmarks-rust-v-cyrius.md`.
 - `logging/span_filtered` (a span pair with spans off): 8 ns, against 148 ns for sakshi's ungated pair
   (`tests/logging.bcyr`, x86_64, quiet host).
 

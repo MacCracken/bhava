@@ -16,7 +16,8 @@ A Cyrius test function names the Rust tests it ports in its doc comment, one or 
 
 and a Rust test whose assertions are spread over several groups is named by each. A test is due when its module is
 PORTED (its part has landed); a test of rust-old/tests/ when every module its body names is PORTED. A due test with no
-port is an error unless NOT_CARRIED attributes it to the ADR 009 row that drops its subject (plan §6.2's proposal,
+port is an error unless LATER names the part of its milestone that ports it (the serde tests wait for json.cyr) or
+NOT_CARRIED attributes it to the ADR 009 row that drops its subject (plan §6.2's proposal,
 awaiting the maintainer's confirmation: such a test counts as attributed, never as ported); a marker naming no Rust
 test, or a test NOT_CARRIED also names as ported, is an error too. Tests not yet due are counted under their milestone.
 The example (`rust-old/examples/npc_personality.rs`) ports at M11 as docs/examples/npc_personality.cyr, outside this
@@ -35,7 +36,14 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7): each module's tests are due when it joins.
-PORTED = ["error"]
+PORTED = ["error", "types"]
+# Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
+LATER = {
+    ("src/types.rs", "normalized01_serde_roundtrip"): "M1b (src/json.cyr)",
+    ("src/types.rs", "normalized01_deserialize_clamps"): "M1b (src/json.cyr)",
+    ("src/types.rs", "balanced11_serde_roundtrip"): "M1b (src/json.cyr)",
+    ("src/types.rs", "balanced11_deserialize_clamps"): "M1b (src/json.cyr)",
+}
 # Due tests whose subject the port does not carry: (file, test) -> the ADR 009 row that drops it. Plan §6.2's proposal,
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".
 NOT_CARRIED = {
@@ -93,8 +101,11 @@ def main():
                if (f, t) in marks]
     errors += [f"LEDGER: NOT_CARRIED names {f}: {t}, no test of the spec" for f, t in NOT_CARRIED
                if (f, t) not in known]
+    errors += [f"STALE: LATER names {f}: {t}, which {marks[(f, t)][0]} ports: drop it from LATER" for f, t in LATER
+               if (f, t) in marks]
+    errors += [f"STALE: LATER names {f}: {t}, no test of the spec" for f, t in LATER if (f, t) not in known]
     per_ms, rows = {}, []
-    n_ported = n_attr = 0
+    n_ported = n_attr = n_later = 0
     for f, t, ms, due in tests:
         c = per_ms.setdefault(ms, {"total": 0, "ported": 0, "attributed": 0})
         c["total"] += 1
@@ -106,6 +117,9 @@ def main():
             c["attributed"] += 1
             n_attr += 1
             rows.append(f"| `{f}` | `{t}` | {ms} | not carried: {NOT_CARRIED[(f, t)]} |")
+        elif due and (f, t) in LATER:
+            n_later += 1
+            rows.append(f"| `{f}` | `{t}` | {ms} | later: {LATER[(f, t)]} |")
         elif due:
             errors.append(f"LEDGER: {f}: {t} is due ({ms}, its module is ported) and no suite ports it")
     total = len(tests)
@@ -123,7 +137,8 @@ def main():
         "> The golden corpus (`tests/golden/`) checks every ported function on its grid besides.",
         "",
         f"**{total} Rust tests** ({total - n_doc} unit and integration, {n_doc} doc): {n_ported} ported, {n_attr} "
-        f"attributed, {total - n_ported - n_attr} not yet due. Ported modules: {', '.join(PORTED)}.",
+        f"attributed, {n_later} due in a later part, {total - n_ported - n_attr - n_later} not yet due. Ported "
+        f"modules: {', '.join(PORTED)}.",
         "",
         "| Milestone | Tests | Ported | Attributed |",
         "|---|---|---|---|",
@@ -145,8 +160,8 @@ def main():
     for e in errors:
         print(e)
     verdict = "FAILED" if errors else "ok"
-    print(f"rust-test ledger: {verdict}: {total} tests, {n_ported} ported, {n_attr} attributed, "
-          f"{total - n_ported - n_attr} not yet due ({len(errors)} error(s))")
+    print(f"rust-test ledger: {verdict}: {total} tests, {n_ported} ported, {n_attr} attributed, {n_later} later, "
+          f"{total - n_ported - n_attr - n_later} not yet due ({len(errors)} error(s))")
     return 1 if errors else 0
 
 

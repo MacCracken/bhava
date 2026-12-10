@@ -35,7 +35,9 @@
 #   `_bhv64_text_float` (the vendored src/fmtf.cyr), against text_ref.py's model;
 # - `error` rows: each code's variant name (src/error.cyr's bhv_error_name), and every variant's Display text through
 #   bhv_error_display, class A, the float at its tier's width;
-# - `logging` rows: BHAVA_LOG's level for every form gen.py's model reads (src/logging.cyr), class A.
+# - `logging` rows: BHAVA_LOG's level for every form gen.py's model reads (src/logging.cyr), class A;
+# - `types` rows: src/types.cyr's newtypes (`new`, Display), `classify` and evict_min's choice, class A (the f32 tier;
+#   the f64 tier's rows come with its twins at M12).
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -48,6 +50,7 @@ include "src/fmtf.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
+include "src/types.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -392,6 +395,52 @@ fn _par_logging(fp, fl): i64 {
     return 0;
 }
 
+# ── types rows (M1a) ──────────────────────────────────────────────────────────────────
+
+# types.rs's TEST_CLASSIFIER: [(0.7, High = 0), (0.3, Medium = 1)], Low = 2, its thresholds at binary32.
+var _par_cls_th: f32[2];
+var _par_cls_lb: i64[2];
+var _par_scores: f64[64];
+
+# `types` rows: the newtypes' `new` and Display, `classify` with the test classifier, and evict_min's choice.
+fn _par_types(fp, fl): i64 {
+    if (_par_eq(fp, fl, "evict_min") == 1) {
+        if (_par_in_n < 1 || _par_in(0) > 64 || _par_in_n != 1 + _par_in(0)) { return 0 - 1; }
+        var n = _par_in_f64s(0, &_par_scores);
+        var k = bhv_evict_min_index(&_par_scores, n);
+        if (k < 0) {
+            _par_got_none();
+        } else {
+            _par_got_i(k);
+        }
+        return 1;
+    }
+    if (_par_sig("g") == 0) { return 0; }
+    var x: f32 = _par_in(0);
+    if (_par_eq(fp, fl, "Normalized01::new") == 1) { _par_got_g(bhv_normalized01_new(x)); return 1; }
+    if (_par_eq(fp, fl, "Balanced11::new") == 1) { _par_got_g(bhv_balanced11_new(x)); return 1; }
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "Normalized01::to_string") == 1) {
+        var n01: f32 = bhv_normalized01_new(x);
+        return _par_got_sb(sb, bhv_normalized01_display(sb, n01));
+    }
+    if (_par_eq(fp, fl, "Balanced11::to_string") == 1) {
+        var b11: f32 = bhv_balanced11_new(x);
+        return _par_got_sb(sb, bhv_balanced11_display(sb, b11));
+    }
+    if (_par_eq(fp, fl, "ThresholdClassifier::classify") == 1) {
+        _par_cls_th[0] = f32_from(0.7);
+        _par_cls_th[1] = f32_from(0.3);
+        _par_cls_lb[0] = 0;
+        _par_cls_lb[1] = 1;
+        var cls: BhvThresholdClassifier;
+        bhv_threshold_classifier_new(&cls, &_par_cls_th, &_par_cls_lb, 2, 2);
+        _par_got_i(bhv_threshold_classifier_classify(&cls, x));
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -410,6 +459,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "text") == 1) { return _par_text(fp, fl); }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
+    if (_par_eq(mp, ml, "types") == 1) { return _par_types(fp, fl); }
     return 0;
 }
 

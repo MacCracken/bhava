@@ -314,7 +314,8 @@ codecs, `_eq` and `_clone` land in that module's part.
 *Clarified 2026-12-07:* this table's row numbers are not ADR 009's. ADR 009's register numbers its rows by section
 and maps rows 1–20 here to its rows 1, 2, 3, 4, 5, 16, 6, 12, 7, 13, 14, 19, 29, 11, 21, 10, 24, 25, 26 and 27, so
 "§4.3 row N" never names an ADR 009 row. The register (rows 1–36 at M0; 35 and 36, two sibling divergences the
-bridges inherit, added at the sibling re-pin, 2026-12-09) is the source of record.
+bridges inherit, added at the sibling re-pin, 2026-12-09; 37 and 38, the newtypes, the classifier and `evict_min`,
+added at M1a part 3, 2026-12-10) is the source of record.
 
 | # | Rust 2.1.0 | Cyrius 3.0.0 (f32 tier) / 3.1.0 (f64 tier) | Golden comparison |
 |---|---|---|---|
@@ -943,7 +944,7 @@ P7-06.02 (§14.14).*
 | Milestone | Status | Golden rows | Rust tests ported | Bench twins | Notes |
 |---|---|---|---|---|---|
 | M0 Prep + scaffold + tooling + probes | **in progress**: part 1 (steps 0–3, ADR 008, §10 re-check), part 2a (step 4's P1, step 5's oracle core, step 6's math layer and constants, step 7's harness, ADRs 009–014) and part 2b (step 5's `cr_verify.py`, `libm_model.py` and `spec_facts.py` with its record, D17; step 6's `gen_f64.py`; `port-parity.md` §5–§9) and part 2c (step 5's text and time oracles: the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`; `port-parity.md` §10–§12) done 2026-12-07; part 3a (step 8: `scripts/gates.sh`, CI running it whole; `port-parity.md` §13) done 2026-12-07; part 3b bite 1 (step 9's P0, P2, P8, P11 and the probe harness; `port-parity.md` §14) done 2026-12-08; part 3b bite 2 (step 9's P3, P9, P10 and P12, and `gen_f64.py`'s open findings closed; `port-parity.md` §14.6–§14.10) done 2026-12-09; part 3b's sibling re-pin (every sibling release pinned, the math layer on kimiya 2.0.2 with its signaling-NaN tests retired, P9's records re-recorded, P12 on tanmatra 2.1.0's types; `port-parity.md` §2, §5, §14.6, §14.7) done 2026-12-09 and committed as its own change (5f6eddb); part 3b bite 3 (step 9's P4, P5, P6 and P7: `p4_json` with `json_ref.py`, `p5_stdlib`, `p6_drift.py` with its record, `p7_cost` with its recording driver; `port-parity.md` §14.11–§14.14; ADR 012's "What f32 costs" tables) done 2026-12-09; next 3c (step 10's upstream drafts, for cyrius and the stdlib only, with `scripts/upstream_ledger.py` and bite 3's candidates), then M1a; the toolchain move past 6.7.18 is scheduled (P12's `TOOLCHAIN` stop) | 23,849 (constants 50, math 23,781, midpoints 18) | — | — | plan accepted 2026-12-05 (D1–D19); start gate met 2026-12-07; proposals (a)–(d) await the maintainer; since the sibling re-pin no P9 set prints the static-data advisory (L10); 3.0 keeps the lost and stalled f32 decay P6 measured (3.2.x, §12); the 5% spread bar for P7's builder rows awaits the maintainer |
-| M1a Foundation | **in progress**: part 1 (errors, text writers, the vendored printer) and part 2 (logging) done 2026-12-10 | text 4,077, error 579, logging 315 | 11 of 59 (error.rs; `test_error_is_send_sync` not carried); 0 of 6 doc | 0 of 5 | `fmtf.cyr` pulled forward from M1b (L34) |
+| M1a Foundation | **in progress**: parts 1–3 (errors, text writers, the vendored printer; logging; types) done 2026-12-10 | text 4,077, error 579, logging 315, types 1,619 | 39 of 59 (`test_error_is_send_sync` not carried; types.rs's 4 serde tests at M1b); 4 of 6 doc | 3 of 5 | `fmtf.cyr` pulled forward from M1b (L34) |
 | M1b Text, time, JSON, collections | not started | — | — | — | |
 | M2 Traits | not started | — | 0 of 105 | 0 of 17 | unblocks agnosai |
 | M3 Mood | not started | — | 0 of 144 | 0 of 23 | |

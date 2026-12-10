@@ -99,7 +99,8 @@ stdlib = ["assert", "bench", "overflow"]
 # primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
 # binary32 narrowing and the f64 wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). Each module
 # joins it as it lands (port plan §7): at M1a the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py),
-# the text writers (src/text.cyr), the errors (src/error.cyr) and the logging (src/logging.cyr).
+# the text writers (src/text.cyr), the errors (src/error.cyr) and the logging (src/logging.cyr); then the first tier
+# module, src/types.cyr (whose f64 twin gen_f64.py writes at M12).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -111,4 +112,5 @@ modules = [
     "src/text.cyr",
     "src/error.cyr",
     "src/logging.cyr",
+    "src/types.cyr",
 ]

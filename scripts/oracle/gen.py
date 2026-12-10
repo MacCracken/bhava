@@ -540,10 +540,24 @@ def scalar_items():
     return out
 
 
+# The modules whose `Self(lit)` newtype consts are generated now: each joins when its part lands (types at M1a part 3).
+NEWTYPE_MODULES = ("types",)
+
+
+def newtype_items():
+    """[(item, {32: value, 64: value})] of the newtype consts of NEWTYPE_MODULES (`Normalized01::HALF`, …): a newtype of
+    one float is that float in the port (ADR 009 row 37), so each const is a typed float global at each tier, as an
+    f32 scalar const is."""
+    vals = {w: rs.newtype_values(w) for w in (32, 64)}
+    return [(it, {w: vals[w][it["path"]] for w in (32, 64)}) for it in rs.all_items()
+            if it["class"] == "newtype" and it["module"] in NEWTYPE_MODULES]
+
+
 def deferred_items():
     """The const items generated with their modules (tables, newtypes, asserts, the duration, the classifiers), each
-    with its milestone."""
-    return [it for it in rs.all_items() if it["class"] not in rs.SCALAR_CLASSES]
+    with its milestone; the newtype consts of NEWTYPE_MODULES are generated already."""
+    return [it for it in rs.all_items() if it["class"] not in rs.SCALAR_CLASSES
+            and not (it["class"] == "newtype" and it["module"] in NEWTYPE_MODULES)]
 
 
 def core_items():
@@ -591,6 +605,10 @@ def constants():
             m.row("const64", "A", [g.s(it["path"])], [g.f(vals[64])], f"{vis}, both tiers (an f64 island)")
         else:
             m.row("const", "A", [g.s(it["path"])], [i(vals[32])], vis)
+    for it, vals in newtype_items():
+        for t in TIERS:
+            m.row(t.const_fn, "A", [g.s(it["path"])], [t.tok(vals[t.width])],
+                  f"pub const {it['ty']} = {it['inner']} (a newtype of {it['inner_ty']}), {t.ty} tier")
     for c in core_items():
         if c["kind"] == "int":
             m.row("const", "A", [g.s(c["path"])], [i(c["value"][32])], f"Rust core's {c['rust']}")
@@ -675,6 +693,16 @@ def constants_data():
         else:
             out.append(f"const {rs.cyr_name(it, 32)} = {vals[32]};")
         out.append("")
+    out += ["# The newtype consts of the modules that have landed: a newtype of one float is that float in the port",
+            "# (ADR 009 row 37), so `Normalized01::HALF` is the typed f32 global BHV_TYPES_NORMALIZED01_HALF, with its",
+            "# f64-tier twin, as an f32 scalar const is.", ""]
+    for it, vals in newtype_items():
+        out += doc_lines(it)
+        out.append(f"# Rust: {it['path']} (pub const: {it['ty']} = {it['inner']}), rust-old/src/"
+                   f"{rs.module_relpath(it['module'])}:{it['line']}")
+        out.append(f"var BHV_{rs.cyr_base(it)}: f32 = {f32_literal(vals[32])};")
+        out.append(f"var BHV64_{rs.cyr_base(it)}: f64 = {f64_literal(vals[64], g.bits(vals[64]))};")
+        out.append("")
     out += ["# Rust core's constants that the library code names, one per tier: the nearest binary32 and binary64 of",
             "# core's own decimal text, as rustc rounds a literal (rustsrc.CORE_CONSTS; Rust 1.100.0's",
             "# library/core/src/num/f32.rs and f64.rs). An f32 const's f64 tier is the f64 const of the same name, so",
@@ -741,6 +769,9 @@ def parity_const():
             arm(64, p, [f"var c64: f64 = {rs.cyr_name(it, 64)};", "_par_got_f(c64);"])
         else:
             arm(32, p, [f"_par_got_i({rs.cyr_name(it, 32)});"])
+    for it, _ in newtype_items():
+        arm(32, it["path"], [f"var c32: f32 = BHV_{rs.cyr_base(it)};", "_par_got_g(load32(&c32));"])
+        arm(64, it["path"], [f"var c64: f64 = BHV64_{rs.cyr_base(it)};", "_par_got_f(c64);"])
     for c in core_items():
         if c["kind"] == "int":
             arm(32, c["path"], [f"_par_got_i(BHV_{c['base']});"])
@@ -1401,6 +1432,78 @@ def error_rows():
     return m
 
 
+# ── types: Normalized01, Balanced11, ThresholdClassifier, evict_min (M1a part 3) ──
+
+def newtype_new(x, lo, hi):
+    """`Normalized01::new` / `Balanced11::new` (types.rs:55, :136): a finite x is `x.clamp(lo, hi)` (a zero keeps its
+    sign: −0 stays −0 in [0, 1], ADR 009 row 33), anything else 0.0."""
+    return rclamp(x, lo, hi) if math.isfinite(x) else 0.0
+
+
+def threshold_classify(pairs, default, x):
+    """`ThresholdClassifier::classify` (types.rs:213): the label of the first threshold, in the table's order, that
+    x >= it; else the default (so a NaN x always gets the default)."""
+    for th, label in pairs:
+        if x >= th:
+            return label
+    return default
+
+
+def evict_index(scores):
+    """The index `evict_min` (types.rs:252) swap-removes, or None for an empty vec: each score NaN read as +inf, the
+    first that is strictly below every earlier one (`i == 0 || s < min_score`), so ties and ±0 keep the earliest."""
+    best, idx = None, None
+    for k, sc in enumerate(scores):
+        sc = INF if sc != sc else sc
+        if k == 0 or sc < best:
+            best, idx = sc, k
+    return idx
+
+
+def types_rows():
+    """tests/golden/types.tsv, class A, the f32 tier's rows (the f64 tier's come with its twins at M12, ADR 012
+    Decision 3): `new` and the Display of the result for both newtypes over the specials, every bound and its
+    neighbours, ±0 and seeded draws; `classify` with types.rs's test classifier ([(0.7, High), (0.3, Medium)], Low;
+    labels 0, 1, 2) over its bounds and draws; and `evict_min`'s choice over score vectors (an f64 island, the same in
+    both tiers): NaNs of every kind, ±∞, ±0 ties, duplicates and seeded draws."""
+    m = g.Module("types")
+    t, R = T32, T32.rnd
+    rng = Rng(SEED + 300)
+    xs = list(t.specials())
+    for b in (0.0, 1.0, -1.0, 0.5, -0.5):
+        xs += [t.next_up(R(b)), t.next_down(R(b))]
+    xs += [R(rng.uniform(-3.0, 3.0)) for _ in range(150)] + [R(rng.uniform(-1.0, 1.0)) for _ in range(100)]
+    xs += [R(rng.log_uniform(-40, 38)) for _ in range(40)] + [-R(rng.log_uniform(-40, 38)) for _ in range(40)]
+    xs += [R(0.42), R(0.7), R(5.0), R(-0.3), R(-5.0), R(1.5), R(0.75), R(-0.25)]
+    for x in xs:
+        for name, lo, hi in (("Normalized01", 0.0, 1.0), ("Balanced11", -1.0, 1.0)):
+            v = newtype_new(x, lo, hi)
+            m.row(f"{name}::new", "A", [t.tok(x)], [t.tok(v)])
+            m.row(f"{name}::to_string", "A", [t.tok(x)], [g.s(display_text(t, v))],
+                  f"format!(\"{{}}\", {name}::new(x))")
+    pairs = [(R(0.7), 0), (R(0.3), 1)]
+    cx = list(t.specials()) + [R(0.0), R(0.1), R(0.5), R(0.9), R(1.0)]
+    for th, _ in pairs:
+        cx += [th, t.next_up(th), t.next_down(th)]
+    cx += [R(rng.uniform(-0.5, 1.5)) for _ in range(120)]
+    for x in cx:
+        m.row("ThresholdClassifier::classify", "A", [t.tok(x)], [g.i(threshold_classify(pairs, 2, x))],
+              "types.rs's TEST_CLASSIFIER: [(0.7, High = 0), (0.3, Medium = 1)], Low = 2")
+    T = T64
+    cases = [[], [10.0, 3.0, 7.0, 1.0, 5.0], [42.0], [5.0, 1.0, 3.0], [NAN, 3.0, 1.0, 2.0], [NAN, NAN],
+             [T.qnan_neg, T.snan, 2.0], [INF, NAN, INF], [-INF, -INF], [0.0, -0.0], [-0.0, 0.0], [1.0, 1.0, 1.0],
+             [3.0, 2.0, 2.0, 1.0, 1.0], [NAN, -INF], [T.max, INF, NAN], [T.sub, 0.0, -T.sub]]
+    pool = [0.0, -0.0, 1.0, -1.0, 0.5, INF, -INF, NAN, T.snan, T.qnan_neg, T.sub]
+    for _ in range(80):
+        n = rng.int(1, 12)
+        cases.append([rng.pick(pool) if rng.unit() < 0.3 else rng.uniform(-10.0, 10.0) for _ in range(n)])
+    for sc in cases:
+        k = evict_index(sc)
+        m.row("evict_min", "A", [g.v(len(sc))] + [T.tok(x) for x in sc], [g.NONE if k is None else g.i(k)],
+              "the index evict_min swap-removes (scores: an f64 island)")
+    return m
+
+
 # ── logging: BHAVA_LOG's grammar (M1a; ADR 009 row 10, D12) ──
 
 # lib/log.cyr's levels, and src/logging.cyr's BHV_LOG_OFF; the rows name them.
@@ -1485,7 +1588,7 @@ def logging_rows():
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
-           ("error", error_rows), ("logging", logging_rows)]
+           ("error", error_rows), ("logging", logging_rows), ("types", types_rows)]
 
 
 # ── src/main.cyr's include block ──
