@@ -39,7 +39,7 @@ rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
-          "traits", "mood/types"]
+          "traits", "mood/types", "mood/triggers"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -60,6 +60,7 @@ TYPES = {
     "MoodVector": ("BhvMoodVector", "mood_vector"),
     "ActiveCause": ("BhvActiveCause", "active_cause"),
     "EmotionalState": ("BhvEmotionalState", "emotional_state"),
+    "MoodTrigger": ("BhvMoodTrigger", "mood_trigger"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -116,17 +117,17 @@ MAPPED = {
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
-_M3_PART2 = "M3 part 2 (EmotionalState, the triggers)"
+_M3_STATE = "M3 part 3 (EmotionalState)"
 LATER = {
-    **{f"struct {s}": _M3_PART2 for s in ("BhvActiveCause", "BhvEmotionalState")},
-    **{f"fn bhv_{n}": _M3_PART2 for n in (
+    **{f"struct {s}": _M3_STATE for s in ("BhvActiveCause", "BhvEmotionalState")},
+    **{f"fn bhv_{n}": _M3_STATE for n in (
         "active_cause_to_json", "active_cause_from_json", "emotional_state_to_json", "emotional_state_from_json",
         "emotional_state_new", "emotional_state_with_baseline", "emotional_state_set_decay_half_life",
         "emotional_state_apply_decay", "emotional_state_stimulate", "emotional_state_stimulate_at",
         "emotional_state_deviation", "emotional_state_classify", "emotional_state_apply_trigger",
         "emotional_state_apply_trigger_at", "emotional_state_add_active_cause", "emotional_state_resolve_cause",
         "emotional_state_is_cause_active", "emotional_state_default")},
-    "fn bhv_emotional_state_snapshot": "M3 part 3 (MoodSnapshot, with the history)",
+    "fn bhv_emotional_state_snapshot": "M3 part 4 (MoodSnapshot, with the history)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {

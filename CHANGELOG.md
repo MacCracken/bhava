@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 2, field-address helpers and MoodTrigger** (2026-12-10) — `scripts/oracle/layout.py`, sharira's
+  generator with one change of form (ADR 015, proposed): it writes the f32 tier's helpers as a tier module,
+  `src/layout.cyr`, each nested field's offset a sum of `sizeof(f32)`, a nested struct's `sizeof` and 8-byte fields, so
+  `gen_f64.py`'s own renaming gives the f64 twin's offsets with no change to the transform; the shared structs' helpers,
+  with byte offsets, are `src/layout_shared_data.cyr`; both close `[lib]`. `tests/layout.tcyr` checks every size and
+  nested field through typed pointers, with no byte literal for a tier struct, so its f64 twin checks the f64 tier: the
+  twins of every tier module and of the test, written to a scratch tree, pass 32 of 32. `--self-test` runs a sample in
+  both tiers; the gate runs it and `--check`. `src/mood.cyr` gains `BhvMoodTrigger` (an owned name and a
+  `BhvMoodResponse` record array): `new`, `respond`, `clone`, `drop`, the response accessors, the four presets and the
+  JSON both ways (each response a two-element array, as serde writes a tuple). 150 trigger rows (205,202 in all),
+  2 more Rust tests (204 ported), out-of-memory checks on every allocation; the fuzz harness reads triggers, each
+  accepted one read back from its own text. `EmotionalState` is part 3.
 - **port: M3 part 1, the mood value types** (2026-12-10) — `src/mood_shared.cyr`: `Emotion` and `MoodState` as
   `BHV_EMOTION_*` / `BHV_MOOD_STATE_*` members, their Display, `==` and JSON both ways. `src/mood.cyr`, the f32 tier:
   `BhvMoodVector` (six f32 fields in Emotion's order, so an Emotion indexes a dimension) with `neutral`, `default`,

@@ -2727,7 +2727,112 @@ def mood_rows():
         except JsonRefused:
             out = [g.NONE]
         m.row("MoodVector::from_json", "A", [g.sb(d)], out, "MoodVectorRaw, then sanitize_dim per field")
+    mood_trigger_rows(m, emos)
     return m
+
+
+# ── mood: triggers.rs (M3 part 2) ──
+
+# The four presets (mood/triggers.rs:35–68), transcribed: each name and its responses in `.respond` order, each
+# intensity Rust's f32 literal.
+TRIGGER_PRESETS = {
+    "praised": [("Joy", "0.4"), ("Dominance", "0.2"), ("Trust", "0.1")],
+    "criticized": [("Joy", "-0.3"), ("Dominance", "-0.2"), ("Frustration", "0.3")],
+    "surprised": [("Arousal", "0.5"), ("Interest", "0.3")],
+    "threatened": [("Arousal", "0.4"), ("Trust", "-0.4"), ("Dominance", "-0.3"), ("Frustration", "0.2")],
+}
+
+
+def trigger_json(name, resp, emos):
+    """serde_json's text of a MoodTrigger: `name` (String::from_utf8_lossy of its bytes) and `responses`, each
+    `(Emotion, f32)` tuple a two-element array of the unit variant's name and serde_json's f32 text."""
+    rs_ = ",".join(f'["{emos[e]}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in resp)
+    return '{"name":' + json_ref.serde_string(text_ref.from_utf8_lossy(name)) + ',"responses":[' + rs_ + "]}"
+
+
+def json_trigger(b, emos):
+    """serde's reading of a MoodTrigger (ADR 011 Decision 3): the struct by name (unknown members skipped, both fields
+    required) or the array `[name, responses]`; `name` a string; `responses` an array of tuples, each an array of
+    exactly two values, a unit Emotion (`"Joy"` or `{"Joy":null}`) and a number read as the nearest binary32.
+    (name, [(emotion index, value)]), or JsonRefused."""
+    v = json_doc(b)
+    if isinstance(v, dict):
+        if "name" not in v or "responses" not in v:
+            raise JsonRefused("a missing field")
+        name, resp = v["name"], v["responses"]
+    elif isinstance(v, list):
+        if len(v) != 2:
+            raise JsonRefused("an array of another length")
+        name, resp = v
+    else:
+        raise JsonRefused("not a struct")
+    if not isinstance(name, str) or not isinstance(resp, list):
+        raise JsonRefused("a field of another type")
+    out = []
+    for r in resp:
+        if not isinstance(r, list) or len(r) != 2:
+            raise JsonRefused("a tuple of another shape")
+        e = json_unit(r[0], emos)
+        if not (isinstance(r[1], tuple) and r[1][0] == "num"):
+            raise JsonRefused("an intensity that is no number")
+        out.append((e, g.from_bits32(nearest_bits(r[1][1], 32))))
+    return name, out
+
+
+def trigger_docs(rng, emos):
+    """Documents for MoodTrigger's reader: its own text (the presets, draws, many responses), the other forms serde
+    takes, and each refusal."""
+    docs = []
+    for name, resp in TRIGGER_PRESETS.items():
+        docs.append(trigger_json(name.encode(), [(emos.index(e), lit32(x)) for e, x in resp], emos))
+    for k in range(25):
+        resp = [(rng.int(0, 5), T32.rnd(rng.uniform(-1.5, 1.5))) for _ in range(rng.int(0, 20))]
+        docs.append(trigger_json(f"t{k}".encode(), resp, emos))
+    docs += ['{"responses":[["Joy",0.5]],"name":"r"}', '["a",[["Trust",-0.25],["Joy",1]]]', '{"name":"e","responses":[]}',
+             '{"name":"u","responses":[[{"Joy":null},0.5]]}', '{"name":"x","responses":[["Joy",0.5]],"extra":[1,{}]}',
+             '{"name":"n","responses":[["Joy",0.5,1]]}', '{"name":"n","responses":[["Joy"]]}',
+             '{"name":"n","responses":[[0.5,"Joy"]]}', '{"name":"n","responses":[["joy",0.5]]}',
+             '{"name":"n","responses":[["Joy","0.5"]]}', '{"name":"n","responses":[["Joy",null]]}',
+             '{"name":"n","responses":null}', '{"name":"n","responses":{}}', '{"name":"n","responses":[{"Joy":0.5}]}',
+             '{"name":"n"}', '{"responses":[]}', '{"name":1,"responses":[]}', '{"name":null,"responses":[]}',
+             '{"name":"n","responses":[["Joy",1e39]]}', '{"name":"n","responses":[["Joy",1e400]]}',
+             '{"name":"n","responses":[["Joy",-0]]}', '{"name":"n","responses":[["Joy",0.1],["Joy",0.2]]}',
+             '{"name":"n","name":"m","responses":[]}', '{"name":"\\u00e9\\ud83d\\ude00","responses":[]}',
+             '["a",[]]', '["a"]', '["a",[],1]', "{}", "[]", "null", '"praised"', "",
+             ' {"name" : "s" , "responses" : [ [ "Joy" , 0.5 ] ] } ', '{"name":"n","responses":[]}x',
+             '{"name":"n","responses":[["Joy",0.5]],"x":{"y":1,"y":2}}']
+    out = [d.encode("utf-8") for d in docs]
+    out += [b'{"name":"\xff","responses":[]}', b'{"name":"n","responses":[],"x":"\xc0\xaf"}']
+    return out
+
+
+def mood_trigger_rows(m, emos):
+    """triggers.rs: the four presets; `new` then `respond` (a trigger's tokens: its name, then each response's
+    emotion `i:` and intensity `g:`); the JSON both ways."""
+    rng = Rng(SEED + 1600)
+
+    def rtoks(resp):
+        return [g.v(len(resp))] + [t for e, x in resp for t in (g.e("Emotion", emos[e]), T32.tok(x))]
+    for name, resp in TRIGGER_PRESETS.items():
+        r = [(emos.index(e), lit32(x)) for e, x in resp]
+        m.row(f"trigger_{name}", "A", [], [g.s(name)] + rtoks(r))
+    names = [b"test", b"", b"double", "\u00e9\u65e5".encode(), b"a\xffb", b'q"\\n']
+    xs = list(T32.specials()) + [T32.rnd(x) for x in (0.3, -0.3, 0.5, 1.5)]
+    for k in range(40):
+        nm = names[k % len(names)]
+        resp = [(rng.int(0, 5), xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else T32.rnd(rng.uniform(-1.0, 1.0)))
+                for _ in range(k % 13)]
+        ins = [g.sb(nm)] + [t for e, x in resp for t in (g.i(e), T32.tok(x))]
+        m.row("MoodTrigger::respond", "A", ins, [g.s(text_ref.from_utf8_lossy(nm))] + rtoks(resp),
+              "MoodTrigger::new(name), then .respond(e, x) for each pair")
+        m.row("MoodTrigger::to_json", "A", ins, [g.s(trigger_json(nm, resp, emos))])
+    for d in trigger_docs(rng, emos):
+        try:
+            nm, resp = json_trigger(d, emos)
+            out = [g.s(nm)] + rtoks(resp)
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("MoodTrigger::from_json", "A", [g.sb(d)], out)
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

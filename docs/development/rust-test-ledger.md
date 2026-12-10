@@ -8,13 +8,13 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 202 ported, 1 attributed, 118 due in a later part, 1166 not yet due. Ported modules: error, types, curves, macros, traits, mood.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 204 ported, 1 attributed, 116 due in a later part, 1166 not yet due. Ported modules: error, types, curves, macros, traits, mood.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
 | M1a | 65 | 64 | 1 |
 | M2 | 105 | 105 | 0 |
-| M3 | 144 | 32 | 0 |
+| M3 | 144 | 34 | 0 |
 | M4 | 170 | 0 | 0 |
 | M5 | 233 | 0 | 0 |
 | M6 | 200 | 0 | 0 |
@@ -57,150 +57,150 @@
 | `src/error.rs` | `test_result_alias_err` | M1a | ported: `tests/error.tcyr:158` |
 | `src/error.rs` | `test_error_is_send_sync` | M1a | not carried: ADR 009 row 30 (Rust's auto traits; plan §4.4) |
 | `src/error.rs` | `test_storage_error` | M1a | ported: `tests/error.tcyr:167` |
-| `src/mood/tests.rs` | `test_neutral_mood` | M3 | ported: `tests/mood.tcyr:61` |
-| `src/mood/tests.rs` | `test_get_set` | M3 | ported: `tests/mood.tcyr:61` |
-| `src/mood/tests.rs` | `test_clamp` | M3 | ported: `tests/mood.tcyr:61` |
-| `src/mood/tests.rs` | `test_nudge` | M3 | ported: `tests/mood.tcyr:61` |
-| `src/mood/tests.rs` | `test_intensity` | M3 | ported: `tests/mood.tcyr:61` |
-| `src/mood/tests.rs` | `test_dominant_emotion` | M3 | ported: `tests/mood.tcyr:93` |
-| `src/mood/tests.rs` | `test_decay` | M3 | ported: `tests/mood.tcyr:113` |
-| `src/mood/tests.rs` | `test_blend` | M3 | ported: `tests/mood.tcyr:140` |
-| `src/mood/tests.rs` | `test_emotional_state_new` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_stimulate` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_invalid_decay_rate` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_emotion_display` | M3 | ported: `tests/mood.tcyr:285` |
-| `src/mood/tests.rs` | `test_mood_serde` | M3 | ported: `tests/mood.tcyr:247` |
-| `src/mood/tests.rs` | `test_emotion_all` | M3 | ported: `tests/mood.tcyr:285` |
-| `src/mood/tests.rs` | `test_emotion_display_all` | M3 | ported: `tests/mood.tcyr:285` |
-| `src/mood/tests.rs` | `test_set_all_dimensions` | M3 | ported: `tests/mood.tcyr:171` |
-| `src/mood/tests.rs` | `test_nudge_clamps` | M3 | ported: `tests/mood.tcyr:171` |
-| `src/mood/tests.rs` | `test_dominant_emotion_neutral` | M3 | ported: `tests/mood.tcyr:93` |
-| `src/mood/tests.rs` | `test_dominant_emotion_negative` | M3 | ported: `tests/mood.tcyr:93` |
-| `src/mood/tests.rs` | `test_decay_zero` | M3 | ported: `tests/mood.tcyr:113` |
-| `src/mood/tests.rs` | `test_decay_full` | M3 | ported: `tests/mood.tcyr:113` |
-| `src/mood/tests.rs` | `test_decay_clamps_factor` | M3 | ported: `tests/mood.tcyr:113` |
-| `src/mood/tests.rs` | `test_blend_zero` | M3 | ported: `tests/mood.tcyr:140` |
-| `src/mood/tests.rs` | `test_blend_one` | M3 | ported: `tests/mood.tcyr:140` |
-| `src/mood/tests.rs` | `test_blend_clamps_t` | M3 | ported: `tests/mood.tcyr:140` |
-| `src/mood/tests.rs` | `test_intensity_multiple_dimensions` | M3 | ported: `tests/mood.tcyr:171` |
-| `src/mood/tests.rs` | `test_emotional_state_default` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_emotional_state_with_baseline` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_set_decay_half_life_valid` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_apply_decay_no_time` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_apply_decay_toward_baseline` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_apply_decay_negative_elapsed` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_deviation_with_baseline` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_emotional_state_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_emotion_serde` | M3 | ported: `tests/mood.tcyr:285` |
-| `src/mood/tests.rs` | `test_classify_calm` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_euphoric` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_frustrated` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_guarded` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_curious` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_agitated` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_state_display` | M3 | ported: `tests/mood.tcyr:318` |
-| `src/mood/tests.rs` | `test_mood_state_serde` | M3 | ported: `tests/mood.tcyr:318` |
-| `src/mood/tests.rs` | `test_trigger_builder` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_apply_trigger` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_trigger_criticized` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_trigger_surprised` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_trigger_threatened` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_trigger_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_new` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_record` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_capacity` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_average_deviation` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_average_deviation_empty` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_latest_state` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_state_distribution` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_deviation_trend_stable` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_deviation_trend_escalating` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_snapshot_fields` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_neutral` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_boosts_directness` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_joy_boosts_warmth` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_clamped` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_all_traits_covered` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_reduces_patience` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_interest_boosts_curiosity` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_dominance_boosts_confidence` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_melancholy` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_assertive` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_overwhelmed` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_trusting` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_disengaged` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_classify_content` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_state_distribution_empty` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_deviation_trend_two_snapshots` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_deviation_trend_calming` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_iter` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_history_capacity_zero_becomes_one` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_state_display_all` | M3 | ported: `tests/mood.tcyr:318` |
-| `src/mood/tests.rs` | `test_mood_state_serde_all` | M3 | ported: `tests/mood.tcyr:319` |
-| `src/mood/tests.rs` | `test_trigger_empty_responses` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_trigger_multiple_same_emotion` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_derive_baseline_balanced_near_zero` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_derive_baseline_warm_positive` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_derive_baseline_cold_negative` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_derive_baseline_with_compound_effects` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_derive_baseline_clamped` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_mood_tone_guide_all_states` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compose_mood_prompt` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compose_mood_prompt_calm` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_action_tendency_positive` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_action_tendency_frustrated` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_action_tendency_withdraw` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_action_tendency_neutral` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_contagion_basic` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_contagion_rival_inverts` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_contagion_zero_affinity` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_group_mood_single` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_group_mood_average` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_group_mood_empty` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_contagion_from_personality` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_new` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_adapts` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_recovery` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_volatility_stable` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_volatility_varying` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_momentum_escalating` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_momentum_calming` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_active_cause` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_resolve_cause` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compound_love` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compound_contempt` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compound_none_neutral` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_compound_display` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_damped_underdamped` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_damped_overdamped_settles` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_damped_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_record_recall` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_recall_missing` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_overwrite` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_capacity_eviction` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_decay` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_memory_serde` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `test_amplifier_neurotic_amplifies_negative` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_set_rejects_nan_and_clamps_inf` | M3 | ported: `tests/mood.tcyr:207` |
-| `src/mood/tests.rs` | `audit_decay_and_blend_nan_are_noops` | M3 | ported: `tests/mood.tcyr:207` |
-| `src/mood/tests.rs` | `audit_mood_vector_deserialize_sanitizes` | M3 | ported: `tests/mood.tcyr:247` |
-| `src/mood/tests.rs` | `audit_dominant_emotion_ties_resolve_to_first` | M3 | ported: `tests/mood.tcyr:94` |
-| `src/mood/tests.rs` | `audit_decay_half_life_rejects_nan` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_apply_decay_ignores_invalid_deserialized_half_life` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_apply_decay_sub_millisecond_precision` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_stimulate_at_applies_owed_decay_first` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_stimulate_at_past_time_does_not_rewind_clock` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_apply_trigger_at_uses_supplied_clock` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_active_causes_dedupe_and_cap` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_group_mood_does_not_saturate` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_contagion_clamps_affinity_and_params` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_recall_biased_amplifies_congruent_mood` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_memory_bank_nan_and_capacity` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_history_deserialize_enforces_capacity` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_state_distribution_is_deterministic` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `src/mood/tests.rs` | `audit_damped_response_large_dt_is_stable` | M3 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
+| `src/mood/tests.rs` | `test_neutral_mood` | M3 | ported: `tests/mood.tcyr:70` |
+| `src/mood/tests.rs` | `test_get_set` | M3 | ported: `tests/mood.tcyr:70` |
+| `src/mood/tests.rs` | `test_clamp` | M3 | ported: `tests/mood.tcyr:70` |
+| `src/mood/tests.rs` | `test_nudge` | M3 | ported: `tests/mood.tcyr:70` |
+| `src/mood/tests.rs` | `test_intensity` | M3 | ported: `tests/mood.tcyr:70` |
+| `src/mood/tests.rs` | `test_dominant_emotion` | M3 | ported: `tests/mood.tcyr:102` |
+| `src/mood/tests.rs` | `test_decay` | M3 | ported: `tests/mood.tcyr:122` |
+| `src/mood/tests.rs` | `test_blend` | M3 | ported: `tests/mood.tcyr:149` |
+| `src/mood/tests.rs` | `test_emotional_state_new` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_stimulate` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_invalid_decay_rate` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_emotion_display` | M3 | ported: `tests/mood.tcyr:294` |
+| `src/mood/tests.rs` | `test_mood_serde` | M3 | ported: `tests/mood.tcyr:256` |
+| `src/mood/tests.rs` | `test_emotion_all` | M3 | ported: `tests/mood.tcyr:294` |
+| `src/mood/tests.rs` | `test_emotion_display_all` | M3 | ported: `tests/mood.tcyr:294` |
+| `src/mood/tests.rs` | `test_set_all_dimensions` | M3 | ported: `tests/mood.tcyr:180` |
+| `src/mood/tests.rs` | `test_nudge_clamps` | M3 | ported: `tests/mood.tcyr:180` |
+| `src/mood/tests.rs` | `test_dominant_emotion_neutral` | M3 | ported: `tests/mood.tcyr:102` |
+| `src/mood/tests.rs` | `test_dominant_emotion_negative` | M3 | ported: `tests/mood.tcyr:102` |
+| `src/mood/tests.rs` | `test_decay_zero` | M3 | ported: `tests/mood.tcyr:122` |
+| `src/mood/tests.rs` | `test_decay_full` | M3 | ported: `tests/mood.tcyr:122` |
+| `src/mood/tests.rs` | `test_decay_clamps_factor` | M3 | ported: `tests/mood.tcyr:122` |
+| `src/mood/tests.rs` | `test_blend_zero` | M3 | ported: `tests/mood.tcyr:149` |
+| `src/mood/tests.rs` | `test_blend_one` | M3 | ported: `tests/mood.tcyr:149` |
+| `src/mood/tests.rs` | `test_blend_clamps_t` | M3 | ported: `tests/mood.tcyr:149` |
+| `src/mood/tests.rs` | `test_intensity_multiple_dimensions` | M3 | ported: `tests/mood.tcyr:180` |
+| `src/mood/tests.rs` | `test_emotional_state_default` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_emotional_state_with_baseline` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_set_decay_half_life_valid` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_apply_decay_no_time` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_apply_decay_toward_baseline` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_apply_decay_negative_elapsed` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_deviation_with_baseline` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_emotional_state_serde` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_emotion_serde` | M3 | ported: `tests/mood.tcyr:294` |
+| `src/mood/tests.rs` | `test_classify_calm` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_euphoric` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_frustrated` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_guarded` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_curious` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_agitated` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_state_display` | M3 | ported: `tests/mood.tcyr:327` |
+| `src/mood/tests.rs` | `test_mood_state_serde` | M3 | ported: `tests/mood.tcyr:327` |
+| `src/mood/tests.rs` | `test_trigger_builder` | M3 | ported: `tests/mood.tcyr:403` |
+| `src/mood/tests.rs` | `test_apply_trigger` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_trigger_criticized` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_trigger_surprised` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_trigger_threatened` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_trigger_serde` | M3 | ported: `tests/mood.tcyr:403` |
+| `src/mood/tests.rs` | `test_history_new` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_record` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_capacity` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_average_deviation` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_average_deviation_empty` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_latest_state` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_state_distribution` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_deviation_trend_stable` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_deviation_trend_escalating` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_serde` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_snapshot_fields` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_neutral` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_boosts_directness` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_joy_boosts_warmth` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_clamped` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_all_traits_covered` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_reduces_patience` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_interest_boosts_curiosity` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_dominance_boosts_confidence` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_melancholy` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_assertive` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_overwhelmed` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_trusting` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_disengaged` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_classify_content` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_state_distribution_empty` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_deviation_trend_two_snapshots` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_deviation_trend_calming` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_iter` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_history_capacity_zero_becomes_one` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_state_display_all` | M3 | ported: `tests/mood.tcyr:327` |
+| `src/mood/tests.rs` | `test_mood_state_serde_all` | M3 | ported: `tests/mood.tcyr:328` |
+| `src/mood/tests.rs` | `test_trigger_empty_responses` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_trigger_multiple_same_emotion` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_derive_baseline_balanced_near_zero` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_derive_baseline_warm_positive` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_derive_baseline_cold_negative` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_derive_baseline_with_compound_effects` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_derive_baseline_clamped` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_mood_tone_guide_all_states` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compose_mood_prompt` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compose_mood_prompt_calm` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_action_tendency_positive` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_action_tendency_frustrated` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_action_tendency_withdraw` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_action_tendency_neutral` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_contagion_basic` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_contagion_rival_inverts` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_contagion_zero_affinity` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_group_mood_single` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_group_mood_average` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_group_mood_empty` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_contagion_from_personality` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_adaptive_baseline_new` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_adaptive_baseline_adapts` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_adaptive_baseline_recovery` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_adaptive_baseline_serde` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_volatility_stable` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_volatility_varying` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_momentum_escalating` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_momentum_calming` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_active_cause` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_resolve_cause` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compound_love` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compound_contempt` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compound_none_neutral` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_compound_display` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_damped_underdamped` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_damped_overdamped_settles` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_damped_serde` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_record_recall` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_recall_missing` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_overwrite` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_capacity_eviction` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_decay` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_memory_serde` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `test_amplifier_neurotic_amplifies_negative` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_set_rejects_nan_and_clamps_inf` | M3 | ported: `tests/mood.tcyr:216` |
+| `src/mood/tests.rs` | `audit_decay_and_blend_nan_are_noops` | M3 | ported: `tests/mood.tcyr:216` |
+| `src/mood/tests.rs` | `audit_mood_vector_deserialize_sanitizes` | M3 | ported: `tests/mood.tcyr:256` |
+| `src/mood/tests.rs` | `audit_dominant_emotion_ties_resolve_to_first` | M3 | ported: `tests/mood.tcyr:103` |
+| `src/mood/tests.rs` | `audit_decay_half_life_rejects_nan` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_apply_decay_ignores_invalid_deserialized_half_life` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_apply_decay_sub_millisecond_precision` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_stimulate_at_applies_owed_decay_first` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_stimulate_at_past_time_does_not_rewind_clock` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_apply_trigger_at_uses_supplied_clock` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_active_causes_dedupe_and_cap` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_group_mood_does_not_saturate` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_contagion_clamps_affinity_and_params` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_recall_biased_amplifies_congruent_mood` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_memory_bank_nan_and_capacity` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_history_deserialize_enforces_capacity` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_state_distribution_is_deterministic` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `src/mood/tests.rs` | `audit_damped_response_large_dt_is_stable` | M3 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
 | `src/traits/mod.rs` | `test_trait_kind_all` | M2 | ported: `tests/traits.tcyr:96` |
 | `src/traits/mod.rs` | `test_trait_kind_index` | M2 | ported: `tests/traits.tcyr:96` |
 | `src/traits/mod.rs` | `test_trait_kind_index_unique` | M2 | ported: `tests/traits.tcyr:96` |
@@ -342,10 +342,10 @@
 | `src/types.rs` | `doc Balanced11` | M1a | ported: `tests/types.tcyr:309` |
 | `src/types.rs` | `doc ThresholdClassifier` | M1a | ported: `tests/types.tcyr:327` |
 | `src/types.rs` | `doc evict_min` | M1a | ported: `tests/types.tcyr:327` |
-| `tests/integration.rs` | `test_multiple_stimulations_accumulate` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `tests/integration.rs` | `test_opposing_stimulations_cancel` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `tests/integration.rs` | `test_decay_reduces_deviation` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `tests/integration.rs` | `test_emotional_state_serde_roundtrip` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
+| `tests/integration.rs` | `test_multiple_stimulations_accumulate` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `tests/integration.rs` | `test_opposing_stimulations_cancel` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `tests/integration.rs` | `test_decay_reduces_deviation` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `tests/integration.rs` | `test_emotional_state_serde_roundtrip` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
 | `tests/integration.rs` | `test_personality_profile_serde_with_description` | M11 | ported: `tests/traits.tcyr:1006` |
-| `tests/integration.rs` | `test_trigger_classify_history_pipeline` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
-| `tests/integration.rs` | `test_mood_influences_trait_expression` | M11 | later: M3 parts 2–4 (EmotionalState and the triggers on) |
+| `tests/integration.rs` | `test_trigger_classify_history_pipeline` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |
+| `tests/integration.rs` | `test_mood_influences_trait_expression` | M11 | later: M3 parts 3 on (EmotionalState, then the history and the rest) |

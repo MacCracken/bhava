@@ -11,8 +11,9 @@
 # the PersonalityProfile reader, whose accepted profile must hold UTF-8 texts and 15 members, and which keeps no block
 # once dropped; part 3: the profile's Markdown reader, whose every profile must hold a trimmed name, a trimmed
 # description or none, and 15 members, and read back the same from its own to_markdown; and the OceanScores reader.
-# M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN. Sentiment
-# text joins at M4 and the store at M9.
+# M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN; part 2: the
+# MoodTrigger reader, whose accepted trigger must read back from its own text. Sentiment text joins at M4 and the store
+# at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -34,6 +35,8 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -44,7 +47,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
-var _fz_seeds6 = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0,\"interest\":1e39,\"frustration\":-0}\0";  #skip-lint
+var _fz_seeds6 = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0,\"interest\":1e39,\"frustration\":-0}\0{\"name\":\"praised\",\"responses\":[[\"Joy\",0.4],[{\"Trust\":null},0.1]]}\0";  #skip-lint
 var _fz_seeds5 = "# Bot\n\nA bot\n\n## Traits\n\n| Trait | Level | Name |\n|---|---|---|\n| humor | highest | c |\n| warmth | low | x |\n\0{\"openness\":0.5,\"conscientiousness\":-0.3,\"extraversion\":0.7,\"agreeableness\":0.2,\"neuroticism\":-0.4}\0";  #skip-lint
 var _fz_md_hdr[3];
 var _fz_md: u8[4096];
@@ -201,6 +204,47 @@ fn fuzz_main(data, len): i64 {
     return 0;
 }
 
+# The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
+# holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
+fn fz_trigger(data, len): i64 {
+    var t: BhvMoodTrigger;
+    t.name = 7;
+    var t1, v1 = bhv_mood_trigger_from_json(data, len, &t);
+    if (is_ok(t1) == 0) {
+        if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (t.name != 7) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    if (_bhv_utf8_ok(t.name, t.name_len) == 0) { fz_fail("an accepted trigger's name is not UTF-8"); }
+    var n = bhv_mood_trigger_response_count(&t);
+    var k = 0;
+    while (k < n) {
+        var r: *BhvMoodResponse = bhv_mood_trigger_response(&t, k);
+        if (bhv_emotion_str(r.emotion) == 0) { fz_fail("an accepted trigger's response is no member"); }
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var w = bhv_mood_trigger_to_json(sb, &t);
+    if (w > 4096) {
+        fz_fail("a trigger's text outgrew the harness's buffer");
+        bhv_mood_trigger_drop(&t);
+        return 0;
+    }
+    var q: BhvMoodTrigger;
+    var t2, v2 = bhv_mood_trigger_from_json(&_fz_md, w, &q);
+    if (is_ok(t2) == 0) {
+        # A response's binary32 past its range was read as an infinity, which serde_json writes as `null`.
+        if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a trigger's own text gave another error"); }
+    } else {
+        if (q.name_len != t.name_len || bhv_mood_trigger_response_count(&q) != n) {
+            fz_fail("a trigger reads back changed");
+        }
+        bhv_mood_trigger_drop(&q);
+    }
+    bhv_mood_trigger_drop(&t);
+    return 0;
+}
+
 # The mood readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err, every accepted member a
 # member and every accepted vector's dimension in [-1, 1] (no NaN: the reader sanitizes).
 fn fz_mood(data, len): i64 {
@@ -220,6 +264,7 @@ fn fz_mood(data, len): i64 {
         if (_bhv_total_key(j) != _bhv_total_key(mark)) { fz_fail("a refused read changed *out"); }
         return 0;
     }
+    fz_trigger(data, len);
     var lo: f32 = f32_from(-1.0);
     var hi: f32 = f32_from(1.0);
     var f: *f32 = &m;
@@ -296,7 +341,7 @@ fn fz_markdown(data, len): i64 {
 }
 
 # Copies seed k (of the six NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
-# 2 in _fz_seeds5, then 1 in _fz_seeds6) into _fz_in; returns its length.
+# 2 in _fz_seeds5, then 2 in _fz_seeds6) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
     if (k >= 18) {
@@ -340,7 +385,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(19));
+            n = fz_seed(fz_below(20));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);

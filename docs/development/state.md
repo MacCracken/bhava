@@ -34,9 +34,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10 (5bc3fac) |
 | M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10 (93690d3) |
 | M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10 (469ff92) |
-| M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M3 part 2: field-address helpers (sharira's `layout.py`), `MoodTrigger`, `EmotionalState` | — |
-| M3 parts 3–4: history, memory, Plutchik; baselines, contagion, damping, the mood prompt | — |
+| M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10 |
+| M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10, uncommitted at this writing |
+| M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | — |
+| M3 parts 4–5: history, memory, Plutchik; baselines, contagion, damping, the mood prompt | — |
 | M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -695,6 +696,15 @@ generator (`scripts/oracle/layout.py`, `layout_data.cyr`, its layout test), sinc
 whose address Cyrius gives only through a generated helper (`&p.f` is refused); then `MoodTrigger` and
 `EmotionalState` with its `_at` clocks. Parts 3 and 4: the history, memory and Plutchik; the baselines, contagion,
 damping and the prompt.
+
+**M3 part 2 is done (2026-12-10):** the field-address helpers and `MoodTrigger`. `scripts/oracle/layout.py` writes
+`src/layout.cyr` (the f32 tier's helpers, a tier module whose offsets are `sizeof` sums, so `gen_f64.py`'s renaming
+makes the f64 twin's) and `src/layout_shared_data.cyr` (the shared structs', byte offsets), last in `[lib]`; a suite
+that reaches a helper includes all of `[lib]`. ADR 015 records the form and awaits the maintainer: it departs from
+sharira's two-model form, which would have needed special cases in bhava's `gen_f64.py`. 205,202 rows; 204 Rust tests
+ported, 116 later. Next: part 3, `EmotionalState` (its causes as a record array of `BhvActiveCause`, each owning an
+id and an emotion array; the `_at` clocks, with `stimulate` and `apply_trigger` tested by structure, ADR 014 Time 6;
+`apply_decay`'s f64 island; `classify`; the JSON with RFC 3339 time and `serde(default)` causes).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -76,6 +76,8 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -1379,6 +1381,17 @@ fn _par_mood_doc(fp, fl): i64 {
         var t2, v2 = bhv_mood_state_from_json(text, n);
         return _par_unit_read(t2, v2, "MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
     }
+    if (_par_eq(fp, fl, "MoodTrigger::from_json") == 1) {
+        var tr: BhvMoodTrigger;
+        var t4, v4 = bhv_mood_trigger_from_json(text, n, &tr);
+        var r4 = _par_json_verdict(t4, v4);
+        if (r4 == 1) {
+            _par_got_trigger(&tr);
+            bhv_mood_trigger_drop(&tr);
+        }
+        if (r4 < 0) { return r4; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "MoodVector::from_json") == 1) {
         var m: BhvMoodVector;
         var t3, v3 = bhv_mood_vector_from_json(text, n, &m);
@@ -1465,8 +1478,71 @@ fn _par_mood_one(fp, fl, m: *BhvMoodVector): i64 {
     return 0;
 }
 
+# Appends a trigger as its rows write it: the name (`s:`), the response count (`v:`), then each response's emotion
+# (`e:`) and intensity (`g:`). 1.
+fn _par_got_trigger(t: *BhvMoodTrigger): i64 {
+    _par_got_text(t.name, t.name_len);
+    var n = bhv_mood_trigger_response_count(t);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var r: *BhvMoodResponse = bhv_mood_trigger_response(t, k);
+        _par_got_variant("Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT, r.emotion);
+        var x: f32 = r.intensity;
+        _par_got_g(x);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# MoodTrigger rows on a name (`s:`) and (emotion `i:`, intensity `g:`) pairs: `new` then `respond` per pair, and the
+# writer.
+fn _par_mood_trigger(fp, fl): i64 {
+    var nm = _par_in_cstr(0);
+    if (nm == 0 || (_par_in_n - 1) % 2 != 0) { return 0 - 1; }
+    var t: BhvMoodTrigger;
+    if (bhv_mood_trigger_new(&t, nm, strlen(nm)) != BHV_ERR_NONE) { return 0 - 1; }
+    var r = 1;
+    var k = 1;
+    while (r == 1 && k < _par_in_n) {
+        if (load64(_par_in_k + k * 8) != 105 || load64(_par_in_k + (k + 1) * 8) != 103) { r = 0 - 1; }
+        var x: f32 = _par_in(k + 1);
+        if (r == 1 && bhv_mood_trigger_respond(&t, _par_in(k), x) != BHV_ERR_NONE) { r = 0 - 1; }
+        k = k + 2;
+    }
+    if (r == 1 && _par_eq(fp, fl, "MoodTrigger::respond") == 1) {
+        _par_got_trigger(&t);
+    } elif (r == 1 && _par_eq(fp, fl, "MoodTrigger::to_json") == 1) {
+        var sb = _par_tx();
+        r = _par_got_sb(sb, bhv_mood_trigger_to_json(sb, &t));
+    } elif (r == 1) {
+        r = 0;
+    }
+    bhv_mood_trigger_drop(&t);
+    return r;
+}
+
+# The four preset triggers' rows (no inputs).
+fn _par_mood_preset(fp, fl): i64 {
+    var t: BhvMoodTrigger;
+    var e = 0 - 1;
+    if (_par_eq(fp, fl, "trigger_praised") == 1) { e = bhv_trigger_praised(&t); }
+    if (_par_eq(fp, fl, "trigger_criticized") == 1) { e = bhv_trigger_criticized(&t); }
+    if (_par_eq(fp, fl, "trigger_surprised") == 1) { e = bhv_trigger_surprised(&t); }
+    if (_par_eq(fp, fl, "trigger_threatened") == 1) { e = bhv_trigger_threatened(&t); }
+    if (e < 0) { return 0; }
+    if (e != BHV_ERR_NONE) { return 0 - 1; }
+    _par_got_trigger(&t);
+    bhv_mood_trigger_drop(&t);
+    return 1;
+}
+
 # `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
 fn _par_mood(fp, fl): i64 {
+    if (_par_starts(fp, fl, "trigger_") == 1) { return _par_mood_preset(fp, fl); }
+    if (_par_starts(fp, fl, "MoodTrigger::") == 1 && _par_eq(fp, fl, "MoodTrigger::from_json") == 0) {
+        return _par_mood_trigger(fp, fl);
+    }
     if (_par_in_n == 0) {
         var z: BhvMoodVector;
         if (_par_eq(fp, fl, "MoodVector::neutral") == 1) {

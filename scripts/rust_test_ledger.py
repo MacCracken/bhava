@@ -39,8 +39,8 @@ rs.set_root(root)
 PORTED = ["error", "types", "curves", "macros", "traits", "mood"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs. M3 part 1 ported mood/tests.rs's tests on Emotion, MoodState and
-# MoodVector (_M3_DONE); the rest wait for parts 2 on (EmotionalState and the triggers, then the history, memory,
-# Plutchik, baselines, contagion, damping and the prompt). Each part adds its tests to _M3_DONE.
+# MoodVector, part 2 the triggers' own (_M3_DONE); the rest wait for parts 3 on (EmotionalState, then the history,
+# memory, Plutchik, baselines, contagion, damping and the prompt). Each part adds its tests to _M3_DONE.
 _M3_DONE = {
     "test_neutral_mood", "test_get_set", "test_clamp", "test_nudge", "test_intensity", "test_dominant_emotion",
     "test_decay", "test_blend", "test_emotion_display", "test_mood_serde", "test_emotion_all",
@@ -50,8 +50,9 @@ _M3_DONE = {
     "test_emotion_serde", "test_mood_state_display", "test_mood_state_serde", "test_mood_state_display_all",
     "test_mood_state_serde_all", "audit_set_rejects_nan_and_clamps_inf", "audit_decay_and_blend_nan_are_noops",
     "audit_mood_vector_deserialize_sanitizes", "audit_dominant_emotion_ties_resolve_to_first",
+    "test_trigger_builder", "test_trigger_serde",
 }
-_M3_LATER = "M3 parts 2–4 (EmotionalState and the triggers on)"
+_M3_LATER = "M3 parts 3 on (EmotionalState, then the history and the rest)"
 LATER = {
     **{("src/mood/tests.rs", t["name"]): _M3_LATER
        for t in rs.rust_tests("src/mood/tests.rs") if t["name"] not in _M3_DONE},

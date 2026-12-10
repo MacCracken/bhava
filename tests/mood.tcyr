@@ -15,11 +15,20 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/ucd.cyr"
 include "src/text.cyr"
+include "src/time.cyr"
 include "src/error.cyr"
+include "src/logging.cyr"
 include "src/owned.cyr"
 include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
 
 var _md_hdr[3];
 var _md_buf: u8[512];
@@ -383,6 +392,126 @@ fn mood_edges(): i64 {
     return 0;
 }
 
+# ── MoodTrigger (part 2) ──
+
+# 1 when the n bytes at p are the C string want.
+fn _md_bytes(p, n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    return memeq(p, want, n);
+}
+
+# rust src/mood/tests.rs: test_trigger_builder, test_trigger_serde
+fn mood_trigger(): i64 {
+    test_group("mood: test_trigger_builder, test_trigger_serde");
+    var t: BhvMoodTrigger;
+    bhv_mood_trigger_new(&t, "test", 4);
+    bhv_mood_trigger_respond(&t, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_mood_trigger_respond(&t, BHV_EMOTION_TRUST, f32_from(0.3));
+    assert_eq(_md_bytes(t.name, t.name_len, "test"), 1, "t.name == \"test\"");
+    assert_eq(bhv_mood_trigger_response_count(&t), 2, "two responses");
+    var p: BhvMoodTrigger;
+    bhv_trigger_praised(&p);
+    var sb = _md_sb();
+    var n = bhv_mood_trigger_to_json(sb, &p);
+    var q: BhvMoodTrigger;
+    var t2, v2 = bhv_mood_trigger_from_json(load64(sb), n, &q);
+    assert_eq(is_ok(t2), 1, "praised reads back");
+    assert_eq(_md_bytes(q.name, q.name_len, "praised"), 1, "name \"praised\"");
+    var pn = bhv_mood_trigger_response_count(&p);
+    assert_eq(bhv_mood_trigger_response_count(&q), pn, "as many responses");
+    assert_eq(_md_text(sb, "{\"name\":\"praised\",\"responses\":[[\"Joy\",0.4],[\"Dominance\",0.2],[\"Trust\",0.1]]}"),
+      1, "serde_json's text");
+    bhv_mood_trigger_drop(&t);
+    bhv_mood_trigger_drop(&p);
+    bhv_mood_trigger_drop(&q);
+    return 0;
+}
+
+# Cyrius: every allocating call under a failing allocator returns BHV_ERR_OUT_OF_MEMORY, leaves its output as it was
+# and keeps no block; clone copies; a response of no member is not added; a dropped trigger drops again.
+fn mood_trigger_owned(): i64 {
+    test_group("mood: the trigger's allocations fail cleanly; clone, drop");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var t: BhvMoodTrigger;
+    t.name = 7;
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(bhv_mood_trigger_new(&t, "x", 1), BHV_ERR_OUT_OF_MEMORY, "new: out of memory");
+    assert_eq(bhv_trigger_threatened(&t), BHV_ERR_OUT_OF_MEMORY, "a preset: out of memory");
+    _bhv_alloc_disarm();
+    assert_eq(t.name, 7, "*out untouched");
+    var bad = 0;
+    var oks = 0;
+    var k = 1;
+    while (k <= 4) {
+        t.name = 7;
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_trigger_threatened(&t);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            oks = oks + 1;
+            bhv_mood_trigger_drop(&t);
+        } elif (t.name != 7) {
+            bad = bad + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "a preset failing at either block: *out untouched");
+    assert_eq(oks, 2, "two blocks (the name, the responses), then Ok");
+    bhv_trigger_threatened(&t);
+    var c: BhvMoodTrigger;
+    c.name = 7;
+    bad = 0;
+    k = 1;
+    while (k <= 2) {
+        _bhv_alloc_fail_at(k, 1);
+        if (bhv_mood_trigger_clone(&c, &t) != BHV_ERR_OUT_OF_MEMORY || c.name != 7) { bad = bad + 1; }
+        _bhv_alloc_disarm();
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "clone fails at either block, *out untouched");
+    assert_eq(bhv_mood_trigger_clone(&c, &t), BHV_ERR_NONE, "clone");
+    var sb = _md_sb();
+    var n = bhv_mood_trigger_to_json(sb, &t);
+    var hdr2[24];
+    var buf2: u8[256];
+    var sb2 = bhv_sb_on(&hdr2, &buf2, 256);
+    assert_eq(bhv_mood_trigger_to_json(sb2, &c), n, "the clone writes the same length");
+    assert_eq(memeq(load64(sb), load64(sb2), n), 1, "and the same bytes");
+    var r: BhvMoodTrigger;
+    var other = 0;
+    var kept = 0;
+    k = 1;
+    while (k <= 30) {
+        r.name = 7;
+        _bhv_alloc_fail_at(k, 1);
+        var tj, vj = bhv_mood_trigger_from_json(load64(sb), n, &r);
+        _bhv_alloc_disarm();
+        if (is_ok(tj) == 1) {
+            bhv_mood_trigger_drop(&r);
+        } elif (vj != BHV_ERR_OUT_OF_MEMORY) {
+            other = other + 1;
+        } elif (r.name != 7) {
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "from_json under failures: Ok or out of memory");
+    assert_eq(kept, 0, "a failed read leaves *out untouched");
+    var cnt = bhv_mood_trigger_response_count(&t);
+    bhv_mood_trigger_respond(&t, 6, f32_from(0.5));
+    bhv_mood_trigger_respond(&t, 0 - 1, f32_from(0.5));
+    assert_eq(bhv_mood_trigger_response_count(&t), cnt, "a response of no member is not added");
+    assert_eq(bhv_mood_trigger_response(&t, cnt), 0, "response(count) is 0");
+    bhv_mood_trigger_drop(&t);
+    bhv_mood_trigger_drop(&c);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    bhv_mood_trigger_drop(&c);
+    assert_eq(c.name_len + bhv_mood_trigger_response_count(&c), 0, "a dropped trigger drops again, empty");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -396,6 +525,8 @@ fn main(): i64 {
     emotion_enum();
     mood_state_enum();
     mood_edges();
+    mood_trigger();
+    mood_trigger_owned();
     return assert_summary();
 }
 

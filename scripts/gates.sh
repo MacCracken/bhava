@@ -222,6 +222,10 @@ PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test
 PAT='gen_f64|problem|integrity' TAILN=6 run python3 -I -B scripts/gen_f64.py . --check
 # Both tiers and [lib.dual] compile warning-free (port plan §7: the gate from M0 part 3).
 PAT='gen_f64|warn|error' run python3 -I -B scripts/gen_f64.py . --build
+# The field-address helpers (M3 part 2, ADR 015): the self-test compiles and runs its sample in the f32 tier and in
+# gen_f64.py's twin of it; --check holds src/layout.cyr, src/layout_shared_data.cyr and tests/layout.tcyr current.
+PAT='layout|passed|FAIL|warn' TAILN=4 run python3 -I -B scripts/oracle/layout.py --self-test .
+PAT='layout' run python3 -I -B scripts/oracle/layout.py --check .
 # The text and time oracles (M0 part 2c). gen_ucd.py --check cross-checks selah's and bijli's recorded tables, and
 # rfc3339_ref.py --xcheck (its self-test first) selah's recorded chrono rows: no difference gates (ADR 008, ADR 014),
 # but the gates require them checked.

@@ -10152,3 +10152,431 @@ fn bhv_mood_vector_from_json(text, len, out: *BhvMoodVector): Result {
     }
     return Ok(0);
 }
+
+# ── MoodTrigger (mood/triggers.rs; M3 part 2) ──
+#
+# A trigger owns its name (an owned String, src/owned.cyr) and its responses, a record array of BhvMoodResponse; the
+# array's address is _bhv_mood_trigger_responses_at's (src/layout.cyr: `&t.responses` is refused).
+# bhv_mood_trigger_drop gives both back; a record copied by value shares them, so clone, never copy, a trigger both
+# copies outlive.
+
+# One response, Rust's `(Emotion, f32)`: an emotion and its intensity delta.
+struct BhvMoodResponse {
+    emotion: i64;
+    intensity: f32;
+}
+
+# MoodTrigger (mood/triggers.rs:9): `name` (`name_len` bytes of UTF-8) and `responses`, its (emotion, intensity) pairs
+# in the order they were added.
+struct BhvMoodTrigger {
+    name: i64;
+    name_len: i64;
+    responses: BhvArray;
+}
+
+# Rust's `MoodTrigger::new(name)` (mood/triggers.rs:19): no responses, the name the `len` bytes at `name` read as
+# `String::from_utf8_lossy` reads them. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched. *out is written
+# whole, never dropped first.
+fn bhv_mood_trigger_new(out: *BhvMoodTrigger, name, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(name, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.name = q;
+    out.name_len = load64(&nl);
+    _bhv_arr_init(_bhv_mood_trigger_responses_at(out), sizeof(BhvMoodResponse));
+    return BHV_ERR_NONE;
+}
+
+# Gives back the trigger's name and responses and leaves it an empty-named trigger with none, which may be dropped
+# again. Returns 0.
+fn bhv_mood_trigger_drop(t: *BhvMoodTrigger): i64 {
+    _bhv_own_free(t.name);
+    t.name = &_bhv_empty_text;
+    t.name_len = 0;
+    _bhv_arr_drop(_bhv_mood_trigger_responses_at(t));
+    return 0;
+}
+
+# Rust's `trigger.respond(emotion, intensity)` (mood/triggers.rs:28): the pair appended to the responses, the
+# intensity as it is (unchecked, as in Rust). An emotion that is no member is not added (Rust's type has none).
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the trigger unchanged.
+fn bhv_mood_trigger_respond(t: *BhvMoodTrigger, emotion, intensity: f32): i64 {
+    if (emotion < 0 || emotion >= BHV_EMOTION_COUNT) { return BHV_ERR_NONE; }
+    var r: BhvMoodResponse;
+    r.emotion = emotion;
+    r.intensity = intensity;
+    return _bhv_arr_push(_bhv_mood_trigger_responses_at(t), &r);
+}
+
+# The number of the trigger's responses, Rust's `trigger.responses.len()`.
+#must_use
+fn bhv_mood_trigger_response_count(t: *BhvMoodTrigger): i64 {
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(t);
+    return a.len;
+}
+
+# Response i of the trigger (0 ≤ i < the count), or 0 for any other i: Rust's `trigger.responses[i]`. Valid until the
+# next respond or drop.
+#must_use
+fn bhv_mood_trigger_response(t: *BhvMoodTrigger, i): *BhvMoodResponse {
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(t);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_response_at(a.data, i);
+}
+
+# Rust's derived `t.clone()`: *out gets a copy of src's name and responses. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with
+# *out untouched and nothing kept. out may be src only if src's blocks are held elsewhere.
+fn bhv_mood_trigger_clone(out: *BhvMoodTrigger, src: *BhvMoodTrigger): i64 {
+    var c: BhvMoodTrigger;
+    if (bhv_mood_trigger_new(&c, src.name, src.name_len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(src);
+    var ca: *BhvArray = _bhv_mood_trigger_responses_at(&c);
+    if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) {
+        bhv_mood_trigger_drop(&c);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    # Room is reserved, so no push fails.
+    var k = 0;
+    while (k < a.len) {
+        var pe = _bhv_arr_push(ca, _bhv_mood_response_at(a.data, k));
+        k = k + 1;
+    }
+    _bhv_mood_trigger_move(out, &c);
+    return BHV_ERR_NONE;
+}
+
+# Writes the trigger at src whole into *out (its name, its array header). Returns 0.
+fn _bhv_mood_trigger_move(out: *BhvMoodTrigger, src: *BhvMoodTrigger): i64 {
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(src);
+    var o: *BhvArray = _bhv_mood_trigger_responses_at(out);
+    out.name = src.name;
+    out.name_len = src.name_len;
+    o.data = a.data;
+    o.len = a.len;
+    o.cap = a.cap;
+    o.stride = a.stride;
+    return 0;
+}
+
+# A preset: a new trigger named by the C string `name` with the n responses `es[k]`, `xs[k]`, into *out.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn _bhv_trigger_preset(out: *BhvMoodTrigger, name, es: *i64, xs: *f32, n: i64): i64 {
+    var t: BhvMoodTrigger;
+    if (bhv_mood_trigger_new(&t, name, strlen(name)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < n) {
+        var x: f32 = xs[k];
+        if (bhv_mood_trigger_respond(&t, es[k], x) != BHV_ERR_NONE) {
+            bhv_mood_trigger_drop(&t);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    _bhv_mood_trigger_move(out, &t);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `trigger_praised()` (mood/triggers.rs:35): "praised", joy +0.4, dominance +0.2, trust +0.1. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_trigger_praised(out: *BhvMoodTrigger): i64 {
+    var es: i64[4];
+    var xs: f32[4];
+    es[0] = BHV_EMOTION_JOY;
+    xs[0] = 0.4;
+    es[1] = BHV_EMOTION_DOMINANCE;
+    xs[1] = 0.2;
+    es[2] = BHV_EMOTION_TRUST;
+    xs[2] = 0.1;
+    return _bhv_trigger_preset(out, "praised", &es, &xs, 3);
+}
+
+# Rust's `trigger_criticized()` (mood/triggers.rs:44): "criticized", joy −0.3, dominance −0.2, frustration +0.3.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_trigger_criticized(out: *BhvMoodTrigger): i64 {
+    var es: i64[4];
+    var xs: f32[4];
+    es[0] = BHV_EMOTION_JOY;
+    xs[0] = -0.3;
+    es[1] = BHV_EMOTION_DOMINANCE;
+    xs[1] = -0.2;
+    es[2] = BHV_EMOTION_FRUSTRATION;
+    xs[2] = 0.3;
+    return _bhv_trigger_preset(out, "criticized", &es, &xs, 3);
+}
+
+# Rust's `trigger_surprised()` (mood/triggers.rs:53): "surprised", arousal +0.5, interest +0.3. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_trigger_surprised(out: *BhvMoodTrigger): i64 {
+    var es: i64[4];
+    var xs: f32[4];
+    es[0] = BHV_EMOTION_AROUSAL;
+    xs[0] = 0.5;
+    es[1] = BHV_EMOTION_INTEREST;
+    xs[1] = 0.3;
+    return _bhv_trigger_preset(out, "surprised", &es, &xs, 2);
+}
+
+# Rust's `trigger_threatened()` (mood/triggers.rs:61): "threatened", arousal +0.4, trust −0.4, dominance −0.3,
+# frustration +0.2. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_trigger_threatened(out: *BhvMoodTrigger): i64 {
+    var es: i64[4];
+    var xs: f32[4];
+    es[0] = BHV_EMOTION_AROUSAL;
+    xs[0] = 0.4;
+    es[1] = BHV_EMOTION_TRUST;
+    xs[1] = -0.4;
+    es[2] = BHV_EMOTION_DOMINANCE;
+    xs[2] = -0.3;
+    es[3] = BHV_EMOTION_FRUSTRATION;
+    xs[3] = 0.2;
+    return _bhv_trigger_preset(out, "threatened", &es, &xs, 4);
+}
+
+# Rust's `serde_json::to_string(&t)`: `{"name":…,"responses":[["Joy",0.4],…]}`, each `(Emotion, f32)` tuple a
+# two-element array of the variant's name and serde_json's f32 text (`null` for a NaN or an infinity, which the reader
+# refuses). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_mood_trigger_to_json(sb, t: *BhvMoodTrigger): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, t.name, t.name_len);
+    w = w + _bhv_sb_fit(sb, ",\"responses\":[", 14);
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(t);
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_sb_byte(sb, 91);
+        w = w + _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, r.emotion);
+        w = w + _bhv_sb_byte(sb, 44);
+        var x: f32 = r.intensity;
+        w = w + _bhv_jw_num(sb, x);
+        w = w + _bhv_sb_byte(sb, 93);
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# One response node as serde reads a `(Emotion, f32)` tuple: an array of exactly two values, a unit Emotion and a
+# number (the binary32 nearest it). Appended to the trigger t. 1; 0 for a node serde refuses; -1 when the array can't
+# grow (t unchanged).
+fn _bhv_jr_mood_response(doc, v, t: *BhvMoodTrigger): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR || bayan_json_v_arr_len(v) != 2) { return 0; }
+    var ek[8];
+    var xb: f32[2];
+    if (_bhv_jr_unit(bayan_json_v_arr_get(v, 0), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) { return 0; }
+    if (_bhv_jr_num(doc, bayan_json_v_arr_get(v, 1), &xb) == 0) { return 0; }
+    var x: f32 = xb[0];
+    if (bhv_mood_trigger_respond(t, load64(&ek), x) != BHV_ERR_NONE) { return 0 - 1; }
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<MoodTrigger>(text)`: the struct as serde's derive reads it (by name in any order,
+# unknown members skipped, both fields required, or the array `[name, responses]`), `name` a string, `responses` an
+# array of tuples (_bhv_jr_mood_response). Ok(0) with *out a new trigger (written whole, never dropped first);
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var np[8];
+    var nn[8];
+    var t: BhvMoodTrigger;
+    var made = 0;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "name\0responses\0", 2, &slots) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_str(load64(&slots), &np, &nn) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } else {
+            var rv = load64(&slots + 8);
+            if (rv == 0 || bayan_json_v_tag(rv) != JTAG_ARR) { e = BHV_ERR_DESERIALIZE; }
+        }
+    }
+    if (e == BHV_ERR_NONE) {
+        # The name lives in the document until it closes: copy it first.
+        if (bhv_mood_trigger_new(&t, load64(&np), load64(&nn)) != BHV_ERR_NONE) {
+            e = BHV_ERR_OUT_OF_MEMORY;
+        } else {
+            made = 1;
+            var rs = load64(&slots + 8);
+            var n = bayan_json_v_arr_len(rs);
+            var ra: *BhvArray = _bhv_mood_trigger_responses_at(&t);
+            if (_bhv_arr_reserve(ra, n) != BHV_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
+            var k = 0;
+            while (e == BHV_ERR_NONE && k < n) {
+                var r = _bhv_jr_mood_response(&doc, bayan_json_v_arr_get(rs, k), &t);
+                if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+                if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+                k = k + 1;
+            }
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        if (made == 1) { bhv_mood_trigger_drop(&t); }
+        return Err(e);
+    }
+    _bhv_mood_trigger_move(out, &t);
+    return Ok(0);
+}
+
+# --- layout_shared_data.cyr ---
+
+# layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
+#
+# GENERATED by scripts/oracle/layout.py from the struct declarations of [lib]'s files. Do not edit.
+# Regenerate: python3 -I -B scripts/oracle/layout.py --write .
+#
+# Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (P0-01), so these are
+# the only way to a nested field's or an array record's address. Each helper's parameter is untyped, so its
+# arithmetic is in bytes. These structs hold no binary32, so one layout serves
+# both tiers; tests/layout.tcyr checks every one (ADR 015).
+#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
+#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+
+# BhvTime: 16 bytes.
+
+# The address of record i of a strided BhvTime array at base.
+#must_use
+#pure
+fn _bhv_time_at(base, i): *BhvTime {
+    return base + i * sizeof(BhvTime);
+}
+
+# BhvTimeDelta: 16 bytes.
+
+# The address of record i of a strided BhvTimeDelta array at base.
+#must_use
+#pure
+fn _bhv_time_delta_at(base, i): *BhvTimeDelta {
+    return base + i * sizeof(BhvTimeDelta);
+}
+
+# BhvError: 72 bytes.
+
+# The address of record i of a strided BhvError array at base.
+#must_use
+#pure
+fn _bhv_error_at(base, i): *BhvError {
+    return base + i * sizeof(BhvError);
+}
+
+# BhvArray: 32 bytes.
+
+# The address of record i of a strided BhvArray array at base.
+#must_use
+#pure
+fn _bhv_array_at(base, i): *BhvArray {
+    return base + i * sizeof(BhvArray);
+}
+
+# BhvArena: 24 bytes.
+
+# The address of record i of a strided BhvArena array at base.
+#must_use
+#pure
+fn _bhv_arena_at(base, i): *BhvArena {
+    return base + i * sizeof(BhvArena);
+}
+
+# BhvTraitValue: 16 bytes.
+
+# The address of record i of a strided BhvTraitValue array at base.
+#must_use
+#pure
+fn _bhv_trait_value_at(base, i): *BhvTraitValue {
+    return base + i * sizeof(BhvTraitValue);
+}
+
+# BhvPersonalityProfile: 40 bytes.
+
+# The address of record i of a strided BhvPersonalityProfile array at base.
+#must_use
+#pure
+fn _bhv_personality_profile_at(base, i): *BhvPersonalityProfile {
+    return base + i * sizeof(BhvPersonalityProfile);
+}
+
+# --- layout.cyr ---
+
+# layout.cyr — the field-address and record-address helpers of the f32 tier's structs.
+#
+# GENERATED by scripts/oracle/layout.py from the struct declarations of [lib]'s files. Do not edit.
+# Regenerate: python3 -I -B scripts/oracle/layout.py --write .
+#
+# Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (P0-01), so these are
+# the only way to a nested field's or an array record's address. Each helper's parameter is untyped, so its
+# arithmetic is in bytes. Each offset is the preceding fields' sizes, written
+# so that gen_f64.py's renaming gives the f64 twin's (`sizeof(f32)`, a nested struct's `sizeof`); tests/layout.tcyr
+# checks every one (ADR 015).
+#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
+#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+
+# BhvThresholdClassifier: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvThresholdClassifier array at base.
+#must_use
+#pure
+fn _bhv_threshold_classifier_at(base, i): *BhvThresholdClassifier {
+    return base + i * sizeof(BhvThresholdClassifier);
+}
+
+# BhvExponentialDecay: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvExponentialDecay array at base.
+#must_use
+#pure
+fn _bhv_exponential_decay_at(base, i): *BhvExponentialDecay {
+    return base + i * sizeof(BhvExponentialDecay);
+}
+
+# BhvLogisticCurve: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvLogisticCurve array at base.
+#must_use
+#pure
+fn _bhv_logistic_curve_at(base, i): *BhvLogisticCurve {
+    return base + i * sizeof(BhvLogisticCurve);
+}
+
+# BhvOceanScores: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvOceanScores array at base.
+#must_use
+#pure
+fn _bhv_ocean_scores_at(base, i): *BhvOceanScores {
+    return base + i * sizeof(BhvOceanScores);
+}
+
+# BhvMoodVector: 24 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodVector array at base.
+#must_use
+#pure
+fn _bhv_mood_vector_at(base, i): *BhvMoodVector {
+    return base + i * sizeof(BhvMoodVector);
+}
+
+# BhvMoodResponse: 12 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodResponse array at base.
+#must_use
+#pure
+fn _bhv_mood_response_at(base, i): *BhvMoodResponse {
+    return base + i * sizeof(BhvMoodResponse);
+}
+
+# BhvMoodTrigger: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodTrigger array at base.
+#must_use
+#pure
+fn _bhv_mood_trigger_at(base, i): *BhvMoodTrigger {
+    return base + i * sizeof(BhvMoodTrigger);
+}
+
+# The address of `responses` (BhvArray) in the BhvMoodTrigger at p: p + 16.
+#must_use
+#pure
+fn _bhv_mood_trigger_responses_at(p): *BhvArray {
+    return p + 16;
+}

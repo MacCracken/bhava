@@ -103,7 +103,8 @@ stdlib = ["assert", "bench", "overflow"]
 # joins it as it lands (port plan §7): the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py), the
 # Unicode tables gen.py writes (src/ucd.cyr), the text layer (src/text.cyr), time (src/time.cyr), the errors
 # (src/error.cyr), the logging (src/logging.cyr), the allocator (src/owned.cyr) and JSON (src/json.cyr); then the tier
-# modules, src/types.cyr and src/curves.cyr (whose f64 twins gen_f64.py writes at M12).
+# modules, src/types.cyr and src/curves.cyr (whose f64 twins gen_f64.py writes at M12), then traits and mood. The
+# generated field-address helpers come last, after every struct they name (scripts/oracle/layout.py, ADR 015).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -126,4 +127,6 @@ modules = [
     "src/traits.cyr",
     "src/mood_shared.cyr",
     "src/mood.cyr",
+    "src/layout_shared_data.cyr",
+    "src/layout.cyr",
 ]
