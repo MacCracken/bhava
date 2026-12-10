@@ -206,3 +206,35 @@ fn _bhv_contagion_params_at(base, i): *BhvContagionParams {
 fn _bhv_damped_response_at(base, i): *BhvDampedResponse {
     return base + i * sizeof(BhvDampedResponse);
 }
+
+# BhvAdaptiveBaseline: 56 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAdaptiveBaseline array at base.
+#must_use
+#pure
+fn _bhv_adaptive_baseline_at(base, i): *BhvAdaptiveBaseline {
+    return base + i * sizeof(BhvAdaptiveBaseline);
+}
+
+# The address of `core` (BhvMoodVector) in the BhvAdaptiveBaseline at p.
+#must_use
+#pure
+fn _bhv_adaptive_baseline_core_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `adapted` (BhvMoodVector) in the BhvAdaptiveBaseline at p.
+#must_use
+#pure
+fn _bhv_adaptive_baseline_adapted_at(p): *BhvMoodVector {
+    return p + sizeof(BhvMoodVector);
+}
+
+# BhvActionTendency: 12 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActionTendency array at base.
+#must_use
+#pure
+fn _bhv_action_tendency_at(base, i): *BhvActionTendency {
+    return base + i * sizeof(BhvActionTendency);
+}

@@ -40,7 +40,7 @@ rs.set_root(root)
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
-          "mood/damping"]
+          "mood/damping", "mood/baseline", "mood/prompt", "mood"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -69,6 +69,10 @@ TYPES = {
     "EmotionalMemoryBank": ("BhvEmotionalMemoryBank", "emotional_memory_bank"),
     "ContagionParams": ("BhvContagionParams", "contagion_params"),
     "DampedResponse": ("BhvDampedResponse", "damped_response"),
+    "AdaptiveBaseline": ("BhvAdaptiveBaseline", "adaptive_baseline"),
+    # A data enum is a kind-plus-fields record (ADR 009 row 6): its MAPPED entry names the record and the kinds' enum.
+    "ActionTendency": (None, "action_tendency"),
+    "TraitMoodModifier": (None, "trait_mood_modifier"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -79,6 +83,7 @@ VARIANT = {
     "Emotion": "BHV_EMOTION_",
     "MoodState": "BHV_MOOD_STATE_",
     "CompoundEmotion": "BHV_COMPOUND_EMOTION_",
+    "ActionTendency": "BHV_ACTION_TENDENCY_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -118,6 +123,29 @@ MAPPED = {
         "struct BhvOceanScores", "fn bhv_personality_entropy", "fn bhv_personality_extremity",
         "fn bhv_profile_from_ocean"],
     ("traits", "profile::PersonalityProfile"): ["struct BhvPersonalityProfile"],
+    # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
+    ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
+    ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [
+        "fn bhv_derive_mood_baseline", "fn bhv_emotion_amplifier", "fn bhv_mood_trait_influence"],
+    ("mood", "self::contagion::contagion_from_personality"): ["fn bhv_contagion_from_personality"],
+    ("mood", "self::contagion::{ContagionParams, compute_contagion, group_mood}"): [
+        "struct BhvContagionParams", "fn bhv_compute_contagion", "fn bhv_group_mood"],
+    ("mood", "self::damping::DampedResponse"): ["struct BhvDampedResponse"],
+    ("mood", "self::history::{MoodHistory, MoodSnapshot}"): ["struct BhvMoodHistory", "struct BhvMoodSnapshot"],
+    ("mood", "self::memory::{DEFAULT_MEMORY_CAPACITY, EmotionalMemory, EmotionalMemoryBank}"): [
+        "const BHV_MOOD_MEMORY_DEFAULT_MEMORY_CAPACITY", "struct BhvEmotionalMemory", "struct BhvEmotionalMemoryBank"],
+    ("mood", "self::plutchik::{CompoundEmotion, detect_compound_emotions}"): [
+        "enum BhvCompoundEmotion", "fn bhv_detect_compound_emotions"],
+    ("mood", "self::prompt::{ActionTendency, action_tendency, compose_mood_prompt, mood_tone_guide}"): [
+        "struct BhvActionTendency", "enum BhvActionTendencyKind", "fn bhv_action_tendency",
+        "fn bhv_compose_mood_prompt", "fn bhv_mood_tone_guide"],
+    ("mood", "self::triggers::{MoodTrigger, trigger_criticized, trigger_praised, trigger_surprised, "
+             "trigger_threatened}"): [
+        "struct BhvMoodTrigger", "fn bhv_trigger_criticized", "fn bhv_trigger_praised", "fn bhv_trigger_surprised",
+        "fn bhv_trigger_threatened"],
+    ("mood", "self::types::{ActiveCause, Emotion, EmotionalState, MAX_ACTIVE_CAUSES, MoodState, MoodVector}"): [
+        "struct BhvActiveCause", "enum BhvEmotion", "struct BhvEmotionalState",
+        "const BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES", "enum BhvMoodState", "struct BhvMoodVector"],
     # Emotion is its members in `ALL` order (ADR 009 row 7): `ALL` is 0 .. BHV_EMOTION_COUNT - 1.
     ("mood/types", "ALL"): ["const BHV_EMOTION_COUNT"],
     # `impl From<MoodVectorRaw> for MoodVector` is serde's `from`: the reader reads the raw fields and sanitizes them.
@@ -130,6 +158,10 @@ MAPPED = {
     # EmotionalMemoryBankRaw's `From`: the reader's `capacity.max(1)`, truncation and sanitized intensities.
     ("mood/memory", "From"): ["fn bhv_emotional_memory_bank_from_json", "fn _bhv_memory_sanitize"],
     ("mood/memory", "DEFAULT_MEMORY_CAPACITY"): ["const BHV_MOOD_MEMORY_DEFAULT_MEMORY_CAPACITY"],
+    # A private (valence, arousal) pair, trait_mood_modifier's result: the port's two tables hold every arm's.
+    ("mood/baseline", "TraitMoodModifier"): ["var _bhv_trait_mood_v", "var _bhv_trait_mood_a"],
+    ("mood/prompt", "ActionTendency"): ["struct BhvActionTendency", "enum BhvActionTendencyKind",
+                                        "const BHV_ACTION_TENDENCY_COUNT"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
@@ -143,6 +175,8 @@ NOT_CARRIED = {
     # traits/mod.rs's module tree: Cyrius has one namespace and no modules; [lib] lists each submodule's files.
     **{("traits", m): "plan §4.4, Rust mechanics: the module tree (one Cyrius namespace; [lib] lists the files)"
        for m in ("descriptions", "kind", "ocean", "profile")},
+    **{("mood", m): "plan §4.4, Rust mechanics: the module tree (one Cyrius namespace; [lib] lists the files)"
+       for m in ("baseline", "contagion", "damping", "history", "memory", "plutchik", "prompt", "triggers", "types")},
     # A private struct, serde's `from` source: bhv_mood_vector_from_json reads its fields (MAPPED's `From` above).
     ("mood/types", "MoodVectorRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/history", "MoodHistoryRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",

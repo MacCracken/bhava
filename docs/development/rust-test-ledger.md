@@ -8,13 +8,13 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 294 ported, 1 attributed, 26 due in a later part, 1166 not yet due. Ported modules: error, types, curves, macros, traits, mood.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 320 ported, 1 attributed, 0 due in a later part, 1166 not yet due. Ported modules: error, types, curves, macros, traits, mood.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
 | M1a | 65 | 64 | 1 |
 | M2 | 105 | 105 | 0 |
-| M3 | 144 | 119 | 0 |
+| M3 | 144 | 144 | 0 |
 | M4 | 170 | 0 | 0 |
 | M5 | 233 | 0 | 0 |
 | M6 | 200 | 0 | 0 |
@@ -22,7 +22,7 @@
 | M8 | 96 | 0 | 0 |
 | M9 | 17 | 0 | 0 |
 | M10 | 282 | 0 | 0 |
-| M11 | 35 | 6 | 0 |
+| M11 | 35 | 7 | 0 |
 
 ## Accounted for
 
@@ -117,14 +117,14 @@
 | `src/mood/tests.rs` | `test_history_deviation_trend_escalating` | M3 | ported: `tests/mood.tcyr:1252` |
 | `src/mood/tests.rs` | `test_history_serde` | M3 | ported: `tests/mood.tcyr:1389` |
 | `src/mood/tests.rs` | `test_snapshot_fields` | M3 | ported: `tests/mood.tcyr:1167` |
-| `src/mood/tests.rs` | `test_mood_trait_influence_neutral` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_boosts_directness` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_joy_boosts_warmth` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_clamped` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_all_traits_covered` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_reduces_patience` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_interest_boosts_curiosity` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_trait_influence_dominance_boosts_confidence` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
+| `src/mood/tests.rs` | `test_mood_trait_influence_neutral` | M3 | ported: `tests/mood.tcyr:1950` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_boosts_directness` | M3 | ported: `tests/mood.tcyr:1950` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_joy_boosts_warmth` | M3 | ported: `tests/mood.tcyr:1951` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_clamped` | M3 | ported: `tests/mood.tcyr:1951` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_all_traits_covered` | M3 | ported: `tests/mood.tcyr:1952` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_frustration_reduces_patience` | M3 | ported: `tests/mood.tcyr:1953` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_interest_boosts_curiosity` | M3 | ported: `tests/mood.tcyr:1954` |
+| `src/mood/tests.rs` | `test_mood_trait_influence_dominance_boosts_confidence` | M3 | ported: `tests/mood.tcyr:1955` |
 | `src/mood/tests.rs` | `test_classify_melancholy` | M3 | ported: `tests/mood.tcyr:875` |
 | `src/mood/tests.rs` | `test_classify_assertive` | M3 | ported: `tests/mood.tcyr:876` |
 | `src/mood/tests.rs` | `test_classify_overwhelmed` | M3 | ported: `tests/mood.tcyr:876` |
@@ -140,18 +140,18 @@
 | `src/mood/tests.rs` | `test_mood_state_serde_all` | M3 | ported: `tests/mood.tcyr:334` |
 | `src/mood/tests.rs` | `test_trigger_empty_responses` | M3 | ported: `tests/mood.tcyr:934` |
 | `src/mood/tests.rs` | `test_trigger_multiple_same_emotion` | M3 | ported: `tests/mood.tcyr:934` |
-| `src/mood/tests.rs` | `test_derive_baseline_balanced_near_zero` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_derive_baseline_warm_positive` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_derive_baseline_cold_negative` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_derive_baseline_with_compound_effects` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_derive_baseline_clamped` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_mood_tone_guide_all_states` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_compose_mood_prompt` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_compose_mood_prompt_calm` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_action_tendency_positive` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_action_tendency_frustrated` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_action_tendency_withdraw` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_action_tendency_neutral` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
+| `src/mood/tests.rs` | `test_derive_baseline_balanced_near_zero` | M3 | ported: `tests/mood.tcyr:2019` |
+| `src/mood/tests.rs` | `test_derive_baseline_warm_positive` | M3 | ported: `tests/mood.tcyr:2019` |
+| `src/mood/tests.rs` | `test_derive_baseline_cold_negative` | M3 | ported: `tests/mood.tcyr:2020` |
+| `src/mood/tests.rs` | `test_derive_baseline_with_compound_effects` | M3 | ported: `tests/mood.tcyr:2020` |
+| `src/mood/tests.rs` | `test_derive_baseline_clamped` | M3 | ported: `tests/mood.tcyr:2021` |
+| `src/mood/tests.rs` | `test_mood_tone_guide_all_states` | M3 | ported: `tests/mood.tcyr:2150` |
+| `src/mood/tests.rs` | `test_compose_mood_prompt` | M3 | ported: `tests/mood.tcyr:2150` |
+| `src/mood/tests.rs` | `test_compose_mood_prompt_calm` | M3 | ported: `tests/mood.tcyr:2150` |
+| `src/mood/tests.rs` | `test_action_tendency_positive` | M3 | ported: `tests/mood.tcyr:2181` |
+| `src/mood/tests.rs` | `test_action_tendency_frustrated` | M3 | ported: `tests/mood.tcyr:2181` |
+| `src/mood/tests.rs` | `test_action_tendency_withdraw` | M3 | ported: `tests/mood.tcyr:2182` |
+| `src/mood/tests.rs` | `test_action_tendency_neutral` | M3 | ported: `tests/mood.tcyr:2182` |
 | `src/mood/tests.rs` | `test_contagion_basic` | M3 | ported: `tests/mood.tcyr:1565` |
 | `src/mood/tests.rs` | `test_contagion_rival_inverts` | M3 | ported: `tests/mood.tcyr:1565` |
 | `src/mood/tests.rs` | `test_contagion_zero_affinity` | M3 | ported: `tests/mood.tcyr:1565` |
@@ -159,10 +159,10 @@
 | `src/mood/tests.rs` | `test_group_mood_average` | M3 | ported: `tests/mood.tcyr:1629` |
 | `src/mood/tests.rs` | `test_group_mood_empty` | M3 | ported: `tests/mood.tcyr:1629` |
 | `src/mood/tests.rs` | `test_contagion_from_personality` | M3 | ported: `tests/mood.tcyr:1566` |
-| `src/mood/tests.rs` | `test_adaptive_baseline_new` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_adapts` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_recovery` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
-| `src/mood/tests.rs` | `test_adaptive_baseline_serde` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
+| `src/mood/tests.rs` | `test_adaptive_baseline_new` | M3 | ported: `tests/mood.tcyr:2105` |
+| `src/mood/tests.rs` | `test_adaptive_baseline_adapts` | M3 | ported: `tests/mood.tcyr:2105` |
+| `src/mood/tests.rs` | `test_adaptive_baseline_recovery` | M3 | ported: `tests/mood.tcyr:2105` |
+| `src/mood/tests.rs` | `test_adaptive_baseline_serde` | M3 | ported: `tests/mood.tcyr:2106` |
 | `src/mood/tests.rs` | `test_volatility_stable` | M3 | ported: `tests/mood.tcyr:1324` |
 | `src/mood/tests.rs` | `test_volatility_varying` | M3 | ported: `tests/mood.tcyr:1324` |
 | `src/mood/tests.rs` | `test_momentum_escalating` | M3 | ported: `tests/mood.tcyr:1324` |
@@ -182,7 +182,7 @@
 | `src/mood/tests.rs` | `test_memory_capacity_eviction` | M3 | ported: `tests/mood.tcyr:1736` |
 | `src/mood/tests.rs` | `test_memory_decay` | M3 | ported: `tests/mood.tcyr:1736` |
 | `src/mood/tests.rs` | `test_memory_serde` | M3 | ported: `tests/mood.tcyr:1736` |
-| `src/mood/tests.rs` | `test_amplifier_neurotic_amplifies_negative` | M3 | later: M3 part 6 (the baselines, the mood prompt) |
+| `src/mood/tests.rs` | `test_amplifier_neurotic_amplifies_negative` | M3 | ported: `tests/mood.tcyr:2021` |
 | `src/mood/tests.rs` | `audit_set_rejects_nan_and_clamps_inf` | M3 | ported: `tests/mood.tcyr:222` |
 | `src/mood/tests.rs` | `audit_decay_and_blend_nan_are_noops` | M3 | ported: `tests/mood.tcyr:222` |
 | `src/mood/tests.rs` | `audit_mood_vector_deserialize_sanitizes` | M3 | ported: `tests/mood.tcyr:262` |
@@ -348,4 +348,4 @@
 | `tests/integration.rs` | `test_emotional_state_serde_roundtrip` | M11 | ported: `tests/mood.tcyr:1035` |
 | `tests/integration.rs` | `test_personality_profile_serde_with_description` | M11 | ported: `tests/traits.tcyr:1006` |
 | `tests/integration.rs` | `test_trigger_classify_history_pipeline` | M11 | ported: `tests/mood.tcyr:1254` |
-| `tests/integration.rs` | `test_mood_influences_trait_expression` | M11 | later: M3 part 6 (the baselines, the mood prompt) |
+| `tests/integration.rs` | `test_mood_influences_trait_expression` | M11 | ported: `tests/mood.tcyr:1956` |

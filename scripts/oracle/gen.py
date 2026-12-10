@@ -2731,6 +2731,7 @@ def mood_rows():
     mood_state_rows(m, emos, states)
     mood_history_rows(m, emos, states)
     mood_memory_rows(m, emos)
+    mood_baseline_rows(m, emos, states, sd)
     return m
 
 
@@ -3795,6 +3796,447 @@ def mood_memory_rows(m, emos):
         except JsonRefused:
             out = [g.NONE]
         m.row("DampedResponse::from_json", "A", [g.s(d)], out)
+
+
+# ── mood: baseline.rs and prompt.rs (M3 part 6) ──
+
+# trait_mood_modifier's arms (mood/baseline.rs:102–176), in source order: (kind, level) -> (valence, arousal), each
+# Rust's f32 literal; `(_, TL::Balanced) => (0.0, 0.0)` (:177) covers the rest. trait_mood_table checks the texts
+# against the spec's recorded literals.
+TRAIT_MOOD = {
+    ("Formality", "Lowest"): ("0.05", "0.15"),
+    ("Formality", "Low"): ("0.05", "0.05"),
+    ("Formality", "High"): ("-0.05", "-0.1"),
+    ("Formality", "Highest"): ("-0.05", "-0.15"),
+    ("Humor", "Lowest"): ("-0.1", "-0.1"),
+    ("Humor", "Low"): ("-0.05", "-0.05"),
+    ("Humor", "High"): ("0.15", "0.1"),
+    ("Humor", "Highest"): ("0.2", "0.15"),
+    ("Warmth", "Lowest"): ("-0.25", "-0.15"),
+    ("Warmth", "Low"): ("-0.1", "-0.1"),
+    ("Warmth", "High"): ("0.2", "0.1"),
+    ("Warmth", "Highest"): ("0.3", "0.2"),
+    ("Empathy", "Lowest"): ("-0.15", "-0.1"),
+    ("Empathy", "Low"): ("-0.05", "-0.05"),
+    ("Empathy", "High"): ("0.1", "0.0"),
+    ("Empathy", "Highest"): ("0.15", "-0.05"),
+    ("Patience", "Lowest"): ("-0.1", "0.15"),
+    ("Patience", "Low"): ("-0.05", "0.05"),
+    ("Patience", "High"): ("0.1", "-0.1"),
+    ("Patience", "Highest"): ("0.15", "-0.15"),
+    ("Confidence", "Lowest"): ("-0.15", "-0.1"),
+    ("Confidence", "Low"): ("-0.05", "-0.05"),
+    ("Confidence", "High"): ("0.1", "0.1"),
+    ("Confidence", "Highest"): ("0.15", "0.15"),
+    ("Creativity", "Lowest"): ("-0.05", "-0.1"),
+    ("Creativity", "Low"): ("0.0", "-0.05"),
+    ("Creativity", "High"): ("0.1", "0.1"),
+    ("Creativity", "Highest"): ("0.15", "0.15"),
+    ("RiskTolerance", "Lowest"): ("-0.1", "-0.15"),
+    ("RiskTolerance", "Low"): ("-0.05", "-0.05"),
+    ("RiskTolerance", "High"): ("0.05", "0.1"),
+    ("RiskTolerance", "Highest"): ("0.1", "0.2"),
+    ("Curiosity", "Lowest"): ("-0.05", "-0.1"),
+    ("Curiosity", "Low"): ("0.0", "-0.05"),
+    ("Curiosity", "High"): ("0.1", "0.1"),
+    ("Curiosity", "Highest"): ("0.15", "0.15"),
+    ("Verbosity", "Lowest"): ("0.0", "-0.05"),
+    ("Verbosity", "Low"): ("0.0", "-0.02"),
+    ("Verbosity", "High"): ("0.0", "0.05"),
+    ("Verbosity", "Highest"): ("0.0", "0.1"),
+    ("Directness", "Lowest"): ("0.0", "-0.05"),
+    ("Directness", "Low"): ("0.0", "-0.02"),
+    ("Directness", "High"): ("0.0", "0.05"),
+    ("Directness", "Highest"): ("-0.05", "0.1"),
+    ("Skepticism", "Lowest"): ("0.05", "-0.05"),
+    ("Skepticism", "Low"): ("0.02", "-0.02"),
+    ("Skepticism", "High"): ("-0.05", "0.05"),
+    ("Skepticism", "Highest"): ("-0.1", "0.1"),
+    ("Autonomy", "Lowest"): ("-0.05", "-0.1"),
+    ("Autonomy", "Low"): ("-0.02", "-0.05"),
+    ("Autonomy", "High"): ("0.05", "0.1"),
+    ("Autonomy", "Highest"): ("0.1", "0.15"),
+    ("Pedagogy", "Lowest"): ("0.0", "-0.05"),
+    ("Pedagogy", "Low"): ("0.0", "-0.02"),
+    ("Pedagogy", "High"): ("0.05", "0.05"),
+    ("Pedagogy", "Highest"): ("0.1", "0.1"),
+    ("Precision", "Lowest"): ("0.0", "-0.05"),
+    ("Precision", "Low"): ("0.0", "-0.02"),
+    ("Precision", "High"): ("-0.02", "0.05"),
+    ("Precision", "Highest"): ("-0.05", "0.1"),
+}
+
+# compute_compound_effects' rules (mood/baseline.rs:241–283), in order: (kind, test, kind, test, valence step, arousal
+# step), a test `>=` High or `<=` Low, a step the f32 literal added (`+=`) or, signed, taken away (`-=`).
+COMPOUND_RULES = [
+    ("Warmth", ">=", "Humor", ">=", "0.1", "0.1"),
+    ("Warmth", ">=", "Empathy", ">=", "0.1", "-0.05"),
+    ("Patience", ">=", "Pedagogy", ">=", "0.1", "-0.1"),
+    ("Confidence", ">=", "Autonomy", ">=", "0.05", "0.15"),
+    ("Skepticism", ">=", "Warmth", "<=", "-0.1", "0.05"),
+    ("Confidence", "<=", "RiskTolerance", "<=", "-0.15", "0.1"),
+    ("Curiosity", ">=", "Precision", ">=", "0.05", "0.05"),
+]
+
+# mood_trait_influence's arms (mood/baseline.rs:62–78): [(sign, dimension, f32 literal)] summed left to right, the
+# first term's sign a negation (`-mood.x * c`), a later one's a subtraction; each result clamped to [-1, 1].
+INFLUENCE = {
+    "Directness": [(1, "frustration", "0.5"), (1, "dominance", "0.3")],
+    "Warmth": [(1, "joy", "0.4"), (1, "trust", "0.3")],
+    "Patience": [(-1, "frustration", "0.5"), (-1, "arousal", "0.3")],
+    "Confidence": [(1, "dominance", "0.4"), (1, "joy", "0.2")],
+    "Humor": [(1, "joy", "0.4"), (-1, "frustration", "0.3")],
+    "Empathy": [(1, "trust", "0.3"), (1, "joy", "0.2")],
+    "Curiosity": [(1, "interest", "0.5"), (1, "arousal", "0.2")],
+    "Creativity": [(1, "interest", "0.3"), (1, "arousal", "0.2"), (1, "joy", "0.2")],
+    "Formality": [(-1, "arousal", "0.3"), (-1, "frustration", "0.2")],
+    "Verbosity": [(1, "arousal", "0.3"), (1, "interest", "0.2")],
+    "RiskTolerance": [(1, "dominance", "0.3"), (1, "arousal", "0.2"), (-1, "frustration", "0.2")],
+    "Skepticism": [(-1, "trust", "0.4"), (1, "frustration", "0.2")],
+    "Autonomy": [(1, "dominance", "0.4"), (1, "arousal", "0.2")],
+    "Pedagogy": [(1, "interest", "0.3"), (1, "joy", "0.2"), (-1, "frustration", "0.2")],
+    "Precision": [(-1, "arousal", "0.3"), (1, "dominance", "0.2")],
+}
+
+# action_tendency's five candidates (mood/prompt.rs:82–90), as INFLUENCE's terms, each `.max(0.0)`.
+TENDENCY_TERMS = [
+    [(1, "joy", "0.5"), (1, "trust", "0.3"), (1, "arousal", "0.2")],
+    [(-1, "trust", "0.4"), (-1, "dominance", "0.3"), (1, "arousal", "0.2")],
+    [(1, "frustration", "0.4"), (1, "dominance", "0.3"), (1, "arousal", "0.3")],
+    [(-1, "joy", "0.4"), (-1, "arousal", "0.3"), (-1, "dominance", "0.2")],
+    [(1, "trust", "0.3"), (1, "dominance", "0.4"), (-1, "frustration", "0.2")],
+]
+
+# mood_tone_guide's texts (mood/prompt.rs:12–33), by MoodState.
+TONE_GUIDES = {
+    "Euphoric": "Speak with enthusiasm and unbridled joy. Be effusive and celebratory.",
+    "Content": "Be relaxed and satisfied. Communicate with gentle warmth.",
+    "Calm": "Speak with measured tranquility. Be steady and reassuring.",
+    "Melancholy": "Communicate with quiet thoughtfulness. Be reflective and subdued.",
+    "Agitated": "Communicate with energy and urgency. Be animated and forward-leaning.",
+    "Assertive": "Speak with authority and conviction. Be decisive and commanding.",
+    "Overwhelmed": "Communicate with caution and hesitation. Seek clarity before acting.",
+    "Trusting": "Be open and collaborative. Share freely and assume good intent.",
+    "Guarded": "Be measured and careful. Verify before trusting. Keep things close.",
+    "Curious": "Be inquisitive and engaged. Ask questions and explore tangents.",
+    "Disengaged": "Be brief and perfunctory. Conserve energy for what matters.",
+    "Frustrated": "Be terse and impatient. Cut to the point. Tolerate no fluff.",
+}
+
+
+def trait_mood_table():
+    """TRAIT_MOOD as binary32 values, its texts checked first: their magnitudes, valence then arousal arm by arm,
+    must be the recorded literals of mood/baseline.rs:102–176 in source order (the facts record a literal's text, not
+    its sign). {(kind, level): (valence, arousal)}."""
+    rec = [raw for ln, raw, _, _ in rs.float_literal_sites("mood/baseline") if 102 <= ln <= 176]
+    mine = [x.lstrip("-") for va in TRAIT_MOOD.values() for x in va]
+    if rec != mine:
+        raise SystemExit("gen: TRAIT_MOOD is not mood/baseline.rs:102–176's literals")
+    return {k: (lit32(v), lit32(a)) for k, (v, a) in TRAIT_MOOD.items()}
+
+
+def mood_terms(v, terms):
+    """A sum of INFLUENCE-style terms over the vector v, left to right, each operation one binary32 rounding."""
+    R = T32.rnd
+    s, d, c = terms[0]
+    x = v[MOOD_FIELDS.index(d)]
+    acc = R((-x if s < 0 else x) * lit32(c))
+    for s, d, c in terms[1:]:
+        y = R(v[MOOD_FIELDS.index(d)] * lit32(c))
+        acc = R(acc - y) if s < 0 else R(acc + y)
+    return acc
+
+
+def mood_influence(v, kind):
+    """`mood_trait_influence(mood, kind)` (mood/baseline.rs:59): the kind's arm, clamped to [-1, 1] (a NaN stays)."""
+    return rclamp(mood_terms(v, INFLUENCE[kind]), -1.0, 1.0)
+
+
+def amplifier(lv, kinds, emo, val):
+    """`emotion_amplifier(profile, emotion, valence)` (mood/baseline.rs:17): the match's arms in order, their guards
+    included (`Frustration | Arousal if valence < 0.0`, `Joy if valence > 0.0`; a NaN valence passes neither), then
+    `(1.0 + modifier).clamp(0.5, 2.0)`."""
+    R = T32.rnd
+
+    def n(k):
+        return level_norm(lv[kinds.index(k)])
+    pa, co, em, sk = n("Patience"), n("Confidence"), n("Empathy"), n("Skepticism")
+    if emo in ("Frustration", "Arousal") and val < 0.0:
+        mod = R(R(R(-pa * lit32("0.3")) - R(co * lit32("0.2"))) + R(sk * lit32("0.1")))
+    elif emo == "Trust":
+        mod = R(R(em * lit32("0.3")) - R(sk * lit32("0.2")))
+    elif emo == "Joy" and val > 0.0:
+        mod = R(em * lit32("0.2"))
+    elif emo == "Joy":
+        mod = R(R(-pa * lit32("0.2")) - R(co * lit32("0.1")))
+    elif emo == "Interest":
+        mod = R(n("Curiosity") * lit32("0.3"))
+    else:
+        mod = 0.0
+    return rclamp(R(1.0 + mod), 0.5, 2.0)
+
+
+def compound_effects(lv, kinds, levels):
+    """`compute_compound_effects` (mood/baseline.rs:232): v and a from 0.0, each rule that holds adding its steps."""
+    R = T32.rnd
+    hi, lo = levels.index("High"), levels.index("Low")
+
+    def holds(k, test):
+        x = lv[kinds.index(k)]
+        return x >= hi if test == ">=" else x <= lo
+    v = a = 0.0
+    for k1, t1, k2, t2, dv, da in COMPOUND_RULES:
+        if holds(k1, t1) and holds(k2, t2):
+            v = R(v + lit32(dv))
+            a = R(a + lit32(da))
+    return v, a
+
+
+def derive_baseline(lv, kinds, levels, tab):
+    """`derive_mood_baseline(profile)` (mood/baseline.rs:196): each kind's (valence, arousal) summed from 0.0 in
+    `TraitKind::ALL`'s order, over `COUNT as f32`, clamped; plus the compound effects, clamped; joy and arousal of a
+    neutral vector."""
+    R = T32.rnd
+    tv = ta = 0.0
+    for i, k in enumerate(kinds):
+        mv, ma = tab.get((k, levels[lv[i]]), (0.0, 0.0))
+        tv = R(tv + mv)
+        ta = R(ta + ma)
+    cnt = float(len(kinds))
+    bv, ba = rclamp(R(tv / cnt), -1.0, 1.0), rclamp(R(ta / cnt), -1.0, 1.0)
+    cv, ca = compound_effects(lv, kinds, levels)
+    out = [0.0] * 6
+    out[0] = rclamp(R(bv + cv), -1.0, 1.0)
+    out[1] = rclamp(R(ba + ca), -1.0, 1.0)
+    return out
+
+
+def ab_new(core):
+    """`AdaptiveBaseline::new(core)` (mood/baseline.rs:303): [core, adapted, adaptation_rate, recovery_rate]."""
+    return [list(core), list(core), lit32("0.01"), lit32("0.05")]
+
+
+def ab_adapt(st, recent):
+    """`adapt(recent)` (mood/baseline.rs:316): adapted blended toward recent by adaptation_rate, then toward core by
+    recovery_rate."""
+    core, ad, ar, rr = st
+    return [core, mood_blend(mood_blend(ad, recent, ar), core, rr), ar, rr]
+
+
+def ab_drift(st):
+    """`drift()` (mood/baseline.rs:332): the six differences adapted - core, their squares summed left to right, the
+    square root."""
+    R = T32.rnd
+    d = [R(a - c) for a, c in zip(st[1], st[0])]
+    s = R(d[0] * d[0])
+    for x in d[1:]:
+        s = R(s + R(x * x))
+    return rsqrt(T32, s)
+
+
+AB_FIELDS = ["core", "adapted", "adaptation_rate", "recovery_rate"]
+
+
+def ab_json(st):
+    return ('{"core":' + mood_json(st[0]) + ',"adapted":' + mood_json(st[1]) + ',"adaptation_rate":'
+            + json_ref.f32_text(T32.bits(st[2])) + ',"recovery_rate":' + json_ref.f32_text(T32.bits(st[3])) + "}")
+
+
+def json_ab(b):
+    """serde's derive reading an AdaptiveBaseline: four fields, the vectors as MoodVector reads them, the rates
+    numbers (the binary32 nearest each). The state, or JsonRefused."""
+    core, ad, ar, rr = json_struct_value(json_doc(b), AB_FIELDS)
+    out = [json_mood_value(core), json_mood_value(ad)]
+    for x in (ar, rr):
+        if not (isinstance(x, tuple) and x[0] == "num"):
+            raise JsonRefused("a rate that is no number")
+        out.append(g.from_bits32(nearest_bits(x[1], 32)))
+    return out
+
+
+TENDENCY = ["Approach", "Avoid", "Confront", "Withdraw", "Protect", "Neutral"]
+
+
+def tendency(v):
+    """`action_tendency(mood)` (mood/prompt.rs:74): the five candidates, each `.max(0.0)` (a NaN gives 0.0); the
+    greatest by `max_by(partial_cmp)`, which keeps a later candidate that compares equal; Neutral below 0.1 (f32).
+    (kind index, intensity), Neutral's intensity 0.0."""
+    c = [rmax(mood_terms(v, ts), 0.0) for ts in TENDENCY_TERMS]
+    best = 0
+    for k in range(1, 5):
+        if not c[best] > c[k]:
+            best = k
+    if c[best] < lit32("0.1"):
+        return TENDENCY.index("Neutral"), 0.0
+    return best, c[best]
+
+
+def tendency_json(k, x):
+    """serde_json's text of an ActionTendency: `"Neutral"`, else `{"Name":{"intensity":x}}`."""
+    if TENDENCY[k] == "Neutral":
+        return '"Neutral"'
+    return '{"' + TENDENCY[k] + '":{"intensity":' + json_ref.f32_text(T32.bits(x)) + "}}"
+
+
+def json_tendency(b):
+    """serde's reading of an ActionTendency (ADR 011 Decision 3): Neutral as `"Neutral"` or `{"Neutral":null}`; a
+    struct variant as the one-member object `{"Name":{…}}` whose value is the struct `{intensity}` (by name or as a
+    one-element array); a struct variant's bare name, or a null payload, and a payload on Neutral are refused.
+    (kind index, intensity), or JsonRefused."""
+    v = json_doc(b)
+    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+        k = json_unit(v, TENDENCY)
+        if TENDENCY[k] != "Neutral":
+            raise JsonRefused("a struct variant without its fields")
+        return k, 0.0
+    if not (isinstance(v, dict) and len(v) == 1):
+        raise JsonRefused("not one variant")
+    name, val = next(iter(v.items()))
+    if name not in TENDENCY:
+        raise JsonRefused("an unknown variant")
+    if name == "Neutral":
+        raise JsonRefused("a unit variant with a payload")
+    (x,) = json_struct_value(val, ["intensity"])
+    if not (isinstance(x, tuple) and x[0] == "num"):
+        raise JsonRefused("an intensity that is no number")
+    return TENDENCY.index(name), g.from_bits32(nearest_bits(x[1], 32))
+
+
+def tendency_toks(k, x):
+    return [g.e("ActionTendency", TENDENCY[k])] + ([] if TENDENCY[k] == "Neutral" else [T32.tok(x)])
+
+
+def mood_baseline_rows(m, emos, states, sd):
+    """baseline.rs and prompt.rs: `emotion_amplifier` (every emotion, valences around 0 and binary32's specials),
+    `mood_trait_influence` (every kind), `derive_mood_baseline` (every compound rule alone and at its edges, every
+    level at once, draws), AdaptiveBaseline's `new`, `adapt` (once, and runs of up to 200 calls), `drift` and JSON both
+    ways; `mood_tone_guide`, `compose_mood_prompt` (every MoodState its classify gives), `action_tendency` (ties, the
+    0.1 edge, specials) and ActionTendency's JSON both ways and `==`. A profile's tokens: its name `s:`, then its 15
+    levels `i:`; an AdaptiveBaseline's: core, adapted, the two rates (14 `g:`); an ActionTendency's: its kind `e:`,
+    then its intensity `g:` unless Neutral."""
+    rng = Rng(SEED + 2000)
+    R = T32.rnd
+    kinds = enum_variants("traits/kind", "TraitKind")
+    levels = enum_variants("traits/kind", "TraitLevel")
+    if enum_variants("mood/prompt", "ActionTendency") != TENDENCY:
+        raise SystemExit("gen: ActionTendency's variants moved")
+    if sorted(TONE_GUIDES) != sorted(states) or sorted(INFLUENCE) != sorted(kinds):
+        raise SystemExit("gen: a tone guide or an influence arm is missing")
+    tab = trait_mood_table()
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    profs = [[k] * 15 for k in range(5)]
+    for k1, t1, k2, t2, _, _ in COMPOUND_RULES:
+        for a in range(5):
+            for b in range(5):
+                if (a in (1, 2, 3)) or (b in (1, 2, 3)):
+                    p = [2] * 15
+                    p[kinds.index(k1)] = a
+                    p[kinds.index(k2)] = b
+                    profs.append(p)
+    profs += [[rng.int(0, 4) for _ in kinds] for _ in range(120)]
+    for p in profs:
+        m.row("derive_mood_baseline", "A", [g.s("p")] + [g.i(x) for x in p], vt(derive_baseline(p, kinds, levels, tab)))
+    vals = list(T32.specials()) + [R(x) for x in (0.25, -0.25, 0.75, -0.9)]
+    for j, p in enumerate(profs[:5] + profs[-60:]):
+        for e in emos:
+            for val in vals[j % 4::4]:
+                m.row("emotion_amplifier", "A", [g.s("p")] + [g.i(x) for x in p] + [g.i(emos.index(e)), T32.tok(val)],
+                      [T32.tok(amplifier(p, kinds, e, val))])
+    vs = mood_vectors(rng, 60)
+    for v in vs:
+        for k in kinds:
+            m.row("mood_trait_influence", "A", vt(v) + [g.i(kinds.index(k))], [T32.tok(mood_influence(v, k))])
+    for i, s in enumerate(states):
+        m.row("mood_tone_guide", "A", [g.i(i)], [g.s(TONE_GUIDES[s])])
+    # Every vector, then draws until every MoodState has a row.
+    seen = set()
+    draws = [[R(rng.uniform(-1.0, 1.0)) for _ in range(6)] for _ in range(3000)]
+    for j, v in enumerate(vs + draws):
+        s = es_classify(v)
+        if j >= len(vs) and s in seen:
+            continue
+        seen.add(s)
+        m.row("compose_mood_prompt", "A", vt(v), [g.s("## Current Mood: " + sd[s] + "\n\n" + TONE_GUIDES[s] + "\n")])
+        if j >= len(vs) and len(seen) == len(states):
+            break
+    if len(seen) != len(states):
+        raise SystemExit("gen: compose_mood_prompt's rows miss a MoodState")
+    ties = [[0.0, 0.0, 0.0, R(0.5), 0.0, 0.0], [R(-0.5), 0.0, 0.0, R(-0.5), 0.0, 0.0], [R(0.2)] + [0.0] * 5,
+            [g.from_bits32(T32.bits(R(0.2)) - 1)] + [0.0] * 5, [R(0.8), 0.0, 0.0, R(0.5), 0.0, 0.0],
+            [0.0, R(0.6), R(0.5), 0.0, 0.0, R(0.8)], [R(-0.8), R(-0.5), 0.0, 0.0, 0.0, 0.0]]
+    for v in vs + ties:
+        k, x = tendency(v)
+        m.row("action_tendency", "A", vt(v), tendency_toks(k, x))
+    xs = list(T32.specials()) + [R(x) for x in (0.1, 0.15, 0.75, 1.5)]
+    for k in range(6):
+        for x in xs[k % 3::3]:
+            m.row("ActionTendency::to_json", "A", [g.i(k), T32.tok(x)], [g.s(tendency_json(k, x))])
+    for a in range(6):
+        for b in range(6):
+            for x, y in ((R(0.5), R(0.5)), (R(0.5), R(0.25)), (0.0, -0.0), (NAN, NAN), (INF, INF)):
+                eq = a == b and (TENDENCY[a] == "Neutral" or x == y)
+                m.row("ActionTendency::eq", "A", [g.i(a), T32.tok(x), g.i(b), T32.tok(y)], [g.b(eq)])
+    docs = [tendency_json(k, x) for k in range(6) for x in (R(0.5), R(0.125))]
+    docs += ['{"Neutral":null}', ' "Neutral" ', '{ "Approach" : { "intensity" : 0.3 } }', '{"Avoid":[0.25]}',
+             '{"Confront":{"intensity":1e39}}', '{"Withdraw":{"intensity":-0}}', '{"Protect":{"x":1,"intensity":2}}',
+             '{"Approach":null}', '"Approach"', '{"Neutral":{}}', '{"Neutral":[]}', '{"Neutral":1}',
+             '{"Avoid":{}}', '{"Avoid":[]}', '{"Avoid":[0.5,1]}', '{"Avoid":{"intensity":null}}',
+             '{"Avoid":{"intensity":"1"}}', '{"Flee":{"intensity":1}}', '"neutral"', '"Flee"',
+             '{"Approach":{"intensity":1},"Avoid":{"intensity":1}}', '{"Avoid":{"intensity":1,"intensity":2}}',
+             '{"Avoid":{"intensity":1e400}}', "{}", "[]", "null", "", '["Neutral"]', '{"\\u0041pproach":[1]}']
+    for d in docs:
+        try:
+            k, x = json_tendency(d.encode())
+            out = tendency_toks(k, x)
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ActionTendency::from_json", "A", [g.s(d)], out)
+    rates = list(T32.specials()) + [lit32("0.01"), lit32("0.05"), R(0.3), R(1.5), R(-0.2)]
+    for k, v in enumerate(vs[:30]):
+        m.row("AdaptiveBaseline::new", "A", vt(v), [t for x in ab_new(v)[:2] for t in vt(x)]
+              + [T32.tok(lit32("0.01")), T32.tok(lit32("0.05"))])
+    sts = []
+    for k in range(160):
+        st = [vs[rng.int(0, len(vs) - 1)], vs[rng.int(0, len(vs) - 1)], lit32("0.01"), lit32("0.05")]
+        if k % 3 == 1:
+            st[2], st[3] = rates[rng.int(0, len(rates) - 1)], rates[rng.int(0, len(rates) - 1)]
+        elif k % 3 == 2:
+            st[1] = st[0]
+        sts.append(st)
+
+    def stoks(st):
+        return vt(st[0]) + vt(st[1]) + [T32.tok(st[2]), T32.tok(st[3])]
+    for k, st in enumerate(sts):
+        recent = vs[(k * 7) % len(vs)]
+        m.row("AdaptiveBaseline::adapt", "A", stoks(st) + vt(recent), stoks(ab_adapt(st, recent)))
+        m.row("AdaptiveBaseline::drift", "A", stoks(st), [T32.tok(ab_drift(st))])
+        if k < 30:
+            n = [10, 100, 200][k % 3]
+            s2 = st
+            for _ in range(n):
+                s2 = ab_adapt(s2, recent)
+            m.row("AdaptiveBaseline::adapt_n", "A", stoks(st) + vt(recent) + [g.i(n)], stoks(s2), "adapt n times")
+        if k < 16:
+            m.row("AdaptiveBaseline::to_json", "A", stoks(st), [g.s(ab_json(st))])
+    fin = [st for st in sts if all(x == x and not math.isinf(x) for y in st[:2] for x in y + st[2:])][:8]
+    z = '{"joy":0,"arousal":0,"dominance":0,"trust":0,"interest":0,"frustration":0}'
+    docs = [ab_json(st) for st in fin]
+    docs += ['{"core":' + z + ',"adapted":[0.5,0,0,0,0,0],"adaptation_rate":0.01,"recovery_rate":0.05}',
+             '[[0,0,0,0,0,0],[5,-5,0.5,0,0,0],0.5,1e39]',
+             '{"recovery_rate":1,"adaptation_rate":2,"adapted":' + z + ',"core":' + z + ',"x":[1]}',
+             '{"core":' + z + ',"adapted":' + z + ',"adaptation_rate":0.01}',
+             '{"core":' + z + ',"adapted":' + z + ',"adaptation_rate":null,"recovery_rate":0.05}',
+             '{"core":null,"adapted":' + z + ',"adaptation_rate":0.01,"recovery_rate":0.05}',
+             '[[0,0,0,0,0,0],[0,0,0,0,0,0],0.5]', '{"core":{},"adapted":{},"adaptation_rate":0,"recovery_rate":0}',
+             "{}", "[]", "null", ""]
+    for d in docs:
+        try:
+            out = stoks(json_ab(d.encode()))
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("AdaptiveBaseline::from_json", "A", [g.s(d)], out)
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

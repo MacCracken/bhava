@@ -165,18 +165,23 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/classify` | 8.53 | 55 | — |
 | `mood/apply_trigger` | 1,446 | 1,827 | — |
 | `mood/snapshot` | 16.2 | 112 | — |
-| `mood/mood_trait_influence` | 3.83 | — | — |
+| `mood/mood_trait_influence` | 3.83 | 10 | — |
 | `mood/history_record` | 81.7 | 149 | — |
 | `mood/history_deviation_trend` | 50.9 | 276 | — |
-| `mood/derive_baseline` | 67.0 | — | — |
-| `mood/compose_mood_prompt` | 277 | — | — |
-| `mood/mood_tone_guide` | 1.08 | — | — |
-| `mood/action_tendency` | 6.58 | — | — |
+| `mood/derive_baseline` | 67.0 | 127 | — |
+| `mood/compose_mood_prompt` | 277 | 189 | — |
+| `mood/mood_tone_guide` | 1.08 | 3 | — |
+| `mood/action_tendency` | 6.58 | 51 | — |
 | `mood/contagion` | 11.0 | 145 | — |
 | `mood/compound_emotions` | 26.6 | 24 | — |
 | `mood/damped_step` | 8.70 | 48 | — |
 | `mood/memory_recall` | 58.9 | 561 | — |
-| `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+| `mood/adaptive_baseline_adapt` | 19.6 | 88 | — |
+
+*M3 part 6 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: every mood twin is in.
+`compose_mood_prompt` writes into a rewound caller builder where 2.1.0's `format!` allocates a String (189 against
+277); `derive_baseline` reads two binary32 tables 15 times and the compound effects' 11 levels; `adaptive_baseline_adapt`
+copies a new baseline in each call (criterion builds it outside the timing), then two blends.*
 
 *M3 part 5 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF (another project's suites ran on the
 host meanwhile): `contagion` is six `set` calls on the clamped strength; `damped_step` restores the response each call

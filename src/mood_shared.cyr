@@ -1,6 +1,7 @@
 # mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3): Emotion and MoodState, their Display and
-# JSON (part 1), and ActiveCause (part 3). Shared by both precision tiers, never transformed (ADR 012 Decision 5);
-# MoodVector, MoodTrigger and EmotionalState are src/mood.cyr's.
+# JSON (part 1), ActiveCause (part 3), CompoundEmotion (part 4), and from mood/prompt.rs the tone guides and
+# ActionTendency's kinds (part 6). Shared by both precision tiers, never transformed (ADR 012 Decision 5); MoodVector,
+# MoodTrigger, EmotionalState and the rest are src/mood.cyr's.
 #
 # Each enum is its integer members (ADR 009 row 7), numbered in declaration order. Emotion's order is `Emotion::ALL`'s
 # and MoodVector's fields', so an Emotion indexes a vector's dimensions: `Emotion::ALL` is 0 .. BHV_EMOTION_COUNT - 1.
@@ -367,4 +368,48 @@ fn _bhv_usize_reached(n, cap): i64 {
     if (cap < 0) { return 0; }
     if (n >= cap) { return 1; }
     return 0;
+}
+
+# ── the mood prompt (mood/prompt.rs; M3 part 6) ──
+
+# Rust's `mood_tone_guide(state)` (mood/prompt.rs:12): a MoodState's tone guide, a short instruction for a system
+# prompt, as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_mood_tone_guide(s): i64 {
+    match s {
+        BHV_MOOD_STATE_EUPHORIC => { return "Speak with enthusiasm and unbridled joy. Be effusive and celebratory."; }
+        BHV_MOOD_STATE_CONTENT => { return "Be relaxed and satisfied. Communicate with gentle warmth."; }
+        BHV_MOOD_STATE_CALM => { return "Speak with measured tranquility. Be steady and reassuring."; }
+        BHV_MOOD_STATE_MELANCHOLY => { return "Communicate with quiet thoughtfulness. Be reflective and subdued."; }
+        BHV_MOOD_STATE_AGITATED => { return "Communicate with energy and urgency. Be animated and forward-leaning."; }
+        BHV_MOOD_STATE_ASSERTIVE => { return "Speak with authority and conviction. Be decisive and commanding."; }
+        BHV_MOOD_STATE_OVERWHELMED => { return "Communicate with caution and hesitation. Seek clarity before acting."; }
+        BHV_MOOD_STATE_TRUSTING => { return "Be open and collaborative. Share freely and assume good intent."; }
+        BHV_MOOD_STATE_GUARDED => { return "Be measured and careful. Verify before trusting. Keep things close."; }
+        BHV_MOOD_STATE_CURIOUS => { return "Be inquisitive and engaged. Ask questions and explore tangents."; }
+        BHV_MOOD_STATE_DISENGAGED => { return "Be brief and perfunctory. Conserve energy for what matters."; }
+        BHV_MOOD_STATE_FRUSTRATED => { return "Be terse and impatient. Cut to the point. Tolerate no fluff."; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# ActionTendency's variants (mood/prompt.rs:56, `#[non_exhaustive]`), in declaration order: the kind of a
+# BhvActionTendency (ADR 009 row 6). The first five carry an intensity, Neutral none. Append-only.
+enum BhvActionTendencyKind {
+    BHV_ACTION_TENDENCY_APPROACH = 0;
+    BHV_ACTION_TENDENCY_AVOID = 1;
+    BHV_ACTION_TENDENCY_CONFRONT = 2;
+    BHV_ACTION_TENDENCY_WITHDRAW = 3;
+    BHV_ACTION_TENDENCY_PROTECT = 4;
+    BHV_ACTION_TENDENCY_NEUTRAL = 5;
+}
+
+# The number of ActionTendency's variants.
+const BHV_ACTION_TENDENCY_COUNT = 6;
+
+# The variants' Rust names, NUL-separated in declaration order: their JSON tags.
+#must_use
+fn _bhv_action_tendency_names(): i64 {
+    return "Approach\0Avoid\0Confront\0Withdraw\0Protect\0Neutral\0";
 }

@@ -38,8 +38,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10 |
 | M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10 |
 | M3 part 4: `MoodSnapshot`, `MoodHistory`, Plutchik's compounds; ADR 009 row 39 (usize) | done 2026-12-10 |
-| M3 part 5: the memory bank, contagion, damping | done 2026-12-10, uncommitted at this writing |
-| M3 part 6: the baselines, the mood prompt; M3 done | — |
+| M3 part 5: the memory bank, contagion, damping | done 2026-12-10 |
+| M3 part 6: the baselines, the mood prompt; M3 done | done 2026-12-10, uncommitted at this writing |
 | M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -729,6 +729,12 @@ sign bit, which x86 and aarch64 set differently, so the port puts NaN scores las
 note). Next: part 6, the baselines (`AdaptiveBaseline`, `derive_mood_baseline`, `emotion_amplifier`,
 `mood_trait_influence`) and the mood prompt (`compose_mood_prompt`, `mood_tone_guide`, `action_tendency`), which ends
 M3.
+
+**M3 is done (2026-12-10; part 6 uncommitted at this writing):** the baselines, `AdaptiveBaseline`, the mood prompt
+and `ActionTendency`, the first data enum (a kind and its intensity, ADR 009 row 6; serde's externally tagged JSON).
+220,195 rows (mood 24,193); 320 Rust tests ported, none waiting; all 23 of mood's bench twins. **Still open for the
+maintainer:** ADR 009 row 39 (a `usize` read as its unsigned i64 word) and ADR 015 (the generated field-address
+helpers). Next: M4, identity and language (`archetype`, `spirit`, `presets`, `sentiment`, `monitor`, `ai`; plan §7).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -1932,6 +1932,347 @@ fn memory_owned(): i64 {
     return 0;
 }
 
+# ── baselines, the mood prompt, action tendencies (part 6) ──
+
+# 1 when the text in builder sb holds the C string `want` (Rust's `str::contains`).
+fn _md_contains(sb, want): i64 {
+    var n = strlen(want);
+    var h = load64(sb);
+    var len = bhv_sb_len(sb);
+    var i = 0;
+    while (i + n <= len) {
+        if (memeq(h + i, want, n) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_mood_trait_influence_neutral, test_mood_trait_influence_frustration_boosts_directness
+# rust src/mood/tests.rs: test_mood_trait_influence_joy_boosts_warmth, test_mood_trait_influence_clamped
+# rust src/mood/tests.rs: test_mood_trait_influence_all_traits_covered
+# rust src/mood/tests.rs: test_mood_trait_influence_frustration_reduces_patience
+# rust src/mood/tests.rs: test_mood_trait_influence_interest_boosts_curiosity
+# rust src/mood/tests.rs: test_mood_trait_influence_dominance_boosts_confidence
+# rust tests/integration.rs: test_mood_influences_trait_expression
+fn trait_influence(): i64 {
+    test_group("mood: test_mood_trait_influence_*, test_mood_influences_trait_expression");
+    var zero: f32 = f32_from(0.0);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    var small = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = bhv_mood_trait_influence(&m, k);
+        var ax: f32 = _bhv_abs(x);
+        small = small + _md_lt(ax, BHV_CORE_EPSILON);
+        k = k + 1;
+    }
+    assert_eq(small, 15, "a neutral mood: every influence 0");
+    var f: BhvMoodVector;
+    bhv_mood_vector_neutral(&f);
+    bhv_mood_vector_set(&f, BHV_EMOTION_FRUSTRATION, f32_from(0.8));
+    var di: f32 = bhv_mood_trait_influence(&f, BHV_TRAIT_KIND_DIRECTNESS);
+    var pa: f32 = bhv_mood_trait_influence(&f, BHV_TRAIT_KIND_PATIENCE);
+    assert_eq(_md_lt(zero, di) + _md_lt(pa, zero), 2, "frustration: directness up, patience down");
+    var j: BhvMoodVector;
+    bhv_mood_vector_neutral(&j);
+    bhv_mood_vector_set(&j, BHV_EMOTION_JOY, f32_from(0.8));
+    var wa: f32 = bhv_mood_trait_influence(&j, BHV_TRAIT_KIND_WARMTH);
+    assert_eq(_md_lt(zero, wa), 1, "joy: warmth up");
+    var c: BhvMoodVector;
+    bhv_mood_vector_neutral(&c);
+    bhv_mood_vector_set(&c, BHV_EMOTION_FRUSTRATION, f32_from(1.0));
+    bhv_mood_vector_set(&c, BHV_EMOTION_DOMINANCE, f32_from(1.0));
+    bhv_mood_vector_set(&c, BHV_EMOTION_AROUSAL, f32_from(1.0));
+    var inside = 0;
+    k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var y: f32 = bhv_mood_trait_influence(&c, k);
+        if (y >= lo && y <= hi) { inside = inside + 1; }
+        k = k + 1;
+    }
+    assert_eq(inside, 15, "every influence within [-1, 1]");
+    var i: BhvMoodVector;
+    bhv_mood_vector_neutral(&i);
+    bhv_mood_vector_set(&i, BHV_EMOTION_INTEREST, f32_from(0.8));
+    var cu: f32 = bhv_mood_trait_influence(&i, BHV_TRAIT_KIND_CURIOSITY);
+    var d: BhvMoodVector;
+    bhv_mood_vector_neutral(&d);
+    bhv_mood_vector_set(&d, BHV_EMOTION_DOMINANCE, f32_from(0.8));
+    var co: f32 = bhv_mood_trait_influence(&d, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq(_md_lt(zero, cu) + _md_lt(zero, co), 2, "interest: curiosity up; dominance: confidence up");
+    var none: f32 = bhv_mood_trait_influence(&f, 15);
+    assert_eq(_md_is(none, zero), 1, "a kind that is no member: 0.0");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_FRUSTRATION, f32_from(0.8));
+    var sm: *BhvMoodVector = _bhv_emotional_state_mood_at(&s);
+    var sd: f32 = bhv_mood_trait_influence(sm, BHV_TRAIT_KIND_DIRECTNESS);
+    var sp: f32 = bhv_mood_trait_influence(sm, BHV_TRAIT_KIND_PATIENCE);
+    assert_eq(_md_lt(zero, sd) + _md_lt(sp, zero), 2, "a stimulated state's influences");
+    bhv_emotional_state_drop(&s);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_derive_baseline_balanced_near_zero, test_derive_baseline_warm_positive
+# rust src/mood/tests.rs: test_derive_baseline_cold_negative, test_derive_baseline_with_compound_effects
+# rust src/mood/tests.rs: test_derive_baseline_clamped, test_amplifier_neurotic_amplifies_negative
+fn derived_baselines(): i64 {
+    test_group("mood: test_derive_baseline_*, test_amplifier_neurotic_amplifies_negative");
+    var zero: f32 = f32_from(0.0);
+    var tol: f32 = f32_from(0.01);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "neutral", 7);
+    var b: BhvMoodVector;
+    bhv_derive_mood_baseline(&b, &p);
+    var bj: f32 = b.joy;
+    var ba: f32 = b.arousal;
+    assert_eq(_md_near(bj, zero, tol) + _md_near(ba, zero, tol), 2, "balanced: near zero");
+    var w: BhvPersonalityProfile;
+    bhv_personality_profile_new(&w, "warm", 4);
+    bhv_personality_profile_set_trait(&w, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    var jw: BhvPersonalityProfile;
+    bhv_personality_profile_new(&jw, "just_warm", 9);
+    bhv_personality_profile_set_trait(&jw, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&w, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    var bw: BhvMoodVector;
+    var bjw: BhvMoodVector;
+    bhv_derive_mood_baseline(&bw, &w);
+    bhv_derive_mood_baseline(&bjw, &jw);
+    var wj: f32 = bw.joy;
+    var jj: f32 = bjw.joy;
+    assert_eq(_md_lt(zero, wj), 1, "warm and funny: positive valence");
+    assert_eq(_md_lt(jj, wj), 1, "the playful compound: above warmth alone");
+    var cold: BhvPersonalityProfile;
+    bhv_personality_profile_new(&cold, "cold", 4);
+    bhv_personality_profile_set_trait(&cold, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&cold, BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_LOWEST);
+    var bc: BhvMoodVector;
+    bhv_derive_mood_baseline(&bc, &cold);
+    var cj: f32 = bc.joy;
+    assert_eq(_md_lt(cj, zero), 1, "cold and detached: negative valence");
+    var ex: BhvPersonalityProfile;
+    bhv_personality_profile_new(&ex, "extreme", 7);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        bhv_personality_profile_set_trait(&ex, k, BHV_TRAIT_LEVEL_HIGHEST);
+        k = k + 1;
+    }
+    var be: BhvMoodVector;
+    bhv_derive_mood_baseline(&be, &ex);
+    var ej: f32 = be.joy;
+    var ea: f32 = be.arousal;
+    var inside = 0;
+    if (ej >= lo && ej <= hi && ea >= lo && ea <= hi) { inside = 1; }
+    assert_eq(inside, 1, "every trait at Highest: within [-1, 1]");
+    var rest: f32 = be.trust;
+    assert_eq(_md_is(rest, zero), 1, "and the other dimensions 0.0");
+    var neu: BhvPersonalityProfile;
+    bhv_personality_profile_new(&neu, "neurotic", 8);
+    bhv_personality_profile_set_trait(&neu, BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&neu, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&neu, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGHEST);
+    var neg: f32 = f32_from(-0.5);
+    var amp: f32 = bhv_emotion_amplifier(&neu, BHV_EMOTION_FRUSTRATION, neg);
+    assert_eq(_md_lt(f32_from(1.0), amp), 1, "neurotic: negative frustration amplified past 1.0");
+    var calm: BhvPersonalityProfile;
+    bhv_personality_profile_new(&calm, "calm", 4);
+    bhv_personality_profile_set_trait(&calm, BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&calm, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&calm, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_LOW);
+    var ac: f32 = bhv_emotion_amplifier(&calm, BHV_EMOTION_FRUSTRATION, neg);
+    assert_eq(_md_lt(ac, amp), 1, "calm amplifies less than neurotic");
+    var nan: f32 = _bhv_nan();
+    var an: f32 = bhv_emotion_amplifier(&neu, BHV_EMOTION_FRUSTRATION, nan);
+    var aj: f32 = bhv_emotion_amplifier(&neu, BHV_EMOTION_JOY, nan);
+    var one: f32 = f32_from(1.0);
+    assert_eq(_md_is(an, one), 1, "a NaN valence passes the negative guard: 1.0");
+    assert_eq(_md_near(aj, f32_from(1.3), f32_from(0.000001)), 1, "and takes Joy's second arm: 1 + 0.2 + 0.1");
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&w);
+    bhv_personality_profile_drop(&jw);
+    bhv_personality_profile_drop(&cold);
+    bhv_personality_profile_drop(&ex);
+    bhv_personality_profile_drop(&neu);
+    bhv_personality_profile_drop(&calm);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_adaptive_baseline_new, test_adaptive_baseline_adapts, test_adaptive_baseline_recovery
+# rust src/mood/tests.rs: test_adaptive_baseline_serde
+fn adaptive(): i64 {
+    test_group("mood: test_adaptive_baseline_*");
+    var zero: f32 = f32_from(0.0);
+    var n: BhvMoodVector;
+    bhv_mood_vector_neutral(&n);
+    var ab: BhvAdaptiveBaseline;
+    bhv_adaptive_baseline_new(&ab, &n);
+    var d0: f32 = bhv_adaptive_baseline_drift(&ab);
+    assert_eq(_md_lt(d0, BHV_CORE_EPSILON), 1, "new: no drift");
+    var pos: BhvMoodVector;
+    bhv_mood_vector_neutral(&pos);
+    bhv_mood_vector_set(&pos, BHV_EMOTION_JOY, f32_from(0.8));
+    var k = 0;
+    while (k < 100) {
+        bhv_adaptive_baseline_adapt(&ab, &pos);
+        k = k + 1;
+    }
+    var cur: *BhvMoodVector = bhv_adaptive_baseline_current(&ab);
+    var cj: f32 = cur.joy;
+    var d1: f32 = bhv_adaptive_baseline_drift(&ab);
+    assert_eq(_md_lt(zero, cj) + _md_lt(zero, d1), 2, "toward a positive mood: joy and drift above 0");
+    var r: BhvAdaptiveBaseline;
+    bhv_adaptive_baseline_new(&r, &n);
+    var ra: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(&r);
+    ra.joy = 0.5;
+    k = 0;
+    while (k < 200) {
+        bhv_adaptive_baseline_adapt(&r, &n);
+        k = k + 1;
+    }
+    var rj: f32 = ra.joy;
+    var arj: f32 = _bhv_abs(rj);
+    assert_eq(_md_lt(arj, f32_from(0.1)), 1, "recovers toward core");
+    var sb = _md_sb();
+    var w = bhv_adaptive_baseline_to_json(sb, &ab);
+    var q: BhvAdaptiveBaseline;
+    var t, v = bhv_adaptive_baseline_from_json(load64(sb), w, &q);
+    var qa: f32 = q.adaptation_rate;
+    var aa: f32 = ab.adaptation_rate;
+    assert_eq(is_ok(t) + _md_near(qa, aa, BHV_CORE_EPSILON), 2, "serde: the rate back");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_mood_tone_guide_all_states, test_compose_mood_prompt, test_compose_mood_prompt_calm
+fn prompts(): i64 {
+    test_group("mood: test_mood_tone_guide_all_states, test_compose_mood_prompt*");
+    var full = 0;
+    var k = 0;
+    while (k < BHV_MOOD_STATE_COUNT) {
+        var g = bhv_mood_tone_guide(k);
+        if (g != 0 && strlen(g) > 0) { full = full + 1; }
+        k = k + 1;
+    }
+    assert_eq(full, 12, "every state has a tone guide");
+    assert_eq(bhv_mood_tone_guide(12), 0, "no member: 0");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    var sb = _md_sb();
+    var w = bhv_compose_mood_prompt(sb, &s);
+    assert_eq(w, bhv_sb_len(sb), "the length written");
+    assert_eq(_md_contains(sb, "## Current Mood:"), 1, "the heading");
+    assert_eq(_md_contains(sb, "euphoric") + _md_contains(sb, "content"), 1, "euphoric or content");
+    var c: BhvEmotionalState;
+    bhv_emotional_state_new(&c);
+    sb = _md_sb();
+    bhv_compose_mood_prompt(sb, &c);
+    var want = "## Current Mood: calm\n\nSpeak with measured tranquility. Be steady and reassuring.\n";
+    assert_eq(_md_text(sb, want), 1, "a new state: calm, byte for byte");
+    bhv_emotional_state_drop(&s);
+    bhv_emotional_state_drop(&c);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_action_tendency_positive, test_action_tendency_frustrated
+# rust src/mood/tests.rs: test_action_tendency_withdraw, test_action_tendency_neutral
+fn tendencies(): i64 {
+    test_group("mood: test_action_tendency_*");
+    var tenth: f32 = f32_from(0.1);
+    var t: BhvActionTendency;
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.5));
+    bhv_action_tendency(&t, &m);
+    var x: f32 = t.intensity;
+    assert_eq((t.kind == BHV_ACTION_TENDENCY_APPROACH) + _md_lt(tenth, x), 2, "joy and trust: Approach");
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_DOMINANCE, f32_from(0.5));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.6));
+    bhv_action_tendency(&t, &m);
+    x = t.intensity;
+    assert_eq((t.kind == BHV_ACTION_TENDENCY_CONFRONT) + _md_lt(tenth, x), 2, "frustrated: Confront");
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(-0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(-0.5));
+    bhv_action_tendency(&t, &m);
+    x = t.intensity;
+    assert_eq((t.kind == BHV_ACTION_TENDENCY_WITHDRAW) + _md_lt(tenth, x), 2, "sad and low: Withdraw");
+    bhv_mood_vector_neutral(&m);
+    bhv_action_tendency(&t, &m);
+    assert_eq(t.kind, BHV_ACTION_TENDENCY_NEUTRAL, "neutral: Neutral");
+    return 0;
+}
+
+# Cyrius: ActionTendency's `==` and JSON (ADR 009 row 6, ADR 011 Decision 3), max_by's tie rule, the readers leaving
+# *out untouched, and a baseline adapted toward its own current vector.
+fn tendency_owned(): i64 {
+    test_group("mood: ActionTendency's eq, JSON and ties; AdaptiveBaseline's aliasing");
+    var zero: f32 = f32_from(0.0);
+    var a: BhvActionTendency;
+    var b: BhvActionTendency;
+    a.kind = BHV_ACTION_TENDENCY_AVOID;
+    b.kind = BHV_ACTION_TENDENCY_AVOID;
+    a.intensity = zero;
+    var nz: f32 = -zero;
+    b.intensity = nz;
+    assert_eq(bhv_action_tendency_eq(&a, &b), 1, "-0.0 == 0.0");
+    var nan: f32 = _bhv_nan();
+    a.intensity = nan;
+    b.intensity = nan;
+    assert_eq(bhv_action_tendency_eq(&a, &b), 0, "NaN != NaN");
+    a.kind = BHV_ACTION_TENDENCY_NEUTRAL;
+    b.kind = BHV_ACTION_TENDENCY_NEUTRAL;
+    assert_eq(bhv_action_tendency_eq(&a, &b), 1, "Neutral == Neutral, whatever the unused field");
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.5));
+    var t: BhvActionTendency;
+    bhv_action_tendency(&t, &m);
+    assert_eq(t.kind, BHV_ACTION_TENDENCY_PROTECT, "approach == protect: the later, Protect");
+    var sb = _md_sb();
+    bhv_action_tendency_to_json(sb, &t);
+    assert_eq(_md_text(sb, "{\"Protect\":{\"intensity\":0.15}}"), 1, "a struct variant's JSON");
+    var q: BhvActionTendency;
+    var tq, vq = bhv_action_tendency_from_json(load64(sb), bhv_sb_len(sb), &q);
+    assert_eq(is_ok(tq) + bhv_action_tendency_eq(&q, &t), 2, "and back");
+    sb = _md_sb();
+    bhv_action_tendency_to_json(sb, &a);
+    assert_eq(_md_text(sb, "\"Neutral\""), 1, "Neutral's JSON");
+    a.kind = 6;
+    sb = _md_sb();
+    assert_eq(bhv_action_tendency_to_json(sb, &a) + bhv_sb_len(sb), 0 - 1, "a kind that is no member: -1, nothing");
+    q.kind = 77;
+    var tr, vr = bhv_action_tendency_from_json("\"Approach\"", 10, &q);
+    var got = is_ok(tr) * 10 + vr + (q.kind == 77);
+    assert_eq(got, BHV_ERR_DESERIALIZE + 1, "a bare struct variant refused, *out kept");
+    var ab: BhvAdaptiveBaseline;
+    var c: BhvMoodVector;
+    bhv_mood_vector_neutral(&c);
+    bhv_mood_vector_set(&c, BHV_EMOTION_JOY, f32_from(0.4));
+    bhv_adaptive_baseline_new(&ab, &c);
+    var cur: *BhvMoodVector = bhv_adaptive_baseline_current(&ab);
+    var cr: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(&ab);
+    assert_eq(cur == cr, 1, "current() is the adapted vector");
+    bhv_adaptive_baseline_adapt(&ab, cur);
+    var cj: f32 = cur.joy;
+    assert_eq(_md_is(cj, f32_from(0.4)), 1, "adapting toward itself at its core: unchanged");
+    bhv_adaptive_baseline_new(&ab, _bhv_adaptive_baseline_core_at(&ab));
+    var aj: f32 = cur.joy;
+    assert_eq(_md_is(aj, f32_from(0.4)), 1, "new from its own core");
+    ab.recovery_rate = 7.0;
+    var tb, vb = bhv_adaptive_baseline_from_json("{\"core\":[0,0,0,0,0,0]}", 22, &ab);
+    var rr: f32 = ab.recovery_rate;
+    assert_eq(is_ok(tb) + _md_is(rr, f32_from(7.0)), 1, "a refused baseline leaves *out as it was");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -1969,6 +2310,12 @@ fn main(): i64 {
     memory_bank();
     memory_audits();
     memory_owned();
+    trait_influence();
+    derived_baselines();
+    adaptive();
+    prompts();
+    tendencies();
+    tendency_owned();
     return assert_summary();
 }
 

@@ -1387,6 +1387,22 @@ fn _par_mood_doc(fp, fl): i64 {
         var t1, v1 = bhv_emotion_from_json(text, n);
         return _par_unit_read(t1, v1, "Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT);
     }
+    if (_par_eq(fp, fl, "ActionTendency::from_json") == 1) {
+        var at: BhvActionTendency;
+        var ta, va = bhv_action_tendency_from_json(text, n, &at);
+        var ra = _par_json_verdict(ta, va);
+        if (ra == 1) { return _par_got_tendency(&at); }
+        if (ra < 0) { return ra; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AdaptiveBaseline::from_json") == 1) {
+        var ab: BhvAdaptiveBaseline;
+        var tb, vb = bhv_adaptive_baseline_from_json(text, n, &ab);
+        var rb = _par_json_verdict(tb, vb);
+        if (rb == 1) { return _par_got_ab(&ab); }
+        if (rb < 0) { return rb; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "MoodState::from_json") == 1) {
         var t2, v2 = bhv_mood_state_from_json(text, n);
         return _par_unit_read(t2, v2, "MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
@@ -2221,9 +2237,145 @@ fn _par_contagion(fp, fl): i64 {
     return 0;
 }
 
+# Reads an AdaptiveBaseline's 14 tokens from input token k (core, adapted, the two rates) into *b. 1; -1 when one is no
+# `g:` token.
+fn _par_ab_in(k, b: *BhvAdaptiveBaseline): i64 {
+    if (_par_mood_in(k, _bhv_adaptive_baseline_core_at(b)) < 0) { return 0 - 1; }
+    if (_par_mood_in(k + 6, _bhv_adaptive_baseline_adapted_at(b)) < 0) { return 0 - 1; }
+    if (k + 14 > _par_in_n) { return 0 - 1; }
+    var ar: f32 = _par_in(k + 12);
+    var rr: f32 = _par_in(k + 13);
+    b.adaptation_rate = ar;
+    b.recovery_rate = rr;
+    return 1;
+}
+
+# Appends an AdaptiveBaseline as its 14 `g:` results. 1.
+fn _par_got_ab(b: *BhvAdaptiveBaseline): i64 {
+    _par_got_mood(_bhv_adaptive_baseline_core_at(b));
+    _par_got_mood(_bhv_adaptive_baseline_adapted_at(b));
+    var ar: f32 = b.adaptation_rate;
+    var rr: f32 = b.recovery_rate;
+    _par_got_g(ar);
+    _par_got_g(rr);
+    return 1;
+}
+
+# Appends an ActionTendency: `e:ActionTendency.<Kind>`, then its intensity `g:` unless Neutral. 1; -1 for no kind.
+fn _par_got_tendency(t: *BhvActionTendency): i64 {
+    var r = _par_got_variant("ActionTendency", _bhv_action_tendency_names(), BHV_ACTION_TENDENCY_COUNT, t.kind);
+    if (r < 0) { return r; }
+    if (t.kind != BHV_ACTION_TENDENCY_NEUTRAL) {
+        var x: f32 = t.intensity;
+        _par_got_g(x);
+    }
+    return 1;
+}
+
+# Reads an ActionTendency's `i:` kind and `g:` intensity from input token k into *t. Returns 1.
+fn _par_tendency_in(k, t: *BhvActionTendency): i64 {
+    t.kind = _par_in(k);
+    var x: f32 = _par_in(k + 1);
+    t.intensity = x;
+    return 1;
+}
+
+# Part 6's rows (baseline.rs, prompt.rs; M3): a profile, a vector, an AdaptiveBaseline, a tendency.
+fn _par_baseline(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "mood_tone_guide") == 1) {
+        var gd = bhv_mood_tone_guide(_par_in(0));
+        if (gd == 0) { return 0 - 1; }
+        return _par_got_sb(sb, _bhv_sb_cstr(sb, gd));
+    }
+    var prof = _par_eq(fp, fl, "derive_mood_baseline") + _par_eq(fp, fl, "emotion_amplifier");
+    if (prof == 1) {
+        var pp: BhvPersonalityProfile;
+        var nx = _par_profile_in(0, &pp);
+        if (nx < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "derive_mood_baseline") == 1) {
+            var bm: BhvMoodVector;
+            bhv_derive_mood_baseline(&bm, &pp);
+            bhv_personality_profile_drop(&pp);
+            return _par_got_mood(&bm);
+        }
+        var val: f32 = _par_in(nx + 1);
+        var amp: f32 = bhv_emotion_amplifier(&pp, _par_in(nx), val);
+        bhv_personality_profile_drop(&pp);
+        _par_got_g(amp);
+        return 1;
+    }
+    var t: BhvActionTendency;
+    if (_par_eq(fp, fl, "ActionTendency::to_json") == 1) {
+        _par_tendency_in(0, &t);
+        return _par_got_sb(sb, bhv_action_tendency_to_json(sb, &t));
+    }
+    if (_par_eq(fp, fl, "ActionTendency::eq") == 1) {
+        var u: BhvActionTendency;
+        _par_tendency_in(0, &t);
+        _par_tendency_in(2, &u);
+        _par_got_i(bhv_action_tendency_eq(&t, &u));
+        return 1;
+    }
+    var ab: BhvAdaptiveBaseline;
+    var m: BhvMoodVector;
+    if (_par_eq(fp, fl, "AdaptiveBaseline::new") == 1) {
+        if (_par_mood_in(0, &m) < 0) { return 0 - 1; }
+        bhv_adaptive_baseline_new(&ab, &m);
+        return _par_got_ab(&ab);
+    }
+    if (_par_starts(fp, fl, "AdaptiveBaseline::") == 1) {
+        if (_par_ab_in(0, &ab) < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "AdaptiveBaseline::drift") == 1) {
+            var dr: f32 = bhv_adaptive_baseline_drift(&ab);
+            _par_got_g(dr);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "AdaptiveBaseline::to_json") == 1) {
+            return _par_got_sb(sb, bhv_adaptive_baseline_to_json(sb, &ab));
+        }
+        if (_par_mood_in(14, &m) < 0) { return 0 - 1; }
+        var times = 1;
+        if (_par_eq(fp, fl, "AdaptiveBaseline::adapt_n") == 1) { times = _par_in(20); }
+        var k = 0;
+        while (k < times) {
+            bhv_adaptive_baseline_adapt(&ab, &m);
+            k = k + 1;
+        }
+        return _par_got_ab(&ab);
+    }
+    if (_par_eq(fp, fl, "compose_mood_prompt") == 1) {
+        var s: BhvEmotionalState;
+        var z: BhvMoodVector;
+        var t0: BhvTime;
+        bhv_mood_vector_neutral(&z);
+        t0.secs = 0;
+        t0.nanos = 0;
+        _bhv_emotional_state_init(&s, &z, &t0);
+        if (_par_mood_in(0, _bhv_emotional_state_mood_at(&s)) < 0) { return 0 - 1; }
+        return _par_got_sb(sb, bhv_compose_mood_prompt(sb, &s));
+    }
+    if (_par_mood_in(0, &m) < 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "mood_trait_influence") == 1) {
+        var inf: f32 = bhv_mood_trait_influence(&m, _par_in(6));
+        _par_got_g(inf);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "action_tendency") == 1) {
+        bhv_action_tendency(&t, &m);
+        return _par_got_tendency(&t);
+    }
+    return 0;
+}
+
 # `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
 fn _par_mood(fp, fl): i64 {
     var doc = _par_sig("s");
+    var part6 = _par_starts(fp, fl, "AdaptiveBaseline::") + _par_starts(fp, fl, "ActionTendency::");
+    part6 = part6 + _par_eq(fp, fl, "emotion_amplifier") + _par_eq(fp, fl, "mood_trait_influence");
+    part6 = part6 + _par_eq(fp, fl, "derive_mood_baseline") + _par_eq(fp, fl, "mood_tone_guide");
+    part6 = part6 + _par_eq(fp, fl, "compose_mood_prompt") + _par_eq(fp, fl, "action_tendency");
+    if (part6 == 1 && doc == 0) { return _par_baseline(fp, fl); }
     if (_par_starts(fp, fl, "EmotionalMemoryBank::") == 1 && doc == 0) { return _par_bank(fp, fl); }
     var part5 = _par_starts(fp, fl, "ContagionParams::") + _par_starts(fp, fl, "DampedResponse::");
     part5 = part5 + _par_eq(fp, fl, "compute_contagion") + _par_eq(fp, fl, "group_mood");

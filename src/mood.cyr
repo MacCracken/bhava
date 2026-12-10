@@ -2300,3 +2300,535 @@ fn bhv_damped_response_to_json(sb, d: *BhvDampedResponse): i64 {
 fn bhv_damped_response_from_json(text, len, out: *BhvDampedResponse): Result {
     return _bhv_fields_from_json(text, len, out, 4, _bhv_damped_names());
 }
+
+# ── baselines (mood/baseline.rs; M3 part 6) ──
+
+# Rust's `AdaptiveBaseline` (mood/baseline.rs:287), the hedonic treadmill: `core`, the trait-derived baseline, never
+# changes; `adapted` drifts toward recent moods and recovers toward core. The rates are any f32, as 2.1.0 holds them
+# (each use clamps to [0, 1], a NaN 0.0: blend).
+struct BhvAdaptiveBaseline {
+    core: BhvMoodVector;
+    adapted: BhvMoodVector;
+    adaptation_rate: f32;
+    recovery_rate: f32;
+}
+
+# Rust's `ActionTendency` (mood/prompt.rs:56) as a kind and its field (ADR 009 row 6): `kind` a BHV_ACTION_TENDENCY_*
+# member; `intensity` the struct variants' one field, 0.0 for Neutral, which has none.
+struct BhvActionTendency {
+    kind: i64;
+    intensity: f32;
+}
+
+# Rust's `emotion_amplifier(profile, emotion, stimulus_valence)` (mood/baseline.rs:17): a stimulus multiplier from the
+# normalized levels. The match's arms in order, their guards included: Frustration or Arousal with a valence below 0.0
+# `-patience * 0.3 - confidence * 0.2 + skepticism * 0.1`; Trust `empathy * 0.3 - skepticism * 0.2`; Joy above 0.0
+# `empathy * 0.2`, else Joy `-patience * 0.2 - confidence * 0.1`; Interest `curiosity * 0.3`; any other 0.0 (a NaN
+# valence passes no guard). Returns the bits of `(1.0 + modifier).clamp(0.5, 2.0)`.
+#must_use
+fn bhv_emotion_amplifier(p: *BhvPersonalityProfile, e, valence: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("emotion_amplifier", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var pa: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_PATIENCE)];
+    var co: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CONFIDENCE)];
+    var em: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_EMPATHY)];
+    var sk: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_SKEPTICISM)];
+    var zero: f32 = f32_from(0.0);
+    var md: f32 = f32_from(0.0);
+    var neg = 0;
+    if (valence < zero) { neg = 1; }
+    var pos = 0;
+    if (valence > zero) { pos = 1; }
+    if ((e == BHV_EMOTION_FRUSTRATION || e == BHV_EMOTION_AROUSAL) && neg == 1) {
+        md = -pa * f32_from(0.3) - co * f32_from(0.2) + sk * f32_from(0.1);
+    } elif (e == BHV_EMOTION_TRUST) {
+        md = em * f32_from(0.3) - sk * f32_from(0.2);
+    } elif (e == BHV_EMOTION_JOY && pos == 1) {
+        md = em * f32_from(0.2);
+    } elif (e == BHV_EMOTION_JOY) {
+        md = -pa * f32_from(0.2) - co * f32_from(0.1);
+    } elif (e == BHV_EMOTION_INTEREST) {
+        var cu: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CURIOSITY)];
+        md = cu * f32_from(0.3);
+    }
+    var r: f32 = f32_from(1.0) + md;
+    var lo: f32 = f32_from(0.5);
+    var hi: f32 = f32_from(2.0);
+    var c: f32 = _bhv_clamp(r, lo, hi);
+    return c;
+}
+
+# Rust's `mood_trait_influence(mood, trait_kind)` (mood/baseline.rs:59): the kind's weighted sum of the mood's
+# dimensions, left to right as 2.1.0 writes it, clamped to [-1, 1] (a NaN stays NaN). Returns the bits; +0.0 for a kind
+# that is no member.
+#must_use
+fn bhv_mood_trait_influence(m: *BhvMoodVector, k): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("mood_trait_influence", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var jo: f32 = m.joy;
+    var ar: f32 = m.arousal;
+    var dm: f32 = m.dominance;
+    var tr: f32 = m.trust;
+    var it: f32 = m.interest;
+    var fr: f32 = m.frustration;
+    var r: f32 = f32_from(0.0);
+    match k {
+        BHV_TRAIT_KIND_DIRECTNESS => { r = fr * f32_from(0.5) + dm * f32_from(0.3); }
+        BHV_TRAIT_KIND_WARMTH => { r = jo * f32_from(0.4) + tr * f32_from(0.3); }
+        BHV_TRAIT_KIND_PATIENCE => { r = -fr * f32_from(0.5) - ar * f32_from(0.3); }
+        BHV_TRAIT_KIND_CONFIDENCE => { r = dm * f32_from(0.4) + jo * f32_from(0.2); }
+        BHV_TRAIT_KIND_HUMOR => { r = jo * f32_from(0.4) - fr * f32_from(0.3); }
+        BHV_TRAIT_KIND_EMPATHY => { r = tr * f32_from(0.3) + jo * f32_from(0.2); }
+        BHV_TRAIT_KIND_CURIOSITY => { r = it * f32_from(0.5) + ar * f32_from(0.2); }
+        BHV_TRAIT_KIND_CREATIVITY => { r = it * f32_from(0.3) + ar * f32_from(0.2) + jo * f32_from(0.2); }
+        BHV_TRAIT_KIND_FORMALITY => { r = -ar * f32_from(0.3) - fr * f32_from(0.2); }
+        BHV_TRAIT_KIND_VERBOSITY => { r = ar * f32_from(0.3) + it * f32_from(0.2); }
+        BHV_TRAIT_KIND_RISK_TOLERANCE => { r = dm * f32_from(0.3) + ar * f32_from(0.2) - fr * f32_from(0.2); }
+        BHV_TRAIT_KIND_SKEPTICISM => { r = -tr * f32_from(0.4) + fr * f32_from(0.2); }
+        BHV_TRAIT_KIND_AUTONOMY => { r = dm * f32_from(0.4) + ar * f32_from(0.2); }
+        BHV_TRAIT_KIND_PEDAGOGY => { r = it * f32_from(0.3) + jo * f32_from(0.2) - fr * f32_from(0.2); }
+        BHV_TRAIT_KIND_PRECISION => { r = -ar * f32_from(0.3) + dm * f32_from(0.2); }
+        _ => { return r; }
+    }
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _bhv_clamp(r, lo, hi);
+    return c;
+}
+
+# trait_mood_modifier's table (mood/baseline.rs:95–181, ported from SecureYeoman's TRAIT_VALUE_MODIFIERS): a level's
+# (valence, arousal) at kind * BHV_TRAIT_LEVEL_COUNT + level, Rust's f32 literals, filled once before the program's
+# first statement and never written again; Balanced's arm, `(_, TL::Balanced) => (0.0, 0.0)`, is every kind's.
+var _bhv_trait_mood_v: f32[75];
+var _bhv_trait_mood_a: f32[75];
+
+# One arm of trait_mood_modifier: kind k at level l contributes (v, a). Returns 0.
+fn _bhv_trait_mood_arm(k, l, v: f32, a: f32): i64 {
+    _bhv_trait_mood_v[k * BHV_TRAIT_LEVEL_COUNT + l] = v;
+    _bhv_trait_mood_a[k * BHV_TRAIT_LEVEL_COUNT + l] = a;
+    return 0;
+}
+
+# Fills _bhv_trait_mood_v and _bhv_trait_mood_a, the arms in the source's order. Returns 1.
+fn _bhv_trait_mood_fill(): i64 {
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        _bhv_trait_mood_arm(k, BHV_TRAIT_LEVEL_BALANCED, f32_from(0.0), f32_from(0.0));
+        k = k + 1;
+    }
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.05), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_LOW, f32_from(0.05), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_HIGH, f32_from(-0.05), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(-0.05), f32_from(-0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.1), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_LOW, f32_from(-0.05), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH, f32_from(0.15), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.2), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.25), f32_from(-0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOW, f32_from(-0.1), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH, f32_from(0.2), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.3), f32_from(0.2));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.15), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_LOW, f32_from(-0.05), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.1), f32_from(0.0));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.15), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.1), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_LOW, f32_from(-0.05), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_HIGH, f32_from(0.1), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.15), f32_from(-0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.15), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_LOW, f32_from(-0.05), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGH, f32_from(0.1), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.15), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.05), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.1), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.15), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_RISK_TOLERANCE, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.1), f32_from(-0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_RISK_TOLERANCE, BHV_TRAIT_LEVEL_LOW, f32_from(-0.05), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_RISK_TOLERANCE, BHV_TRAIT_LEVEL_HIGH, f32_from(0.05), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_RISK_TOLERANCE, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.1), f32_from(0.2));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.05), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.1), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.15), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_VERBOSITY, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_VERBOSITY, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.02));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_VERBOSITY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.0), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_VERBOSITY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.0), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.02));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_HIGH, f32_from(0.0), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_HIGHEST, f32_from(-0.05), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.05), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_LOW, f32_from(0.02), f32_from(-0.02));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGH, f32_from(-0.05), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGHEST, f32_from(-0.1), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_AUTONOMY, BHV_TRAIT_LEVEL_LOWEST, f32_from(-0.05), f32_from(-0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_AUTONOMY, BHV_TRAIT_LEVEL_LOW, f32_from(-0.02), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_AUTONOMY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.05), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_AUTONOMY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.1), f32_from(0.15));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PEDAGOGY, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PEDAGOGY, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.02));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PEDAGOGY, BHV_TRAIT_LEVEL_HIGH, f32_from(0.05), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PEDAGOGY, BHV_TRAIT_LEVEL_HIGHEST, f32_from(0.1), f32_from(0.1));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_LOWEST, f32_from(0.0), f32_from(-0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_LOW, f32_from(0.0), f32_from(-0.02));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_HIGH, f32_from(-0.02), f32_from(0.05));
+    _bhv_trait_mood_arm(BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_HIGHEST, f32_from(-0.05), f32_from(0.1));
+    return 1;
+}
+
+var _bhv_trait_mood_ready = _bhv_trait_mood_fill();
+
+# Rust's private `compute_compound_effects(profile)` (mood/baseline.rs:232) over the packed levels w: (valence,
+# arousal) from 0.0, each emergent pair that holds adding its steps, in the source's order (playful, nurturing,
+# mentoring, driven, guarded, anxious, investigative), into out[0] and out[1]. Returns 0.
+fn _bhv_mood_compound_effects(w, out: *f32): i64 {
+    var wa = _bhv_profile_level(w, BHV_TRAIT_KIND_WARMTH);
+    var hu = _bhv_profile_level(w, BHV_TRAIT_KIND_HUMOR);
+    var em = _bhv_profile_level(w, BHV_TRAIT_KIND_EMPATHY);
+    var pa = _bhv_profile_level(w, BHV_TRAIT_KIND_PATIENCE);
+    var pe = _bhv_profile_level(w, BHV_TRAIT_KIND_PEDAGOGY);
+    var co = _bhv_profile_level(w, BHV_TRAIT_KIND_CONFIDENCE);
+    var au = _bhv_profile_level(w, BHV_TRAIT_KIND_AUTONOMY);
+    var sk = _bhv_profile_level(w, BHV_TRAIT_KIND_SKEPTICISM);
+    var ri = _bhv_profile_level(w, BHV_TRAIT_KIND_RISK_TOLERANCE);
+    var cu = _bhv_profile_level(w, BHV_TRAIT_KIND_CURIOSITY);
+    var pr = _bhv_profile_level(w, BHV_TRAIT_KIND_PRECISION);
+    var hi = BHV_TRAIT_LEVEL_HIGH;
+    var lo = BHV_TRAIT_LEVEL_LOW;
+    var v: f32 = f32_from(0.0);
+    var a: f32 = f32_from(0.0);
+    if (wa >= hi && hu >= hi) {
+        v = v + f32_from(0.1);
+        a = a + f32_from(0.1);
+    }
+    if (wa >= hi && em >= hi) {
+        v = v + f32_from(0.1);
+        a = a - f32_from(0.05);
+    }
+    if (pa >= hi && pe >= hi) {
+        v = v + f32_from(0.1);
+        a = a - f32_from(0.1);
+    }
+    if (co >= hi && au >= hi) {
+        v = v + f32_from(0.05);
+        a = a + f32_from(0.15);
+    }
+    if (sk >= hi && wa <= lo) {
+        v = v - f32_from(0.1);
+        a = a + f32_from(0.05);
+    }
+    if (co <= lo && ri <= lo) {
+        v = v - f32_from(0.15);
+        a = a + f32_from(0.1);
+    }
+    if (cu >= hi && pr >= hi) {
+        v = v + f32_from(0.05);
+        a = a + f32_from(0.05);
+    }
+    out[0] = v;
+    out[1] = a;
+    return 0;
+}
+
+# Rust's `derive_mood_baseline(profile)` (mood/baseline.rs:196): each kind's (valence, arousal) at its level summed from
+# 0.0 in `TraitKind::ALL`'s order, over the kind count (`TraitKind::COUNT` converted, _bhv_of_int), clamped to
+# [-1, 1]; the compound effects added and clamped again. Into *out: a neutral vector with joy the valence and arousal
+# the arousal. Returns 0.
+fn bhv_derive_mood_baseline(out: *BhvMoodVector, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("derive_mood_baseline", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var tv: f32 = f32_from(0.0);
+    var ta: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var l = _bhv_profile_level(w, k);
+        if (l <= BHV_TRAIT_LEVEL_HIGHEST) {
+            var mv: f32 = _bhv_trait_mood_v[k * BHV_TRAIT_LEVEL_COUNT + l];
+            var ma: f32 = _bhv_trait_mood_a[k * BHV_TRAIT_LEVEL_COUNT + l];
+            tv = tv + mv;
+            ta = ta + ma;
+        }
+        k = k + 1;
+    }
+    var count: f32 = _bhv_of_int(BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var qv: f32 = tv / count;
+    var qa: f32 = ta / count;
+    var bv: f32 = _bhv_clamp(qv, lo, hi);
+    var ba: f32 = _bhv_clamp(qa, lo, hi);
+    var ce: f32[2];
+    _bhv_mood_compound_effects(w, &ce);
+    var cv: f32 = ce[0];
+    var ca: f32 = ce[1];
+    var sv: f32 = bv + cv;
+    var sa: f32 = ba + ca;
+    var fv: f32 = _bhv_clamp(sv, lo, hi);
+    var fa: f32 = _bhv_clamp(sa, lo, hi);
+    bhv_mood_vector_neutral(out);
+    out.joy = fv;
+    out.arousal = fa;
+    return 0;
+}
+
+# ── AdaptiveBaseline ──
+
+# Rust's `AdaptiveBaseline::new(core)` (mood/baseline.rs:303): core and adapted both the vector, adaptation_rate 0.01,
+# recovery_rate 0.05. core is read first, so it may be one of *out's vectors. Returns 0.
+fn bhv_adaptive_baseline_new(out: *BhvAdaptiveBaseline, core: *BhvMoodVector): i64 {
+    var c: BhvMoodVector;
+    _bhv_copy_words(&c, core, sizeof(BhvMoodVector));
+    _bhv_copy_words(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
+    _bhv_copy_words(_bhv_adaptive_baseline_adapted_at(out), &c, sizeof(BhvMoodVector));
+    out.adaptation_rate = 0.01;
+    out.recovery_rate = 0.05;
+    return 0;
+}
+
+# Rust's `b.adapt(recent_mood)` (mood/baseline.rs:316): adapted blended toward the recent mood by adaptation_rate, then
+# toward core by recovery_rate. The recent mood may be one of *b's vectors (each blend reads a dimension before it
+# writes it). Returns 0.
+fn bhv_adaptive_baseline_adapt(b: *BhvAdaptiveBaseline, recent: *BhvMoodVector): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("adapt", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ad: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(b);
+    var ar: f32 = b.adaptation_rate;
+    var rr: f32 = b.recovery_rate;
+    bhv_mood_vector_blend(ad, ad, recent, ar);
+    bhv_mood_vector_blend(ad, ad, _bhv_adaptive_baseline_core_at(b), rr);
+    return 0;
+}
+
+# Rust's `b.current()` (mood/baseline.rs:325): the effective baseline, *b's adapted vector (borrowed: it lives in *b).
+#must_use
+fn bhv_adaptive_baseline_current(b: *BhvAdaptiveBaseline): *BhvMoodVector {
+    return _bhv_adaptive_baseline_adapted_at(b);
+}
+
+# Rust's `b.drift()` (mood/baseline.rs:332): how far adapted has drifted from core, the square root of the six squared
+# differences summed left to right. Returns the bits.
+#must_use
+fn bhv_adaptive_baseline_drift(b: *BhvAdaptiveBaseline): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("drift", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var c: *f32 = _bhv_adaptive_baseline_core_at(b);
+    var a: *f32 = _bhv_adaptive_baseline_adapted_at(b);
+    var a0: f32 = a[0];
+    var c0: f32 = c[0];
+    var d: f32 = a0 - c0;
+    var s: f32 = d * d;
+    var k = 1;
+    while (k < BHV_EMOTION_COUNT) {
+        var ak: f32 = a[k];
+        var ck: f32 = c[k];
+        var dk: f32 = ak - ck;
+        s = s + dk * dk;
+        k = k + 1;
+    }
+    var r: f32 = _bhv_sqrt(s);
+    return r;
+}
+
+# Rust's `serde_json::to_string(&b)`: `{"core":…,"adapted":…,"adaptation_rate":…,"recovery_rate":…}`, each vector as
+# MoodVector writes it. Returns the whole length.
+fn bhv_adaptive_baseline_to_json(sb, b: *BhvAdaptiveBaseline): i64 {
+    var w = _bhv_sb_fit(sb, "{\"core\":", 8);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_adaptive_baseline_core_at(b));
+    w = w + _bhv_sb_fit(sb, ",\"adapted\":", 11);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_adaptive_baseline_adapted_at(b));
+    w = w + _bhv_sb_fit(sb, ",\"adaptation_rate\":", 19);
+    var ar: f32 = b.adaptation_rate;
+    w = w + _bhv_jw_num(sb, ar);
+    w = w + _bhv_sb_fit(sb, ",\"recovery_rate\":", 17);
+    var rr: f32 = b.recovery_rate;
+    w = w + _bhv_jw_num(sb, rr);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<AdaptiveBaseline>(text)`: serde's derive, all four fields required, each vector as
+# MoodVector reads it (sanitized), each rate a number (the binary32 nearest it, as it is). Ok(0) with *out filled, every
+# field read before any is stored; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_adaptive_baseline_from_json(text, len, out: *BhvAdaptiveBaseline): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var slots[32];
+        var c: BhvMoodVector;
+        var a: BhvMoodVector;
+        var rb: f32[2];
+        var v = _bhv_json_root(&doc);
+        var ok = _bhv_jr_struct(v, "core\0adapted\0adaptation_rate\0recovery_rate\0", 4, &slots);
+        if (ok == 1) { ok = _bhv_jr_mood_vector(&doc, load64(&slots), &c); }
+        if (ok == 1) { ok = _bhv_jr_mood_vector(&doc, load64(&slots + 8), &a); }
+        if (ok == 1) { ok = _bhv_jr_num(&doc, load64(&slots + 16), &rb); }
+        if (ok == 1) { ok = _bhv_jr_num(&doc, load64(&slots + 24), &rb + sizeof(f32)); }
+        if (ok == 1) {
+            _bhv_copy_words(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
+            _bhv_copy_words(_bhv_adaptive_baseline_adapted_at(out), &a, sizeof(BhvMoodVector));
+            var r0: f32 = rb[0];
+            var r1: f32 = rb[1];
+            out.adaptation_rate = r0;
+            out.recovery_rate = r1;
+        } else {
+            e = BHV_ERR_DESERIALIZE;
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── the mood prompt (mood/prompt.rs) ──
+
+# Rust's `compose_mood_prompt(state)` (mood/prompt.rs:42): `format!("## Current Mood: {}\n\n{}\n", mood_state, guide)`
+# of the state's classify() and its tone guide, appended to builder sb. Returns its length.
+fn bhv_compose_mood_prompt(sb, s: *BhvEmotionalState): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_mood_prompt", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var st = bhv_emotional_state_classify(s);
+    var w = _bhv_sb_fit(sb, "## Current Mood: ", 17);
+    w = w + bhv_mood_state_display(sb, st);
+    w = w + _bhv_sb_fit(sb, "\n\n", 2);
+    w = w + _bhv_sb_cstr(sb, bhv_mood_tone_guide(st));
+    return w + _bhv_sb_byte(sb, 10);
+}
+
+# Rust's `action_tendency(mood)` (mood/prompt.rs:74): five candidates, each `.max(0.0)` (a NaN gives 0.0): approach
+# `joy * 0.5 + trust * 0.3 + arousal * 0.2`, avoid `-trust * 0.4 - dominance * 0.3 + arousal * 0.2`, confront
+# `frustration * 0.4 + dominance * 0.3 + arousal * 0.3`, withdraw `-joy * 0.4 - arousal * 0.3 - dominance * 0.2`,
+# protect `trust * 0.3 + dominance * 0.4 - frustration * 0.2`. The greatest wins as `Iterator::max_by` picks it, a later
+# candidate that compares equal replacing the one before; Neutral when it is below 0.1. Into *out. Returns 0.
+fn bhv_action_tendency(out: *BhvActionTendency, m: *BhvMoodVector): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("action_tendency", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var jo: f32 = m.joy;
+    var ar: f32 = m.arousal;
+    var dm: f32 = m.dominance;
+    var tr: f32 = m.trust;
+    var fr: f32 = m.frustration;
+    var zero: f32 = f32_from(0.0);
+    var c: f32[5];
+    var x0: f32 = jo * f32_from(0.5) + tr * f32_from(0.3) + ar * f32_from(0.2);
+    var x1: f32 = -tr * f32_from(0.4) - dm * f32_from(0.3) + ar * f32_from(0.2);
+    var x2: f32 = fr * f32_from(0.4) + dm * f32_from(0.3) + ar * f32_from(0.3);
+    var x3: f32 = -jo * f32_from(0.4) - ar * f32_from(0.3) - dm * f32_from(0.2);
+    var x4: f32 = tr * f32_from(0.3) + dm * f32_from(0.4) - fr * f32_from(0.2);
+    var m0: f32 = _bhv_max(x0, zero);
+    var m1: f32 = _bhv_max(x1, zero);
+    var m2: f32 = _bhv_max(x2, zero);
+    var m3: f32 = _bhv_max(x3, zero);
+    var m4: f32 = _bhv_max(x4, zero);
+    c[0] = m0;
+    c[1] = m1;
+    c[2] = m2;
+    c[3] = m3;
+    c[4] = m4;
+    var best = 0;
+    var bv: f32 = c[0];
+    var k = 1;
+    while (k < 5) {
+        var y: f32 = c[k];
+        var keep = 0;
+        if (bv > y) { keep = 1; }
+        if (keep == 0) {
+            best = k;
+            bv = y;
+        }
+        k = k + 1;
+    }
+    var tenth: f32 = f32_from(0.1);
+    if (bv < tenth) {
+        out.kind = BHV_ACTION_TENDENCY_NEUTRAL;
+        out.intensity = zero;
+        return 0;
+    }
+    out.kind = BHV_ACTION_TENDENCY_APPROACH + best;
+    out.intensity = bv;
+    return 0;
+}
+
+# Rust's derived `a == b`: the same kind, and for a struct variant the same intensity (f32 `==`: NaN equals nothing,
+# -0.0 equals 0.0). 1 or 0.
+#must_use
+fn bhv_action_tendency_eq(a: *BhvActionTendency, b: *BhvActionTendency): i64 {
+    if (a.kind != b.kind) { return 0; }
+    if (a.kind == BHV_ACTION_TENDENCY_NEUTRAL) { return 1; }
+    var x: f32 = a.intensity;
+    var y: f32 = b.intensity;
+    if (x == y) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&t)`, externally tagged: `"Neutral"`, else `{"Approach":{"intensity":0.5}}`. Returns
+# its length; -1, writing nothing, for a kind that is no member.
+fn bhv_action_tendency_to_json(sb, t: *BhvActionTendency): i64 {
+    var names = _bhv_action_tendency_names();
+    if (t.kind == BHV_ACTION_TENDENCY_NEUTRAL) {
+        return _bhv_jw_variant(sb, names, BHV_ACTION_TENDENCY_COUNT, t.kind);
+    }
+    var name = _bhv_name_at(names, BHV_ACTION_TENDENCY_COUNT, t.kind);
+    if (name == 0) { return 0 - 1; }
+    var w = _bhv_sb_byte(sb, 123);
+    w = w + _bhv_jw_key(sb, name, 1);
+    w = w + _bhv_sb_fit(sb, "{\"intensity\":", 13);
+    var x: f32 = t.intensity;
+    w = w + _bhv_jw_num(sb, x);
+    return w + _bhv_sb_fit(sb, "}}", 2);
+}
+
+# An ActionTendency node as serde's derive reads it (ADR 011 Decision 3): Neutral as `"Neutral"` or `{"Neutral":null}`;
+# a struct variant as the one-member object `{"Name":…}` whose value is the struct {intensity} (by name or as a
+# one-number array). A struct variant's bare name or null payload, and any payload on Neutral but null, are refused.
+# Into *out: 1, or 0 with *out untouched.
+fn _bhv_jr_action_tendency(doc, v, out: *BhvActionTendency): i64 {
+    var names = _bhv_action_tendency_names();
+    var kw[8];
+    var zero: f32 = f32_from(0.0);
+    if (_bhv_jr_unit(v, names, BHV_ACTION_TENDENCY_COUNT, &kw) == 1) {
+        if (load64(&kw) != BHV_ACTION_TENDENCY_NEUTRAL) { return 0; }
+        out.kind = BHV_ACTION_TENDENCY_NEUTRAL;
+        out.intensity = zero;
+        return 1;
+    }
+    var pv[8];
+    if (_bhv_jr_newtype(v, names, BHV_ACTION_TENDENCY_COUNT, &kw, &pv) == 0) { return 0; }
+    if (load64(&kw) == BHV_ACTION_TENDENCY_NEUTRAL) { return 0; }
+    var xb: f32[2];
+    if (_bhv_jr_fields(doc, load64(&pv), &xb, 1, "intensity\0") == 0) { return 0; }
+    out.kind = load64(&kw);
+    var x: f32 = xb[0];
+    out.intensity = x;
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<ActionTendency>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_action_tendency_from_json(text, len, out: *BhvActionTendency): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_action_tendency(&doc, _bhv_json_root(&doc), out) == 0) {
+        e = BHV_ERR_DESERIALIZE;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}

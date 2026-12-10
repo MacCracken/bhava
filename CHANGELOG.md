@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 6, the baselines and the mood prompt; M3 done** (2026-12-10) — `src/mood.cyr`:
+  `bhv_emotion_amplifier`, `bhv_mood_trait_influence`, `bhv_derive_mood_baseline` (trait_mood_modifier's 60 arms as two
+  binary32 tables, the compound effects in the source's order); `BhvAdaptiveBaseline` (`new`, `adapt`, `current`,
+  `drift`, JSON both ways); `bhv_compose_mood_prompt`; `BhvActionTendency`, the port's first data enum, a kind and its
+  intensity (ADR 009 row 6), with `bhv_action_tendency` (Rust's `max_by` keeps a later candidate that compares equal),
+  `==` and its externally tagged JSON both ways (`"Neutral"`, `{"Approach":{"intensity":0.5}}`; ADR 011 Decision 3).
+  `src/mood_shared.cyr`: `bhv_mood_tone_guide`, the `BHV_ACTION_TENDENCY_*` kinds. 6,308 rows (220,195 in all); the
+  last 26 mood tests (320 ported, none waiting); the fuzz harness reads both new types; the last 6 bench twins (23 of
+  23). surface_parity maps a data enum and mood/mod.rs's re-exports. M3's 144 tests, 23 benches and ten modules are all
+  ported.
 - **port: M3 part 5, the memory bank, contagion and damping** (2026-12-10) — `src/mood.cyr`: `BhvEmotionalMemory` and
   `BhvEmotionalMemoryBank` (`new`, `default`, `record` with its overwrite and its eviction of the weakest by
   `total_cmp`, `recall`, `recall_biased`, `recall_congruent`, `decay`, `len`, `is_empty`, `clone`, `drop`, the JSON both

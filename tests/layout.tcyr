@@ -407,6 +407,84 @@ fn main(): i64 {
     var v22_4: f32 = f32_from(4.5);
     p22.omega = v22_4;
     assert_eq(_bhv_damped_response_at(m22, 3), m22 + 3 * sizeof(BhvDampedResponse), "BhvDampedResponse record 3");
+    # BhvAdaptiveBaseline
+    assert_eq(sizeof(BhvAdaptiveBaseline), 2 * sizeof(BhvMoodVector) + 2 * sizeof(f32),
+      "sizeof(BhvAdaptiveBaseline)");
+    var m23 = alloc(sizeof(BhvAdaptiveBaseline) + 8);
+    var p23: *BhvAdaptiveBaseline = _bhv_adaptive_baseline_at(m23, 0);
+    var v23_1: f32 = f32_from(1.5);
+    p23.core.joy = v23_1;
+    var v23_2: f32 = f32_from(2.5);
+    p23.core.arousal = v23_2;
+    var v23_3: f32 = f32_from(3.5);
+    p23.core.dominance = v23_3;
+    var v23_4: f32 = f32_from(4.5);
+    p23.core.trust = v23_4;
+    var v23_5: f32 = f32_from(5.5);
+    p23.core.interest = v23_5;
+    var v23_6: f32 = f32_from(6.5);
+    p23.core.frustration = v23_6;
+    var v23_7: f32 = f32_from(7.5);
+    p23.adapted.joy = v23_7;
+    var v23_8: f32 = f32_from(8.5);
+    p23.adapted.arousal = v23_8;
+    var v23_9: f32 = f32_from(9.5);
+    p23.adapted.dominance = v23_9;
+    var v23_10: f32 = f32_from(10.5);
+    p23.adapted.trust = v23_10;
+    var v23_11: f32 = f32_from(11.5);
+    p23.adapted.interest = v23_11;
+    var v23_12: f32 = f32_from(12.5);
+    p23.adapted.frustration = v23_12;
+    var v23_13: f32 = f32_from(13.5);
+    p23.adaptation_rate = v23_13;
+    var v23_14: f32 = f32_from(14.5);
+    p23.recovery_rate = v23_14;
+    var q23_core: *BhvMoodVector = _bhv_adaptive_baseline_core_at(m23);
+    var r23_1: f32 = q23_core.joy;
+    assert_eq(_bhv_total_key(r23_1), _bhv_total_key(v23_1), "BhvAdaptiveBaseline.core.joy through the helper");
+    var r23_2: f32 = q23_core.arousal;
+    assert_eq(_bhv_total_key(r23_2), _bhv_total_key(v23_2),
+      "BhvAdaptiveBaseline.core.arousal through the helper");
+    var r23_3: f32 = q23_core.dominance;
+    assert_eq(_bhv_total_key(r23_3), _bhv_total_key(v23_3),
+      "BhvAdaptiveBaseline.core.dominance through the helper");
+    var r23_4: f32 = q23_core.trust;
+    assert_eq(_bhv_total_key(r23_4), _bhv_total_key(v23_4), "BhvAdaptiveBaseline.core.trust through the helper");
+    var r23_5: f32 = q23_core.interest;
+    assert_eq(_bhv_total_key(r23_5), _bhv_total_key(v23_5),
+      "BhvAdaptiveBaseline.core.interest through the helper");
+    var r23_6: f32 = q23_core.frustration;
+    assert_eq(_bhv_total_key(r23_6), _bhv_total_key(v23_6),
+      "BhvAdaptiveBaseline.core.frustration through the helper");
+    var q23_adapted: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(m23);
+    var r23_7: f32 = q23_adapted.joy;
+    assert_eq(_bhv_total_key(r23_7), _bhv_total_key(v23_7), "BhvAdaptiveBaseline.adapted.joy through the helper");
+    var r23_8: f32 = q23_adapted.arousal;
+    assert_eq(_bhv_total_key(r23_8), _bhv_total_key(v23_8),
+      "BhvAdaptiveBaseline.adapted.arousal through the helper");
+    var r23_9: f32 = q23_adapted.dominance;
+    assert_eq(_bhv_total_key(r23_9), _bhv_total_key(v23_9),
+      "BhvAdaptiveBaseline.adapted.dominance through the helper");
+    var r23_10: f32 = q23_adapted.trust;
+    assert_eq(_bhv_total_key(r23_10), _bhv_total_key(v23_10),
+      "BhvAdaptiveBaseline.adapted.trust through the helper");
+    var r23_11: f32 = q23_adapted.interest;
+    assert_eq(_bhv_total_key(r23_11), _bhv_total_key(v23_11),
+      "BhvAdaptiveBaseline.adapted.interest through the helper");
+    var r23_12: f32 = q23_adapted.frustration;
+    assert_eq(_bhv_total_key(r23_12), _bhv_total_key(v23_12),
+      "BhvAdaptiveBaseline.adapted.frustration through the helper");
+    assert_eq(_bhv_adaptive_baseline_at(m23, 3), m23 + 3 * sizeof(BhvAdaptiveBaseline),
+      "BhvAdaptiveBaseline record 3");
+    # BhvActionTendency
+    assert_eq(sizeof(BhvActionTendency), 8 + sizeof(f32), "sizeof(BhvActionTendency)");
+    var m24 = alloc(sizeof(BhvActionTendency) + 8);
+    var p24: *BhvActionTendency = _bhv_action_tendency_at(m24, 0);
+    p24.kind = 91;
+    var v24_2: f32 = f32_from(2.5);
+    p24.intensity = v24_2;
+    assert_eq(_bhv_action_tendency_at(m24, 3), m24 + 3 * sizeof(BhvActionTendency), "BhvActionTendency record 3");
     return assert_summary();
 }
 

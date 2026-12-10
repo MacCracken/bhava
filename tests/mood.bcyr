@@ -3,10 +3,10 @@
 #
 # Part 1's five, `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`; part 3's, `stimulate`, `deviation`,
 # `apply_decay`, `classify` and `apply_trigger`; part 4's, `snapshot`, `history_record`, `history_deviation_trend` and
-# `compound_emotions`; part 5's, `contagion`, `damped_step` and `memory_recall`; each over 10^6 calls on 2.1.0's
-# vectors and states. The
-# inputs are read from memory each call, as black_box hides them from the optimizer; docs/benchmarks-rust-v-cyrius.md
-# holds 2.1.0's recorded times beside these.
+# `compound_emotions`; part 5's, `contagion`, `damped_step` and `memory_recall`; part 6's, `mood_trait_influence`,
+# `derive_baseline`, `compose_mood_prompt`, `mood_tone_guide`, `action_tendency` and `adaptive_baseline_adapt`: all 23,
+# each over 10^6 calls on 2.1.0's vectors and states. The inputs are read from memory each call, as black_box hides them
+# from the optimizer; docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -32,6 +32,8 @@ include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
 var _mb_sink = 0;
+var _mb_hdr[3];
+var _mb_buf: u8[1024];
 var _mb_t: f32 = 0.5;
 var _mb_f: f32 = 0.3;
 var _mb_d: f32 = 0.01;
@@ -271,6 +273,99 @@ fn bench_part5(n: i64): i64 {
     return 0;
 }
 
+# mood/mood_trait_influence, mood/derive_baseline, mood/compose_mood_prompt, mood/mood_tone_guide, mood/action_tendency
+# and mood/adaptive_baseline_adapt on 2.1.0's inputs. compose_mood_prompt rewinds its builder each call, where Rust's
+# format! allocates a String; adaptive_baseline_adapt starts each call from a new baseline, as criterion's iter_batched
+# builds one outside the timing.
+fn bench_part6(n: i64): i64 {
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.7));
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.3));
+    var c = bench_new("mood/mood_trait_influence");
+    bench_batch_start(c);
+    var i = 0;
+    while (i < n) {
+        _mb_sink = bhv_mood_trait_influence(&m, BHV_TRAIT_KIND_DIRECTNESS);
+        i = i + 1;
+    }
+    bench_batch_stop(c, n);
+    bench_report(c);
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGH);
+    var out: BhvMoodVector;
+    var db = bench_new("mood/derive_baseline");
+    bench_batch_start(db);
+    i = 0;
+    while (i < n) {
+        bhv_derive_mood_baseline(&out, &p);
+        i = i + 1;
+    }
+    bench_batch_stop(db, n);
+    bench_report(db);
+    bhv_personality_profile_drop(&p);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    var sb = bhv_sb_on(&_mb_hdr, &_mb_buf, 1024);
+    var cp = bench_new("mood/compose_mood_prompt");
+    bench_batch_start(cp);
+    i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _mb_sink = bhv_compose_mood_prompt(sb, &s);
+        i = i + 1;
+    }
+    bench_batch_stop(cp, n);
+    bench_report(cp);
+    bhv_emotional_state_drop(&s);
+    var tg = bench_new("mood/mood_tone_guide");
+    bench_batch_start(tg);
+    i = 0;
+    while (i < n) {
+        _mb_sink = bhv_mood_tone_guide(BHV_MOOD_STATE_EUPHORIC);
+        i = i + 1;
+    }
+    bench_batch_stop(tg, n);
+    bench_report(tg);
+    var a: BhvMoodVector;
+    bhv_mood_vector_neutral(&a);
+    bhv_mood_vector_set(&a, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_vector_set(&a, BHV_EMOTION_TRUST, f32_from(0.4));
+    var at: BhvActionTendency;
+    var ta = bench_new("mood/action_tendency");
+    bench_batch_start(ta);
+    i = 0;
+    while (i < n) {
+        bhv_action_tendency(&at, &a);
+        i = i + 1;
+    }
+    bench_batch_stop(ta, n);
+    bench_report(ta);
+    var pos: BhvMoodVector;
+    bhv_mood_vector_neutral(&pos);
+    bhv_mood_vector_set(&pos, BHV_EMOTION_JOY, f32_from(0.6));
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var ab0: BhvAdaptiveBaseline;
+    bhv_adaptive_baseline_new(&ab0, &z);
+    var ab: BhvAdaptiveBaseline;
+    var ad = bench_new("mood/adaptive_baseline_adapt");
+    bench_batch_start(ad);
+    i = 0;
+    while (i < n) {
+        _bhv_copy_words(&ab, &ab0, sizeof(BhvAdaptiveBaseline));
+        bhv_adaptive_baseline_adapt(&ab, &pos);
+        i = i + 1;
+    }
+    bench_batch_stop(ad, n);
+    bench_report(ad);
+    return 0;
+}
+
 # Runs the twins on 2.1.0's vectors.
 fn main(): i64 {
     alloc_init();
@@ -318,6 +413,7 @@ fn main(): i64 {
     bhv_mood_trigger_drop(&tr);
     bench_history(n);
     bench_part5(n);
+    bench_part6(n);
     return 0;
 }
 
