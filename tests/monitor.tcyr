@@ -1,0 +1,504 @@
+# bhava — src/monitor.cyr: Rust 2.1.0's monitor tests, ported (M4 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# monitor.rs's unit tests and doc example, and integration.rs's on a monitored stream. tests/golden/monitor.tsv holds
+# streams cut at every byte, each with its results, its pending text and its summary; the last groups check the
+# wall-clock forms by structure (ADR 014 Time 6) and what only the port has.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _mn_hdr[3];
+var _mn_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _mn_sb(): i64 {
+    return bhv_sb_on(&_mn_hdr, &_mn_buf, 4096);
+}
+
+# Feeds the C string t: the number of results, or -1 when the memory ran out.
+fn _mn_feed(m: *BhvSentimentMonitor, t): i64 {
+    var r, v = bhv_sentiment_monitor_feed(m, t, strlen(t));
+    if (is_ok(r) == 0) { return 0 - 1; }
+    return v;
+}
+
+# `flush()`: the number of results, or -1.
+fn _mn_flush(m: *BhvSentimentMonitor): i64 {
+    var r, v = bhv_sentiment_monitor_flush(m);
+    if (is_ok(r) == 0) { return 0 - 1; }
+    return v;
+}
+
+# feed_and_apply of the C string t.
+fn _mn_apply(m: *BhvSentimentMonitor, t, s: *BhvEmotionalState): i64 {
+    return bhv_sentiment_monitor_feed_and_apply(m, t, strlen(t), s);
+}
+
+# 1 when result i is positive.
+fn _mn_pos(m: *BhvSentimentMonitor, i): i64 {
+    return bhv_sentiment_result_is_positive(bhv_sentiment_monitor_result(m, i));
+}
+
+# 1 when the monitor's average valence is below tol from 0.
+fn _mn_avg(m: *BhvSentimentMonitor, tol: f32): i64 {
+    var v: f32 = bhv_sentiment_monitor_average_valence(m);
+    var a: f32 = _bhv_abs(v);
+    if (a < tol) { return 1; }
+    return 0;
+}
+
+# The length of the pending text.
+fn _mn_pending(m: *BhvSentimentMonitor): i64 {
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    return b.len;
+}
+
+# The sign of dimension e of the state's mood: -1, 0 or 1.
+fn _mn_mood(s: *BhvEmotionalState, e): i64 {
+    var x: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(s), e);
+    var zero: f32 = f32_from(0.0);
+    if (x > zero) { return 1; }
+    if (x < zero) { return 0 - 1; }
+    return 0;
+}
+
+# 1 when the state's deviation is below f32::EPSILON.
+fn _mn_still(s: *BhvEmotionalState): i64 {
+    var d: f32 = bhv_emotional_state_deviation(s);
+    if (d < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# 1 when a <= b as instants.
+fn _mn_le(a: *BhvTime, b: *BhvTime): i64 {
+    if (a.secs < b.secs) { return 1; }
+    if (a.secs == b.secs && a.nanos <= b.nanos) { return 1; }
+    return 0;
+}
+
+# 1 when the two states hold the same mood, bit for bit, and the same last_updated.
+fn _mn_same(a: *BhvEmotionalState, b: *BhvEmotionalState): i64 {
+    var pa: *f32 = _bhv_emotional_state_mood_at(a);
+    var pb: *f32 = _bhv_emotional_state_mood_at(b);
+    var k = 0;
+    while (k < 6) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        if (_bhv_total_key(x) != _bhv_total_key(y)) { return 0; }
+        k = k + 1;
+    }
+    return bhv_time_eq(_bhv_emotional_state_last_updated_at(a), _bhv_emotional_state_last_updated_at(b));
+}
+
+# A state for a wall-clock test: joy 0.6, the half-life h, last_updated a second ago.
+fn _mn_state(s: *BhvEmotionalState, h: f64): i64 {
+    bhv_emotional_state_new(s);
+    bhv_mood_vector_set(_bhv_emotional_state_mood_at(s), BHV_EMOTION_JOY, f32_from(0.6));
+    s.decay_half_life_secs = h;
+    var t: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    t.secs = t.secs - 1;
+    return 0;
+}
+
+# rust src/monitor.rs: test_monitor_new, test_feed_single_sentence, test_feed_partial_then_complete
+# rust src/monitor.rs: test_feed_multiple_sentences, test_flush_remaining, test_flush_empty, test_average_valence
+# rust src/monitor.rs: test_average_valence_empty, test_summary, test_reset, test_with_config, test_summary_serde
+fn feeds(): i64 {
+    test_group("monitor: test_monitor_new, test_feed_*, test_flush_*, the averages, summary and reset");
+    var one: f32 = f32_from(1.0);
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, f32_from(0.5));
+    assert_eq(bhv_sentiment_monitor_sentence_count(&m), 0, "new: no sentence");
+    assert_eq(_mn_avg(&m, BHV_CORE_EPSILON), 1, "and an average of 0");
+    assert_eq(_mn_flush(&m), 0, "nothing to flush");
+    assert_eq(_mn_feed(&m, "This is great!"), 1, "one sentence, one result");
+    assert_eq(_mn_pos(&m, 0) + bhv_sentiment_monitor_sentence_count(&m), 2, "positive, and kept");
+    bhv_sentiment_monitor_reset(&m);
+    assert_eq(bhv_sentiment_monitor_sentence_count(&m), 0, "reset: none");
+    assert_eq(_mn_feed(&m, "This is ") + _mn_feed(&m, "wonderful "), 0, "no end yet: no result");
+    assert_eq(_mn_feed(&m, "work!") * 10 + _mn_pos(&m, 0), 11, "then one, positive");
+    bhv_sentiment_monitor_reset(&m);
+    assert_eq(_mn_feed(&m, "Great work! Terrible result."), 2, "two in one chunk");
+    bhv_sentiment_monitor_reset(&m);
+    _mn_feed(&m, "This is great but no period");
+    assert_eq(_mn_flush(&m), 1, "flush takes what is left");
+    bhv_sentiment_monitor_reset(&m);
+    _mn_feed(&m, "Great! Terrible.");
+    assert_eq(_mn_avg(&m, f32_from(0.5)), 1, "one each way: an average near 0");
+    bhv_sentiment_monitor_reset(&m);
+    _mn_feed(&m, "Amazing! Terrible! Whatever.");
+    var s: BhvMonitorSummary;
+    bhv_sentiment_monitor_summary(&s, &m);
+    var both = (s.positive_count >= 1) + (s.negative_count >= 1);
+    assert_eq(s.sentence_count * 10 + both, 32, "three sentences, one at least each way");
+    bhv_sentiment_monitor_reset(&m);
+    _mn_feed(&m, "Great!");
+    bhv_sentiment_monitor_summary(&s, &m);
+    var sb = _mn_sb();
+    var n = bhv_monitor_summary_to_json(sb, &s);
+    var s2: BhvMonitorSummary;
+    var t, v = bhv_monitor_summary_from_json(load64(sb), n, &s2);
+    assert_eq(is_ok(t) + (s2.sentence_count == s.sentence_count), 2, "serde: the summary back");
+    bhv_sentiment_monitor_drop(&m);
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_default(&c);
+    bhv_sentiment_config_push(&c, BHV_LEXICON_POSITIVE, "rad", 3);
+    bhv_sentiment_monitor_with_config(&m, one, &c);
+    assert_eq(_mn_feed(&m, "This is rad!") * 10 + _mn_pos(&m, 0), 11, "a config's extra word");
+    assert_eq(bhv_sentiment_config_count(&c, BHV_LEXICON_POSITIVE), 0, "the config taken over");
+    bhv_sentiment_monitor_drop(&m);
+    return 0;
+}
+
+# rust src/monitor.rs: test_feed_and_apply, test_apply_to_mood_scaled, test_streaming_simulation
+# rust src/monitor.rs: test_nan_scale_constructor_is_zero, test_scale_clamped_at_use_after_serde
+# rust tests/integration.rs: test_monitor_streaming_with_mood
+fn moods(): i64 {
+    test_group("monitor: test_feed_and_apply, the scales, test_streaming_simulation, test_monitor_streaming_with_mood");
+    var m: BhvSentimentMonitor;
+    var s: BhvEmotionalState;
+    bhv_sentiment_monitor_new(&m, f32_from(1.0));
+    bhv_emotional_state_new(&s);
+    _mn_apply(&m, "This is wonderful!", &s);
+    assert_eq(_mn_mood(&s, BHV_EMOTION_JOY), 1, "a wonderful sentence: joy");
+    bhv_sentiment_monitor_drop(&m);
+    var r: BhvSentimentResult;
+    bhv_analyze(&r, "Amazing wonderful fantastic!", 28);
+    bhv_sentiment_monitor_new(&m, f32_from(0.0));
+    bhv_emotional_state_new(&s);
+    bhv_sentiment_monitor_apply_to_mood(&m, &s, &r);
+    assert_eq(_mn_still(&s), 1, "a scale of 0: no effect");
+    var nan: f32 = _bhv_nan();
+    bhv_sentiment_monitor_new(&m, nan);
+    bhv_sentiment_monitor_apply_to_mood(&m, &s, &r);
+    assert_eq(_mn_still(&s), 1, "a NaN scale: none either");
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_new(&c);
+    bhv_sentiment_monitor_with_config(&m, nan, &c);
+    bhv_sentiment_monitor_apply_to_mood(&m, &s, &r);
+    assert_eq(_mn_still(&s), 1, "nor with a config");
+    bhv_sentiment_result_drop(&r);
+
+    bhv_sentiment_monitor_new(&m, f32_from(0.5));
+    bhv_emotional_state_new(&s);
+    var words = "I \0love \0this \0project! \0But \0the \0bugs \0are \0terrible.\0";
+    while (load8(words) != 0) {
+        _mn_apply(&m, words, &s);
+        words = words + strlen(words) + 1;
+    }
+    var left = _mn_flush(&m);
+    assert_eq(left * 10 + bhv_sentiment_monitor_sentence_count(&m), 2, "token by token: two sentences, none left");
+    assert_eq(_mn_still(&s), 0, "and a mood that moved");
+    bhv_sentiment_monitor_reset(&m);
+    bhv_emotional_state_new(&s);
+    _mn_apply(&m, "I love this project! ", &s);
+    _mn_apply(&m, "The code is terrible.", &s);
+    var sm: BhvMonitorSummary;
+    bhv_sentiment_monitor_summary(&sm, &m);
+    var both = (sm.positive_count >= 1) + (sm.negative_count >= 1);
+    assert_eq(sm.sentence_count * 10 + both, 22, "two sentences, one each way");
+    assert_eq(bhv_sentiment_monitor_sentence_count(&m), 2, "both kept");
+    bhv_sentiment_monitor_drop(&m);
+
+    # Rust sets `scale` to 5.0 in the monitor's JSON, past what `new` allows; the mood takes it as 1.0.
+    bhv_sentiment_monitor_new(&m, f32_from(1.0));
+    var doc = "{\"buffer\":\"\",\"scale\":5.0,\"results\":[],\"config\":{}}";
+    var by: BhvSentimentMonitor;
+    var t, v = bhv_sentiment_monitor_from_json(doc, strlen(doc), &by);
+    var raw: f32 = by.scale;
+    assert_eq(is_ok(t) + (raw > f32_from(4.0)), 2, "a document's scale of 5");
+    bhv_sentiment_result_new(&r);
+    var es: *BhvArray = _bhv_sentiment_result_emotions_at(&r);
+    _bhv_sentiment_push_pair(es, BHV_EMOTION_JOY, f32_from(0.1));
+    _bhv_sentiment_push_pair(es, BHV_EMOTION_TRUST, nan);
+    var a: BhvEmotionalState;
+    var b: BhvEmotionalState;
+    bhv_emotional_state_new(&a);
+    bhv_emotional_state_new(&b);
+    bhv_sentiment_monitor_apply_to_mood(&m, &a, &r);
+    bhv_sentiment_monitor_apply_to_mood(&by, &b, &r);
+    var ja: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&a), BHV_EMOTION_JOY);
+    var jb: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&b), BHV_EMOTION_JOY);
+    var d: f32 = ja - jb;
+    var ad: f32 = _bhv_abs(d);
+    assert_eq(ad < BHV_CORE_EPSILON, 1, "stimulates as a scale of 1 does");
+    var e: f32 = jb - f32_from(0.1);
+    var ae: f32 = _bhv_abs(e);
+    assert_eq(ae < f32_from(0.000001), 1, "joy 0.1");
+    var tr: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&b), BHV_EMOTION_TRUST);
+    assert_eq(_bhv_is_finite(tr), 1, "and the NaN trust skipped");
+    bhv_sentiment_result_drop(&r);
+    bhv_sentiment_monitor_drop(&m);
+    bhv_sentiment_monitor_drop(&by);
+    return 0;
+}
+
+# The reference segmentation of the test below: the n NUL-separated chunks at p joined, the text cut after each
+# terminator, each piece that is not blank analyzed. 1 when *m holds exactly those results.
+fn _mn_matches(m: *BhvSentimentMonitor, p, n): i64 {
+    var all: u8[256];
+    var len = 0;
+    while (n > 0) {
+        memcpy(&all + len, p, strlen(p));
+        len = len + strlen(p);
+        p = p + strlen(p) + 1;
+        n = n - 1;
+    }
+    var aw[8];
+    var k = 0;
+    var from = 0;
+    var i = 0;
+    while (i < len) {
+        var c = load8(&all + i);
+        i = i + 1;
+        if (c == 46 || c == 33 || c == 63) {
+            var w = _bhv_trim(&all + from, i - from, &aw);
+            if (w > 0) {
+                var r: BhvSentimentResult;
+                bhv_analyze(&r, &all + from + load64(&aw), w);
+                if (k >= bhv_sentiment_monitor_sentence_count(m)) { return 0; }
+                if (bhv_sentiment_result_eq(&r, bhv_sentiment_monitor_result(m, k)) == 0) { return 0; }
+                bhv_sentiment_result_drop(&r);
+                k = k + 1;
+            }
+            from = i;
+        }
+    }
+    return k == bhv_sentiment_monitor_sentence_count(m);
+}
+
+# rust src/monitor.rs: test_linear_drain_matches_reference_segmentation, test_unterminated_buffer_is_bounded
+fn segments(): i64 {
+    test_group("monitor: test_linear_drain_matches_reference_segmentation, test_unterminated_buffer_is_bounded");
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, f32_from(1.0));
+    var tx = "I love this! Really? The bugs are terrible... ok. Not a good idea!? Wonderful work. trailing without end";
+    _mn_feed(&m, tx);
+    assert_eq(_mn_matches(&m, tx, 1), 1, "the whole text in one chunk");
+    bhv_sentiment_monitor_reset(&m);
+    var i = 0;
+    while (i < strlen(tx)) {
+        var t, v = bhv_sentiment_monitor_feed(&m, tx + i, 1);
+        i = i + 1;
+    }
+    assert_eq(_mn_matches(&m, tx, 1), 1, "a char at a time");
+    bhv_sentiment_monitor_reset(&m);
+    var chunks = "I lo\0ve this\0! Rea\0lly?\0 The bugs are terrible.\0.\0. ok\0. \0";
+    var p = chunks;
+    while (load8(p) != 0) {
+        _mn_feed(&m, p);
+        p = p + strlen(p) + 1;
+    }
+    assert_eq(_mn_matches(&m, chunks, 8), 1, "chunks that split around the marks");
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(&m);
+    assert_eq(b.len * 100 + load8(b.data), 132, "a single space left pending");
+    bhv_sentiment_monitor_reset(&m);
+    var made = 0;
+    var past = 0;
+    i = 0;
+    while (i < 30000) {
+        made = made + _mn_feed(&m, "great ");
+        if (_mn_pending(&m) > BHV_MONITOR_MAX_PENDING_BYTES) { past = past + 1; }
+        i = i + 1;
+    }
+    assert_eq((made >= 1) * 10 + past, 10, "an endless sentence is cut, and the buffer never passes 64 KiB");
+    assert_eq(bhv_sentiment_monitor_sentence_count(&m), made, "each cut counted");
+    bhv_sentiment_monitor_drop(&m);
+    return 0;
+}
+
+# rust src/monitor.rs: doc SentimentMonitor
+# The example as 2.1.0 writes it, up to its last line, `assert!(state.mood.joy != 0.0)`. It is `no_run`, so Rust only
+# compiles it, and it would fail: "is broken." ends its sentence, so `flush` has nothing left to give and nothing is
+# applied. Here it checks what its calls do, and then that applying the monitor's own results moves the mood.
+fn doc_monitor(): i64 {
+    test_group("monitor: doc SentimentMonitor");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, f32_from(0.5));
+    var fed = _mn_feed(&m, "This is ") + _mn_feed(&m, "wonderful ") + _mn_feed(&m, "work! ");
+    fed = fed * 10 + _mn_feed(&m, "But this part ") + _mn_feed(&m, "is broken.");
+    assert_eq(fed, 11, "a result as each sentence ends");
+    assert_eq(_mn_flush(&m) * 10 + _mn_still(&s), 1, "flush: nothing left, and the mood untouched");
+    bhv_sentiment_monitor_apply_to_mood(&m, &s, bhv_sentiment_monitor_result(&m, 0));
+    assert_eq(_mn_mood(&s, BHV_EMOTION_JOY), 1, "the first sentence's result brings joy");
+    bhv_sentiment_monitor_drop(&m);
+    return 0;
+}
+
+# Cyrius (ADR 014 Time 6): apply_to_mood and feed_and_apply called between clock reads t0 and t1, on a state last
+# updated a second before. At a half-life of +inf the state equals the `_at` form's run at the last_updated it shows;
+# at 30 s only the bracket is checked. A text with no emotion reads no clock and changes nothing.
+fn wall_clock(): i64 {
+    test_group("monitor: the wall-clock forms, by structure (ADR 014 Time 6)");
+    var text = "I trust this great work! But why is it broken?";
+    var bad = 0;
+    var round = 0;
+    while (round < 4) {
+        var h: f64 = 30.0;
+        if (round < 2) { h = BHV64_CORE_INFINITY; }
+        var a: BhvEmotionalState;
+        var c: BhvEmotionalState;
+        _mn_state(&a, h);
+        bhv_emotional_state_clone(&c, &a);
+        var m: BhvSentimentMonitor;
+        var m2: BhvSentimentMonitor;
+        bhv_sentiment_monitor_new(&m, f32_from(0.5));
+        bhv_sentiment_monitor_new(&m2, f32_from(0.5));
+        if (round % 2 == 0) { _mn_feed(&m, text); }
+        var t0: BhvTime;
+        var t1: BhvTime;
+        bhv_time_now(&t0);
+        if (round % 2 == 0) {
+            bhv_sentiment_monitor_apply_to_mood(&m, &a, bhv_sentiment_monitor_result(&m, 0));
+        } else {
+            _mn_apply(&m, text, &a);
+        }
+        bhv_time_now(&t1);
+        var al: *BhvTime = _bhv_emotional_state_last_updated_at(&a);
+        if (_mn_le(&t0, al) + _mn_le(al, &t1) != 2) { bad = bad + 1; }
+        if (round % 2 == 0) {
+            bhv_sentiment_monitor_apply_to_mood_at(&m, &c, bhv_sentiment_monitor_result(&m, 0), al);
+        } else {
+            bhv_sentiment_monitor_feed_and_apply_at(&m2, text, strlen(text), &c, al);
+        }
+        if (round < 2 && _mn_same(&a, &c) == 0) { bad = bad + 1; }
+        bhv_sentiment_monitor_drop(&m);
+        bhv_sentiment_monitor_drop(&m2);
+        round = round + 1;
+    }
+    assert_eq(bad, 0, "last_updated in [t0, t1], the state as the _at form leaves it");
+    var s: BhvEmotionalState;
+    var o: BhvEmotionalState;
+    var q: BhvSentimentMonitor;
+    _mn_state(&s, 30.0);
+    bhv_emotional_state_clone(&o, &s);
+    bhv_sentiment_monitor_new(&q, f32_from(0.5));
+    _mn_apply(&q, "The meeting is at noon.", &s);
+    assert_eq(_mn_same(&s, &o), 1, "a sentence with no emotion: no clock read, no change");
+    bhv_sentiment_monitor_drop(&q);
+    return 0;
+}
+
+# Cyrius: a char split between two chunks; an empty chunk; an index past the results; each allocation failing in turn,
+# which leaves the monitor as it was, so that the same chunk can be fed again.
+fn owned(): i64 {
+    test_group("monitor: split chars, odd calls, failed allocations");
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, f32_from(1.0));
+    _mn_feed(&m, "That isn\xE2\x80");
+    _mn_feed(&m, "\x99t good.");
+    var r: *BhvSentimentResult = bhv_sentiment_monitor_result(&m, 0);
+    assert_eq(bhv_sentiment_result_is_negative(r), 1, "an apostrophe cut in two still negates");
+    var t, v = bhv_sentiment_monitor_feed(&m, 0, 0);
+    assert_eq(is_ok(t) * 10 + v, 10, "an empty chunk");
+    var none = (bhv_sentiment_monitor_result(&m, 1) == 0) + (bhv_sentiment_monitor_result(&m, 0 - 1) == 0);
+    assert_eq(none, 2, "no result past the count");
+    bhv_sentiment_monitor_drop(&m);
+
+    var text = "wonderful. I trust great things! So bad? And pending";
+    var want: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&want, f32_from(1.0));
+    _mn_feed(&want, "Not ");
+    _mn_feed(&want, text);
+    var sa = _mn_sb();
+    var wn = bhv_sentiment_monitor_to_json(sa, &want);
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    var k = 1;
+    while (k <= 24) {
+        bhv_sentiment_monitor_new(&m, f32_from(1.0));
+        _mn_feed(&m, "Not ");
+        _bhv_alloc_fail_at(k, 1);
+        var got = _mn_feed(&m, text);
+        _bhv_alloc_disarm();
+        if (got < 0) {
+            oom = oom + 1;
+            if (_mn_pending(&m) != 4 || bhv_sentiment_monitor_sentence_count(&m) != 0) { bad = bad + 1; }
+            got = _mn_feed(&m, text);
+        }
+        var hb[24];
+        var bb[2048];
+        var sb = bhv_sb_on(&hb, &bb, 2048);
+        var n = bhv_sentiment_monitor_to_json(sb, &m);
+        if (got != 3 || n != wn || memeq(&bb, load64(sa), wn) == 0) { bad = bad + 1; }
+        var c: BhvSentimentMonitor;
+        c.scale = 7.0;
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_sentiment_monitor_clone(&c, &m);
+        _bhv_alloc_disarm();
+        var cs: f32 = c.scale;
+        if (e == BHV_ERR_NONE) {
+            bhv_sentiment_monitor_drop(&c);
+        } elif (cs != f32_from(7.0)) {
+            bad = bad + 1;
+        }
+        _bhv_alloc_fail_at(k, 1);
+        var tj, vj = bhv_sentiment_monitor_from_json(load64(sa), wn, &c);
+        _bhv_alloc_disarm();
+        if (is_ok(tj) == 1) { bhv_sentiment_monitor_drop(&c); }
+        bhv_sentiment_monitor_drop(&m);
+        k = k + 1;
+    }
+    assert_eq(oom >= 5, 1, "the failures were reached");
+    assert_eq(bad, 0, "a refused chunk changes nothing, and is taken the next time");
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    bhv_sentiment_monitor_drop(&want);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    # The scratch pool keeps its buffer: made before any count of live blocks.
+    var pool, slot = _bhv_scratch_take(4096);
+    _bhv_scratch_give(pool, slot);
+    feeds();
+    moods();
+    segments();
+    doc_monitor();
+    wall_clock();
+    owned();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

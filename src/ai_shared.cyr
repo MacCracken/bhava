@@ -1,0 +1,126 @@
+# ai_shared.cyr — the precision-free part of 2.1.0's ai.rs (M4 part 4): AiConfig and InteractionOutcome, and the trait
+# labels of PersonalityMetadata. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the prompt, the
+# feedback and PersonalityMetadata are src/ai.cyr's.
+
+# Rust's InteractionOutcome (ai.rs:184, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvInteractionOutcome {
+    BHV_INTERACTION_OUTCOME_PRAISED = 0;
+    BHV_INTERACTION_OUTCOME_CRITICIZED = 1;
+    BHV_INTERACTION_OUTCOME_SURPRISED = 2;
+    BHV_INTERACTION_OUTCOME_THREATENED = 3;
+    BHV_INTERACTION_OUTCOME_NEUTRAL = 4;
+}
+
+# The number of InteractionOutcome's variants.
+const BHV_INTERACTION_OUTCOME_COUNT = 5;
+
+# Rust's AiConfig (ai.rs:27): a consumer's own settings, which no bhava function reads. `hoosh_endpoint`
+# (`hoosh_endpoint_len` bytes) is an owned text; `inject_mood` and `sentiment_feedback` are 1 or 0.
+struct BhvAiConfig {
+    hoosh_endpoint;
+    hoosh_endpoint_len;
+    inject_mood;
+    sentiment_feedback;
+}
+
+# One `(String, String)` of PersonalityMetadata's active traits: a trait's name and its level's.
+struct BhvTraitLabel { kind; kind_len; level; level_len; }
+
+# ── InteractionOutcome ──
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_interaction_outcome_names(): i64 {
+    return "Praised\0Criticized\0Surprised\0Threatened\0Neutral\0";
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_interaction_outcome_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_interaction_outcome_to_json(sb, o): i64 {
+    return _bhv_jw_variant(sb, _bhv_interaction_outcome_names(), BHV_INTERACTION_OUTCOME_COUNT, o);
+}
+
+# Rust's `serde_json::from_str::<InteractionOutcome>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_interaction_outcome_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_interaction_outcome_names(), BHV_INTERACTION_OUTCOME_COUNT);
+}
+
+# ── AiConfig ──
+
+# Rust's `AiConfig { hoosh_endpoint, inject_mood, sentiment_feedback }`, the endpoint a copy of the n bytes at p, into
+# *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_new(out: *BhvAiConfig, p, n, inject_mood, sentiment_feedback): i64 {
+    var nl[8];
+    var q = _bhv_own_text(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.hoosh_endpoint = q;
+    out.hoosh_endpoint_len = load64(&nl);
+    out.inject_mood = inject_mood;
+    out.sentiment_feedback = sentiment_feedback;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `AiConfig::default()` (ai.rs:38): `http://localhost:8088`, both hints on. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_default(out: *BhvAiConfig): i64 {
+    return bhv_ai_config_new(out, "http://localhost:8088", 21, 1, 1);
+}
+
+# Rust's derived `c.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_clone(out: *BhvAiConfig, c: *BhvAiConfig): i64 {
+    return bhv_ai_config_new(out, c.hoosh_endpoint, c.hoosh_endpoint_len, c.inject_mood, c.sentiment_feedback);
+}
+
+# Gives back the config's endpoint; it can be dropped again. Returns 0.
+fn bhv_ai_config_drop(c: *BhvAiConfig): i64 {
+    _bhv_own_free(c.hoosh_endpoint);
+    c.hoosh_endpoint = &_bhv_empty_text;
+    c.hoosh_endpoint_len = 0;
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: `{"hoosh_endpoint":…,"inject_mood":true,"sentiment_feedback":true}`. Returns the
+# whole length.
+fn bhv_ai_config_to_json(sb, c: *BhvAiConfig): i64 {
+    var w = _bhv_sb_fit(sb, "{\"hoosh_endpoint\":", 18);
+    w = w + _bhv_jw_str(sb, c.hoosh_endpoint, c.hoosh_endpoint_len);
+    w = w + _bhv_sb_fit(sb, ",\"inject_mood\":", 15);
+    w = w + _bhv_jw_bool(sb, c.inject_mood);
+    w = w + _bhv_sb_fit(sb, ",\"sentiment_feedback\":", 22);
+    w = w + _bhv_jw_bool(sb, c.sentiment_feedback);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<AiConfig>(text)`: all three fields required. Ok(0) with *out a new config;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_ai_config_from_json(text, len, out: *BhvAiConfig): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[24];
+    var pw[8];
+    var nw[8];
+    var mw[8];
+    var fw[8];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var root = _bhv_json_root(&doc);
+        var ok = _bhv_jr_struct(root, "hoosh_endpoint\0inject_mood\0sentiment_feedback\0", 3, &slots);
+        if (ok == 1) { ok = _bhv_jr_str(load64(&slots), &pw, &nw); }
+        if (ok == 1) { ok = _bhv_jr_bool(load64(&slots + 8), &mw); }
+        if (ok == 1) { ok = _bhv_jr_bool(load64(&slots + 16), &fw); }
+        if (ok == 1) {
+            e = bhv_ai_config_new(out, load64(&pw), load64(&nw), load64(&mw), load64(&fw));
+        } else {
+            e = BHV_ERR_DESERIALIZE;
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}

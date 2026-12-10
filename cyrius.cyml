@@ -135,6 +135,9 @@ modules = [
     "src/sentiment_data.cyr",
     "src/sentiment_shared.cyr",
     "src/sentiment.cyr",
+    "src/monitor.cyr",
+    "src/ai_shared.cyr",
+    "src/ai.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

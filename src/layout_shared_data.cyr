@@ -239,3 +239,21 @@ fn _bhv_sentiment_config_extra_frustration_at(p): *BhvArray {
 fn _bhv_sentiment_config_texts_at(p): *BhvArena {
     return p + 160;
 }
+
+# BhvAiConfig: 32 bytes.
+
+# The address of record i of a strided BhvAiConfig array at base.
+#must_use
+#pure
+fn _bhv_ai_config_at(base, i): *BhvAiConfig {
+    return base + i * sizeof(BhvAiConfig);
+}
+
+# BhvTraitLabel: 32 bytes.
+
+# The address of record i of a strided BhvTraitLabel array at base.
+#must_use
+#pure
+fn _bhv_trait_label_at(base, i): *BhvTraitLabel {
+    return base + i * sizeof(BhvTraitLabel);
+}

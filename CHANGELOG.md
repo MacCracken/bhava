@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M4 part 4, monitor and ai; M4 done** (2026-12-10) — `src/monitor.cyr`: `BhvSentimentMonitor` (`new`,
+  `with_config`, `feed`, `flush`, `feed_and_apply`, `apply_to_mood`, `sentence_count`, results by index,
+  `average_valence`, `summary`, `reset`, `clone`, `drop`, JSON both ways) and `BhvMonitorSummary`. `feed` and `flush`
+  return how many results they added, the last of the monitor's own, where 2.1.0 returns copies; a call that runs out
+  of memory leaves the monitor as it was; a chunk may end inside a char (ADR 009 row 15). `src/ai_shared.cyr`:
+  `BhvAiConfig`, `BHV_INTERACTION_OUTCOME_*`. `src/ai.cyr`: `bhv_compose_system_prompt`,
+  `bhv_apply_sentiment_feedback`, `bhv_feedback_from_outcome`, `BhvPersonalityMetadata`. The four functions that read
+  the wall clock each gain an `_at` form, which carries their golden rows (ADR 009 row 17, decided). 1,165 rows (227,271
+  in all), the monitor's streams the first trajectories (class T); 36 unit tests, 1 integration test and 1 doc example
+  (515 ported); the fuzz harness cuts each input into streams and guards 40 readers; 8 bench twins. M4's 169 tests, 27
+  benches and six modules are all ported.
 - **port: M4 part 3, sentiment** (2026-12-10) — `src/sentiment.cyr`, a tier module: `BhvSentimentResult`,
   `BhvSentenceResult` and `BhvDocumentResult` (the three signs, `dominant_emotion`, `==`, `clone`, `drop`, JSON both
   ways) and `bhv_analyze`, `_with_config`, `bhv_analyze_sentences`, `_with_config`. `src/sentiment_shared.cyr`, which

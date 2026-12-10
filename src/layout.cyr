@@ -364,3 +364,81 @@ fn _bhv_document_result_aggregate_at(p): *BhvSentimentResult {
 fn _bhv_document_result_sentences_at(p): *BhvArray {
     return p + sizeof(BhvSentimentResult);
 }
+
+# BhvSentimentMonitor: 252 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSentimentMonitor array at base.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_at(base, i): *BhvSentimentMonitor {
+    return base + i * sizeof(BhvSentimentMonitor);
+}
+
+# The address of `buffer` (BhvArray) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_buffer_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `results` (BhvArray) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_results_at(p): *BhvArray {
+    return p + sizeof(BhvArray);
+}
+
+# The address of `config` (BhvSentimentConfig) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_config_at(p): *BhvSentimentConfig {
+    return p + 2 * sizeof(BhvArray);
+}
+
+# BhvMonitorSummary: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMonitorSummary array at base.
+#must_use
+#pure
+fn _bhv_monitor_summary_at(base, i): *BhvMonitorSummary {
+    return base + i * sizeof(BhvMonitorSummary);
+}
+
+# BhvGroupAverage: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvGroupAverage array at base.
+#must_use
+#pure
+fn _bhv_group_average_at(base, i): *BhvGroupAverage {
+    return base + i * sizeof(BhvGroupAverage);
+}
+
+# BhvPersonalityMetadata: 136 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPersonalityMetadata array at base.
+#must_use
+#pure
+fn _bhv_personality_metadata_at(base, i): *BhvPersonalityMetadata {
+    return base + i * sizeof(BhvPersonalityMetadata);
+}
+
+# The address of `active_traits` (BhvArray) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_active_traits_at(p): *BhvArray {
+    return p + 48;
+}
+
+# The address of `group_averages` (BhvArray) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_group_averages_at(p): *BhvArray {
+    return p + 48 + sizeof(BhvArray);
+}
+
+# The address of `texts` (BhvArena) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_texts_at(p): *BhvArena {
+    return p + 48 + 2 * sizeof(BhvArray);
+}

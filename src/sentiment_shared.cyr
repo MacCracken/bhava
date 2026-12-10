@@ -476,47 +476,48 @@ fn bhv_sentiment_config_to_json(sb, c: *BhvSentimentConfig): i64 {
     return w + _bhv_sb_byte(sb, 125);
 }
 
-# Rust's `serde_json::from_str::<SentimentConfig>(text)`, `#[serde(default)]` on the struct: a list left out of the map
-# form, or past the end of a shorter array, is empty; `null` is refused. Ok(0) with *out a new config;
-# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
-fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
-    var doc[_BHV_JSON_DOC];
+# A SentimentConfig node as serde's derive reads it, `#[serde(default)]` on the struct: a list left out of the map form,
+# or past the end of a shorter array, is empty; `null` is refused. Into *c, a config with no word until now.
+# BHV_ERR_NONE, or an error's code with *c part filled, the caller's to drop.
+fn _bhv_jr_sentiment_config(v, c: *BhvSentimentConfig): i64 {
     var slots[40];
     var pw[8];
     var nw[8];
-    var c: BhvSentimentConfig;
-    bhv_sentiment_config_new(&c);
-    var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE) {
-        var root = _bhv_json_root(&doc);
-        var m = _bhv_jr_len(root);
-        var ok = 0;
-        if (m >= 0 && m < BHV_LEXICON_COUNT) {
-            memset(&slots, 0, 40);
-            ok = 1;
-            if (m > 0) { ok = _bhv_jr_struct(root, _bhv_config_fields(), m, &slots); }
-        } else {
-            ok = _bhv_jr_struct_opt(root, _bhv_config_fields(), BHV_LEXICON_COUNT, &slots, 31);
-        }
-        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    memset(&slots, 0, 40);
+    var m = _bhv_jr_len(v);
+    var ok = 1;
+    if (m < 0 || m >= BHV_LEXICON_COUNT) {
+        ok = _bhv_jr_struct_opt(v, _bhv_config_fields(), BHV_LEXICON_COUNT, &slots, 31);
+    } elif (m > 0) {
+        ok = _bhv_jr_struct(v, _bhv_config_fields(), m, &slots);
     }
+    if (ok == 0) { return BHV_ERR_DESERIALIZE; }
     var k = 0;
-    while (k < BHV_LEXICON_COUNT && e == BHV_ERR_NONE) {
-        var v = load64(&slots + 8 * k);
+    while (k < BHV_LEXICON_COUNT) {
+        var a = load64(&slots + 8 * k);
         var n = 0;
-        if (v != 0) { n = _bhv_jr_len(v); }
-        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+        if (a != 0) { n = _bhv_jr_len(a); }
+        if (n < 0) { return BHV_ERR_DESERIALIZE; }
         var i = 0;
-        while (i < n && e == BHV_ERR_NONE) {
-            if (_bhv_jr_str(bayan_json_v_arr_get(v, i), &pw, &nw) == 0) {
-                e = BHV_ERR_DESERIALIZE;
-            } else {
-                e = bhv_sentiment_config_push(&c, k, load64(&pw), load64(&nw));
-            }
+        while (i < n) {
+            if (_bhv_jr_str(bayan_json_v_arr_get(a, i), &pw, &nw) == 0) { return BHV_ERR_DESERIALIZE; }
+            var e = bhv_sentiment_config_push(c, k, load64(&pw), load64(&nw));
+            if (e != BHV_ERR_NONE) { return e; }
             i = i + 1;
         }
         k = k + 1;
     }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<SentimentConfig>(text)`. Ok(0) with *out a new config; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
+    var doc[_BHV_JSON_DOC];
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_new(&c);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_sentiment_config(_bhv_json_root(&doc), &c); }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) {
         bhv_sentiment_config_drop(&c);

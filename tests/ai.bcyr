@@ -1,0 +1,113 @@
+# bhava — the ai benchmarks: the twins of 2.1.0's `ai` group (benches/benchmarks.rs:556)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its five. The prompts go into a rewound caller builder, where Rust allocates a String a call; the two feedbacks put
+# their state back as it was inside the timing, where criterion makes each call's outside it, and read the wall clock
+# once for each stimulus (P7-06.01); the metadata is given back inside the timing, as criterion drops it there.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ib_sink = 0;
+var _ib_hdr[3];
+var _ib_buf: u8[4096];
+var _ib_s0: i64[24];
+var _ib_s: i64[24];
+
+# Puts the state back as it was made.
+fn _ib_state(): *BhvEmotionalState {
+    _bhv_copy_bytes(&_ib_s, &_ib_s0, sizeof(BhvEmotionalState));
+    return &_ib_s;
+}
+
+# Times n calls of `which` (0 the prompt, 1 the minimal prompt, 2 sentiment feedback, 3 metadata, 4 an outcome) on
+# 2.1.0's inputs and reports it as `name`.
+fn bench_ai(name, which, n: i64): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "BenchBot", 8);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SOUL, "You are a helpful assistant.", 28);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "Driven by curiosity.", 20);
+    var mood: BhvEmotionalState;
+    bhv_emotional_state_new(&mood);
+    bhv_emotional_state_stimulate(&mood, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_state_new(&_ib_s0);
+    var r: BhvSentimentResult;
+    var x: BhvPersonalityMetadata;
+    var sb = bhv_sb_on(&_ib_hdr, &_ib_buf, 4096);
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) {
+            store64(sb + 8, 0);
+            _ib_sink = bhv_compose_system_prompt(sb, &p, &c, &mood, "Passionate about helping.", 25);
+        } elif (which == 1) {
+            store64(sb + 8, 0);
+            _ib_sink = bhv_compose_system_prompt(sb, &p, &c, 0, 0, 0);
+        } elif (which == 2) {
+            var t = "This is wonderful and amazing work!";
+            _ib_sink = bhv_apply_sentiment_feedback(&r, t, 35, _ib_state(), f32_from(1.0));
+            bhv_sentiment_result_drop(&r);
+        } elif (which == 3) {
+            _ib_sink = bhv_build_personality_metadata(&x, &p, &mood);
+            bhv_personality_metadata_drop(&x);
+        } else {
+            _ib_sink = bhv_feedback_from_outcome(_ib_state(), BHV_INTERACTION_OUTCOME_PRAISED);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_personality_profile_drop(&p);
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_ai("ai/compose_system_prompt", 0, 1000000);
+    bench_ai("ai/compose_system_prompt_minimal", 1, 1000000);
+    bench_ai("ai/apply_sentiment_feedback", 2, 300000);
+    bench_ai("ai/build_personality_metadata", 3, 1000000);
+    bench_ai("ai/feedback_from_outcome", 4, 300000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

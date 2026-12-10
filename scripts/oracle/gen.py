@@ -5113,6 +5113,405 @@ def sentiment_rows():
     return m
 
 
+# ── monitor and ai (M4 part 4) ──
+
+class Mon:
+    """SentimentMonitor (monitor.rs:48). `buffer` holds the bytes fed and not yet analyzed, read as `from_utf8_lossy`
+    reads them when a sentence is: a char split across two chunks, which no pair of `&str` can hold, is whole again
+    (ADR 009 row 15)."""
+
+    def __init__(self, scale, cfg, tab):
+        self.buffer, self.results, self.cfg, self.tab = b"", [], cfg, tab
+        self.scale = rclamp_or(scale, 0.0, 1.0, 0.0)
+
+    def analyze(self, b, out):
+        s = text_ref.trim(text_ref.from_utf8_lossy(b))
+        if s:
+            out.append(sent_analyze(s, self.cfg, self.tab))
+            self.results.append(out[-1])
+
+    def feed(self, chunk):
+        """`feed(chunk)` (monitor.rs:91) with `drain_sentences` (:197): each `.`, `!` or `?` of the new text ends a
+        sentence, which keeps it, analyzed trimmed unless blank; then a rest past 64 KiB is analyzed whole."""
+        scan, start, out = len(self.buffer), 0, []
+        self.buffer += chunk
+        for i in range(scan, len(self.buffer)):
+            if self.buffer[i] in b".!?":
+                self.analyze(self.buffer[start:i + 1], out)
+                start = i + 1
+        self.buffer = self.buffer[start:]
+        if len(self.buffer) > 64 * 1024:
+            self.analyze(self.buffer, out)
+            self.buffer = b""
+        return out
+
+    def flush(self):
+        """`flush()` (monitor.rs:112)."""
+        out = []
+        self.analyze(self.buffer, out)
+        self.buffer = b""
+        return out
+
+
+def mon_average(vals):
+    """`average_valence()` (monitor.rs:154): 0.0 for none, else `sum()` (from -0.0, in order) over the count."""
+    if not vals:
+        return 0.0
+    s = -0.0
+    for v in vals:
+        s = T32.rnd(s + v)
+    return T32.rnd(s / T32.rnd(float(len(vals))))
+
+
+def mon_summary(vals):
+    """`summary()` (monitor.rs:165): (count, positive, negative, the rest, average valence)."""
+    p, n = sum(v > lit32("0.1") for v in vals), sum(v < lit32("-0.1") for v in vals)
+    return len(vals), p, n, len(vals) - p - n, mon_average(vals)
+
+
+def mon_apply_at(st, es, scale, now, emos):
+    """`apply_to_mood` (monitor.rs:126) with every stimulus at `now`: the scale clamped again (a NaN 0.0), each finite
+    intensity times it through stimulate_at."""
+    s = rclamp_or(scale, 0.0, 1.0, 0.0)
+    for e, x in es:
+        if x == x and not math.isinf(x):
+            st = es_stimulate_at(st, emos.index(e), T32.rnd(x * s), now)
+    return st
+
+
+SUM_FIELDS = ["sentence_count", "positive_count", "negative_count", "neutral_count", "average_valence"]
+
+
+def summary_json(s):
+    return "{" + ",".join(f'"{f}":{n}' for f, n in zip(SUM_FIELDS, s[:4])) + ',"average_valence":' \
+        + json_ref.f32_text(T32.bits(s[4])) + "}"
+
+
+def json_usize(x):
+    if not (isinstance(x, tuple) and x[0] == "num" and re.fullmatch(r"(0|[1-9][0-9]*)", x[1])) or int(x[1]) >= U64:
+        raise JsonRefused("no usize")
+    return int(x[1])
+
+
+def monitor_json(buf, scale, results, cfg):
+    return ('{"buffer":' + json_ref.serde_string(buf) + ',"scale":' + json_ref.f32_text(T32.bits(scale)) + ',"results":['
+            + ",".join(sent_json(r) for r in results) + '],"config":' + cfg_json(cfg) + "}")
+
+
+def json_monitor_value(v, emos):
+    b, s, rs_, c = json_struct_value(v, ["buffer", "scale", "results", "config"])
+    if not isinstance(b, str) or not isinstance(rs_, list):
+        raise JsonRefused("a field of another type")
+    return b, json_f32(s), [json_sentiment_value(x, emos) for x in rs_], json_cfg_value(c)
+
+
+def st_toks(st):
+    """A state's first 15 tokens (_par_es_in)."""
+    return [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]), g.i(st[3][1])]
+
+
+def st_out(st):
+    return [T32.tok(x) for x in st[0]] + [g.i(st[3][0]), g.i(st[3][1])]
+
+
+def feed_states(rng):
+    """States to feed: es_states' with a time that can move on and no cause."""
+    return [(a, b, hl, last, []) for a, b, hl, last, _ in es_states(rng, 60) if last[1] < 10 ** 9
+            and abs(last[0]) < 10 ** 11]
+
+
+def cfg_toks(c):
+    return [t for x in c for t in [g.i(len(x))] + [g.s(w) for w in x]]
+
+
+def monitor_rows():
+    """tests/golden/monitor.tsv. Class T, a stream's whole history: `SentimentMonitor::stream`, a scale, a config and a
+    run of calls (`i:0` a chunk `s:` fed, `i:1` a flush, `i:2` a reset), gives each call's results (`v:`, then each),
+    then the pending bytes, read lossily, and the summary; `feed_and_apply_at`, a state, a scale and chunks each at its
+    own time, gives the state after each; `flood`, one chunk fed many times, gives the results, what is pending and the
+    average. Class A: `new`'s scale, `apply_to_mood_at` over scales and intensities of every kind (a document can hold
+    any), the summary over valences of every kind, and the JSON both ways of the monitor and of MonitorSummary."""
+    m = g.Module("monitor")
+    rng = Rng(SEED + 2400)
+    R = T32.rnd
+    tab = sentiment_tables()
+    emos = enum_variants("mood/types", "Emotion")
+    none = [[] for _ in CFG_FIELDS]
+    cfgs = [none, none, [["rad", "Groovy"], ["janky"], ["vetted"], [], ["ΣΟΦΟΣ"]]]
+    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2, 0.999)]
+    for x in xs:
+        m.row("SentimentMonitor::new", "A", [T32.tok(x)], [T32.tok(rclamp_or(x, 0.0, 1.0, 0.0))])
+    whole = ("I love this! Really? The bugs are terrible... ok. Not a good idea!? Wonderful work. trailing without end",
+             "I really love this project! But the bugs are terrible.", "This is great! 日本語。 İstanbul is bad? ΣΑΣ. ",
+             "No. Not good! groovy rad... janky.", "...", "", " 　 ", "Great work! Terrible result.",
+             "Amazing! Terrible! Whatever.", "not. good", "a.b.c good.bad!", " good . ")
+    streams = []
+    for s in whole:
+        b = s.encode()
+        streams.append([(0, b), (1, b"")])
+        streams.append([(0, bytes([c])) for c in b] + [(1, b"")])
+        words = [w for w in re.split(rb"(?<= )", b) if w]
+        streams.append([(0, w) for w in words] + [(1, b"")])
+    for n in range(90):
+        b = "".join(whole[rng.int(0, len(whole) - 1)] + " " for _ in range(rng.int(1, 3))).encode()
+        if n % 5 == 0:
+            b = b.replace(b"good", b"g\xffod").replace(b" ", b" \xe3\x81", 1)
+        ops, i = [], 0
+        while i < len(b):
+            k = rng.int(0, 14)
+            ops.append((0, b[i:i + k]))
+            i += k
+            u = rng.unit()
+            if u < 0.06:
+                ops.append((1, b""))
+            elif u < 0.09:
+                ops.append((2, b""))
+        streams.append(ops + [(1, b"")] * (n % 2))
+    full = []
+    for n, ops in enumerate(streams):
+        cfg, scale = cfgs[n % 3], [R(1.0), R(0.5)][n % 2]
+        mon, out = Mon(scale, cfg, tab), []
+        for op, b in ops:
+            if op == 2:
+                mon.buffer, mon.results, new = b"", [], []
+            else:
+                new = mon.feed(b) if op == 0 else mon.flush()
+            out += [g.v(len(new))] + [t for r in new for t in sent_toks(r)]
+        s = mon_summary([r[0] for r in mon.results])
+        out += [g.s(text_ref.from_utf8_lossy(mon.buffer))] + [g.i(x) for x in s[:4]] + [T32.tok(s[4])]
+        ins = [T32.tok(scale)] + cfg_toks(cfg) + [t for op, b in ops for t in [g.i(op)] + ([g.sb(b)] if op == 0 else [])]
+        m.row("SentimentMonitor::stream", "T", ins, out)
+        full.append(mon)
+    for unit, times in ((b"great ", 30000), (b"x", 65537), (b"bad word", 8192), (b" ", 70000), (b"trust. not", 400)):
+        mon, made = Mon(R(1.0), none, tab), 0
+        big = 0
+        for _ in range(times):
+            made += len(mon.feed(unit))
+            big = max(big, len(mon.buffer))
+        m.row("SentimentMonitor::flood", "T", [g.sb(unit), g.i(times)],
+              [g.i(made), g.i(len(mon.buffer)), g.i(big), T32.tok(mon_average([r[0] for r in mon.results]))])
+    sts = feed_states(rng)
+    for n, st in enumerate(sts):
+        scale = xs[n % len(xs)] if n % 3 == 0 else R(0.5)
+        mon = Mon(scale, none, tab)
+        s = (whole[n % len(whole)] + " " + whole[(n + 1) % len(whole)]).encode()
+        chunks = [s[i:i + 11] for i in range(0, len(s), 11)]
+        now, ins, out, cur = st[3], [], [], st
+        for c in chunks:
+            now = (now[0] + rng.int(0, 400), rng.int(0, 999_999_999)) if rng.unit() < 0.8 else now
+            for r in mon.feed(c):
+                cur = mon_apply_at(cur, r[2], mon.scale, now, emos)
+            ins += [g.sb(c), g.i(now[0]), g.i(now[1])]
+            out += st_out(cur)
+        m.row("SentimentMonitor::feed_and_apply_at", "T", st_toks(st) + [T32.tok(scale)] + ins, out)
+    for n in range(160):
+        st = sts[n % len(sts)]
+        es = [[emos[rng.int(0, 5)], xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.5 else R(rng.uniform(-1, 1))]
+              for _ in range(n % 6)]
+        scale = xs[(n * 3) % len(xs)]
+        now = (st[3][0] + rng.int(0, 1000), rng.int(0, 999_999_999))
+        m.row("SentimentMonitor::apply_to_mood_at", "A", st_toks(st) + [T32.tok(scale), g.i(now[0]), g.i(now[1])]
+              + sent_toks((0.0, 0.0, es, [])), st_out(mon_apply_at(st, es, scale, now, emos)))
+    for n in range(80):
+        vals = [xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.4 else R(rng.uniform(-1, 1)) for _ in range(n % 9)]
+        s = mon_summary(vals)
+        m.row("SentimentMonitor::summary", "A", [T32.tok(v) for v in vals], [g.i(x) for x in s[:4]] + [T32.tok(s[4])])
+    docs = []
+    for mon in full[::4] + full[-12:]:
+        d = monitor_json(text_ref.from_utf8_lossy(mon.buffer), mon.scale, mon.results, mon.cfg)
+        if len(d.encode()) <= 4096:
+            docs.append(d)
+            m.row("SentimentMonitor::to_json", "A", [g.s(text_ref.from_utf8_lossy(mon.buffer)), T32.tok(mon.scale)]
+                  + cfg_toks(mon.cfg) + [g.i(len(mon.results))] + [t for r in mon.results for t in sent_toks(r)], [g.s(d)])
+    e0 = '{"valence":0.5,"confidence":0.25,"emotions":[["Joy",0.5]],"matched_keywords":["good"]}'
+    m0 = '{"buffer":"a b","scale":5.0,"results":[' + e0 + '],"config":{"extra_trust":["T"]}}'
+    docs += [m0, m0.replace("5.0", "1e39"), m0.replace('{"extra_trust":["T"]}', "{}"), m0.replace('"a b"', "null"),
+             m0.replace("5.0", "null"), m0.replace("[" + e0 + "]", "null"), m0.replace("[" + e0 + "]", "[{}]"),
+             m0.replace(',"config":{"extra_trust":["T"]}', ""), m0.replace('{"extra_trust":["T"]}', "null"),
+             m0.replace('{"extra_trust":["T"]}', "[[],[],[]]"), '["b",0.5,[],{}]', '["b",0.5,[]]', "{}", "[]", "null", ""]
+
+    def read(fn, d, parse, toks):
+        try:
+            out = toks(parse(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+    for d in docs:
+        read("SentimentMonitor::from_json", d, lambda v: json_monitor_value(v, emos),
+             lambda x: [g.s(x[0]), T32.tok(x[1])] + cfg_toks(x[3]) + [g.v(len(x[2]))]
+             + [t for r in x[2] for t in sent_toks(r)])
+    sums = [(3, 1, 1, 1, R(0.25)), (0, 0, 0, 0, 0.0), (U64 - 1, 1 << 63, 5, 0, R(-0.3)), (1, 2, 3, 4, NAN)]
+    for s in sums:
+        m.row("MonitorSummary::to_json", "A", [g.i(word(x)) for x in s[:4]] + [T32.tok(s[4])], [g.s(summary_json(s))])
+    s0 = summary_json(sums[0])
+    for d in [summary_json(s) for s in sums[:3]] + [
+            s0.replace("3", "-1", 1), s0.replace("3", "3.0", 1), s0.replace("3", "18446744073709551616", 1),
+            s0.replace("0.25", "null"), s0.replace('"negative_count":1,', ""), "[1,2,3,4,0.5]", "[1,2,3,4]", "{}", "null"]:
+        read("MonitorSummary::from_json", d, lambda v: [f(x) for f, x in zip([json_usize] * 4 + [json_f32],
+                                                                             json_struct_value(v, SUM_FIELDS))],
+             lambda x: [g.i(word(y)) for y in x[:4]] + [T32.tok(x[4])])
+    return m
+
+
+AI_FIELDS = ["hoosh_endpoint", "inject_mood", "sentiment_feedback"]
+META_FIELDS = ["name", "description", "active_traits", "mood_state", "group_averages"]
+
+
+def ai_system_prompt(levels, content, mood, spirit, tabs):
+    """`compose_system_prompt` (ai.rs:64): the identity prompt; `\n` and the personality prompt unless it is empty; `\n`
+    and the mood prompt for a mood; `\n## Spirit\n\n`, the text and `\n` for a spirit that is not empty."""
+    kinds, lvs, behs, sd = tabs
+    out = arche_identity_prompt(content)
+    ins = [behs[(k, lvs[v])] for k, v in zip(kinds, levels) if lvs[v] != "Balanced"]
+    if ins:
+        out += "\n## Personality\n\n" + "".join(f"- {b}\n" for b in ins)
+    if mood is not None:
+        s = es_classify(mood)
+        out += "\n## Current Mood: " + sd[s] + "\n\n" + TONE_GUIDES[s] + "\n"
+    if spirit:
+        out += "\n## Spirit\n\n" + spirit + "\n"
+    return out
+
+
+def meta_json(x):
+    n, d, ts, ms, gs = x
+    return ('{"name":' + json_ref.serde_string(n) + ',"description":' + json_opt(d, json_ref.serde_string)
+            + ',"active_traits":[' + ",".join(f"[{json_ref.serde_string(a)},{json_ref.serde_string(b)}]" for a, b in ts)
+            + '],"mood_state":' + json_opt(ms, json_ref.serde_string) + ',"group_averages":['
+            + ",".join(f"[{json_ref.serde_string(a)}," + json_ref.f32_text(T32.bits(v)) + "]" for a, v in gs) + "]}")
+
+
+def json_meta_value(v):
+    n, d, ts, ms, gs = json_option_struct(v, META_FIELDS, ["description", "mood_state"])
+    if not isinstance(n, str) or not all(x is None or isinstance(x, str) for x in (d, ms)):
+        raise JsonRefused("a text that is no string")
+    for x in (ts, gs):
+        if not isinstance(x, list) or not all(isinstance(y, list) and len(y) == 2 and isinstance(y[0], str) for y in x):
+            raise JsonRefused("no list of pairs")
+    if not all(isinstance(b, str) for _, b in ts):
+        raise JsonRefused("a level that is no string")
+    return n, d, [tuple(x) for x in ts], ms, [(a, json_f32(b)) for a, b in gs]
+
+
+def meta_toks(x):
+    n, d, ts, ms, gs = x
+    o = [g.NONE if d is None else g.s(d)]
+    return ([g.s(n)] + o + [g.v(len(ts))] + [t for a, b in ts for t in (g.s(a), g.s(b))]
+            + [g.NONE if ms is None else g.s(ms), g.v(len(gs))] + [t for a, v in gs for t in (g.s(a), T32.tok(v))])
+
+
+def ai_rows():
+    """tests/golden/ai.tsv, class A: AiConfig's default and JSON; InteractionOutcome's JSON and `==`;
+    `compose_system_prompt` with every part present or not, every byte; `apply_sentiment_feedback` and
+    `feedback_from_outcome` at a given time; `build_personality_metadata` and its JSON both ways. A profile's tokens:
+    its name `s:`, its 15 levels `i:`; a state's: _par_es_in's 15; a mood that may be absent: its six dimensions, or
+    one `n:`."""
+    m = g.Module("ai")
+    rng = Rng(SEED + 2500)
+    R = T32.rnd
+    tab = sentiment_tables()
+    emos = enum_variants("mood/types", "Emotion")
+    kinds, lvs = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    groups = enum_variants("traits/kind", "TraitGroup")
+    behs = {(k, lv): t for k, lv, t in rs.trait_descriptions()["trait_behavior"]}
+    sd = display_table("mood/types", "MoodState")
+    kd, ld, gd = (display_table("traits/kind", x) for x in ("TraitKind", "TraitLevel", "TraitGroup"))
+    outcomes = enum_variants("ai", "InteractionOutcome")
+    for i, v in enumerate(outcomes):
+        m.row("InteractionOutcome::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(len(outcomes)):
+            m.row("InteractionOutcome::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(outcomes):
+        try:
+            out = [g.e("InteractionOutcome", outcomes[json_unit(json_doc(d), outcomes)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("InteractionOutcome::from_json", "A", [g.sb(d)], out)
+
+    def cj(c):
+        return ('{"hoosh_endpoint":' + json_ref.serde_string(c[0]) + ',"inject_mood":' + str(c[1]).lower()
+                + ',"sentiment_feedback":' + str(c[2]).lower() + "}")
+    m.row("AiConfig::default", "A", [], [g.s("http://localhost:8088"), g.b(True), g.b(True)])
+    cs = [("http://localhost:8088", True, True), ("", False, True), ("é\"\n", True, False)]
+    for c in cs:
+        m.row("AiConfig::to_json", "A", [g.s(c[0]), g.i(int(c[1])), g.i(int(c[2]))], [g.s(cj(c))])
+    for d in [cj(c) for c in cs] + ['["x",false,true]', '["x",false]', '{"hoosh_endpoint":"x","inject_mood":true}',
+                                    '{"hoosh_endpoint":1,"inject_mood":true,"sentiment_feedback":true}',
+                                    '{"hoosh_endpoint":"x","inject_mood":1,"sentiment_feedback":true}',
+                                    '{"x":0,"sentiment_feedback":false,"inject_mood":true,"hoosh_endpoint":"y"}', "{}", "null"]:
+        try:
+            a, b, c = json_struct_value(json_doc(d.encode()), AI_FIELDS)
+            if not isinstance(a, str) or not isinstance(b, bool) or not isinstance(c, bool):
+                raise JsonRefused("a field of another type")
+            out = [g.s(a), g.b(b), g.b(c)]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("AiConfig::from_json", "A", [g.s(d)], out)
+
+    profs = [[2] * 15, [0] * 15, [4] * 15] + [p["levels"] for p in preset_defs()]
+    profs += [[rng.int(0, 4) if rng.unit() < 0.5 else 2 for _ in range(15)] for _ in range(30)]
+    conts = [[None] * 5, [b"You are a helpful test bot.", None, None, None, None], [b"s", b"", b"\xff", "é".encode(), b"h"]]
+    spirits = [None, b"", b"I am driven by curiosity and a love of learning.", b" ", b"x\xffy", "é\n".encode()]
+    moods = [None, [0.0] * 6] + mood_vectors(rng, 30)
+    for n in range(120):
+        lv, c, mv, sp = profs[n % len(profs)], conts[n % 3], moods[(n * 3) % len(moods)], spirits[(n // 2) % 6]
+        out = ai_system_prompt(lv, [None if x is None else text_ref.from_utf8_lossy(x) for x in c], mv,
+                               None if sp is None else text_ref.from_utf8_lossy(sp), (kinds, lvs, behs, sd))
+        if len(out.encode()) > 4096:
+            raise SystemExit("gen: a system prompt row outgrows the harness's buffer")
+        m.row("compose_system_prompt", "A", [g.s("p")] + [g.i(x) for x in lv] + [g.NONE if x is None else g.sb(x) for x in c]
+              + [g.NONE if sp is None else g.sb(sp)] + ([g.NONE] if mv is None else [T32.tok(x) for x in mv]), [g.s(out)])
+    sts = feed_states(rng)
+    texts = [x for x in sentiment_corpus(Rng(SEED + 2501), tab)[:90]]
+    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2)]
+    for n, b in enumerate(texts):
+        st = sts[n % len(sts)]
+        scale = xs[n % len(xs)] if n % 2 else R(1.0)
+        now = (st[3][0] + rng.int(0, 1000), rng.int(0, 999_999_999))
+        r = sent_analyze(text_ref.from_utf8_lossy(b), [[] for _ in CFG_FIELDS], tab)
+        s, cur = rclamp_or(scale, 0.0, 1.0, 0.0), st
+        for e, x in r[2]:
+            cur = es_stimulate_at(cur, emos.index(e), R(x * s), now)
+        m.row("apply_sentiment_feedback_at", "A", st_toks(st) + [T32.tok(scale), g.i(now[0]), g.i(now[1]), g.sb(b)],
+              sent_toks(r) + st_out(cur))
+    for n, st in enumerate(sts):
+        for i, v in enumerate(outcomes):
+            now = (st[3][0] + rng.int(0, 1000), rng.int(0, 999_999_999))
+            cur = st
+            if v != "Neutral":
+                cur = es_apply_trigger_at(st, [(emos.index(e), lit32(x)) for e, x in TRIGGER_PRESETS[v.lower()]], now)
+            m.row("feedback_from_outcome_at", "A", st_toks(st) + [g.i(i), g.i(now[0]), g.i(now[1])], st_out(cur))
+    gidx = {gr: [kinds.index(k) for k in TRAIT_GROUP_TRAITS[gr]] for gr in groups}
+    metas = []
+    for n, lv in enumerate(profs):
+        nm = [b"TestBot", b"", b"a\xffb", "é".encode()][n % 4]
+        de = [None, b"", b"a bot", b"\xff"][(n // 2) % 4]
+        mv = moods[(n * 5) % len(moods)] if n % 3 else None
+        x = (text_ref.from_utf8_lossy(nm), None if de is None else text_ref.from_utf8_lossy(de),
+             [(kd[k], ld[lvs[v]]) for k, v in zip(kinds, lv) if lvs[v] != "Balanced"],
+             None if mv is None else sd[es_classify(mv)], [(gd[gr], profile_group_average(lv, gidx[gr])) for gr in groups])
+        metas.append(x)
+        ins = [g.sb(nm)] + [g.i(v) for v in lv] + [g.NONE if de is None else g.sb(de)]
+        ins += [g.NONE] if mv is None else [T32.tok(y) for y in mv]
+        m.row("build_personality_metadata", "A", ins, meta_toks(x))
+        m.row("PersonalityMetadata::to_json", "A", ins, [g.s(meta_json(x))])
+    j0 = ('{"name":"n","description":"d","active_traits":[["humor","high"]],"mood_state":"calm",'
+          '"group_averages":[["social",0.5],["x",1e39]]}')
+    for d in [meta_json(x) for x in metas[::3]] + [
+            j0, j0.replace('"description":"d",', ""), j0.replace('"mood_state":"calm",', ""), j0.replace('"calm"', "null"),
+            j0.replace('"d"', "1"), j0.replace('"n"', "null"), j0.replace('["humor","high"]', '["humor"]'),
+            j0.replace('["humor","high"]', '["humor",1]'), j0.replace('["humor","high"]', '["a","b","c"]'),
+            j0.replace('["social",0.5]', '["social","0.5"]'), j0.replace('["social",0.5]', '[1,0.5]'),
+            j0.replace('[["humor","high"]]', "null"), j0.replace('"active_traits":[["humor","high"]],', ""),
+            '["n",null,[],null,[]]', '["n",null,[],null]', "{}", "null"]:
+        try:
+            out = meta_toks(json_meta_value(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("PersonalityMetadata::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -5513,7 +5912,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
            ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
-           ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows)]
+           ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows),
+           ("monitor", monitor_rows), ("ai", ai_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

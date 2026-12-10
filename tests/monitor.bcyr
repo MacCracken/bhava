@@ -1,0 +1,97 @@
+# bhava — the monitor benchmarks: the twins of 2.1.0's `monitor` group (benches/benchmarks.rs:615)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its three, each over 10^5 or 10^6 calls. criterion makes each call's monitor and state outside the timing; here the
+# monitor is reset, which gives back its results, and the state put back as it was, inside it. The wall clock (P7-06.01)
+# is read once for each emotion: once in feed_and_apply, twice in streaming_10_tokens.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ob_sink = 0;
+var _ob_s0: i64[24];
+var _ob_s: i64[24];
+
+# Puts the state back as it was made.
+fn _ob_state(): *BhvEmotionalState {
+    _bhv_copy_bytes(&_ob_s, &_ob_s0, sizeof(BhvEmotionalState));
+    return &_ob_s;
+}
+
+# Times n rounds of `which` (0 feed_sentence, 1 feed_and_apply, 2 streaming_10_tokens) and reports it as `name`.
+fn bench_monitor(name, which, scale: f32, n: i64): i64 {
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, scale);
+    bhv_emotional_state_new(&_ob_s0);
+    var tokens = "I \0really \0love \0this \0project! \0But \0the \0bugs \0are \0terrible.\0";
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) {
+            var t, v = bhv_sentiment_monitor_feed(&m, "This is wonderful work!", 23);
+            _ob_sink = v;
+        } elif (which == 1) {
+            _ob_sink = bhv_sentiment_monitor_feed_and_apply(&m, "Great job!", 10, _ob_state());
+        } else {
+            var s: *BhvEmotionalState = _ob_state();
+            var p = tokens;
+            var k = 0;
+            while (k < 10) {
+                var len = strlen(p);
+                _ob_sink = bhv_sentiment_monitor_feed_and_apply(&m, p, len, s);
+                p = p + len + 1;
+                k = k + 1;
+            }
+        }
+        bhv_sentiment_monitor_reset(&m);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_sentiment_monitor_drop(&m);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_monitor("monitor/feed_sentence", 0, f32_from(1.0), 1000000);
+    bench_monitor("monitor/feed_and_apply", 1, f32_from(0.5), 300000);
+    bench_monitor("monitor/streaming_10_tokens", 2, f32_from(0.5), 300000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

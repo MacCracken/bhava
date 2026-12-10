@@ -3876,10 +3876,11 @@ fn bhv_sb_len(sb): i64 {
     return load64(sb + 8);
 }
 
-# Copies the n bytes at src to dst, which do not overlap, eight at a time and then one at a time: the stdlib's memcpy
-# moves a byte at a time (cyrius's open issue I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which every
-# text writer pays (`personality/compose_prompt` 504 → 208 ns; docs/benchmarks-rust-v-cyrius.md). The same bytes
-# either way; the 8-byte loads and stores need no alignment on x86_64 or aarch64. Returns 0.
+# Copies the n bytes at src to dst, which do not overlap unless dst is the lower, eight at a time and then one at a
+# time: the stdlib's memcpy moves a byte at a time (cyrius's open issue
+# I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which every text writer pays
+# (`personality/compose_prompt` 504 → 208 ns; docs/benchmarks-rust-v-cyrius.md). The same bytes either way; the 8-byte
+# loads and stores need no alignment on x86_64 or aarch64. Returns 0.
 fn _bhv_copy_bytes(dst, src, n): i64 {
     var k = 0;
     while (k + 8 <= n) {
@@ -4067,6 +4068,25 @@ fn _bhv_utf8_ok(p, n): i64 {
         }
     }
     return 1;
+}
+
+# Appends the n bytes at p as `String::from_utf8_lossy` reads them, as far as they fit: a caller's text, where
+# _bhv_sb_fit takes an owned one. Returns the length of what they read as.
+fn _bhv_sb_lossy(sb, p, n): i64 {
+    if (_bhv_utf8_ok(p, n) == 1) { return _bhv_sb_fit(sb, p, n); }
+    var cpw[8];
+    var w = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            w = w + _bhv_sb_utf8(sb, 65533);
+        } else {
+            w = w + _bhv_sb_fit(sb, p + i, k);
+        }
+        i = i + k;
+    }
+    return w;
 }
 
 # The number of chars in the n bytes of UTF-8 at p (Rust's `text.chars().count()`): every byte but a continuation byte
@@ -15658,47 +15678,48 @@ fn bhv_sentiment_config_to_json(sb, c: *BhvSentimentConfig): i64 {
     return w + _bhv_sb_byte(sb, 125);
 }
 
-# Rust's `serde_json::from_str::<SentimentConfig>(text)`, `#[serde(default)]` on the struct: a list left out of the map
-# form, or past the end of a shorter array, is empty; `null` is refused. Ok(0) with *out a new config;
-# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
-fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
-    var doc[_BHV_JSON_DOC];
+# A SentimentConfig node as serde's derive reads it, `#[serde(default)]` on the struct: a list left out of the map form,
+# or past the end of a shorter array, is empty; `null` is refused. Into *c, a config with no word until now.
+# BHV_ERR_NONE, or an error's code with *c part filled, the caller's to drop.
+fn _bhv_jr_sentiment_config(v, c: *BhvSentimentConfig): i64 {
     var slots[40];
     var pw[8];
     var nw[8];
-    var c: BhvSentimentConfig;
-    bhv_sentiment_config_new(&c);
-    var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE) {
-        var root = _bhv_json_root(&doc);
-        var m = _bhv_jr_len(root);
-        var ok = 0;
-        if (m >= 0 && m < BHV_LEXICON_COUNT) {
-            memset(&slots, 0, 40);
-            ok = 1;
-            if (m > 0) { ok = _bhv_jr_struct(root, _bhv_config_fields(), m, &slots); }
-        } else {
-            ok = _bhv_jr_struct_opt(root, _bhv_config_fields(), BHV_LEXICON_COUNT, &slots, 31);
-        }
-        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    memset(&slots, 0, 40);
+    var m = _bhv_jr_len(v);
+    var ok = 1;
+    if (m < 0 || m >= BHV_LEXICON_COUNT) {
+        ok = _bhv_jr_struct_opt(v, _bhv_config_fields(), BHV_LEXICON_COUNT, &slots, 31);
+    } elif (m > 0) {
+        ok = _bhv_jr_struct(v, _bhv_config_fields(), m, &slots);
     }
+    if (ok == 0) { return BHV_ERR_DESERIALIZE; }
     var k = 0;
-    while (k < BHV_LEXICON_COUNT && e == BHV_ERR_NONE) {
-        var v = load64(&slots + 8 * k);
+    while (k < BHV_LEXICON_COUNT) {
+        var a = load64(&slots + 8 * k);
         var n = 0;
-        if (v != 0) { n = _bhv_jr_len(v); }
-        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+        if (a != 0) { n = _bhv_jr_len(a); }
+        if (n < 0) { return BHV_ERR_DESERIALIZE; }
         var i = 0;
-        while (i < n && e == BHV_ERR_NONE) {
-            if (_bhv_jr_str(bayan_json_v_arr_get(v, i), &pw, &nw) == 0) {
-                e = BHV_ERR_DESERIALIZE;
-            } else {
-                e = bhv_sentiment_config_push(&c, k, load64(&pw), load64(&nw));
-            }
+        while (i < n) {
+            if (_bhv_jr_str(bayan_json_v_arr_get(a, i), &pw, &nw) == 0) { return BHV_ERR_DESERIALIZE; }
+            var e = bhv_sentiment_config_push(c, k, load64(&pw), load64(&nw));
+            if (e != BHV_ERR_NONE) { return e; }
             i = i + 1;
         }
         k = k + 1;
     }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<SentimentConfig>(text)`. Ok(0) with *out a new config; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
+    var doc[_BHV_JSON_DOC];
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_new(&c);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_sentiment_config(_bhv_json_root(&doc), &c); }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) {
         bhv_sentiment_config_drop(&c);
@@ -16474,6 +16495,1042 @@ fn bhv_document_result_from_json(text, len, out: *BhvDocumentResult): Result {
     return Ok(0);
 }
 
+# --- monitor.cyr ---
+
+# monitor.cyr — 2.1.0's monitor.rs (M4 part 4): sentiment over a stream of text chunks, analyzed a sentence at a
+# time as each one ends, and fed back into a mood. The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+#
+# A chunk's bytes wait in the monitor's buffer and are read as `String::from_utf8_lossy` reads them when their
+# sentence is analyzed. 2.1.0's chunks are `&str`s, whole chars each; here a chunk may end inside a char, as a byte
+# stream's does, and the char is whole again once the next chunk brings the rest (ADR 009 row 15).
+#
+# 2.1.0's `feed` and `flush` return copies of the results they add. Here they return how many, the last ones of the
+# monitor's own list. A call that runs out of memory leaves the monitor as it was, so the same call can be made
+# again.
+
+# Rust's SentimentMonitor (monitor.rs:48): `buffer`, the bytes fed and not yet analyzed (a record array of 1-byte
+# records), `results`, every sentence's BhvSentimentResult so far, `config` the extra words and `scale`, how much of
+# an emotion a mood takes (0 none, 1 all).
+struct BhvSentimentMonitor {
+    buffer: BhvArray;
+    results: BhvArray;
+    config: BhvSentimentConfig;
+    scale: f32;
+}
+
+# Rust's MonitorSummary (monitor.rs:233): the sentences analyzed, how many were positive, negative and neither (each
+# a usize, read unsigned: ADR 009 row 39), and their average valence.
+struct BhvMonitorSummary {
+    sentence_count: i64;
+    positive_count: i64;
+    negative_count: i64;
+    neutral_count: i64;
+    average_valence: f32;
+}
+
+# ── making and dropping ──
+
+# Rust's `SentimentMonitor::new(scale)` (monitor.rs:62): the scale clamped to [0, 1], a NaN 0.0; no extra word. Into
+# *out; allocates nothing. Returns 0.
+fn bhv_sentiment_monitor_new(out: *BhvSentimentMonitor, scale: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var s: f32 = _bhv_clamp_or(scale, zero, one, zero);
+    _bhv_arr_init(_bhv_sentiment_monitor_buffer_at(out), 1);
+    _bhv_arr_init(_bhv_sentiment_monitor_results_at(out), sizeof(BhvSentimentResult));
+    bhv_sentiment_config_new(_bhv_sentiment_monitor_config_at(out));
+    out.scale = s;
+    return 0;
+}
+
+# Rust's `SentimentMonitor::with_config(scale, config)` (monitor.rs:73): as new, with the config's extra words,
+# which the monitor takes over (Rust moves them): *cfg is left with none. Allocates nothing. Returns 0.
+fn bhv_sentiment_monitor_with_config(out: *BhvSentimentMonitor, scale: f32, cfg: *BhvSentimentConfig): i64 {
+    bhv_sentiment_monitor_new(out, scale);
+    _bhv_copy_words(_bhv_sentiment_monitor_config_at(out), cfg, sizeof(BhvSentimentConfig));
+    return bhv_sentiment_config_new(cfg);
+}
+
+# Gives back the results from the n-th on. Returns 0.
+fn _bhv_monitor_truncate(m: *BhvSentimentMonitor, n): i64 {
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(m);
+    while (a.len > n) {
+        a.len = a.len - 1;
+        bhv_sentiment_result_drop(_bhv_sentiment_result_at(a.data, a.len));
+    }
+    return 0;
+}
+
+# Gives back everything the monitor holds; it can be dropped again. Returns 0.
+fn bhv_sentiment_monitor_drop(m: *BhvSentimentMonitor): i64 {
+    _bhv_monitor_truncate(m, 0);
+    _bhv_arr_drop(_bhv_sentiment_monitor_results_at(m));
+    _bhv_arr_drop(_bhv_sentiment_monitor_buffer_at(m));
+    return bhv_sentiment_config_drop(_bhv_sentiment_monitor_config_at(m));
+}
+
+# Rust's `m.reset()` (monitor.rs:181): the pending text and every result cleared, the scale and config kept. Returns
+# 0.
+fn bhv_sentiment_monitor_reset(m: *BhvSentimentMonitor): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reset", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    b.len = 0;
+    return _bhv_monitor_truncate(m, 0);
+}
+
+# Rust's derived `m.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_sentiment_monitor_clone(out: *BhvSentimentMonitor, src: *BhvSentimentMonitor): i64 {
+    var c: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&c, f32_from(0.0));
+    var scale: f32 = src.scale;
+    c.scale = scale;
+    var e = bhv_sentiment_config_clone(_bhv_sentiment_monitor_config_at(&c), _bhv_sentiment_monitor_config_at(src));
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(src);
+    if (e == BHV_ERR_NONE) { e = _bhv_monitor_append(&c, b.data, b.len); }
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(src);
+    var r: *BhvArray = _bhv_sentiment_monitor_results_at(&c);
+    if (e == BHV_ERR_NONE) { e = _bhv_arr_reserve(r, a.len); }
+    var k = 0;
+    while (k < a.len && e == BHV_ERR_NONE) {
+        e = bhv_sentiment_result_clone(_bhv_sentiment_result_at(r.data, k), _bhv_sentiment_result_at(a.data, k));
+        if (e == BHV_ERR_NONE) { r.len = k + 1; }
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_monitor_drop(&c);
+        return e;
+    }
+    _bhv_copy_bytes(out, &c, sizeof(BhvSentimentMonitor));
+    return BHV_ERR_NONE;
+}
+
+# ── feeding ──
+
+# Appends the n bytes at p to the pending text. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with it unchanged.
+fn _bhv_monitor_append(m: *BhvSentimentMonitor, p, n): i64 {
+    if (n <= 0) { return BHV_ERR_NONE; }
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    if (_bhv_arr_reserve(b, b.len + n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_copy_bytes(b.data + b.len, p, n);
+    b.len = b.len + n;
+    return BHV_ERR_NONE;
+}
+
+# Analyzes the pending bytes from `from` to `to`, trimmed, unless they are blank, and appends the result. 1 with a
+# result, 0 for blank text, -1 when the memory can't be had (nothing appended).
+fn _bhv_monitor_analyze(m: *BhvSentimentMonitor, from, to): i64 {
+    var aw[8];
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    var n = _bhv_trim(b.data + from, to - from, &aw);
+    if (n == 0) { return 0; }
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(m);
+    if (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) { return 0 - 1; }
+    var r: *BhvSentimentResult = _bhv_sentiment_result_at(a.data, a.len);
+    var p = b.data + from + load64(&aw);
+    var cfg: *BhvSentimentConfig = _bhv_sentiment_monitor_config_at(m);
+    if (bhv_analyze_with_config(r, p, n, cfg) != BHV_ERR_NONE) { return 0 - 1; }
+    a.len = a.len + 1;
+    return 1;
+}
+
+# Rust's `m.feed(chunk)` (monitor.rs:91), the chunk the n bytes at p: each `.`, `!` or `?` in it ends a sentence,
+# which is analyzed with its mark unless it is blank. Only the new bytes are searched, so a call is linear in them.
+# Text left with no end past BHV_MONITOR_MAX_PENDING_BYTES is analyzed as one sentence, so the buffer stays bounded.
+# Ok(the number of results added, the last of the monitor's); Err(BHV_ERR_OUT_OF_MEMORY) with the monitor unchanged.
+fn bhv_sentiment_monitor_feed(m: *BhvSentimentMonitor, p, n): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("feed", 4);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    var old = b.len;
+    var count = bhv_sentiment_monitor_sentence_count(m);
+    if (_bhv_monitor_append(m, p, n) != BHV_ERR_NONE) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var start = 0;
+    var r = 0;
+    var i = old;
+    while (i < b.len && r >= 0) {
+        var c = load8(b.data + i);
+        i = i + 1;
+        if (c == 46 || c == 33 || c == 63) {
+            r = _bhv_monitor_analyze(m, start, i);
+            start = i;
+        }
+    }
+    var rest = b.len - start;
+    if (r >= 0 && rest > BHV_MONITOR_MAX_PENDING_BYTES) {
+        #ifdef BHV_TRACING
+        _bhv_monitor_forced(rest);
+        #endif
+        r = _bhv_monitor_analyze(m, start, b.len);
+        rest = 0;
+    }
+    if (r < 0) {
+        _bhv_monitor_truncate(m, count);
+        b.len = old;
+        return Err(BHV_ERR_OUT_OF_MEMORY);
+    }
+    if (start > 0 && rest > 0) { _bhv_copy_bytes(b.data, b.data + start, rest); }
+    b.len = rest;
+    return Ok(bhv_sentiment_monitor_sentence_count(m) - count);
+}
+
+# 2.1.0's event at the buffer's bound (monitor.rs:215), as tracing writes it: the message, then its one field.
+# Returns 0.
+fn _bhv_monitor_forced(pending): i64 {
+    #ifdef BHV_TRACING
+    if (_bhv_debug_on() == 1) {
+        var hdr[24];
+        var buf[128];
+        var sb = bhv_sb_on(&hdr, &buf, 127);
+        _bhv_sb_cstr(sb, "sentiment monitor: forcing analysis of unterminated buffer pending_bytes=");
+        _bhv_sb_uint(sb, pending);
+        store8(&buf + bhv_sb_len(sb), 0);
+        _bhv_event(SK_DEBUG, "bhava::monitor", &buf);
+    }
+    #endif
+    return 0;
+}
+
+# Rust's `m.flush()` (monitor.rs:112), at a stream's end: the pending text analyzed as a sentence unless it is
+# blank, and cleared. Ok(1) with a result added, Ok(0) with none; Err(BHV_ERR_OUT_OF_MEMORY) with the monitor
+# unchanged.
+fn bhv_sentiment_monitor_flush(m: *BhvSentimentMonitor): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("flush", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    var r = _bhv_monitor_analyze(m, 0, b.len);
+    if (r < 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    b.len = 0;
+    return Ok(r);
+}
+
+# ── feedback ──
+
+# Stimulates *s with each emotion of *r, its intensity times the scale (clamped to [0, 1], a NaN 0.0), an intensity
+# that is not finite skipped: at *now, or for a null now each at its own reading of the wall clock, as 2.1.0's
+# `stimulate` does. Returns 0.
+fn _bhv_sentiment_stimulate(s: *BhvEmotionalState, r: *BhvSentimentResult, scale: f32, now: *BhvTime): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var by: f32 = _bhv_clamp_or(scale, zero, one, zero);
+    var k = 0;
+    while (k < bhv_sentiment_result_emotion_count(r)) {
+        var p: *BhvMoodResponse = bhv_sentiment_result_emotion(r, k);
+        var x: f32 = p.intensity;
+        if (_bhv_is_finite(x) == 1) {
+            var y: f32 = x * by;
+            if (now == 0) {
+                bhv_emotional_state_stimulate(s, p.emotion, y);
+            } else {
+                bhv_emotional_state_stimulate_at(s, p.emotion, y, now);
+            }
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `m.apply_to_mood(&mut state, &result)` (monitor.rs:126): each finite emotion of the result stimulates the
+# state, scaled by the monitor's scale (clamped again: a document can hold any), at the wall clock's now (ADR 014
+# Time 6). Returns 0.
+fn bhv_sentiment_monitor_apply_to_mood(m: *BhvSentimentMonitor, s: *BhvEmotionalState,
+    r: *BhvSentimentResult): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_to_mood", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var scale: f32 = m.scale;
+    return _bhv_sentiment_stimulate(s, r, scale, 0);
+}
+
+# bhv_sentiment_monitor_apply_to_mood at *now, a form 2.1.0 does not have (ADR 009 row 17). Returns 0.
+fn bhv_sentiment_monitor_apply_to_mood_at(m: *BhvSentimentMonitor, s: *BhvEmotionalState,
+    r: *BhvSentimentResult, now: *BhvTime): i64 {
+    var scale: f32 = m.scale;
+    return _bhv_sentiment_stimulate(s, r, scale, now);
+}
+
+# Rust's `m.feed_and_apply(chunk, &mut state)` (monitor.rs:101): feed, then apply_to_mood of each result it added,
+# at the wall clock's now (ADR 014 Time 6). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the monitor and state
+# unchanged.
+fn bhv_sentiment_monitor_feed_and_apply(m: *BhvSentimentMonitor, p, n, s: *BhvEmotionalState): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("feed_and_apply", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t, v = bhv_sentiment_monitor_feed(m, p, n);
+    if (is_ok(t) == 0) { return v; }
+    var count = bhv_sentiment_monitor_sentence_count(m);
+    var k = count - v;
+    while (k < count) {
+        bhv_sentiment_monitor_apply_to_mood(m, s, bhv_sentiment_monitor_result(m, k));
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# bhv_sentiment_monitor_feed_and_apply with every stimulus at *now, a form 2.1.0 does not have (ADR 009 row 17).
+fn bhv_sentiment_monitor_feed_and_apply_at(m: *BhvSentimentMonitor, p, n, s: *BhvEmotionalState,
+    now: *BhvTime): i64 {
+    var t, v = bhv_sentiment_monitor_feed(m, p, n);
+    if (is_ok(t) == 0) { return v; }
+    var count = bhv_sentiment_monitor_sentence_count(m);
+    var k = count - v;
+    while (k < count) {
+        bhv_sentiment_monitor_apply_to_mood_at(m, s, bhv_sentiment_monitor_result(m, k), now);
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# ── results ──
+
+# Rust's `m.sentence_count()` (monitor.rs:148), `m.results().len()`: the sentences analyzed so far.
+#must_use
+fn bhv_sentiment_monitor_sentence_count(m: *BhvSentimentMonitor): i64 {
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(m);
+    return a.len;
+}
+
+# Rust's `&m.results()[i]` (monitor.rs:142): its address (0 ≤ i < the count), or 0 for any other i. Valid until the
+# next feed, flush, reset or drop. Results are kept until reset: an endless stream resets now and then.
+#must_use
+fn bhv_sentiment_monitor_result(m: *BhvSentimentMonitor, i): *BhvSentimentResult {
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(m);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_sentiment_result_at(a.data, i);
+}
+
+# Rust's `m.average_valence()` (monitor.rs:154): 0.0 with no result, else the valences summed as `sum()` sums (from
+# -0.0, in order) over their number. Returns the bits.
+#must_use
+fn bhv_sentiment_monitor_average_valence(m: *BhvSentimentMonitor): i64 {  # f32
+    var n = bhv_sentiment_monitor_sentence_count(m);
+    if (n == 0) { return f32_from(0.0); }
+    var sum: f32 = -f32_from(0.0);
+    var k = 0;
+    while (k < n) {
+        var r: *BhvSentimentResult = bhv_sentiment_monitor_result(m, k);
+        var v: f32 = r.valence;
+        sum = sum + v;
+        k = k + 1;
+    }
+    var count: f32 = _bhv_of_int(n);
+    var avg: f32 = sum / count;
+    return avg;
+}
+
+# Rust's `m.summary()` (monitor.rs:165) into *out. Returns 0.
+fn bhv_sentiment_monitor_summary(out: *BhvMonitorSummary, m: *BhvSentimentMonitor): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("summary", 7);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_sentiment_monitor_sentence_count(m);
+    var pos = 0;
+    var neg = 0;
+    var k = 0;
+    while (k < n) {
+        var r: *BhvSentimentResult = bhv_sentiment_monitor_result(m, k);
+        pos = pos + bhv_sentiment_result_is_positive(r);
+        neg = neg + bhv_sentiment_result_is_negative(r);
+        k = k + 1;
+    }
+    out.sentence_count = n;
+    out.positive_count = pos;
+    out.negative_count = neg;
+    out.neutral_count = n - pos - neg;
+    var avg: f32 = bhv_sentiment_monitor_average_valence(m);
+    out.average_valence = avg;
+    return 0;
+}
+
+# ── JSON ──
+
+# Rust's `serde_json::to_string(&m)`: `{"buffer":…,"scale":…,"results":[…],"config":{…}}`, the pending bytes read
+# lossily. Returns the whole length.
+fn bhv_sentiment_monitor_to_json(sb, m: *BhvSentimentMonitor): i64 {
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    var scale: f32 = m.scale;
+    var w = _bhv_sb_fit(sb, "{\"buffer\":", 10);
+    w = w + _bhv_jw_str(sb, b.data, b.len);
+    w = w + _bhv_sb_fit(sb, ",\"scale\":", 9);
+    w = w + _bhv_jw_num(sb, scale);
+    w = w + _bhv_sb_fit(sb, ",\"results\":[", 12);
+    var k = 0;
+    while (k < bhv_sentiment_monitor_sentence_count(m)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_sentiment_result_to_json(sb, bhv_sentiment_monitor_result(m, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"config\":", 11);
+    w = w + bhv_sentiment_config_to_json(sb, _bhv_sentiment_monitor_config_at(m));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A SentimentMonitor node as serde's derive reads it (all four fields required, the scale as it is) into *m, a new
+# monitor. BHV_ERR_NONE, or an error's code with *m part filled, the caller's to drop.
+fn _bhv_jr_sentiment_monitor(doc, v, m: *BhvSentimentMonitor): i64 {
+    var slots[32];
+    var pw[8];
+    var nw[8];
+    var xb: f32[2];
+    if (_bhv_jr_struct(v, "buffer\0scale\0results\0config\0", 4, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &pw, &nw) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+    var x: f32 = xb[0];
+    m.scale = x;
+    if (_bhv_monitor_append(m, load64(&pw), load64(&nw)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var rs = load64(&slots + 16);
+    var n = _bhv_jr_len(rs);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    var a: *BhvArray = _bhv_sentiment_monitor_results_at(m);
+    if (_bhv_arr_reserve(a, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < n) {
+        var r: *BhvSentimentResult = _bhv_sentiment_result_at(a.data, k);
+        bhv_sentiment_result_new(r);
+        a.len = k + 1;
+        var e = _bhv_jr_sentiment_result(doc, bayan_json_v_arr_get(rs, k), r);
+        if (e != BHV_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return _bhv_jr_sentiment_config(load64(&slots + 24), _bhv_sentiment_monitor_config_at(m));
+}
+
+# Rust's `serde_json::from_str::<SentimentMonitor>(text)`. Ok(0) with *out a new monitor; Err(BHV_ERR_DESERIALIZE)
+# or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_sentiment_monitor_from_json(text, len, out: *BhvSentimentMonitor): Result {
+    var doc[_BHV_JSON_DOC];
+    var m: BhvSentimentMonitor;
+    bhv_sentiment_monitor_new(&m, f32_from(0.0));
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_sentiment_monitor(&doc, _bhv_json_root(&doc), &m); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_monitor_drop(&m);
+        return Err(e);
+    }
+    _bhv_copy_bytes(out, &m, sizeof(BhvSentimentMonitor));
+    return Ok(0);
+}
+
+# MonitorSummary's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_monitor_summary_fields(): i64 {
+    return "sentence_count\0positive_count\0negative_count\0neutral_count\0average_valence\0";
+}
+
+# Rust's `serde_json::to_string(&summary)`: the four counts and the average. Returns the whole length.
+fn bhv_monitor_summary_to_json(sb, s: *BhvMonitorSummary): i64 {
+    var counts: i64[4];
+    counts[0] = s.sentence_count;
+    counts[1] = s.positive_count;
+    counts[2] = s.negative_count;
+    counts[3] = s.neutral_count;
+    var avg: f32 = s.average_valence;
+    var w = _bhv_sb_byte(sb, 123);
+    var k = 0;
+    while (k < 4) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _bhv_jw_key(sb, _bhv_name_at(_bhv_monitor_summary_fields(), 5, k), first);
+        w = w + _bhv_jw_u64(sb, counts[k]);
+        k = k + 1;
+    }
+    w = w + _bhv_jw_key(sb, "average_valence", 0);
+    w = w + _bhv_jw_num(sb, avg);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<MonitorSummary>(text)`: four usizes and a number, all required. Ok(0) with *out
+# filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_monitor_summary_from_json(text, len, out: *BhvMonitorSummary): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[40];
+    var counts: i64[4];
+    var xb: f32[2];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), _bhv_monitor_summary_fields(), 5, &slots);
+        var k = 0;
+        while (k < 4 && ok == 1) {
+            ok = _bhv_jr_uint(load64(&slots + 8 * k), 0 - 1, &counts + 8 * k);
+            k = k + 1;
+        }
+        if (ok == 1) { ok = _bhv_jr_num(&doc, load64(&slots + 32), &xb); }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    var x: f32 = xb[0];
+    out.sentence_count = counts[0];
+    out.positive_count = counts[1];
+    out.negative_count = counts[2];
+    out.neutral_count = counts[3];
+    out.average_valence = x;
+    return Ok(0);
+}
+
+# --- ai_shared.cyr ---
+
+# ai_shared.cyr — the precision-free part of 2.1.0's ai.rs (M4 part 4): AiConfig and InteractionOutcome, and the trait
+# labels of PersonalityMetadata. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the prompt, the
+# feedback and PersonalityMetadata are src/ai.cyr's.
+
+# Rust's InteractionOutcome (ai.rs:184, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvInteractionOutcome {
+    BHV_INTERACTION_OUTCOME_PRAISED = 0;
+    BHV_INTERACTION_OUTCOME_CRITICIZED = 1;
+    BHV_INTERACTION_OUTCOME_SURPRISED = 2;
+    BHV_INTERACTION_OUTCOME_THREATENED = 3;
+    BHV_INTERACTION_OUTCOME_NEUTRAL = 4;
+}
+
+# The number of InteractionOutcome's variants.
+const BHV_INTERACTION_OUTCOME_COUNT = 5;
+
+# Rust's AiConfig (ai.rs:27): a consumer's own settings, which no bhava function reads. `hoosh_endpoint`
+# (`hoosh_endpoint_len` bytes) is an owned text; `inject_mood` and `sentiment_feedback` are 1 or 0.
+struct BhvAiConfig {
+    hoosh_endpoint;
+    hoosh_endpoint_len;
+    inject_mood;
+    sentiment_feedback;
+}
+
+# One `(String, String)` of PersonalityMetadata's active traits: a trait's name and its level's.
+struct BhvTraitLabel { kind; kind_len; level; level_len; }
+
+# ── InteractionOutcome ──
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_interaction_outcome_names(): i64 {
+    return "Praised\0Criticized\0Surprised\0Threatened\0Neutral\0";
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_interaction_outcome_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_interaction_outcome_to_json(sb, o): i64 {
+    return _bhv_jw_variant(sb, _bhv_interaction_outcome_names(), BHV_INTERACTION_OUTCOME_COUNT, o);
+}
+
+# Rust's `serde_json::from_str::<InteractionOutcome>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_interaction_outcome_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_interaction_outcome_names(), BHV_INTERACTION_OUTCOME_COUNT);
+}
+
+# ── AiConfig ──
+
+# Rust's `AiConfig { hoosh_endpoint, inject_mood, sentiment_feedback }`, the endpoint a copy of the n bytes at p, into
+# *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_new(out: *BhvAiConfig, p, n, inject_mood, sentiment_feedback): i64 {
+    var nl[8];
+    var q = _bhv_own_text(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.hoosh_endpoint = q;
+    out.hoosh_endpoint_len = load64(&nl);
+    out.inject_mood = inject_mood;
+    out.sentiment_feedback = sentiment_feedback;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `AiConfig::default()` (ai.rs:38): `http://localhost:8088`, both hints on. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_default(out: *BhvAiConfig): i64 {
+    return bhv_ai_config_new(out, "http://localhost:8088", 21, 1, 1);
+}
+
+# Rust's derived `c.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_ai_config_clone(out: *BhvAiConfig, c: *BhvAiConfig): i64 {
+    return bhv_ai_config_new(out, c.hoosh_endpoint, c.hoosh_endpoint_len, c.inject_mood, c.sentiment_feedback);
+}
+
+# Gives back the config's endpoint; it can be dropped again. Returns 0.
+fn bhv_ai_config_drop(c: *BhvAiConfig): i64 {
+    _bhv_own_free(c.hoosh_endpoint);
+    c.hoosh_endpoint = &_bhv_empty_text;
+    c.hoosh_endpoint_len = 0;
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: `{"hoosh_endpoint":…,"inject_mood":true,"sentiment_feedback":true}`. Returns the
+# whole length.
+fn bhv_ai_config_to_json(sb, c: *BhvAiConfig): i64 {
+    var w = _bhv_sb_fit(sb, "{\"hoosh_endpoint\":", 18);
+    w = w + _bhv_jw_str(sb, c.hoosh_endpoint, c.hoosh_endpoint_len);
+    w = w + _bhv_sb_fit(sb, ",\"inject_mood\":", 15);
+    w = w + _bhv_jw_bool(sb, c.inject_mood);
+    w = w + _bhv_sb_fit(sb, ",\"sentiment_feedback\":", 22);
+    w = w + _bhv_jw_bool(sb, c.sentiment_feedback);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<AiConfig>(text)`: all three fields required. Ok(0) with *out a new config;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_ai_config_from_json(text, len, out: *BhvAiConfig): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[24];
+    var pw[8];
+    var nw[8];
+    var mw[8];
+    var fw[8];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var root = _bhv_json_root(&doc);
+        var ok = _bhv_jr_struct(root, "hoosh_endpoint\0inject_mood\0sentiment_feedback\0", 3, &slots);
+        if (ok == 1) { ok = _bhv_jr_str(load64(&slots), &pw, &nw); }
+        if (ok == 1) { ok = _bhv_jr_bool(load64(&slots + 8), &mw); }
+        if (ok == 1) { ok = _bhv_jr_bool(load64(&slots + 16), &fw); }
+        if (ok == 1) {
+            e = bhv_ai_config_new(out, load64(&pw), load64(&nw), load64(&mw), load64(&fw));
+        } else {
+            e = BHV_ERR_DESERIALIZE;
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# --- ai.cyr ---
+
+# ai.cyr — 2.1.0's ai.rs (M4 part 4): the system prompt of a profile, an identity, a mood and a spirit; sentiment
+# and outcomes fed back into a mood; and the metadata an agent registers with. The f32 tier's module;
+# scripts/gen_f64.py writes the f64 twin. AiConfig and InteractionOutcome are src/ai_shared.cyr's.
+
+# One `(String, f32)` of PersonalityMetadata's group averages: a trait group's name and its average.
+struct BhvGroupAverage {
+    group: i64;
+    group_len: i64;
+    average: f32;
+}
+
+# Rust's PersonalityMetadata (ai.rs:123): the agent's name, its description or 0 for None, its traits that are not
+# Balanced (BhvTraitLabel records), its mood's label or 0 for None, and the average of each trait group
+# (BhvGroupAverage records). A trait's, group's or mood's own name is static text; any other lives in `texts`.
+struct BhvPersonalityMetadata {
+    name: i64;
+    name_len: i64;
+    description: i64;
+    description_len: i64;
+    mood_state: i64;
+    mood_state_len: i64;
+    active_traits: BhvArray;
+    group_averages: BhvArray;
+    texts: BhvArena;
+}
+
+# ── the system prompt ──
+
+# Rust's `compose_system_prompt(&profile, &identity, mood, spirit)` (ai.rs:64), appended to builder sb as far as its
+# capacity allows: the identity prompt; a newline and the personality prompt, unless every trait is Balanced; a
+# newline and the mood prompt, for a mood (0 for None); `\n## Spirit\n\n`, the text and a newline, for a spirit (the
+# n bytes at spirit, read lossily; 0 for None) that is not empty. Returns the whole length.
+fn bhv_compose_system_prompt(sb, p: *BhvPersonalityProfile, c: *BhvIdentityContent, mood: *BhvEmotionalState,
+    spirit, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_system_prompt", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = bhv_compose_identity_prompt(sb, c);
+    if (p.traits != _BHV_PROFILE_ALL_BALANCED) { w = w + _bhv_sb_byte(sb, 10); }
+    w = w + bhv_personality_profile_compose_prompt(sb, p);
+    if (mood != 0) {
+        w = w + _bhv_sb_byte(sb, 10);
+        w = w + bhv_compose_mood_prompt(sb, mood);
+    }
+    if (spirit != 0 && n > 0) {
+        w = w + _bhv_sb_fit(sb, "\n## Spirit\n\n", 12);
+        w = w + _bhv_sb_lossy(sb, spirit, n);
+        w = w + _bhv_sb_byte(sb, 10);
+    }
+    return w;
+}
+
+# ── feedback ──
+
+# Rust's `apply_sentiment_feedback(text, &mut state, scale)` (ai.rs:103): `analyze` of the n bytes at p into *out, a
+# new result, and each of its emotions a stimulus of the state, scaled (clamped to [0, 1], a NaN 0.0), each at its
+# own reading of the wall clock (ADR 014 Time 6). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out and the state
+# untouched.
+fn bhv_apply_sentiment_feedback(out: *BhvSentimentResult, p, n, s: *BhvEmotionalState, scale: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_sentiment_feedback", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var e = bhv_analyze(out, p, n);
+    if (e == BHV_ERR_NONE) { _bhv_sentiment_stimulate(s, out, scale, 0); }
+    return e;
+}
+
+# bhv_apply_sentiment_feedback with every stimulus at *now, a form 2.1.0 does not have (ADR 009 row 17).
+fn bhv_apply_sentiment_feedback_at(out: *BhvSentimentResult, p, n, s: *BhvEmotionalState, scale: f32,
+    now: *BhvTime): i64 {
+    var e = bhv_analyze(out, p, n);
+    if (e == BHV_ERR_NONE) { _bhv_sentiment_stimulate(s, out, scale, now); }
+    return e;
+}
+
+# Applies the outcome's trigger to the state, at *now or for a null now at the wall clock's. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the state untouched.
+fn _bhv_outcome_apply(s: *BhvEmotionalState, outcome, now: *BhvTime): i64 {
+    var t: BhvMoodTrigger;
+    var e = BHV_ERR_NONE;
+    match outcome {
+        BHV_INTERACTION_OUTCOME_PRAISED => { e = bhv_trigger_praised(&t); }
+        BHV_INTERACTION_OUTCOME_CRITICIZED => { e = bhv_trigger_criticized(&t); }
+        BHV_INTERACTION_OUTCOME_SURPRISED => { e = bhv_trigger_surprised(&t); }
+        BHV_INTERACTION_OUTCOME_THREATENED => { e = bhv_trigger_threatened(&t); }
+        _ => { return BHV_ERR_NONE; }
+    }
+    if (e != BHV_ERR_NONE) { return e; }
+    if (now == 0) {
+        bhv_emotional_state_apply_trigger(s, &t);
+    } else {
+        bhv_emotional_state_apply_trigger_at(s, &t, now);
+    }
+    bhv_mood_trigger_drop(&t);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `feedback_from_outcome(&mut state, outcome)` (ai.rs:171): the trigger of the outcome's name applied at the
+# wall clock's now (ADR 014 Time 6); nothing, and no clock read, for Neutral and for a value that is no member.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state untouched.
+fn bhv_feedback_from_outcome(s: *BhvEmotionalState, outcome): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("feedback_from_outcome", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_outcome_apply(s, outcome, 0);
+}
+
+# bhv_feedback_from_outcome at *now, a form 2.1.0 does not have (ADR 009 row 17).
+fn bhv_feedback_from_outcome_at(s: *BhvEmotionalState, outcome, now: *BhvTime): i64 {
+    return _bhv_outcome_apply(s, outcome, now);
+}
+
+# ── PersonalityMetadata ──
+
+# Metadata with an empty name and nothing else. Allocates nothing. Returns 0.
+fn _bhv_metadata_init(out: *BhvPersonalityMetadata): i64 {
+    out.name = &_bhv_empty_text;
+    out.name_len = 0;
+    out.description = 0;
+    out.description_len = 0;
+    out.mood_state = 0;
+    out.mood_state_len = 0;
+    _bhv_arr_init(_bhv_personality_metadata_active_traits_at(out), sizeof(BhvTraitLabel));
+    _bhv_arr_init(_bhv_personality_metadata_group_averages_at(out), sizeof(BhvGroupAverage));
+    return _bhv_arena_init(_bhv_personality_metadata_texts_at(out));
+}
+
+# Gives back the metadata's texts and lists; it can be dropped again. Returns 0.
+fn bhv_personality_metadata_drop(x: *BhvPersonalityMetadata): i64 {
+    _bhv_arr_drop(_bhv_personality_metadata_active_traits_at(x));
+    _bhv_arr_drop(_bhv_personality_metadata_group_averages_at(x));
+    _bhv_arena_drop(_bhv_personality_metadata_texts_at(x));
+    return _bhv_metadata_init(x);
+}
+
+# Appends a (trait, level) pair of the bytes given, which the metadata's texts or static data hold. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn _bhv_metadata_trait(x: *BhvPersonalityMetadata, k, kl, v, vl): i64 {
+    var r: BhvTraitLabel;
+    r.kind = k;
+    r.kind_len = kl;
+    r.level = v;
+    r.level_len = vl;
+    return _bhv_arr_push(_bhv_personality_metadata_active_traits_at(x), &r);
+}
+
+# Appends a (group, average) pair, as _bhv_metadata_trait appends a trait's.
+fn _bhv_metadata_group(x: *BhvPersonalityMetadata, p, n, average: f32): i64 {
+    var r: BhvGroupAverage;
+    r.group = p;
+    r.group_len = n;
+    r.average = average;
+    return _bhv_arr_push(_bhv_personality_metadata_group_averages_at(x), &r);
+}
+
+# Copies the profile's name and description into *x. BHV_ERR_NONE or BHV_ERR_OUT_OF_MEMORY.
+fn _bhv_metadata_texts(x: *BhvPersonalityMetadata, name, nl, desc, dl): i64 {
+    var ar: *BhvArena = _bhv_personality_metadata_texts_at(x);
+    x.name = _bhv_arena_copy(ar, name, nl);
+    x.name_len = nl;
+    if (x.name == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (desc != 0) {
+        x.description = _bhv_arena_copy(ar, desc, dl);
+        x.description_len = dl;
+        if (x.description == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `build_personality_metadata(&profile, mood)` (ai.rs:139) into *out: the profile's name and description, its
+# active traits, each group's average, and the mood's classify() label (a null mood is None). BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_build_personality_metadata(out: *BhvPersonalityMetadata, p: *BhvPersonalityProfile,
+    mood: *BhvEmotionalState): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("build_personality_metadata", 26);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var x: BhvPersonalityMetadata;
+    _bhv_metadata_init(&x);
+    var tv: i64[30];
+    var n = bhv_personality_profile_active_traits(p, _bhv_trait_value_at(&tv, 0));
+    var e = BHV_ERR_NONE;
+    var k = 0;
+    while (k < n && e == BHV_ERR_NONE) {
+        var r: *BhvTraitValue = _bhv_trait_value_at(&tv, k);
+        var a = bhv_trait_kind_str(r.trait_name);
+        var b = bhv_trait_level_str(r.level);
+        e = _bhv_metadata_trait(&x, a, strlen(a), b, strlen(b));
+        k = k + 1;
+    }
+    k = 0;
+    while (k < BHV_TRAIT_GROUP_COUNT && e == BHV_ERR_NONE) {
+        var avg: f32 = bhv_personality_profile_group_average(p, k);
+        var g = bhv_trait_group_str(k);
+        e = _bhv_metadata_group(&x, g, strlen(g), avg);
+        k = k + 1;
+    }
+    if (mood != 0) {
+        x.mood_state = bhv_mood_state_str(bhv_emotional_state_classify(mood));
+        x.mood_state_len = strlen(x.mood_state);
+    }
+    if (e == BHV_ERR_NONE) { e = _bhv_metadata_texts(&x, p.name, p.name_len, p.description, p.description_len); }
+    if (e != BHV_ERR_NONE) {
+        bhv_personality_metadata_drop(&x);
+        return e;
+    }
+    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `meta.active_traits.len()`.
+#must_use
+fn bhv_personality_metadata_trait_count(x: *BhvPersonalityMetadata): i64 {
+    var a: *BhvArray = _bhv_personality_metadata_active_traits_at(x);
+    return a.len;
+}
+
+# Rust's `&meta.active_traits[i]`: its address (0 ≤ i < the count), or 0 for any other i.
+#must_use
+fn bhv_personality_metadata_trait(x: *BhvPersonalityMetadata, i): *BhvTraitLabel {
+    var a: *BhvArray = _bhv_personality_metadata_active_traits_at(x);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_trait_label_at(a.data, i);
+}
+
+# Rust's `meta.group_averages.len()`.
+#must_use
+fn bhv_personality_metadata_group_count(x: *BhvPersonalityMetadata): i64 {
+    var a: *BhvArray = _bhv_personality_metadata_group_averages_at(x);
+    return a.len;
+}
+
+# Rust's `&meta.group_averages[i]`: its address (0 ≤ i < the count), or 0 for any other i.
+#must_use
+fn bhv_personality_metadata_group(x: *BhvPersonalityMetadata, i): *BhvGroupAverage {
+    var a: *BhvArray = _bhv_personality_metadata_group_averages_at(x);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_group_average_at(a.data, i);
+}
+
+# Copies the n bytes at p into the metadata's texts: their address, or 0 when the room can't be had.
+#must_use
+fn _bhv_metadata_copy(x: *BhvPersonalityMetadata, p, n): i64 {
+    return _bhv_arena_copy(_bhv_personality_metadata_texts_at(x), p, n);
+}
+
+# Appends copies of a trait's two texts. BHV_ERR_NONE or BHV_ERR_OUT_OF_MEMORY.
+fn _bhv_metadata_trait_copy(x: *BhvPersonalityMetadata, k, kl, v, vl): i64 {
+    var a = _bhv_metadata_copy(x, k, kl);
+    var b = _bhv_metadata_copy(x, v, vl);
+    if (a == 0 || b == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    return _bhv_metadata_trait(x, a, kl, b, vl);
+}
+
+# Appends a copy of a group's name and its average. BHV_ERR_NONE or BHV_ERR_OUT_OF_MEMORY.
+fn _bhv_metadata_group_copy(x: *BhvPersonalityMetadata, p, n, average: f32): i64 {
+    var a = _bhv_metadata_copy(x, p, n);
+    if (a == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    return _bhv_metadata_group(x, a, n, average);
+}
+
+# Rust's derived `meta.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing
+# kept.
+fn bhv_personality_metadata_clone(out: *BhvPersonalityMetadata, src: *BhvPersonalityMetadata): i64 {
+    var x: BhvPersonalityMetadata;
+    _bhv_metadata_init(&x);
+    var e = _bhv_metadata_texts(&x, src.name, src.name_len, src.description, src.description_len);
+    if (e == BHV_ERR_NONE && src.mood_state != 0) {
+        x.mood_state = _bhv_metadata_copy(&x, src.mood_state, src.mood_state_len);
+        x.mood_state_len = src.mood_state_len;
+        if (x.mood_state == 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    var k = 0;
+    while (k < bhv_personality_metadata_trait_count(src) && e == BHV_ERR_NONE) {
+        var t: *BhvTraitLabel = bhv_personality_metadata_trait(src, k);
+        e = _bhv_metadata_trait_copy(&x, t.kind, t.kind_len, t.level, t.level_len);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < bhv_personality_metadata_group_count(src) && e == BHV_ERR_NONE) {
+        var g: *BhvGroupAverage = bhv_personality_metadata_group(src, k);
+        var avg: f32 = g.average;
+        e = _bhv_metadata_group_copy(&x, g.group, g.group_len, avg);
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_personality_metadata_drop(&x);
+        return e;
+    }
+    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    return BHV_ERR_NONE;
+}
+
+# Appends an `Option<String>` as serde_json writes it: `null` for a null p. Returns its length.
+fn _bhv_jw_opt_str(sb, p, n): i64 {
+    if (p == 0) { return _bhv_sb_fit(sb, "null", 4); }
+    return _bhv_jw_str(sb, p, n);
+}
+
+# Rust's `serde_json::to_string(&meta)`: the five fields in order, each Option a string or `null`, `active_traits` as
+# `[["humor","high"],…]` and `group_averages` as `[["social",0.5],…]`. Returns the whole length.
+fn bhv_personality_metadata_to_json(sb, x: *BhvPersonalityMetadata): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, x.name, x.name_len);
+    w = w + _bhv_sb_fit(sb, ",\"description\":", 15);
+    w = w + _bhv_jw_opt_str(sb, x.description, x.description_len);
+    w = w + _bhv_sb_fit(sb, ",\"active_traits\":[", 18);
+    var k = 0;
+    while (k < bhv_personality_metadata_trait_count(x)) {
+        var t: *BhvTraitLabel = bhv_personality_metadata_trait(x, k);
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_sb_byte(sb, 91);
+        w = w + _bhv_jw_str(sb, t.kind, t.kind_len);
+        w = w + _bhv_sb_byte(sb, 44);
+        w = w + _bhv_jw_str(sb, t.level, t.level_len);
+        w = w + _bhv_sb_byte(sb, 93);
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"mood_state\":", 15);
+    w = w + _bhv_jw_opt_str(sb, x.mood_state, x.mood_state_len);
+    w = w + _bhv_sb_fit(sb, ",\"group_averages\":[", 19);
+    k = 0;
+    while (k < bhv_personality_metadata_group_count(x)) {
+        var g: *BhvGroupAverage = bhv_personality_metadata_group(x, k);
+        var avg: f32 = g.average;
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_sb_byte(sb, 91);
+        w = w + _bhv_jw_str(sb, g.group, g.group_len);
+        w = w + _bhv_sb_byte(sb, 44);
+        w = w + _bhv_jw_num(sb, avg);
+        w = w + _bhv_sb_byte(sb, 93);
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# An `Option<String>` field's node: 0 (left out) or JSON null gives a null pointer, else a string's bytes and length
+# into *pp and *np. 1, or 0 for any other value.
+#must_use
+fn _bhv_jr_opt_str(v, pp, np): i64 {
+    store64(pp, 0);
+    store64(np, 0);
+    if (v == 0 || bayan_json_v_tag(v) == JTAG_NULL) { return 1; }
+    if (_bhv_jr_str(v, pp, np) == 0) { return 0; }
+    # An empty string may have no bytes to point at, and 0 is None's.
+    if (load64(pp) == 0) { store64(pp, &_bhv_empty_text); }
+    return 1;
+}
+
+# A PersonalityMetadata node as serde's derive reads it into *x, empty until now: `name`, and the two lists,
+# required; a description or mood_state left out of the map form is None. BHV_ERR_NONE, or an error's code with *x
+# part filled, the caller's to drop.
+fn _bhv_jr_personality_metadata(doc, v, x: *BhvPersonalityMetadata): i64 {
+    var slots[40];
+    var aw[8];
+    var an[8];
+    var bw[8];
+    var bn[8];
+    var xb: f32[2];
+    var names = "name\0description\0active_traits\0mood_state\0group_averages\0";
+    if (_bhv_jr_struct_opt(v, names, 5, &slots, 10) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &aw, &an) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_opt_str(load64(&slots + 8), &bw, &bn) == 0) { return BHV_ERR_DESERIALIZE; }
+    var e = _bhv_metadata_texts(x, load64(&aw), load64(&an), load64(&bw), load64(&bn));
+    if (e != BHV_ERR_NONE) { return e; }
+    if (_bhv_jr_opt_str(load64(&slots + 24), &bw, &bn) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (load64(&bw) != 0) {
+        x.mood_state = _bhv_metadata_copy(x, load64(&bw), load64(&bn));
+        x.mood_state_len = load64(&bn);
+        if (x.mood_state == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    }
+    var ts = load64(&slots + 16);
+    var n = _bhv_jr_len(ts);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    var k = 0;
+    while (k < n) {
+        var q = bayan_json_v_arr_get(ts, k);
+        if (_bhv_jr_len(q) != 2) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_jr_str(bayan_json_v_arr_get(q, 0), &aw, &an) == 0) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_jr_str(bayan_json_v_arr_get(q, 1), &bw, &bn) == 0) { return BHV_ERR_DESERIALIZE; }
+        e = _bhv_metadata_trait_copy(x, load64(&aw), load64(&an), load64(&bw), load64(&bn));
+        if (e != BHV_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    var gs = load64(&slots + 32);
+    n = _bhv_jr_len(gs);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    k = 0;
+    while (k < n) {
+        var u = bayan_json_v_arr_get(gs, k);
+        if (_bhv_jr_len(u) != 2) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_jr_str(bayan_json_v_arr_get(u, 0), &aw, &an) == 0) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_jr_num(doc, bayan_json_v_arr_get(u, 1), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+        var y: f32 = xb[0];
+        e = _bhv_metadata_group_copy(x, load64(&aw), load64(&an), y);
+        if (e != BHV_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<PersonalityMetadata>(text)`. Ok(0) with *out new metadata; Err(BHV_ERR_DESERIALIZE)
+# or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_personality_metadata_from_json(text, len, out: *BhvPersonalityMetadata): Result {
+    var doc[_BHV_JSON_DOC];
+    var x: BhvPersonalityMetadata;
+    _bhv_metadata_init(&x);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_personality_metadata(&doc, _bhv_json_root(&doc), &x); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_personality_metadata_drop(&x);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    return Ok(0);
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -16716,6 +17773,24 @@ fn _bhv_sentiment_config_extra_frustration_at(p): *BhvArray {
 #pure
 fn _bhv_sentiment_config_texts_at(p): *BhvArena {
     return p + 160;
+}
+
+# BhvAiConfig: 32 bytes.
+
+# The address of record i of a strided BhvAiConfig array at base.
+#must_use
+#pure
+fn _bhv_ai_config_at(base, i): *BhvAiConfig {
+    return base + i * sizeof(BhvAiConfig);
+}
+
+# BhvTraitLabel: 32 bytes.
+
+# The address of record i of a strided BhvTraitLabel array at base.
+#must_use
+#pure
+fn _bhv_trait_label_at(base, i): *BhvTraitLabel {
+    return base + i * sizeof(BhvTraitLabel);
 }
 
 # --- layout.cyr ---
@@ -17085,4 +18160,82 @@ fn _bhv_document_result_aggregate_at(p): *BhvSentimentResult {
 #pure
 fn _bhv_document_result_sentences_at(p): *BhvArray {
     return p + sizeof(BhvSentimentResult);
+}
+
+# BhvSentimentMonitor: 252 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSentimentMonitor array at base.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_at(base, i): *BhvSentimentMonitor {
+    return base + i * sizeof(BhvSentimentMonitor);
+}
+
+# The address of `buffer` (BhvArray) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_buffer_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `results` (BhvArray) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_results_at(p): *BhvArray {
+    return p + sizeof(BhvArray);
+}
+
+# The address of `config` (BhvSentimentConfig) in the BhvSentimentMonitor at p.
+#must_use
+#pure
+fn _bhv_sentiment_monitor_config_at(p): *BhvSentimentConfig {
+    return p + 2 * sizeof(BhvArray);
+}
+
+# BhvMonitorSummary: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMonitorSummary array at base.
+#must_use
+#pure
+fn _bhv_monitor_summary_at(base, i): *BhvMonitorSummary {
+    return base + i * sizeof(BhvMonitorSummary);
+}
+
+# BhvGroupAverage: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvGroupAverage array at base.
+#must_use
+#pure
+fn _bhv_group_average_at(base, i): *BhvGroupAverage {
+    return base + i * sizeof(BhvGroupAverage);
+}
+
+# BhvPersonalityMetadata: 136 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPersonalityMetadata array at base.
+#must_use
+#pure
+fn _bhv_personality_metadata_at(base, i): *BhvPersonalityMetadata {
+    return base + i * sizeof(BhvPersonalityMetadata);
+}
+
+# The address of `active_traits` (BhvArray) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_active_traits_at(p): *BhvArray {
+    return p + 48;
+}
+
+# The address of `group_averages` (BhvArray) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_group_averages_at(p): *BhvArray {
+    return p + 48 + sizeof(BhvArray);
+}
+
+# The address of `texts` (BhvArena) in the BhvPersonalityMetadata at p.
+#must_use
+#pure
+fn _bhv_personality_metadata_texts_at(p): *BhvArena {
+    return p + 48 + 2 * sizeof(BhvArray);
 }

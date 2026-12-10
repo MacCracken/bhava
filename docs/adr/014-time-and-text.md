@@ -191,7 +191,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
      emotion) reads no clock and leaves the state unchanged.
 
    The five keep 2.1.0's clock read per stimulus, under ADR 009 row 17. Whether Cyrius adds an `_at` form for each,
-   to carry golden rows, is decided when its module lands (`ai` and `monitor` at M4, `appraisal` at M5).
+   to carry golden rows, is decided when its module lands (`ai` and `monitor` at M4, `appraisal` at M5). *Decided at M4:
+   `ai`'s two and `monitor`'s two each have one, and the structural tests above hold their wall-clock forms to it.*
 
    ADR 013 leaves to M9 whether `BhvPatraStore` carries `updated_at` / `created_at`. If it does and fills them from
    `bhv_time_now()`, its saves read the clock and fall under this rule: those columns get no golden rows, only a

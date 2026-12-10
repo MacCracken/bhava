@@ -16,7 +16,8 @@
 # ActiveCause readers; part 4: the MoodHistory, MoodSnapshot and CompoundEmotion readers; part 5: the memory bank's,
 # a memory's, ContagionParams' and DampedResponse's; part 6: AdaptiveBaseline's and ActionTendency's. M4 part 1: the
 # archetype readers, the owned copy of a text and its char count; part 2: the spirit readers; part 3:
-# the input as a text for the sentiment analyzers, and their readers. The store joins at M9.
+# the input as a text for the sentiment analyzers, and their readers; part 4: the input as a stream and as a spirit, and
+# the monitor's and ai's readers. The store joins at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -46,6 +47,9 @@ include "src/presets_shared.cyr"
 include "src/sentiment_data.cyr"
 include "src/sentiment_shared.cyr"
 include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -53,9 +57,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[35];
-const _FZ_READERS = 35;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0";  #skip-lint
+var _fz_seen: i64[40];
+const _FZ_READERS = 40;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -70,6 +74,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds14 = "{\"buffer\":\"a b\",\"scale\":0.5,\"results\":[[0.5,0.5,[[\"Joy\",0.5]],[\"good\"]]],\"config\":{\"extra_trust\":[\"T\"]}}\0[3,1,1,1,0.25]\0{\"hoosh_endpoint\":\"x\",\"inject_mood\":true,\"sentiment_feedback\":false}\0\"Praised\"\0{\"name\":\"n\",\"active_traits\":[[\"humor\",\"high\"]],\"mood_state\":\"calm\",\"group_averages\":[[\"social\",0.5]]}\0Great! Not bad. So very good? I trust it... but why\0";  #skip-lint
 var _fz_seeds13 = "{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]}\0{\"text\":\"t\",\"sentiment\":{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]}}\0{\"aggregate\":{\"valence\":0.5,\"confidence\":0.25,\"emotions\":[[\"Joy\",0.5]],\"matched_keywords\":[\"good\",\"x\"]},\"sentences\":[[\"t\",[0,0,[],[]]]]}\0{\"extra_positive\":[\"Rad\",\"x\"],\"extra_trust\":[\"é\"]}\0I'm not very happy. This isn’t good, but great! İ ΣΟΦΟΣ trust?\0never ever bad; extremely useless: why\0";  #skip-lint
 var _fz_seeds12 = "{\"passions\":[{\"name\":\"n\",\"description\":\"d\",\"intensity\":0.5,\"is_active\":true}],\"inspirations\":[[\"s\",\"d\",0.25,false]],\"pains\":[]}\0[\"t\",\"d\",0.5,true]\0{\"name\":\"n\",\"description\":\"d\",\"intensity\":7,\"is_active\":true}\0";  #skip-lint
 var _fz_seeds11 = "\"Warmth\"\0\"Joy\"\0\"Calm\"\0\"Love\"\0{\"id\":\"c\",\"emotions\":[\"Joy\",{\"Trust\":null}]}\0{\"mood\":[0.5,0,0,0,0,0],\"state\":\"Content\",\"deviation\":0.5,\"timestamp\":\"2026-12-10T12:00:00Z\"}\0{\"tag\":\"t\",\"mood\":[0.5,0,0,0,0,0],\"intensity\":0.5}\0{\"expressiveness\":0.5,\"susceptibility\":0.25}\0[0.5,0.5,0.25,0.75,0.1]\0{\"soul\":\"s \\u00e9\",\"spirit\":null,\"heart\":\"\"}\0{\"required_layers\":[\"Soul\",{\"Heart\":null}],\"max_layer_length\":20,\"min_layer_length\":null}\0{\"name\":\"n\",\"identity\":{\"brain\":\"b\",\"body\":\"c\"}}\0\"Heart\"\0{\"TheOne\":null}\0";  #skip-lint
@@ -239,6 +244,8 @@ fn fuzz_main(data, len): i64 {
     fz_spirit(data, len);
     fz_sentiment(data, len);
     fz_sentiment_docs(data, len);
+    fz_stream(data, len);
+    fz_ai(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -860,6 +867,123 @@ fn fz_sentiment_docs(data, len): i64 {
     return 0;
 }
 
+# Feeds the len bytes at data to a new monitor *m in chunks of 1 to `most` bytes, then flushes it. 1, or 0 when a call
+# failed.
+fn fz_feed(m: *BhvSentimentMonitor, data, len, most): i64 {
+    bhv_sentiment_monitor_new(m, f32_from(0.5));
+    var i = 0;
+    while (i < len) {
+        var k = 1 + fz_below(most);
+        if (i + k > len) { k = len - i; }
+        var t, v = bhv_sentiment_monitor_feed(m, data + i, k);
+        if (is_ok(t) == 0) { return 0; }
+        i = i + k;
+    }
+    var f, w = bhv_sentiment_monitor_flush(m);
+    return is_ok(f);
+}
+
+# The input as a stream: cut anywhere, inside a char too, it gives the results of the whole; every result is in range;
+# and the monitor's reader on the input is Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err.
+fn fz_stream(data, len): i64 {
+    var a: BhvSentimentMonitor;
+    var b: BhvSentimentMonitor;
+    if (fz_feed(&a, data, len, 400) + fz_feed(&b, data, len, 7) != 2) {
+        fz_fail("a monitor refused a chunk");
+        return 0;
+    }
+    var n = bhv_sentiment_monitor_sentence_count(&a);
+    if (n != bhv_sentiment_monitor_sentence_count(&b)) { fz_fail("a stream's cuts changed its sentences"); }
+    var k = 0;
+    while (k < n && k < bhv_sentiment_monitor_sentence_count(&b)) {
+        var r: *BhvSentimentResult = bhv_sentiment_monitor_result(&a, k);
+        if (fz_sane(r) == 0) { fz_fail("a streamed sentence is out of range"); }
+        if (bhv_sentiment_result_eq(r, bhv_sentiment_monitor_result(&b, k)) == 0) {
+            fz_fail("a stream's cuts changed a result");
+        }
+        k = k + 1;
+    }
+    bhv_sentiment_monitor_drop(&a);
+    bhv_sentiment_monitor_drop(&b);
+    a.scale = 7.0;
+    var t, v = bhv_sentiment_monitor_from_json(data, len, &a);
+    fz_saw(35, t);
+    if (is_ok(t) == 1) {
+        bhv_sentiment_monitor_drop(&a);
+        return 0;
+    }
+    var kept: f32 = a.scale;
+    if (v != BHV_ERR_DESERIALIZE || _bhv_total_key(kept) != _bhv_total_key(f32_from(7.0))) {
+        fz_fail("a refused SentimentMonitor gave another error or changed *out");
+    }
+    return 0;
+}
+
+# ai's readers on the input, as the others; an accepted metadata reads back from its own text unless it holds an
+# infinity (written `null`); and the input as a spirit's text leaves a system prompt that is UTF-8, its length counted.
+fn fz_ai(data, len): i64 {
+    var s: BhvMonitorSummary;
+    s.sentence_count = 77;
+    var t1, v1 = bhv_monitor_summary_from_json(data, len, &s);
+    fz_saw(36, t1);
+    if (is_ok(t1) == 0 && (v1 != BHV_ERR_DESERIALIZE || s.sentence_count != 77)) {
+        fz_fail("a refused MonitorSummary gave another error or changed *out");
+    }
+    var c: BhvAiConfig;
+    c.inject_mood = 77;
+    var t2, v2 = bhv_ai_config_from_json(data, len, &c);
+    fz_saw(37, t2);
+    if (is_ok(t2) == 1) {
+        if (_bhv_utf8_ok(c.hoosh_endpoint, c.hoosh_endpoint_len) == 0) { fz_fail("an endpoint is not UTF-8"); }
+        bhv_ai_config_drop(&c);
+    } elif (v2 != BHV_ERR_DESERIALIZE || c.inject_mood != 77) {
+        fz_fail("a refused AiConfig gave another error or changed *out");
+    }
+    var t3, v3 = bhv_interaction_outcome_from_json(data, len);
+    fz_saw(38, t3);
+    if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t3) == 1 && (v3 < 0 || v3 >= BHV_INTERACTION_OUTCOME_COUNT)) { fz_fail("an outcome is no member"); }
+    var x: BhvPersonalityMetadata;
+    x.name_len = 77;
+    var t4, v4 = bhv_personality_metadata_from_json(data, len, &x);
+    fz_saw(39, t4);
+    if (is_ok(t4) == 1) {
+        var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+        var w = bhv_personality_metadata_to_json(sb, &x);
+        var y: BhvPersonalityMetadata;
+        var t5, v5 = bhv_personality_metadata_from_json(&_fz_md, w, &y);
+        if (is_ok(t5) == 1) {
+            if (bhv_personality_metadata_trait_count(&x) != bhv_personality_metadata_trait_count(&y)) {
+                fz_fail("a metadata reads back changed");
+            }
+            bhv_personality_metadata_drop(&y);
+        } else {
+            var g = 0;
+            var odd = 0;
+            while (g < bhv_personality_metadata_group_count(&x)) {
+                var q: *BhvGroupAverage = bhv_personality_metadata_group(&x, g);
+                var av: f32 = q.average;
+                if (_bhv_is_finite(av) == 0) { odd = 1; }
+                g = g + 1;
+            }
+            if (odd == 0) { fz_fail("a metadata's own text does not read back"); }
+        }
+        bhv_personality_metadata_drop(&x);
+    } elif (v4 != BHV_ERR_DESERIALIZE || x.name_len != 77) {
+        fz_fail("a refused PersonalityMetadata gave another error or changed *out");
+    }
+    var p: BhvPersonalityProfile;
+    var ic: BhvIdentityContent;
+    bhv_personality_profile_new(&p, "f", 1);
+    bhv_identity_content_default(&ic);
+    var pb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var pn = bhv_compose_system_prompt(pb, &p, &ic, 0, data, len);
+    if (pn != bhv_sb_len(pb)) { fz_fail("a system prompt miscounted"); }
+    if (_bhv_utf8_ok(&_fz_md, pn) == 0) { fz_fail("a system prompt is not UTF-8"); }
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -1021,6 +1145,7 @@ fn fz_seed_list(j): i64 {
         10 => { return _fz_seeds11; }
         11 => { return _fz_seeds12; }
         12 => { return _fz_seeds13; }
+        13 => { return _fz_seeds14; }
         _ => { return 0; }
     }
     return 0;

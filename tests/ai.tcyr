@@ -1,0 +1,400 @@
+# bhava — src/ai_shared.cyr and src/ai.cyr: Rust 2.1.0's ai tests, ported (M4 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/ai.tsv holds the system prompt byte for byte with each part present and not, the feedback at given times,
+# and the metadata both ways; the last groups check the wall-clock forms by structure (ADR 014 Time 6) and failed
+# allocations.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ai_hdr[3];
+var _ai_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _ai_sb(): i64 {
+    return bhv_sb_on(&_ai_hdr, &_ai_buf, 4096);
+}
+
+# 1 when the text in builder sb holds the C string `want`.
+fn _ai_has(sb, want): i64 {
+    var m = strlen(want);
+    var h = load64(sb);
+    var i = 0;
+    while (i + m <= bhv_sb_len(sb)) {
+        if (memeq(h + i, want, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Rust's test_profile(): TestBot, Humor High and Warmth Highest.
+fn _ai_profile(p: *BhvPersonalityProfile): i64 {
+    bhv_personality_profile_new(p, "TestBot", 7);
+    bhv_personality_profile_set_trait(p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    return bhv_personality_profile_set_trait(p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+}
+
+# Rust's test_identity(): a Soul alone.
+fn _ai_identity(c: *BhvIdentityContent): i64 {
+    bhv_identity_content_default(c);
+    return bhv_identity_content_set(c, BHV_IDENTITY_LAYER_SOUL, "You are a helpful test bot.", 27);
+}
+
+# The sign of dimension e of the state's mood: -1, 0 or 1.
+fn _ai_mood(s: *BhvEmotionalState, e): i64 {
+    var x: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(s), e);
+    var zero: f32 = f32_from(0.0);
+    if (x > zero) { return 1; }
+    if (x < zero) { return 0 - 1; }
+    return 0;
+}
+
+# 1 when the state's deviation is below f32::EPSILON.
+fn _ai_still(s: *BhvEmotionalState): i64 {
+    var d: f32 = bhv_emotional_state_deviation(s);
+    if (d < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# 1 when a <= b as instants.
+fn _ai_le(a: *BhvTime, b: *BhvTime): i64 {
+    if (a.secs < b.secs) { return 1; }
+    if (a.secs == b.secs && a.nanos <= b.nanos) { return 1; }
+    return 0;
+}
+
+# 1 when the two states hold the same mood, bit for bit, and the same last_updated.
+fn _ai_same(a: *BhvEmotionalState, b: *BhvEmotionalState): i64 {
+    var pa: *f32 = _bhv_emotional_state_mood_at(a);
+    var pb: *f32 = _bhv_emotional_state_mood_at(b);
+    var k = 0;
+    while (k < 6) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        if (_bhv_total_key(x) != _bhv_total_key(y)) { return 0; }
+        k = k + 1;
+    }
+    return bhv_time_eq(_bhv_emotional_state_last_updated_at(a), _bhv_emotional_state_last_updated_at(b));
+}
+
+# A state for a wall-clock test: joy 0.6, the half-life h, last_updated a second ago.
+fn _ai_state(s: *BhvEmotionalState, h: f64): i64 {
+    bhv_emotional_state_new(s);
+    bhv_mood_vector_set(_bhv_emotional_state_mood_at(s), BHV_EMOTION_JOY, f32_from(0.6));
+    s.decay_half_life_secs = h;
+    var t: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    t.secs = t.secs - 1;
+    return 0;
+}
+
+# rust src/ai.rs: test_ai_config_default, test_ai_config_serde, test_interaction_outcome_serde
+fn configs(): i64 {
+    test_group("ai: test_ai_config_*, test_interaction_outcome_serde");
+    var c: BhvAiConfig;
+    bhv_ai_config_default(&c);
+    var url = (c.hoosh_endpoint_len == 21) + memeq(c.hoosh_endpoint, "http://localhost:8088", 21);
+    assert_eq(url + c.inject_mood + c.sentiment_feedback, 4, "the endpoint, and both hints on");
+    var sb = _ai_sb();
+    var n = bhv_ai_config_to_json(sb, &c);
+    var d: BhvAiConfig;
+    var t, v = bhv_ai_config_from_json(load64(sb), n, &d);
+    assert_eq(is_ok(t) + memeq(d.hoosh_endpoint, "http://localhost:8088", 21), 2, "serde: the endpoint back");
+    bhv_ai_config_drop(&c);
+    bhv_ai_config_drop(&d);
+    var back = 0;
+    var k = 0;
+    while (k < BHV_INTERACTION_OUTCOME_COUNT) {
+        sb = _ai_sb();
+        n = bhv_interaction_outcome_to_json(sb, k);
+        var t2, v2 = bhv_interaction_outcome_from_json(load64(sb), n);
+        if (is_ok(t2) == 1) { back = back + bhv_interaction_outcome_eq(v2, k); }
+        k = k + 1;
+    }
+    assert_eq(back, 5, "serde: each outcome back");
+    return 0;
+}
+
+# rust src/ai.rs: test_compose_system_prompt_basic, test_compose_system_prompt_with_mood
+# rust src/ai.rs: test_compose_system_prompt_with_spirit, test_compose_system_prompt_full
+fn prompts(): i64 {
+    test_group("ai: test_compose_system_prompt_*");
+    var p: BhvPersonalityProfile;
+    var c: BhvIdentityContent;
+    _ai_profile(&p);
+    _ai_identity(&c);
+    var sb = _ai_sb();
+    var n = bhv_compose_system_prompt(sb, &p, &c, 0, 0, 0);
+    var parts = _ai_has(sb, "In Our Image") + _ai_has(sb, "### Soul") + _ai_has(sb, "## Personality");
+    assert_eq(parts + (n == bhv_sb_len(sb)), 4, "the identity and the personality");
+    var none = _ai_has(sb, "Current Mood") + _ai_has(sb, "## Spirit");
+    assert_eq(none, 0, "and neither a mood nor a spirit");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    sb = _ai_sb();
+    bhv_compose_system_prompt(sb, &p, &c, &s, 0, 0);
+    assert_eq(_ai_has(sb, "Current Mood"), 1, "with a mood");
+    sb = _ai_sb();
+    var drive = "I am driven by curiosity and a love of learning.";
+    bhv_compose_system_prompt(sb, &p, &c, 0, drive, strlen(drive));
+    assert_eq(_ai_has(sb, "## Spirit") + _ai_has(sb, "curiosity"), 2, "with a spirit");
+    sb = _ai_sb();
+    bhv_compose_system_prompt(sb, &p, &c, &s, "Passionate about helping.", 25);
+    parts = _ai_has(sb, "In Our Image") + _ai_has(sb, "## Personality") + _ai_has(sb, "Current Mood");
+    assert_eq(parts + _ai_has(sb, "## Spirit"), 4, "with everything");
+    bhv_personality_profile_drop(&p);
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# The joy that feedback of the C string t leaves in a new state at the scale.
+fn _ai_joy(t, scale: f32): i64 {  # f32
+    var s: BhvEmotionalState;
+    var r: BhvSentimentResult;
+    bhv_emotional_state_new(&s);
+    bhv_apply_sentiment_feedback(&r, t, strlen(t), &s, scale);
+    bhv_sentiment_result_drop(&r);
+    var x: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&s), BHV_EMOTION_JOY);
+    return x;
+}
+
+# rust src/ai.rs: test_apply_sentiment_feedback_positive, test_apply_sentiment_feedback_negative
+# rust src/ai.rs: test_apply_sentiment_feedback_scaled, test_apply_sentiment_feedback_zero_scale
+# rust src/ai.rs: test_apply_sentiment_feedback_nan_scale_is_noop, test_feedback_from_outcome
+# rust src/ai.rs: test_feedback_neutral_noop
+fn feedback(): i64 {
+    test_group("ai: test_apply_sentiment_feedback_*, test_feedback_*");
+    var one: f32 = f32_from(1.0);
+    var s: BhvEmotionalState;
+    var r: BhvSentimentResult;
+    bhv_emotional_state_new(&s);
+    bhv_apply_sentiment_feedback(&r, "This is wonderful and amazing work!", 35, &s, one);
+    assert_eq(bhv_sentiment_result_is_positive(&r) + _ai_mood(&s, BHV_EMOTION_JOY), 2, "praise: positive, joy up");
+    bhv_sentiment_result_drop(&r);
+    bhv_emotional_state_new(&s);
+    bhv_apply_sentiment_feedback(&r, "This is terrible and broken.", 28, &s, one);
+    var down = 0 - _ai_mood(&s, BHV_EMOTION_JOY);
+    assert_eq(bhv_sentiment_result_is_negative(&r) + down, 2, "blame: negative, joy down");
+    bhv_sentiment_result_drop(&r);
+    var full: f32 = _ai_joy("This is great!", one);
+    var half: f32 = _ai_joy("This is great!", f32_from(0.5));
+    assert_eq(full > half, 1, "half the scale, less joy");
+    var nan: f32 = _bhv_nan();
+    bhv_emotional_state_new(&s);
+    bhv_apply_sentiment_feedback(&r, "Amazing wonderful fantastic!", 28, &s, f32_from(0.0));
+    bhv_sentiment_result_drop(&r);
+    assert_eq(_ai_still(&s), 1, "a scale of 0: nothing");
+    bhv_apply_sentiment_feedback(&r, "Amazing wonderful fantastic!", 28, &s, nan);
+    bhv_sentiment_result_drop(&r);
+    var j: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&s), BHV_EMOTION_JOY);
+    assert_eq(_bhv_is_finite(j) + _ai_still(&s), 2, "a NaN scale: nothing");
+    bhv_emotional_state_new(&s);
+    bhv_feedback_from_outcome(&s, BHV_INTERACTION_OUTCOME_PRAISED);
+    assert_eq(_ai_mood(&s, BHV_EMOTION_JOY), 1, "praised: joy");
+    bhv_emotional_state_new(&s);
+    bhv_feedback_from_outcome(&s, BHV_INTERACTION_OUTCOME_CRITICIZED);
+    assert_eq(_ai_mood(&s, BHV_EMOTION_JOY), 0 - 1, "criticized: joy down");
+    bhv_emotional_state_new(&s);
+    bhv_feedback_from_outcome(&s, BHV_INTERACTION_OUTCOME_NEUTRAL);
+    bhv_feedback_from_outcome(&s, 5);
+    assert_eq(_ai_still(&s), 1, "neutral, and no outcome at all: nothing");
+    return 0;
+}
+
+# rust src/ai.rs: test_build_personality_metadata, test_build_personality_metadata_with_mood
+# rust src/ai.rs: test_personality_metadata_serde
+fn metadata(): i64 {
+    test_group("ai: test_build_personality_metadata*, test_personality_metadata_serde");
+    var p: BhvPersonalityProfile;
+    _ai_profile(&p);
+    var x: BhvPersonalityMetadata;
+    bhv_build_personality_metadata(&x, &p, 0);
+    assert_eq((x.name_len == 7) + memeq(x.name, "TestBot", 7), 2, "TestBot");
+    var counts = bhv_personality_metadata_trait_count(&x) * 10 + bhv_personality_metadata_group_count(&x);
+    assert_eq(counts + (x.mood_state == 0), 25, "two active traits, four groups, no mood");
+    var none = (bhv_personality_metadata_trait(&x, 2) == 0) + (bhv_personality_metadata_group(&x, 0 - 1) == 0);
+    assert_eq(none, 2, "nothing past a list's end");
+    var sb = _ai_sb();
+    var n = bhv_personality_metadata_to_json(sb, &x);
+    var y: BhvPersonalityMetadata;
+    var t, v = bhv_personality_metadata_from_json(load64(sb), n, &y);
+    assert_eq(is_ok(t) + memeq(y.name, "TestBot", 7), 2, "serde: the name back");
+    bhv_personality_metadata_drop(&x);
+    bhv_personality_metadata_drop(&y);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_build_personality_metadata(&x, &p, &s);
+    assert_eq(x.mood_state != 0, 1, "with a mood: its label");
+    bhv_personality_metadata_drop(&x);
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# Cyrius (ADR 014 Time 6): apply_sentiment_feedback and feedback_from_outcome called between clock reads t0 and t1, on
+# a state last updated a second before, as tests/monitor.tcyr checks the monitor's. Neutral reads no clock.
+fn wall_clock(): i64 {
+    test_group("ai: the wall-clock forms, by structure (ADR 014 Time 6)");
+    var text = "I trust this great work, but why is it broken?";
+    var n = strlen(text);
+    var bad = 0;
+    var round = 0;
+    while (round < 4) {
+        var h: f64 = 30.0;
+        if (round < 2) { h = BHV64_CORE_INFINITY; }
+        var a: BhvEmotionalState;
+        var c: BhvEmotionalState;
+        _ai_state(&a, h);
+        bhv_emotional_state_clone(&c, &a);
+        var r: BhvSentimentResult;
+        var t0: BhvTime;
+        var t1: BhvTime;
+        bhv_time_now(&t0);
+        if (round % 2 == 0) {
+            bhv_apply_sentiment_feedback(&r, text, n, &a, f32_from(0.5));
+            bhv_sentiment_result_drop(&r);
+        } else {
+            bhv_feedback_from_outcome(&a, BHV_INTERACTION_OUTCOME_THREATENED);
+        }
+        bhv_time_now(&t1);
+        var al: *BhvTime = _bhv_emotional_state_last_updated_at(&a);
+        if (_ai_le(&t0, al) + _ai_le(al, &t1) != 2) { bad = bad + 1; }
+        if (round % 2 == 0) {
+            bhv_apply_sentiment_feedback_at(&r, text, n, &c, f32_from(0.5), al);
+            bhv_sentiment_result_drop(&r);
+        } else {
+            bhv_feedback_from_outcome_at(&c, BHV_INTERACTION_OUTCOME_THREATENED, al);
+        }
+        if (round < 2 && _ai_same(&a, &c) == 0) { bad = bad + 1; }
+        round = round + 1;
+    }
+    assert_eq(bad, 0, "last_updated in [t0, t1], the state as the _at form leaves it");
+    var s: BhvEmotionalState;
+    var o: BhvEmotionalState;
+    _ai_state(&s, 30.0);
+    bhv_emotional_state_clone(&o, &s);
+    bhv_feedback_from_outcome(&s, BHV_INTERACTION_OUTCOME_NEUTRAL);
+    assert_eq(_ai_same(&s, &o), 1, "Neutral: no clock read, no change");
+    return 0;
+}
+
+# Cyrius: each allocation failing in turn: an error code, no block kept, *out and the state as they were.
+fn failures(): i64 {
+    test_group("ai: failed allocations");
+    var p: BhvPersonalityProfile;
+    _ai_profile(&p);
+    bhv_personality_profile_set_description(&p, "a bot", 5);
+    var s: BhvEmotionalState;
+    var o: BhvEmotionalState;
+    _ai_state(&s, 30.0);
+    bhv_emotional_state_clone(&o, &s);
+    var x: BhvPersonalityMetadata;
+    bhv_build_personality_metadata(&x, &p, &s);
+    var sb = _ai_sb();
+    var n = bhv_personality_metadata_to_json(sb, &x);
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    var k = 1;
+    while (k <= 12) {
+        var y: BhvPersonalityMetadata;
+        y.name_len = 77;
+        _bhv_alloc_fail_at(k, 1);
+        var e1 = bhv_build_personality_metadata(&y, &p, &s);
+        _bhv_alloc_disarm();
+        if (e1 == BHV_ERR_NONE) {
+            bhv_personality_metadata_drop(&y);
+        } else {
+            oom = oom + 1;
+            if (y.name_len != 77) { bad = bad + 1; }
+        }
+        y.name_len = 77;
+        _bhv_alloc_fail_at(k, 1);
+        var e2 = bhv_personality_metadata_clone(&y, &x);
+        _bhv_alloc_disarm();
+        if (e2 == BHV_ERR_NONE) {
+            bhv_personality_metadata_drop(&y);
+        } else {
+            oom = oom + 1;
+            if (y.name_len != 77) { bad = bad + 1; }
+        }
+        y.name_len = 77;
+        _bhv_alloc_fail_at(k, 1);
+        var t, v = bhv_personality_metadata_from_json(load64(sb), n, &y);
+        _bhv_alloc_disarm();
+        if (is_ok(t) == 1) {
+            bhv_personality_metadata_drop(&y);
+        } elif (y.name_len != 77) {
+            bad = bad + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(oom, 6, "two lists and the texts, each way, each failing once");
+    _bhv_alloc_fail_at(1, 1);
+    var e3 = bhv_feedback_from_outcome(&s, BHV_INTERACTION_OUTCOME_PRAISED);
+    var c: BhvAiConfig;
+    var e4 = bhv_ai_config_default(&c);
+    var r: BhvSentimentResult;
+    var e5 = bhv_apply_sentiment_feedback(&r, "great", 5, &s, f32_from(1.0));
+    _bhv_alloc_disarm();
+    assert_eq((e3 == e4) + (e4 == e5) + (e5 == BHV_ERR_OUT_OF_MEMORY), 3, "the rest refuse too");
+    assert_eq(_ai_same(&s, &o) * 10 + bad, 10, "and nothing changed");
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    bhv_personality_metadata_drop(&x);
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    # The scratch pool keeps its buffer: made before any count of live blocks.
+    var pool, slot = _bhv_scratch_take(4096);
+    _bhv_scratch_give(pool, slot);
+    configs();
+    prompts();
+    feedback();
+    metadata();
+    wall_clock();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

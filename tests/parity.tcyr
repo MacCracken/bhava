@@ -84,6 +84,9 @@ include "src/presets_shared.cyr"
 include "src/sentiment_data.cyr"
 include "src/sentiment_shared.cyr"
 include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -3105,8 +3108,8 @@ fn _par_sentence_in(k, s: *BhvSentenceResult): i64 {
 }
 
 # Reads a SentimentConfig's tokens (for each of the five lists its count `i:`, then its words) from input token k into
-# *c, a new config. 1; -1 for a malformed row.
-fn _par_config_in(k, c: *BhvSentimentConfig): i64 {
+# *c, a new config. The token after them, or -1 for a malformed row.
+fn _par_config_at(k, c: *BhvSentimentConfig): i64 {
     bhv_sentiment_config_new(c);
     var j = 0;
     while (j < BHV_LEXICON_COUNT) {
@@ -3120,7 +3123,12 @@ fn _par_config_in(k, c: *BhvSentimentConfig): i64 {
         }
         j = j + 1;
     }
-    if (k != _par_in_n) { return 0 - 1; }
+    return k;
+}
+
+# _par_config_at for a config that ends its row. 1; -1 for a malformed row.
+fn _par_config_in(k, c: *BhvSentimentConfig): i64 {
+    if (_par_config_at(k, c) != _par_in_n) { return 0 - 1; }
     return 1;
 }
 
@@ -3360,6 +3368,412 @@ fn _par_sentiment(fp, fl): i64 {
     return 0;
 }
 
+# ── monitor and ai rows (M4) ──────────────────────────────────────────────────────────────────────────
+
+# Appends the monitor's summary: its four counts and its average valence.
+fn _par_got_summary(s: *BhvMonitorSummary): i64 {
+    _par_got_i(s.sentence_count);
+    _par_got_i(s.positive_count);
+    _par_got_i(s.negative_count);
+    _par_got_i(s.neutral_count);
+    var v: f32 = s.average_valence;
+    _par_got_g(v);
+    return 1;
+}
+
+# Appends the pending text of *m, read lossily.
+fn _par_got_pending(m: *BhvSentimentMonitor): i64 {
+    var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
+    var n = _bhv_lossy_len(b.data, b.len);
+    var q = alloc(n + 1);
+    _bhv_lossy_copy(q, b.data, b.len);
+    _par_got_text(q, n);
+    return 1;
+}
+
+# `stream`: a scale and a config, then calls (`i:0` and a chunk, `i:1` a flush, `i:2` a reset); half way a clone goes on
+# in the monitor's place.
+fn _par_mon_stream(m: *BhvSentimentMonitor): i64 {
+    var cfg: BhvSentimentConfig;
+    var scale: f32 = _par_in(0);
+    var k = _par_config_at(1, &cfg);
+    if (k < 0) { return 0 - 1; }
+    bhv_sentiment_monitor_with_config(m, scale, &cfg);
+    var half = k + (_par_in_n - k) / 2;
+    while (k < _par_in_n) {
+        if (k >= half && half > 0) {
+            half = 0;
+            var c: BhvSentimentMonitor;
+            if (bhv_sentiment_monitor_clone(&c, m) != BHV_ERR_NONE) { return 0 - 1; }
+            bhv_sentiment_monitor_drop(m);
+            _bhv_copy_bytes(m, &c, sizeof(BhvSentimentMonitor));
+        }
+        var op = _par_in(k);
+        k = k + 1;
+        var made = 0;
+        if (op == 0) {
+            var p = _par_in_cstr(k);
+            k = k + 1;
+            if (p == 0) { return 0 - 1; }
+            var t1, v1 = bhv_sentiment_monitor_feed(m, p, strlen(p));
+            if (is_ok(t1) == 0) { return 0 - 1; }
+            made = v1;
+        } elif (op == 1) {
+            var t2, v2 = bhv_sentiment_monitor_flush(m);
+            if (is_ok(t2) == 0) { return 0 - 1; }
+            made = v2;
+        } else {
+            bhv_sentiment_monitor_reset(m);
+        }
+        _par_got_seq(made);
+        var n = bhv_sentiment_monitor_sentence_count(m);
+        var i = n - made;
+        while (i < n) {
+            if (_par_got_sent(bhv_sentiment_monitor_result(m, i)) < 0) { return 0 - 1; }
+            i = i + 1;
+        }
+    }
+    _par_got_pending(m);
+    var s: BhvMonitorSummary;
+    bhv_sentiment_monitor_summary(&s, m);
+    return _par_got_summary(&s);
+}
+
+# `monitor` rows: src/monitor.cyr (M4 part 4).
+fn _par_monitor(fp, fl): i64 {
+    var sb = _par_tx();
+    var m: BhvSentimentMonitor;
+    var s: BhvMonitorSummary;
+    var st: BhvEmotionalState;
+    var now: BhvTime;
+    var res = 1;
+    var k = 0;
+    if (_par_eq(fp, fl, "SentimentMonitor::stream") == 1) {
+        res = _par_mon_stream(&m);
+        bhv_sentiment_monitor_drop(&m);
+        return res;
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::new") == 1) {
+        var x: f32 = _par_in(0);
+        bhv_sentiment_monitor_new(&m, x);
+        var y: f32 = m.scale;
+        _par_got_g(y);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::flood") == 1) {
+        var unit = _par_in_cstr(0);
+        if (unit == 0) { return 0 - 1; }
+        bhv_sentiment_monitor_new(&m, f32_from(1.0));
+        var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(&m);
+        var made = 0;
+        var big = 0;
+        var un = strlen(unit);
+        while (k < _par_in(1)) {
+            var t0, v0 = bhv_sentiment_monitor_feed(&m, unit, un);
+            if (is_ok(t0) == 0) { return 0 - 1; }
+            made = made + v0;
+            if (b.len > big) { big = b.len; }
+            k = k + 1;
+        }
+        _par_got_i(made);
+        _par_got_i(b.len);
+        _par_got_i(big);
+        var av: f32 = bhv_sentiment_monitor_average_valence(&m);
+        _par_got_g(av);
+        bhv_sentiment_monitor_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::summary") == 1) {
+        bhv_sentiment_monitor_new(&m, f32_from(1.0));
+        var a: *BhvArray = _bhv_sentiment_monitor_results_at(&m);
+        while (k < _par_in_n) {
+            if (_bhv_arr_reserve(a, k + 1) != BHV_ERR_NONE) { return 0 - 1; }
+            var r: *BhvSentimentResult = _bhv_sentiment_result_at(a.data, k);
+            bhv_sentiment_result_new(r);
+            var v: f32 = _par_in(k);
+            r.valence = v;
+            a.len = k + 1;
+            k = k + 1;
+        }
+        bhv_sentiment_monitor_summary(&s, &m);
+        bhv_sentiment_monitor_drop(&m);
+        return _par_got_summary(&s);
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::feed_and_apply_at") == 1) {
+        if (_par_es_in(0, &st) < 0) { return 0 - 1; }
+        var sc: f32 = _par_in(15);
+        bhv_sentiment_monitor_new(&m, sc);
+        k = 16;
+        while (k < _par_in_n) {
+            var p = _par_in_cstr(k);
+            now.secs = _par_in(k + 1);
+            now.nanos = _par_in(k + 2);
+            if (p == 0) { return 0 - 1; }
+            if (bhv_sentiment_monitor_feed_and_apply_at(&m, p, strlen(p), &st, &now) != BHV_ERR_NONE) { return 0 - 1; }
+            _par_got_es(&st);
+            k = k + 3;
+        }
+        bhv_sentiment_monitor_drop(&m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::apply_to_mood_at") == 1) {
+        var q: BhvSentimentResult;
+        if (_par_es_in(0, &st) < 0 || _par_sent_in(18, &q) != _par_in_n) { return 0 - 1; }
+        bhv_sentiment_monitor_new(&m, f32_from(1.0));
+        # Any scale, as a document can hold.
+        var raw: f32 = _par_in(15);
+        m.scale = raw;
+        now.secs = _par_in(16);
+        now.nanos = _par_in(17);
+        bhv_sentiment_monitor_apply_to_mood_at(&m, &st, &q, &now);
+        bhv_sentiment_result_drop(&q);
+        return _par_got_es(&st);
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::to_json") == 1) {
+        var cfg: BhvSentimentConfig;
+        var bt = _par_in_cstr(0);
+        var js: f32 = _par_in(1);
+        k = _par_config_at(2, &cfg);
+        if (bt == 0 || k < 0) { return 0 - 1; }
+        bhv_sentiment_monitor_with_config(&m, js, &cfg);
+        if (_bhv_monitor_append(&m, bt, strlen(bt)) != BHV_ERR_NONE) { return 0 - 1; }
+        var rs: *BhvArray = _bhv_sentiment_monitor_results_at(&m);
+        var n = _par_in(k);
+        k = k + 1;
+        if (_bhv_arr_reserve(rs, n) != BHV_ERR_NONE) { return 0 - 1; }
+        while (rs.len < n) {
+            k = _par_sent_in(k, _bhv_sentiment_result_at(rs.data, rs.len));
+            if (k < 0) { return 0 - 1; }
+            rs.len = rs.len + 1;
+        }
+        var w = bhv_sentiment_monitor_to_json(sb, &m);
+        bhv_sentiment_monitor_drop(&m);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "MonitorSummary::to_json") == 1) {
+        s.sentence_count = _par_in(0);
+        s.positive_count = _par_in(1);
+        s.negative_count = _par_in(2);
+        s.neutral_count = _par_in(3);
+        var z: f32 = _par_in(4);
+        s.average_valence = z;
+        return _par_got_sb(sb, bhv_monitor_summary_to_json(sb, &s));
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "MonitorSummary::from_json") == 1) {
+        var t3, v3 = bhv_monitor_summary_from_json(text, strlen(text), &s);
+        if (is_ok(t3) == 1) { return _par_got_summary(&s); }
+        _par_got_err(v3);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SentimentMonitor::from_json") == 1) {
+        var t4, v4 = bhv_sentiment_monitor_from_json(text, strlen(text), &m);
+        if (is_ok(t4) == 0) {
+            _par_got_err(v4);
+            return 1;
+        }
+        _par_got_pending(&m);
+        var ms: f32 = m.scale;
+        _par_got_g(ms);
+        _par_got_config(_bhv_sentiment_monitor_config_at(&m));
+        _par_got_seq(bhv_sentiment_monitor_sentence_count(&m));
+        while (k < bhv_sentiment_monitor_sentence_count(&m)) {
+            if (_par_got_sent(bhv_sentiment_monitor_result(&m, k)) < 0) { return 0 - 1; }
+            k = k + 1;
+        }
+        bhv_sentiment_monitor_drop(&m);
+        return 1;
+    }
+    return 0;
+}
+
+# Appends a text, or n: for a null one.
+fn _par_got_opt(p, n): i64 {
+    if (p == 0) {
+        _par_got_none();
+    } else {
+        _par_got_text(p, n);
+    }
+    return 1;
+}
+
+# Reads a mood that may be absent, six `g:` from input token k to the row's end or one `n:`, into *s, a state. 1 with a
+# mood, 0 for none, -1 for a malformed row.
+fn _par_opt_mood(k, s: *BhvEmotionalState): i64 {
+    if (_par_in_none(k) == 1) { return 0; }
+    var z: BhvMoodVector;
+    var t: BhvTime;
+    bhv_mood_vector_neutral(&z);
+    t.secs = 0;
+    t.nanos = 0;
+    _bhv_emotional_state_init(s, &z, &t);
+    return _par_mood_in(k, _bhv_emotional_state_mood_at(s));
+}
+
+# Appends PersonalityMetadata: its name, its description, `v:` its traits' pairs, its mood_state, `v:` its groups'.
+fn _par_got_meta(x: *BhvPersonalityMetadata): i64 {
+    _par_got_text(x.name, x.name_len);
+    _par_got_opt(x.description, x.description_len);
+    var n = bhv_personality_metadata_trait_count(x);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var t: *BhvTraitLabel = bhv_personality_metadata_trait(x, k);
+        _par_got_text(t.kind, t.kind_len);
+        _par_got_text(t.level, t.level_len);
+        k = k + 1;
+    }
+    _par_got_opt(x.mood_state, x.mood_state_len);
+    n = bhv_personality_metadata_group_count(x);
+    _par_got_seq(n);
+    k = 0;
+    while (k < n) {
+        var g: *BhvGroupAverage = bhv_personality_metadata_group(x, k);
+        _par_got_text(g.group, g.group_len);
+        var v: f32 = g.average;
+        _par_got_g(v);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The metadata's rows: a profile, its description, a mood that may be absent; a clone answers.
+fn _par_ai_meta(fp, fl): i64 {
+    var p: BhvPersonalityProfile;
+    var st: BhvEmotionalState;
+    var mood: *BhvEmotionalState = &st;
+    if (_par_profile_in(0, &p) < 0) { return 0 - 1; }
+    if (_par_in_none(16) == 0) {
+        var d = _par_in_cstr(16);
+        if (d == 0 || bhv_personality_profile_set_description(&p, d, strlen(d)) != BHV_ERR_NONE) { return 0 - 1; }
+    }
+    var has = _par_opt_mood(17, &st);
+    if (has < 0) { return 0 - 1; }
+    if (has == 0) { mood = 0; }
+    var a: BhvPersonalityMetadata;
+    var x: BhvPersonalityMetadata;
+    if (bhv_build_personality_metadata(&a, &p, mood) != BHV_ERR_NONE) { return 0 - 1; }
+    bhv_personality_profile_drop(&p);
+    if (bhv_personality_metadata_clone(&x, &a) != BHV_ERR_NONE) { return 0 - 1; }
+    bhv_personality_metadata_drop(&a);
+    var res = 0;
+    if (_par_eq(fp, fl, "build_personality_metadata") == 1) {
+        res = _par_got_meta(&x);
+    } elif (_par_eq(fp, fl, "PersonalityMetadata::to_json") == 1) {
+        var sb = _par_tx();
+        res = _par_got_sb(sb, bhv_personality_metadata_to_json(sb, &x));
+    }
+    bhv_personality_metadata_drop(&x);
+    return res;
+}
+
+# `ai` rows: src/ai_shared.cyr and src/ai.cyr (M4 part 4).
+fn _par_ai(fp, fl): i64 {
+    var sb = _par_tx();
+    var st: BhvEmotionalState;
+    var now: BhvTime;
+    var c: BhvAiConfig;
+    if (_par_eq(fp, fl, "AiConfig::default") == 1) {
+        if (bhv_ai_config_default(&c) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_text(c.hoosh_endpoint, c.hoosh_endpoint_len);
+        _par_got_i(c.inject_mood);
+        _par_got_i(c.sentiment_feedback);
+        bhv_ai_config_drop(&c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "InteractionOutcome::eq") == 1) {
+        _par_got_i(bhv_interaction_outcome_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "InteractionOutcome::to_json") == 1) {
+        return _par_got_sb(sb, bhv_interaction_outcome_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "compose_system_prompt") == 1) {
+        var p: BhvPersonalityProfile;
+        var ic: BhvIdentityContent;
+        var mood: *BhvEmotionalState = &st;
+        if (_par_profile_in(0, &p) < 0 || _par_ic_in(16, &ic) < 0) { return 0 - 1; }
+        var sp = 0;
+        var sn = 0;
+        if (_par_in_none(21) == 0) {
+            sp = _par_in_cstr(21);
+            if (sp == 0) { return 0 - 1; }
+            sn = strlen(sp);
+        }
+        var has = _par_opt_mood(22, &st);
+        if (has < 0) { return 0 - 1; }
+        if (has == 0) { mood = 0; }
+        var w = bhv_compose_system_prompt(sb, &p, &ic, mood, sp, sn);
+        bhv_personality_profile_drop(&p);
+        bhv_identity_content_drop(&ic);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "apply_sentiment_feedback_at") == 1) {
+        var r: BhvSentimentResult;
+        var t = _par_in_cstr(18);
+        if (_par_es_in(0, &st) < 0 || t == 0) { return 0 - 1; }
+        var scale: f32 = _par_in(15);
+        now.secs = _par_in(16);
+        now.nanos = _par_in(17);
+        if (bhv_apply_sentiment_feedback_at(&r, t, strlen(t), &st, scale, &now) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_sent(&r);
+        bhv_sentiment_result_drop(&r);
+        return _par_got_es(&st);
+    }
+    if (_par_eq(fp, fl, "feedback_from_outcome_at") == 1) {
+        if (_par_es_in(0, &st) < 0) { return 0 - 1; }
+        now.secs = _par_in(16);
+        now.nanos = _par_in(17);
+        if (bhv_feedback_from_outcome_at(&st, _par_in(15), &now) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_es(&st);
+    }
+    if (_par_eq(fp, fl, "build_personality_metadata") + _par_eq(fp, fl, "PersonalityMetadata::to_json") == 1) {
+        return _par_ai_meta(fp, fl);
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "AiConfig::to_json") == 1) {
+        if (bhv_ai_config_new(&c, text, n, _par_in(1), _par_in(2)) != BHV_ERR_NONE) { return 0 - 1; }
+        var c2: BhvAiConfig;
+        if (bhv_ai_config_clone(&c2, &c) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_ai_config_drop(&c);
+        var cw = bhv_ai_config_to_json(sb, &c2);
+        bhv_ai_config_drop(&c2);
+        return _par_got_sb(sb, cw);
+    }
+    if (_par_eq(fp, fl, "AiConfig::from_json") == 1) {
+        var t1, v1 = bhv_ai_config_from_json(text, n, &c);
+        if (is_ok(t1) == 0) {
+            _par_got_err(v1);
+            return 1;
+        }
+        _par_got_text(c.hoosh_endpoint, c.hoosh_endpoint_len);
+        _par_got_i(c.inject_mood);
+        _par_got_i(c.sentiment_feedback);
+        bhv_ai_config_drop(&c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "InteractionOutcome::from_json") == 1) {
+        var t2, v2 = bhv_interaction_outcome_from_json(text, n);
+        var names = _bhv_interaction_outcome_names();
+        return _par_unit_read(t2, v2, "InteractionOutcome", names, BHV_INTERACTION_OUTCOME_COUNT);
+    }
+    if (_par_eq(fp, fl, "PersonalityMetadata::from_json") == 1) {
+        var x: BhvPersonalityMetadata;
+        var t3, v3 = bhv_personality_metadata_from_json(text, n, &x);
+        if (is_ok(t3) == 0) {
+            _par_got_err(v3);
+            return 1;
+        }
+        _par_got_meta(&x);
+        bhv_personality_metadata_drop(&x);
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -3390,6 +3804,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "spirit") == 1) { return _par_spirit(fp, fl); }
     if (_par_eq(mp, ml, "presets") == 1) { return _par_presets(fp, fl); }
     if (_par_eq(mp, ml, "sentiment") == 1) { return _par_sentiment(fp, fl); }
+    if (_par_eq(mp, ml, "monitor") == 1) { return _par_monitor(fp, fl); }
+    if (_par_eq(mp, ml, "ai") == 1) { return _par_ai(fp, fl); }
     return 0;
 }
 

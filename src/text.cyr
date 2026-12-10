@@ -29,10 +29,11 @@ fn bhv_sb_len(sb): i64 {
     return load64(sb + 8);
 }
 
-# Copies the n bytes at src to dst, which do not overlap, eight at a time and then one at a time: the stdlib's memcpy
-# moves a byte at a time (cyrius's open issue I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which every
-# text writer pays (`personality/compose_prompt` 504 → 208 ns; docs/benchmarks-rust-v-cyrius.md). The same bytes
-# either way; the 8-byte loads and stores need no alignment on x86_64 or aarch64. Returns 0.
+# Copies the n bytes at src to dst, which do not overlap unless dst is the lower, eight at a time and then one at a
+# time: the stdlib's memcpy moves a byte at a time (cyrius's open issue
+# I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which every text writer pays
+# (`personality/compose_prompt` 504 → 208 ns; docs/benchmarks-rust-v-cyrius.md). The same bytes either way; the 8-byte
+# loads and stores need no alignment on x86_64 or aarch64. Returns 0.
 fn _bhv_copy_bytes(dst, src, n): i64 {
     var k = 0;
     while (k + 8 <= n) {
@@ -220,6 +221,25 @@ fn _bhv_utf8_ok(p, n): i64 {
         }
     }
     return 1;
+}
+
+# Appends the n bytes at p as `String::from_utf8_lossy` reads them, as far as they fit: a caller's text, where
+# _bhv_sb_fit takes an owned one. Returns the length of what they read as.
+fn _bhv_sb_lossy(sb, p, n): i64 {
+    if (_bhv_utf8_ok(p, n) == 1) { return _bhv_sb_fit(sb, p, n); }
+    var cpw[8];
+    var w = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            w = w + _bhv_sb_utf8(sb, 65533);
+        } else {
+            w = w + _bhv_sb_fit(sb, p + i, k);
+        }
+        i = i + k;
+    }
+    return w;
 }
 
 # The number of chars in the n bytes of UTF-8 at p (Rust's `text.chars().count()`): every byte but a continuation byte

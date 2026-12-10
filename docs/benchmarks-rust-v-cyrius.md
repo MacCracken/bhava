@@ -305,19 +305,27 @@ each whole line). It allocates three blocks per call: the name, the gathered lin
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `ai/compose_system_prompt` | 579 | — | — |
-| `ai/compose_system_prompt_minimal` | 403 | — | — |
-| `ai/apply_sentiment_feedback` | 1,900 | — | — |
-| `ai/build_personality_metadata` | 244 | — | — |
-| `ai/feedback_from_outcome` | 1,494 | — | — |
+| `ai/compose_system_prompt` | 579 | 859 | — |
+| `ai/compose_system_prompt_minimal` | 403 | 577 | — |
+| `ai/apply_sentiment_feedback` | 1,900 | 2,827 | — |
+| `ai/build_personality_metadata` | 244 | 949 | — |
+| `ai/feedback_from_outcome` | 1,494 | 2,221 | — |
+
+*M4 part 4 (2026-12-10), `tests/ai.bcyr`, the minimum of seven runs, x86_64 ELF: the prompts go into a rewound caller
+builder where 2.1.0 allocates a String; the two feedbacks read the wall clock (P7-06.01, 1,334 ns here) once each: 47%
+of `apply_sentiment_feedback`, whose text has one emotion, and 60% of `feedback_from_outcome`.*
 
 ## monitor (3)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `monitor/feed_sentence` | 360 | — | — |
-| `monitor/feed_and_apply` | 1,885 | — | — |
-| `monitor/streaming_10_tokens` | 4,092 | — | — |
+| `monitor/feed_sentence` | 360 | 1,056 | — |
+| `monitor/feed_and_apply` | 1,885 | 2,767 | — |
+| `monitor/streaming_10_tokens` | 4,092 | 6,746 | — |
+
+*M4 part 4 (2026-12-10), `tests/monitor.bcyr`, the minimum of seven runs, x86_64 ELF: each call's results are given back
+inside the timing, where criterion makes its monitor outside it. The wall clock (P7-06.01, 1,334 ns here) is read once
+for `feed_and_apply`'s one emotion (48%) and twice in `streaming_10_tokens` (40%).*
 
 ## serde (6)
 

@@ -42,8 +42,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M3 part 6: the baselines, the mood prompt; M3 done | done 2026-12-10 |
 | M4 part 1: `archetype` (`archetype_shared.cyr`, `archetype_data.cyr`) | done 2026-12-10 |
 | M4 part 2: `spirit`, `presets` (`presets_shared.cyr`, `presets_data.cyr`) | done 2026-12-10 |
-| M4 part 3: `sentiment` (`sentiment_shared.cyr`, `sentiment_data.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M4 part 4: `monitor`, `ai`; M4 done | — |
+| M4 part 3: `sentiment` (`sentiment_shared.cyr`, `sentiment_data.cyr`) | done 2026-12-10 |
+| M4 part 4: `monitor`, `ai` (`ai_shared.cyr`); M4 done | done 2026-12-10, uncommitted at this writing |
 | M5–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -669,8 +669,8 @@ misreads, 0x15AE43FD included (ADR 011 Decision 3's expectation; `port-parity.md
 `_bhv_sort_stable` (ADR 009 row 14 closed: NaN keys last in either direction). The corpus has 12 modules and 177,480
 rows. Of M1b's exit grid (plan §7) all is in but P7's text rows on `ucd.cyr` and `text.cyr`, which P7's by-hand
 record takes (`p7_cost.py --record`, on this host and the pi); `tests/text.bcyr` measures the same paths meanwhile.
-Still open from M1a and M1b's ends: the by-hand sweeps (`-D P5_ALL`, `p6_drift.py --check --all`) and the range-edge
-sweep the gate skips.
+Still open from M1a and M1b's ends: the range-edge sweep the gate skips. (The by-hand sweeps, `-D P5_ALL` and
+`p6_drift.py --check --all`, were run at M4's end.)
 
 **M2 part 1 is done (2026-12-10):** the traits enums as `BHV_TRAIT_*` members, their methods, Display and JSON,
 `TraitValue`, `normalized` / `from_normalized`, and the descriptions table generated from the new recorded fact
@@ -754,6 +754,14 @@ float). 223,022 rows (spirit 702, presets 16); 407 Rust tests ported, none waiti
 226,106 rows (sentiment 3,084); 477 Rust tests ported, none waiting; 19 of M4's 27 bench twins. The analyzers take
 their lowercased text from the scratch pool, so a harness that counts live blocks primes the pool first. Next: part 4,
 `monitor` (the streaming buffer over `analyze_with_config`) and `ai`'s prompt composition, which ends M4.
+
+**M4 is done (2026-12-10; part 4 uncommitted at this writing):** `monitor` and `ai`. 227,271 rows (monitor 551, ai 614);
+515 Rust tests ported, none waiting; all 27 of M4's bench twins. ADR 009 row 17 is decided for `ai` and `monitor`: each
+wall-clock function has an `_at` form; `appraisal`'s follows at M5. 2.1.0's doc example of `SentimentMonitor` (`no_run`)
+asserts a joy that its own calls never give; the ported example checks what they do. The by-hand sweeps, due at each
+milestone's end and not run at M1's to M3's, pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and
+`p6_drift.py --check --all`. The range-edge sweep (plan §7) is still to write for every module since M1a. **Still open
+for the maintainer:** ADR 009 row 39 and ADR 015. Next: M5 (plan §7).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
