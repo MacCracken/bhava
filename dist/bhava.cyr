@@ -9769,3 +9769,386 @@ fn bhv_personality_extremity(p: *BhvPersonalityProfile): i64 {  # f32
     var r: f32 = sum / total;
     return r;
 }
+
+# --- mood_shared.cyr ---
+
+# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3 part 1): Emotion and MoodState, their Display
+# and JSON. Shared by both precision tiers, never transformed (ADR 012 Decision 5); MoodVector is src/mood.cyr's.
+#
+# Each enum is its integer members (ADR 009 row 7), numbered in declaration order. Emotion's order is `Emotion::ALL`'s
+# and MoodVector's fields', so an Emotion indexes a vector's dimensions: `Emotion::ALL` is 0 .. BHV_EMOTION_COUNT - 1.
+# A function given a value that is no member answers as its doc says, never aborting. A unit variant's JSON is its Rust
+# name in quotes, read as `"Name"` or `{"Name":null}` (ADR 011 Decision 3).
+
+enum BhvEmotion {
+    BHV_EMOTION_JOY = 0;
+    BHV_EMOTION_AROUSAL = 1;
+    BHV_EMOTION_DOMINANCE = 2;
+    BHV_EMOTION_TRUST = 3;
+    BHV_EMOTION_INTEREST = 4;
+    BHV_EMOTION_FRUSTRATION = 5;
+}
+
+enum BhvMoodState {
+    BHV_MOOD_STATE_CALM = 0;
+    BHV_MOOD_STATE_CONTENT = 1;
+    BHV_MOOD_STATE_EUPHORIC = 2;
+    BHV_MOOD_STATE_MELANCHOLY = 3;
+    BHV_MOOD_STATE_AGITATED = 4;
+    BHV_MOOD_STATE_ASSERTIVE = 5;
+    BHV_MOOD_STATE_OVERWHELMED = 6;
+    BHV_MOOD_STATE_TRUSTING = 7;
+    BHV_MOOD_STATE_GUARDED = 8;
+    BHV_MOOD_STATE_CURIOUS = 9;
+    BHV_MOOD_STATE_DISENGAGED = 10;
+    BHV_MOOD_STATE_FRUSTRATED = 11;
+}
+
+# The number of Emotion members, `Emotion::ALL.len()`: a MoodVector's dimensions.
+const BHV_EMOTION_COUNT = 6;
+# The number of MoodState members.
+const BHV_MOOD_STATE_COUNT = 12;
+
+# The variants' Rust names, NUL-separated in declaration order: their JSON (serde's derive writes the name).
+#must_use
+fn _bhv_emotion_names(): i64 {
+    return "Joy\0Arousal\0Dominance\0Trust\0Interest\0Frustration\0";
+}
+
+#must_use
+fn _bhv_mood_state_names(): i64 {
+    return "Calm\0Content\0Euphoric\0Melancholy\0Agitated\0Assertive\0Overwhelmed\0Trusting\0Guarded\0Curious\0Disengaged\0Frustrated\0";  #skip-lint
+}
+
+# ── Emotion ──
+
+# Rust's Display of an Emotion (mood/types.rs:36, `emotion.to_string()`): its lowercase name, as a C string; 0 for a
+# value that is no member.
+#must_use
+fn bhv_emotion_str(e): i64 {
+    match e {
+        BHV_EMOTION_JOY => { return "joy"; }
+        BHV_EMOTION_AROUSAL => { return "arousal"; }
+        BHV_EMOTION_DOMINANCE => { return "dominance"; }
+        BHV_EMOTION_TRUST => { return "trust"; }
+        BHV_EMOTION_INTEREST => { return "interest"; }
+        BHV_EMOTION_FRUSTRATION => { return "frustration"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an Emotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_display(sb, e): i64 {
+    var s = bhv_emotion_str(e);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&e)`: `"Name"`. Appends to builder sb; returns the length, or -1, writing nothing, for
+# no member.
+fn bhv_emotion_to_json(sb, e): i64 {
+    return _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, e);
+}
+
+# Rust's `serde_json::from_str::<Emotion>(text)`: Ok(the member) for `"Name"` or `{"Name":null}`;
+# Err(BHV_ERR_DESERIALIZE) for anything else, Err(BHV_ERR_OUT_OF_MEMORY) when the tree can't be had.
+fn bhv_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# ── MoodState ──
+
+# Rust's Display of a MoodState (mood/types.rs:534) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_mood_state_str(s): i64 {
+    match s {
+        BHV_MOOD_STATE_CALM => { return "calm"; }
+        BHV_MOOD_STATE_CONTENT => { return "content"; }
+        BHV_MOOD_STATE_EUPHORIC => { return "euphoric"; }
+        BHV_MOOD_STATE_MELANCHOLY => { return "melancholy"; }
+        BHV_MOOD_STATE_AGITATED => { return "agitated"; }
+        BHV_MOOD_STATE_ASSERTIVE => { return "assertive"; }
+        BHV_MOOD_STATE_OVERWHELMED => { return "overwhelmed"; }
+        BHV_MOOD_STATE_TRUSTING => { return "trusting"; }
+        BHV_MOOD_STATE_GUARDED => { return "guarded"; }
+        BHV_MOOD_STATE_CURIOUS => { return "curious"; }
+        BHV_MOOD_STATE_DISENGAGED => { return "disengaged"; }
+        BHV_MOOD_STATE_FRUSTRATED => { return "frustrated"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a MoodState to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_mood_state_display(sb, s): i64 {
+    var t = bhv_mood_state_str(s);
+    if (t == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, t);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_mood_state_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&s)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_mood_state_to_json(sb, s): i64 {
+    return _bhv_jw_variant(sb, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT, s);
+}
+
+# Rust's `serde_json::from_str::<MoodState>(text)`: as bhv_emotion_from_json, over MoodState's names.
+fn bhv_mood_state_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
+}
+
+# --- mood.cyr ---
+
+# mood.cyr — 2.1.0's mood/types.rs (M3): MoodVector, the f32 tier (part 1). Written by hand; its f64 twin is
+# scripts/gen_f64.py's (M12). Emotion and MoodState are the shared src/mood_shared.cyr.
+#
+# A MoodVector is six f32 fields in Emotion's order, so a vector read through a `*f32` is indexed by an Emotion. Its
+# fields are public in Rust, so a vector may hold any f32 (NaN and values past ±1 included); `set` and the JSON reader
+# are what keep a dimension in [-1, 1].
+
+# MoodVector (mood/types.rs:53): joy, arousal, dominance, trust, interest and frustration, each meant in [-1.0, 1.0].
+struct BhvMoodVector {
+    joy: f32;
+    arousal: f32;
+    dominance: f32;
+    trust: f32;
+    interest: f32;
+    frustration: f32;
+}
+
+# The fields' names in declaration order, NUL-separated, for the JSON helpers.
+#must_use
+fn _bhv_mood_vector_names(): i64 {
+    return "joy\0arousal\0dominance\0trust\0interest\0frustration\0";
+}
+
+# Rust's `MoodVector::neutral()` (mood/types.rs:95): every dimension 0.0, into *out. Returns 0.
+fn bhv_mood_vector_neutral(out: *BhvMoodVector): i64 {
+    var f: *f32 = out;
+    var z: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        f[k] = z;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's derived `MoodVector::default()`: every dimension 0.0, as neutral. Returns 0.
+fn bhv_mood_vector_default(out: *BhvMoodVector): i64 {
+    return bhv_mood_vector_neutral(out);
+}
+
+# Rust's `m.get(emotion)` (mood/types.rs:109): the dimension's value; +0.0 for a value that is no member. Returns the
+# bits.
+#must_use
+fn bhv_mood_vector_get(m: *BhvMoodVector, e): i64 {  # f32
+    if (e < 0 || e >= BHV_EMOTION_COUNT) { return f32_from(0.0); }
+    var f: *f32 = m;
+    var x: f32 = f[e];
+    return x;
+}
+
+# Rust's `m.set(emotion, value)` (mood/types.rs:125): the dimension becomes `value.clamp(-1.0, 1.0)` (±∞ to ±1.0, a
+# zero's sign kept); a NaN value, or an emotion that is no member, leaves the vector as it was. Returns 0.
+fn bhv_mood_vector_set(m: *BhvMoodVector, e, value: f32): i64 {
+    if (e < 0 || e >= BHV_EMOTION_COUNT) { return 0; }
+    if (_bhv_is_nan(value) == 1) { return 0; }
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _bhv_clamp(value, lo, hi);
+    var f: *f32 = m;
+    f[e] = c;
+    return 0;
+}
+
+# Rust's `m.nudge(emotion, delta)` (mood/types.rs:142): `set(emotion, get(emotion) + delta)`, so a NaN sum (a NaN
+# delta, or ∞ on −∞) leaves the dimension as it was. Returns 0.
+fn bhv_mood_vector_nudge(m: *BhvMoodVector, e, delta: f32): i64 {
+    if (e < 0 || e >= BHV_EMOTION_COUNT) { return 0; }
+    var f: *f32 = m;
+    var cur: f32 = f[e];
+    var s: f32 = cur + delta;
+    return bhv_mood_vector_set(m, e, s);
+}
+
+# Rust's `m.iter()` (mood/types.rs:150): the six (emotion, value) pairs in Emotion::ALL order, the emotions into es and
+# the values into vs (room for 6 each). Returns 6.
+fn bhv_mood_vector_iter(m: *BhvMoodVector, es: *i64, vs: *f32): i64 {
+    var f: *f32 = m;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = f[k];
+        es[k] = k;
+        vs[k] = x;
+        k = k + 1;
+    }
+    return BHV_EMOTION_COUNT;
+}
+
+# Rust's `a.dot(&b)` (mood/types.rs:165): the six products summed left to right from the first (no 0.0 to start from,
+# so a −0.0 first product keeps its sign), each product and sum one rounding. Returns the bits.
+#must_use
+fn bhv_mood_vector_dot(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var x0: f32 = pa[0];
+    var y0: f32 = pb[0];
+    var s: f32 = x0 * y0;
+    var k = 1;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        s = s + x * y;
+        k = k + 1;
+    }
+    return s;
+}
+
+# Rust's `m.magnitude()` (mood/types.rs:178): `m.dot(m).sqrt()`, the Euclidean distance from neutral. Returns the bits.
+#must_use
+fn bhv_mood_vector_magnitude(m: *BhvMoodVector): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("magnitude", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var d: f32 = bhv_mood_vector_dot(m, m);
+    var r: f32 = _bhv_sqrt(d);
+    return r;
+}
+
+# Rust's `m.intensity()` (mood/types.rs:188): magnitude's alias, whose span nests in its own. Returns the bits.
+#must_use
+fn bhv_mood_vector_intensity(m: *BhvMoodVector): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("intensity", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var r: f32 = bhv_mood_vector_magnitude(m);
+    return r;
+}
+
+# Rust's `m.dominant_emotion()` (mood/types.rs:198): the emotion of the largest `abs()`, starting from Joy and taken
+# over only by a strictly larger one, so ties go to the first in Emotion::ALL order (a neutral vector reports Joy), a
+# NaN never wins, and a NaN joy is never beaten.
+#must_use
+fn bhv_mood_vector_dominant_emotion(m: *BhvMoodVector): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("dominant_emotion", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var f: *f32 = m;
+    var x0: f32 = f[0];
+    var bv: f32 = _bhv_abs(x0);
+    var best = BHV_EMOTION_JOY;
+    var k = 1;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = f[k];
+        var ax: f32 = _bhv_abs(x);
+        if (ax > bv) {
+            best = k;
+            bv = ax;
+        }
+        k = k + 1;
+    }
+    return best;
+}
+
+# Rust's `m.decay(factor)` (mood/types.rs:212): every dimension times `1.0 - f`, with f the factor clamped to
+# [0.0, 1.0] and a NaN factor 0.0 (no decay). Returns 0.
+fn bhv_mood_vector_decay(m: *BhvMoodVector, factor: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var f0: f32 = f32_from(0.0);
+    var f: f32 = f0;
+    if (_bhv_is_nan(factor) == 0) { f = _bhv_clamp(factor, f0, f32_from(1.0)); }
+    var one: f32 = f32_from(1.0);
+    var k1: f32 = one - f;
+    var p: *f32 = m;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = p[k];
+        var y: f32 = x * k1;
+        p[k] = y;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `a.blend(&b, t)` (mood/types.rs:231): each dimension `a + (b - a) * t`, with t clamped to [0.0, 1.0] and a
+# NaN t 0.0 (a's values), into *out, which may be a or b: dimension k of the result reads only dimension k of each, so
+# each is read before it is written. Returns 0.
+fn bhv_mood_vector_blend(out: *BhvMoodVector, a: *BhvMoodVector, b: *BhvMoodVector, t: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("blend", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t0: f32 = f32_from(0.0);
+    var tt: f32 = t0;
+    if (_bhv_is_nan(t) == 0) { tt = _bhv_clamp(t, t0, f32_from(1.0)); }
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var po: *f32 = out;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        var v: f32 = x + (y - x) * tt;
+        po[k] = v;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&m)`: `{"joy":…,…,"frustration":…}`, each field serde_json's f32 text (`null` for a NaN
+# or an infinity, which the reader refuses). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_mood_vector_to_json(sb, m: *BhvMoodVector): i64 {
+    var fp: *f32 = m;
+    return _bhv_jw_fields(sb, fp, BHV_EMOTION_COUNT, _bhv_mood_vector_names());
+}
+
+# `sanitize_dim(v)` (mood/types.rs:75): NaN to 0.0, else `v.clamp(-1.0, 1.0)`. Returns the bits.
+#must_use
+fn _bhv_mood_sanitize_dim(v: f32): i64 {  # f32
+    if (_bhv_is_nan(v) == 1) { return f32_from(0.0); }
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _bhv_clamp(v, lo, hi);
+    return c;
+}
+
+# Rust's `serde_json::from_str::<MoodVector>(text)` (`serde(from = "MoodVectorRaw")`, mood/types.rs:52): the raw struct
+# as serde's derive reads it (by name in any order, unknown members skipped, all six required and none repeated, or the
+# array of six; each a number read as the binary32 nearest it, ADR 009 row 31), then every field sanitized (past ±1
+# clamped, a number past binary32's range ±1.0). Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_mood_vector_from_json(text, len, out: *BhvMoodVector): Result {
+    var raw: f32[6];
+    var t, v = _bhv_fields_from_json(text, len, &raw, BHV_EMOTION_COUNT, _bhv_mood_vector_names());
+    if (is_ok(t) == 0) { return Err(v); }
+    var po: *f32 = out;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = raw[k];
+        var s: f32 = _bhv_mood_sanitize_dim(x);
+        po[k] = s;
+        k = k + 1;
+    }
+    return Ok(0);
+}

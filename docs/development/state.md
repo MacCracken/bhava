@@ -33,8 +33,11 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10 (50d239a) |
 | M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10 (5bc3fac) |
 | M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10 (93690d3) |
-| M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10, uncommitted at this writing |
-| M3–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10 (469ff92) |
+| M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M3 part 2: field-address helpers (sharira's `layout.py`), `MoodTrigger`, `EmotionalState` | — |
+| M3 parts 3–4: history, memory, Plutchik; baselines, contagion, damping, the mood prompt | — |
+| M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -682,6 +685,16 @@ traits/mod.rs's 105 tests all ported (170 in the ledger); M2's 17 bench twins an
 surface parity carries every M2 module, `traits/mod.rs`'s re-exports included. Open: `from_normalized` costs 23 ns a
 call (its `round` and `as i8` through the shims), most of `ocean/from_ocean`'s 634 ns and of `personality/blend`'s
 530 (Rust 61.8 and 107), a candidate for the mathx review with the JSON layer's open cost above. Next: M3, mood.
+
+**M3 part 1 is done (2026-12-10):** `Emotion`, `MoodState` and `MoodVector` (`src/mood_shared.cyr`, `src/mood.cyr`).
+205,052 rows (mood 9,050); 202 Rust tests ported (32 of mood's 144), 118 later; 5 of mood's 23 bench twins
+(`intensity` 30 ns, `blend` 33, `decay` 23, `dominant_emotion` 17, `nudge` 16; Rust 6.15, 7.21, 5.62, 3.53, 1.66, the
+gap Cyrius's call cost on short bodies). M3's parts follow the Rust files: part 2 brings sharira's field-address
+generator (`scripts/oracle/layout.py`, `layout_data.cyr`, its layout test), since a record that owns a `Vec`
+(`MoodTrigger`'s responses, `EmotionalState`'s causes, the history's ring, the memory bank) holds a `BhvArray` field
+whose address Cyrius gives only through a generated helper (`&p.f` is refused); then `MoodTrigger` and
+`EmotionalState` with its `_at` clocks. Parts 3 and 4: the history, memory and Plutchik; the baselines, contagion,
+damping and the prompt.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

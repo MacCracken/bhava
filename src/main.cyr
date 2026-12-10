@@ -24,6 +24,8 @@ include "src/curves.cyr"
 include "src/traits_data.cyr"
 include "src/traits_shared.cyr"
 include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
 # ── end of the generated list ──
 
 # Prints the library's readiness and returns 0.

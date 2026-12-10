@@ -1,0 +1,91 @@
+# bhava — the mood benchmarks: the twins of 2.1.0's `mood` group (benches/benchmarks.rs:69)
+# Stdlib auto-included via cyrius.cyml
+#
+# Part 1's five: `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`, each over 10^6 calls on 2.1.0's
+# vectors. The inputs are read from memory each call, as black_box hides them from the optimizer;
+# docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+
+var _mb_sink = 0;
+var _mb_t: f32 = 0.5;
+var _mb_f: f32 = 0.3;
+var _mb_d: f32 = 0.01;
+var _mb_emotion = 3;
+
+# Times n calls of the vector method `which` (0 … 4 below) and reports it as `name`. a and b are the inputs; decay
+# restores a's two set dimensions before each call, as criterion's iter_batched rebuilds its input outside the timing.
+fn bench_vector(name, which, a: *BhvMoodVector, b: *BhvMoodVector, n: i64): i64 {
+    var c: BhvMoodVector;
+    var j0: f32 = a.joy;
+    var t0: f32 = a.trust;
+    var bn = bench_new(name);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) {
+            var it: f32 = bhv_mood_vector_intensity(a);
+            _mb_sink = it;
+        } elif (which == 1) {
+            bhv_mood_vector_blend(&c, a, b, _mb_t);
+        } elif (which == 2) {
+            a.joy = j0;
+            a.trust = t0;
+            bhv_mood_vector_decay(a, _mb_f);
+        } elif (which == 3) {
+            _mb_sink = bhv_mood_vector_dominant_emotion(a);
+        } else {
+            bhv_mood_vector_nudge(a, _mb_emotion, _mb_d);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_report(bn);
+    return 0;
+}
+
+# Runs the twins on 2.1.0's vectors.
+fn main(): i64 {
+    alloc_init();
+    var n = 1000000;
+    var m: BhvMoodVector;
+    var z: BhvMoodVector;
+    var one: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.3));
+    bench_vector("mood/intensity", 0, &m, &z, n);
+    bhv_mood_vector_neutral(&one);
+    bhv_mood_vector_set(&one, BHV_EMOTION_JOY, f32_from(1.0));
+    bench_vector("mood/blend", 1, &z, &one, n);
+    var d: BhvMoodVector;
+    bhv_mood_vector_neutral(&d);
+    bhv_mood_vector_set(&d, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_set(&d, BHV_EMOTION_TRUST, f32_from(0.5));
+    bench_vector("mood/decay", 2, &d, &z, n);
+    var e: BhvMoodVector;
+    bhv_mood_vector_neutral(&e);
+    bhv_mood_vector_set(&e, BHV_EMOTION_FRUSTRATION, f32_from(-0.9));
+    bhv_mood_vector_set(&e, BHV_EMOTION_JOY, f32_from(0.3));
+    bench_vector("mood/dominant_emotion", 3, &e, &z, n);
+    var u: BhvMoodVector;
+    bhv_mood_vector_neutral(&u);
+    bench_vector("mood/nudge", 4, &u, &z, n);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

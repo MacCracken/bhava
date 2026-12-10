@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 1, the mood value types** (2026-12-10) — `src/mood_shared.cyr`: `Emotion` and `MoodState` as
+  `BHV_EMOTION_*` / `BHV_MOOD_STATE_*` members, their Display, `==` and JSON both ways. `src/mood.cyr`, the f32 tier:
+  `BhvMoodVector` (six f32 fields in Emotion's order, so an Emotion indexes a dimension) with `neutral`, `default`,
+  `get`, `set` (NaN rejected, ±∞ clamped), `nudge`, `iter`, `dot` (summed from the first product, as Rust's expression
+  is), `magnitude`, `intensity`, `dominant_emotion`, `decay`, `blend` (alias-safe) and JSON both ways, the reader
+  sanitizing every field (`serde(from = "MoodVectorRaw")`). gen.py's new `mood` module: 9,050 rows over vectors
+  holding binary32's specials and values past ±1, all bit-exact (205,052 in all); `tests/mood.tcyr` ports 32 of
+  mood/tests.rs's 144 tests; the fuzz harness reads the three types; `tests/mood.bcyr` adds 5 of mood's 23 bench twins.
+  Surface parity takes `mood/types` (EmotionalState's 21 names later) and gains the rule for a derived `Default`.
 - **port: M2 part 3, the profile's Markdown and OCEAN** (2026-12-10) — `src/traits_shared.cyr`: `to_markdown` into a
   caller builder and `from_markdown` (`Ok(1)` Some, `Ok(0)` None, `Err(OutOfMemory)`), transcribed line by line with
   Rust's `lines()`, Unicode `trim()` (`_bhv_trim`, `src/text.cyr`), `strip_prefix`, `starts_with` and `split('|')`,
@@ -112,6 +121,8 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `mood/blend` 45 → 33 ns: one alias-safe loop (dimension k of the result reads only dimension k of each input)
+  instead of a temporary; `mood/nudge` 19 → 16 ns reading the dimension directly (Rust 2.1.0: 7.21, 1.66).
 - The profile's Markdown writer copies 75 table rows built once: `markdown/to_markdown` 1.59 µs → 477 ns (Rust 2.1.0:
   762). Its reader finds `\n` and `|` eight bytes at a time and steps back over a line's trailing ASCII whitespace
   instead of decoding the whole line: `markdown/from_markdown` 7.45 → 3.74 µs (Rust: 2.35). `personality_entropy`

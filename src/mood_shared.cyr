@@ -1,0 +1,138 @@
+# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3 part 1): Emotion and MoodState, their Display
+# and JSON. Shared by both precision tiers, never transformed (ADR 012 Decision 5); MoodVector is src/mood.cyr's.
+#
+# Each enum is its integer members (ADR 009 row 7), numbered in declaration order. Emotion's order is `Emotion::ALL`'s
+# and MoodVector's fields', so an Emotion indexes a vector's dimensions: `Emotion::ALL` is 0 .. BHV_EMOTION_COUNT - 1.
+# A function given a value that is no member answers as its doc says, never aborting. A unit variant's JSON is its Rust
+# name in quotes, read as `"Name"` or `{"Name":null}` (ADR 011 Decision 3).
+
+enum BhvEmotion {
+    BHV_EMOTION_JOY = 0;
+    BHV_EMOTION_AROUSAL = 1;
+    BHV_EMOTION_DOMINANCE = 2;
+    BHV_EMOTION_TRUST = 3;
+    BHV_EMOTION_INTEREST = 4;
+    BHV_EMOTION_FRUSTRATION = 5;
+}
+
+enum BhvMoodState {
+    BHV_MOOD_STATE_CALM = 0;
+    BHV_MOOD_STATE_CONTENT = 1;
+    BHV_MOOD_STATE_EUPHORIC = 2;
+    BHV_MOOD_STATE_MELANCHOLY = 3;
+    BHV_MOOD_STATE_AGITATED = 4;
+    BHV_MOOD_STATE_ASSERTIVE = 5;
+    BHV_MOOD_STATE_OVERWHELMED = 6;
+    BHV_MOOD_STATE_TRUSTING = 7;
+    BHV_MOOD_STATE_GUARDED = 8;
+    BHV_MOOD_STATE_CURIOUS = 9;
+    BHV_MOOD_STATE_DISENGAGED = 10;
+    BHV_MOOD_STATE_FRUSTRATED = 11;
+}
+
+# The number of Emotion members, `Emotion::ALL.len()`: a MoodVector's dimensions.
+const BHV_EMOTION_COUNT = 6;
+# The number of MoodState members.
+const BHV_MOOD_STATE_COUNT = 12;
+
+# The variants' Rust names, NUL-separated in declaration order: their JSON (serde's derive writes the name).
+#must_use
+fn _bhv_emotion_names(): i64 {
+    return "Joy\0Arousal\0Dominance\0Trust\0Interest\0Frustration\0";
+}
+
+#must_use
+fn _bhv_mood_state_names(): i64 {
+    return "Calm\0Content\0Euphoric\0Melancholy\0Agitated\0Assertive\0Overwhelmed\0Trusting\0Guarded\0Curious\0Disengaged\0Frustrated\0";  #skip-lint
+}
+
+# ── Emotion ──
+
+# Rust's Display of an Emotion (mood/types.rs:36, `emotion.to_string()`): its lowercase name, as a C string; 0 for a
+# value that is no member.
+#must_use
+fn bhv_emotion_str(e): i64 {
+    match e {
+        BHV_EMOTION_JOY => { return "joy"; }
+        BHV_EMOTION_AROUSAL => { return "arousal"; }
+        BHV_EMOTION_DOMINANCE => { return "dominance"; }
+        BHV_EMOTION_TRUST => { return "trust"; }
+        BHV_EMOTION_INTEREST => { return "interest"; }
+        BHV_EMOTION_FRUSTRATION => { return "frustration"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an Emotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_display(sb, e): i64 {
+    var s = bhv_emotion_str(e);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&e)`: `"Name"`. Appends to builder sb; returns the length, or -1, writing nothing, for
+# no member.
+fn bhv_emotion_to_json(sb, e): i64 {
+    return _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, e);
+}
+
+# Rust's `serde_json::from_str::<Emotion>(text)`: Ok(the member) for `"Name"` or `{"Name":null}`;
+# Err(BHV_ERR_DESERIALIZE) for anything else, Err(BHV_ERR_OUT_OF_MEMORY) when the tree can't be had.
+fn bhv_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_emotion_names(), BHV_EMOTION_COUNT);
+}
+
+# ── MoodState ──
+
+# Rust's Display of a MoodState (mood/types.rs:534) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_mood_state_str(s): i64 {
+    match s {
+        BHV_MOOD_STATE_CALM => { return "calm"; }
+        BHV_MOOD_STATE_CONTENT => { return "content"; }
+        BHV_MOOD_STATE_EUPHORIC => { return "euphoric"; }
+        BHV_MOOD_STATE_MELANCHOLY => { return "melancholy"; }
+        BHV_MOOD_STATE_AGITATED => { return "agitated"; }
+        BHV_MOOD_STATE_ASSERTIVE => { return "assertive"; }
+        BHV_MOOD_STATE_OVERWHELMED => { return "overwhelmed"; }
+        BHV_MOOD_STATE_TRUSTING => { return "trusting"; }
+        BHV_MOOD_STATE_GUARDED => { return "guarded"; }
+        BHV_MOOD_STATE_CURIOUS => { return "curious"; }
+        BHV_MOOD_STATE_DISENGAGED => { return "disengaged"; }
+        BHV_MOOD_STATE_FRUSTRATED => { return "frustrated"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a MoodState to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_mood_state_display(sb, s): i64 {
+    var t = bhv_mood_state_str(s);
+    if (t == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, t);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_mood_state_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&s)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_mood_state_to_json(sb, s): i64 {
+    return _bhv_jw_variant(sb, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT, s);
+}
+
+# Rust's `serde_json::from_str::<MoodState>(text)`: as bhv_emotion_from_json, over MoodState's names.
+fn bhv_mood_state_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
+}

@@ -155,11 +155,11 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
 | `mood/stimulate` | 1,845 | — | — |
-| `mood/intensity` | 6.15 | — | — |
-| `mood/blend` | 7.21 | — | — |
-| `mood/decay` | 5.62 | — | — |
-| `mood/dominant_emotion` | 3.53 | — | — |
-| `mood/nudge` | 1.66 | — | — |
+| `mood/intensity` | 6.15 | 30 | — |
+| `mood/blend` | 7.21 | 33 | — |
+| `mood/decay` | 5.62 | 23 | — |
+| `mood/dominant_emotion` | 3.53 | 17 | — |
+| `mood/nudge` | 1.66 | 16 | — |
 | `mood/deviation` | 2.30 | — | — |
 | `mood/apply_decay` | 50.8 | — | — |
 | `mood/classify` | 8.53 | — | — |
@@ -177,6 +177,12 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/damped_step` | 8.70 | — | — |
 | `mood/memory_recall` | 58.9 | — | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+
+*M3 part 1 (2026-12-10), `tests/mood.bcyr`: the minimum of three runs, x86_64 ELF, 10^6 calls. `decay` restores the
+two set dimensions before each call, where criterion's `iter_batched` builds its input outside the timing. `blend`
+is one alias-safe loop (45 ns with a temporary); `nudge` reads the dimension directly (19 ns through `get`). The gap
+to Rust is Cyrius's call cost on short bodies: `intensity` is three calls deep (`magnitude`, `dot`, `sqrt`), each
+dimension read through a typed pointer.*
 
 ## sentiment (8)
 

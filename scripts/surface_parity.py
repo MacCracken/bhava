@@ -16,7 +16,7 @@ gives each public item in the f32 tier:
 - `#[derive(PartialEq)]`                     -> `fn bhv_<t>_eq(`
 - `#[derive(Serialize)]` / `Deserialize`     -> `fn bhv_<t>_to_json(` / `fn bhv_<t>_from_json(` (D6)
 - `impl Display for T`, thiserror's Error    -> `fn bhv_<t>_display(`
-- `impl Default for T`                       -> `fn bhv_<t>_default(`
+- `impl Default for T`, `#[derive(Default)]` -> `fn bhv_<t>_default(`
 - `impl From<f32> for T`                     -> `fn bhv_<t>_from(`
 - `impl T { pub const X }`                   -> `var BHV_<MODULE>_<T>_X` (src/constants.cyr)
 - `#[derive(Debug)]`                         -> not carried (D13; ADR 009 row 30)
@@ -39,7 +39,7 @@ rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
-          "traits"]
+          "traits", "mood/types"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -55,6 +55,11 @@ TYPES = {
     "TraitLevel": ("BhvTraitLevel", "trait_level"),
     "PersonalityProfile": ("BhvPersonalityProfile", "personality_profile"),
     "OceanScores": ("BhvOceanScores", "ocean_scores"),
+    "Emotion": ("BhvEmotion", "emotion"),
+    "MoodState": ("BhvMoodState", "mood_state"),
+    "MoodVector": ("BhvMoodVector", "mood_vector"),
+    "ActiveCause": ("BhvActiveCause", "active_cause"),
+    "EmotionalState": ("BhvEmotionalState", "emotional_state"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -62,6 +67,8 @@ VARIANT = {
     "TraitKind": "BHV_TRAIT_KIND_",
     "TraitGroup": "BHV_TRAIT_GROUP_",
     "TraitLevel": "BHV_TRAIT_LEVEL_",
+    "Emotion": "BHV_EMOTION_",
+    "MoodState": "BHV_MOOD_STATE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -101,10 +108,25 @@ MAPPED = {
         "struct BhvOceanScores", "fn bhv_personality_entropy", "fn bhv_personality_extremity",
         "fn bhv_profile_from_ocean"],
     ("traits", "profile::PersonalityProfile"): ["struct BhvPersonalityProfile"],
+    # Emotion is its members in `ALL` order (ADR 009 row 7): `ALL` is 0 .. BHV_EMOTION_COUNT - 1.
+    ("mood/types", "ALL"): ["const BHV_EMOTION_COUNT"],
+    # `impl From<MoodVectorRaw> for MoodVector` is serde's `from`: the reader reads the raw fields and sanitizes them.
+    ("mood/types", "From"): ["fn bhv_mood_vector_from_json", "fn _bhv_mood_sanitize_dim"],
+    ("mood/types", "MAX_ACTIVE_CAUSES"): ["const BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
+_M3_PART2 = "M3 part 2 (EmotionalState, the triggers)"
 LATER = {
+    **{f"struct {s}": _M3_PART2 for s in ("BhvActiveCause", "BhvEmotionalState")},
+    **{f"fn bhv_{n}": _M3_PART2 for n in (
+        "active_cause_to_json", "active_cause_from_json", "emotional_state_to_json", "emotional_state_from_json",
+        "emotional_state_new", "emotional_state_with_baseline", "emotional_state_set_decay_half_life",
+        "emotional_state_apply_decay", "emotional_state_stimulate", "emotional_state_stimulate_at",
+        "emotional_state_deviation", "emotional_state_classify", "emotional_state_apply_trigger",
+        "emotional_state_apply_trigger_at", "emotional_state_add_active_cause", "emotional_state_resolve_cause",
+        "emotional_state_is_cause_active", "emotional_state_default")},
+    "fn bhv_emotional_state_snapshot": "M3 part 3 (MoodSnapshot, with the history)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {
@@ -114,6 +136,8 @@ NOT_CARRIED = {
     # traits/mod.rs's module tree: Cyrius has one namespace and no modules; [lib] lists each submodule's files.
     **{("traits", m): "plan §4.4, Rust mechanics: the module tree (one Cyrius namespace; [lib] lists the files)"
        for m in ("descriptions", "kind", "ocean", "profile")},
+    # A private struct, serde's `from` source: bhv_mood_vector_from_json reads its fields (MAPPED's `From` above).
+    ("mood/types", "MoodVectorRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}
@@ -161,6 +185,8 @@ def wanted(module, it):
                     need.append(f"fn bhv_{t}_from_json")
                 elif d == "PartialOrd":
                     need.append(f"fn bhv_{t}_cmp")
+                elif d == "Default":
+                    need.append(f"fn bhv_{t}_default")
                 elif d == "thiserror::Error":
                     need.append(f"fn bhv_{t}_display")
                 elif d not in DROPPED_DERIVES:

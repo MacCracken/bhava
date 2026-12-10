@@ -1,0 +1,405 @@
+# bhava — src/mood_shared.cyr and src/mood.cyr: Rust 2.1.0's mood tests, ported (M3)
+# Stdlib auto-included via cyrius.cyml
+#
+# mood/tests.rs's tests on Emotion, MoodState and MoodVector (part 1) run here as they are written; EmotionalState's,
+# the triggers', the history's and the rest join with their parts. An Emotion is its member and indexes a vector's
+# dimensions, so Rust's `for &e in Emotion::ALL` is a loop over 0 .. BHV_EMOTION_COUNT - 1. tests/golden/mood.tsv holds
+# every member and the vector's methods over binary32's specials. Rust's `(a - b).abs() < tol` is written as it is,
+# on the f32 values (_md_near).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+
+var _md_hdr[3];
+var _md_buf: u8[512];
+
+# An empty builder on the suite's buffer.
+fn _md_sb(): i64 {
+    return bhv_sb_on(&_md_hdr, &_md_buf, 512);
+}
+
+# 1 when `(a - b).abs() < tol`, as Rust's assertions write it.
+fn _md_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when a and b are the same f32, bit for bit.
+fn _md_is(a: f32, b: f32): i64 {
+    if (_bhv_total_key(a) == _bhv_total_key(b)) { return 1; }
+    return 0;
+}
+
+# 1 when the text the writer left in builder sb is the C string `want`.
+fn _md_text(sb, want): i64 {
+    var n = strlen(want);
+    if (bhv_sb_len(sb) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# The dimension e of *m.
+fn _md_get(m: *BhvMoodVector, e): i64 {  # f32
+    var x: f32 = bhv_mood_vector_get(m, e);
+    return x;
+}
+
+# ── MoodVector ──
+
+# rust src/mood/tests.rs: test_neutral_mood, test_get_set, test_clamp, test_nudge, test_intensity
+fn mood_basics(): i64 {
+    test_group("mood: test_neutral_mood, test_get_set, test_clamp, test_nudge, test_intensity");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var hundredth: f32 = f32_from(0.01);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    var i0: f32 = bhv_mood_vector_intensity(&m);
+    assert_eq(_md_near(i0, f32_from(0.0), eps), 1, "neutral: intensity 0");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    var j: f32 = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(0.8), eps), 1, "set(Joy, 0.8)");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(5.0));
+    j = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(1.0), eps), 1, "set(Joy, 5.0) clamps to 1.0");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(-5.0));
+    j = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(-1.0), eps), 1, "set(Joy, -5.0) clamps to -1.0");
+    var n: BhvMoodVector;
+    bhv_mood_vector_neutral(&n);
+    bhv_mood_vector_nudge(&n, BHV_EMOTION_TRUST, f32_from(0.3));
+    bhv_mood_vector_nudge(&n, BHV_EMOTION_TRUST, f32_from(0.3));
+    var tr: f32 = _md_get(&n, BHV_EMOTION_TRUST);
+    assert_eq(_md_near(tr, f32_from(0.6), hundredth), 1, "two nudges of 0.3: 0.6");
+    var o: BhvMoodVector;
+    bhv_mood_vector_neutral(&o);
+    bhv_mood_vector_set(&o, BHV_EMOTION_JOY, f32_from(1.0));
+    var i1: f32 = bhv_mood_vector_intensity(&o);
+    assert_eq(_md_near(i1, f32_from(1.0), hundredth), 1, "Joy 1.0: intensity 1.0");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_dominant_emotion, test_dominant_emotion_neutral, test_dominant_emotion_negative
+# rust src/mood/tests.rs: audit_dominant_emotion_ties_resolve_to_first
+fn mood_dominant(): i64 {
+    test_group("mood: test_dominant_emotion*, audit_dominant_emotion_ties_resolve_to_first");
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    assert_eq(bhv_mood_vector_dominant_emotion(&m), BHV_EMOTION_JOY, "neutral: Joy (the first)");
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(-0.9));
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.3));
+    assert_eq(bhv_mood_vector_dominant_emotion(&m), BHV_EMOTION_FRUSTRATION, "|-0.9| beats 0.3");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(-0.2));
+    assert_eq(bhv_mood_vector_dominant_emotion(&m), BHV_EMOTION_FRUSTRATION, "negative values compare by abs");
+    var t: BhvMoodVector;
+    bhv_mood_vector_neutral(&t);
+    bhv_mood_vector_set(&t, BHV_EMOTION_JOY, f32_from(-0.5));
+    bhv_mood_vector_set(&t, BHV_EMOTION_FRUSTRATION, f32_from(0.5));
+    assert_eq(bhv_mood_vector_dominant_emotion(&t), BHV_EMOTION_JOY, "a tie goes to the first");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_decay, test_decay_zero, test_decay_full, test_decay_clamps_factor
+fn mood_decay(): i64 {
+    test_group("mood: test_decay, test_decay_zero, test_decay_full, test_decay_clamps_factor");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero: f32 = f32_from(0.0);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(1.0));
+    bhv_mood_vector_decay(&m, f32_from(0.5));
+    var j: f32 = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(0.5), f32_from(0.01)), 1, "decay(0.5): 1.0 to 0.5");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_decay(&m, zero);
+    j = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(0.8), eps), 1, "decay(0.0) keeps 0.8");
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(-0.5));
+    bhv_mood_vector_decay(&m, f32_from(1.0));
+    j = _md_get(&m, BHV_EMOTION_JOY);
+    var tr: f32 = _md_get(&m, BHV_EMOTION_TRUST);
+    assert_eq(_md_near(j, zero, eps) + _md_near(tr, zero, eps), 2, "decay(1.0) resets every dimension");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_decay(&m, f32_from(5.0));
+    j = _md_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, zero, eps), 1, "decay(5.0) clamps the factor to 1.0");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_blend, test_blend_zero, test_blend_one, test_blend_clamps_t
+fn mood_blend(): i64 {
+    test_group("mood: test_blend, test_blend_zero, test_blend_one, test_blend_clamps_t");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var a: BhvMoodVector;
+    var b: BhvMoodVector;
+    var c: BhvMoodVector;
+    bhv_mood_vector_neutral(&a);
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_set(&b, BHV_EMOTION_JOY, f32_from(1.0));
+    bhv_mood_vector_blend(&c, &a, &b, f32_from(0.5));
+    var cj: f32 = c.joy;
+    assert_eq(_md_near(cj, f32_from(0.5), f32_from(0.01)), 1, "blend(0.5): 0.5");
+    bhv_mood_vector_blend(&c, &a, &b, f32_from(1.0));
+    cj = c.joy;
+    assert_eq(_md_near(cj, f32_from(1.0), eps), 1, "blend(1.0): the other");
+    bhv_mood_vector_blend(&c, &a, &b, f32_from(5.0));
+    cj = c.joy;
+    assert_eq(_md_near(cj, f32_from(1.0), eps), 1, "blend(5.0) clamps t to 1.0");
+    bhv_mood_vector_set(&a, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_blend(&c, &a, &b, f32_from(0.0));
+    cj = c.joy;
+    assert_eq(_md_near(cj, f32_from(0.5), eps), 1, "blend(0.0): self");
+    bhv_mood_vector_set(&b, BHV_EMOTION_JOY, f32_from(1.0));
+    bhv_mood_vector_blend(&a, &a, &b, f32_from(0.5));
+    var aj: f32 = a.joy;
+    assert_eq(_md_is(aj, f32_from(0.75)), 1, "Cyrius: out may be an input (a = a.blend(b, 0.5))");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_set_all_dimensions, test_nudge_clamps, test_intensity_multiple_dimensions
+fn mood_dimensions(): i64 {
+    test_group("mood: test_set_all_dimensions, test_nudge_clamps, test_intensity_multiple_dimensions");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    var bad = 0;
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var i1: f32 = _bhv_of_int(e + 1);
+        var val: f32 = i1 * f32_from(0.15);
+        bhv_mood_vector_set(&m, e, val);
+        var g: f32 = _md_get(&m, e);
+        if (_md_near(g, val, eps) == 0) { bad = bad + 1; }
+        e = e + 1;
+    }
+    assert_eq(bad, 0, "every dimension holds (i + 1) * 0.15");
+    var n: BhvMoodVector;
+    bhv_mood_vector_neutral(&n);
+    bhv_mood_vector_set(&n, BHV_EMOTION_JOY, f32_from(0.9));
+    bhv_mood_vector_nudge(&n, BHV_EMOTION_JOY, f32_from(0.5));
+    var j: f32 = _md_get(&n, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(1.0), eps), 1, "nudge past 1.0 clamps");
+    var p: BhvMoodVector;
+    bhv_mood_vector_neutral(&p);
+    bhv_mood_vector_set(&p, BHV_EMOTION_JOY, f32_from(0.6));
+    bhv_mood_vector_set(&p, BHV_EMOTION_TRUST, f32_from(0.8));
+    var six: f32 = f32_from(0.6);
+    var eight: f32 = f32_from(0.8);
+    var sq: f32 = six * six + eight * eight;
+    var want: f32 = _bhv_sqrt(sq);
+    var got: f32 = bhv_mood_vector_intensity(&p);
+    assert_eq(_md_near(got, want, f32_from(0.01)), 1, "intensity of (0.6, 0.8)");
+    return 0;
+}
+
+# rust src/mood/tests.rs: audit_set_rejects_nan_and_clamps_inf, audit_decay_and_blend_nan_are_noops
+fn mood_nan(): i64 {
+    test_group("mood: audit_set_rejects_nan_and_clamps_inf, audit_decay_and_blend_nan_are_noops");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var nan: f32 = _bhv_nan();
+    var inf: f32 = BHV_CORE_MAX * f32_from(2.0);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.4));
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, nan);
+    var j: f32 = m.joy;
+    assert_eq(_md_near(j, f32_from(0.4), eps), 1, "set(NaN) is rejected");
+    bhv_mood_vector_nudge(&m, BHV_EMOTION_JOY, nan);
+    j = m.joy;
+    assert_eq(_md_near(j, f32_from(0.4), eps), 1, "nudge(NaN) is rejected");
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, inf);
+    var tr: f32 = m.trust;
+    assert_eq(_md_near(tr, f32_from(1.0), eps), 1, "set(+inf) clamps to 1.0");
+    var ninf: f32 = -inf;
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, ninf);
+    tr = m.trust;
+    var one: f32 = f32_from(1.0);
+    var s: f32 = tr + one;
+    var sa: f32 = _bhv_abs(s);
+    assert_eq(_md_is(sa, f32_from(0.0)), 1, "set(-inf) clamps to -1.0");
+    var d: BhvMoodVector;
+    bhv_mood_vector_neutral(&d);
+    bhv_mood_vector_set(&d, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_mood_vector_decay(&d, nan);
+    var dj: f32 = d.joy;
+    assert_eq(_md_near(dj, f32_from(0.5), eps), 1, "decay(NaN) is a no-op");
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var b: BhvMoodVector;
+    bhv_mood_vector_blend(&b, &d, &z, nan);
+    var bj: f32 = b.joy;
+    assert_eq(_md_near(bj, f32_from(0.5), eps), 1, "blend(NaN) returns self");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_mood_serde, audit_mood_vector_deserialize_sanitizes
+fn mood_serde(): i64 {
+    test_group("mood: test_mood_serde, audit_mood_vector_deserialize_sanitizes");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(-0.3));
+    var sb = _md_sb();
+    var n = bhv_mood_vector_to_json(sb, &m);
+    var r: BhvMoodVector;
+    var t, v = bhv_mood_vector_from_json(load64(sb), n, &r);
+    assert_eq(is_ok(t), 1, "it reads back");
+    var rj: f32 = r.joy;
+    var rt: f32 = r.trust;
+    assert_eq(_md_near(rj, f32_from(0.7), f32_from(0.01)), 1, "joy 0.7");
+    assert_eq(_md_near(rt, f32_from(-0.3), f32_from(0.01)), 1, "trust -0.3");
+    var doc = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0.0,\"interest\":0.0,\"frustration\":0.0}";
+    var s: BhvMoodVector;
+    var t2, v2 = bhv_mood_vector_from_json(doc, strlen(doc), &s);
+    assert_eq(is_ok(t2), 1, "an out-of-range document reads");
+    var sj: f32 = s.joy;
+    var sa: f32 = s.arousal;
+    var sd: f32 = s.dominance;
+    assert_eq(_md_near(sj, f32_from(1.0), eps), 1, "joy 7.5 sanitized to 1.0");
+    assert_eq(_md_near(sa, f32_from(-1.0), eps), 1, "arousal -3.0 sanitized to -1.0");
+    assert_eq(_md_near(sd, f32_from(0.25), eps), 1, "dominance 0.25 kept");
+    var bad = "{\"joy\":0.5}";
+    s.joy = 0.125;
+    var t3, v3 = bhv_mood_vector_from_json(bad, strlen(bad), &s);
+    assert_eq(v3, BHV_ERR_DESERIALIZE, "Cyrius: a missing field is refused");
+    sj = s.joy;
+    assert_eq(_md_is(sj, f32_from(0.125)), 1, "and *out is untouched");
+    return 0;
+}
+
+# ── Emotion and MoodState ──
+
+# rust src/mood/tests.rs: test_emotion_display, test_emotion_all, test_emotion_display_all, test_emotion_serde
+fn emotion_enum(): i64 {
+    test_group("mood: test_emotion_display, test_emotion_all, test_emotion_display_all, test_emotion_serde");
+    var sb = _md_sb();
+    bhv_emotion_display(sb, BHV_EMOTION_JOY);
+    assert_eq(_md_text(sb, "joy"), 1, "Joy displays \"joy\"");
+    sb = _md_sb();
+    bhv_emotion_display(sb, BHV_EMOTION_FRUSTRATION);
+    assert_eq(_md_text(sb, "frustration"), 1, "Frustration displays \"frustration\"");
+    assert_eq(BHV_EMOTION_COUNT, 6, "Emotion::ALL has 6 members");
+    var names = "joy\0arousal\0dominance\0trust\0interest\0frustration\0";
+    var bad = 0;
+    var e = 0;
+    var p = names;
+    while (e < BHV_EMOTION_COUNT) {
+        if (memeq(bhv_emotion_str(e), p, strlen(p) + 1) == 0) { bad = bad + 1; }
+        p = p + strlen(p) + 1;
+        e = e + 1;
+    }
+    assert_eq(bad, 0, "every Display text");
+    bad = 0;
+    e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        sb = _md_sb();
+        var n = bhv_emotion_to_json(sb, e);
+        var t, v = bhv_emotion_from_json(load64(sb), n);
+        if (is_ok(t) == 0 || v != e) { bad = bad + 1; }
+        e = e + 1;
+    }
+    assert_eq(bad, 0, "every Emotion's JSON reads back");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_mood_state_display, test_mood_state_serde, test_mood_state_display_all
+# rust src/mood/tests.rs: test_mood_state_serde_all
+fn mood_state_enum(): i64 {
+    test_group("mood: test_mood_state_display*, test_mood_state_serde*");
+    var sb = _md_sb();
+    bhv_mood_state_display(sb, BHV_MOOD_STATE_CALM);
+    assert_eq(_md_text(sb, "calm"), 1, "Calm displays \"calm\"");
+    sb = _md_sb();
+    bhv_mood_state_display(sb, BHV_MOOD_STATE_EUPHORIC);
+    assert_eq(_md_text(sb, "euphoric"), 1, "Euphoric displays \"euphoric\"");
+    sb = _md_sb();
+    bhv_mood_state_display(sb, BHV_MOOD_STATE_FRUSTRATED);
+    assert_eq(_md_text(sb, "frustrated"), 1, "Frustrated displays \"frustrated\"");
+    var empty = 0;
+    var bad = 0;
+    var s = 0;
+    while (s < BHV_MOOD_STATE_COUNT) {
+        sb = _md_sb();
+        if (bhv_mood_state_display(sb, s) <= 0) { empty = empty + 1; }
+        sb = _md_sb();
+        var n = bhv_mood_state_to_json(sb, s);
+        var t, v = bhv_mood_state_from_json(load64(sb), n);
+        if (is_ok(t) == 0 || v != s) { bad = bad + 1; }
+        s = s + 1;
+    }
+    assert_eq(empty, 0, "every state's Display is not empty");
+    assert_eq(bad, 0, "every state's JSON reads back");
+    sb = _md_sb();
+    var ne = bhv_mood_state_to_json(sb, BHV_MOOD_STATE_EUPHORIC);
+    assert_eq(_md_text(sb, "\"Euphoric\""), 1, "Euphoric's JSON is \"Euphoric\"");
+    assert_eq(ne, 10, "of 10 bytes");
+    return 0;
+}
+
+# Cyrius: values that are no member answer as documented, never aborting; iter and dot.
+fn mood_edges(): i64 {
+    test_group("mood: values that are no member, iter, dot");
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.5));
+    bhv_mood_vector_set(&m, 6, f32_from(0.9));
+    bhv_mood_vector_nudge(&m, 0 - 1, f32_from(0.9));
+    var g6: f32 = bhv_mood_vector_get(&m, 6);
+    assert_eq(_md_is(g6, f32_from(0.0)), 1, "get(no member) is 0.0");
+    var tr: f32 = m.trust;
+    assert_eq(_md_is(tr, f32_from(0.5)), 1, "set and nudge of no member change nothing");
+    var sb = _md_sb();
+    assert_eq(bhv_emotion_display(sb, 6), 0 - 1, "Display of no member: -1");
+    assert_eq(bhv_mood_state_to_json(sb, 12), 0 - 1, "JSON of no member: -1");
+    assert_eq(bhv_sb_len(sb), 0, "and nothing written");
+    var es: i64[8];
+    var vs: f32[8];
+    assert_eq(bhv_mood_vector_iter(&m, &es, &vs), 6, "iter: 6 pairs");
+    var v3: f32 = vs[3];
+    assert_eq(es[3] + _md_is(v3, f32_from(0.5)), BHV_EMOTION_TRUST + 1, "pair 3 is (Trust, 0.5)");
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var nz: f32 = -f32_from(0.0);
+    z.joy = nz;
+    var d: f32 = bhv_mood_vector_dot(&z, &z);
+    assert_eq(_md_is(d, f32_from(0.0)), 1, "dot: -0 * -0 is +0, and +0 sums stay +0");
+    var y: BhvMoodVector;
+    bhv_mood_vector_neutral(&y);
+    var d2: f32 = bhv_mood_vector_dot(&z, &y);
+    assert_eq(_md_is(d2, nz), 0, "dot: -0 * +0 = -0 first, then + (+0) gives +0");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    mood_basics();
+    mood_dominant();
+    mood_decay();
+    mood_blend();
+    mood_dimensions();
+    mood_nan();
+    mood_serde();
+    emotion_enum();
+    mood_state_enum();
+    mood_edges();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

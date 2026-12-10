@@ -74,6 +74,8 @@ include "src/curves.cyr"
 include "src/traits_data.cyr"
 include "src/traits_shared.cyr"
 include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -1311,6 +1313,179 @@ fn _par_traits(fp, fl): i64 {
     return 0;
 }
 
+# ── mood rows (M3) ──────────────────────────────────────────────────────────────────────────────────
+
+# Reads six `g:` input tokens from k into *m. 1; -1 when one is no `g:` token.
+fn _par_mood_in(k, m: *BhvMoodVector): i64 {
+    if (k + 6 > _par_in_n) { return 0 - 1; }
+    var f: *f32 = m;
+    var j = 0;
+    while (j < 6) {
+        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        var x: f32 = _par_in(k + j);
+        f[j] = x;
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Appends the six dimensions of *m as `g:` results. 1.
+fn _par_got_mood(m: *BhvMoodVector): i64 {
+    var f: *f32 = m;
+    var j = 0;
+    while (j < 6) {
+        var x: f32 = f[j];
+        _par_got_g(x);
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Emotion and MoodState rows: one member (`i:`) or two.
+fn _par_mood_enum(fp, fl): i64 {
+    var sb = _par_tx();
+    var en = _bhv_emotion_names();
+    var sn = _bhv_mood_state_names();
+    var a = _par_in(0);
+    if (_par_sig("ii") == 1) {
+        var b = _par_in(1);
+        if (_par_eq(fp, fl, "Emotion::eq") == 1) {
+            _par_got_i(bhv_emotion_eq(a, b));
+            return 1;
+        }
+        if (_par_eq(fp, fl, "MoodState::eq") == 1) {
+            _par_got_i(bhv_mood_state_eq(a, b));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_eq(fp, fl, "Emotion::to_string") == 1) { return _par_got_sb(sb, bhv_emotion_display(sb, a)); }
+    if (_par_eq(fp, fl, "Emotion::to_json") == 1) { return _par_got_sb(sb, bhv_emotion_to_json(sb, a)); }
+    if (_par_eq(fp, fl, "MoodState::to_string") == 1) { return _par_got_sb(sb, bhv_mood_state_display(sb, a)); }
+    if (_par_eq(fp, fl, "MoodState::to_json") == 1) { return _par_got_sb(sb, bhv_mood_state_to_json(sb, a)); }
+    return 0;
+}
+
+# The readers' rows: one document.
+fn _par_mood_doc(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "Emotion::from_json") == 1) {
+        var t1, v1 = bhv_emotion_from_json(text, n);
+        return _par_unit_read(t1, v1, "Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT);
+    }
+    if (_par_eq(fp, fl, "MoodState::from_json") == 1) {
+        var t2, v2 = bhv_mood_state_from_json(text, n);
+        return _par_unit_read(t2, v2, "MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
+    }
+    if (_par_eq(fp, fl, "MoodVector::from_json") == 1) {
+        var m: BhvMoodVector;
+        var t3, v3 = bhv_mood_vector_from_json(text, n, &m);
+        var r3 = _par_json_verdict(t3, v3);
+        if (r3 == 1) { return _par_got_mood(&m); }
+        if (r3 < 0) { return r3; }
+        return 1;
+    }
+    return 0;
+}
+
+# MoodVector rows on one vector (6 tokens) and what follows it.
+fn _par_mood_one(fp, fl, m: *BhvMoodVector): i64 {
+    var en = _bhv_emotion_names();
+    if (_par_in_n == 6) {
+        if (_par_eq(fp, fl, "MoodVector::iter") == 1) {
+            var es: i64[8];
+            var vs: f32[8];
+            var n = bhv_mood_vector_iter(m, &es, &vs);
+            _par_got_seq(n);
+            var k = 0;
+            while (k < n) {
+                _par_got_variant("Emotion", en, BHV_EMOTION_COUNT, es[k]);
+                var x: f32 = vs[k];
+                _par_got_g(x);
+                k = k + 1;
+            }
+            return 1;
+        }
+        if (_par_eq(fp, fl, "MoodVector::magnitude") == 1) {
+            var mg: f32 = bhv_mood_vector_magnitude(m);
+            _par_got_g(mg);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "MoodVector::intensity") == 1) {
+            var it: f32 = bhv_mood_vector_intensity(m);
+            _par_got_g(it);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "MoodVector::dominant_emotion") == 1) {
+            return _par_got_variant("Emotion", en, BHV_EMOTION_COUNT, bhv_mood_vector_dominant_emotion(m));
+        }
+        if (_par_eq(fp, fl, "MoodVector::to_json") == 1) {
+            var sb = _par_tx();
+            return _par_got_sb(sb, bhv_mood_vector_to_json(sb, m));
+        }
+        return 0;
+    }
+    if (_par_in_n == 7 && _par_eq(fp, fl, "MoodVector::get") == 1) {
+        var gv: f32 = bhv_mood_vector_get(m, _par_in(6));
+        _par_got_g(gv);
+        return 1;
+    }
+    if (_par_in_n == 7 && _par_eq(fp, fl, "MoodVector::decay") == 1) {
+        var f: f32 = _par_in(6);
+        bhv_mood_vector_decay(m, f);
+        return _par_got_mood(m);
+    }
+    if (_par_in_n == 8 && load64(_par_in_k + 7 * 8) == 103) {
+        var x: f32 = _par_in(7);
+        if (_par_eq(fp, fl, "MoodVector::set") == 1) {
+            bhv_mood_vector_set(m, _par_in(6), x);
+            return _par_got_mood(m);
+        }
+        if (_par_eq(fp, fl, "MoodVector::nudge") == 1) {
+            bhv_mood_vector_nudge(m, _par_in(6), x);
+            return _par_got_mood(m);
+        }
+        return 0;
+    }
+    var b: BhvMoodVector;
+    if (_par_in_n < 12 || _par_mood_in(6, &b) < 0) { return 0; }
+    if (_par_in_n == 12 && _par_eq(fp, fl, "MoodVector::dot") == 1) {
+        var d: f32 = bhv_mood_vector_dot(m, &b);
+        _par_got_g(d);
+        return 1;
+    }
+    if (_par_in_n == 13 && _par_eq(fp, fl, "MoodVector::blend") == 1) {
+        var t: f32 = _par_in(12);
+        var c: BhvMoodVector;
+        bhv_mood_vector_blend(&c, m, &b, t);
+        return _par_got_mood(&c);
+    }
+    return 0;
+}
+
+# `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
+fn _par_mood(fp, fl): i64 {
+    if (_par_in_n == 0) {
+        var z: BhvMoodVector;
+        if (_par_eq(fp, fl, "MoodVector::neutral") == 1) {
+            bhv_mood_vector_neutral(&z);
+            return _par_got_mood(&z);
+        }
+        if (_par_eq(fp, fl, "MoodVector::default") == 1) {
+            bhv_mood_vector_default(&z);
+            return _par_got_mood(&z);
+        }
+        return 0;
+    }
+    if (_par_sig("s") == 1) { return _par_mood_doc(fp, fl); }
+    if (_par_sig("i") == 1 || _par_sig("ii") == 1) { return _par_mood_enum(fp, fl); }
+    var m: BhvMoodVector;
+    if (_par_mood_in(0, &m) < 0) { return 0 - 1; }
+    return _par_mood_one(fp, fl, &m);
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -1336,6 +1511,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "owned") == 1) { return _par_owned(fp, fl); }
     if (_par_eq(mp, ml, "traits") == 1) { return _par_traits(fp, fl); }
+    if (_par_eq(mp, ml, "mood") == 1) { return _par_mood(fp, fl); }
     return 0;
 }
 

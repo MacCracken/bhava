@@ -2559,6 +2559,177 @@ def traits_ocean_rows(m, kinds, levels):
         m.row("OceanScores::eq", "A", [T32.tok(x) for x in a + b], [g.b(eq)])
 
 
+# ── mood: mood/types.rs's value types (M3 part 1) ──
+
+MOOD_FIELDS = ["joy", "arousal", "dominance", "trust", "interest", "frustration"]
+
+
+def mood_set(v, e, x):
+    """`m.set(e, x)` (mood/types.rs:125): a NaN x leaves the vector as it was; else dimension e becomes
+    `x.clamp(-1.0, 1.0)`."""
+    out = list(v)
+    if x == x:
+        out[e] = rclamp(x, -1.0, 1.0)
+    return out
+
+
+def mood_nudge(v, e, d):
+    """`m.nudge(e, d)` (mood/types.rs:142): `set(e, get(e) + d)`, the sum one binary32 rounding."""
+    return mood_set(v, e, T32.rnd(v[e] + d))
+
+
+def mood_dot(a, b):
+    """`a.dot(&b)` (mood/types.rs:165): the six products summed left to right from the first (no 0.0 seed, so a −0.0
+    first product keeps its sign), each product and sum one binary32 rounding."""
+    R = T32.rnd
+    s = R(a[0] * b[0])
+    for x, y in zip(a[1:], b[1:]):
+        s = R(s + R(x * y))
+    return s
+
+
+def mood_dominant(v):
+    """`m.dominant_emotion()` (mood/types.rs:198): the first dimension of the largest `abs()`, strictly greater
+    replacing; a NaN never wins and a NaN joy is never beaten."""
+    best, bv = 0, abs(v[0])
+    for i in range(1, 6):
+        if abs(v[i]) > bv:
+            best, bv = i, abs(v[i])
+    return best
+
+
+def mood_decay(v, factor):
+    """`m.decay(factor)` (mood/types.rs:212): factor NaN → 0.0, else clamped to [0, 1]; each dimension times
+    `1.0 - f`, each one binary32 rounding."""
+    R = T32.rnd
+    f = 0.0 if factor != factor else rclamp(factor, 0.0, 1.0)
+    k = R(1.0 - f)
+    return [R(x * k) for x in v]
+
+
+def mood_blend(a, b, t):
+    """`a.blend(&b, t)` (mood/types.rs:231): t NaN → 0.0, else clamped to [0, 1]; each dimension
+    `a + (b - a) * t`, each operation one binary32 rounding."""
+    R = T32.rnd
+    t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
+    return [R(x + R(R(y - x) * t)) for x, y in zip(a, b)]
+
+
+def mood_sanitize(x):
+    """`sanitize_dim` (mood/types.rs:75), MoodVectorRaw's `From`: NaN → 0.0, else `clamp(-1.0, 1.0)`."""
+    return 0.0 if x != x else rclamp(x, -1.0, 1.0)
+
+
+def mood_json(v):
+    """serde_json's text of a MoodVector: its six fields in declaration order, each serde_json's f32 text."""
+    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x)) for k, x in zip(MOOD_FIELDS, v)) + "}"
+
+
+def mood_vectors(rng, n):
+    """MoodVectors as lists of six binary32 values: neutral, each dimension at ±1 and ±0.5 alone, binary32's specials in
+    each dimension, out-of-range values (a public field holds any f32), and draws in and past [-1, 1]."""
+    R = T32.rnd
+    vs = [[0.0] * 6, [-0.0] * 6]
+    for i in range(6):
+        for x in (1.0, -1.0, 0.5, -0.5):
+            v = [0.0] * 6
+            v[i] = x
+            vs.append(v)
+    for x in T32.specials():
+        for i in (0, 3, 5):
+            v = [R(0.25), R(-0.5), 0.0, R(0.75), R(-0.125), R(0.3)]
+            v[i] = x
+            vs.append(v)
+    vs += [[R(rng.uniform(-1.0, 1.0)) for _ in range(6)] for _ in range(n)]
+    vs += [[R(rng.uniform(-3.0, 3.0)) for _ in range(6)] for _ in range(n // 4)]
+    vs += [[rng.choice([0.0, -0.0, 1.0, -1.0, 0.5, -0.5]) for _ in range(6)] for _ in range(n // 4)]
+    return vs
+
+
+def mood_docs(rng):
+    """Documents for MoodVector's reader: its own text of draws (the round trip), values past [-1, 1] and past binary32
+    (sanitized), the map in other orders, the array form, and the refusals and skips of serde's derive."""
+    def obj(pairs):
+        return "{" + ",".join(f'"{k}":{v}' for k, v in pairs) + "}"
+    vals = ["7.5", "-3.0", "0.25", "0.0", "0.0", "0.0"]
+    base = list(zip(MOOD_FIELDS, vals))
+    docs = [obj(base), obj(reversed(base)), obj(base[3:] + base[:3]), "[" + ",".join(vals) + "]",
+            "[" + ",".join(vals[:5]) + "]", "[" + ",".join(vals) + ",1]", obj(base[:5]), obj(base[1:]),
+            obj(base + [("x", "[1,{\"y\":null}]")]), obj([("x", '"\\u0041"')] + base), obj(base + [("joy", "1")]),
+            " \n" + obj(base) + " \t", obj(base) + "x", "{}", "[]", "null", "1", '"joy"', ""]
+    for x in ["null", '"1"', "1e400", "-1e400", "1e39", "-1e39", "-0", "1", "-1", "1.0000001", "-1.0000001",
+              "0.99999994", "1e-50", "-1e-50", "3.4028236e38", "0.10000000149011612", "1.5e-45", "true"]:
+        docs.append(obj(base[:5] + [("frustration", x)]))
+        docs.append(obj([("joy", x)] + base[1:]))
+    for _ in range(60):
+        docs.append(mood_json([T32.rnd(rng.uniform(-2.0, 2.0)) for _ in MOOD_FIELDS]))
+    return [d.encode("utf-8") for d in docs]
+
+
+def mood_rows():
+    """tests/golden/mood.tsv, class A: mood/types.rs's value types at M3 part 1. Emotion and MoodState (Display, JSON
+    both ways, `==`) and MoodVector: `neutral`, `default`, `get`, `set`, `nudge`, `iter`, `dot`, `magnitude`,
+    `intensity`, `dominant_emotion`, `decay`, `blend` over vectors holding binary32's specials and values past
+    [-1, 1] (a public field holds any f32), and its JSON both ways (the reader sanitizes, `serde(from)`). A vector's
+    tokens are its six fields (`g:`, declaration order); an Emotion is its member (`i:`); n: is a refusal."""
+    m = g.Module("mood")
+    rng = Rng(SEED + 1500)
+    emos = enum_variants("mood/types", "Emotion")
+    states = enum_variants("mood/types", "MoodState")
+    ed, sd = display_table("mood/types", "Emotion"), display_table("mood/types", "MoodState")
+    if emos != ["Joy", "Arousal", "Dominance", "Trust", "Interest", "Frustration"]:
+        raise SystemExit("gen: Emotion's variants are not MoodVector's fields in order")
+    for ename, nm, disp in (("Emotion", emos, ed), ("MoodState", states, sd)):
+        for i, v in enumerate(nm):
+            m.row(f"{ename}::to_string", "A", [g.i(i)], [g.s(disp[v])], f"{ename}::{v}")
+            m.row(f"{ename}::to_json", "A", [g.i(i)], [g.s(f'"{v}"')], f"{ename}::{v}")
+            for j in range(len(nm)):
+                m.row(f"{ename}::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+        for d in unit_docs(nm):
+            try:
+                out = [g.e(ename, nm[json_unit(json_doc(d), nm)])]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{ename}::from_json", "A", [g.sb(d)], out)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    m.row("MoodVector::neutral", "A", [], vt([0.0] * 6))
+    m.row("MoodVector::default", "A", [], vt([0.0] * 6))
+    vs = mood_vectors(rng, 120)
+    R = T32.rnd
+    xs = list(T32.specials()) + [R(x) for x in (0.3, -0.3, 0.7, 1.0000001, -1.0000001, 0.99999994, 5.0, -5.0, 0.01,
+                                                 0.15, 0.6)]
+    for v in vs:
+        m.row("MoodVector::iter", "A", vt(v), [g.v(6)] + [t for i, x in enumerate(v)
+                                                         for t in (g.e("Emotion", emos[i]), T32.tok(x))])
+        m.row("MoodVector::magnitude", "A", vt(v), [T32.tok(rsqrt(T32, mood_dot(v, v)))])
+        m.row("MoodVector::intensity", "A", vt(v), [T32.tok(rsqrt(T32, mood_dot(v, v)))])
+        m.row("MoodVector::dominant_emotion", "A", vt(v), [g.e("Emotion", emos[mood_dominant(v)])])
+        m.row("MoodVector::to_json", "A", vt(v), [g.s(mood_json(v))])
+    for k, v in enumerate(vs[::2]):
+        e = k % 6
+        m.row("MoodVector::get", "A", vt(v) + [g.i(e)], [T32.tok(v[e])])
+        for x in xs[k % 5::5]:
+            m.row("MoodVector::set", "A", vt(v) + [g.i(e), T32.tok(x)], vt(mood_set(v, e, x)))
+            m.row("MoodVector::nudge", "A", vt(v) + [g.i(e), T32.tok(x)], vt(mood_nudge(v, e, x)))
+    fs = list(T32.specials()) + [R(x) for x in (0.3, 0.5, 0.25, 0.75, 0.999, 1e-7, 1.5, -0.5)]
+    fs += [R(rng.uniform(0.0, 1.0)) for _ in range(10)]
+    for k, v in enumerate(vs):
+        w = vs[(k * 7 + 3) % len(vs)]
+        m.row("MoodVector::dot", "A", vt(v) + vt(w), [T32.tok(mood_dot(v, w))])
+        for f in fs[k % 4::4]:
+            m.row("MoodVector::decay", "A", vt(v) + [T32.tok(f)], vt(mood_decay(v, f)))
+            m.row("MoodVector::blend", "A", vt(v) + vt(w) + [T32.tok(f)], vt(mood_blend(v, w, f)))
+    for d in mood_docs(rng):
+        try:
+            out = vt([mood_sanitize(g.from_bits32(b)) for b in json_struct_f64(d, MOOD_FIELDS, 32)])
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("MoodVector::from_json", "A", [g.sb(d)], out, "MoodVectorRaw, then sanitize_dim per field")
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -2958,7 +3129,7 @@ def logging_rows():
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
-           ("traits", traits_rows)]
+           ("traits", traits_rows), ("mood", mood_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

@@ -11,7 +11,8 @@
 # the PersonalityProfile reader, whose accepted profile must hold UTF-8 texts and 15 members, and which keeps no block
 # once dropped; part 3: the profile's Markdown reader, whose every profile must hold a trimmed name, a trimmed
 # description or none, and 15 members, and read back the same from its own to_markdown; and the OceanScores reader.
-# Sentiment text joins at M4 and the store at M9.
+# M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN. Sentiment
+# text joins at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -31,6 +32,8 @@ include "src/curves.cyr"
 include "src/traits_data.cyr"
 include "src/traits_shared.cyr"
 include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -41,6 +44,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds6 = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0,\"interest\":1e39,\"frustration\":-0}\0";  #skip-lint
 var _fz_seeds5 = "# Bot\n\nA bot\n\n## Traits\n\n| Trait | Level | Name |\n|---|---|---|\n| humor | highest | c |\n| warmth | low | x |\n\0{\"openness\":0.5,\"conscientiousness\":-0.3,\"extraversion\":0.7,\"agreeableness\":0.2,\"neuroticism\":-0.4}\0";  #skip-lint
 var _fz_md_hdr[3];
 var _fz_md: u8[4096];
@@ -190,9 +194,41 @@ fn fuzz_main(data, len): i64 {
         var o0: f32 = oc.openness;
         if (_bhv_total_key(o0) != _bhv_total_key(f32_from(0.25))) { fz_fail("a refused read changed *out"); }
     }
+    fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a Markdown read kept a block"); }
+    return 0;
+}
+
+# The mood readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err, every accepted member a
+# member and every accepted vector's dimension in [-1, 1] (no NaN: the reader sanitizes).
+fn fz_mood(data, len): i64 {
+    var t1, v1 = bhv_emotion_from_json(data, len);
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t1) == 1 && bhv_emotion_str(v1) == 0) { fz_fail("an accepted Emotion is no member"); }
+    var t2, v2 = bhv_mood_state_from_json(data, len);
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t2) == 1 && bhv_mood_state_str(v2) == 0) { fz_fail("an accepted MoodState is no member"); }
+    var m: BhvMoodVector;
+    var mark: f32 = f32_from(0.375);
+    m.joy = mark;
+    var t3, v3 = bhv_mood_vector_from_json(data, len, &m);
+    if (is_ok(t3) == 0) {
+        if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        var j: f32 = m.joy;
+        if (_bhv_total_key(j) != _bhv_total_key(mark)) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var f: *f32 = &m;
+    var k = 0;
+    while (k < 6) {
+        var x: f32 = f[k];
+        if (_bhv_is_nan(x) == 1 || x < lo || x > hi) { fz_fail("an accepted MoodVector holds a value past [-1, 1]"); }
+        k = k + 1;
+    }
     return 0;
 }
 
@@ -259,11 +295,14 @@ fn fz_markdown(data, len): i64 {
     return 0;
 }
 
-# Copies seed k (of the five NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
-# then 2 in _fz_seeds5) into _fz_in; returns its length.
+# Copies seed k (of the six NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
+# 2 in _fz_seeds5, then 1 in _fz_seeds6) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 16) {
+    if (k >= 18) {
+        p = _fz_seeds6;
+        k = k - 18;
+    } elif (k >= 16) {
         p = _fz_seeds5;
         k = k - 16;
     } elif (k >= 15) {
@@ -301,7 +340,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(18));
+            n = fz_seed(fz_below(19));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);
