@@ -41,8 +41,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M3 part 5: the memory bank, contagion, damping | done 2026-12-10 |
 | M3 part 6: the baselines, the mood prompt; M3 done | done 2026-12-10 |
 | M4 part 1: `archetype` (`archetype_shared.cyr`, `archetype_data.cyr`) | done 2026-12-10 |
-| M4 part 2: `spirit`, `presets` (`presets_shared.cyr`, `presets_data.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M4 part 3: `sentiment` and its generated keyword tables; then `monitor`, `ai` | — |
+| M4 part 2: `spirit`, `presets` (`presets_shared.cyr`, `presets_data.cyr`) | done 2026-12-10 |
+| M4 part 3: `sentiment` (`sentiment_shared.cyr`, `sentiment_data.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M4 part 4: `monitor`, `ai`; M4 done | — |
 | M5–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -747,8 +748,12 @@ them). It is closed, with a check that every reader accepts something; no bug wa
 `presets`, then `sentiment` (its keyword tables generated), `monitor` and `ai`.
 
 **M4 part 2 is done (2026-12-10):** `spirit` (a tier module) and `presets` (shared: a profile and an identity hold no
-float). 223,022 rows (spirit 702, presets 16); 407 Rust tests ported, none waiting; 11 of M4's 27 bench twins. Next: part 3, `sentiment`: the tokenizer, negation and intensifiers, its keyword tables generated
-from a recorded fact.
+float). 223,022 rows (spirit 702, presets 16); 407 Rust tests ported, none waiting; 11 of M4's 27 bench twins.
+
+**M4 part 3 is done (2026-12-10):** `sentiment`. Its recorded const facts held every table, so it needed no new fact.
+226,106 rows (sentiment 3,084); 477 Rust tests ported, none waiting; 19 of M4's 27 bench twins. The analyzers take
+their lowercased text from the scratch pool, so a harness that counts live blocks primes the pool first. Next: part 4,
+`monitor` (the streaming buffer over `analyze_with_config`) and `ai`'s prompt composition, which ends M4.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

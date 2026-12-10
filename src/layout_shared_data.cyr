@@ -170,3 +170,72 @@ fn _bhv_personality_preset_profile_at(p): *BhvPersonalityProfile {
 fn _bhv_personality_preset_identity_at(p): *BhvIdentityContent {
     return p + 64;
 }
+
+# BhvTextRef: 16 bytes.
+
+# The address of record i of a strided BhvTextRef array at base.
+#must_use
+#pure
+fn _bhv_text_ref_at(base, i): *BhvTextRef {
+    return base + i * sizeof(BhvTextRef);
+}
+
+# BhvExtraWord: 32 bytes.
+
+# The address of record i of a strided BhvExtraWord array at base.
+#must_use
+#pure
+fn _bhv_extra_word_at(base, i): *BhvExtraWord {
+    return base + i * sizeof(BhvExtraWord);
+}
+
+# BhvSentimentConfig: 184 bytes.
+
+# The address of record i of a strided BhvSentimentConfig array at base.
+#must_use
+#pure
+fn _bhv_sentiment_config_at(base, i): *BhvSentimentConfig {
+    return base + i * sizeof(BhvSentimentConfig);
+}
+
+# The address of `extra_positive` (BhvArray) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_extra_positive_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `extra_negative` (BhvArray) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_extra_negative_at(p): *BhvArray {
+    return p + 32;
+}
+
+# The address of `extra_trust` (BhvArray) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_extra_trust_at(p): *BhvArray {
+    return p + 64;
+}
+
+# The address of `extra_curiosity` (BhvArray) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_extra_curiosity_at(p): *BhvArray {
+    return p + 96;
+}
+
+# The address of `extra_frustration` (BhvArray) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_extra_frustration_at(p): *BhvArray {
+    return p + 128;
+}
+
+# The address of `texts` (BhvArena) in the BhvSentimentConfig at p.
+#must_use
+#pure
+fn _bhv_sentiment_config_texts_at(p): *BhvArena {
+    return p + 160;
+}

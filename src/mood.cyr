@@ -423,8 +423,15 @@ fn bhv_trigger_threatened(out: *BhvMoodTrigger): i64 {
 fn bhv_mood_trigger_to_json(sb, t: *BhvMoodTrigger): i64 {
     var w = _bhv_sb_fit(sb, "{\"name\":", 8);
     w = w + _bhv_jw_str(sb, t.name, t.name_len);
-    w = w + _bhv_sb_fit(sb, ",\"responses\":[", 14);
-    var a: *BhvArray = _bhv_mood_trigger_responses_at(t);
+    w = w + _bhv_sb_fit(sb, ",\"responses\":", 13);
+    w = w + _bhv_jw_emotion_pairs(sb, _bhv_mood_trigger_responses_at(t));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Appends the BhvMoodResponse records of *a, a `Vec<(Emotion, f32)>`, as serde_json writes one: each tuple a
+# two-element array of the variant's name and serde_json's f32 text. Returns its length.
+fn _bhv_jw_emotion_pairs(sb, a: *BhvArray): i64 {
+    var w = _bhv_sb_byte(sb, 91);
     var k = 0;
     while (k < a.len) {
         var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
@@ -437,26 +444,39 @@ fn bhv_mood_trigger_to_json(sb, t: *BhvMoodTrigger): i64 {
         w = w + _bhv_sb_byte(sb, 93);
         k = k + 1;
     }
-    return w + _bhv_sb_fit(sb, "]}", 2);
+    return w + _bhv_sb_byte(sb, 93);
 }
 
-# One response node as serde reads a `(Emotion, f32)` tuple: an array of exactly two values, a unit Emotion and a
-# number (the binary32 nearest it). Appended to the trigger t. 1; 0 for a node serde refuses; -1 when the array can't
-# grow (t unchanged).
-fn _bhv_jr_mood_response(doc, v, t: *BhvMoodTrigger): i64 {
-    if (v == 0 || bayan_json_v_tag(v) != JTAG_ARR || bayan_json_v_arr_len(v) != 2) { return 0; }
+# A `Vec<(Emotion, f32)>` node, an array whose every value is an array of a unit Emotion and a number (the binary32
+# nearest it), appended to *a as BhvMoodResponse records. BHV_ERR_NONE, or an error's code with *a part filled, the
+# caller's to drop.
+fn _bhv_jr_emotion_pairs(doc, v, a: *BhvArray): i64 {
     var ek[8];
     var xb: f32[2];
-    if (_bhv_jr_unit(bayan_json_v_arr_get(v, 0), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) { return 0; }
-    if (_bhv_jr_num(doc, bayan_json_v_arr_get(v, 1), &xb) == 0) { return 0; }
-    var x: f32 = xb[0];
-    if (bhv_mood_trigger_respond(t, load64(&ek), x) != BHV_ERR_NONE) { return 0 - 1; }
-    return 1;
+    var n = _bhv_jr_len(v);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_arr_reserve(a, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < n) {
+        var q = bayan_json_v_arr_get(v, k);
+        if (_bhv_jr_len(q) != 2) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_jr_unit(bayan_json_v_arr_get(q, 0), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) {
+            return BHV_ERR_DESERIALIZE;
+        }
+        if (_bhv_jr_num(doc, bayan_json_v_arr_get(q, 1), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+        var x: f32 = xb[0];
+        var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, a.len);
+        r.emotion = load64(&ek);
+        r.intensity = x;
+        a.len = a.len + 1;
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
 }
 
 # Rust's `serde_json::from_str::<MoodTrigger>(text)`: the struct as serde's derive reads it (by name in any order,
 # unknown members skipped, both fields required, or the array `[name, responses]`), `name` a string, `responses` an
-# array of tuples (_bhv_jr_mood_response). Ok(0) with *out a new trigger (written whole, never dropped first);
+# array of tuples (_bhv_jr_emotion_pairs). Ok(0) with *out a new trigger (written whole, never dropped first);
 # Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
 fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
     var doc[_BHV_JSON_DOC];
@@ -471,9 +491,6 @@ fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
             e = BHV_ERR_DESERIALIZE;
         } elif (_bhv_jr_str(load64(&slots), &np, &nn) == 0) {
             e = BHV_ERR_DESERIALIZE;
-        } else {
-            var rv = load64(&slots + 8);
-            if (rv == 0 || bayan_json_v_tag(rv) != JTAG_ARR) { e = BHV_ERR_DESERIALIZE; }
         }
     }
     if (e == BHV_ERR_NONE) {
@@ -482,17 +499,7 @@ fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
             e = BHV_ERR_OUT_OF_MEMORY;
         } else {
             made = 1;
-            var rs = load64(&slots + 8);
-            var n = bayan_json_v_arr_len(rs);
-            var ra: *BhvArray = _bhv_mood_trigger_responses_at(&t);
-            if (_bhv_arr_reserve(ra, n) != BHV_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
-            var k = 0;
-            while (e == BHV_ERR_NONE && k < n) {
-                var r = _bhv_jr_mood_response(&doc, bayan_json_v_arr_get(rs, k), &t);
-                if (r == 0) { e = BHV_ERR_DESERIALIZE; }
-                if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
-                k = k + 1;
-            }
+            e = _bhv_jr_emotion_pairs(&doc, load64(&slots + 8), _bhv_mood_trigger_responses_at(&t));
         }
     }
     _bhv_json_close(&doc);

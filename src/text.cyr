@@ -424,12 +424,38 @@ fn _bhv_cased_after(p, n, i): i64 {
 # 1 when the n bytes at p hold Σ's UTF-8 (CE A3), else 0: Final_Sigma's context matters only then.
 #must_use
 fn _bhv_has_sigma(p, n): i64 {
-    var i = 0;
+    var i = _bhv_byte_index(p, n, 0, 206);
     while (i + 1 < n) {
-        if (load8(p + i) == 206 && load8(p + i + 1) == 163) { return 1; }
-        i = i + 1;
+        if (load8(p + i + 1) == 163) { return 1; }
+        i = _bhv_byte_index(p, n, i + 1, 206);
     }
     return 0;
+}
+
+# Appends the lowercase of the ASCII bytes that open the n bytes at p (at least one), as far as it fits, and returns
+# how many there are. Eight at a time: in a word w of ASCII bytes, w + 0x3F… has a byte's top bit set from `A` up and
+# w + 0x25… from `[` up, so the two differ there for A to Z alone, and that bit moved down two is the 0x20 to add.
+fn _bhv_lower_ascii(sb, p, n): i64 {
+    var i = 0;
+    var at = load64(sb + 8);
+    var room = load64(sb + 16) - at;
+    var dst = load64(sb) + at;
+    while (i + 8 <= n && i + 8 <= room) {
+        var x = load64(p + i);
+        if ((x & 0x8080808080808080) != 0) { break; }
+        var up = ((x + 0x3F3F3F3F3F3F3F3F) ^ (x + 0x2525252525252525)) & 0x8080808080808080;
+        store64(dst + i, x | (up >> 2));
+        i = i + 8;
+    }
+    store64(sb + 8, at + i);
+    while (i < n) {
+        var c = load8(p + i);
+        if (c >= 128) { return i; }
+        if (c >= 65 && c <= 90) { c = c + 32; }
+        _bhv_sb_byte(sb, c);
+        i = i + 1;
+    }
+    return i;
 }
 
 # Appends Rust's `str::to_lowercase` (alloc/src/str.rs:441–473) of the n bytes at p, read as from_utf8_lossy reads
@@ -437,7 +463,8 @@ fn _bhv_has_sigma(p, n): i64 {
 # ς (U+03C2) at a word's end, where the nearest char before it that is not case-ignorable is cased and the nearest
 # after it is not (Final_Sigma, map_uppercase_sigma, :215–228), else σ (U+03C3). Rust's ASCII fast path
 # (convert_while_ascii) gives the same bytes as this per-char map. The context before each char is tracked only in a
-# text that holds a Σ (_bhv_has_sigma), which is the only char that reads it.
+# text that holds a Σ (_bhv_has_sigma), which is the only char that reads it; in any other text ASCII is lowercased
+# eight bytes at a time, and one at a time where fewer are left.
 fn _bhv_lower(sb, p, n): i64 {
     var cpw[8];
     var low[16];
@@ -446,6 +473,12 @@ fn _bhv_lower(sb, p, n): i64 {
     var sigma = _bhv_has_sigma(p, n);
     var i = 0;
     while (i < n) {
+        if (sigma == 0 && load8(p + i) < 128) {
+            var run = _bhv_lower_ascii(sb, p + i, n - i);
+            w = w + run;
+            i = i + run;
+            continue;
+        }
         var k = _bhv_utf8_next(p, n, i, &cpw);
         var c = load64(&cpw);
         if (c < 0) {

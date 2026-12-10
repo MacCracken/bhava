@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M4 part 3, sentiment** (2026-12-10) — `src/sentiment.cyr`, a tier module: `BhvSentimentResult`,
+  `BhvSentenceResult` and `BhvDocumentResult` (the three signs, `dominant_emotion`, `==`, `clone`, `drop`, JSON both
+  ways) and `bhv_analyze`, `_with_config`, `bhv_analyze_sentences`, `_with_config`. `src/sentiment_shared.cyr`, which
+  holds no float: the word table, the tokenizer, the sentence splitter and `BhvSentimentConfig` (a word is added with
+  `bhv_sentiment_config_push` and a `BHV_LEXICON_*` member). `src/sentiment_data.cyr`: the lists, the scope breaks and
+  each multiplier in both tiers, generated from the recorded const facts. Every built-in word sits once in a hash table,
+  where 2.1.0 searches each list for each token; a config's words are lowercased when they are added, not at each
+  analysis. mood's `(Emotion, f32)` pair JSON is one pair of functions now, shared with sentiment. 3,084 rows over 774
+  texts in many scripts (226,106 in all); 63 unit tests and 7 integration tests (477 ported); the fuzz harness analyzes
+  each input as a text and guards 35 readers; 8 bench twins.
 - **port: M4 part 2, spirit and presets** (2026-12-10) — `src/spirit.cyr`, a tier module: `BhvPassion`,
   `BhvInspiration` and `BhvPain`, one layout under three names, and `BhvSpirit` (`new`, `add_passion`,
   `add_inspiration`, `add_pain`, `active_count`, `is_empty`, `compose_prompt`, `clone`, `drop`, counts and elements by
@@ -192,6 +202,9 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `sentiment/neutral_long` 1,457 → 1,092 ns and `sentiment/negation` 996 → 916 ns (Rust 2.1.0: 664, 371): runs of ASCII
+  letters are scanned by a byte-class table, and a bit per word length under each first letter stops most words that are
+  no keyword before they are hashed. `str::to_lowercase` takes ASCII eight bytes at a time in a text with no Σ.
 - `spirit/compose_prompt` 1.44 µs → 846 ns (Rust 2.1.0: 239): `{:.N}` at 0 to 3 decimals is an exact integer division
   with the same half-to-even rounding, where it built three 320-byte big numbers; the big-number path keeps the rest,
   and `tests/text.tcyr` holds the two together over seeded values, every tie and the exponents' edges.

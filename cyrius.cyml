@@ -132,6 +132,9 @@ modules = [
     "src/spirit.cyr",
     "src/presets_data.cyr",
     "src/presets_shared.cyr",
+    "src/sentiment_data.cyr",
+    "src/sentiment_shared.cyr",
+    "src/sentiment.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

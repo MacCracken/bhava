@@ -295,3 +295,72 @@ fn _bhv_spirit_inspirations_at(p): *BhvArray {
 fn _bhv_spirit_pains_at(p): *BhvArray {
     return p + 2 * sizeof(BhvArray);
 }
+
+# BhvSentimentResult: 96 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSentimentResult array at base.
+#must_use
+#pure
+fn _bhv_sentiment_result_at(base, i): *BhvSentimentResult {
+    return base + i * sizeof(BhvSentimentResult);
+}
+
+# The address of `emotions` (BhvArray) in the BhvSentimentResult at p.
+#must_use
+#pure
+fn _bhv_sentiment_result_emotions_at(p): *BhvArray {
+    return p + 2 * sizeof(f32);
+}
+
+# The address of `matched_keywords` (BhvArray) in the BhvSentimentResult at p.
+#must_use
+#pure
+fn _bhv_sentiment_result_matched_keywords_at(p): *BhvArray {
+    return p + 2 * sizeof(f32) + sizeof(BhvArray);
+}
+
+# The address of `texts` (BhvArena) in the BhvSentimentResult at p.
+#must_use
+#pure
+fn _bhv_sentiment_result_texts_at(p): *BhvArena {
+    return p + 2 * sizeof(f32) + 2 * sizeof(BhvArray);
+}
+
+# BhvSentenceResult: 112 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSentenceResult array at base.
+#must_use
+#pure
+fn _bhv_sentence_result_at(base, i): *BhvSentenceResult {
+    return base + i * sizeof(BhvSentenceResult);
+}
+
+# The address of `sentiment` (BhvSentimentResult) in the BhvSentenceResult at p.
+#must_use
+#pure
+fn _bhv_sentence_result_sentiment_at(p): *BhvSentimentResult {
+    return p + 16;
+}
+
+# BhvDocumentResult: 128 bytes in the f32 tier.
+
+# The address of record i of a strided BhvDocumentResult array at base.
+#must_use
+#pure
+fn _bhv_document_result_at(base, i): *BhvDocumentResult {
+    return base + i * sizeof(BhvDocumentResult);
+}
+
+# The address of `aggregate` (BhvSentimentResult) in the BhvDocumentResult at p.
+#must_use
+#pure
+fn _bhv_document_result_aggregate_at(p): *BhvSentimentResult {
+    return p + 0;
+}
+
+# The address of `sentences` (BhvArray) in the BhvDocumentResult at p.
+#must_use
+#pure
+fn _bhv_document_result_sentences_at(p): *BhvArray {
+    return p + sizeof(BhvSentimentResult);
+}

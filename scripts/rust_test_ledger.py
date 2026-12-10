@@ -36,7 +36,8 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7): each module's tests are due when it joins.
-PORTED = ["error", "types", "curves", "macros", "traits", "mood", "archetype", "spirit", "presets"]
+PORTED = ["error", "types", "curves", "macros", "traits", "mood", "archetype", "spirit", "presets",
+          "sentiment"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs, and M3's six parts every test of mood/tests.rs and
 # integration.rs's tests on mood, so none waits; M4 adds its own entries here as its parts land.

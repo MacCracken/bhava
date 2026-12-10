@@ -1,0 +1,527 @@
+# sentiment_shared.cyr — the precision-free part of 2.1.0's sentiment.rs (M4 part 3): the word table, the tokenizer,
+# the sentence splitter, matched keywords and SentimentConfig. Shared by both precision tiers, never transformed (ADR
+# 012 Decision 5); the scores are src/sentiment.cyr's and the words src/sentiment_data.cyr's.
+#
+# 2.1.0 asks each list in turn whether it holds a token (`contains`). Here every built-in word sits once in a hash table
+# filled at startup, with the lists that hold it, so a token costs one lookup. A config's own words are lowercased when
+# they are added, where 2.1.0 lowercases them at every analysis; the matches are the same.
+
+# The five lexicons, in SentimentConfig's field order: the index of a built-in list and of a config's extras.
+enum BhvLexicon {
+    BHV_LEXICON_POSITIVE = 0;
+    BHV_LEXICON_NEGATIVE = 1;
+    BHV_LEXICON_TRUST = 2;
+    BHV_LEXICON_CURIOSITY = 3;
+    BHV_LEXICON_FRUSTRATION = 4;
+}
+
+# The number of lexicons.
+const BHV_LEXICON_COUNT = 5;
+
+# A word's lists as bits: 1 << k for lexicon k, this for a negator, and an intensity modifier's index plus one times
+# _BHV_WORD_INTENSIFIER.
+const _BHV_WORD_NEGATOR = 32;
+const _BHV_WORD_INTENSIFIER = 64;
+
+# The hash table: a power of two, over twice the words.
+const _BHV_WORD_SLOTS = 256;
+var _bhv_word_lo: i64[256];
+var _bhv_word_hi: i64[256];
+var _bhv_word_text: i64[256];
+var _bhv_word_len: i64[256];
+var _bhv_word_bits: i64[256];
+# The lengths of the words that start with each byte, as bits: most tokens are no word and stop here.
+var _bhv_word_lens: i64[256];
+
+# Each byte's class to the tokenizer: 1 whitespace, 2 alphanumeric, 3 one of SCOPE_BREAKS (sentiment.rs:91), 4 a byte
+# past ASCII, whose char decides, 0 the rest.
+var _bhv_word_class: u8[256];
+
+# The m bytes at p (0 to 8) as a word, the first the lowest, the rest 0.
+#must_use
+fn _bhv_word_load(p, m): i64 {
+    if (m >= 8) { return load64(p); }
+    var x = 0;
+    while (m > 0) {
+        m = m - 1;
+        x = (x << 8) | load8(p + m);
+    }
+    return x;
+}
+
+# The slot of the n bytes at p in the word table: theirs, or the free one where they would go (text 0). n is 1 to 16.
+#must_use
+fn _bhv_word_slot(p, n): i64 {
+    var lo = _bhv_word_load(p, n);
+    var hi = 0;
+    if (n > 8) { hi = _bhv_word_load(p + 8, n - 8); }
+    # Two odd constants mix the words; the product's high byte is the slot. The length tells a word from the same bytes
+    # with NULs after them, which _bhv_word_load pads alike.
+    var s = ((lo ^ (hi * 0x4F2EB1C3D7A59B65)) * 0x1E3779B97F4A7C15) >> 56;
+    while (_bhv_word_text[s] != 0) {
+        if (_bhv_word_lo[s] == lo && _bhv_word_hi[s] == hi && _bhv_word_len[s] == n) { return s; }
+        s = (s + 1) & (_BHV_WORD_SLOTS - 1);
+    }
+    return s;
+}
+
+# Fills the word table from sentiment_data.cyr's lists and the byte classes. Returns the number of words.
+fn _bhv_word_fill(): i64 {
+    var words = 0;
+    var k = 0;
+    while (k < 7) {
+        var p = _bhv_sentiment_list(k);
+        var i = 0;
+        while (load8(p) != 0) {
+            var n = strlen(p);
+            var s = _bhv_word_slot(p, n);
+            if (_bhv_word_text[s] == 0) {
+                _bhv_word_lo[s] = _bhv_word_load(p, n);
+                if (n > 8) { _bhv_word_hi[s] = _bhv_word_load(p + 8, n - 8); }
+                _bhv_word_text[s] = p;
+                _bhv_word_len[s] = n;
+                var f = load8(p);
+                _bhv_word_lens[f] = _bhv_word_lens[f] | (1 << n);
+                words = words + 1;
+            }
+            var bit = 1 << k;
+            if (k == 6) { bit = (i + 1) * _BHV_WORD_INTENSIFIER; }
+            _bhv_word_bits[s] = _bhv_word_bits[s] | bit;
+            p = p + n + 1;
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    var c = 0;
+    while (c < 256) {
+        var cls = 0;
+        if (_bhv_is_ws(c) == 1) { cls = 1; }
+        if (_bhv_is_alnum(c) == 1) { cls = 2; }
+        if (c >= 128) { cls = 4; }
+        store8(&_bhv_word_class + c, cls);
+        c = c + 1;
+    }
+    var b = _bhv_scope_breaks();
+    while (load8(b) != 0) {
+        store8(&_bhv_word_class + load8(b), 3);
+        b = b + 1;
+    }
+    return words;
+}
+
+var _bhv_word_count = _bhv_word_fill();
+
+# The table's slot of the n bytes at p when they are a built-in word, else -1.
+#must_use
+fn _bhv_word_find(p, n): i64 {
+    if (n < 1 || n > _BHV_SENTIMENT_WORD_MAX) { return 0 - 1; }
+    if (((_bhv_word_lens[load8(p)] >> n) & 1) == 0) { return 0 - 1; }
+    var s = _bhv_word_slot(p, n);
+    if (_bhv_word_text[s] == 0) { return 0 - 1; }
+    return s;
+}
+
+# 1 when the n bytes at p end in `n't` or `n’t` (U+2019): the contractions is_negator takes (sentiment.rs:145).
+#must_use
+fn _bhv_word_contracted(p, n): i64 {
+    if (n < 3 || load8(p + n - 1) != 116) { return 0; }
+    if (load8(p + n - 2) == 39 && load8(p + n - 3) == 110) { return 1; }
+    if (n >= 5 && memeq(p + n - 5, "n’t", 5) == 1) { return 1; }
+    return 0;
+}
+
+# ── the tokenizer ──
+
+# The next token of the n bytes of UTF-8 at p from byte i on (`split_whitespace`, sentiment.rs:394): its offset trimmed
+# of chars that are not alphanumeric into out[0], the trimmed length into out[1] (0 when it has no alphanumeric char),
+# and into out[2] 1 when one of SCOPE_BREAKS follows its last alphanumeric char (or lies anywhere in a token with none).
+# Returns the offset after the token, or -1 when no token is left.
+fn _bhv_token_next(p, n, i, out: *i64): i64 {
+    var cpw[8];
+    var first = 0 - 1;
+    var last = 0;
+    var brk = 0;
+    var open = 0;
+    while (i < n) {
+        var k = 1;
+        var cls = load8(&_bhv_word_class + load8(p + i));
+        if (cls == 2) {
+            # A run of ASCII letters and digits, most of any text.
+            if (first < 0) { first = i; }
+            i = i + 1;
+            while (i < n && load8(&_bhv_word_class + load8(p + i)) == 2) { i = i + 1; }
+            last = i;
+            brk = 0;
+            open = 1;
+            continue;
+        }
+        if (cls == 4) {
+            cls = 0;
+            k = _bhv_utf8_next(p, n, i, &cpw);
+            var cp = load64(&cpw);
+            if (_bhv_is_alnum(cp) == 1) {
+                cls = 2;
+            } elif (_bhv_is_ws(cp) == 1) {
+                cls = 1;
+            }
+        }
+        if (cls == 1) {
+            if (open == 1) { break; }
+        } else {
+            open = 1;
+            if (cls == 2) {
+                if (first < 0) { first = i; }
+                last = i + k;
+                brk = 0;
+            } elif (cls == 3) {
+                brk = 1;
+            }
+        }
+        i = i + k;
+    }
+    if (open == 0) { return 0 - 1; }
+    if (first < 0) {
+        first = i;
+        last = i;
+    }
+    out[0] = first;
+    out[1] = last - first;
+    out[2] = brk;
+    return i;
+}
+
+# The next sentence of the n bytes of UTF-8 at p from byte i on (`split_sentences`, sentiment.rs:585): the text up to
+# `.`, `!`, `?` or the end, trimmed, an empty one skipped; its offset into out[0] and length into out[1]. Returns the
+# offset to go on from, or -1 when no sentence is left.
+fn _bhv_sentence_next(p, n, i, out: *i64): i64 {
+    var aw[8];
+    while (i < n) {
+        var e = i;
+        while (e < n) {
+            var c = load8(p + e);
+            if (c == 46 || c == 33 || c == 63) { break; }
+            e = e + 1;
+        }
+        var m = _bhv_trim(p + i, e - i, &aw);
+        var at = i + load64(&aw);
+        i = e + 1;
+        if (m > 0) {
+            out[0] = at;
+            out[1] = m;
+            return i;
+        }
+    }
+    return 0 - 1;
+}
+
+# The lowercase of the n bytes at p (`text.to_lowercase()`, read as `String::from_utf8_lossy` reads them) in scratch:
+# (its address, the pool's slot), given back with _bhv_scratch_give, its length into *lenp; (0, -1) when the scratch
+# can't be had.
+#must_use
+fn _bhv_lower_scratch(p, n, lenp): (i64, i64) {
+    var hdr[24];
+    if (n < 0) { n = 0; }
+    var cap = n + 8;
+    while (1 == 1) {
+        var q, slot = _bhv_scratch_take(cap);
+        if (q == 0) { return (0, 0 - 1); }
+        var w = _bhv_lower(bhv_sb_on(&hdr, q, cap), p, n);
+        if (w <= cap) {
+            store64(lenp, w);
+            return (q, slot);
+        }
+        # A char whose lowercase is longer, or an ill-formed byte read as U+FFFD: once more at the length found.
+        _bhv_scratch_give(q, slot);
+        cap = w;
+    }
+    return (0, 0 - 1);
+}
+
+# ── matched keywords ──
+
+# A text someone else owns: `len` bytes at `text`.
+struct BhvTextRef { text; len; }
+
+# Appends the n bytes of UTF-8 at p to the keyword list *a: a built-in word as the table's own static text, any other
+# as a copy in the arena *ar. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn _bhv_keyword_push(a: *BhvArray, ar: *BhvArena, p, n): i64 {
+    var r: BhvTextRef;
+    var s = _bhv_word_find(p, n);
+    if (s >= 0) {
+        r.text = _bhv_word_text[s];
+    } else {
+        r.text = _bhv_arena_copy(ar, p, n);
+        if (r.text == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    }
+    r.len = n;
+    return _bhv_arr_push(a, &r);
+}
+
+# Appends every keyword of src to *a, as _bhv_keyword_push does each. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the
+# list part extended.
+fn _bhv_keywords_extend(a: *BhvArray, ar: *BhvArena, src: *BhvArray): i64 {
+    var k = 0;
+    while (k < src.len) {
+        var r: *BhvTextRef = _bhv_text_ref_at(src.data, k);
+        if (_bhv_keyword_push(a, ar, r.text, r.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# 1 when the two lists hold the same texts in the same order, else 0.
+#must_use
+fn _bhv_keywords_eq(a: *BhvArray, b: *BhvArray): i64 {
+    if (a.len != b.len) { return 0; }
+    var k = 0;
+    while (k < a.len) {
+        var x: *BhvTextRef = _bhv_text_ref_at(a.data, k);
+        var y: *BhvTextRef = _bhv_text_ref_at(b.data, k);
+        if (x.len != y.len || _bhv_bytes_eq(x.text, y.text, x.len) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends a list of texts as a JSON array of strings. Returns its length.
+fn _bhv_jw_keywords(sb, a: *BhvArray): i64 {
+    var w = _bhv_sb_byte(sb, 91);
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvTextRef = _bhv_text_ref_at(a.data, k);
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_jw_str(sb, r.text, r.len);
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 93);
+}
+
+# A `Vec<String>` node appended to the keyword list. BHV_ERR_NONE, or an error's code with the list part filled.
+fn _bhv_jr_keywords(v, a: *BhvArray, ar: *BhvArena): i64 {
+    var pw[8];
+    var nw[8];
+    var n = _bhv_jr_len(v);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    var k = 0;
+    while (k < n) {
+        if (_bhv_jr_str(bayan_json_v_arr_get(v, k), &pw, &nw) == 0) { return BHV_ERR_DESERIALIZE; }
+        if (_bhv_keyword_push(a, ar, load64(&pw), load64(&nw)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# ── SentimentConfig ──
+
+# One word of a config: `len` bytes at `text` as it was given (its JSON), and its lowercase, which analysis matches.
+struct BhvExtraWord { text; len; lower; lower_len; }
+
+# Rust's SentimentConfig (sentiment.rs:166): the words a consumer adds to each built-in lexicon, record arrays of
+# BhvExtraWord in the order they were added; their bytes live in `texts`.
+struct BhvSentimentConfig {
+    extra_positive: BhvArray;
+    extra_negative: BhvArray;
+    extra_trust: BhvArray;
+    extra_curiosity: BhvArray;
+    extra_frustration: BhvArray;
+    texts: BhvArena;
+}
+
+# The extras of lexicon k (0 ≤ k < BHV_LEXICON_COUNT; not checked): the config's k-th array.
+#must_use
+fn _bhv_config_list(c: *BhvSentimentConfig, k): *BhvArray {
+    return _bhv_array_at(_bhv_sentiment_config_extra_positive_at(c), k);
+}
+
+# Rust's `SentimentConfig::new()` (sentiment.rs:182): no extra word. Into *out; allocates nothing. Returns 0.
+fn bhv_sentiment_config_new(out: *BhvSentimentConfig): i64 {
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT) {
+        _bhv_arr_init(_bhv_config_list(out, k), sizeof(BhvExtraWord));
+        k = k + 1;
+    }
+    _bhv_arena_init(_bhv_sentiment_config_texts_at(out));
+    return 0;
+}
+
+# Rust's `SentimentConfig::default()`: bhv_sentiment_config_new.
+fn bhv_sentiment_config_default(out: *BhvSentimentConfig): i64 {
+    return bhv_sentiment_config_new(out);
+}
+
+# Gives back the config's words and leaves it with none: it can be used or dropped again. Returns 0.
+fn bhv_sentiment_config_drop(c: *BhvSentimentConfig): i64 {
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT) {
+        _bhv_arr_drop(_bhv_config_list(c, k));
+        k = k + 1;
+    }
+    return _bhv_arena_drop(_bhv_sentiment_config_texts_at(c));
+}
+
+# Adds the n bytes at p (read as `String::from_utf8_lossy` reads them) to lexicon `which`, a BHV_LEXICON_* member:
+# Rust's `config.extra_positive.push(word.into())`. A value that is no lexicon adds nothing. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the words unchanged.
+fn bhv_sentiment_config_push(c: *BhvSentimentConfig, which, p, n): i64 {
+    if (which < 0 || which >= BHV_LEXICON_COUNT) { return BHV_ERR_NONE; }
+    var hdr[24];
+    var ll[8];
+    var ar: *BhvArena = _bhv_sentiment_config_texts_at(c);
+    var r: BhvExtraWord;
+    if (n < 0) { n = 0; }
+    r.len = _bhv_lossy_len(p, n);
+    r.text = _bhv_arena_take(ar, r.len);
+    if (r.text == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_lossy_copy(r.text, p, n);
+    var q, slot = _bhv_lower_scratch(p, n, &ll);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    r.lower_len = load64(&ll);
+    r.lower = _bhv_arena_copy(ar, q, r.lower_len);
+    _bhv_scratch_give(q, slot);
+    if (r.lower == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    return _bhv_arr_push(_bhv_config_list(c, which), &r);
+}
+
+# The number of extra words of lexicon `which`, Rust's `config.extra_positive.len()`; 0 for no lexicon.
+#must_use
+fn bhv_sentiment_config_count(c: *BhvSentimentConfig, which): i64 {
+    if (which < 0 || which >= BHV_LEXICON_COUNT) { return 0; }
+    var a: *BhvArray = _bhv_config_list(c, which);
+    return a.len;
+}
+
+# Extra word i of lexicon `which`, Rust's `config.extra_positive[i]`: its bytes, as it was given, with its length into
+# *lenp; 0, *lenp 0, for a word that is not there.
+#must_use
+fn bhv_sentiment_config_word(c: *BhvSentimentConfig, which, i, lenp): i64 {
+    store64(lenp, 0);
+    if (i < 0 || i >= bhv_sentiment_config_count(c, which)) { return 0; }
+    var a: *BhvArray = _bhv_config_list(c, which);
+    var r: *BhvExtraWord = _bhv_extra_word_at(a.data, i);
+    store64(lenp, r.len);
+    return r.text;
+}
+
+# The lexicons whose extras hold the n bytes at p, lowercased already, as bits (1 << k for lexicon k).
+#must_use
+fn _bhv_config_bits(c: *BhvSentimentConfig, p, n): i64 {
+    var bits = 0;
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT) {
+        var a: *BhvArray = _bhv_config_list(c, k);
+        var i = 0;
+        while (i < a.len) {
+            var r: *BhvExtraWord = _bhv_extra_word_at(a.data, i);
+            if (r.lower_len == n && _bhv_bytes_eq(r.lower, p, n) == 1) {
+                bits = bits | (1 << k);
+                break;
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    return bits;
+}
+
+# Rust's `config.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_sentiment_config_clone(out: *BhvSentimentConfig, src: *BhvSentimentConfig): i64 {
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_new(&c);
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT) {
+        var a: *BhvArray = _bhv_config_list(src, k);
+        var i = 0;
+        while (i < a.len) {
+            var r: *BhvExtraWord = _bhv_extra_word_at(a.data, i);
+            if (bhv_sentiment_config_push(&c, k, r.text, r.len) != BHV_ERR_NONE) {
+                bhv_sentiment_config_drop(&c);
+                return BHV_ERR_OUT_OF_MEMORY;
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvSentimentConfig));
+    return BHV_ERR_NONE;
+}
+
+# SentimentConfig's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_config_fields(): i64 {
+    return "extra_positive\0extra_negative\0extra_trust\0extra_curiosity\0extra_frustration\0";
+}
+
+# Rust's `serde_json::to_string(&config)`: the five lists of words as they were given. Returns the whole length.
+fn bhv_sentiment_config_to_json(sb, c: *BhvSentimentConfig): i64 {
+    var name = _bhv_config_fields();
+    var w = _bhv_sb_byte(sb, 123);
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _bhv_jw_key(sb, name, first);
+        w = w + _bhv_sb_byte(sb, 91);
+        var a: *BhvArray = _bhv_config_list(c, k);
+        var i = 0;
+        while (i < a.len) {
+            var r: *BhvExtraWord = _bhv_extra_word_at(a.data, i);
+            if (i > 0) { w = w + _bhv_sb_byte(sb, 44); }
+            w = w + _bhv_jw_str(sb, r.text, r.len);
+            i = i + 1;
+        }
+        w = w + _bhv_sb_byte(sb, 93);
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<SentimentConfig>(text)`, `#[serde(default)]` on the struct: a list left out of the map
+# form, or past the end of a shorter array, is empty; `null` is refused. Ok(0) with *out a new config;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[40];
+    var pw[8];
+    var nw[8];
+    var c: BhvSentimentConfig;
+    bhv_sentiment_config_new(&c);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var root = _bhv_json_root(&doc);
+        var m = _bhv_jr_len(root);
+        var ok = 0;
+        if (m >= 0 && m < BHV_LEXICON_COUNT) {
+            memset(&slots, 0, 40);
+            ok = 1;
+            if (m > 0) { ok = _bhv_jr_struct(root, _bhv_config_fields(), m, &slots); }
+        } else {
+            ok = _bhv_jr_struct_opt(root, _bhv_config_fields(), BHV_LEXICON_COUNT, &slots, 31);
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    var k = 0;
+    while (k < BHV_LEXICON_COUNT && e == BHV_ERR_NONE) {
+        var v = load64(&slots + 8 * k);
+        var n = 0;
+        if (v != 0) { n = _bhv_jr_len(v); }
+        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+        var i = 0;
+        while (i < n && e == BHV_ERR_NONE) {
+            if (_bhv_jr_str(bayan_json_v_arr_get(v, i), &pw, &nw) == 0) {
+                e = BHV_ERR_DESERIALIZE;
+            } else {
+                e = bhv_sentiment_config_push(&c, k, load64(&pw), load64(&nw));
+            }
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_config_drop(&c);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvSentimentConfig));
+    return Ok(0);
+}

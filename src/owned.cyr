@@ -262,6 +262,28 @@ fn _bhv_lossy_len(p, n): i64 {
     return m;
 }
 
+# Writes the n bytes at p, as `String::from_utf8_lossy` reads them, to q (room for _bhv_lossy_len of them). Returns the
+# length.
+fn _bhv_lossy_copy(q, p, n): i64 {
+    var cpw[8];
+    var j = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            store8(q + j, 239);
+            store8(q + j + 1, 191);
+            store8(q + j + 2, 189);
+            j = j + 3;
+        } else {
+            memcpy(q + j, p + i, k);
+            j = j + k;
+        }
+        i = i + k;
+    }
+    return j;
+}
+
 # A block holding the n bytes at p as `String::from_utf8_lossy` reads them, its length into *lenp: the shared empty text
 # for no bytes; 0 when the block can't be had, *lenp untouched. _bhv_own_free gives it back.
 #must_use
@@ -281,22 +303,7 @@ fn _bhv_own_text(p, n, lenp): i64 {
     var m = _bhv_lossy_len(p, n);
     var q = _bhv_alloc(m);
     if (q == 0) { return 0; }
-    var cpw[8];
-    var j = 0;
-    var i = 0;
-    while (i < n) {
-        var k = _bhv_utf8_next(p, n, i, &cpw);
-        if (load64(&cpw) < 0) {
-            store8(q + j, 239);
-            store8(q + j + 1, 191);
-            store8(q + j + 2, 189);
-            j = j + 3;
-        } else {
-            memcpy(q + j, p + i, k);
-            j = j + k;
-        }
-        i = i + k;
-    }
+    _bhv_lossy_copy(q, p, n);
     store64(lenp, m);
     return q;
 }

@@ -81,6 +81,9 @@ include "src/archetype_shared.cyr"
 include "src/spirit.cyr"
 include "src/presets_data.cyr"
 include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -2999,6 +3002,364 @@ fn _par_presets(fp, fl): i64 {
     return res;
 }
 
+# ── sentiment rows (M4) ───────────────────────────────────────────────────────────────────────────────
+
+# Appends a SentimentResult: its valence and confidence, `v:` its emotions as pairs, `v:` its keywords. 1; -1 when an
+# emotion is no member.
+fn _par_got_sent(r: *BhvSentimentResult): i64 {
+    var v: f32 = r.valence;
+    var c: f32 = r.confidence;
+    _par_got_g(v);
+    _par_got_g(c);
+    var n = bhv_sentiment_result_emotion_count(r);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var p: *BhvMoodResponse = bhv_sentiment_result_emotion(r, k);
+        if (_par_got_variant("Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT, p.emotion) < 0) { return 0 - 1; }
+        var x: f32 = p.intensity;
+        _par_got_g(x);
+        k = k + 1;
+    }
+    n = bhv_sentiment_result_keyword_count(r);
+    _par_got_seq(n);
+    k = 0;
+    while (k < n) {
+        var ln[8];
+        var w = bhv_sentiment_result_keyword(r, k, &ln);
+        _par_got_text(w, load64(&ln));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends a DocumentResult: its aggregate, then `v:` its sentences, each its text and its sentiment. 1 or -1.
+fn _par_got_document(d: *BhvDocumentResult): i64 {
+    if (_par_got_sent(_bhv_document_result_aggregate_at(d)) < 0) { return 0 - 1; }
+    var n = bhv_document_result_sentence_count(d);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var s: *BhvSentenceResult = bhv_document_result_sentence(d, k);
+        _par_got_text(s.text, s.text_len);
+        if (_par_got_sent(_bhv_sentence_result_sentiment_at(s)) < 0) { return 0 - 1; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The member of Emotion an `e:Emotion.<Name>` input token names, or -1.
+fn _par_in_emotion(k): i64 {
+    var p = load64(_par_in_v + k * 8);
+    var n = load64(_par_in_l + k * 8);
+    var i = 0;
+    while (i < BHV_EMOTION_COUNT) {
+        var nm = _bhv_name_at(_bhv_emotion_names(), BHV_EMOTION_COUNT, i);
+        var m = strlen(nm);
+        if (n == m + 8 && memeq(p + 8, nm, m) == 1) { return i; }
+        i = i + 1;
+    }
+    return 0 - 1;
+}
+
+# Reads a SentimentResult's tokens, as _par_got_sent writes them, from input token k into *r, a new result. The token
+# after it, or -1 for a malformed row.
+fn _par_sent_in(k, r: *BhvSentimentResult): i64 {
+    bhv_sentiment_result_new(r);
+    var v: f32 = _par_in(k);
+    var c: f32 = _par_in(k + 1);
+    r.valence = v;
+    r.confidence = c;
+    var n = _par_in(k + 2);
+    k = k + 3;
+    while (n > 0) {
+        var em = _par_in_emotion(k);
+        var x: f32 = _par_in(k + 1);
+        if (em < 0 || _bhv_sentiment_push_pair(_bhv_sentiment_result_emotions_at(r), em, x) != BHV_ERR_NONE) {
+            return 0 - 1;
+        }
+        k = k + 2;
+        n = n - 1;
+    }
+    n = _par_in(k);
+    k = k + 1;
+    while (n > 0) {
+        var w = _par_in_cstr(k);
+        if (w == 0) { return 0 - 1; }
+        var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(r);
+        _bhv_keyword_push(ks, _bhv_sentiment_result_texts_at(r), w, strlen(w));
+        k = k + 1;
+        n = n - 1;
+    }
+    return k;
+}
+
+# Reads a SentenceResult's tokens from input token k into *s. The token after it, or -1.
+fn _par_sentence_in(k, s: *BhvSentenceResult): i64 {
+    var nl[8];
+    var t = _par_in_cstr(k);
+    if (t == 0) { return 0 - 1; }
+    s.text = _bhv_own_text(t, strlen(t), &nl);
+    s.text_len = load64(&nl);
+    return _par_sent_in(k + 1, _bhv_sentence_result_sentiment_at(s));
+}
+
+# Reads a SentimentConfig's tokens (for each of the five lists its count `i:`, then its words) from input token k into
+# *c, a new config. 1; -1 for a malformed row.
+fn _par_config_in(k, c: *BhvSentimentConfig): i64 {
+    bhv_sentiment_config_new(c);
+    var j = 0;
+    while (j < BHV_LEXICON_COUNT) {
+        var n = _par_in(k);
+        k = k + 1;
+        while (n > 0) {
+            var w = _par_in_cstr(k);
+            if (w == 0 || bhv_sentiment_config_push(c, j, w, strlen(w)) != BHV_ERR_NONE) { return 0 - 1; }
+            k = k + 1;
+            n = n - 1;
+        }
+        j = j + 1;
+    }
+    if (k != _par_in_n) { return 0 - 1; }
+    return 1;
+}
+
+# Appends a config as _par_config_in reads it. 1.
+fn _par_got_config(c: *BhvSentimentConfig): i64 {
+    var j = 0;
+    while (j < BHV_LEXICON_COUNT) {
+        var n = bhv_sentiment_config_count(c, j);
+        _par_got_i(n);
+        var k = 0;
+        while (k < n) {
+            var ln[8];
+            var w = bhv_sentiment_config_word(c, j, k, &ln);
+            _par_got_text(w, load64(&ln));
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# The analyzers' rows: a text, and a config for the `_with_config` ones.
+fn _par_sent_analyze(fp, fl, docs, with): i64 {
+    var t = _par_in_cstr(0);
+    if (t == 0) { return 0 - 1; }
+    var n = strlen(t);
+    var cfg: BhvSentimentConfig;
+    bhv_sentiment_config_new(&cfg);
+    if (with == 1 && _par_config_in(1, &cfg) < 0) { return 0 - 1; }
+    var e = 0;
+    var res = 0;
+    if (docs == 1) {
+        var d: BhvDocumentResult;
+        var d2: BhvDocumentResult;
+        if (with == 1) {
+            e = bhv_analyze_sentences_with_config(&d, t, n, &cfg);
+        } else {
+            e = bhv_analyze_sentences(&d, t, n);
+        }
+        # A clone answers, so every row checks bhv_document_result_clone and `==` too.
+        if (e != BHV_ERR_NONE || bhv_document_result_clone(&d2, &d) != BHV_ERR_NONE) { return 0 - 1; }
+        if (bhv_document_result_eq(&d, &d2) == 0) { return 0 - 1; }
+        bhv_document_result_drop(&d);
+        res = _par_got_document(&d2);
+        bhv_document_result_drop(&d2);
+    } else {
+        var r: BhvSentimentResult;
+        if (with == 1) {
+            e = bhv_analyze_with_config(&r, t, n, &cfg);
+        } else {
+            e = bhv_analyze(&r, t, n);
+        }
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+        res = _par_got_sent(&r);
+        bhv_sentiment_result_drop(&r);
+    }
+    bhv_sentiment_config_drop(&cfg);
+    return res;
+}
+
+# The readers' rows: one document; a refusal is its error `E:`.
+fn _par_sent_doc(fp, fl): i64 {
+    var t = _par_in_cstr(0);
+    if (t == 0) { return 0 - 1; }
+    var n = strlen(t);
+    var res = 1;
+    if (_par_eq(fp, fl, "SentimentResult::from_json") == 1) {
+        var r: BhvSentimentResult;
+        var t1, v1 = bhv_sentiment_result_from_json(t, n, &r);
+        if (is_ok(t1) == 1) {
+            res = _par_got_sent(&r);
+            bhv_sentiment_result_drop(&r);
+        } else {
+            _par_got_err(v1);
+        }
+        return res;
+    }
+    if (_par_eq(fp, fl, "SentenceResult::from_json") == 1) {
+        var s: BhvSentenceResult;
+        var t2, v2 = bhv_sentence_result_from_json(t, n, &s);
+        if (is_ok(t2) == 1) {
+            _par_got_text(s.text, s.text_len);
+            res = _par_got_sent(_bhv_sentence_result_sentiment_at(&s));
+            bhv_sentence_result_drop(&s);
+        } else {
+            _par_got_err(v2);
+        }
+        return res;
+    }
+    if (_par_eq(fp, fl, "DocumentResult::from_json") == 1) {
+        var d: BhvDocumentResult;
+        var t3, v3 = bhv_document_result_from_json(t, n, &d);
+        if (is_ok(t3) == 1) {
+            res = _par_got_document(&d);
+            bhv_document_result_drop(&d);
+        } else {
+            _par_got_err(v3);
+        }
+        return res;
+    }
+    if (_par_eq(fp, fl, "SentimentConfig::from_json") == 1) {
+        var c: BhvSentimentConfig;
+        var t4, v4 = bhv_sentiment_config_from_json(t, n, &c);
+        if (is_ok(t4) == 1) {
+            var c2: BhvSentimentConfig;
+            if (bhv_sentiment_config_clone(&c2, &c) != BHV_ERR_NONE) { return 0 - 1; }
+            bhv_sentiment_config_drop(&c);
+            res = _par_got_config(&c2);
+            bhv_sentiment_config_drop(&c2);
+        } else {
+            _par_got_err(v4);
+        }
+        return res;
+    }
+    return 0;
+}
+
+# The `==` rows: two documents, each read first.
+fn _par_sent_eq(fp, fl): i64 {
+    var a = _par_in_cstr(0);
+    var b = _par_in_cstr(1);
+    if (a == 0 || b == 0) { return 0 - 1; }
+    var same = 0;
+    if (_par_eq(fp, fl, "SentimentResult::eq") == 1) {
+        var ra: BhvSentimentResult;
+        var rb: BhvSentimentResult;
+        var t1, v1 = bhv_sentiment_result_from_json(a, strlen(a), &ra);
+        var t2, v2 = bhv_sentiment_result_from_json(b, strlen(b), &rb);
+        if (is_ok(t1) + is_ok(t2) != 2) { return 0 - 1; }
+        same = bhv_sentiment_result_eq(&ra, &rb);
+        bhv_sentiment_result_drop(&ra);
+        bhv_sentiment_result_drop(&rb);
+    } elif (_par_eq(fp, fl, "SentenceResult::eq") == 1) {
+        var sa: BhvSentenceResult;
+        var sb: BhvSentenceResult;
+        var t3, v3 = bhv_sentence_result_from_json(a, strlen(a), &sa);
+        var t4, v4 = bhv_sentence_result_from_json(b, strlen(b), &sb);
+        if (is_ok(t3) + is_ok(t4) != 2) { return 0 - 1; }
+        same = bhv_sentence_result_eq(&sa, &sb);
+        bhv_sentence_result_drop(&sa);
+        bhv_sentence_result_drop(&sb);
+    } elif (_par_eq(fp, fl, "DocumentResult::eq") == 1) {
+        var da: BhvDocumentResult;
+        var db: BhvDocumentResult;
+        var t5, v5 = bhv_document_result_from_json(a, strlen(a), &da);
+        var t6, v6 = bhv_document_result_from_json(b, strlen(b), &db);
+        if (is_ok(t5) + is_ok(t6) != 2) { return 0 - 1; }
+        same = bhv_document_result_eq(&da, &db);
+        bhv_document_result_drop(&da);
+        bhv_document_result_drop(&db);
+    } else {
+        return 0;
+    }
+    _par_got_i(same);
+    return 1;
+}
+
+# `sentiment` rows: src/sentiment_shared.cyr and src/sentiment.cyr (M4 part 3).
+fn _par_sentiment(fp, fl): i64 {
+    if (_par_eq(fp, fl, "analyze") == 1) { return _par_sent_analyze(fp, fl, 0, 0); }
+    if (_par_eq(fp, fl, "analyze_with_config") == 1) { return _par_sent_analyze(fp, fl, 0, 1); }
+    if (_par_eq(fp, fl, "analyze_sentences") == 1) { return _par_sent_analyze(fp, fl, 1, 0); }
+    if (_par_eq(fp, fl, "analyze_sentences_with_config") == 1) { return _par_sent_analyze(fp, fl, 1, 1); }
+    if (_par_sig("s") == 1) { return _par_sent_doc(fp, fl); }
+    if (_par_sig("ss") == 1) { return _par_sent_eq(fp, fl); }
+    var sb = _par_tx();
+    var w = 0;
+    var r: BhvSentimentResult;
+    bhv_sentiment_result_new(&r);
+    if (_par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        r.valence = x;
+        if (_par_eq(fp, fl, "SentimentResult::is_positive") == 1) {
+            _par_got_i(bhv_sentiment_result_is_positive(&r));
+        } elif (_par_eq(fp, fl, "SentimentResult::is_negative") == 1) {
+            _par_got_i(bhv_sentiment_result_is_negative(&r));
+        } elif (_par_eq(fp, fl, "SentimentResult::is_neutral") == 1) {
+            _par_got_i(bhv_sentiment_result_is_neutral(&r));
+        } else {
+            return 0;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SentimentResult::dominant_emotion") == 1) {
+        var k = 0;
+        while (k + 1 < _par_in_n) {
+            var y: f32 = _par_in(k + 1);
+            _bhv_sentiment_push_pair(_bhv_sentiment_result_emotions_at(&r), _par_in(k), y);
+            k = k + 2;
+        }
+        var dom = bhv_sentiment_result_dominant_emotion(&r);
+        bhv_sentiment_result_drop(&r);
+        if (dom < 0) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_variant("Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT, dom);
+    }
+    if (_par_eq(fp, fl, "SentimentResult::to_json") == 1) {
+        if (_par_sent_in(0, &r) != _par_in_n) { return 0 - 1; }
+        w = bhv_sentiment_result_to_json(sb, &r);
+        bhv_sentiment_result_drop(&r);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "SentenceResult::to_json") == 1) {
+        var s: BhvSentenceResult;
+        if (_par_sentence_in(0, &s) != _par_in_n) { return 0 - 1; }
+        w = bhv_sentence_result_to_json(sb, &s);
+        bhv_sentence_result_drop(&s);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "DocumentResult::to_json") == 1) {
+        var d: BhvDocumentResult;
+        bhv_document_result_new(&d);
+        var at = _par_sent_in(0, _bhv_document_result_aggregate_at(&d));
+        if (at < 0) { return 0 - 1; }
+        var n = _par_in(at);
+        at = at + 1;
+        var a: *BhvArray = _bhv_document_result_sentences_at(&d);
+        if (_bhv_arr_reserve(a, n) != BHV_ERR_NONE) { return 0 - 1; }
+        while (a.len < n) {
+            at = _par_sentence_in(at, _bhv_sentence_result_at(a.data, a.len));
+            if (at < 0) { return 0 - 1; }
+            a.len = a.len + 1;
+        }
+        w = bhv_document_result_to_json(sb, &d);
+        bhv_document_result_drop(&d);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "SentimentConfig::to_json") == 1) {
+        var c: BhvSentimentConfig;
+        if (_par_config_in(0, &c) < 0) { return 0 - 1; }
+        w = bhv_sentiment_config_to_json(sb, &c);
+        bhv_sentiment_config_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -3028,6 +3389,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "archetype") == 1) { return _par_archetype(fp, fl); }
     if (_par_eq(mp, ml, "spirit") == 1) { return _par_spirit(fp, fl); }
     if (_par_eq(mp, ml, "presets") == 1) { return _par_presets(fp, fl); }
+    if (_par_eq(mp, ml, "sentiment") == 1) { return _par_sentiment(fp, fl); }
     return 0;
 }
 

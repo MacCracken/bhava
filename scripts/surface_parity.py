@@ -40,7 +40,8 @@ rs.set_root(root)
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
-          "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets"]
+          "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
+          "sentiment"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -85,6 +86,13 @@ TYPES = {
     "Pain": ("BhvPain", "pain"),
     "Spirit": ("BhvSpirit", "spirit"),
     "PersonalityPreset": ("BhvPersonalityPreset", "personality_preset"),
+    "SentimentResult": ("BhvSentimentResult", "sentiment_result"),
+    "SentenceResult": ("BhvSentenceResult", "sentence_result"),
+    "DocumentResult": ("BhvDocumentResult", "document_result"),
+    "SentimentConfig": ("BhvSentimentConfig", "sentiment_config"),
+    "IntensityModifier": (None, "intensity_modifier"),
+    "Lexicon": (None, "lexicon"),
+    "SentimentLexicon": (None, "sentiment_lexicon"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -142,6 +150,11 @@ MAPPED = {
     # its variants carry.
     ("archetype", "ALL"): ["const BHV_IDENTITY_LAYER_COUNT"],
     ("archetype", "ValidationError"): ["struct BhvError", "enum BhvErrorCode", "fn bhv_validation_error_layer"],
+    # Private: the modifiers' table, the config's lowercased extras (kept with the config, not made at each analysis) and
+    # the holder of the built-in lists, which are one hash table.
+    ("sentiment", "IntensityModifier"): ["const _BHV_INTENSIFIERS", "var _bhv_intensity"],
+    ("sentiment", "Lexicon"): ["struct BhvExtraWord", "fn _bhv_config_bits"],
+    ("sentiment", "SentimentLexicon"): ["enum BhvLexicon", "fn _bhv_sentiment_list", "fn _bhv_word_find"],
     # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
     ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
     ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [

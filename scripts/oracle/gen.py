@@ -4705,6 +4705,414 @@ def presets_rows():
     return m
 
 
+# ── sentiment (M4 part 3) ──
+
+# SentimentConfig's fields, each the extras of one built-in lexicon (sentiment.rs:166).
+CFG_FIELDS = ["extra_positive", "extra_negative", "extra_trust", "extra_curiosity", "extra_frustration"]
+LEXICONS = ["POSITIVE", "NEGATIVE", "TRUST", "CURIOSITY", "FRUSTRATION"]
+
+
+def sentiment_tables():
+    """sentiment.rs's word tables (rustsrc.scan_items, read from the recorded const facts): {lexicon: [word]},
+    'NEGATORS' [word], 'INTENSIFIERS' [(word, multiplier text)], 'SCOPE_BREAKS' [char]."""
+    items = {it["name"]: rs.table_elements(it) for it in rs.scan_items("sentiment") if it["class"] == "table"}
+    out = {k: [x.strip('"') for x in items[k]] for k in LEXICONS + ["NEGATORS"]}
+    out["INTENSIFIERS"] = []
+    for x in items["INTENSIFIERS"]:
+        m = re.fullmatch(r'IntensityModifier \{ word: "(\w+)", multiplier: ([\d.]+), \}', x)
+        if not m:
+            raise SystemExit(f"gen: an intensity modifier was not read: {x}")
+        out["INTENSIFIERS"].append((m.group(1), m.group(2)))
+    out["SCOPE_BREAKS"] = [x.strip("'") for x in items["SCOPE_BREAKS"]]
+    words = [w for k in LEXICONS for w in out[k]] + out["NEGATORS"] + [w for w, _ in out["INTENSIFIERS"]]
+    if not all(re.fullmatch(r"[a-z]+", w) for w in words):
+        raise SystemExit("gen: a sentiment word is no run of ASCII letters")
+    return out
+
+
+def sent_add(es, e, x):
+    """`add_emotion` (sentiment.rs:605): an emotion already there takes `(old + x).clamp(-1, 1)`, a new one is pushed
+    clamped."""
+    for it in es:
+        if it[0] == e:
+            it[1] = rclamp(T32.rnd(it[1] + x), -1.0, 1.0)
+            return
+    es.append([e, rclamp(x, -1.0, 1.0)])
+
+
+def sent_fragment(lower, cfg, tab):
+    """`analyze_fragment` (sentiment.rs:382) of a lowercased text: its tokens by `split_whitespace`, each trimmed of
+    chars that are not alphanumeric at both ends; `scope_break` when what follows the last alphanumeric char holds one
+    of SCOPE_BREAKS (the whole token, for one with none). In order: an empty token only breaks the scope; a negator
+    (the list, or a word ending in `n't` or `n’t`) opens it for NEGATION_WINDOW tokens; an intensity modifier waits for
+    the next content word; any other word scores by the modifier and the negation's sign in each lexicon that holds it.
+    cfg: the five extra lists, lowercased. (valence, confidence, [[emotion, intensity]], [matched word])."""
+    R = T32.rnd
+    count, pos, neg = 0, 0.0, 0.0
+    matched, es = [], []
+    negated, budget, mod = False, 0, 1.0
+    mults = dict(tab["INTENSIFIERS"])
+
+    def no(c):
+        return not text_ref.is_alphanumeric(c)
+    for word in text_ref.split_whitespace(lower):
+        count += 1
+        clean = text_ref.trim_matches(word, no)
+        end = text_ref.str_len(text_ref.trim_end_matches(word, no))
+        brk = any(c in word.encode("utf-8")[end:].decode("utf-8") for c in tab["SCOPE_BREAKS"])
+        if not clean:
+            if brk:
+                negated, mod = False, 1.0
+            continue
+        if clean in tab["NEGATORS"] or clean.endswith("n't") or clean.endswith("n’t"):
+            negated, budget = not brk, 3
+            if brk:
+                mod = 1.0
+            continue
+        if clean in mults:
+            mod = 1.0 if brk else lit32(mults[clean])
+            if brk:
+                negated = False
+            continue
+        w = R(mod * (-1.0 if negated else 1.0))
+        hit = False
+        has = [clean in tab[k] or clean in x for k, x in zip(LEXICONS, cfg)]
+        if has[0]:
+            if w > 0.0:
+                pos = R(pos + w)
+            else:
+                neg = R(neg + abs(w))
+            matched.append(clean)
+            hit = True
+        if has[1]:
+            if w > 0.0:
+                neg = R(neg + w)
+            else:
+                pos = R(pos + abs(w))
+            matched.append(clean)
+            hit = True
+        for k, e in ((2, "Trust"), (3, "Interest"), (4, "Frustration")):
+            if has[k]:
+                sent_add(es, e, R(lit32("0.3") * w))
+                hit = True
+        if hit or budget == 0:
+            negated = False
+        else:
+            budget -= 1
+        if brk:
+            negated = False
+        mod = 1.0
+    wc = R(float(max(count, 1)))
+    val = rclamp(R(R(pos / wc) - R(neg / wc)), -1.0, 1.0)
+    if abs(val) > lit32("0.1"):
+        sent_add(es, "Joy", val)
+    tot = R(pos + neg)
+    conf = 0.0 if tot < 2.0 ** -23 else R(R(rmin(R(tot / wc), 1.0) * lit32("0.8")) + lit32("0.2"))
+    return val, conf, es, matched
+
+
+def sent_lower_cfg(cfg):
+    """`Lexicon::new` (sentiment.rs:215): each extra lowercased (`lower_cow` borrows one that is already lowercase,
+    which `to_lowercase` would give back the same)."""
+    return [[text_ref.str_to_lowercase(w) for w in x] for x in cfg]
+
+
+def sent_analyze(text, cfg, tab):
+    """`analyze_with_config` (sentiment.rs:376)."""
+    return sent_fragment(text_ref.str_to_lowercase(text), sent_lower_cfg(cfg), tab)
+
+
+def sent_split(text):
+    """`split_sentences` (sentiment.rs:585): split after each `.`, `!` and `?`, each piece without it and trimmed, the
+    empty ones dropped."""
+    out, start = [], 0
+    b = text.encode("utf-8")
+    for i, c in text_ref.char_indices(text):
+        if c in ".!?":
+            seg = text_ref.trim(b[start:i].decode("utf-8"))
+            if seg:
+                out.append(seg)
+            start = i + 1
+    tail = text_ref.trim(b[start:].decode("utf-8"))
+    return out + ([tail] if tail else [])
+
+
+def sent_document(text, cfg, tab):
+    """`analyze_sentences_with_config` (sentiment.rs:523): each sentence of the lowercased text analyzed alone; the
+    aggregate's valence, confidence and emotions the means over them, each emotion's sum unclamped until then, its
+    keywords all of theirs; with no sentence, the aggregate is the whole text's analysis. (aggregate, [(text,
+    result)])."""
+    R = T32.rnd
+    low, lc = text_ref.str_to_lowercase(text), sent_lower_cfg(cfg)
+    ss = sent_split(low)
+    if not ss:
+        return sent_analyze(text, cfg, tab), []
+    tv = tc = 0.0
+    sums, kws, res = [], [], []
+    for s in ss:
+        r = sent_fragment(s, lc, tab)
+        tv, tc = R(tv + r[0]), R(tc + r[1])
+        for e, x in r[2]:
+            for it in sums:
+                if it[0] == e:
+                    it[1] = R(it[1] + x)
+                    break
+            else:
+                sums.append([e, x])
+        kws += r[3]
+        res.append((s, r))
+    n = float(len(res))
+    agg = (rclamp(R(tv / n), -1.0, 1.0), rclamp(R(tc / n), 0.0, 1.0),
+           [[e, rclamp(R(x / n), -1.0, 1.0)] for e, x in sums], kws)
+    return agg, res
+
+
+def sent_dominant(es):
+    """`dominant_emotion()` (sentiment.rs:47): `max_by(partial_cmp, unordered as Equal)`, which keeps a later element
+    unless the one before is greater; None for no emotion."""
+    if not es:
+        return None
+    best = es[0]
+    for it in es[1:]:
+        if not best[1] > it[1]:
+            best = it
+    return best[0]
+
+
+def sent_json(r):
+    v, c, es, kws = r
+    return ('{"valence":' + json_ref.f32_text(T32.bits(v)) + ',"confidence":' + json_ref.f32_text(T32.bits(c))
+            + ',"emotions":[' + ",".join(f'["{e}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in es)
+            + '],"matched_keywords":[' + ",".join(json_ref.serde_string(k) for k in kws) + "]}")
+
+
+def sentence_json(s, r):
+    return '{"text":' + json_ref.serde_string(s) + ',"sentiment":' + sent_json(r) + "}"
+
+
+def document_json(d):
+    return ('{"aggregate":' + sent_json(d[0]) + ',"sentences":[' + ",".join(sentence_json(s, r) for s, r in d[1])
+            + "]}")
+
+
+def cfg_json(cfg):
+    return "{" + ",".join(f'"{f}":[' + ",".join(json_ref.serde_string(w) for w in x) + "]"
+                          for f, x in zip(CFG_FIELDS, cfg)) + "}"
+
+
+def json_f32(x):
+    if not (isinstance(x, tuple) and x[0] == "num"):
+        raise JsonRefused("no number")
+    return g.from_bits32(nearest_bits(x[1], 32))
+
+
+def json_strings(v):
+    if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+        raise JsonRefused("no array of strings")
+    return list(v)
+
+
+def json_sentiment_value(v, emos):
+    """A SentimentResult from a parsed value: two numbers, `(Emotion, f32)` pairs and strings, as they are."""
+    val, conf, es, kws = json_struct_value(v, ["valence", "confidence", "emotions", "matched_keywords"])
+    if not isinstance(es, list) or not all(isinstance(x, list) and len(x) == 2 for x in es):
+        raise JsonRefused("emotions that are no pairs")
+    return json_f32(val), json_f32(conf), [[emos[json_unit(a, emos)], json_f32(b)] for a, b in es], json_strings(kws)
+
+
+def json_sentence_value(v, emos):
+    s, r = json_struct_value(v, ["text", "sentiment"])
+    if not isinstance(s, str):
+        raise JsonRefused("a text that is no string")
+    return s, json_sentiment_value(r, emos)
+
+
+def json_document_value(v, emos):
+    a, ss = json_struct_value(v, ["aggregate", "sentences"])
+    if not isinstance(ss, list):
+        raise JsonRefused("sentences that are no array")
+    return json_sentiment_value(a, emos), [json_sentence_value(x, emos) for x in ss]
+
+
+def json_cfg_value(v):
+    """A SentimentConfig from a parsed value: `#[serde(default)]` on the struct, so any field may be missing from the
+    map form, and a sequence may stop early."""
+    return [[] if x is MISSING else json_strings(x) for x in json_struct_value(v, CFG_FIELDS, len(CFG_FIELDS))]
+
+
+def sent_toks(r):
+    v, c, es, kws = r
+    return ([T32.tok(v), T32.tok(c), g.v(len(es))] + [t for e, x in es for t in (g.e("Emotion", e), T32.tok(x))]
+            + [g.v(len(kws))] + [g.s(k) for k in kws])
+
+
+def doc_toks(d):
+    return sent_toks(d[0]) + [g.v(len(d[1]))] + [t for s, r in d[1] for t in [g.s(s)] + sent_toks(r)]
+
+
+def sentiment_corpus(rng, tab):
+    """Texts for the analyzers, as bytes: 2.1.0's tests' and benches' own, the edges by name, and seeded ones that mix
+    every kind of word with punctuation before and after, case, and separators of every White_Space kind."""
+    fixed = ["", "   ", "...", ". ! ?", "This is great!", "This is terrible and broken, I hate it and it's useless.",
+             "The meeting is scheduled for three o'clock in the main conference room on the second floor.",
+             "I'm curious but frustrated with this broken yet interesting system that I trust.",
+             "good great excellent amazing wonderful fantastic love happy glad pleased awesome perfect",
+             "This is not good and not bad at all.", "This is very good and extremely helpful but slightly slow.",
+             "This is great! That is terrible. Overall it was fine.", "this isn’t good", "don't trust it",
+             "not one two three four good", "not one two three good", "not. good", "not ! good", "No! this is great",
+             "I am not sure, but it is good", "not very good", "very. good", "very ! good", "not very, good",
+             "very not good", "not very very bad", "never　good", "not a good idea", "n't good",
+             "ain't-good good", "not -- good", "not - - - - good", "not good. bad", "not (good)", "not, (good)",
+             "not good great", "not not good", "not trust. trust", "good,bad", "good.", "¡good!", "great。bad",
+             "“not” good", "Amazing work! Horrible result. Okay fine.", "a.b.c", "?good?bad?", "  . good . ",
+             "ΟΔΥΣΣΕΥΣ good. ΣΑΣ ΤΑΣ.", "İstanbul is GOOD", "ΣΟΦΟΣ ΣΟΦΟΣ. ΣΟΦΟΣ", "GROOVY Groovy groovy",
+             "ǅungla ǈ good", "日本語 good テスト", "٣ good Ⅻ", "é good é",
+             "good́ bad", "not́ good", "’n’t good", "can’t won't good", "upset. Very upset!",
+             "annoyed broken frustrated impossible useless", "no problem", "it works without error",
+             "good good good good good good good good good good bad", "trust " * 12, "not trust " * 6,
+             "somewhat trust slightly trust fairly trust rather trust", "extremely trust extremely trust"]
+    out = [x.encode() for x in fixed]
+    out += [b"not\xffgood", b"\xffgood\xff bad", b"good\xe3\x81 bad", b"not \xff good", b"\xf0\x90\x80", b"GOOD\xc3"]
+    keys = [w for k in LEXICONS for w in tab[k]]
+    neut = ["the", "meeting", "idea", "a", "is", "and", "but", "x1", "2026", "it", "goods", "notgood", "ver", "thankss",
+            "good-ish", "o'clock", "日本", "über", "٣٤", "groovy", "janky", "vetted", "σοφος", "ΣΟΦΟΣ", "İ",
+            "naïve", "disappointedly", "interestingness"]
+    negs = tab["NEGATORS"] + ["don't", "isn’t", "CAN'T", "n't", "won't"]
+    ints = [w for w, _ in tab["INTENSIFIERS"]]
+    pre = ["", "", "", "", "", "(", '"', "¡", "“", "--", "#"]
+    suf = ["", "", "", "", "", "", "", ".", ",", "!", "?", "?!", ";", ":", "...", '"', ")", "。", "!)", ",”", "'s"]
+    seps = [" "] * 12 + ["  ", "\t", "\n", " ", "　", " ", "\u0085", " . ", " - "]
+
+    def pick(x):
+        return x[rng.int(0, len(x) - 1)]
+    for _ in range(700):
+        s = ""
+        for _ in range(rng.int(0, 16)):
+            u = rng.unit()
+            w = pick(keys) if u < 0.4 else pick(negs) if u < 0.55 else pick(ints) if u < 0.7 else pick(neut)
+            u = rng.unit()
+            w = w.upper() if u < 0.15 else w[:1].upper() + w[1:] if u < 0.3 else w
+            s += pick(pre) + w + pick(suf) + pick(seps)
+        out.append(s.encode())
+    return out
+
+
+def sentiment_rows():
+    """tests/golden/sentiment.tsv, class A: `analyze`, `analyze_with_config`, `analyze_sentences` and
+    `analyze_sentences_with_config` over sentiment_corpus (an ill-formed text read as `from_utf8_lossy` reads it: ADR
+    009 row 15) and lexicons with extras in every list, case and script; SentimentResult's three signs and
+    `dominant_emotion` over values of every kind; and the JSON both ways and `==` of the three results, SentimentConfig
+    both ways. A result's tokens: its valence and confidence `g:`, `v:` its emotions (`e:`, `g:`), `v:` its keywords
+    `s:`; a document's: its aggregate, then `v:` its sentences, each its text and its result; a config's: for each of
+    its five lists its count `i:`, then its words `s:`."""
+    m = g.Module("sentiment")
+    rng = Rng(SEED + 2300)
+    R = T32.rnd
+    tab = sentiment_tables()
+    emos = enum_variants("mood/types", "Emotion")
+    texts = sentiment_corpus(rng, tab)
+
+    def low(b):
+        return text_ref.from_utf8_lossy(b)
+    none = [[] for _ in CFG_FIELDS]
+    cfgs = [none, [["groovy", "Good", "x1"], ["JANKY", "the"], ["Vetted", "good"], ["meeting"], ["idea", "idea"]],
+            [["ΣΟΦΟΣ", "İ", "日本"], ["great"], [], ["bad", "ÜBER"], ["٣٤"]],
+            [["not", "very", "", "don't", "good-ish"], ["a b", "good,bad"], [" trust"], [], ["o'clock", "c++"]],
+            [[], [], ["trust"], ["trust"], ["trust", "naïve"]]]
+
+    def ct(c):
+        return [t for x in c for t in [g.i(len(x))] + [g.s(w) for w in x]]
+    results, documents = [], []
+    for n, b in enumerate(texts):
+        s = low(b)
+        r = sent_analyze(s, none, tab)
+        m.row("analyze", "A", [g.sb(b)], sent_toks(r))
+        d = sent_document(s, none, tab)
+        m.row("analyze_sentences", "A", [g.sb(b)], doc_toks(d))
+        results.append(r)
+        documents.append(d)
+        if n % 2 == 0 or n < 90:
+            c = cfgs[1 + n // 2 % 4]
+            r = sent_analyze(s, c, tab)
+            m.row("analyze_with_config", "A", [g.sb(b)] + ct(c), sent_toks(r))
+            m.row("analyze_sentences_with_config", "A", [g.sb(b)] + ct(c), doc_toks(sent_document(s, c, tab)))
+            results.append(r)
+    xs = list(T32.specials()) + [lit32("0.1"), lit32("-0.1"), g.from_bits32(0x3DCCCCCE), g.from_bits32(0x3DCCCCCC),
+                                 g.from_bits32(0xBDCCCCCE), g.from_bits32(0xBDCCCCCC), R(0.3), R(-0.7)]
+    for x in xs:
+        m.row("SentimentResult::is_positive", "A", [T32.tok(x)], [g.b(x > lit32("0.1"))])
+        m.row("SentimentResult::is_negative", "A", [T32.tok(x)], [g.b(x < lit32("-0.1"))])
+        m.row("SentimentResult::is_neutral", "A", [T32.tok(x)], [g.b(rabs(T32, x) <= lit32("0.1"))])
+    for n in range(120):
+        es = [[emos[rng.int(0, 5)], xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.5 else R(rng.uniform(-1, 1))]
+              for _ in range(n % 7)]
+        dom = sent_dominant(es)
+        m.row("SentimentResult::dominant_emotion", "A", [t for e, x in es for t in (g.i(emos.index(e)), T32.tok(x))],
+              [g.NONE if dom is None else g.e("Emotion", dom)])
+    rj = []
+    for r in results[:70] + results[200:260]:
+        t = sent_json(r)
+        rj.append(t)
+        m.row("SentimentResult::to_json", "A", sent_toks(r), [g.s(t)])
+    odd = (INF, NAN, [["Dominance", -0.0], ["Joy", INF], ["Joy", R(0.25)]], ["é\n", "", '"'])
+    m.row("SentimentResult::to_json", "A", sent_toks(odd), [g.s(sent_json(odd))])
+    e0 = '{"valence":0.5,"confidence":0.25,"emotions":[["Joy",0.5],["Trust",-0.25]],"matched_keywords":["good","é"]}'
+    docs = rj[::5] + [e0, e0.replace("0.5,", "7,", 1), e0.replace("0.25,", "1e39,", 1), '[0.5,0.5,[],[]]',
+                      e0.replace('["Joy",0.5]', '[{"Joy":null},0.5]'), e0.replace('["Joy",0.5]', '["Joy",0.5,1]'),
+                      e0.replace('["Joy",0.5]', '["joy",0.5]'), e0.replace('["Joy",0.5]', '["Joy"]'),
+                      e0.replace('["Joy",0.5]', '{"Joy":0.5}'), e0.replace('"good"', "1"), e0.replace("0.5,", "null,", 1),
+                      e0.replace('"confidence":0.25,', ""), e0.replace("}", ',"x":{}}'), '[0.5,0.5,[]]', "{}", "[]", "null",
+                      "", '{"matched_keywords":[],"emotions":[],"confidence":-0,"valence":1}',
+                      '{"valence":0,"confidence":0,"emotions":null,"matched_keywords":[]}',
+                      '{"valence":0,"confidence":0,"emotions":[],"matched_keywords":null}']
+
+    def read(fn, d, parse, toks):
+        try:
+            out = toks(parse(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+    for d in docs:
+        read("SentimentResult::from_json", d, lambda v: json_sentiment_value(v, emos), sent_toks)
+    for d in documents[4:40]:
+        for s, r in d[1][:2]:
+            m.row("SentenceResult::to_json", "A", [g.s(s)] + sent_toks(r), [g.s(sentence_json(s, r))])
+    s0 = '{"text":"a b","sentiment":' + e0 + "}"
+    for d in [s0, '["t",' + e0 + "]", '{"text":1,"sentiment":' + e0 + "}", '{"text":"t"}', '{"sentiment":' + e0 + "}",
+              '{"text":"t","sentiment":null}', '{"text":"t","sentiment":{}}', "{}", "null"]:
+        read("SentenceResult::from_json", d, lambda v: json_sentence_value(v, emos),
+             lambda x: [g.s(x[0])] + sent_toks(x[1]))
+    dj = [document_json(d) for d in documents[:60]]
+    for d, t in zip(documents, dj):
+        if len(t.encode()) <= 4096:
+            m.row("DocumentResult::to_json", "A", doc_toks(d), [g.s(t)])
+    for d in [x for x in dj[::4] if len(x.encode()) <= 4096] + [
+            '{"aggregate":' + e0 + ',"sentences":[' + s0 + "," + s0 + "]}", "[" + e0 + ",[]]",
+            '{"aggregate":' + e0 + ',"sentences":null}', '{"aggregate":' + e0 + "}",
+            '{"aggregate":' + e0 + ',"sentences":[1]}', '{"aggregate":{},"sentences":[]}', "{}", "null"]:
+        read("DocumentResult::from_json", d, lambda v: json_document_value(v, emos), doc_toks)
+    eqs = [e0, e0, e0.replace("0.5,", "0.5000001,", 1), e0.replace("0.5,", "0.50,", 1), e0.replace('"é"', '"e"'),
+           e0.replace('"Trust",-0.25', '"Trust",0.25'), e0.replace('"Trust"', '"Interest"'), e0.replace(',"é"', ""),
+           e0.replace('["Joy",0.5],', ""), e0.replace("0.5,", "0,", 1), e0.replace("0.5,", "-0,", 1)]
+    for a in eqs:
+        for b in eqs:
+            x, y = (json_sentiment_value(json_doc(q.encode()), emos) for q in (a, b))
+            m.row("SentimentResult::eq", "A", [g.s(a), g.s(b)], [g.b(x == y)])
+    for a, b in ((s0, s0), (s0, s0.replace("a b", "a")), (s0, s0.replace('"é"', '"e"'))):
+        m.row("SentenceResult::eq", "A", [g.s(a), g.s(b)], [g.b(a == b)])
+        u, v = ('{"aggregate":' + e0 + ',"sentences":[' + q + "]}" for q in (a, b))
+        m.row("DocumentResult::eq", "A", [g.s(u), g.s(v)], [g.b(a == b)])
+        m.row("DocumentResult::eq", "A", [g.s(u), g.s('{"aggregate":' + e0 + ',"sentences":[]}')], [g.b(False)])
+    for c in cfgs:
+        m.row("SentimentConfig::to_json", "A", ct(c), [g.s(cfg_json(c))])
+    for d in [cfg_json(c) for c in cfgs] + [
+            "{}", '{"extra_positive":["rad"]}', '{"extra_frustration":["A","a"],"x":1}', '[["a"],["b"]]', "[]",
+            '[["a"],["b"],["c"],["d"],["e"]]', '[["a"],[],[],[],[],[]]', '{"extra_positive":null}',
+            '{"extra_positive":"rad"}', '{"extra_positive":[1]}', '{"extra_trust":["\\u03a3"]}', "null", "", '"x"']:
+        read("SentimentConfig::from_json", d, json_cfg_value, ct)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -5105,7 +5513,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
            ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
-           ("spirit", spirit_rows), ("presets", presets_rows)]
+           ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -5333,6 +5741,39 @@ def presets_data():
     return "\n".join(out[:-1]) + "\n"
 
 
+# ── src/sentiment_data.cyr (M4 part 3) ──
+
+def sentiment_data():
+    """src/sentiment_data.cyr: sentiment.rs's word tables (the recorded const facts): each lexicon, the negators and the
+    intensity modifiers as NUL-separated words in the source's order, and each modifier's multiplier in both tiers."""
+    tab = sentiment_tables()
+    words = [tab[k] for k in LEXICONS] + [tab["NEGATORS"], [w for w, _ in tab["INTENSIFIERS"]]]
+    distinct = {w for x in words for w in x}
+    out = ["# sentiment_data.cyr — sentiment.rs's word tables: the five lexicons, the negators and the intensity",
+           "# modifiers (M4).", "#",
+           "# GENERATED by scripts/oracle/gen.py from the spec's recorded facts (rustsrc.const_items of",
+           "# rust-old/src/sentiment.rs, read as text; D17). Do not edit.", "# Regenerate: " + REGENERATE, "#"]
+    out += wrap("#", "Each list's words are NUL-separated, in the source's order, and end at an empty one. Shared by both "
+                "precision tiers: a multiplier comes as a BHV_ / BHV64_ pair.")
+    out += ["", "# The words of every list, each counted once.", f"const _BHV_SENTIMENT_WORDS = {len(distinct)};",
+            "# The longest word's length in bytes.", f"const _BHV_SENTIMENT_WORD_MAX = {max(map(len, distinct))};",
+            "# The number of intensity modifiers.", f"const _BHV_INTENSIFIERS = {len(tab['INTENSIFIERS'])};", ""]
+    out += wrap("#", "List k: the lexicons POSITIVE, NEGATIVE, TRUST, CURIOSITY and FRUSTRATION (0 to 4, "
+                "src/sentiment_shared.cyr's BHV_LEXICON_*), NEGATORS (5) and INTENSIFIERS (6); 0 past the last.")
+    out += ["#must_use", "fn _bhv_sentiment_list(k): i64 {", "    match k {"]
+    for k, x in enumerate(words):
+        line = f'            return "{"".join(w + chr(92) + "0" for w in x)}";'
+        out += [f"        {k} => {{", line + ("  #skip-lint" if len(line) > 120 else ""), "        }"]
+    out += ["        _ => { return 0; }", "    }", "    return 0;", "}", "",
+            "# The ASCII chars that end a negation's scope, SCOPE_BREAKS (sentiment.rs:91).", "#must_use",
+            "fn _bhv_scope_breaks(): i64 {", f"    return {cyr_literal(''.join(tab['SCOPE_BREAKS']))};", "}", "",
+            "# Each intensity modifier's multiplier (sentiment.rs:99)."]
+    for w, x in tab["INTENSIFIERS"]:
+        out += [f"var BHV_INTENSIFIER_{w.upper()}: f32 = {f32_literal(lit32(x))};",
+                f"var BHV64_INTENSIFIER_{w.upper()}: f64 = {f64_literal(float(x), g.bits(float(x)))};"]
+    return "\n".join(out) + "\n"
+
+
 # ── src/main.cyr's include block ──
 
 MAIN_BEGIN = "# ── GENERATED by scripts/oracle/gen.py: [lib]'s list, in order. Do not edit between these lines. ──"
@@ -5423,6 +5864,7 @@ def outputs(root):
     out["src/traits_data.cyr"] = traits_data()
     out["src/archetype_data.cyr"] = archetype_data()
     out["src/presets_data.cyr"] = presets_data()
+    out["src/sentiment_data.cyr"] = sentiment_data()
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

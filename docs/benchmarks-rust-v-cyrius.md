@@ -209,14 +209,19 @@ dimension read through a typed pointer.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `sentiment/positive_short` | 191 | — | — |
-| `sentiment/negative_medium` | 499 | — | — |
-| `sentiment/neutral_long` | 664 | — | — |
-| `sentiment/mixed_emotions` | 688 | — | — |
-| `sentiment/keyword_dense` | 1,272 | — | — |
-| `sentiment/negation` | 371 | — | — |
-| `sentiment/intensifiers` | 959 | — | — |
-| `sentiment/sentences_3` | 857 | — | — |
+| `sentiment/positive_short` | 191 | 646 | — |
+| `sentiment/negative_medium` | 499 | 1,305 | — |
+| `sentiment/neutral_long` | 664 | 1,092 | — |
+| `sentiment/mixed_emotions` | 688 | 1,532 | — |
+| `sentiment/keyword_dense` | 1,272 | 2,410 | — |
+| `sentiment/negation` | 371 | 916 | — |
+| `sentiment/intensifiers` | 959 | 1,224 | — |
+| `sentiment/sentences_3` | 857 | 2,477 | — |
+
+*M4 part 3 (2026-12-10), `tests/sentiment.bcyr`, the minimum of four runs, x86_64 ELF: each result is given back inside
+the timing. `neutral_long` matches nothing and allocates nothing; the others make a block for their emotions and one for
+their keywords, `sentences_3` a set for each sentence and the aggregate. A built-in keyword is its table's own text,
+where 2.1.0 makes a String.*
 
 ## archetype (7)
 

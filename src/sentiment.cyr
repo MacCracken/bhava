@@ -1,0 +1,763 @@
+# sentiment.cyr — 2.1.0's sentiment.rs (M4 part 3): keyword sentiment with negation and intensity modifiers, of a whole
+# text or sentence by sentence. The f32 tier's module; scripts/gen_f64.py writes the f64 twin. The word table, the
+# tokenizer and SentimentConfig are src/sentiment_shared.cyr's.
+#
+# A text parameter is read as `String::from_utf8_lossy` reads it (ADR 009 row 15) and lowercased first, as 2.1.0 does.
+# An analysis takes its scratch from the shared pool; a result owns its emotions and keywords, and one that matched
+# nothing owns no block. A result is written whole into *out, never dropped first; give it back with its `_drop`.
+
+# Rust's SentimentResult (sentiment.rs:15): `valence` (-1 very negative to 1 very positive), `confidence` (0 to 1), the
+# emotions found, a record array of BhvMoodResponse pairs in the order they were found, and the keywords that matched,
+# a record array of BhvTextRef (a built-in word's static text, any other's copy in `texts`).
+struct BhvSentimentResult {
+    valence: f32;
+    confidence: f32;
+    emotions: BhvArray;
+    matched_keywords: BhvArray;
+    texts: BhvArena;
+}
+
+# Rust's SentenceResult (sentiment.rs:57): the sentence as it was analyzed, lowercased and trimmed, without its
+# terminator (an owned text of `text_len` bytes), and its sentiment.
+struct BhvSentenceResult {
+    text: i64;
+    text_len: i64;
+    sentiment: BhvSentimentResult;
+}
+
+# Rust's DocumentResult (sentiment.rs:67): the aggregate over the sentences, and the sentences, a record array of
+# BhvSentenceResult.
+struct BhvDocumentResult {
+    aggregate: BhvSentimentResult;
+    sentences: BhvArray;
+}
+
+# Each intensity modifier's multiplier by its place in INTENSIFIERS (sentiment.rs:99), filled once before the
+# program's first statement.
+var _bhv_intensity: f32[10];
+
+# Fills _bhv_intensity. Returns 1.
+fn _bhv_intensity_fill(): i64 {
+    _bhv_intensity[0] = BHV_INTENSIFIER_VERY;
+    _bhv_intensity[1] = BHV_INTENSIFIER_EXTREMELY;
+    _bhv_intensity[2] = BHV_INTENSIFIER_REALLY;
+    _bhv_intensity[3] = BHV_INTENSIFIER_INCREDIBLY;
+    _bhv_intensity[4] = BHV_INTENSIFIER_ABSOLUTELY;
+    _bhv_intensity[5] = BHV_INTENSIFIER_TOTALLY;
+    _bhv_intensity[6] = BHV_INTENSIFIER_SOMEWHAT;
+    _bhv_intensity[7] = BHV_INTENSIFIER_SLIGHTLY;
+    _bhv_intensity[8] = BHV_INTENSIFIER_FAIRLY;
+    _bhv_intensity[9] = BHV_INTENSIFIER_RATHER;
+    return 1;
+}
+
+var _bhv_intensity_ready = _bhv_intensity_fill();
+
+# ── SentimentResult ──
+
+# A result that found nothing: valence and confidence 0.0, no emotion, no keyword. Allocates nothing. Returns 0.
+fn bhv_sentiment_result_new(out: *BhvSentimentResult): i64 {
+    out.valence = 0.0;
+    out.confidence = 0.0;
+    _bhv_arr_init(_bhv_sentiment_result_emotions_at(out), sizeof(BhvMoodResponse));
+    _bhv_arr_init(_bhv_sentiment_result_matched_keywords_at(out), sizeof(BhvTextRef));
+    return _bhv_arena_init(_bhv_sentiment_result_texts_at(out));
+}
+
+# Gives back the result's emotions and keywords and leaves it with none: it can be dropped again. Returns 0.
+fn bhv_sentiment_result_drop(r: *BhvSentimentResult): i64 {
+    _bhv_arr_drop(_bhv_sentiment_result_emotions_at(r));
+    _bhv_arr_drop(_bhv_sentiment_result_matched_keywords_at(r));
+    return _bhv_arena_drop(_bhv_sentiment_result_texts_at(r));
+}
+
+# Rust's `result.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_sentiment_result_clone(out: *BhvSentimentResult, src: *BhvSentimentResult): i64 {
+    var r: BhvSentimentResult;
+    bhv_sentiment_result_new(&r);
+    var v: f32 = src.valence;
+    var c: f32 = src.confidence;
+    r.valence = v;
+    r.confidence = c;
+    var a: *BhvArray = _bhv_sentiment_result_emotions_at(src);
+    var b: *BhvArray = _bhv_sentiment_result_emotions_at(&r);
+    var e = _bhv_arr_reserve(b, a.len);
+    if (e == BHV_ERR_NONE) {
+        _bhv_copy_bytes(b.data, a.data, a.len * sizeof(BhvMoodResponse));
+        b.len = a.len;
+        var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(&r);
+        var ar: *BhvArena = _bhv_sentiment_result_texts_at(&r);
+        e = _bhv_keywords_extend(ks, ar, _bhv_sentiment_result_matched_keywords_at(src));
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_result_drop(&r);
+        return e;
+    }
+    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `result.emotions.len()`.
+#must_use
+fn bhv_sentiment_result_emotion_count(r: *BhvSentimentResult): i64 {
+    var a: *BhvArray = _bhv_sentiment_result_emotions_at(r);
+    return a.len;
+}
+
+# Rust's `&result.emotions[i]`, an (emotion, intensity) pair: its address (0 ≤ i < the count), or 0 for any other i.
+#must_use
+fn bhv_sentiment_result_emotion(r: *BhvSentimentResult, i): *BhvMoodResponse {
+    var a: *BhvArray = _bhv_sentiment_result_emotions_at(r);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_response_at(a.data, i);
+}
+
+# Rust's `result.matched_keywords.len()`.
+#must_use
+fn bhv_sentiment_result_keyword_count(r: *BhvSentimentResult): i64 {
+    var a: *BhvArray = _bhv_sentiment_result_matched_keywords_at(r);
+    return a.len;
+}
+
+# Rust's `&result.matched_keywords[i]`: its bytes (borrowed) with its length into *lenp; 0, *lenp 0, past the count.
+#must_use
+fn bhv_sentiment_result_keyword(r: *BhvSentimentResult, i, lenp): i64 {
+    store64(lenp, 0);
+    var a: *BhvArray = _bhv_sentiment_result_matched_keywords_at(r);
+    if (i < 0 || i >= a.len) { return 0; }
+    var k: *BhvTextRef = _bhv_text_ref_at(a.data, i);
+    store64(lenp, k.len);
+    return k.text;
+}
+
+# Rust's `result.is_positive()` (sentiment.rs:29): a valence above 0.1. 1 or 0.
+#must_use
+fn bhv_sentiment_result_is_positive(r: *BhvSentimentResult): i64 {
+    var v: f32 = r.valence;
+    if (v > f32_from(0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `result.is_negative()` (sentiment.rs:35): a valence below -0.1. 1 or 0.
+#must_use
+fn bhv_sentiment_result_is_negative(r: *BhvSentimentResult): i64 {
+    var v: f32 = r.valence;
+    if (v < f32_from(-0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `result.is_neutral()` (sentiment.rs:41): a valence whose magnitude is at most 0.1 (a NaN's is not). 1 or 0.
+#must_use
+fn bhv_sentiment_result_is_neutral(r: *BhvSentimentResult): i64 {
+    var v: f32 = r.valence;
+    var a: f32 = _bhv_abs(v);
+    if (a <= f32_from(0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `result.dominant_emotion()` (sentiment.rs:47): the emotion of the highest intensity, or -1 for None. `max_by`
+# keeps a later pair unless the one before is greater, and two intensities that do not compare count as equal.
+#must_use
+fn bhv_sentiment_result_dominant_emotion(r: *BhvSentimentResult): i64 {
+    var a: *BhvArray = _bhv_sentiment_result_emotions_at(r);
+    var best = 0 - 1;
+    var top: f32 = 0.0;
+    var k = 0;
+    while (k < a.len) {
+        var p: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
+        var x: f32 = p.intensity;
+        var keep = 0;
+        if (k > 0 && top > x) { keep = 1; }
+        if (keep == 0) {
+            best = p.emotion;
+            top = x;
+        }
+        k = k + 1;
+    }
+    return best;
+}
+
+# Rust's derived `a == b`: the same valence and confidence (f32 `==`: a NaN equals nothing, -0.0 equals 0.0), the same
+# emotions at the same intensities and the same keywords, each in the same order. 1 or 0.
+#must_use
+fn bhv_sentiment_result_eq(a: *BhvSentimentResult, b: *BhvSentimentResult): i64 {
+    var x: f32 = a.valence;
+    var y: f32 = b.valence;
+    if (x != y) { return 0; }
+    x = a.confidence;
+    y = b.confidence;
+    if (x != y) { return 0; }
+    var n = bhv_sentiment_result_emotion_count(a);
+    if (n != bhv_sentiment_result_emotion_count(b)) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var p: *BhvMoodResponse = bhv_sentiment_result_emotion(a, k);
+        var q: *BhvMoodResponse = bhv_sentiment_result_emotion(b, k);
+        x = p.intensity;
+        y = q.intensity;
+        if (p.emotion != q.emotion || x != y) { return 0; }
+        k = k + 1;
+    }
+    var ka: *BhvArray = _bhv_sentiment_result_matched_keywords_at(a);
+    return _bhv_keywords_eq(ka, _bhv_sentiment_result_matched_keywords_at(b));
+}
+
+# ── analysis ──
+
+# `add_emotion` (sentiment.rs:605): an emotion already in the list takes `(old + x).clamp(-1, 1)`; a new one is
+# appended clamped. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn _bhv_sentiment_add(a: *BhvArray, emotion, x: f32): i64 {
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var k = 0;
+    while (k < a.len) {
+        var p: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
+        if (p.emotion == emotion) {
+            var old: f32 = p.intensity;
+            var sum: f32 = old + x;
+            var c: f32 = _bhv_clamp(sum, lo, hi);
+            p.intensity = c;
+            return BHV_ERR_NONE;
+        }
+        k = k + 1;
+    }
+    var d: f32 = _bhv_clamp(x, lo, hi);
+    return _bhv_sentiment_push_pair(a, emotion, d);
+}
+
+# Appends the pair (emotion, x) to the list. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn _bhv_sentiment_push_pair(a: *BhvArray, emotion, x: f32): i64 {
+    var r: BhvMoodResponse;
+    r.emotion = emotion;
+    r.intensity = x;
+    return _bhv_arr_push(a, &r);
+}
+
+# `analyze_fragment` (sentiment.rs:382) of the n bytes at p, UTF-8 and lowercased already, with the config's extras (0
+# for none), into *out, a result that found nothing until now. Token by token: one with no alphanumeric char only ends
+# the negation's scope, when it holds punctuation that does; a negator opens the scope, for
+# BHV_SENTIMENT_NEGATION_WINDOW words that are no keyword; an intensity modifier waits for the next content word; any
+# other word scores the modifier, its sign flipped under negation, in each lexicon that holds it, and a keyword uses
+# the negation up. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out part filled, the caller's to drop.
+fn _bhv_sentiment_fragment(p, n, cfg: *BhvSentimentConfig, out: *BhvSentimentResult): i64 {
+    var tk: i64[3];
+    var es: *BhvArray = _bhv_sentiment_result_emotions_at(out);
+    var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(out);
+    var ar: *BhvArena = _bhv_sentiment_result_texts_at(out);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var share: f32 = f32_from(0.3);
+    var pos: f32 = f32_from(0.0);
+    var neg: f32 = f32_from(0.0);
+    var modifier: f32 = f32_from(1.0);
+    var negated = 0;
+    var budget = 0;
+    var words = 0;
+    var e = BHV_ERR_NONE;
+    var i = _bhv_token_next(p, n, 0, &tk);
+    while (i >= 0 && e == BHV_ERR_NONE) {
+        if (words < 4294967295) { words = words + 1; }
+        var w = p + tk[0];
+        var m = tk[1];
+        var brk = tk[2];
+        i = _bhv_token_next(p, n, i, &tk);
+        var bits = 0;
+        var s = _bhv_word_find(w, m);
+        if (s >= 0) { bits = _bhv_word_bits[s]; }
+        if (m == 0) {
+            if (brk == 1) {
+                negated = 0;
+                modifier = one;
+            }
+        } elif ((bits & _BHV_WORD_NEGATOR) != 0 || _bhv_word_contracted(w, m) == 1) {
+            negated = 1 - brk;
+            budget = BHV_SENTIMENT_NEGATION_WINDOW;
+            if (brk == 1) { modifier = one; }
+        } elif (bits >= _BHV_WORD_INTENSIFIER) {
+            modifier = _bhv_intensity[bits / _BHV_WORD_INTENSIFIER - 1];
+            if (brk == 1) {
+                modifier = one;
+                negated = 0;
+            }
+        } else {
+            if (cfg != 0) { bits = bits | _bhv_config_bits(cfg, w, m); }
+            if (bits != 0) {
+                # Rust scores `weight = modifier * sign` (a modifier is above 0): its magnitude goes to one side or the
+                # other, its sign to the emotions.
+                var weight: f32 = modifier;
+                if (negated == 1) { weight = -modifier; }
+                var part: f32 = share * weight;
+                if ((bits & 1) != 0) {
+                    if (negated == 0) {
+                        pos = pos + modifier;
+                    } else {
+                        neg = neg + modifier;
+                    }
+                    e = _bhv_keyword_push(ks, ar, w, m);
+                }
+                if ((bits & 2) != 0 && e == BHV_ERR_NONE) {
+                    if (negated == 0) {
+                        neg = neg + modifier;
+                    } else {
+                        pos = pos + modifier;
+                    }
+                    e = _bhv_keyword_push(ks, ar, w, m);
+                }
+                if ((bits & 4) != 0 && e == BHV_ERR_NONE) { e = _bhv_sentiment_add(es, BHV_EMOTION_TRUST, part); }
+                if ((bits & 8) != 0 && e == BHV_ERR_NONE) { e = _bhv_sentiment_add(es, BHV_EMOTION_INTEREST, part); }
+                if ((bits & 16) != 0 && e == BHV_ERR_NONE) {
+                    e = _bhv_sentiment_add(es, BHV_EMOTION_FRUSTRATION, part);
+                }
+            }
+            if (bits != 0 || budget == 0 || brk == 1) { negated = 0; }
+            if (bits == 0 && budget > 0) { budget = budget - 1; }
+            modifier = one;
+        }
+    }
+    if (e != BHV_ERR_NONE) { return e; }
+    if (words < 1) { words = 1; }
+    var count: f32 = _bhv_of_int(words);
+    var pr: f32 = pos / count;
+    var nr: f32 = neg / count;
+    var diff: f32 = pr - nr;
+    var lo: f32 = f32_from(-1.0);
+    var v: f32 = _bhv_clamp(diff, lo, one);
+    out.valence = v;
+    var av: f32 = _bhv_abs(v);
+    if (av > f32_from(0.1)) {
+        e = _bhv_sentiment_add(es, BHV_EMOTION_JOY, v);
+        if (e != BHV_ERR_NONE) { return e; }
+    }
+    var total: f32 = pos + neg;
+    var c: f32 = zero;
+    if (total >= BHV_CORE_EPSILON) {
+        var density: f32 = total / count;
+        var capped: f32 = _bhv_min(density, one);
+        c = capped * f32_from(0.8) + f32_from(0.2);
+    }
+    out.confidence = c;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `analyze(text)` (sentiment.rs:369) of the n bytes at p, with the built-in lexicons, into *out, a new result.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_analyze(out: *BhvSentimentResult, p, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("analyze", 7);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return bhv_analyze_with_config(out, p, n, 0);
+}
+
+# Rust's `analyze_with_config(text, &config)` (sentiment.rs:376): bhv_analyze with the config's extra words too; a
+# null cfg is the default config.
+fn bhv_analyze_with_config(out: *BhvSentimentResult, p, n, cfg: *BhvSentimentConfig): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("analyze_with_config", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ln[8];
+    var q, slot = _bhv_lower_scratch(p, n, &ln);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var r: BhvSentimentResult;
+    bhv_sentiment_result_new(&r);
+    var e = _bhv_sentiment_fragment(q, load64(&ln), cfg, &r);
+    _bhv_scratch_give(q, slot);
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_result_drop(&r);
+        return e;
+    }
+    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    return BHV_ERR_NONE;
+}
+
+# ── sentences ──
+
+# Gives back the sentence's text and its sentiment; it can be dropped again. Returns 0.
+fn bhv_sentence_result_drop(s: *BhvSentenceResult): i64 {
+    _bhv_own_free(s.text);
+    s.text = &_bhv_empty_text;
+    s.text_len = 0;
+    return bhv_sentiment_result_drop(_bhv_sentence_result_sentiment_at(s));
+}
+
+# Rust's `sentence.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_sentence_result_clone(out: *BhvSentenceResult, src: *BhvSentenceResult): i64 {
+    var nl[8];
+    var q = _bhv_own_text(src.text, src.text_len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var r: *BhvSentimentResult = _bhv_sentence_result_sentiment_at(src);
+    var e = bhv_sentiment_result_clone(_bhv_sentence_result_sentiment_at(out), r);
+    if (e != BHV_ERR_NONE) {
+        _bhv_own_free(q);
+        return e;
+    }
+    out.text = q;
+    out.text_len = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
+# Rust's derived `a == b`: the same text and sentiment. 1 or 0.
+#must_use
+fn bhv_sentence_result_eq(a: *BhvSentenceResult, b: *BhvSentenceResult): i64 {
+    if (a.text_len != b.text_len || _bhv_bytes_eq(a.text, b.text, a.text_len) == 0) { return 0; }
+    return bhv_sentiment_result_eq(_bhv_sentence_result_sentiment_at(a), _bhv_sentence_result_sentiment_at(b));
+}
+
+# A document with an aggregate that found nothing and no sentence. Allocates nothing. Returns 0.
+fn bhv_document_result_new(out: *BhvDocumentResult): i64 {
+    bhv_sentiment_result_new(_bhv_document_result_aggregate_at(out));
+    return _bhv_arr_init(_bhv_document_result_sentences_at(out), sizeof(BhvSentenceResult));
+}
+
+# Gives back the aggregate and every sentence; the document can be dropped again. Returns 0.
+fn bhv_document_result_drop(d: *BhvDocumentResult): i64 {
+    bhv_sentiment_result_drop(_bhv_document_result_aggregate_at(d));
+    var a: *BhvArray = _bhv_document_result_sentences_at(d);
+    var k = 0;
+    while (k < a.len) {
+        bhv_sentence_result_drop(_bhv_sentence_result_at(a.data, k));
+        k = k + 1;
+    }
+    return _bhv_arr_drop(a);
+}
+
+# Rust's `document.sentences.len()`.
+#must_use
+fn bhv_document_result_sentence_count(d: *BhvDocumentResult): i64 {
+    var a: *BhvArray = _bhv_document_result_sentences_at(d);
+    return a.len;
+}
+
+# Rust's `&document.sentences[i]`: its address (0 ≤ i < the count), or 0 for any other i.
+#must_use
+fn bhv_document_result_sentence(d: *BhvDocumentResult, i): *BhvSentenceResult {
+    var a: *BhvArray = _bhv_document_result_sentences_at(d);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_sentence_result_at(a.data, i);
+}
+
+# Rust's `document.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_document_result_clone(out: *BhvDocumentResult, src: *BhvDocumentResult): i64 {
+    var d: BhvDocumentResult;
+    bhv_document_result_new(&d);
+    var a: *BhvArray = _bhv_document_result_sentences_at(src);
+    var b: *BhvArray = _bhv_document_result_sentences_at(&d);
+    var ag: *BhvSentimentResult = _bhv_document_result_aggregate_at(&d);
+    var e = bhv_sentiment_result_clone(ag, _bhv_document_result_aggregate_at(src));
+    if (e == BHV_ERR_NONE) { e = _bhv_arr_reserve(b, a.len); }
+    var k = 0;
+    while (k < a.len && e == BHV_ERR_NONE) {
+        e = bhv_sentence_result_clone(_bhv_sentence_result_at(b.data, k), _bhv_sentence_result_at(a.data, k));
+        if (e == BHV_ERR_NONE) { b.len = k + 1; }
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_document_result_drop(&d);
+        return e;
+    }
+    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    return BHV_ERR_NONE;
+}
+
+# Rust's derived `a == b`: the same aggregate and the same sentences in the same order. 1 or 0.
+#must_use
+fn bhv_document_result_eq(a: *BhvDocumentResult, b: *BhvDocumentResult): i64 {
+    var n = bhv_document_result_sentence_count(a);
+    if (n != bhv_document_result_sentence_count(b)) { return 0; }
+    var ra: *BhvSentimentResult = _bhv_document_result_aggregate_at(a);
+    if (bhv_sentiment_result_eq(ra, _bhv_document_result_aggregate_at(b)) == 0) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var sa: *BhvSentenceResult = bhv_document_result_sentence(a, k);
+        if (bhv_sentence_result_eq(sa, bhv_document_result_sentence(b, k)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Rust's `analyze_sentences(text)` (sentiment.rs:516) of the n bytes at p, with the built-in lexicons, into *out, a new
+# document. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_analyze_sentences(out: *BhvDocumentResult, p, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("analyze_sentences", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return bhv_analyze_sentences_with_config(out, p, n, 0);
+}
+
+# Rust's `analyze_sentences_with_config(text, &config)` (sentiment.rs:523): the lowercased text split after each `.`,
+# `!` and `?`, each piece that is not blank analyzed alone, and their aggregate: the mean valence, confidence and
+# emotion intensities over the sentences, and all of their keywords. A text with no sentence has the whole text's
+# analysis as its aggregate. A null cfg is the default config. As bhv_analyze_sentences otherwise.
+fn bhv_analyze_sentences_with_config(out: *BhvDocumentResult, p, n, cfg: *BhvSentimentConfig): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("analyze_sentences_with_config", 29);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ln[8];
+    var d: BhvDocumentResult;
+    bhv_document_result_new(&d);
+    var q, slot = _bhv_lower_scratch(p, n, &ln);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var e = _bhv_sentiment_sentences(&d, q, load64(&ln), cfg);
+    _bhv_scratch_give(q, slot);
+    if (e == BHV_ERR_NONE) {
+        if (bhv_document_result_sentence_count(&d) == 0) {
+            e = bhv_analyze_with_config(_bhv_document_result_aggregate_at(&d), p, n, cfg);
+        } else {
+            e = _bhv_sentiment_aggregate(&d);
+        }
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_document_result_drop(&d);
+        return e;
+    }
+    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    return BHV_ERR_NONE;
+}
+
+# Analyzes each sentence of the n bytes of lowercased UTF-8 at p into *d's sentences. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the list part filled, the caller's to drop.
+fn _bhv_sentiment_sentences(d: *BhvDocumentResult, p, n, cfg: *BhvSentimentConfig): i64 {
+    var sw: i64[2];
+    var nl[8];
+    var a: *BhvArray = _bhv_document_result_sentences_at(d);
+    var i = _bhv_sentence_next(p, n, 0, &sw);
+    while (i >= 0) {
+        if (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+        var s: *BhvSentenceResult = _bhv_sentence_result_at(a.data, a.len);
+        var t = _bhv_own_text(p + sw[0], sw[1], &nl);
+        if (t == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+        s.text = t;
+        s.text_len = load64(&nl);
+        var r: *BhvSentimentResult = _bhv_sentence_result_sentiment_at(s);
+        bhv_sentiment_result_new(r);
+        a.len = a.len + 1;
+        var e = _bhv_sentiment_fragment(p + sw[0], sw[1], cfg, r);
+        if (e != BHV_ERR_NONE) { return e; }
+        i = _bhv_sentence_next(p, n, i, &sw);
+    }
+    return BHV_ERR_NONE;
+}
+
+# Fills *d's aggregate from its sentences (at least one): sums in order from 0.0 (an emotion's from its first value,
+# unclamped), each over the number of sentences and clamped. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the aggregate
+# part filled, the caller's to drop.
+fn _bhv_sentiment_aggregate(d: *BhvDocumentResult): i64 {
+    var g: *BhvSentimentResult = _bhv_document_result_aggregate_at(d);
+    var es: *BhvArray = _bhv_sentiment_result_emotions_at(g);
+    var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(g);
+    var ar: *BhvArena = _bhv_sentiment_result_texts_at(g);
+    var tv: f32 = f32_from(0.0);
+    var tc: f32 = f32_from(0.0);
+    var n = bhv_document_result_sentence_count(d);
+    var k = 0;
+    while (k < n) {
+        var s: *BhvSentenceResult = bhv_document_result_sentence(d, k);
+        var r: *BhvSentimentResult = _bhv_sentence_result_sentiment_at(s);
+        var v: f32 = r.valence;
+        var c: f32 = r.confidence;
+        tv = tv + v;
+        tc = tc + c;
+        var i = 0;
+        while (i < bhv_sentiment_result_emotion_count(r)) {
+            var p: *BhvMoodResponse = bhv_sentiment_result_emotion(r, i);
+            var x: f32 = p.intensity;
+            var at = 0;
+            var found = 0;
+            while (at < es.len && found == 0) {
+                var o: *BhvMoodResponse = _bhv_mood_response_at(es.data, at);
+                if (o.emotion == p.emotion) {
+                    var old: f32 = o.intensity;
+                    var sum: f32 = old + x;
+                    o.intensity = sum;
+                    found = 1;
+                }
+                at = at + 1;
+            }
+            if (found == 0 && _bhv_sentiment_push_pair(es, p.emotion, x) != BHV_ERR_NONE) {
+                return BHV_ERR_OUT_OF_MEMORY;
+            }
+            i = i + 1;
+        }
+        if (_bhv_keywords_extend(ks, ar, _bhv_sentiment_result_matched_keywords_at(r)) != BHV_ERR_NONE) {
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    var count: f32 = _bhv_of_int(n);
+    var zero: f32 = f32_from(0.0);
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var mv: f32 = tv / count;
+    var mc: f32 = tc / count;
+    var cv: f32 = _bhv_clamp(mv, lo, hi);
+    var cc: f32 = _bhv_clamp(mc, zero, hi);
+    g.valence = cv;
+    g.confidence = cc;
+    k = 0;
+    while (k < es.len) {
+        var q: *BhvMoodResponse = _bhv_mood_response_at(es.data, k);
+        var y: f32 = q.intensity;
+        var m: f32 = y / count;
+        var cm: f32 = _bhv_clamp(m, lo, hi);
+        q.intensity = cm;
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# ── JSON ──
+
+# Rust's `serde_json::to_string(&result)`:
+# `{"valence":0.5,"confidence":0.6,"emotions":[["Joy",0.5]],"matched_keywords":["good"]}`. Returns the whole length.
+fn bhv_sentiment_result_to_json(sb, r: *BhvSentimentResult): i64 {
+    var v: f32 = r.valence;
+    var c: f32 = r.confidence;
+    var w = _bhv_sb_fit(sb, "{\"valence\":", 11);
+    w = w + _bhv_jw_num(sb, v);
+    w = w + _bhv_sb_fit(sb, ",\"confidence\":", 14);
+    w = w + _bhv_jw_num(sb, c);
+    w = w + _bhv_sb_fit(sb, ",\"emotions\":", 12);
+    w = w + _bhv_jw_emotion_pairs(sb, _bhv_sentiment_result_emotions_at(r));
+    w = w + _bhv_sb_fit(sb, ",\"matched_keywords\":", 20);
+    w = w + _bhv_jw_keywords(sb, _bhv_sentiment_result_matched_keywords_at(r));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::to_string(&sentence)`: `{"text":…,"sentiment":{…}}`. Returns the whole length.
+fn bhv_sentence_result_to_json(sb, s: *BhvSentenceResult): i64 {
+    var w = _bhv_sb_fit(sb, "{\"text\":", 8);
+    w = w + _bhv_jw_str(sb, s.text, s.text_len);
+    w = w + _bhv_sb_fit(sb, ",\"sentiment\":", 13);
+    w = w + bhv_sentiment_result_to_json(sb, _bhv_sentence_result_sentiment_at(s));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::to_string(&document)`: `{"aggregate":{…},"sentences":[…]}`. Returns the whole length.
+fn bhv_document_result_to_json(sb, d: *BhvDocumentResult): i64 {
+    var w = _bhv_sb_fit(sb, "{\"aggregate\":", 13);
+    w = w + bhv_sentiment_result_to_json(sb, _bhv_document_result_aggregate_at(d));
+    w = w + _bhv_sb_fit(sb, ",\"sentences\":[", 14);
+    var k = 0;
+    while (k < bhv_document_result_sentence_count(d)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_sentence_result_to_json(sb, bhv_document_result_sentence(d, k));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# A SentimentResult node as serde's derive reads it (all four fields required, each value as it is) into *out, a
+# result that found nothing until now. BHV_ERR_NONE, or an error's code with *out part filled, the caller's to drop.
+fn _bhv_jr_sentiment_result(doc, v, out: *BhvSentimentResult): i64 {
+    var slots[32];
+    var xb: f32[2];
+    var yb: f32[2];
+    var names = "valence\0confidence\0emotions\0matched_keywords\0";
+    if (_bhv_jr_struct(v, names, 4, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &yb) == 0) { return BHV_ERR_DESERIALIZE; }
+    var x: f32 = xb[0];
+    var y: f32 = yb[0];
+    out.valence = x;
+    out.confidence = y;
+    var e = _bhv_jr_emotion_pairs(doc, load64(&slots + 16), _bhv_sentiment_result_emotions_at(out));
+    if (e != BHV_ERR_NONE) { return e; }
+    var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(out);
+    return _bhv_jr_keywords(load64(&slots + 24), ks, _bhv_sentiment_result_texts_at(out));
+}
+
+# A SentenceResult node into *out, whose text is the empty one and whose sentiment found nothing until now.
+# BHV_ERR_NONE, or an error's code with *out part filled, the caller's to drop.
+fn _bhv_jr_sentence_result(doc, v, out: *BhvSentenceResult): i64 {
+    var slots[16];
+    var tp[8];
+    var tn[8];
+    var nl[8];
+    if (_bhv_jr_struct(v, "text\0sentiment\0", 2, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &tp, &tn) == 0) { return BHV_ERR_DESERIALIZE; }
+    var q = _bhv_own_text(load64(&tp), load64(&tn), &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.text = q;
+    out.text_len = load64(&nl);
+    return _bhv_jr_sentiment_result(doc, load64(&slots + 8), _bhv_sentence_result_sentiment_at(out));
+}
+
+# A DocumentResult node into *out, a document with no sentence until now. BHV_ERR_NONE, or an error's code with *out
+# part filled, the caller's to drop.
+fn _bhv_jr_document_result(doc, v, out: *BhvDocumentResult): i64 {
+    var slots[16];
+    if (_bhv_jr_struct(v, "aggregate\0sentences\0", 2, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    var e = _bhv_jr_sentiment_result(doc, load64(&slots), _bhv_document_result_aggregate_at(out));
+    if (e != BHV_ERR_NONE) { return e; }
+    var ss = load64(&slots + 8);
+    var n = _bhv_jr_len(ss);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    var a: *BhvArray = _bhv_document_result_sentences_at(out);
+    if (_bhv_arr_reserve(a, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < n) {
+        var s: *BhvSentenceResult = _bhv_sentence_result_at(a.data, k);
+        s.text = &_bhv_empty_text;
+        s.text_len = 0;
+        bhv_sentiment_result_new(_bhv_sentence_result_sentiment_at(s));
+        a.len = k + 1;
+        e = _bhv_jr_sentence_result(doc, bayan_json_v_arr_get(ss, k), s);
+        if (e != BHV_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<SentimentResult>(text)`. Ok(0) with *out a new result; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_sentiment_result_from_json(text, len, out: *BhvSentimentResult): Result {
+    var doc[_BHV_JSON_DOC];
+    var r: BhvSentimentResult;
+    bhv_sentiment_result_new(&r);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_sentiment_result(&doc, _bhv_json_root(&doc), &r); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_sentiment_result_drop(&r);
+        return Err(e);
+    }
+    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    return Ok(0);
+}
+
+# Rust's `serde_json::from_str::<SentenceResult>(text)`, as bhv_sentiment_result_from_json reads a result.
+fn bhv_sentence_result_from_json(text, len, out: *BhvSentenceResult): Result {
+    var doc[_BHV_JSON_DOC];
+    var s: BhvSentenceResult;
+    s.text = &_bhv_empty_text;
+    s.text_len = 0;
+    bhv_sentiment_result_new(_bhv_sentence_result_sentiment_at(&s));
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_sentence_result(&doc, _bhv_json_root(&doc), &s); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_sentence_result_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_bytes(out, &s, sizeof(BhvSentenceResult));
+    return Ok(0);
+}
+
+# Rust's `serde_json::from_str::<DocumentResult>(text)`, as bhv_sentiment_result_from_json reads a result.
+fn bhv_document_result_from_json(text, len, out: *BhvDocumentResult): Result {
+    var doc[_BHV_JSON_DOC];
+    var d: BhvDocumentResult;
+    bhv_document_result_new(&d);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_document_result(&doc, _bhv_json_root(&doc), &d); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_document_result_drop(&d);
+        return Err(e);
+    }
+    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    return Ok(0);
+}
