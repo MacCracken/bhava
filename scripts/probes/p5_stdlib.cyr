@@ -1,0 +1,541 @@
+# Probe 5, its M0 half (port plan §5 step 9, D10; ADR 014's Context table and Text 5): the stdlib's Unicode at the pin,
+# cyrius 6.7.18's lib/unicode (Unicode 17.0.0: casefold.cyr, categories.cyr and the decoder in _decode.cyr), against
+# Rust 1.100's text as scripts/oracle/text_ref.py models it (Unicode 18.0.0). The stdlib is an implementation of its
+# own, from its own tables, so P5 cross-checks text_ref against it: where the two agree, each confirms the other; where
+# they depart, scripts/probes/p5_stdlib.py records why. bhava's generated tables (src/ucd.cyr) and text.cyr's
+# lowercase are swept at M1b, with those modules; this probe builds no module and reads no bhava file.
+#
+# The default build (the gate's, through scripts/probes/run.sh) prints:
+#   P5-01  str_lower_unicode on ADR 014's strings and on the byte-length changes: the stdlib's bytes, then Rust's
+#          str::to_lowercase of the same text (U+0130's SpecialCasing row, Final_Sigma in its contexts, a lowercase
+#          that grows from 2 to 3 bytes or shrinks from 3 to 1, ß and ASCII);
+#   P5-02  unicode_fold, ADR 014's rejected alternative, then Rust's char::to_lowercase: ß, ς and İ;
+#   P5-03  the decoder str_lower_unicode reads with (_uc_decode_utf8, reached through str_lower_unicode only), on
+#          ill-formed bytes, then Rust's String::from_utf8_lossy followed by to_lowercase. 2.1.0's &str cannot hold
+#          such bytes; Rust's side is the lossy reading ADR 009 row 15 leaves open for M1b, labelled `rust lossy`.
+#          .10 and .11 are input whose replacements outgrow str_lower_unicode's buffer of 2n + 8 bytes (below);
+#   P5-04  every code point where unicode_to_lower departs from Rust's char::to_lowercase, with the stdlib's answer
+#          and its unicode_category, then Rust's lowercase;
+#   P5-05  every range where unicode_category's Nd, Nl or No departs from Rust's is_numeric, with the categories the
+#          stdlib gives there and at the code point on each side of it, then Rust's answer over the whole range and on
+#          each side. A side agrees (it is N in both or in neither), so each range is maximal; where the sides are not
+#          Cn (P5-05.01 and .02) they are a control: a count that read one code point for all would change them.
+# -D P5_ALL (by hand; a `clean` fact in p5_stdlib.compile, so the gate builds it for x86_64 ELF and never runs it) adds
+# the sweep of every code point, 0 to U+10FFFF (1,114,112, the 2,048 surrogates included), which shows that P5-04 and
+# P5-05 list every departure:
+#   P5-06  unicode_to_lower as runs: each code point it maps elsewhere joins the run before it when it lowercases by
+#          the run's delta and lies 1 or 2 past the run's last (the run's step, fixed by its second code point);
+#   P5-07  unicode_category in Nd, Nl or No, as ranges of consecutive code points;
+#   P5-08  the counts: code points and scalar values swept, code points mapped, runs, N code points and ranges, and the
+#          surrogates' answers (no Rust char is a surrogate, so the reference records the stdlib's own: none mapped,
+#          every one Cs).
+#
+#   bash scripts/probes/run.sh p5                       # the default build on three targets, against p5_stdlib.py
+#   python3 -I -B scripts/probes/p5_stdlib.py --all > build/probes/p5-all.ref
+#   cyrius build -D P5_ALL scripts/probes/p5_stdlib.cyr build/probes/p5-all
+#   ./build/probes/p5-all | cmp - build/probes/p5-all.ref                     # from the repository root; then
+#   cyrius build --aarch64 -D P5_ALL scripts/probes/p5_stdlib.cyr build/probes/p5-all-aarch64
+#   qemu-aarch64 ./build/probes/p5-all-aarch64 | cmp - build/probes/p5-all.ref
+#   cyrius build --win -D P5_ALL scripts/probes/p5_stdlib.cyr build/probes/p5-all.exe
+#   wine ./build/probes/p5-all.exe | tr -d '\r' | cmp - build/probes/p5-all.ref
+# Its runs are recorded in docs/development/port-parity.md §14.12.
+#
+# The buffer (P5-03.10, .11). str_lower_unicode (lib/unicode/casefold.cyr:200) allocates 2n + 8 bytes for n bytes of
+# input, rounded up to 8 by alloc, then 8 bytes for the decoder's out-slot, then, after the loop, the result's 16-byte
+# Str header. The decoder gives U+FFFD, 3 bytes, for each byte it cannot read, so such input writes up to 3n bytes.
+# Once the bytes written before a step run past the buffer, that step's decode writes its word into the out-slot, over
+# bytes already written, so U+FFFD's word (FD FF 00 00 ..., little-endian) stays in the output wherever no later step's
+# bytes cover it; and once they run past the out-slot, the header is allocated inside the output and overwrites it.
+# .10 is "Здравствуйте" in Windows-1251, 12 bytes from 0xC0 up, each a lead byte with no continuation
+# after it. .11 is 23 bytes 80: 2n + 8 = 54 is rounded up to 56, so its first departure, at 56 and not 54, holds
+# alloc's rounding; it prints where its output first departs from Rust's lossy text and whether the result's own
+# header lies inside its bytes, never an address.
+#
+# lib/unicode is in lib/ because the siblings' bundles reach it (lib/jantu.cyr includes it, and so does lib/bayan.cyr,
+# a stdlib leaf the siblings vendor), and cyrius.lock pins each of its files; it is outside bhava's [deps] stdlib
+# until bayan joins it with json.cyr at M1b. So the probe includes the two files it calls directly, and its build
+# prints cyrius's note about files outside the declared footprint (a note, not a warning). Only public names are
+# called: str_lower_unicode, unicode_to_lower, unicode_fold, unicode_category, and GC_ND, GC_NL, GC_NO and GC_CS. Each
+# line is sent with one write; every target prints the same lines.
+#
+# A pin move past 6.7.18 will likely change lib/unicode (a newer Unicode, full lowercase, a stricter decoder, the buffer
+# fixed: L3), and this probe then fails by design. Review the diff first, update L3's record (plan §10) with it, then
+# re-record p5_stdlib.py's departures and run P5_ALL on the three targets; never edit the departures only to make it
+# pass.
+
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/categories.cyr"
+
+# The line being built (one write a line), and input bytes decoded from hex (64: _bhv_p5_unhex's bound; change both).
+var BHV_P5_LINE: u8[512];
+var BHV_P5_LEN = 0;
+var BHV_P5_BYTES: u8[64];
+
+# Appends the byte c; past 500 bytes the line is cut (its comparison then fails), never overflowed.
+fn _bhv_p5_byte(c): i64 {
+    if (BHV_P5_LEN >= 500) { return 0; }
+    store8(&BHV_P5_LINE + BHV_P5_LEN, c);
+    BHV_P5_LEN = BHV_P5_LEN + 1;
+    return 0;
+}
+
+# Appends the NUL-terminated text s.
+fn _bhv_p5_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        _bhv_p5_byte(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends the nd low hex digits of v, uppercase.
+fn _bhv_p5_hex(v, nd): i64 {
+    var k = nd - 1;
+    while (k >= 0) {
+        var d = (v >> (k * 4)) & 0xF;
+        var c = 48 + d;
+        if (d >= 10) { c = 55 + d; }
+        _bhv_p5_byte(c);
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends v in signed decimal.
+fn _bhv_p5_int(v): i64 {
+    var buf[24];
+    var i = 0;
+    var n = v;
+    if (n < 0) {
+        _bhv_p5_byte(45);
+        n = 0 - n;
+    }
+    if (n == 0) { _bhv_p5_byte(48); }
+    while (n > 0) {
+        store8(&buf + i, 48 + (n % 10));
+        n = n / 10;
+        i = i + 1;
+    }
+    while (i > 0) {
+        i = i - 1;
+        _bhv_p5_byte(load8(&buf + i));
+    }
+    return 0;
+}
+
+# Appends a code point in Unicode's U+ form without the U+: 4 to 6 hex digits.
+fn _bhv_p5_cp(cp): i64 {
+    if (cp > 0xFFFFF) { return _bhv_p5_hex(cp, 6); }
+    if (cp > 0xFFFF) { return _bhv_p5_hex(cp, 5); }
+    return _bhv_p5_hex(cp, 4);
+}
+
+# Starts the line `P5-0<g>.<n> `, n in nd digits.
+fn _bhv_p5_open(g, n, nd): i64 {
+    BHV_P5_LEN = 0;
+    _bhv_p5_put("P5-0");
+    _bhv_p5_int(g);
+    _bhv_p5_byte(46);
+    var k = nd - 1;
+    var p = 1;
+    while (k > 0) {
+        p = p * 10;
+        k = k - 1;
+    }
+    while (p > 0) {
+        _bhv_p5_byte(48 + ((n / p) % 10));
+        p = p / 10;
+    }
+    _bhv_p5_byte(32);
+    return 0;
+}
+
+# Ends the line and sends it with one write.
+fn _bhv_p5_close(): i64 {
+    store8(&BHV_P5_LINE + BHV_P5_LEN, 10);
+    file_write(STDOUT, &BHV_P5_LINE, BHV_P5_LEN + 1);
+    return 0;
+}
+
+# The value of the uppercase hex digit c.
+fn _bhv_p5_digit(c): i64 {
+    if (c >= 65) { return c - 55; }
+    return c - 48;
+}
+
+# Decodes the uppercase hex text h into BHV_P5_BYTES; returns the byte count. It stops at 64 bytes, the buffer's
+# size, and at a lone last digit: the stdlib then reads less than the line prints, and its comparison fails.
+fn _bhv_p5_unhex(h): i64 {
+    var n = 0;
+    while (n < 64) {
+        if (load8(h + 2 * n) == 0) { return n; }
+        if (load8(h + 2 * n + 1) == 0) { return n; }
+        var b = (_bhv_p5_digit(load8(h + 2 * n)) << 4) | _bhv_p5_digit(load8(h + 2 * n + 1));
+        store8(&BHV_P5_BYTES + n, b);
+        n = n + 1;
+    }
+    return n;
+}
+
+# Appends the n bytes at p as uppercase hex.
+fn _bhv_p5_hexbytes(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        _bhv_p5_hex(load8(p + i), 2);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The line `P5-0<g>.<n> str_lower_unicode <h> = <the stdlib's bytes>; <label> <rust>`: str_lower_unicode of the bytes
+# whose hex is h, then Rust's answer, rust, as written in the call (p5_stdlib.py computes it from text_ref).
+fn _bhv_p5_lower(g, n, h, label, rust): i64 {
+    var len = _bhv_p5_unhex(h);
+    var out = str_lower_unicode(str_new(&BHV_P5_BYTES, len));
+    _bhv_p5_open(g, n, 2);
+    _bhv_p5_put("str_lower_unicode ");
+    _bhv_p5_put(h);
+    _bhv_p5_put(" = ");
+    _bhv_p5_hexbytes(str_data(out), str_len(out));
+    _bhv_p5_put("; ");
+    _bhv_p5_put(label);
+    _bhv_p5_byte(32);
+    _bhv_p5_put(rust);
+    return _bhv_p5_close();
+}
+
+# P5-02.n: unicode_fold of cp, then Rust's char::to_lowercase of it, rust.
+fn _bhv_p5_fold(n, cp, rust): i64 {
+    var buf[32];
+    var k = unicode_fold(cp, &buf, 3);
+    _bhv_p5_open(2, n, 2);
+    _bhv_p5_put("unicode_fold ");
+    _bhv_p5_cp(cp);
+    _bhv_p5_put(" =");
+    var i = 0;
+    while (i < k) {
+        _bhv_p5_byte(32);
+        _bhv_p5_cp(load64(&buf + 8 * i));
+        i = i + 1;
+    }
+    _bhv_p5_put("; rust ");
+    _bhv_p5_put(rust);
+    return _bhv_p5_close();
+}
+
+# P5-03.n: str_lower_unicode of `count` bytes b; prints its length in bytes, the first byte where it departs from n
+# U+FFFD (EF BF BD each, Rust's lossy reading; -1 if none), and 1 if the result's Str header lies inside its bytes;
+# then Rust's length, rust.
+fn _bhv_p5_outgrow(n, count, b, rust): i64 {
+    var src = alloc(count + 8);
+    var i = 0;
+    while (i < count) {
+        store8(src + i, b);
+        i = i + 1;
+    }
+    var out = str_lower_unicode(str_new(src, count));
+    var data = str_data(out);
+    var len = str_len(out);
+    var first = -1;
+    var k = len - 1;
+    while (k >= 0) {
+        var want = 0xEF;
+        if (k % 3 == 1) { want = 0xBF; }
+        if (k % 3 == 2) { want = 0xBD; }
+        if (load8(data + k) != want) { first = k; }
+        k = k - 1;
+    }
+    var inside = 0;
+    if (out >= data && out < data + len) { inside = 1; }
+    _bhv_p5_open(3, n, 2);
+    _bhv_p5_put("str_lower_unicode ");
+    _bhv_p5_hex(b, 2);
+    _bhv_p5_put(" x ");
+    _bhv_p5_int(count);
+    _bhv_p5_put(" = ");
+    _bhv_p5_int(len);
+    _bhv_p5_put(" bytes, first unlike rust's at ");
+    _bhv_p5_int(first);
+    _bhv_p5_put(", its Str header inside them ");
+    _bhv_p5_int(inside);
+    _bhv_p5_put("; rust lossy ");
+    _bhv_p5_put(rust);
+    _bhv_p5_put(" bytes");
+    return _bhv_p5_close();
+}
+
+# P5-04.n: unicode_to_lower and unicode_category of cp, then Rust's char::to_lowercase of it, rust.
+fn _bhv_p5_depart(n, cp, rust): i64 {
+    _bhv_p5_open(4, n, 2);
+    _bhv_p5_put("U+");
+    _bhv_p5_cp(cp);
+    _bhv_p5_put(" unicode_to_lower = ");
+    _bhv_p5_cp(unicode_to_lower(cp));
+    _bhv_p5_put(", category ");
+    _bhv_p5_int(unicode_category(cp));
+    _bhv_p5_put("; rust ");
+    _bhv_p5_put(rust);
+    return _bhv_p5_close();
+}
+
+# P5-05.n: the categories unicode_category gives over lo..hi, each in increasing order with the number of code points
+# it gives it to (`29 x 11`), and its categories at lo - 1 and hi + 1, read in the same walk; then Rust's is_numeric
+# over the range and at lo - 1 and hi + 1, rust.
+fn _bhv_p5_ndepart(n, lo, hi, rust): i64 {
+    var counts: i64[32];
+    var c = 0;
+    while (c < 32) {
+        counts[c] = 0;
+        c = c + 1;
+    }
+    var before = -1;
+    var after = -1;
+    var cp = lo - 1;
+    while (cp <= hi + 1) {
+        var k = unicode_category(cp);
+        if (cp == lo - 1) {
+            before = k;
+        } else {
+            if (cp == hi + 1) {
+                after = k;
+            } else {
+                if (k >= 0 && k < 32) { counts[k] = counts[k] + 1; }
+            }
+        }
+        cp = cp + 1;
+    }
+    _bhv_p5_open(5, n, 2);
+    _bhv_p5_put("U+");
+    _bhv_p5_cp(lo);
+    _bhv_p5_put("..U+");
+    _bhv_p5_cp(hi);
+    _bhv_p5_put(" categories =");
+    c = 0;
+    while (c < 32) {
+        if (counts[c] > 0) {
+            _bhv_p5_byte(32);
+            _bhv_p5_int(c);
+            _bhv_p5_put(" x ");
+            _bhv_p5_int(counts[c]);
+        }
+        c = c + 1;
+    }
+    _bhv_p5_put(", beside it U+");
+    _bhv_p5_cp(lo - 1);
+    _bhv_p5_byte(32);
+    _bhv_p5_int(before);
+    _bhv_p5_put(" and U+");
+    _bhv_p5_cp(hi + 1);
+    _bhv_p5_byte(32);
+    _bhv_p5_int(after);
+    _bhv_p5_put("; rust is_numeric ");
+    _bhv_p5_put(rust);
+    return _bhv_p5_close();
+}
+
+# The run being built (P5-06): its first and last code point, delta and step (0 until its second code point), and
+# the runs printed.
+var BHV_P5_RLO = -1;
+var BHV_P5_RHI = 0;
+var BHV_P5_RD = 0;
+var BHV_P5_RSTEP = 0;
+var BHV_P5_RUNS = 0;
+
+# Prints the run being built, if any, as P5-06.n.
+fn _bhv_p5_run_out(): i64 {
+    if (BHV_P5_RLO < 0) { return 0; }
+    BHV_P5_RUNS = BHV_P5_RUNS + 1;
+    _bhv_p5_open(6, BHV_P5_RUNS, 3);
+    _bhv_p5_hex(BHV_P5_RLO, 6);
+    _bhv_p5_put("..");
+    _bhv_p5_hex(BHV_P5_RHI, 6);
+    _bhv_p5_put(" delta ");
+    _bhv_p5_int(BHV_P5_RD);
+    _bhv_p5_put(" step ");
+    if (BHV_P5_RSTEP == 0) { _bhv_p5_int(1); } else { _bhv_p5_int(BHV_P5_RSTEP); }
+    return _bhv_p5_close();
+}
+
+# Adds cp, which lowercases to cp + d, to the runs (greedy, in code point order).
+fn _bhv_p5_run_add(cp, d): i64 {
+    if (BHV_P5_RLO >= 0 && d == BHV_P5_RD) {
+        var gap = cp - BHV_P5_RHI;
+        if (BHV_P5_RSTEP == 0 && (gap == 1 || gap == 2)) {
+            BHV_P5_RHI = cp;
+            BHV_P5_RSTEP = gap;
+            return 0;
+        }
+        if (BHV_P5_RSTEP != 0 && gap == BHV_P5_RSTEP) {
+            BHV_P5_RHI = cp;
+            return 0;
+        }
+    }
+    _bhv_p5_run_out();
+    BHV_P5_RLO = cp;
+    BHV_P5_RHI = cp;
+    BHV_P5_RD = d;
+    BHV_P5_RSTEP = 0;
+    return 0;
+}
+
+# The N ranges printed (P5-07) and their code points.
+var BHV_P5_NRANGES = 0;
+var BHV_P5_NPOINTS = 0;
+
+# Prints lo..hi as P5-07.n.
+fn _bhv_p5_nrange(lo, hi): i64 {
+    BHV_P5_NRANGES = BHV_P5_NRANGES + 1;
+    BHV_P5_NPOINTS = BHV_P5_NPOINTS + hi - lo + 1;
+    _bhv_p5_open(7, BHV_P5_NRANGES, 3);
+    _bhv_p5_hex(lo, 6);
+    _bhv_p5_put("..");
+    _bhv_p5_hex(hi, 6);
+    return _bhv_p5_close();
+}
+
+# P5-08.n: a count, what = v.
+fn _bhv_p5_count(n, what, v): i64 {
+    _bhv_p5_open(8, n, 2);
+    _bhv_p5_put(what);
+    _bhv_p5_put(" = ");
+    _bhv_p5_int(v);
+    return _bhv_p5_close();
+}
+
+# P5-06: unicode_to_lower at every code point, 0 to U+10FFFF, in increasing order; then its counts (P5-08.01 to .04
+# and .07).
+fn _bhv_p5_sweep_lower(): i64 {
+    var cp = 0;
+    var swept = 0;
+    var scalars = 0;
+    var lowered = 0;
+    var sur = 0;
+    while (cp <= 0x10FFFF) {
+        swept = swept + 1;
+        var surrogate = 0;
+        if (cp >= 0xD800 && cp <= 0xDFFF) { surrogate = 1; }
+        if (surrogate == 0) { scalars = scalars + 1; }
+        var l = unicode_to_lower(cp);
+        if (l != cp) {
+            lowered = lowered + 1;
+            if (surrogate == 1) { sur = sur + 1; }
+            _bhv_p5_run_add(cp, l - cp);
+        }
+        cp = cp + 1;
+    }
+    _bhv_p5_run_out();
+    BHV_P5_SWEPT = swept;
+    BHV_P5_SCALARS = scalars;
+    BHV_P5_LOWERED = lowered;
+    BHV_P5_SUR_LOWERED = sur;
+    return 0;
+}
+
+# P5-07: unicode_category in Nd, Nl or No at every code point, 0 to U+10FFFF, as ranges; counts the surrogates whose
+# category is Cs (P5-08.08).
+fn _bhv_p5_sweep_n(): i64 {
+    var cp = 0;
+    var lo = -1;
+    var hi = 0;
+    var cs = 0;
+    while (cp <= 0x10FFFF) {
+        var c = unicode_category(cp);
+        if (cp >= 0xD800 && cp <= 0xDFFF && c == GC_CS) { cs = cs + 1; }
+        if (c == GC_ND || c == GC_NL || c == GC_NO) {
+            if (lo < 0) { lo = cp; }
+            hi = cp;
+        } else {
+            if (lo >= 0) { _bhv_p5_nrange(lo, hi); }
+            lo = -1;
+        }
+        cp = cp + 1;
+    }
+    if (lo >= 0) { _bhv_p5_nrange(lo, hi); }
+    BHV_P5_SUR_CS = cs;
+    return 0;
+}
+
+# What the sweeps counted, for P5-08.
+var BHV_P5_SWEPT = 0;
+var BHV_P5_SCALARS = 0;
+var BHV_P5_LOWERED = 0;
+var BHV_P5_SUR_LOWERED = 0;
+var BHV_P5_SUR_CS = 0;
+
+# P5-06 to P5-08: both sweeps, then the counts.
+fn _bhv_p5_sweep(): i64 {
+    _bhv_p5_sweep_lower();
+    _bhv_p5_sweep_n();
+    _bhv_p5_count(1, "code points swept", BHV_P5_SWEPT);
+    _bhv_p5_count(2, "scalar values among them", BHV_P5_SCALARS);
+    _bhv_p5_count(3, "unicode_to_lower: code points mapped elsewhere", BHV_P5_LOWERED);
+    _bhv_p5_count(4, "unicode_to_lower: runs", BHV_P5_RUNS);
+    _bhv_p5_count(5, "unicode_category Nd, Nl or No: code points", BHV_P5_NPOINTS);
+    _bhv_p5_count(6, "unicode_category Nd, Nl or No: ranges", BHV_P5_NRANGES);
+    _bhv_p5_count(7, "surrogates D800..DFFF: unicode_to_lower maps elsewhere", BHV_P5_SUR_LOWERED);
+    _bhv_p5_count(8, "surrogates D800..DFFF: unicode_category Cs", BHV_P5_SUR_CS);
+    return 0;
+}
+
+# Every group, in order (P5_ALL adds the sweep).
+fn main(): i64 {
+    _bhv_p5_lower(1, 1, "C4B0", "rust", "69CC87");
+    _bhv_p5_lower(1, 2, "CE91CEA3", "rust", "CEB1CF82");
+    _bhv_p5_lower(1, 3, "CEA3", "rust", "CF83");
+    _bhv_p5_lower(1, 4, "CE91CEA320CE91", "rust", "CEB1CF8220CEB1");
+    _bhv_p5_lower(1, 5, "CE91CEA3CE91", "rust", "CEB1CF83CEB1");
+    _bhv_p5_lower(1, 6, "CE91CEA32E", "rust", "CEB1CF822E");
+    _bhv_p5_lower(1, 7, "CAB0CEA3", "rust", "CAB0CF83");
+    _bhv_p5_lower(1, 8, "C8BA", "rust", "E2B1A5");
+    _bhv_p5_lower(1, 9, "E284AA", "rust", "6B");
+    _bhv_p5_lower(1, 10, "E1BA9E", "rust", "C39F");
+    _bhv_p5_lower(1, 11, "C39F", "rust", "C39F");
+    _bhv_p5_lower(1, 12, "48654C4C6F2C20574F524C44", "rust", "68656C6C6F2C20776F726C64");
+    _bhv_p5_fold(1, 0xDF, "00DF");
+    _bhv_p5_fold(2, 0x3C2, "03C2");
+    _bhv_p5_fold(3, 0x130, "0069 0307");
+    _bhv_p5_lower(3, 1, "C080", "rust lossy", "EFBFBDEFBFBD");
+    _bhv_p5_lower(3, 2, "E08080", "rust lossy", "EFBFBDEFBFBDEFBFBD");
+    _bhv_p5_lower(3, 3, "EDA080", "rust lossy", "EFBFBDEFBFBDEFBFBD");
+    _bhv_p5_lower(3, 4, "F4908080", "rust lossy", "EFBFBDEFBFBDEFBFBDEFBFBD");
+    var w = "EFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBDEFBFBD";
+    _bhv_p5_lower(3, 5, "F5808080F6808080F7808080", "rust lossy", w);
+    _bhv_p5_lower(3, 6, "E282", "rust lossy", "EFBFBD");
+    _bhv_p5_lower(3, 7, "E28241", "rust lossy", "EFBFBD61");
+    _bhv_p5_lower(3, 8, "80", "rust lossy", "EFBFBD");
+    _bhv_p5_lower(3, 9, "F8808080", "rust lossy", "EFBFBDEFBFBDEFBFBDEFBFBD");
+    _bhv_p5_lower(3, 10, "C7E4F0E0E2F1F2E2F3E9F2E5", "rust lossy", w);
+    _bhv_p5_outgrow(11, 23, 0x80, "69");
+    _bhv_p5_depart(1, 0x130, "0069 0307");
+    _bhv_p5_depart(2, 0xA7DD, "0277");
+    _bhv_p5_depart(3, 0xA7E2, "027C");
+    _bhv_p5_depart(4, 0xAB6C, "AB4B");
+    _bhv_p5_depart(5, 0xAB6D, "AB4C");
+    _bhv_p5_depart(6, 0x1DF40, "1DF41");
+    _bhv_p5_depart(7, 0x1DF48, "1DF49");
+    _bhv_p5_depart(8, 0x1DF4A, "1DF4B");
+    _bhv_p5_depart(9, 0x1DF4D, "1DF4E");
+    _bhv_p5_depart(10, 0x1DF51, "1DF52");
+    _bhv_p5_depart(11, 0x1DF68, "1DF69");
+    _bhv_p5_depart(12, 0x1DF6A, "1DF6B");
+    _bhv_p5_depart(13, 0x1DF6C, "1DF6D");
+    _bhv_p5_depart(14, 0x1DF6E, "1DF6F");
+    _bhv_p5_depart(15, 0x1DF72, "1DF73");
+    _bhv_p5_depart(16, 0x1DF74, "1DF75");
+    _bhv_p5_depart(17, 0x1DF76, "1DF77");
+    _bhv_p5_depart(18, 0x1DF78, "1DF79");
+    _bhv_p5_depart(19, 0x1DF7A, "1DF7B");
+    _bhv_p5_depart(20, 0x1DF7C, "1DF7D");
+    _bhv_p5_depart(21, 0x1DF7E, "1DF7F");
+    _bhv_p5_ndepart(1, 0x1246F, 0x1246F, "all, beside it true and false");
+    _bhv_p5_ndepart(2, 0x12475, 0x1247F, "all, beside it false and false");
+    _bhv_p5_ndepart(3, 0x12550, 0x12686, "all, beside it false and false");
+    #ifdef P5_ALL
+    _bhv_p5_sweep();
+    #endif
+    return 0;
+}
+
+var BHV_P5_RC = main();
+sys_exit_group(BHV_P5_RC);

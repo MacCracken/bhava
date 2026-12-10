@@ -12,9 +12,76 @@ here and in the CHANGELOG.
 (1,845 ns) is mostly the `Utc::now()` clock read, so its twin is read against `stimulate_at` (plan §9).
 
 **Method for the twins** (from the first twin, M1a). A figure is the minimum of three runs on one core, read against a
-floor (the same loop with no call), and a speedup is an A/B of both forms in one run, alternating.
+floor (the same loop with no call), and a speedup is an A/B of both forms in one run, alternating. P7's record
+(`scripts/p7_cost.py`, `docs/development/port-parity.md` §14.14) applies this method and adds to it: the host checked
+quiet before each run, one pinned CPU, each round started at another row, the minimum of the process medians with a
+5% spread bar; its table gives the primitives', the call sites' and the substrates' per-call floors each twin is read
+against.
 
 Figures are ns per call. "—" is a twin not yet landed.
+
+## P7, the floors (M0 part 3b, bite 3)
+
+P7's record, 2026-12-09 (`scripts/p7_cost.py --record`, run by hand; `docs/development/port-parity.md` §14.14), gives
+the per-call floors the twins are read against. Each row loops over 1,024 arguments built first (the clock over none,
+the parse over one 355-byte text). A figure is ns a call: the minimum over three processes of each process's median
+over 11 rounds. Only two machines give costs: the build host's x86_64 ELF (AMD Ryzen 7 5800H, CPU 10, hpet) and a
+Raspberry Pi 4's aarch64 (CPU 3); PE and qemu carry bits only. The record ran twice, and both verdicts were `re-run`,
+on the builder rows alone: the first refused P7-06.06 on the pi (6.4%, marked), the second P7-06.06 on the pi again
+(5.8%) and P7-06.05 on x86_64 ELF (5.7%). Every other row's spread was within 5% in both, and no figure moved by more
+than 1.0% between them. The table is the first record's; whether the 5% bar holds for the builder rows is the
+maintainer's decision, open. The twins are read against these rows:
+- `apply_decay` against the decay's pow (P7-05.01, .02);
+- `stimulate_at` against the same plus its nudge, and `stimulate` against that plus `clock_epoch_ns()` (P7-06.01);
+- sentiment `analyze` and `compose_system_prompt` against the text rows (P7-06.03 to .07).
+
+The Rust column is 2.1.0's recorded bench of the whole function the call site sits in (13 benches beside 14 rows). It
+is not a twin of the row, and it is indicative only (the note above). §14.14 also gives the forced accurate paths, the
+plain narrowings, each row's spread, sharira P9's figures and the ratios.
+
+| P7 row | x86_64 ELF | aarch64 (pi) | Rust 2.1.0, the site's whole function |
+|---|---:|---:|---|
+| P7-01.01 floor, a binary32 | 2.1 | 45.3 |  |
+| P7-01.02 floor, a binary32 pair | 3.3 | 57.4 |  |
+| P7-01.03 floor, a binary64 | 2.2 | 45.1 |  |
+| P7-01.04 floor, a binary64 pair | 3.1 | 53.8 |  |
+| P7-02.01 `_bhv_cr_expf` | 54.9 | 599.6 |  |
+| P7-02.02 `_bhv_cr_logf` | 62.4 | 728.3 |  |
+| P7-02.03 `_bhv_cr_powf` | 137.1 | 1,440 |  |
+| P7-02.04 `_bhv64_cr_exp` | 40.7 | 486.8 |  |
+| P7-02.05 `_bhv64_cr_log` | 49.3 | 624.1 |  |
+| P7-02.06 `_bhv64_cr_pow` | 130.6 | 1,311 |  |
+| P7-02.07 `_bhv64_cr_sin` | 75.4 | 822.1 |  |
+| P7-02.08 `_bhv64_cr_cos` | 78.1 | 814.4 |  |
+| P7-03.01 `f64_exp` (builtin) | 14.7 | 410.8 |  |
+| P7-03.02 `f64_ln` (builtin) | 31.9 | 502.5 |  |
+| P7-03.03 `f64_exp2` (builtin) | 13.9 | 556.3 |  |
+| P7-03.04 `f64_sin` (stdlib) | 32.9 | 394.7 |  |
+| P7-03.05 `f64_cos` (stdlib) | 34.8 | 400.4 |  |
+| P7-03.06 `ganita_f64_pow` | 183.3 | 1,471 |  |
+| P7-05.01 decay pow(2, −el/h) | 130.7 | 1,311 | 50.8 (`mood/apply_decay`) |
+| P7-05.02 decay pow(2, −1) | 130.5 | 1,311 | 50.8 (`mood/apply_decay`) |
+| P7-05.03 ultradian sin | 656.2 | 7,743 | 15.4 (`rhythm/ultradian_modulate`) |
+| P7-05.04 biorhythm sin | 84.3 | 850.9 | 57.9 (`rhythm/biorhythm_modulate`) |
+| P7-05.05 circadian cos | 80.3 | 834.7 | 40.9 (`circadian/alertness`) |
+| P7-05.06 seasonal cos | 78.4 | 812.4 | 17.1 (`rhythm/seasonal_modulate`) |
+| P7-05.07 recency, ExponentialDecay exp | 40.7 | 487.2 | 9.40 (`curves/exponential_decay`) |
+| P7-05.08 logistic and sigmoid exp | 40.7 | 486.9 | 10.6 (`curves/logistic_evaluate`) |
+| P7-05.09 microbiology exp | 40.7 | 487.3 | 10.2 (`microbiology/contagion_avoidance`) |
+| P7-05.10 energy expf | 55.9 | 622.7 | 2.77 (`energy/performance`) |
+| P7-05.11 physiology, proximity expf | 54.3 | 599.6 | 3.61 (`physiology/arousal_from_gait`) |
+| P7-05.12 the three logf sites | 62.6 | 728.8 |  |
+| P7-05.13 ACT-R ln n, ln age | 49.4 | 624.1 |  |
+| P7-05.14 physiology ln hr | 49.4 | 624.0 |  |
+| P7-05.15 wind chill powf(0.16) | 137.3 | 1,442 | 6.63 (`environment/wind_chill`) |
+| P7-05.16 intuition powf(1/3) | 137.1 | 1,444 |  |
+| P7-06.01 `clock_epoch_ns()` | 1,334 | 1,118 | 1,845 (`mood/stimulate`) |
+| P7-06.02 bayan's parse, 355 B | 10,000 (28.17/B) | 120,728 (340.08/B) | 628 (`serde/emotional_state_deserialize`) |
+| P7-06.03 `unicode_category` | 771.6 | 5,175 |  |
+| P7-06.04 `unicode_to_lower` | 420.2 | 2,898 |  |
+| P7-06.05 builder append, 64 B | 118.0 (1.84/B) | 1,506 (23.53/B) |  |
+| P7-06.06 builder append, 256 B | 405.3 (1.58/B) | 5,664 (22.13/B), spread **6.4%** |  |
+| P7-06.07 `strlen`, 64 B | 34.4 (0.54/B) | 501.2 (7.83/B) |  |
 
 ## types (3)
 

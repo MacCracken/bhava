@@ -229,6 +229,12 @@ PAT='text_ref --agree' run python3 -I -B scripts/oracle/text_ref.py --agree .
 PAT='rfc3339_ref|differ|unverified' TAILN=3 xrun python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck
 grep -qE "^rfc3339_ref --xcheck: (selah's [0-9]+ rows: |unverified)" "$STEP" ||
     fail "rfc3339_ref.py --xcheck (no summary line: a row it cannot model?)"
+# json_ref.py --xcheck (its self-test first; M0 part 3b, probe P4's oracle) selah's recorded serde_json float rows: as
+# rfc3339_ref's, no difference gates (ADR 008), but the gates require them checked. It is the only guard on json_ref's
+# text where that text still reads back to its value (a layout or tie error); one that does not fails P4's reference.
+PAT='json_ref|differ|unverified' TAILN=3 xrun python3 -I -B scripts/oracle/json_ref.py --xcheck
+grep -qE "^json_ref --xcheck: (selah's [0-9]+ rows: |unverified)" "$STEP" ||
+    fail "json_ref.py --xcheck (no summary line: a row it cannot read?)"
 # Every literal-plus-length call's length (M0 part 2a: two eprints wrote a NUL).
 PAT='litlen' run python3 -I -B scripts/litlen.py src tests scripts/probes
 # P12's name check (M0 part 3b, port-parity.md §14.6): no top-level name (or fn in a top-level block) of a vendored
@@ -251,6 +257,26 @@ PAT='p9_bundles' run python3 -I -B scripts/p9_bundles.py --self-test
 P9ST='^p9_bundles --self-test: ok \((20[5-9]|2[1-9][0-9]|[3-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 205 cases
 P9ST+='(11[3-9]|1[2-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 113, every one caught
 grep -qE "$P9ST" "$STEP" || fail "p9_bundles.py --self-test (no 'ok' verdict at its floors)"
+# P6, the f32 drift (M0 part 3b, bite 3; port-parity.md §14.13; ADR 012, "What f32 costs"): scripts/p6_drift.py runs
+# bhava 2.1.0's formulas in binary32, binary64 and exact arithmetic (Python and MPFR; no module exists before M3). Its
+# self-test (about 3 s) holds its contexts to exact rounding, its citations to the spec's recorded facts and each
+# planted fault to a changed line; --check (about 3.5 s) recomputes the quick cases against scripts/p6_drift.expected
+# and holds every recorded line to its digest. `--check --all` (about 7 min) runs by hand at milestone ends and pin
+# moves. The floors rise with the counts.
+PAT='p6_drift' run python3 -I -B scripts/p6_drift.py --self-test
+P6ST='^p6_drift --self-test: ok \((310[89][0-9]|31[1-9][0-9]{2}|3[2-9][0-9]{3}|[4-9][0-9]{4}|[0-9]{6,}) checks: .*; '
+P6ST+='(3[7-9]|[4-9][0-9]|[0-9]{3,}) of \2 mutants caught;'                        # at least 31,080 checks and 37
+grep -qE "$P6ST" "$STEP" || fail "p6_drift.py --self-test (no 'ok' verdict at its floors)"
+PAT='p6_drift' run python3 -I -B scripts/p6_drift.py --check
+grep -q '^p6_drift --check: ok (' "$STEP" || fail "p6_drift.py --check (no 'ok' verdict)"
+# P7's recording driver (no build, about 2 s; port-parity.md §14.14): its parsers, the bits checks, the aggregation,
+# the quiet-host readers and the table on canned text, whole records through a fake World (order, pinning, waits,
+# the warm-up, the pi's cleanup, the signals), then each of its mutants, every one caught. The record itself
+# (--record) runs by hand, never here: speed is never gated.
+PAT='p7_cost' run python3 -I -B scripts/p7_cost.py --self-test
+P7ST='^p7_cost --self-test: ok \((5[6-9]|[6-9][0-9]|[1-9][0-9]{2,}) cases; (4[0-9]|[5-9][0-9]|[1-9][0-9]{2,}) of \2 '
+P7ST+='mutants caught\)$'                                                  # at least 56 cases and 40, every one caught
+grep -qE "$P7ST" "$STEP" || fail "p7_cost.py --self-test (no 'ok' verdict at its floors)"
 
 # ── 2. Build and bundle ──────────────────────────────────────────────────────────────────────────────────────────
 PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/bhava

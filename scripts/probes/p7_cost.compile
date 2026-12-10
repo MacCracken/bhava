@@ -1,0 +1,6 @@
+# Probe P7's compile-time fact (scripts/probes/run.sh): its one -D variant, the timing build, builds warning-free for
+# x86_64 ELF. P7_TIME times every row (scripts/p7_cost.py builds it for x86_64 ELF and aarch64 and runs it on this host
+# and on the pi, by hand: times are measured, never gated, and no reference holds them), as the header of
+# scripts/probes/p7_cost.cyr says.
+facts 1
+clean P7_TIME

@@ -353,8 +353,9 @@ them to binary32 with sharira's midpoint tie-break, until a pinned ganita has it
     The binary32 column predates sharira 2.1.1, whose `_shar_f32_is_mid` reads a midpoint off the binary64's
     exponent and mantissa. That change alone took 10.6% off sharira's `muscle_current_force` and 13.0% off its
     `fatigue_time_to_exhaustion` (sharira port-parity §49, 2026-12-05); sharira's records hold no later per-primitive
-    figures. bhava vendors 2.1.1's layer, so the column overstates it; P7's own figures replace the table from M0
-    part 3.
+    figures. bhava vendors 2.1.1's layer, so the column overstates it. P7's own per-call figures (M0 part 3b, bite 3)
+    are in `docs/development/port-parity.md` §14.14; this ADR quotes none of them (Decision 5; *corrected 2026-12-09:
+    the first text said P7's figures would replace this table*).
 
     bhava pays one binary64 `pow` per `apply_decay` (2.1.0's recorded `mood/apply_decay` is 51 ns, 2026-12-04), two
     `cos` per `CircadianRhythm::alertness`, one `sin` per cycle in `BiorhythmSet::modulate`, two `ln` and one `exp`

@@ -3,7 +3,8 @@
 ## Status: Accepted
 
 **Date:** 2026-12-07 (records D6, which the maintainer accepted with the rest of the port plan on 2026-12-05: "Accept
-all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md))
+all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). Probe P4's findings were added at M0 part 3b,
+bite 3, 2026-12-09 (Context, Decisions 3, 5 and 8, Alternatives), with a pointer to P7's parse cost (Consequences).
 
 ## Context
 
@@ -22,6 +23,14 @@ bhava 2.1.0 keeps and exchanges its state as serde_json text, and that text outl
     to f64, and JavaScript's `JSON.stringify` wrote it back. Such a row holds f64 text for f32 values
     (`0.10000000149011612`) in JavaScript's layout (`1`, not `1.0`; `0` for −0), with members in the order the
     `Value` map keeps (by name, unless that build turned on serde_json's `preserve_order`).
+  - *(2026-12-09, probe P4, port-parity.md §14.11.)* No migration in secureyeoman's history creates
+    `simulation.composite_states`. `git log --all -S composite_states` finds only 54f235b9 (2026-04-01 14:23), which
+    added the store code, and the migrations at 2529a258^ create ten `simulation` tables
+    (`003_enterprise.sql:1720–1891`), none of them `composite_states`. The native bridge was removed about five hours
+    later (2529a258, 19:11), so rows in either form probably never existed. The maintainer keeps the promise below for
+    both forms. That build pinned bhava 2.0.0 (whose five types' shapes equal 2.1.0's) and serde_json "1" with no
+    Cargo.lock, so its zmij version and `preserve_order` are unrecorded. P4 measures both member orders, and bayan at
+    the pin refuses form 2's integers past i64 (P4-03), so `json.cyr` reads them as floats (Decision 5).
 - agnosai waits on `PersonalityProfile`'s JSON (plan header table).
 
 **The serde surface,** counted in library code (`rust-old/src` without its `#[cfg(test)] mod tests` blocks and
@@ -159,8 +168,9 @@ and writes f64 text.
        `significand as f64`, then one multiplication or division by a power of ten, or more below 10⁻³⁰⁸
        (`f64_from_parts`, `de.rs:639–672`), with the digits past a `u64`'s dropped (`:717–738`, `:837–853`). An f32
        field then narrows that f64 `as f32`. Every text serde_json writes is a shortest round-trip form, so the port
-       reads it back to exactly the value it was written from. The two readings differ only on texts 2.1.0 misreads,
-       and there the port is right. Two kinds occur, besides the verdicts at binary64's edge (below):
+       reads it back to exactly the value it was written from, with the midpoint step (Decision 5) for an f32 field.
+       The two readings differ only on texts 2.1.0 misreads, and there the port is right. Two kinds occur, besides the
+       verdicts at binary64's edge (below):
        - a long or large-exponent f64 text (a significand past 2⁵³, a power of ten past 10²², or digits past a `u64`),
          2.x's own included: `0.09501499143222059` reads one ulp off in 2.1.0 (`9501499143222059 as f64` is
          9501499143222060, then ÷ 1e17), and so does `8e-28`, the shortest text of its binary64 (8 ÷ 1e28, which is
@@ -168,6 +178,18 @@ and writes f64 text.
        - a text whose f64 lands exactly on a binary32 midpoint: `1.0000000596046448` reads as 1.0 in 2.1.0 and as the
          binary32 above it here, since the decimal lies above the midpoint 1 + 2⁻²⁴
          (I/2026-11-12-no-f32-decimal-parse, whose table has more).
+
+       serde_json's own f32 text can land on a midpoint too. There 2.1.0 is right, and the step is what keeps the
+       port right (probe P4, port-parity.md §14.11). `7.038531e-26`, the shortest text of the binary32 0x15AE43FD, lies
+       below the midpoint between 0x15AE43FD and 0x15AE43FE. Its nearest binary64 is that midpoint
+       (0x3AB5C87FB0000000), so the nearest binary64 narrowed once gives 0x15AE43FE (P4-01.23, P4-03.20). 2.1.0's
+       7038531 ÷ 1e32 is 0x3AB5C87FAFFFFFFF, which narrows to 0x15AE43FD, as serde_json's own test_roundtrip_f32
+       holds (`tests/test.rs:1005–1013`). P4's exhaustive scratch run (x86_64 ELF; measured, not pinned) read every
+       positive finite nonzero binary32's text as sharira 2.1.2's copy of selah's printer writes it (it agrees with
+       json_ref's text on each of 521,864 sampled values). It found this text and, by symmetry, its negative the only
+       ones the nearest binary64 narrowed once misreads, and none that 2.1.0 misreads. With the midpoint step, the port
+       reads each such text to the binary32 it was written from, as 2.1.0 does; M1b re-runs the sweep through bhava's
+       own `fmtf.cyr` and `json.cyr` to pin it.
 
        The midpoint step that settles the second kind (Decision 5) belongs to the reading of decimal text. It is not
        an f64 island's `as f32`, which ADR 010 Decision 3 rounds twice as 2.1.0 does: there 2.1.0 computes the f64,
@@ -246,12 +268,16 @@ and writes f64 text.
    | **Invalid UTF-8** in a string is copied as is (`_jp_parse_string_a`) | 2.1.0 reads from a `&str` (`storage.rs:55`), so no document it accepts holds a byte that is not UTF-8 | the reader checks the whole document first, by Rust's rules: no overlong form, no surrogate, nothing past U+10FFFF (ADR 009 row 15) | 1.11.2 refuses it in strings |
    | A **raw control byte** (U+0000–U+001F) in a string is accepted | refused ("control character … found while parsing a string"), in a member it skips as well (`ignore_str`, `read.rs:641`, on the `SliceRead` path that `from_str` takes) | refused by the pre-pass, as sharira's refuses it | 1.11.2 refuses it |
    | **Nesting is capped at 128 levels** (`_JP_MAX_DEPTH`, `bayan.cyr:6134`, checked at `:6510`), inside a member the reader skips as well | 127 levels for what it reads (`remaining_depth: 128`, `de.rs:63`, refused on reaching 0, `:1376`); no limit in a member it skips (`ignore_value`, `:1102`) | refused past 128 anywhere. No bhava type nests near 127 levels, so in a member the reader takes, a deeper value is the wrong shape for both; in an unknown member, ADR 009 row 20 | 1.11.2 adds a caller-set cap, clamped to 4,096 (`JSON_MAX_DEPTH_CEILING`); past it, still refused |
-   | An **integer outside i64** refuses the document ("integer is out of range for i64", `bayan.cyr:6423`) | reads it into a `usize` up to 2⁶⁴ − 1. Into a float field, a `u64` is cast once (`as f32`, `as f64`), a negative below `i64::MIN` becomes `-(u as f64)` (`de.rs:509–528`), and a longer one keeps the digits a `u64` holds and is scaled by a power of ten (`:717–738`, `:639–672`), which is not correctly rounded; an f32 field then narrows the f64 `as f32`. Skips it in an unknown member | the pre-pass rewrites it, as sharira's does: a float field reads the nearest value (ADR 009 row 31), and an unknown member skips it, as serde does. The `usize` fields that 2.x writes as they are, above `i64::MAX` too, are settled at M1b: the five capacities, `MonitorSummary`'s four counts (`monitor.rs:234–237`) and `ValidationRules.max_layer_length` and `min_layer_length` (`archetype.rs:257`, `:259`). Either the reader takes such a value, or ADR 009's candidate row on integers outside i64 records the refusal | 1.11.2 reads it (`JTAG_UINT`, `JTAG_FLOAT`) |
+   | An **integer outside i64** refuses the document ("integer is out of range for i64", `bayan.cyr:6423`) | reads it into a `usize` up to 2⁶⁴ − 1. Into a float field, a `u64` is cast once (`as f32`, `as f64`), a negative below `i64::MIN` becomes `-(u as f64)` (`de.rs:509–528`), and a longer one keeps the digits a `u64` holds and is scaled by a power of ten (`:717–738`, `:639–672`), which is not correctly rounded; an f32 field then narrows the f64 `as f32`. Skips it in an unknown member | the pre-pass rewrites it, as sharira's does: a float field reads the nearest value (ADR 009 row 31), and an unknown member skips it, as serde does. The `usize` fields that 2.x writes as they are, above `i64::MAX` too, are settled at M1b: the five capacities, `MonitorSummary`'s four counts (`monitor.rs:234–237`) and `ValidationRules.max_layer_length` and `min_layer_length` (`archetype.rs:257`, `:259`). Either the reader takes such a value, or ADR 009's candidate row on integers outside i64 records the refusal. secureyeoman's form 2 writes a binary32 of magnitude in [2⁶³, 10²¹) as such an integer (JavaScript's `100000002004087730000` for 1e20), which the pin refuses (P4-03), so the pre-pass reads it as the float it is. An INT reaches an f32 field through `_bhv_of_int`, one rounding (`1152921573326323713` gives 0x5D800001), never through `f64_from` and then narrowing (0x5D800000; P4-01.22) | 1.11.2 reads it (`JTAG_UINT`, `JTAG_FLOAT`) |
    | `-0` reads as the integer 0 | reads it as the float −0.0 | read as serde does | 1.11.2 |
    | `1e400` reads as ±∞, with no error | "number out of range" where it reads the number; skipped unread in an unknown member (`ignore_exponent` checks digits only) | refused where a reader takes it; skipped in an unknown member, as serde_json skips it | 1.11.2 refuses any number past binary64's range anywhere (`1e400`, `-1e400`, a 401-digit integer) |
    | A number node keeps only its f64 | keeps only an f64 too, and narrows it `as f32` for an f32 field (ADR 009 row 31) | where that f64 lands exactly on a binary32 midpoint, the f32 reader compares the number's source text with it and takes the binary32 on the text's side (sharira's `_shar_jr_num`), so it reads the binary32 nearest the text (Decision 3) | 1.11.2 keeps the source span; the stdlib's f32 parse is I/2026-11-12-no-f32-decimal-parse, open |
    | The parse costs **about 14–25 ns per byte** (selah's measurement of 1.11.1, 2026-11-14, bayan's archived issue of that date: a 1 MiB string in 15.0–15.3 ms, about 14 ns a byte; a 191-byte object in 4.71–4.78 µs, about 25 ns) | read the whole 1 MiB answer around that string, an object of four members, into a struct in 0.168 ms (the same issue) | measured, not gated (plan §9) | 1.11.2's string fast path narrows the gap but does not close it |
 
+   - **Pinned.** Probe P4 (port-parity.md §14.11) pins each bayan row above on the three targets: duplicate keys
+     (P4-02.01–.04), lone surrogates (P4-02.06–.09, .46), invalid UTF-8 copied (P4-02.17–.21), raw controls
+     (P4-02.13–.15), depth (P4-02.52–.55), integers outside i64 (P4-01.07, .09, .29; P4-03), `-0` (P4-01.01), `1e400`
+     (P4-01.10–.11), and the midpoint (P4-01.20–.21, .23–.24). The parse cost is P7's (P7-06.02, §14.14).
    - **Upstream status.** Each bayan row above is an archived bayan issue from 2026-11-09 to 2026-11-15, marked
      resolved in bayan 1.11.2 (2026-12-07), with three exceptions. A lone surrogate escape inside an unread member
      stays refused. Nesting stays refused past 1.11.2's ceiling of 4,096. The parse cost is narrowed, not closed. The
@@ -288,9 +314,9 @@ and writes f64 text.
      `display_rules.rs:48`). It ports byte for byte as plan §6.1's class A prompt bytes, with D10's `{:.N}` printers.
 
 8. **How it is checked.**
-   - **Writers:** class A golden rows against a Python model of serde_json 1.0.154's and chrono 0.4.45's text. The model
-     follows sharira's `rustsrc.json_float`: exact shortest digits, zmij's ties to even, serde_json's layout. Nothing
-     runs Rust (ADR 008).
+   - **Writers:** class A golden rows against a Python model of serde_json 1.0.154's and chrono 0.4.45's text
+     (`scripts/oracle/json_ref.py`, landed with P4 at M0 part 3b, and `rfc3339_ref.py`). The model follows sharira's
+     `rustsrc.json_float`: exact shortest digits, zmij's ties to even, serde_json's layout. Nothing runs Rust (ADR 008).
    - **Readers:** class A rows for each reader's verdict, whether the document is read or refused. A number reads
      class A against the binary32 or binary64 nearest its text, and a row that 2.1.0 reads differently names ADR 009
      row 31.
@@ -299,10 +325,14 @@ and writes f64 text.
      (Decision 4) whose floats are finite (a non-finite float writes `null`; Consequences).
    - **P4:** shortest f32 text, RFC 3339 round trips, and 2.x documents shaped like secureyeoman's five (plan §5
      step 9), in both forms its rows can hold: bhava's serde_json text, and the widened text in JavaScript's layout.
+     P4 landed at M0 part 3b (port-parity.md §14.11). It measures the read side at the pin, and chrono.cyr's RFC 3339
+     against rfc3339_ref. The writer rows, the exhaustive binary32 round trip through bhava's own `fmtf.cyr` and
+     `json.cyr`, and RFC 3339 round trips through `time.cyr` are M1b's.
    - **Cross-checks, not gated:** the models also run over the serde_json output siblings recorded while they still ran
-     Rust (selah 1.0.1's `tests/golden/fmtf.tsv`, pravash's unit-variant rows), read from the sibling's checkout and
-     reported "unverified" when it is absent, as sharira's `scripts/oracle/json_xcheck.py` does. No Rust is built or
-     run, and none of it becomes a golden value (ADR 008).
+     Rust (selah 1.0.2's `tests/golden/fmtf.tsv`, the same file as at 1.0.1, which `json_ref.py --xcheck` reads;
+     pravash's unit-variant rows), read from the sibling's checkout and reported "unverified" when it is absent, as
+     sharira's `scripts/oracle/json_xcheck.py` does. No Rust is built or run, and none of it becomes a golden value
+     (ADR 008).
    - **Fuzzing:** every reader runs under `fuzz --poison=ab --bounds` (plan §7).
    - **Benchmarks:** the six `serde` bench twins land at M11 and are measured, not gated. They are read against 2.1.0's
      record (`rust-old/bench-history.csv`, 2026-12-04T19:42:37Z):
@@ -351,7 +381,8 @@ and writes f64 text.
     refuses it too. ADR 009 row 9 (Cargo features) records it.
   - **Reading costs more than in Rust.** selah measured bayan 1.11.1 at about 14–25 ns per byte (Decision 5), and bayan
     1.11.2 narrows the gap without closing it. The UTF-8 check and the pre-pass are two more passes over the document.
-    M11's bench twins give bhava's numbers.
+    P7 times bayan's tree parse of a 355-byte form-1 EmotionalState text (P7-06.02, `docs/development/port-parity.md`
+    §14.14; *added 2026-12-09*); M11's bench twins give bhava's numbers.
 - **Neutral**
   - tanmatra's `TimeContext` and `SimulationClock` JSON (round-tripped by `atomic_time.rs`'s tests, lines 364–373)
     comes from tanmatra 2.1's codecs or from the `BhvTimeContext` stand-in (D11, L8), not from this ADR. *(2026-12-09,
@@ -384,7 +415,8 @@ and writes f64 text.
     7 private) would take a quarter of it alone.
 - **bayan's own float printer** (`bayan_f64_to_json`). Rejected: it is not always shortest, its layout is its own, and
   it has no f32 form, so it does not write serde_json's text (bayan's archived issue
-  2026-11-11-no-serde-compatible-shortest-f64-printer, resolved in 1.11.2).
+  2026-11-11-no-serde-compatible-shortest-f64-printer, resolved in 1.11.2). Probe P4 measured it at the pin: 7 of 19
+  texts differ from serde_json's (P4-07; `9.999999999999999e+22` for 1e23, `100000000000000000000.0` for 1e20).
 - **bayan 1.11.2**, which resolves most of Decision 5's table upstream. Rejected by the maintainer (ADR 008): bhava
   builds against what 6.7.18 vendors.
 - **A bhava-owned JSON parser with serde's duplicate rules.** Rejected for three reasons:

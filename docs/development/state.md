@@ -21,12 +21,113 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 2b: `cr_verify.py`, `libm_model.py` (class F), `spec_facts.py` (D17), `gen_f64.py` | done 2026-12-07 |
 | M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, CI running it whole) | done 2026-12-07 |
-| M0 part 3b: step 9 (probes P0 and P2–P12) | bite 1 done 2026-12-08, bite 2 and the re-pin 2026-12-09; bite 3 next |
+| M0 part 3b: step 9 (probes P0 and P2–P12) | done 2026-12-09 (bite 1 2026-12-08); bite 3 uncommitted at this writing |
 | M0 part 3c: step 10 (the upstream drafts and their ledger) | — |
 | M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
-**M0 part 3b, the sibling re-pin, 2026-12-09** (done and measured in the working tree, to be committed as its own
-change after bite 2's commit, 9bfabfc; every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
+**M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
+commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
+- **P4, JSON at the pin** (§14.11): `scripts/probes/p4_json.cyr`, its reference `p4_json.py` and `p4_json.compile`
+  (1 fact, `clean P4_DUMP`) print 220 lines, identical on x86_64 ELF, aarch64 and PE: bayan 1.11.1's tree parse of 49
+  number tokens and 55 documents, `f64_parse_n` on 12,288 generated tokens (each the nearest binary64), serde_json's and
+  JavaScript's text of 185 binary32 values, secureyeoman's five types in serde_json's form and in JavaScript's with
+  either member order (45 documents), chrono.cyr's RFC 3339 against chrono's, and bayan's printer (19 texts). At the pin
+  `-0` reads as INT 0, an integer past i64 is refused (form 2's `100000002004087730000` among them), and the nearest
+  binary64 narrowed once misreads serde_json's `±7.038531e-26` (P4-01.23–.24). chrono.cyr's writer is wrong at every
+  instant measured before 1970 and at 10000-01-01, and its reader takes `+01:00` as `Z` and a year before 1970 as 1970
+  (P4-06). 7 of bayan's 19 printed texts are not serde_json's (P4-07), so ADR 011's choice of `fmtf.cyr` stands.
+- **`scripts/oracle/json_ref.py`** (1,073 lines; its section in `scripts/oracle/README.md`): serde_json 1.0.154's text
+  (zmij 1.0.23's shortest digits and layout, the escapes, member order), JavaScript's text for form 2, and serde_json's
+  number reader with serde's `as f32`. Its self-test has 82,739 checks (2.3 s); `--xcheck` (2.6 s, the self-test first)
+  reads selah 1.0.2's 12,030 recorded rows, all agreeing, never gating.
+- **Measured, not pinned** (scratch, x86_64 ELF): the serde_json text of every positive finite nonzero binary32
+  (2,139,095,039, printed by sharira 2.1.2's copy of selah's printer). The nearest binary64 narrowed once misreads only
+  0x15AE43FD and, by symmetry, its negative; 2.1.0's reading misreads none. So the port's midpoint step is needed for
+  serde_json's own f32 text (ADR 011 Decision 3), and M1b re-runs the sweep through `fmtf.cyr` and `json.cyr`,
+  expecting 0.
+- **The form-2 finding** (ADR 011 Context): no migration in secureyeoman's history creates
+  `simulation.composite_states`, so rows in either form probably never existed. The maintainer kept ADR 011's promise
+  (2026-12-09): `json.cyr` reads form 2's integers past i64, which bayan at the pin refuses, as floats (M1b).
+- **P5, the stdlib's Unicode** (§14.12): `scripts/probes/p5_stdlib.cyr` (541 lines), `p5_stdlib.py` (265) and
+  `p5_stdlib.compile` (1 fact, `clean P5_ALL`) hold cyrius 6.7.18's `lib/unicode` (Unicode 17.0.0) to `text_ref.py`
+  (Unicode 18.0.0) in 50 gated lines, identical on the three targets: D10's two records (U+0130, Final_Sigma),
+  `unicode_fold`, the decoder's acceptances (overlong forms, surrogates, values past U+10FFFF and lead bytes F5 to F7;
+  one U+FFFD for each byte of a truncated sequence), and the 21 lowercase and 323 N departures, each N range's
+  maximality gated. DerivedAge gives Age 18.0 for every departure but U+0130 (a hand check, not gated). `-D P5_ALL`
+  (390 lines; by hand at milestone ends and pin moves) sweeps every code point and finds no other departure. P5 found
+  that `str_lower_unicode`'s buffer of 2n + 8 bytes is overrun by ill-formed input whose U+FFFD replacements outgrow it,
+  damaging the output (P5-03.10, .11; a 12-letter Windows-1251 word does). No cyrius issue, open or archived, reports
+  it, and the port never calls the function (ADR 014 Text 3).
+- **P6, the f32 drift** (§14.13; ADR 012, "What f32 costs"): `scripts/p6_drift.py` (2,659 lines) and its record
+  `scripts/p6_drift.expected` (163 cases, written only by `--record`) run 2.1.0's formulas in binary32, binary64 and
+  exact arithmetic on each tier's inputs (Python and MPFR at 256 bits), reading the spec only through its recorded
+  facts. Like P9 and P12's name check it is a script `gates.sh` runs, not a `run.sh` probe, until its library half joins
+  `run.sh` at M3. Gated: `--self-test` (31,080 checks, 37 of 37 mutants; 2.6–2.9 s) and `--check` (93 quick cases;
+  3.4–3.7 s); `--check --all` by hand (406 s). Figures (model figures until the library half): the f32 tier drops whole
+  calls' decay at Δt ≤ 12 µs (the default half-life) to ≤ 26 ms (1 week), and stalls short of the baseline (0.25 short
+  at 1 day and 60 Hz); the f64 tier flips at decimal ties where the f32 tier does not (flow at build rate 0.100;
+  1,361 of 144,000 damping plans).
+- **P7, cost** (§14.14): `scripts/probes/p7_cost.cyr` (1,924 lines), its reference `p7_cost.py` (619) and
+  `p7_cost.compile` (1 fact, `clean P7_TIME`) carry 52 timed rows: four floors, the eight correctly rounded primitives
+  and their forced accurate paths, the 6.7.18 builtins, ganita's pow and three plain narrowings, bhava's 16 call sites,
+  and the substrates of the four library paths (`clock_epoch_ns()`, bayan's parse, the stdlib's Unicode lookups, a
+  builder append, `strlen`). The gate holds 45 rows' results to their references (MPFR for the math rows) in 54 lines,
+  identical on the three targets. The driver, `scripts/p7_cost.py` (1,285 lines: `--record`, `--dry-run`, `--check` and
+  `--self-test`, 56 cases and 40 mutants), records the times by hand on two machines only, this host's x86_64 ELF and a
+  Raspberry Pi 4's aarch64; PE and qemu carry bits only.
+- **P7's record** (2026-12-09): it ran twice, 7 min 20 s each, quiet at all 16 checks, with no Actions job on either
+  machine, before the driver gained the pi's load wait and its SIGTERM and SIGHUP handlers (neither changes a timed
+  process). Both verdicts were `re-run`, on the builder rows alone (P7-06.06 on the pi at 6.4% and 5.8%, P7-06.05 on
+  x86_64 ELF at 5.7%); no row moved more than 1.0% between the records, and the first record's figures stand. The eight
+  cost 40.7–137.1 ns on x86_64 ELF, each below sharira P9's figure, and 487–1,440 ns on the pi; the decay's pow
+  130.7 ns, 2.57 times Rust's whole `apply_decay`; the ultradian sin 656.2 ns, 8.71 times sin on set S (its arguments
+  past 2^20, reduced by Payne–Hanek); the forced accurate paths 25.1–40.3 times their fast paths; bayan's parse 28.17 ns
+  a byte (selah measured 14–25); `clock_epoch_ns()` 1,334 ns on x86_64 ELF and 1,118 ns on the pi. The table, with
+  2.1.0's figures beside the rows that have one, is in [`benchmarks-rust-v-cyrius.md`](../benchmarks-rust-v-cyrius.md).
+  The dry runs found the host's heat (a process at 75.9 °C ran about 5% slower than two at 40–42 °C: hence the 55 °C
+  wait), the pi's per-login session services (hence one held ssh connection) and the builder rows' spread between
+  processes; a 75-s pi process timed alone lifted the pi's load toward the bar at a record's next pi check (hence the
+  load wait).
+- **The harness:** `run.sh` lists 12 probes (P4, P5 and P7 joined; alone, `p4_json` takes 5.2–5.6 s, `p5_stdlib` 1.6 s
+  and `p7_cost` 3.9–4.2 s with wine's server running). `gates.sh` runs `json_ref.py --xcheck` beside
+  `rfc3339_ref.py --xcheck` (a summary line required, no difference gating), and, after P9's self-test, P6's
+  `--self-test` (at least 31,080 checks and 37 mutants, every one caught) and `--check`, and P7's driver's `--self-test`
+  (at least 56 cases and 40 mutants, every one caught). It is the lean gate (the maintainer, 2026-12-09): the pieces'
+  measured steps add about 20 s, and `-D P5_ALL`, `p6_drift.py --check --all` and P7's record run by hand.
+- **The maintainer's decisions (2026-12-09):** form 2 kept (ADR 011 Context); 3.0 keeps 2.1.0's lost and stalled f32
+  decay, documented in ADR 012, with "decay at sub-ulp factors" on the 3.2.x backlog and its own ADR then
+  ([roadmap](roadmap.md)); the lean gate; P7's costs on this host and the pi only.
+- **Verification:** each piece was built, independently verified, fixed and closed. The faults each stage planted in
+  scratch copies fail the gate, fail a by-hand run or another tool's self-test, are equivalent, or are named in the
+  piece's Not pinned (§14.11–§14.14).
+- **Open:**
+  - the 5% spread bar for P7's builder rows (P7-06.05, .06), refused in both records, is the maintainer's decision: keep
+    it, report the two rows without refusing them, an absolute allowance, more processes, or another warm-up;
+  - P7's driver keeps only its Markdown table, so a record's per-process medians cannot be audited afterwards (the
+    record's came from a wrapper that runs the driver's `main` unchanged);
+  - json_ref's text where it still reads back to its value is guarded by its own self-test and `--xcheck` only: P4's
+    lines take json_ref's number texts on both sides (§14.11);
+  - for M1b: P4's exhaustive round trip and writer rows through `fmtf.cyr` and `json.cyr`, and `time.cyr`'s
+    RFC 3339 rows; P5's sweep of `src/ucd.cyr` and `text.cyr`, and the decoder's suite; P7's text rows on `ucd.cyr` and
+    `text.cyr`;
+  - from M3: P6's library half (mood and damping at M3, its model cross-checked with gen.py's class T models; M5 to M7;
+    the f64 tier's column at M12, where class F (2) lists its tie flips); the bench twins read against P7's floors at M3
+    (`apply_decay`, `stimulate_at`, `stimulate`) and M4 (sentiment `analyze`, `compose_system_prompt`);
+  - at the pin move: bayan 1.11.2 changes P4-01's INT range, `-0` and `1e400`, P4-02's raw controls and UTF-8, and
+    P4-07, and those re-recorded lines are the evidence for retiring ADR 011's stand-ins and row L7, as P4-06's are
+    for L2 (§14.11); a `lib/unicode` that changes P5's lines is reviewed and recorded in L3 before P5's departures are
+    re-recorded (§14.12, "At the pin move");
+  - optional, for the maintainer: lingering for the pi's runner user (`loginctl enable-linger runner`) would stop each
+    ssh login from starting its session services, which the driver works around with one held connection;
+  - upstream candidates for part 3c (Next).
+- **Checks** (the real tree, under its lock, 2026-12-09): `run.sh p4_json`, `p5_stdlib` and `p7_cost` on three targets,
+  each ok (`p7_cost` five times, 0 warning lines in its build logs); `-D P5_ALL` on three targets, equal to
+  `p5_stdlib.py --all` (390 lines); `json_ref.py --xcheck` (12,030 rows agree); `p6_drift.py --self-test`, `--check` and
+  `--check --all`; `p7_cost.py --self-test` and `--check`; P7's two records; `cyrius fmt --check`, `lint` and
+  `doc --check` on `p5_stdlib.cyr`.
+
+**M0 part 3b, the sibling re-pin, 2026-12-09** (committed as its own change, 5f6eddb, after bite 2's commit, 9bfabfc;
+every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 - **The pins.** `cyrius.cyml`'s `[deps]` name the siblings' repair releases: jantu 2.0.2, bodh 2.0.2, sangha 2.0.2,
   sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0; patra stays 1.16.6, the stdlib's. `cyrius.lock` pins
   each by commit (8 commit lines and 58 sha256 lines, the same 50 leaves), and `lib/` is re-vendored with every
@@ -503,27 +604,32 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Next
 
-The sibling re-pin is done and measured in the working tree, to be committed as its own change after bite 2's commit
-(above). Then, in order:
+Bite 3 is done and measured in the working tree, to be committed after the re-pin's commit, 5f6eddb (above). Then, in
+order:
 
-1. **M0 part 3b, bite 3**, data and measurement (plan §5 step 9; each probe written up in port-parity.md and joining
-   `scripts/probes/run.sh`): P4 (JSON, RFC 3339 and secureyeoman-shaped 2.x documents), P5 (Unicode), P6 (f32 drift)
-   and P7 (cost).
-2. **M0 part 3c**, step 10: the upstream drafts, for cyrius and the stdlib only, and `scripts/upstream_ledger.py`.
-   Among them: a cyrius request for the arithmetic warning on f32 comparisons (P1-04.40) and the silent forms of
+1. **M0 part 3c**, step 10: the upstream drafts, for cyrius and the stdlib only, and `scripts/upstream_ledger.py`. Among
+   them: a cyrius request for the arithmetic warning on f32 comparisons (P1-04.40) and the silent forms of
    port-parity.md §9; L2, L3 and L4 with part 2c's numbers; bite 1's candidates (the struct-redefinition check that
    ignores an 8-byte field's kind, PE's sharing violations and patra's directory sync on PE, `#deprecated` / `#assert`
    printing their string raw); bite 2's: a build that rewrites `cyrius.lock`'s line for an edited `lib/` file outside
-   its declared footprint (P12), and, optional, the preprocessor's flag table keyed by PP_HASH alone and a `var` after
-   a top-level statement that makes a second storage (P12); `poison_sweep()`'s unbounded walk and `fl_alloc`'s
-   unchecked quarantine fill (P3); bhava's measured cost for cyrius's two open DCE issues (P9). Each after a duplicate
-   check.
-3. **M1a**, the foundation (plan §7): `types`, `curves`, errors and logging on the math layer.
+   its declared footprint (P12), and, optional, the preprocessor's flag table keyed by PP_HASH alone and a `var` after a
+   top-level statement that makes a second storage (P12); `poison_sweep()`'s unbounded walk and `fl_alloc`'s unchecked
+   quarantine fill (P3); bhava's measured cost for cyrius's two open DCE issues (P9). Bite 3's: chrono.cyr's RFC 3339
+   before 1970 and its reader's departures, as addenda to L2's two issues with P4-06's measurements; `f64_parse_n`'s
+   long exponent, an addendum to I/2026-11-17 with P4-01.48–.49's 1 MB tokens; bayan 1.11.1's refusal of form 2's
+   integers past i64 (P4-01.29, P4-03), which bayan 1.11.2 reads (ADR 011 Decision 5), so a ledger note, not a filing;
+   the stdlib's Unicode departures for L3's draft (the 21 lowercase and 323 N departures, the decoder's acceptances, and
+   `str_lower_unicode`'s overrun with its condition: P5-03.10, .11); and P7's substrate costs (the 64-byte builder
+   append and `strlen`, as addenda to cyrius's memcpy and strlen issues, and `clock_epoch_ns()` on hpet). Each after a
+   duplicate check.
+2. **M1a**, the foundation (plan §7): `types`, `curves`, errors and logging on the math layer.
 
 A toolchain pin move past 6.7.18 is scheduled. P12's `TOOLCHAIN` stop and its re-arm procedure are part of it
 (port-parity.md §14.6): on the move, `p12_names.py --check` exits 2 and its self-test fails until `TOOLCHAIN` is set
 to the new pin, which comes after its reading rules are re-measured at the new tag and `scripts/p12_matrix.py`, run
-with the new release active, prints `matrix: ok` (review alone enforces those two).
+with the new release active, prints `matrix: ok` (review alone enforces those two). The move also re-records P4's
+bayan lines and, after L3's review, P5's departures (§14.11, §14.12), and `-D P5_ALL` and `p6_drift.py --check --all`
+run by hand on it.
 
 Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s long flat chains (cubic typing), the
 raw control byte its transform drops and its self-test gaps, and `cr_verify.py`'s per-target special section.

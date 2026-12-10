@@ -3,9 +3,9 @@
 ## Status: Accepted
 
 **Date:** 2026-12-07 (records D1 and D4, which the maintainer accepted with the port plan on 2026-12-05: "Accept
-all"). Probe P6's table is added at M0 part 3, and the class F (1) report at M11. One proposal in Decision 3 awaits the
-maintainer's confirmation: each module's f64 twin generated and committed with the module from M1a. As accepted, the
-twins are generated at M12.
+all"). Probe P6's tables were added at M0 part 3b, bite 3 (2026-12-09: model figures until the library half from M3),
+and the class F (1) report comes at M11. One proposal in Decision 3 awaits the maintainer's confirmation: each module's
+f64 twin generated and committed with the module from M1a. As accepted, the twins are generated at M12.
 
 ## Context
 
@@ -70,8 +70,8 @@ session:
   computes the decay factor's power in f64 and narrows only the result;
 - the other stateful f32 updates that plan §6.1 lists as class T: `EnergyState::tick`'s Banister fitness and fatigue,
   each with an f32 `exp(−1/τ)` every tick (energy.rs:75–97), stress load accumulation (stress.rs:52), flow's
-  accumulator (flow.rs:193), growth pressure's decay (growth.rs:136), `PreferenceBank::decay`'s
-  `valence × (1 − rate)` (preference.rs:221) and belief's conviction, which every `reinforce` and `challenge` updates
+  accumulator (flow.rs:193), growth pressure's decay (growth.rs:136), `PreferenceStore::decay`'s
+  `valence × (1 − rate)` (preference.rs:225) and belief's conviction, which every `reinforce` and `challenge` updates
   (belief.rs:155–170), among others.
 
 Rhythm and circadian keep no f32 state. Each call recomputes its phases in f64 from the time, narrows each wave once
@@ -306,7 +306,10 @@ and integer constants are shared by both, and so is every file that holds no sin
   - Shared files are outside the transform, so their f64-tier pairs are written and reviewed by hand (Decision 5);
     their f64 rows, gated from M0 part 2a (Decision 3), check them.
   - The f32 tier keeps 2.1.0's f32 drift in its stateful sessions (mood, damping, energy, stress, flow, growth,
-    preference and belief, among others), whatever P6 finds.
+    preference and belief, among others), whatever P6 finds. P6 found a call's decay lost where the narrowed factor
+    is 0, decay that stops ulp / (2·factor) short of the baseline (0.25 short at a 1-day half-life and 60 Hz, where
+    the factor is a few units of 2⁻²⁴), and, outside those decay sessions and damping's plan ties, errors up to
+    5.6e-4 ("What f32 costs", below).
   - agnosai scores in f64 and takes the f32 tier at M2: it widens what it reads from bhava (exactly) until it can
     move to the f64 tier.
   - 3.1.0's f64 `instinct` bridge wants jantu 2.1.0's f64 tier (D18; plan §12), which jantu 2.0.1 does not ship
@@ -319,7 +322,8 @@ and integer constants are shared by both, and so is every file that holds no sin
   - Moving between tiers is more than a rename. A consumer renames functions, types and float constants, retypes its
     float variables and links the f64 bundles (Decision 8). It then writes f64 text, the stored floats it reads
     become the binary64 nearest their text (Decision 2), and its results move by what class F (2) measures.
-  - This ADR grows twice: P6's table at M0 part 3 and the class F (1) report at M11.
+  - This ADR grows twice: P6's tables at M0 part 3b, bite 3 (model figures, replaced by the library half's from M3)
+    and the class F (1) report at M11.
 
 ## Alternatives considered
 
@@ -347,15 +351,106 @@ and integer constants are shared by both, and so is every file that holds no sin
   and its f64 `instinct` bridge on jantu 2.1.0 (D18), while the f32 tier alone carries 2.1.0's contract, which the
   consumers waiting first need (D16).
 
-## What f32 costs: probe P6 (to be measured at M0 part 3)
+## What f32 costs: probe P6 (measured at M0 part 3b, bite 3)
 
-P6 measures the f32 drift of long `stimulate_at` / `apply_decay` sessions and `DampedResponse` sessions against
-binary64 (the reference model at M0 part 3, the f64 tier once M12 builds it), and the rhythm clocks, which narrow each
-wave once per call and keep no f32 state between calls (plan §3; §5 step 9). The other stateful f32 updates of Context
-(energy, stress, flow, growth, preference, belief and the rest of plan §6.1's class T) are candidates beyond plan §3's
-three, chosen when P6 runs. It runs at M0 part 3, and its table is added here then. **No figure is recorded yet**, and
-none of the decisions above depends on one: Decision 1 keeps 2.1.0's behavior whatever P6 finds.
+*Model figures, measured 2026-12-09 by `scripts/p6_drift.py` (port-parity.md §14.13), to be cross-checked against
+gen.py's class T models at M3.* No module of either tier exists at M0, so P6 runs 2.1.0's formulas in Python, each
+statement transcribed once in 2.1.0's operation order, in four arithmetic contexts: the f32 tier (every f32 operation
+rounded to binary32, the f64 islands binary64, every transcendental correctly rounded), the f64 tier, and exact
+arithmetic (MPFR at 256 bits) on each tier's own inputs, every f32 literal and input rounded as that tier rounds it.
+Each tier is held to the exact value on its own inputs, and the f32 tier to the f64 tier, plan §3's metric (*clarified
+2026-12-09*: the exact columns stand beside plan §3's "against binary64", which is the f32 − f64 column below). A
+discrete result that differs between two runs is a flip, attributed to a tier's arithmetic (it against its exact run) or
+to the inputs' rounding (the two exact runs). At a decimal tie a tier can agree with the decimal texts while its exact
+run, on rounded inputs, does not: the f64 tier's `classify` at joy 0.1 + 0.5 against 0.6 (P6-03.01), both tiers'
+sub-step counts at ζ 0.3 and dt 0.1 s with ω 30 and 1,000 (P6-04.30, .36), and the f64 tier's energy level when its ramp
+reaches 0.9 (P6-08.02). From M3 to M7 the library half measures the f32 tier's own functions on three targets and
+replaces the model's f32 column, as sharira's P6 did (`sharira/docs/adr/005-two-precision-tiers-f32-first.md`); the f64
+tier's comes at M12. `p6_drift.py --report` renders the record's figures, from which these tables were written.
 
-At M0 part 3 no module of either tier exists, so P6 runs 2.1.0's formulas in the reference model at both precisions.
-sharira's P6 worked that way at its M0 (Python and MPFR only, 2026-12-02) and was run again on the library once both
-tiers existed (2026-12-05; `sharira/docs/adr/005-two-precision-tiers-f32-first.md`, "What f32 costs").
+**The decay factor** (`1.0 - (2.0f64.powf(-elapsed / self.decay_half_life_secs)) as f32`, mood/types.rs:338). The power
+is binary64 and correctly rounded. Narrowed, the power (in [0.5, 1] whenever the factor is at most 0.5) moves by at most
+2⁻²⁵, half a unit of 2⁻²⁴, so the f32 factor 1 − p is exact, a whole number of units of 2⁻²⁴, and its relative error
+reaches 2⁻²⁵ / factor. Where the narrowed power is 1 the factor is 0, and `apply_decay` still sets `last_updated = now`
+(:346): that call's decay is lost, not deferred. Table 1 gives the f32 factor's relative error against exact: signed
+where the cell is one Δt (1 µs and 10 µs), otherwise ± the largest |error| over 65 steps of Δt ± ⌊Δt/64⌋ µs, since the
+sign follows the exact µs (at the default half-life 16,665 µs gives +2.6e-5, 16,666 µs −3.4e-5 and 16,667 µs −9.4e-5).
+
+*Table 1. The f32 tier's decay factor, by half-life and Δt.*
+
+| Half-life | Lost at Δt ≤ | 1 µs | 10 µs | 100 µs | 1 ms | 4,167 µs (240 Hz) | 16,667 µs (60 Hz) | 0.1 s | 1 s | 1 min | 1 h |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 s | — | +3.2e-2 | −2.5e-3 | ±4.2e-4 | ±4.2e-5 | ±1.0e-5 | ±2.6e-6 | ±4.5e-7 | ±8.8e-8 | ±1.7e-18 | 0 |
+| 1 min | 2 µs | **lost** | +3.2e-2 | ±2.2e-2 | ±2.6e-3 | ±6.1e-4 | ±1.5e-4 | ±2.6e-5 | ±2.6e-6 | ±8.9e-8 | ±1.7e-18 |
+| 5 min (default) | 12 µs | **lost** | **lost** | ±4.2e-2 | ±1.3e-2 | ±3.0e-3 | ±7.8e-4 | ±1.3e-4 | ±1.3e-5 | ±2.2e-7 | ±2.9e-8 |
+| 1 h | 154 µs | **lost** | **lost** | **lost** | ±8.5e-2 | ±3.7e-2 | ±9.3e-3 | ±1.5e-3 | ±1.5e-4 | ±2.6e-6 | ±8.3e-8 |
+| 1 day | 3,714 µs | **lost** | **lost** | **lost** | **lost** | ±8.1e-1 | ±1.2e-1 | ±3.7e-2 | ±3.7e-3 | ±6.2e-5 | ±1.1e-6 |
+| 1 week | 26,003 µs | **lost** | **lost** | **lost** | **lost** | **lost** | **lost** | ±5.7e-2 | ±2.6e-2 | ±4.4e-4 | ±7.1e-6 |
+
+The f64 tier loses no decay at any of these settings. Its factor's relative error, its own `1 − p` cancellation (about
+2⁻⁵⁴ / factor), is 5.7e-6 at 1 µs with a half-life of a day or a week, 4.0e-6 at a week and 10 µs, 1.7e-7 at a day
+and 10 µs, 1.6e-7 at a week and 100 µs, 4.1e-10 at a day and 60 Hz, 4.9e-10 at a week and 0.1 s (the last three over
+their windows), and below 5e-11 from 1 s.
+
+*Table 2. Sessions: the largest |error| over every frame and value, and the flips (B32 ≠ exact / B64 ≠ exact / the
+exact runs on each tier's inputs / B32 ≠ B64).*
+
+| Session | Setting | f32 tier | f64 tier | f32 − f64 | Flips | Reading |
+|---|---|---|---|---|---|---|
+| Decay to the stall (P6-02) | 5 min, 60 Hz, 0.8 → 0.3 | stops after 183,041 ticks (51 min), 3.9e-4 short of the baseline (exact: 4.3e-4) | 4.6e-15 | 4.7e-5 | — | f32 stops ulp / (2·factor) short |
+| | 5 min, 1 kHz | stops after 1,824,785 ticks (30 min), 6.4e-3 short (exact: 7.4e-3); halves 0.5 % fast | 5.5e-13 | 9.7e-4 | first halving: f64 300,001 ticks, exact 300,000 (a tie) | |
+| | 1 h, 1 Hz | stops after 44,965 ticks (12.5 h), 7.7e-5 short (exact: 8.7e-5) | 1.3e-16 | 9.5e-6 | first halving: f64 3,601 ticks, exact 3,600 (a tie) | |
+| | 1 day, 60 Hz, 0.8 → 0.3 | frozen at 0.55 after 4,194,306 ticks (19.4 h), 0.25 short (exact: 0.285); halves 19 % fast | 1.1e-11 | 3.5e-2 | — | one ulp a tick, then nothing |
+| | 1 day, 60 Hz, −0.9 → −0.2 | no stop in 10⁷ ticks (46 h); halves 13 % slow | 1.7e-11 | 1.8e-2 | — | the finer binade below 0.5 keeps it moving |
+| | 1 day, 1 kHz | never moves (Table 1: lost) | 3.9e-17 | 1.6e-8 | — | |
+| | toward 0 (5 min, 60 Hz) | a subnormal stop, 1.8e-41 (exact: 2.0e-41) | 1.6e-51 | 2.1e-42 | — | harmless |
+| | every run | | no stall within the f32 tier's ticks | | | |
+| Mood (P6-03) | 5 min, 60 Hz, 1 h, a ±0.5 stimulus every 2 s | 1.6e-5 | 2.1e-13 | 1.6e-5 | 0 / 0 / 0 / 0 | |
+| | 1 h, 60 Hz, 1 h, baseline joy 0.15 | 1.3e-4 | 1.7e-13 | 1.3e-4 | `classify` and `dominant_emotion`: 500 / 0 / 0 / 500, from 15.2 min | the factor is 0.3 % large at this Δt; the labels differ for 8.3 s around a slow crossing of two components |
+| | 1 day, 1 Hz, 1 day | 2.3e-4 | 3.5e-13 | 2.3e-4 | 0 / 0 / 0 / 0 | |
+| Damping (P6-04), relative to the impulse | the 34 settings with no plan flip | ≤ 6.3e-6 (ζ 0.01) | ≤ 1.1e-14 | ≤ 1.3e-5 | 0 | at ζ 0.01 with dt 1/60 s and 1/30 s the inputs' rounding (up to 1.1e-5) exceeds either tier's arithmetic; with dt 1/240 s, 0.1 s, 1 s and 10 s the f32 tier's is the larger; at ζ 1 and 2 with ω 1 and dt 1 s or 10 s (4 of the 34) the sub-step zeroes the velocity and every run stays at rest |
+| | at plan ties: ζ 0.3, ω 30, dt 1/60 s and 1/30 s | 9.2e-2, 6.2e-2 | 9.4e-17, 7.6e-17 | 6.2e-8 | plan at every call: all / 0 / all / 0 | exact arithmetic on binary32's dt takes the other plan; both tiers take the decimals' |
+| | ζ 0.3, dt 0.1 s: ω 30 and ω 1,000 | 1.6e-2, 2.3e-17 | the same | ≤ 5.8e-8 | all / all / 0 / 0 | both tiers take the decimals' 6 and 200 sub-steps, both exact runs one more |
+| Sub-step plans (P6-05) | dt = k/240 s, k ≤ 2,400, decimal (ζ, ω) grid, 144,000 cases | 3,856 | 2,389 | 1,361 | inputs: 5,074 | against the decimal texts: f32 0, f64 1,361 |
+| | the same, a seeded grid of 60 pairs | 1 | 0 | 0 | inputs: 1 | |
+| Rhythms (P6-06) | ultradian, 48 h by the minute, 2026 / 2100 | 7.9e-9 | 4.3e-11 / 1.2e-10 | 1.3e-8 | — | 2,048 of 5,760 f32 outputs not exact correctly rounded; the f64 tier is phase-limited (binary64's TAU · t) |
+| | seasonal, 2028; biorhythm, hourly for a year | 5.6e-9; 5.6e-9 | 1.7e-17; 3.7e-14 | 8.7e-9; 6.9e-9 | — | |
+| | `apply_rhythms` on a fresh copy | 2.2e-8 | 4.3e-11 | 3.1e-8 | — | |
+| | fed back into one mood | ticks to ±1: joy 61 / 62 / 62 / 62 (June), 151 / 152 (December); interest 91 in both tiers, 92 exact (December) | | | | saturates in 20–152 ticks in every tier |
+| Circadian (P6-07) | 5 chronotypes × 5 offsets, 48 h | 1.3e-7 | 6.2e-16 | 1.5e-7 | — | 204,400 of 432,000 f32 outputs not exact correctly rounded |
+| Energy (P6-08) | 0.02 drain from full | 4.7e-7 | 6.4e-16 | 4.8e-7 | level 1 / 1 / 4 / 4 | tick 5: High in f64 and its exact run (binary64's 0.02 and 0.9), Full in f32 and the decimals; tick 20: at 0.6, each tier against its exact run |
+| | exertion 0.8 for 500 ticks, then rest | 9.3e-7 | 7.0e-16 | 9.3e-7 | level 2 / 1 / 3 / 4 | tick 530 reaches 0.9: Full in the decimals, the f64 tier and the exact run on binary32's inputs; High in the f32 tier and the exact run on binary64's |
+| | 10⁵ seeded ticks | 2.8e-7 | 5.0e-16 | 2.8e-7 | 0 | |
+| Stress (P6-09) | 10⁵ seeded ticks | 1.6e-7 | 1.9e-16 | 1.6e-7 | 0 | |
+| Flow (P6-10) | entry tick, build rate 0.020 … 0.100 | differs from its exact run at 0.025, 0.040 | at 0.100 (11 against 10) | | inputs: 0.020, 0.040 | against the decimals: f32 at 0.020, 0.025; f64 at 0.100 |
+| | each threshold test at its threshold (P6-10.02) | 1.0e-7 | 2.2e-16 | 1.4e-2 | 0 | the integer results agree in all four contexts; the 1.4e-2 is stress's branch at a stimulus of binary32's 0.3, which the f32 tier and its exact run take as recovery and the f64 tier and its exact run as accumulation (the inputs) |
+| Relationship (P6-11) | default rate, 12,000 ticks | stops after 9,855: trust 3.0e-6 above 0.5 | 5.6e-15 | 3.0e-6 | — | |
+| Growth | 0.16, 0.158, 0.1579 a tick | ≤ 3.3e-6 | ≤ 8.5e-15 | ≤ 3.2e-6 | shift tick 85, 143, 201 in all four | |
+| Preference | decay at 0.01 and 0.05 | | | | removal tick 390, 77 in all four | |
+| | learning, outcomes in [−0.2, 1] | 2.6e-7 at 10⁴, 2.0e-5 at 10⁵, 5.6e-4 at 10⁶ | ≤ 8.7e-15 | | — | each update's rounding is a growing share of its shrinking step α·(o − v), α = 1/(1 + n) |
+| Belief | `reinforce`, then `challenge` | stops at 1 − 2⁻²² after 143 | stops at 1 − 2⁻⁵¹ after 333 | | floor after 19 in all four | exact never stops |
+| `signal_tick` (P6-12) | a week, Δt 1–119 s, 2,493 bursts | 1.1e-6 | 1.6e-15 | 1.1e-6 | 0 in all four labels | |
+
+**What the f32 tier does with this: nothing.** 3.0 keeps 2.1.0's arithmetic (Decision 1, D15), the lost and stalled
+decay included. The maintainer decided (2026-12-09) that 3.0 documents it and that "decay at sub-ulp factors" joins the
+3.2.x model-accuracy backlog ([roadmap](../development/roadmap.md)) with its own ADR then. Away from those settings and
+damping's plan ties, the f32 tier's largest errors in these sessions run up to 2.3e-4 (a mood with a one-day half-life
+polled each second) and 5.6e-4 (a million preference outcomes), about 1e-8 in the rhythms, and less where a damped
+response dies out within a call (6.4e-10 at ω 1,000 and dt 1/60 s); it flips a discrete result only at a tie or a slow
+crossing.
+
+**What 3.1.0 changes.** The f64 tier loses no decay from 1 µs at half-lives up to a week, and does not stall within the
+f32 tier's ticks in any P6-02 run (which runs it only that far, or to 10⁷ ticks; run on alone at the default half-life
+and 60 Hz, it stops after 705,016 ticks, 7.2e-13 short: a scratch measurement, not in P6's record); its conviction stops
+at 1 − 2⁻⁵¹ after 333 reinforcements (P6-11.11). Its errors stay below 2e-11, except the rhythms' (phase-limited at
+4.3e-11 in 2026 and 1.2e-10 in 2100, since binary64's TAU · t caps both tiers), its decay factor's relative error
+(above: 5.7e-6 at 1 µs, 4.9e-10 at a week and 0.1 s, 4.8e-11 at a week and 1 s), and where a damping plan tie gives it
+another plan than its exact run's (1.6e-2 at ζ 0.3, ω 30, dt 0.1 s). It flips at decimal ties where the f32 tier and the
+decimal texts agree, among them: flow at build rate 0.100 enters a tick late, the damping plan departs from the
+decimals' in 1,361 of 144,000 tie-grid cases, and the first halving at 1 h and 1 s takes a tick more (at 300 s and 1 ms
+too, 300,001 ticks against 300,000, where the f32 tier, 0.5 % fast, takes 298,450). A 2.1.0 test or golden row that
+counts ticks can therefore fail in the f64 tier; class F (2) lists each at M12.
+
+**Not measured.** The port's bits in either tier (the library half, M3 onward), 2.1.0's glibc bits (class F (1),
+M11), the monitor's token streams and aggregates, belief's world model, contagion rounds, and settings beyond those
+listed.

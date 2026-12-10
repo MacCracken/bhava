@@ -7,8 +7,11 @@ all"; [ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). The facts bel
 `rust-old/src` (library code: without its `#[cfg(test)]` modules and `src/mood/tests.rs`), chrono 0.4.45's source
 (`chrono-0.4.45/src/` in the cargo registry), the stdlib cyrius 6.7.18 vendors, and the sibling files named. None of
 the probes this ADR relies on (P4, P5 and P9) had run: they run at M0 part 3 (plan §5 step 9), so every timing quoted
-here is the named sibling's. *P9 ran at M0 part 3b, bite 2 (`port-parity.md` §14.7); this ADR quotes none of its
-figures.* The host checks (Python's and perl's Unicode data) were made for this ADR on 2026-12-07.
+here is the named sibling's. *P9 ran at M0 part 3b, bite 2 (`port-parity.md` §14.7), and P4, P5's M0 half and P7 at
+bite 3 (§14.11, §14.12 and §14.14). This ADR quotes no timing or size of theirs: P7's times of the stdlib's
+`unicode_category` and `unicode_to_lower` and of `clock_epoch_ns()` are in §14.14. Its Context table cites P4's and
+P5's line ids, P4's counts of instants and P5's counts of departures.* The host checks (Python's and perl's Unicode
+data) were made for this ADR on 2026-12-07.
 M0 part 2c (2026-12-07) built the three oracles this ADR names and checked its facts against Rust 1.100.0's own
 library text (the `rust-lang/rust` tag `1.100.0`, read as text, never built: `alloc/src/str.rs`,
 `core/src/char/methods.rs`, `core/src/unicode/unicode_data.rs`, `core/src/num/imp/flt2dec/`, and the table generator
@@ -69,11 +72,11 @@ Every token and every prompt byte is class A (plan §6.1).
 | Need | At the pin | Why it falls short |
 |---|---|---|
 | a time type | `lib/chrono.cyr`: a DateTime is one i64 of epoch nanoseconds | overflows about 2262 (its note, `lib/chrono.cyr:511`); every date before 1970 is wrong, silently (`2026-11-09-chrono-dates-before-1970-silently-wrong.md`) |
-| RFC 3339 | `iso8601` / `iso8601_parse` | whole seconds and `Z` only (`2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md`) |
-| lowercase | `str_lower_unicode` (`lib/unicode/casefold.cyr:200`) | maps each code point through the simple 1:1 `unicode_to_lower`, so U+0130 becomes `69` and Σ is always σ. Rust writes `69 CC 87` (SpecialCasing's unconditional row) and ends "ΑΣ" in ς (Final_Sigma). Both follow from the mapping and `SpecialCasing.txt`; P5 records them at M0 part 3 (plan D10's first text credited them to a probe that never ran; corrected 2026-12-07) |
+| RFC 3339 | `iso8601` / `iso8601_parse` | whole seconds and `Z` only (`2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md`). Probe P4-06 measures more at the pin (port-parity.md §14.11). The reader takes `+01:00` as `Z`, drops a fraction, accepts `2026-02-31`, `2026x04-01…` and a missing `Z`, refuses `:60` and a signed year, and reads a year before 1970 as 1970 (`1969-12-31T23:59:59Z` is 31,535,999, `0001-01-01T00:00:00Z` 0). The writer is right at every instant measured from 1970 to 9999 (four canaries and 20,500 seeded instants), and wrong at every one before 1970 (three canaries, `1970-01-01T00:00:0/Z` for −1 among them, and 5,000 seeded instants, 13 of whose texts end early at a NUL) and at 10000-01-01 (`:000-01-01T00:00:00Z`) |
+| lowercase | `str_lower_unicode` (`lib/unicode/casefold.cyr:200`) | maps each code point through the simple 1:1 `unicode_to_lower`, so U+0130 becomes `69` and Σ is always σ. Rust writes `69 CC 87` (SpecialCasing's unconditional row) and ends "ΑΣ" in ς (Final_Sigma). Both follow from the mapping and `SpecialCasing.txt`; P5 pins them (P5-01, M0 part 3b, bite 3: `port-parity.md` §14.12; plan D10's first text credited them to a probe that never ran; corrected 2026-12-07). On ill-formed input whose U+FFFD replacements carry its output past its buffer of 2n + 8 bytes (rounded up to 8) before the last step, the output comes back damaged, and once the output also passes the decoder's 8-byte out-slot after the buffer, the result's own `Str` header lies inside it (P5-03.10, .11) |
 | properties | `unicode_category` (`lib/unicode/categories.cyr:80`) | general category only: no Alphabetic, White_Space, Cased or Case_Ignorable; about 0.9 µs a lookup (jantu's measurement, cyrius 6.7.18, 2026-12-02: `jantu/docs/development/issues/2026-12-02-unicode-has-no-grapheme-extend.addendum.md`) |
-| the version | `lib/unicode` is Unicode 17.0.0 (the header of every file but `_decode.cyr`) | Rust 1.100 is 18.0.0 (below) |
-| a UTF-8 decoder | `_uc_decode_utf8` (`lib/unicode/_decode.cyr:91`) | private, and accepts overlong forms, surrogates and values past U+10FFFF |
+| the version | `lib/unicode` is Unicode 17.0.0 (the header of every file but `_decode.cyr`) | Rust 1.100 is 18.0.0 (below). Over every code point the stdlib's `unicode_to_lower` departs from Rust 1.100's lowercase only at U+0130 and at 20 code points, and its general category N (Nd, Nl, No) from Rust's `is_numeric` only at 323; those 343 are Cn in its own data (P5-04, P5-05 and `-D P5_ALL`, `port-parity.md` §14.12) and all new in 18.0 by DerivedAge-18.0.0.txt (checked by hand, not gated) |
+| a UTF-8 decoder | `_uc_decode_utf8` (`lib/unicode/_decode.cyr:91`) | private, and accepts overlong forms, surrogates, values past U+10FFFF and lead bytes F5 to F7, and gives one U+FFFD for each byte of a truncated sequence, where Rust gives one for its maximal subpart (P5-03, through `str_lower_unicode`: `port-parity.md` §14.12) |
 | `{:.N}` | `fmt_float_buf` | not Rust's text: 2.5 at 0 decimals is `2.0` (Rust `2`), 0/0 is `-nan` (Rust `NaN`), digits past the 18th are zeros (`2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md`). Two unfiled addenda to that issue measured wrong values inside its range: jantu's, 1.5 at 0 decimals is `1.0` (Rust `2`; cyrius 6.7.18, 2026-12-03), and mastishk's, 0.15 at 1 decimal is `0.2` (Rust `0.1`) and 0.025 at 2 is `0.02` (Rust `0.03`), about half of the short decimals ending in 5 (cyrius 6.7.18, 2026-12-04) |
 
 Both chrono issues are open at 6.7.18 (ledger L2, re-checked 2026-12-07): each file is in the open directory with
@@ -275,7 +278,13 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
    method 2.1.0's library calls (its site tables hold the spec's facts, `--sites`), `{:0N}` and the `{}` of a float
    (Rust's shortest Display), and the UTF-8 decoder; `rfc3339_ref.py` also models the fields and `TimeDelta`.
    P5's Python half runs now: `text_ref.py --agree` compares the two models over every scalar value; its Cyrius half
-   comes with `ucd.cyr` and `text.cyr` at M1b.
+   comes with `ucd.cyr` and `text.cyr` at M1b. *P5's M0 half landed at M0 part 3b, bite 3 (`port-parity.md` §14.12):
+   `scripts/probes/p5_stdlib.cyr` checks `text_ref.py` against an independent implementation, the stdlib's
+   `lib/unicode` (Unicode 17.0.0), at every code point under `-D P5_ALL` (by hand, at each milestone's end and each pin
+   move) and, in every gate, at D10's strings, every recorded departure and the code points beside each N departure
+   range; every departure is explained. P4 landed at the same bite (§14.11): in every gate its own writer, on
+   Hinnant's civil dates, gives `rfc3339_ref.py`'s text at all 25,500 whole-second instants it sweeps from 0001 to
+   9999.*
 6. **Upstream.** L2 is an addendum to `2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md` (plan §1.2 row 1).
    L3 is a new draft: cyrius has no open or archived issue for full lowercase, these properties or a public decoder
    (checked 2026-12-07). The nearest sibling ask, mastishk's Grapheme_Extend draft, was withdrawn unfiled

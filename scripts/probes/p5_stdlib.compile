@@ -1,0 +1,6 @@
+# Probe P5's compile-time facts (scripts/probes/run.sh): its one -D variant builds warning-free for x86_64 ELF.
+# P5_ALL adds the sweep of every code point, 0 to U+10FFFF (P5-06 to P5-08), run by hand against
+# `python3 -I -B scripts/probes/p5_stdlib.py --all`; the gate never runs it, as the header of
+# scripts/probes/p5_stdlib.cyr says.
+facts 1
+clean P5_ALL

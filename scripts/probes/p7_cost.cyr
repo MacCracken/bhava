@@ -1,0 +1,1924 @@
+# Probe 7 (port plan §5 step 9, P7; ADR 010 Decision 5): what bhava's primitives and the substrates of its hot paths
+# cost a call, bhava's successor to sharira's P9 table. Times are measured, never gated (CLAUDE.md, plan §9). The gate
+# holds what is timed: every row's results, hashed and held to its reference, so a timed row computes the right bits
+# on all three targets. That is not a second correctness gate beside scripts/oracle/cr_verify.py and P2 (those sweep
+# the primitives); it keeps the timed rows honest.
+#
+# 52 rows, each one loop body (a `_bhv_p7_<fn>` row fn) over a table of 1,024 arguments built before anything is timed,
+# cycled (index i & 1023); each call's result is folded into a 64-bit hash, so no call is dropped and its cost is the
+# cost of computing that result. The hash is P2's (p2_midpoints.cyr): from FNV-1a's offset basis 0xcbf29ce484222325,
+# m = (h ^ w) · 1099511628211 mod 2^64, then h = m ^ (m >> 32), one word w a call (a binary32 result's bits, a
+# binary64's, an integer). The floor rows run the loop and the fold with no call (about 2.5 ns on x86_64): floors are
+# printed, not subtracted.
+#   P7-01  the floors: a binary32, a binary32 pair, a binary64, a binary64 pair, on set S;
+#   P7-02  the eight correctly rounded primitives on set S, sharira P9's arguments (scripts/probes/p9_cost.bcyr there:
+#          t = i/1024, x = 0.01 + 2.99·t, y = 0.1 + 1.9·t; binary32 by `_bhv_narrow`): `_bhv_cr_expf`, `_logf`,
+#          `_powf`, `_bhv64_cr_exp`, `_log`, `_pow`, `_sin`, `_cos`;
+#   P7-03  comparators at the pin: the 6.7.18 builtins `f64_exp`, `f64_ln`, `f64_exp2` (x87 on x86_64, polyfills on
+#          aarch64), the stdlib's `f64_sin` and `f64_cos` (fdlibm ports), ganita 1.2.15's `ganita_f64_pow` (none
+#          correctly rounded), and kimiya's binary64 exp, ln and pow narrowed by `f32_from`, crf32's functions without
+#          their midpoint test (no set S argument is a midpoint: the reference checks);
+#   P7-04  the accurate paths, forced: kimiya's `_bhv_km_cr_exp_acc`, `_ln_acc`, `_pow_acc`, `_sin_acc`, `_cos_acc`
+#          (correctly rounded for every argument: test hooks) on set S; `_bhv_exp_side`, the tie-break `_bhv_cr_expf`
+#          would take (no binary32 argument reaches it: P2); `_bhv_cr_logf` at P2's 8 `ln` midpoints and
+#          `_bhv_cr_powf` at its 10 `powf` midpoints (scripts/oracle/midpoints32.tsv), where crf32 breaks the tie;
+#   P7-05  bhava's call sites, 16 rows over ADR 010's table: scripts/oracle/cr_verify.py's site families grouped by
+#          function and module (.07 is ACT-R's recency and ExponentialDecay, .12 the three logf sites), the decay split
+#          into its range (.01) and the Rust bench's y = −1 (.02). Arguments made in each site's range from a seeded
+#          stream (splitmix64 of the row's seed, then xorshift64 13/7/17; u = the top 53 bits / 2^53), so each lands in
+#          the path region the site's own arguments take (Payne–Hanek past 2^20, Cody–Waite below; exp's small
+#          arguments). Each recipe is in its `_bhv_p7_fill_*` fn: the arguments are in the site's range, not made in its
+#          operation order; a binary32 row's are made in binary64 and narrowed once;
+#   P7-06  substrates of the four library paths: `clock_epoch_ns()` (what `stimulate` adds to `stimulate_at`); bayan
+#          1.11.1's `bayan_json_v_parse_ctx` on a 355-byte form-1 EmotionalState text (serde_json's declaration order;
+#          the document P4's design step timed; bayan allocates each tree on the default allocator, the row's cost);
+#          the stdlib's `unicode_category` and `unicode_to_lower` on a text mix of 16 ranges (lib/unicode, Unicode
+#          17.0.0); `str_builder_add_a` of a 64- and a 256-byte Str into a reused builder (no call allocates); `strlen`
+#          of 64 bytes at the 8 offsets of a word in turn.
+#
+# The plain build (the gate's) runs each row once, 1,024 calls (the JSON row 64), and prints
+#   <id> <label> = <calls> <first> <last> <arguments> <hash>[ ph <count>][ ulp1 <count>][ ne <count>]
+# <first> and <last> are the first and the last argument (binary32 bits, binary64 bits, `x,y` for a pair, a code point;
+# the JSON row's text length and the hash of its bytes; `- -` where there is none); <arguments> hashes every argument
+# (bits, x then y for a pair, code points, a Str's length and first 8 bytes, a strlen string's first 8 bytes with its
+# offset in a word in the top byte; `-` for the clock and the JSON row), so an argument changed where its result is
+# not (a midpoint row's base moved off its midpoint, whose binary32 logarithm is the same; a strlen string moved to
+# another offset) still fails; <hash> is `-` where no reference holds the bits: an implementation's results are never
+# a reference (ADR 008), and exp, ln and exp2 also differ between x86_64 and aarch64; and the clock. `ph <count>` on a
+# sin or cos row counts the arguments at or past 2^20 (the ultradian row's 1,024 all are, every other set's none);
+# `ulp1 <count>` on a comparator row counts the arguments where its result lies within one ulp of the correctly
+# rounded value of the function its id names (_bhv_p7_cmp: 1,024 for each, on all three targets), and `ne <count>`
+# on the sin, cos and pow comparators the arguments where it is not that value (40, 26 and 97 on all three targets),
+# pinned observations: a row calling another builtin fails `ulp1`, and one calling kimiya's sin, cos or pow fails `ne`
+# (one calling kimiya's exp, ln or pow(2, x) passes: their counts differ by target, so no `ne` is printed). Then
+# P7-00.01, the JSON text parsed once and its whole tree folded in document order (_bhv_p7_walk), and P7-00.02, the
+# row count: 54 lines, identical on x86_64 ELF, aarch64 and PE. The reference, scripts/probes/p7_cost.py, rebuilds every
+# argument by the same recipe and computes each result as MPFR gives it (or Python's unicodedata, text_ref's lowercase,
+# the bytes, Python's json and the texts' nearest binary64s); run.sh holds every target to it line for line, and
+# refuses a .expected beside it.
+#
+# -D P7_TIME (`clean P7_TIME`, p7_cost.compile; run by scripts/p7_cost.py, never by a gate) times the rows. It reads
+# BHAVA_P7_ROUNDS (1 to 99, default 11) and BHAVA_P7_SCALE (1 to 256, default 1) from the environment; prints
+# `P7-T target`, `P7-T clock` (bench.cyr's calibrated clock read and tick, ns) and `P7-T rounds`; runs each row's
+# plain pass (H1, its hash), then R rounds, round r taking the rows in order from row 52·r / R, rounded down (for 11
+# rounds 0, 4, 9, …, 47), so the starts spread over the round and each row takes early and late positions alike. Each
+# (row, round) is one bench.cyr batch window of the row's calls (divided by the scale): 2,097,152 for a floor, 262,144
+# for a builtin, 131,072 for a row under about 300 ns, 16,384 or 8,192 for a slower one, 512 for the JSON row, each
+# 2 ms or more on this host's x86_64, past bench.cyr's resolution bar (100 times one clock read and tick). Per row it
+# prints `<id> <label> = <calls> <min> <median> <max> <unresolved> <H1> <W> <W differing>`: the calls bench.cyr booked
+# for the first round's window (bench_iterations), the rounds' per-call ps, the windows that did not resolve, the
+# plain pass's hash, the first round's window hash, and the rounds whose window hash or booked calls differed from the
+# first's; then `P7-T rows = 52`. The driver holds H1, and W over the booked calls, to the reference, so the count a
+# per-call time divides by is the count the hashed loop made. The plain build runs in about 0.03 s on x86_64 ELF; a
+# full timing process (11 rounds) in about 7 s.
+#
+#   cyrius build scripts/probes/p7_cost.cyr build/probes/p7_cost && ./build/probes/p7_cost
+#   bash scripts/probes/run.sh p7          # the compile fact, then the plain build, on three targets
+#   python3 -I -B scripts/p7_cost.py --check    # the timing build, its hashes held (x86_64 ELF; aarch64 under qemu)
+#   python3 -I -B scripts/p7_cost.py --record   # the record: this host's x86_64 ELF and the pi's aarch64, by hand
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "lib/bench.cyr"
+include "lib/ganita.cyr"
+include "lib/bayan.cyr"
+include "lib/unicode/casefold.cyr"
+include "lib/unicode/categories.cyr"
+
+# Arguments per set; every row reads its tables at index i & BHV_P7_MASK.
+const BHV_P7_N = 1024;
+const BHV_P7_MASK = 1023;
+
+# The rows, and the plain build's calls of the JSON row (every other row makes BHV_P7_N).
+const BHV_P7_NROWS = 52;
+const BHV_P7_JSON_PLAIN = 64;
+
+# The hash (p2_midpoints.cyr's step): FNV-1a's 64-bit offset basis and prime, then an xorshift.
+const BHV_P7_FNV_BASIS = 0xCBF29CE484222325;
+const BHV_P7_FNV_PRIME = 1099511628211;
+
+# The loop bodies, one row fn each (_bhv_p7_run dispatches on these).
+const BHV_P7_F_FLOOR32 = 1;
+const BHV_P7_F_FLOOR32P = 2;
+const BHV_P7_F_FLOOR64 = 3;
+const BHV_P7_F_FLOOR64P = 4;
+const BHV_P7_F_EXPF = 5;
+const BHV_P7_F_LOGF = 6;
+const BHV_P7_F_POWF = 7;
+const BHV_P7_F_EXP = 8;
+const BHV_P7_F_LOG = 9;
+const BHV_P7_F_POW = 10;
+const BHV_P7_F_SIN = 11;
+const BHV_P7_F_COS = 12;
+const BHV_P7_F_BEXP = 13;
+const BHV_P7_F_BLN = 14;
+const BHV_P7_F_BEXP2 = 15;
+const BHV_P7_F_BSIN = 16;
+const BHV_P7_F_BCOS = 17;
+const BHV_P7_F_GPOW = 18;
+const BHV_P7_F_NEXP = 19;
+const BHV_P7_F_NLOG = 20;
+const BHV_P7_F_NPOW = 21;
+const BHV_P7_F_EXPACC = 22;
+const BHV_P7_F_LNACC = 23;
+const BHV_P7_F_POWACC = 24;
+const BHV_P7_F_SINACC = 25;
+const BHV_P7_F_COSACC = 26;
+const BHV_P7_F_EXPSIDE = 27;
+const BHV_P7_F_CLOCK = 28;
+const BHV_P7_F_JSON = 29;
+const BHV_P7_F_UCAT = 30;
+const BHV_P7_F_ULOWER = 31;
+const BHV_P7_F_SBADD = 32;
+const BHV_P7_F_STRLEN = 33;
+
+# How a row's first and last arguments print: a binary32, a binary32 pair, a binary64, a binary64 pair, a code point,
+# none (`- -`), or the JSON text's length and the hash of its bytes.
+const BHV_P7_A_F32 = 1;
+const BHV_P7_A_F32P = 2;
+const BHV_P7_A_F64 = 3;
+const BHV_P7_A_F64P = 4;
+const BHV_P7_A_INT = 5;
+const BHV_P7_A_NONE = 6;
+const BHV_P7_A_JSON = 7;
+
+# A row's flags: its hash is held to the reference (else it prints `-`: no reference holds its bits), and its line
+# counts the arguments at or past 2^20, where kimiya's sin and cos reduce by Payne–Hanek.
+const BHV_P7_HELD = 1;
+const BHV_P7_PH = 2;
+
+# The rows' table, filled by _bhv_p7_def from _bhv_p7_init: id, label, loop body, argument print, flags, the calls a
+# timed window makes, and its two argument tables (0 where none; a builder row's second is its builder).
+var BHV_P7_ID: i64[52];
+var BHV_P7_LABEL: i64[52];
+var BHV_P7_FN: i64[52];
+var BHV_P7_ARGK: i64[52];
+var BHV_P7_FLAGS: i64[52];
+var BHV_P7_CALLS: i64[52];
+var BHV_P7_TX: i64[52];
+var BHV_P7_TY: i64[52];
+var BHV_P7_NDEF = 0;
+
+# τ (Rust's `std::f64::consts::TAU`, RN(2π)) and ln 2 (`LN_2`, RN(ln 2)), as their bits.
+var BHV_P7_TAU: f64 = 0x401921FB54442D18;
+var BHV_P7_LN2: f64 = 0x3FE62E42FEFA39EF;
+
+# The argument streams' state (_bhv_p7_next).
+var BHV_P7_RS = 1;
+
+# The JSON row's text and its length, its parser state, and the allocator and the two builders the builder rows reuse.
+var BHV_P7_DOC = 0;
+var BHV_P7_DOCN = 0;
+var BHV_P7_PS = 0;
+var BHV_P7_AL = 0;
+var BHV_P7_SB64 = 0;
+var BHV_P7_SB256 = 0;
+
+# The values _bhv_p7_walk has folded (P7-00.01).
+var BHV_P7_NV = 0;
+
+# The line being built, sent with one write (a run cut short loses whole lines, which run.sh counts).
+var BHV_P7_LINE: u8[256];
+var BHV_P7_LEN = 0;
+
+# ── output ──
+
+# Appends the NUL-terminated text s to the line; it stops at 240 bytes, so a long text is cut, never overflows.
+fn _bhv_p7_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P7_LEN >= 240) { return 0; }
+        store8(&BHV_P7_LINE + BHV_P7_LEN, load8(s + i));
+        BHV_P7_LEN = BHV_P7_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends `0x` and the low 4 * nd bits of bits as nd lowercase hex digits.
+fn _bhv_p7_hex(bits, nd): i64 {
+    _bhv_p7_put("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        if (BHV_P7_LEN >= 240) { return 0; }
+        var nib = (bits >> (k * 4)) & 0xF;
+        var c = 48 + nib;
+        if (nib >= 10) { c = 87 + nib; }
+        store8(&BHV_P7_LINE + BHV_P7_LEN, c);
+        BHV_P7_LEN = BHV_P7_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends n in signed decimal.
+fn _bhv_p7_dec(n): i64 {
+    var tmp[24];
+    var k = fmt_int_buf(n, &tmp);
+    store8(&tmp + k, 0);
+    _bhv_p7_put(&tmp);
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhv_p7_close(): i64 {
+    store8(&BHV_P7_LINE + BHV_P7_LEN, 10);
+    print(&BHV_P7_LINE, BHV_P7_LEN + 1);
+    BHV_P7_LEN = 0;
+    return 0;
+}
+
+# ── the argument streams ──
+
+# splitmix64 of k: a row's stream seed, never 0.
+#must_use
+fn _bhv_p7_seed(k): i64 {
+    var z = k * 0x9E3779B97F4A7C15;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    z = z ^ (z >> 31);
+    if (z == 0) { z = 1; }
+    return z;
+}
+
+# Starts the stream for the seed k.
+fn _bhv_p7_stream(k): i64 {
+    BHV_P7_RS = _bhv_p7_seed(k);
+    return 0;
+}
+
+# The stream's next word, Marsaglia's xorshift64 (13, 7, 17; `>>` is the logical shift).
+fn _bhv_p7_next(): i64 {
+    var s = BHV_P7_RS;
+    s = s ^ (s << 13);
+    s = s ^ (s >> 7);
+    s = s ^ (s << 17);
+    BHV_P7_RS = s;
+    return s;
+}
+
+# A binary64 in [0, 1) from the stream's next word: its top 53 bits over 2^53, exact.
+fn _bhv_p7_u(): f64 {
+    var q = _bhv_p7_next() >> 11;
+    var d: f64 = f64_from(q);
+    var u: f64 = d / 9007199254740992.0;
+    return u;
+}
+
+# ── the row fns: each folds its 1,024 arguments' results, cycled, into the hash, n calls from the offset basis ──
+
+# P7-01.01: the binary32 floor, the loop with one argument loaded and folded and no call.
+#must_use
+fn _bhv_p7_floor32(n, xa: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var m = (h ^ load32(&x)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# P7-01.02: the binary32 pair floor, two arguments loaded and folded as one word (y's bits above x's).
+#must_use
+fn _bhv_p7_floor32p(n, xa: *f32, ya: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var y: f32 = ya[i & BHV_P7_MASK];
+        var m = (h ^ (load32(&x) | (load32(&y) << 32))) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# P7-01.03: the binary64 floor.
+#must_use
+fn _bhv_p7_floor64(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var m = (h ^ load64(&x)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# P7-01.04: the binary64 pair floor, two arguments folded as one word (their bits' exclusive or).
+#must_use
+fn _bhv_p7_floor64p(n, xa: *f64, ya: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var y: f64 = ya[i & BHV_P7_MASK];
+        var m = (h ^ (load64(&x) ^ load64(&y))) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_expf`, the f32 tier's exp.
+#must_use
+fn _bhv_p7_expf(n, xa: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var r: f32 = _bhv_cr_expf(x);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_logf`, the f32 tier's ln.
+#must_use
+fn _bhv_p7_logf(n, xa: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var r: f32 = _bhv_cr_logf(x);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_powf`, the f32 tier's powf.
+#must_use
+fn _bhv_p7_powf(n, xa: *f32, ya: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var y: f32 = ya[i & BHV_P7_MASK];
+        var r: f32 = _bhv_cr_powf(x, y);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv64_cr_exp`, the f64 tier's and the islands' exp (kimiya's, `#inline`).
+#must_use
+fn _bhv_p7_exp(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv64_cr_exp(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv64_cr_log`.
+#must_use
+fn _bhv_p7_log(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv64_cr_log(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv64_cr_pow`.
+#must_use
+fn _bhv_p7_pow(n, xa: *f64, ya: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var y: f64 = ya[i & BHV_P7_MASK];
+        var r: f64 = _bhv64_cr_pow(x, y);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv64_cr_sin`.
+#must_use
+fn _bhv_p7_sin(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv64_cr_sin(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv64_cr_cos`.
+#must_use
+fn _bhv_p7_cos(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv64_cr_cos(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The 6.7.18 builtin `f64_exp` (x87 on x86_64, a polyfill on aarch64): not correctly rounded.
+#must_use
+fn _bhv_p7_bexp(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = f64_exp(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The builtin `f64_ln`.
+#must_use
+fn _bhv_p7_bln(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = f64_ln(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The builtin `f64_exp2`.
+#must_use
+fn _bhv_p7_bexp2(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = f64_exp2(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The stdlib's `f64_sin` (an fdlibm port on every target).
+#must_use
+fn _bhv_p7_bsin(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = f64_sin(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The stdlib's `f64_cos`.
+#must_use
+fn _bhv_p7_bcos(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = f64_cos(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# ganita 1.2.15's `ganita_f64_pow`, the pin's pow (not correctly rounded).
+#must_use
+fn _bhv_p7_gpow(n, xa: *f64, ya: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var y: f64 = ya[i & BHV_P7_MASK];
+        var r: f64 = ganita_f64_pow(x, y);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_expf` without its midpoint test: kimiya's binary64 exp of the widened argument, narrowed by `f32_from`.
+#must_use
+fn _bhv_p7_nexp(n, xa: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var xd: f64 = f32_to(x);
+        var yd: f64 = _bhv64_cr_exp(xd);
+        var r: f32 = f32_from(yd);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_logf` without its midpoint test.
+#must_use
+fn _bhv_p7_nlog(n, xa: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var xd: f64 = f32_to(x);
+        var yd: f64 = _bhv64_cr_log(xd);
+        var r: f32 = f32_from(yd);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_cr_powf` without its signaling-NaN test and its midpoint test.
+#must_use
+fn _bhv_p7_npow(n, xa: *f32, ya: *f32): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f32 = xa[i & BHV_P7_MASK];
+        var y: f32 = ya[i & BHV_P7_MASK];
+        var xd: f64 = f32_to(x);
+        var yd: f64 = f32_to(y);
+        var rd: f64 = _bhv64_cr_pow(xd, yd);
+        var r: f32 = f32_from(rd);
+        var m = (h ^ load32(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# kimiya's accurate exp, forced (`_bhv_km_cr_exp_acc`, correctly rounded for every x: a test hook).
+#must_use
+fn _bhv_p7_expacc(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv_km_cr_exp_acc(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# kimiya's accurate ln, forced.
+#must_use
+fn _bhv_p7_lnacc(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv_km_cr_ln_acc(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# kimiya's accurate pow, forced.
+#must_use
+fn _bhv_p7_powacc(n, xa: *f64, ya: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var y: f64 = ya[i & BHV_P7_MASK];
+        var r: f64 = _bhv_km_cr_pow_acc(x, y);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# kimiya's accurate sin, forced.
+#must_use
+fn _bhv_p7_sinacc(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv_km_cr_sin_acc(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# kimiya's accurate cos, forced.
+#must_use
+fn _bhv_p7_cosacc(n, xa: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var r: f64 = _bhv_km_cr_cos_acc(x);
+        var m = (h ^ load64(&r)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `_bhv_exp_side`, the tie-break `_bhv_cr_expf` would take at a binary32 midpoint (no binary32 argument reaches it:
+# P2), forced at x with y = kimiya's exp of x; it folds the side's low byte (−1 is 0xff).
+#must_use
+fn _bhv_p7_expside(n, xa: *f64, ya: *f64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var x: f64 = xa[i & BHV_P7_MASK];
+        var y: f64 = ya[i & BHV_P7_MASK];
+        var s = _bhv_exp_side(x, y);
+        var m = (h ^ (s & 0xFF)) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `clock_epoch_ns()`, the wall clock `stimulate` reads (its bits are the time: the hash is no reference's).
+#must_use
+fn _bhv_p7_clock(n): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var t = clock_epoch_ns();
+        var m = (h ^ t) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# bayan 1.11.1's `bayan_json_v_parse_ctx` on the JSON text (BHV_P7_DOC), each call a fresh tree on the default
+# allocator (bayan's own allocation is the row's to pay); it folds the root's tag plus 256 times its member count.
+#must_use
+fn _bhv_p7_json(n): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var v = bayan_json_v_parse_ctx(BHV_P7_PS, BHV_P7_DOC, BHV_P7_DOCN);
+        var w = bayan_json_v_tag(v) + 256 * bayan_json_v_obj_len(v);
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The stdlib's `unicode_category` (lib/unicode, Unicode 17.0.0): a binary search over 4,144 ranges.
+#must_use
+fn _bhv_p7_ucat(n, ca: *i64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var w = unicode_category(ca[i & BHV_P7_MASK]);
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The stdlib's `unicode_to_lower`, the simple 1:1 lowercase.
+#must_use
+fn _bhv_p7_ulower(n, ca: *i64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var w = unicode_to_lower(ca[i & BHV_P7_MASK]);
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# `str_builder_add_a` (the no-abort append bhava's text code will call) of a Str into the reused builder sb, emptied
+# first (its length word, str.cyr's layout { buf, len, cap }); it folds the length and the last 8 bytes appended. The
+# builder holds the Str already (the plain pass before any window grew it), so no call allocates.
+#must_use
+fn _bhv_p7_sbadd(n, sa: *i64, sb): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        str_builder_add_a(BHV_P7_AL, sb, sa[i & BHV_P7_MASK]);
+        var len = load64(sb + 8);
+        var w = len ^ load64(load64(sb) + len - 8);
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# The stdlib's `strlen` (lib/string.cyr: bytes to an 8-byte boundary, then words).
+#must_use
+fn _bhv_p7_strlen(n, pa: *i64): i64 {
+    var h = BHV_P7_FNV_BASIS;
+    var i = 0;
+    while (i < n) {
+        var w = strlen(pa[i & BHV_P7_MASK]);
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# Row k's loop body over n calls, from the offset basis; returns the hash.
+fn _bhv_p7_run(k, n): i64 {
+    return _bhv_p7_call(k, n, BHV_P7_TX[k], BHV_P7_TY[k]);
+}
+
+# Row k's loop body over n calls on the tables x and y (its own, or shifted: _bhv_p7_near).
+fn _bhv_p7_call(k, n, x, y): i64 {
+    var f = BHV_P7_FN[k];
+    if (f == BHV_P7_F_FLOOR32) { return _bhv_p7_floor32(n, x); }
+    if (f == BHV_P7_F_FLOOR32P) { return _bhv_p7_floor32p(n, x, y); }
+    if (f == BHV_P7_F_FLOOR64) { return _bhv_p7_floor64(n, x); }
+    if (f == BHV_P7_F_FLOOR64P) { return _bhv_p7_floor64p(n, x, y); }
+    if (f == BHV_P7_F_EXPF) { return _bhv_p7_expf(n, x); }
+    if (f == BHV_P7_F_LOGF) { return _bhv_p7_logf(n, x); }
+    if (f == BHV_P7_F_POWF) { return _bhv_p7_powf(n, x, y); }
+    if (f == BHV_P7_F_EXP) { return _bhv_p7_exp(n, x); }
+    if (f == BHV_P7_F_LOG) { return _bhv_p7_log(n, x); }
+    if (f == BHV_P7_F_POW) { return _bhv_p7_pow(n, x, y); }
+    if (f == BHV_P7_F_SIN) { return _bhv_p7_sin(n, x); }
+    if (f == BHV_P7_F_COS) { return _bhv_p7_cos(n, x); }
+    if (f == BHV_P7_F_BEXP) { return _bhv_p7_bexp(n, x); }
+    if (f == BHV_P7_F_BLN) { return _bhv_p7_bln(n, x); }
+    if (f == BHV_P7_F_BEXP2) { return _bhv_p7_bexp2(n, x); }
+    if (f == BHV_P7_F_BSIN) { return _bhv_p7_bsin(n, x); }
+    if (f == BHV_P7_F_BCOS) { return _bhv_p7_bcos(n, x); }
+    if (f == BHV_P7_F_GPOW) { return _bhv_p7_gpow(n, x, y); }
+    if (f == BHV_P7_F_NEXP) { return _bhv_p7_nexp(n, x); }
+    if (f == BHV_P7_F_NLOG) { return _bhv_p7_nlog(n, x); }
+    if (f == BHV_P7_F_NPOW) { return _bhv_p7_npow(n, x, y); }
+    if (f == BHV_P7_F_EXPACC) { return _bhv_p7_expacc(n, x); }
+    if (f == BHV_P7_F_LNACC) { return _bhv_p7_lnacc(n, x); }
+    if (f == BHV_P7_F_POWACC) { return _bhv_p7_powacc(n, x, y); }
+    if (f == BHV_P7_F_SINACC) { return _bhv_p7_sinacc(n, x); }
+    if (f == BHV_P7_F_COSACC) { return _bhv_p7_cosacc(n, x); }
+    if (f == BHV_P7_F_EXPSIDE) { return _bhv_p7_expside(n, x, y); }
+    if (f == BHV_P7_F_CLOCK) { return _bhv_p7_clock(n); }
+    if (f == BHV_P7_F_JSON) { return _bhv_p7_json(n); }
+    if (f == BHV_P7_F_UCAT) { return _bhv_p7_ucat(n, x); }
+    if (f == BHV_P7_F_ULOWER) { return _bhv_p7_ulower(n, x); }
+    if (f == BHV_P7_F_SBADD) { return _bhv_p7_sbadd(n, x, y); }
+    if (f == BHV_P7_F_STRLEN) { return _bhv_p7_strlen(n, x); }
+    return 0;
+}
+
+# ── the argument tables ──
+
+# A table of BHV_P7_N binary32s, binary64s or words (zeroed, from the bump allocator; 0 if refused).
+fn _bhv_p7_t32(): i64 {
+    return alloc(sizeof(f32) * BHV_P7_N);
+}
+
+# A table of BHV_P7_N binary64s.
+fn _bhv_p7_t64(): i64 {
+    return alloc(sizeof(f64) * BHV_P7_N);
+}
+
+# Set S, the arguments of sharira's scripts/probes/p9_cost.bcyr (its P9, the table ADR 010 quotes): t = i / 1024,
+# x = 0.01 + t · 2.99 in [0.01, 3), y = 0.1 + t · 1.9 in [0.1, 2), each binary32 the binary64 narrowed (`_bhv_narrow`,
+# nearest even); e is kimiya's exp of x, the y the forced expf side compares with.
+fn _bhv_p7_fill_s(x32: *f32, y32: *f32, x64: *f64, y64: *f64, e64: *f64): i64 {
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var fi: f64 = f64_from(i);
+        var t: f64 = fi / 1024.0;
+        var xd: f64 = 0.01 + t * 2.99;
+        var yd: f64 = 0.1 + t * 1.9;
+        var xn: f32 = _bhv_narrow(xd);
+        var yn: f32 = _bhv_narrow(yd);
+        x32[i] = xn;
+        y32[i] = yn;
+        x64[i] = xd;
+        y64[i] = yd;
+        var ed: f64 = _bhv64_cr_exp(xd);
+        e64[i] = ed;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The binary32 bits of P2's j-th `ln` midpoint argument (scripts/oracle/midpoints32.tsv's 8 `ln` rows, in order).
+#must_use
+fn _bhv_p7_mid_ln(j): i64 {
+    if (j == 0) { return 0x1F116AB8; }
+    if (j == 1) { return 0x3C413D3A; }
+    if (j == 2) { return 0x41178FEB; }
+    if (j == 3) { return 0x4C5D65A5; }
+    if (j == 4) { return 0x4D604EBE; }
+    if (j == 5) { return 0x65D890D3; }
+    if (j == 6) { return 0x66A8C860; }
+    return 0x6F31A8EC;
+}
+
+# The binary32 bits of P2's j-th `powf` midpoint base (midpoints32.tsv's 10 `powf` rows, in order).
+#must_use
+fn _bhv_p7_mid_powx(j): i64 {
+    if (j == 0) { return 0x056A8B5E; }
+    if (j == 1) { return 0x1416A3F7; }
+    if (j == 2) { return 0x50D630A7; }
+    if (j == 3) { return 0x5ADE2315; }
+    if (j == 4) { return 0x5D1AB4D7; }
+    if (j == 5) { return 0x13874D6D; }
+    if (j == 6) { return 0x3FFD702C; }
+    if (j == 7) { return 0x46528E00; }
+    if (j == 8) { return 0x5D283B84; }
+    return 0x76DCF063;
+}
+
+# The exponent of the j-th `powf` midpoint row: binary32 0.16 for the first five, 1/3 for the rest.
+#must_use
+fn _bhv_p7_mid_powy(j): i64 {
+    if (j < 5) { return 0x3E23D70A; }
+    return 0x3EAAAAAB;
+}
+
+# The midpoint sets, cycled to BHV_P7_N: the 8 `ln` arguments, and the 10 `powf` pairs.
+fn _bhv_p7_fill_mid(ln32: *f32, px32: *f32, py32: *f32): i64 {
+    var i = 0;
+    while (i < BHV_P7_N) {
+        store32(ln32 + i, _bhv_p7_mid_ln(i % 8));
+        store32(px32 + i, _bhv_p7_mid_powx(i % 10));
+        store32(py32 + i, _bhv_p7_mid_powy(i % 10));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.01 and .02, the decay factor `2.0f64.powf(-elapsed / h)` (mood/types.rs:338): x = 2; y = −el / h with el a
+# whole number of microseconds from 1 to 2^30 (`us as f64 / 1_000_000.0`) and h 300, 60 and 3600 s in turn
+# (seed 501); and y = −1, the Rust bench's argument (5 minutes at h = 300 s).
+fn _bhv_p7_fill_decay(dx: *f64, dy: *f64, bx: *f64, by: *f64): i64 {
+    _bhv_p7_stream(501);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var h: f64 = 300.0;
+        var r = i % 3;
+        if (r == 1) { h = 60.0; }
+        if (r == 2) { h = 3600.0; }
+        var us = 1 + (_bhv_p7_next() >> 34);
+        var usd: f64 = f64_from(us);
+        var el: f64 = usd / 1000000.0;
+        var y: f64 = -el / h;
+        dx[i] = 2.0;
+        dy[i] = y;
+        bx[i] = 2.0;
+        by[i] = -1.0;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.03 to .06, the rhythms' sin and cos (seeds 503 to 505): the ultradian τ·t / 5400 at whole Unix seconds t from
+# 1.7e9 to 1.7e9 + 2^27 (rhythm.rs:90-92; every argument past 2^20); the biorhythm τ·(ms / 1000) / p, ms from 0 to
+# 2^42, p 23, 28 and 33 hours in seconds in turn (rhythm.rs:240); the circadian τ·(h − 10) / 24 and τ·(h − 14) / 12
+# in turn, h in [0, 24) (circadian.rs:162, :165); the seasonal τ·(d − 172) / 365.25 at each day d of 0 … 365 in turn
+# (rhythm.rs:168).
+fn _bhv_p7_fill_rhythm(ult: *f64, bio: *f64, circ: *f64, sea: *f64): i64 {
+    _bhv_p7_stream(503);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var t = 1700000000 + (_bhv_p7_next() >> 37);
+        var td: f64 = f64_from(t);
+        var xu: f64 = (BHV_P7_TAU * td) / 5400.0;
+        ult[i] = xu;
+        i = i + 1;
+    }
+    _bhv_p7_stream(504);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var p: f64 = 82800.0;
+        var r = i % 3;
+        if (r == 1) { p = 100800.0; }
+        if (r == 2) { p = 118800.0; }
+        var ms = _bhv_p7_next() >> 22;
+        var msd: f64 = f64_from(ms);
+        var e: f64 = msd / 1000.0;
+        var xb: f64 = (BHV_P7_TAU * e) / p;
+        bio[i] = xb;
+        i = i + 1;
+    }
+    _bhv_p7_stream(505);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var u: f64 = _bhv_p7_u();
+        var hr: f64 = 24.0 * u;
+        var xc: f64 = 0.0;
+        if ((i & 1) == 0) {
+            var a: f64 = hr - 10.0;
+            xc = (BHV_P7_TAU * a) / 24.0;
+        } else {
+            var b: f64 = hr - 14.0;
+            xc = (BHV_P7_TAU * b) / 12.0;
+        }
+        circ[i] = xc;
+        var d = i % 366;
+        var dd: f64 = f64_from(d);
+        var s: f64 = dd - 172.0;
+        var xs: f64 = (BHV_P7_TAU * s) / 365.25;
+        sea[i] = xs;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.07 to .09, the f64 islands' exp (seeds 507 to 509): ACT-R's recency and ExponentialDecay's −λ·el, λ = LN_2 / h,
+# h 300, 3600 and 86400 s in turn, el in [0, 4h) (actr.rs:55, curves.rs:104); LogisticCurve's −s·(x − m) with
+# s 4, 1 and 10 and x − m in [−30/s, 30/s), alternating with the sigmoid's −a, a in [−50, 50) (curves.rs:155,
+# intuition.rs:298); microbiology's −0.3·(r0 − 1), r0 in [0, 20), alternating with −0.3·(ratio − 0.5), ratio in
+# [0, 10) (microbiology.rs:174, :313).
+fn _bhv_p7_fill_islands(rec: *f64, lg: *f64, mic: *f64): i64 {
+    _bhv_p7_stream(507);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var h: f64 = 300.0;
+        var r = i % 3;
+        if (r == 1) { h = 3600.0; }
+        if (r == 2) { h = 86400.0; }
+        var u: f64 = _bhv_p7_u();
+        var el: f64 = (4.0 * h) * u;
+        var lam: f64 = BHV_P7_LN2 / h;
+        var x: f64 = -lam * el;
+        rec[i] = x;
+        i = i + 1;
+    }
+    _bhv_p7_stream(508);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var u: f64 = _bhv_p7_u();
+        var x: f64 = 0.0;
+        if ((i & 1) == 0) {
+            var st: f64 = 4.0;
+            var r = (i / 2) % 3;
+            if (r == 1) { st = 1.0; }
+            if (r == 2) { st = 10.0; }
+            var d: f64 = (60.0 * u - 30.0) / st;
+            x = -st * d;
+        } else {
+            var a: f64 = 100.0 * u - 50.0;
+            x = -a;
+        }
+        lg[i] = x;
+        i = i + 1;
+    }
+    _bhv_p7_stream(509);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var u: f64 = _bhv_p7_u();
+        var x: f64 = 0.0;
+        if ((i & 1) == 0) {
+            var r0: f64 = 20.0 * u;
+            x = -0.3 * (r0 - 1.0);
+        } else {
+            var ra: f64 = 10.0 * u;
+            x = -0.3 * (ra - 0.5);
+        }
+        mic[i] = x;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.10 to .12, the f32 tier's expf and logf sites, each argument made in binary64 and narrowed once (seeds 510 to
+# 512): energy's −1/τ, τ in [1, 1000), alternating with −4·(f − g), f and g in [0, 5) (energy.rs:93, :97, :124);
+# physiology's −v·0.7, v in [0, 30), and −s·0.4, s in [0, 40), and proximity's −3d / r, r in [0.1, 100.1), d in
+# [0, r), in turn (physiology.rs:134, :297, proximity.rs:45); the logf sites' p = 1 − u in (0, 1], c / 15 for c of 1 …
+# 15, and 1 + v, v in [0, 50), in turn (affective.rs:91, traits/ocean.rs:132, physiology.rs:157).
+fn _bhv_p7_fill_f32sites(en: *f32, ph: *f32, lf: *f32): i64 {
+    _bhv_p7_stream(510);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = 0.0;
+        if ((i & 1) == 0) {
+            var u: f64 = _bhv_p7_u();
+            var tau: f64 = 1.0 + 999.0 * u;
+            x = -1.0 / tau;
+        } else {
+            var uf: f64 = _bhv_p7_u();
+            var ug: f64 = _bhv_p7_u();
+            var f: f64 = 5.0 * uf;
+            var g: f64 = 5.0 * ug;
+            x = -4.0 * (f - g);
+        }
+        var xn: f32 = _bhv_narrow(x);
+        en[i] = xn;
+        i = i + 1;
+    }
+    _bhv_p7_stream(511);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = 0.0;
+        var r = i % 3;
+        if (r == 0) {
+            var u: f64 = _bhv_p7_u();
+            var v: f64 = 30.0 * u;
+            x = -v * 0.7;
+        } elif (r == 1) {
+            var us: f64 = _bhv_p7_u();
+            var s: f64 = 40.0 * us;
+            x = -s * 0.4;
+        } else {
+            var ur: f64 = _bhv_p7_u();
+            var ud: f64 = _bhv_p7_u();
+            var rr: f64 = 0.1 + 100.0 * ur;
+            var d: f64 = rr * ud;
+            x = (-3.0 * d) / rr;
+        }
+        var xn: f32 = _bhv_narrow(x);
+        ph[i] = xn;
+        i = i + 1;
+    }
+    _bhv_p7_stream(512);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = 0.0;
+        var r = i % 3;
+        if (r == 0) {
+            var u: f64 = _bhv_p7_u();
+            x = 1.0 - u;
+        } elif (r == 1) {
+            var c = 1 + (i / 3) % 15;
+            var cd: f64 = f64_from(c);
+            x = cd / 15.0;
+        } else {
+            var uv: f64 = _bhv_p7_u();
+            x = 1.0 + 50.0 * uv;
+        }
+        var xn: f32 = _bhv_narrow(x);
+        lf[i] = xn;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.13 and .14, the f64 islands' ln (seeds 513, 514): ACT-R's ln n, n of 1 … 2^14, alternating with ln age, age
+# in [1, 1e9 + 1) (actr.rs:44); physiology's ln hr, hr in [20, 1000) (physiology.rs:358).
+fn _bhv_p7_fill_ln(actr: *f64, hr: *f64): i64 {
+    _bhv_p7_stream(513);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = 0.0;
+        if ((i & 1) == 0) {
+            var nn = 1 + (_bhv_p7_next() >> 50);
+            x = f64_from(nn);
+        } else {
+            var u: f64 = _bhv_p7_u();
+            x = 1.0 + 1000000000.0 * u;
+        }
+        actr[i] = x;
+        i = i + 1;
+    }
+    _bhv_p7_stream(514);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var u: f64 = _bhv_p7_u();
+        var x: f64 = 20.0 + 980.0 * u;
+        hr[i] = x;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-05.15 and .16, the f32 tier's powf sites (seeds 515, 516): `wind_kmh.powf(0.16)`, wind_kmh in [4.8, 216)
+# (environment.rs:228); `product.powf(1.0 / count as f32)` at count 3, the product of three strengths in [0, 1)
+# (intuition.rs:457). Each base made in binary64 and narrowed once; the exponents binary32 0.16 (0x3E23D70A) and
+# 1/3 (0x3EAAAAAB, the binary64 1/3 narrowed: no double-rounding error for a quotient).
+fn _bhv_p7_fill_powf(wx: *f32, wy: *f32, gx: *f32, gy: *f32): i64 {
+    var y016: f32 = _bhv_narrow(0.16);
+    var one: f64 = 1.0;
+    var third: f64 = one / 3.0;
+    var y13: f32 = _bhv_narrow(third);
+    _bhv_p7_stream(515);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var u: f64 = _bhv_p7_u();
+        var k: f64 = 4.8 + 211.2 * u;
+        var kn: f32 = _bhv_narrow(k);
+        wx[i] = kn;
+        wy[i] = y016;
+        i = i + 1;
+    }
+    _bhv_p7_stream(516);
+    i = 0;
+    while (i < BHV_P7_N) {
+        var a: f64 = _bhv_p7_u();
+        var b: f64 = _bhv_p7_u();
+        var c: f64 = _bhv_p7_u();
+        var p: f64 = (a * b) * c;
+        var pn: f32 = _bhv_narrow(p);
+        gx[i] = pn;
+        gy[i] = y13;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The first code point of range r of the text mix (_bhv_p7_fill_text): ASCII letters and punctuation, Latin-1 and
+# Latin Extended-A, Greek, Cyrillic, Hebrew and Arabic letters, Hiragana, CJK, Hangul, fullwidth Latin, the emoticons,
+# and plane 4 (unassigned in every Unicode version to date).
+#must_use
+fn _bhv_p7_ulo(r): i64 {
+    if (r == 0) { return 0x41; }
+    if (r == 1) { return 0x61; }
+    if (r == 2) { return 0x20; }
+    if (r == 3) { return 0xC0; }
+    if (r == 4) { return 0x100; }
+    if (r == 5) { return 0x391; }
+    if (r == 6) { return 0x3B1; }
+    if (r == 7) { return 0x410; }
+    if (r == 8) { return 0x5D0; }
+    if (r == 9) { return 0x621; }
+    if (r == 10) { return 0x3041; }
+    if (r == 11) { return 0x4E00; }
+    if (r == 12) { return 0xAC00; }
+    if (r == 13) { return 0xFF21; }
+    if (r == 14) { return 0x1F600; }
+    return 0x40000;
+}
+
+# The last code point of range r, inclusive.
+#must_use
+fn _bhv_p7_uhi(r): i64 {
+    if (r == 0) { return 0x5A; }
+    if (r == 1) { return 0x7A; }
+    if (r == 2) { return 0x40; }
+    if (r == 3) { return 0xFF; }
+    if (r == 4) { return 0x17F; }
+    if (r == 5) { return 0x3A1; }
+    if (r == 6) { return 0x3C9; }
+    if (r == 7) { return 0x44F; }
+    if (r == 8) { return 0x5EA; }
+    if (r == 9) { return 0x63A; }
+    if (r == 10) { return 0x3093; }
+    if (r == 11) { return 0x9FA5; }
+    if (r == 12) { return 0xD7A3; }
+    if (r == 13) { return 0xFF3A; }
+    if (r == 14) { return 0x1F64F; }
+    return 0x4FFFF;
+}
+
+# P7-06.03 and .04's text mix (seed 603): code point i from range i mod 16, uniform in it; then code point 4 (range
+# 4's first) is U+0130, whose simple lowercase (U+0069) is not its full one (U+0069 U+0307), so a reference that
+# lowercases fully fails.
+fn _bhv_p7_fill_text(cp: *i64): i64 {
+    _bhv_p7_stream(603);
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var r = i % 16;
+        var lo = _bhv_p7_ulo(r);
+        var span = _bhv_p7_uhi(r) - lo + 1;
+        cp[i] = lo + (_bhv_p7_next() >> 11) % span;
+        i = i + 1;
+    }
+    cp[4] = 0x130;
+    return 0;
+}
+
+# P7-06.05 to .07's bytes (seed 605): 1,280 lowercase ASCII letters at src; the Strs of 64 and 256 bytes starting at
+# each of its first 1,024 bytes; and 8 copies of its first 64 bytes, each NUL-ended and starting a byte later in its
+# own 80-byte block (offsets 0 … 7), the strlen row's arguments in turn.
+fn _bhv_p7_fill_bytes(src, s64: *i64, s256: *i64, ps: *i64): i64 {
+    _bhv_p7_stream(605);
+    var i = 0;
+    while (i < 1280) {
+        store8(src + i, 97 + (_bhv_p7_next() >> 11) % 26);
+        i = i + 1;
+    }
+    i = 0;
+    while (i < BHV_P7_N) {
+        s64[i] = str_new(src + i, 64);
+        s256[i] = str_new(src + i, 256);
+        i = i + 1;
+    }
+    var a = 0;
+    while (a < 8) {
+        var blk = alloc(80);
+        var j = 0;
+        while (j < 64) {
+            store8(blk + a + j, load8(src + j));
+            j = j + 1;
+        }
+        store8(blk + a + 64, 0);
+        var k = a;
+        while (k < BHV_P7_N) {
+            ps[k] = blk + a;
+            k = k + 8;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+# Appends the NUL-terminated text s to the JSON text.
+fn _bhv_p7_cat(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        store8(BHV_P7_DOC + BHV_P7_DOCN, load8(s + i));
+        BHV_P7_DOCN = BHV_P7_DOCN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P7-06.02's JSON text, 355 bytes: a form-1 EmotionalState document (bhava 2.x's serde_json text, declaration order),
+# the one P4's design step timed: its two MoodVectors' f32 fields written as serde writes them, the f64 half-life, an
+# RFC 3339 time and one ActiveCause whose id holds `\u0000` and `\"`.
+fn _bhv_p7_fill_doc(): i64 {
+    BHV_P7_DOC = alloc(512);
+    BHV_P7_DOCN = 0;
+    _bhv_p7_cat("{\"mood\":{\"joy\":0.1,\"arousal\":-0.0,\"dominance\":1.0,\"trust\":1e-7,\"interest\":0.3,");
+    _bhv_p7_cat("\"frustration\":-0.75},\"baseline\":{\"joy\":0.2,\"arousal\":0.0,\"dominance\":0.5,");
+    _bhv_p7_cat("\"trust\":3.4028235e+38,\"interest\":1e+20,\"frustration\":0.000005},");
+    _bhv_p7_cat("\"decay_half_life_secs\":300.0,\"last_updated\":\"2026-04-01T12:34:56.789Z\",");
+    _bhv_p7_cat("\"active_causes\":[{\"id\":\"threat\\u0000\\\"x\",\"emotions\":[\"Joy\",\"Trust\"]}]}");
+    store8(BHV_P7_DOC + BHV_P7_DOCN, 0);
+    return 0;
+}
+
+# ── the rows ──
+
+# Appends row k to the table: its id and label, loop body, argument print, flags, timed calls and tables.
+fn _bhv_p7_def(id, label, f, argk, flags, calls, tx, ty): i64 {
+    var k = BHV_P7_NDEF;
+    if (k >= BHV_P7_NROWS) { return 1; }
+    BHV_P7_ID[k] = id;
+    BHV_P7_LABEL[k] = label;
+    BHV_P7_FN[k] = f;
+    BHV_P7_ARGK[k] = argk;
+    BHV_P7_FLAGS[k] = flags;
+    BHV_P7_CALLS[k] = calls;
+    BHV_P7_TX[k] = tx;
+    BHV_P7_TY[k] = ty;
+    BHV_P7_NDEF = k + 1;
+    return 0;
+}
+
+# Builds every table and the rows. A window makes 2,097,152 calls on a floor, 262,144 on a builtin, 131,072 on a row
+# under about 300 ns on x86_64 (the 64-byte builder, ganita's pow and strlen among them), 16,384 on a slower one (the
+# clock, Payne–Hanek, the lookups, the 256-byte builder) or 8,192 (the accurate paths), and 512 on the JSON row: each
+# window 2 ms or more there, past bench.cyr's resolution bar (100 times one clock read and tick). Returns 0, or 1 when
+# an allocation was refused.
+fn _bhv_p7_init(): i64 {
+    var sx32 = _bhv_p7_t32();
+    var sy32 = _bhv_p7_t32();
+    var sx64 = _bhv_p7_t64();
+    var sy64 = _bhv_p7_t64();
+    var se64 = _bhv_p7_t64();
+    var ln32 = _bhv_p7_t32();
+    var px32 = _bhv_p7_t32();
+    var py32 = _bhv_p7_t32();
+    var dx = _bhv_p7_t64();
+    var dy = _bhv_p7_t64();
+    var bx = _bhv_p7_t64();
+    var by = _bhv_p7_t64();
+    var ult = _bhv_p7_t64();
+    var bio = _bhv_p7_t64();
+    var circ = _bhv_p7_t64();
+    var sea = _bhv_p7_t64();
+    var rec = _bhv_p7_t64();
+    var lg = _bhv_p7_t64();
+    var mic = _bhv_p7_t64();
+    var en = _bhv_p7_t32();
+    var phy = _bhv_p7_t32();
+    var lf = _bhv_p7_t32();
+    var actr = _bhv_p7_t64();
+    var hr = _bhv_p7_t64();
+    var wx = _bhv_p7_t32();
+    var wy = _bhv_p7_t32();
+    var gx = _bhv_p7_t32();
+    var gy = _bhv_p7_t32();
+    var cp = _bhv_p7_t64();
+    var src = alloc(1280);
+    var s64 = _bhv_p7_t64();
+    var s256 = _bhv_p7_t64();
+    var ps = _bhv_p7_t64();
+    BHV_P7_PS = alloc(bayan_json_parse_state_size());
+    BHV_P7_AL = default_alloc();
+    BHV_P7_SB64 = str_builder_new_a(BHV_P7_AL);
+    BHV_P7_SB256 = str_builder_new_a(BHV_P7_AL);
+    if (sx32 == 0 || sy32 == 0 || sx64 == 0 || sy64 == 0 || se64 == 0 || ln32 == 0 || px32 == 0 || py32 == 0) {
+        return 1;
+    }
+    if (dx == 0 || dy == 0 || bx == 0 || by == 0 || ult == 0 || bio == 0 || circ == 0 || sea == 0 || rec == 0) {
+        return 1;
+    }
+    if (lg == 0 || mic == 0 || en == 0 || phy == 0 || lf == 0 || actr == 0 || hr == 0 || wx == 0 || wy == 0) {
+        return 1;
+    }
+    if (gx == 0 || gy == 0 || cp == 0 || src == 0 || s64 == 0 || s256 == 0 || ps == 0 || BHV_P7_PS == 0) {
+        return 1;
+    }
+    if (BHV_P7_SB64 == 0 || BHV_P7_SB256 == 0) { return 1; }
+    _bhv_p7_fill_s(sx32, sy32, sx64, sy64, se64);
+    _bhv_p7_fill_mid(ln32, px32, py32);
+    _bhv_p7_fill_decay(dx, dy, bx, by);
+    _bhv_p7_fill_rhythm(ult, bio, circ, sea);
+    _bhv_p7_fill_islands(rec, lg, mic);
+    _bhv_p7_fill_f32sites(en, phy, lf);
+    _bhv_p7_fill_ln(actr, hr);
+    _bhv_p7_fill_powf(wx, wy, gx, gy);
+    _bhv_p7_fill_text(cp);
+    _bhv_p7_fill_bytes(src, s64, s256, ps);
+    _bhv_p7_fill_doc();
+    if (BHV_P7_DOC == 0) { return 1; }
+    var a = BHV_P7_A_F32;
+    var ap = BHV_P7_A_F32P;
+    var d = BHV_P7_A_F64;
+    var dp = BHV_P7_A_F64P;
+    var hd = BHV_P7_HELD;
+    var hp = BHV_P7_HELD | BHV_P7_PH;
+    var floor = 2097152;
+    var cheap = 262144;
+    var fast = 131072;
+    var slow = 16384;
+    var acc = 8192;
+    _bhv_p7_def("P7-01.01", "floor, a binary32 loaded and folded, no call, set S", BHV_P7_F_FLOOR32, a, hd, floor, sx32,
+      0);
+    _bhv_p7_def("P7-01.02", "floor, a binary32 pair, set S", BHV_P7_F_FLOOR32P, ap, hd, floor, sx32, sy32);
+    _bhv_p7_def("P7-01.03", "floor, a binary64, set S", BHV_P7_F_FLOOR64, d, hd, floor, sx64, 0);
+    _bhv_p7_def("P7-01.04", "floor, a binary64 pair, set S", BHV_P7_F_FLOOR64P, dp, hd, floor, sx64, sy64);
+    _bhv_p7_def("P7-02.01", "_bhv_cr_expf, set S", BHV_P7_F_EXPF, a, hd, fast, sx32, 0);
+    _bhv_p7_def("P7-02.02", "_bhv_cr_logf, set S", BHV_P7_F_LOGF, a, hd, fast, sx32, 0);
+    _bhv_p7_def("P7-02.03", "_bhv_cr_powf, set S", BHV_P7_F_POWF, ap, hd, fast, sx32, sy32);
+    _bhv_p7_def("P7-02.04", "_bhv64_cr_exp, set S", BHV_P7_F_EXP, d, hd, fast, sx64, 0);
+    _bhv_p7_def("P7-02.05", "_bhv64_cr_log, set S", BHV_P7_F_LOG, d, hd, fast, sx64, 0);
+    _bhv_p7_def("P7-02.06", "_bhv64_cr_pow, set S", BHV_P7_F_POW, dp, hd, fast, sx64, sy64);
+    _bhv_p7_def("P7-02.07", "_bhv64_cr_sin, set S", BHV_P7_F_SIN, d, hp, fast, sx64, 0);
+    _bhv_p7_def("P7-02.08", "_bhv64_cr_cos, set S", BHV_P7_F_COS, d, hp, fast, sx64, 0);
+    _bhv_p7_def("P7-03.01", "f64_exp (6.7.18 builtin), set S", BHV_P7_F_BEXP, d, 0, cheap, sx64, 0);
+    _bhv_p7_def("P7-03.02", "f64_ln (6.7.18 builtin), set S", BHV_P7_F_BLN, d, 0, cheap, sx64, 0);
+    _bhv_p7_def("P7-03.03", "f64_exp2 (6.7.18 builtin), set S", BHV_P7_F_BEXP2, d, 0, cheap, sx64, 0);
+    _bhv_p7_def("P7-03.04", "f64_sin (6.7.18 stdlib), set S", BHV_P7_F_BSIN, d, BHV_P7_PH, cheap, sx64, 0);
+    _bhv_p7_def("P7-03.05", "f64_cos (6.7.18 stdlib), set S", BHV_P7_F_BCOS, d, BHV_P7_PH, cheap, sx64, 0);
+    _bhv_p7_def("P7-03.06", "ganita_f64_pow (ganita 1.2.15), set S", BHV_P7_F_GPOW, dp, 0, fast, sx64, sy64);
+    _bhv_p7_def("P7-03.07", "exp narrowed by f32_from, no midpoint test, set S", BHV_P7_F_NEXP, a, hd, fast, sx32, 0);
+    _bhv_p7_def("P7-03.08", "ln narrowed by f32_from, no midpoint test, set S", BHV_P7_F_NLOG, a, hd, fast, sx32, 0);
+    _bhv_p7_def("P7-03.09", "pow narrowed by f32_from, no midpoint test, set S", BHV_P7_F_NPOW, ap, hd, fast, sx32,
+      sy32);
+    _bhv_p7_def("P7-04.01", "_bhv_km_cr_exp_acc forced, set S", BHV_P7_F_EXPACC, d, hd, acc, sx64, 0);
+    _bhv_p7_def("P7-04.02", "_bhv_km_cr_ln_acc forced, set S", BHV_P7_F_LNACC, d, hd, acc, sx64, 0);
+    _bhv_p7_def("P7-04.03", "_bhv_km_cr_pow_acc forced, set S", BHV_P7_F_POWACC, dp, hd, acc, sx64, sy64);
+    _bhv_p7_def("P7-04.04", "_bhv_km_cr_sin_acc forced, set S", BHV_P7_F_SINACC, d, hp, acc, sx64, 0);
+    _bhv_p7_def("P7-04.05", "_bhv_km_cr_cos_acc forced, set S", BHV_P7_F_COSACC, d, hp, acc, sx64, 0);
+    _bhv_p7_def("P7-04.06", "_bhv_exp_side forced (expf's tie-break), set S", BHV_P7_F_EXPSIDE, dp, hd, acc, sx64,
+      se64);
+    _bhv_p7_def("P7-04.07", "_bhv_cr_logf at P2's 8 ln midpoints (tie-break)", BHV_P7_F_LOGF, a, hd, acc, ln32, 0);
+    _bhv_p7_def("P7-04.08", "_bhv_cr_powf at P2's 10 powf midpoints (tie-break)", BHV_P7_F_POWF, ap, hd, acc, px32,
+      py32);
+    _bhv_p7_def("P7-05.01", "decay pow(2, -el/h), mood/types.rs:338", BHV_P7_F_POW, dp, hd, fast, dx, dy);
+    _bhv_p7_def("P7-05.02", "decay pow(2, -1), the Rust bench's argument", BHV_P7_F_POW, dp, hd, fast, bx, by);
+    _bhv_p7_def("P7-05.03", "ultradian sin(tau*t/5400), rhythm.rs:92", BHV_P7_F_SIN, d, hp, slow, ult, 0);
+    _bhv_p7_def("P7-05.04", "biorhythm sin(tau*e/p), rhythm.rs:240", BHV_P7_F_SIN, d, hp, fast, bio, 0);
+    _bhv_p7_def("P7-05.05", "circadian cos, circadian.rs:162 and :165", BHV_P7_F_COS, d, hp, fast, circ, 0);
+    _bhv_p7_def("P7-05.06", "seasonal cos, rhythm.rs:168", BHV_P7_F_COS, d, hp, fast, sea, 0);
+    _bhv_p7_def("P7-05.07", "recency and ExponentialDecay exp(-lambda*el)", BHV_P7_F_EXP, d, hd, fast, rec, 0);
+    _bhv_p7_def("P7-05.08", "logistic and sigmoid exp", BHV_P7_F_EXP, d, hd, fast, lg, 0);
+    _bhv_p7_def("P7-05.09", "microbiology exp(-0.3*(r - c))", BHV_P7_F_EXP, d, hd, fast, mic, 0);
+    _bhv_p7_def("P7-05.10", "energy expf (binary32)", BHV_P7_F_EXPF, a, hd, fast, en, 0);
+    _bhv_p7_def("P7-05.11", "physiology and proximity expf (binary32)", BHV_P7_F_EXPF, a, hd, fast, phy, 0);
+    _bhv_p7_def("P7-05.12", "affective, ocean and physiology logf (binary32)", BHV_P7_F_LOGF, a, hd, fast, lf, 0);
+    _bhv_p7_def("P7-05.13", "ACT-R ln n and ln age", BHV_P7_F_LOG, d, hd, fast, actr, 0);
+    _bhv_p7_def("P7-05.14", "physiology ln hr", BHV_P7_F_LOG, d, hd, fast, hr, 0);
+    _bhv_p7_def("P7-05.15", "wind_kmh.powf(0.16), environment.rs:228", BHV_P7_F_POWF, ap, hd, fast, wx, wy);
+    _bhv_p7_def("P7-05.16", "product.powf(1/3), intuition.rs:457", BHV_P7_F_POWF, ap, hd, fast, gx, gy);
+    _bhv_p7_def("P7-06.01", "clock_epoch_ns()", BHV_P7_F_CLOCK, BHV_P7_A_NONE, 0, slow, 0, 0);
+    _bhv_p7_def("P7-06.02", "bayan_json_v_parse_ctx, the 355-byte form-1 text", BHV_P7_F_JSON, BHV_P7_A_JSON, hd, 512,
+      0, 0);
+    _bhv_p7_def("P7-06.03", "unicode_category, the text mix", BHV_P7_F_UCAT, BHV_P7_A_INT, hd, slow, cp, 0);
+    _bhv_p7_def("P7-06.04", "unicode_to_lower, the text mix", BHV_P7_F_ULOWER, BHV_P7_A_INT, hd, slow, cp, 0);
+    _bhv_p7_def("P7-06.05", "str_builder_add_a, 64 bytes, reused builder", BHV_P7_F_SBADD, BHV_P7_A_NONE, hd, fast,
+      s64, BHV_P7_SB64);
+    _bhv_p7_def("P7-06.06", "str_builder_add_a, 256 bytes, reused builder", BHV_P7_F_SBADD, BHV_P7_A_NONE, hd, slow,
+      s256, BHV_P7_SB256);
+    _bhv_p7_def("P7-06.07", "strlen, 64 bytes at offsets 0-7", BHV_P7_F_STRLEN, BHV_P7_A_NONE, hd, fast, ps, 0);
+    if (BHV_P7_NDEF != BHV_P7_NROWS) { return 1; }
+    return 0;
+}
+
+# The arguments at or past 2^20 in the binary64 table xa, where kimiya's sin and cos reduce by Payne–Hanek.
+#must_use
+fn _bhv_p7_phcount(xa: *f64): i64 {
+    var c = 0;
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = xa[i];
+        var ax: f64 = f64_abs(x);
+        if (ax >= 1048576.0) { c = c + 1; }
+        i = i + 1;
+    }
+    return c;
+}
+
+# Appends row k's first and last arguments, as its argument print says.
+fn _bhv_p7_args(k): i64 {
+    var ak = BHV_P7_ARGK[k];
+    var x = BHV_P7_TX[k];
+    var y = BHV_P7_TY[k];
+    var last = BHV_P7_N - 1;
+    if (ak == BHV_P7_A_F32) {
+        _bhv_p7_hex(load32(x), 8);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load32(x + 4 * last), 8);
+    } elif (ak == BHV_P7_A_F32P) {
+        _bhv_p7_hex(load32(x), 8);
+        _bhv_p7_put(",");
+        _bhv_p7_hex(load32(y), 8);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load32(x + 4 * last), 8);
+        _bhv_p7_put(",");
+        _bhv_p7_hex(load32(y + 4 * last), 8);
+    } elif (ak == BHV_P7_A_F64) {
+        _bhv_p7_hex(load64(x), 16);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load64(x + 8 * last), 16);
+    } elif (ak == BHV_P7_A_F64P) {
+        _bhv_p7_hex(load64(x), 16);
+        _bhv_p7_put(",");
+        _bhv_p7_hex(load64(y), 16);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load64(x + 8 * last), 16);
+        _bhv_p7_put(",");
+        _bhv_p7_hex(load64(y + 8 * last), 16);
+    } elif (ak == BHV_P7_A_INT) {
+        _bhv_p7_hex(load64(x), 6);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load64(x + 8 * last), 6);
+    } elif (ak == BHV_P7_A_JSON) {
+        var hb = BHV_P7_FNV_BASIS;
+        var i = 0;
+        while (i < BHV_P7_DOCN) {
+            var m = (hb ^ load8(BHV_P7_DOC + i)) * BHV_P7_FNV_PRIME;
+            hb = m ^ (m >> 32);
+            i = i + 1;
+        }
+        _bhv_p7_dec(BHV_P7_DOCN);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(hb, 16);
+    } else {
+        _bhv_p7_put("- -");
+    }
+    return 0;
+}
+
+# Folds the words of the table t (8-byte, or the low 32 bits of 4-byte, entries) into h: an arguments' hash.
+#must_use
+fn _bhv_p7_fold_t(h, t, wide): i64 {
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var w = 0;
+        if (wide == 1) {
+            w = load64(t + 8 * i);
+        } else {
+            w = load32(t + 4 * i);
+        }
+        var m = (h ^ w) * BHV_P7_FNV_PRIME;
+        h = m ^ (m >> 32);
+        i = i + 1;
+    }
+    return h;
+}
+
+# Appends the hash of row k's arguments, every one of them (a binary32's or binary64's bits, x then y for a pair, a
+# code point; a builder row's Str length and first 8 bytes; a strlen string's first 8 bytes, its offset in a word,
+# address mod 8, in the top byte), or `-` for the clock and the JSON row (its text's hash is its <last> field).
+fn _bhv_p7_arghash(k): i64 {
+    var ak = BHV_P7_ARGK[k];
+    var f = BHV_P7_FN[k];
+    var x = BHV_P7_TX[k];
+    var y = BHV_P7_TY[k];
+    var h = BHV_P7_FNV_BASIS;
+    if (ak == BHV_P7_A_F32 || ak == BHV_P7_A_F32P) {
+        h = _bhv_p7_fold_t(h, x, 0);
+        if (ak == BHV_P7_A_F32P) { h = _bhv_p7_fold_t(h, y, 0); }
+    } elif (ak == BHV_P7_A_F64 || ak == BHV_P7_A_F64P || ak == BHV_P7_A_INT) {
+        h = _bhv_p7_fold_t(h, x, 1);
+        if (ak == BHV_P7_A_F64P) { h = _bhv_p7_fold_t(h, y, 1); }
+    } elif (f == BHV_P7_F_SBADD || f == BHV_P7_F_STRLEN) {
+        var i = 0;
+        while (i < BHV_P7_N) {
+            var p = load64(x + 8 * i);
+            var w = 0;
+            if (f == BHV_P7_F_SBADD) {
+                var m0 = (h ^ str_len(p)) * BHV_P7_FNV_PRIME;
+                h = m0 ^ (m0 >> 32);
+                w = load64(str_data(p));
+            } else {
+                w = load64(p) ^ ((p & 7) << 56);
+            }
+            var m = (h ^ w) * BHV_P7_FNV_PRIME;
+            h = m ^ (m >> 32);
+            i = i + 1;
+        }
+    } else {
+        _bhv_p7_put("-");
+        return 0;
+    }
+    _bhv_p7_hex(h, 16);
+    return 0;
+}
+
+# The word one call folded, from the hash of that one call: m = h ^ (h >> 32) undoes the xorshift (h's top half is
+# m's), m · P^-1 mod 2^64 the multiply (0xce965057aff6957b, FNV's prime's inverse), and the offset basis the xor.
+#must_use
+fn _bhv_p7_unfold(h): i64 {
+    var m = h ^ (h >> 32);
+    return (m * 0xCE965057AFF6957B) ^ BHV_P7_FNV_BASIS;
+}
+
+# Row k's comparator by its id: 1 to 6 for P7-03.01 to .06 (`f64_exp`, `f64_ln`, `f64_exp2`, `f64_sin`, `f64_cos`,
+# `ganita_f64_pow`), 0 for any other row. The id, never the row's loop body, chooses the correctly rounded function the
+# comparator is measured against (_bhv_p7_near), so a def line naming another comparator's body fails its `ulp1`.
+#must_use
+fn _bhv_p7_cmp(k): i64 {
+    var id = BHV_P7_ID[k];
+    if (streq(id, "P7-03.01") == 1) { return 1; }
+    if (streq(id, "P7-03.02") == 1) { return 2; }
+    if (streq(id, "P7-03.03") == 1) { return 3; }
+    if (streq(id, "P7-03.04") == 1) { return 4; }
+    if (streq(id, "P7-03.05") == 1) { return 5; }
+    if (streq(id, "P7-03.06") == 1) { return 6; }
+    return 0;
+}
+
+# Comparator row k's arguments whose result, as the row's own loop body computes it (one call at each argument, the
+# word recovered from its hash), lies within one binary64 ulp of the correctly rounded value of the function its id
+# names (kimiya's: `f64_exp2(x)` against pow(2, x)), the distance taken between the bit patterns (ne = 0), or differs
+# from that value at all (ne = 1). No reference holds the row's bits, so the probe pins these counts and no hash.
+#must_use
+fn _bhv_p7_near(k, xa: *f64, ya: *f64, ne): i64 {
+    var c = _bhv_p7_cmp(k);
+    var x0 = BHV_P7_TX[k];
+    var y0 = BHV_P7_TY[k];
+    var n = 0;
+    var i = 0;
+    while (i < BHV_P7_N) {
+        var x: f64 = xa[i];
+        var b: f64 = 0.0;
+        if (c == 1) {
+            b = _bhv64_cr_exp(x);
+        } elif (c == 2) {
+            b = _bhv64_cr_log(x);
+        } elif (c == 3) {
+            b = _bhv64_cr_pow(2.0, x);
+        } elif (c == 4) {
+            b = _bhv64_cr_sin(x);
+        } elif (c == 5) {
+            b = _bhv64_cr_cos(x);
+        } else {
+            var y: f64 = ya[i];
+            b = _bhv64_cr_pow(x, y);
+        }
+        var yi = 0;
+        if (y0 != 0) { yi = y0 + 8 * i; }
+        var w = _bhv_p7_unfold(_bhv_p7_call(k, 1, x0 + 8 * i, yi));
+        var d = w - load64(&b);
+        if (ne == 1) {
+            if (d != 0) { n = n + 1; }
+        } elif (d >= 0 - 1 && d <= 1) {
+            n = n + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+# Starts row k's line: `<id> <label> = `.
+fn _bhv_p7_head(k): i64 {
+    BHV_P7_LEN = 0;
+    _bhv_p7_put(BHV_P7_ID[k]);
+    _bhv_p7_put(" ");
+    _bhv_p7_put(BHV_P7_LABEL[k]);
+    _bhv_p7_put(" = ");
+    return 0;
+}
+
+# The plain build's lines: for each row `<id> <label> = <calls> <first> <last> <arguments' hash> <hash>`, the hash `-`
+# where it is no reference's, then ` ph <count>` on a sin or cos row, ` ulp1 <count>` on a comparator and ` ne <count>`
+# on the sin, cos and pow comparators; then P7-00.01 (the JSON text's tree) and P7-00.02.
+fn _bhv_p7_plain(): i64 {
+    var k = 0;
+    while (k < BHV_P7_NROWS) {
+        var n = BHV_P7_N;
+        if (BHV_P7_FN[k] == BHV_P7_F_JSON) { n = BHV_P7_JSON_PLAIN; }
+        var h = _bhv_p7_run(k, n);
+        _bhv_p7_head(k);
+        _bhv_p7_dec(n);
+        _bhv_p7_put(" ");
+        _bhv_p7_args(k);
+        _bhv_p7_put(" ");
+        _bhv_p7_arghash(k);
+        _bhv_p7_put(" ");
+        var c = _bhv_p7_cmp(k);
+        if ((BHV_P7_FLAGS[k] & BHV_P7_HELD) != 0) {
+            _bhv_p7_hex(h, 16);
+        } else {
+            _bhv_p7_put("-");
+        }
+        if ((BHV_P7_FLAGS[k] & BHV_P7_PH) != 0) {
+            _bhv_p7_put(" ph ");
+            _bhv_p7_dec(_bhv_p7_phcount(BHV_P7_TX[k]));
+        }
+        if (c > 0) {
+            _bhv_p7_put(" ulp1 ");
+            _bhv_p7_dec(_bhv_p7_near(k, BHV_P7_TX[k], BHV_P7_TY[k], 0));
+        }
+        if (c >= 4) {
+            _bhv_p7_put(" ne ");
+            _bhv_p7_dec(_bhv_p7_near(k, BHV_P7_TX[k], BHV_P7_TY[k], 1));
+        }
+        _bhv_p7_close();
+        k = k + 1;
+    }
+    _bhv_p7_leaves();
+    BHV_P7_LEN = 0;
+    _bhv_p7_put("P7-00.02 rows = ");
+    _bhv_p7_dec(k);
+    _bhv_p7_close();
+    return 0;
+}
+
+# One step of the hash: h folded with the word w.
+#must_use
+fn _bhv_p7_fold(h, w): i64 {
+    var m = (h ^ w) * BHV_P7_FNV_PRIME;
+    return m ^ (m >> 32);
+}
+
+# Folds the Str s into h: its length, then each byte.
+#must_use
+fn _bhv_p7_fold_str(h, s): i64 {
+    var n = str_len(s);
+    var d = str_data(s);
+    var g = _bhv_p7_fold(h, n);
+    var i = 0;
+    while (i < n) {
+        g = _bhv_p7_fold(g, load8(d + i));
+        i = i + 1;
+    }
+    return g;
+}
+
+# Folds the JSON value v into h, in document order: its tag (bayan's JTAG_*); an object's member count, then each
+# key (length and bytes) and its value; an array's length, then its elements; a string's length and bytes; a number's
+# binary64 bits (bayan's FLOAT, or an INT converted); a boolean's value. Counts each value in BHV_P7_NV.
+#must_use
+fn _bhv_p7_walk(h, v): i64 {
+    BHV_P7_NV = BHV_P7_NV + 1;
+    var t = bayan_json_v_tag(v);
+    var g = _bhv_p7_fold(h, t);
+    if (t == JTAG_OBJ) {
+        var n = bayan_json_v_obj_len(v);
+        g = _bhv_p7_fold(g, n);
+        var i = 0;
+        while (i < n) {
+            g = _bhv_p7_fold_str(g, bayan_json_v_obj_key(v, i));
+            g = _bhv_p7_walk(g, bayan_json_v_obj_val(v, i));
+            i = i + 1;
+        }
+    } elif (t == JTAG_ARR) {
+        var na = bayan_json_v_arr_len(v);
+        g = _bhv_p7_fold(g, na);
+        var j = 0;
+        while (j < na) {
+            g = _bhv_p7_walk(g, bayan_json_v_arr_get(v, j));
+            j = j + 1;
+        }
+    } elif (t == JTAG_STR) {
+        g = _bhv_p7_fold_str(g, bayan_json_v_str(v));
+    } elif (t == JTAG_FLOAT || t == JTAG_INT) {
+        g = _bhv_p7_fold(g, bayan_json_v_float(v));
+    } elif (t == JTAG_BOOL) {
+        g = _bhv_p7_fold(g, bayan_json_v_bool(v));
+    }
+    return g;
+}
+
+# P7-00.01: the JSON row's text parsed once and its whole tree folded (_bhv_p7_walk), so the tree the row times, its
+# keys, strings (the cause id's `\u0000` and `\"` decoded) and 13 numbers, is held to Python's json and the texts'
+# nearest binary64s.
+fn _bhv_p7_leaves(): i64 {
+    var root = bayan_json_v_parse_ctx(BHV_P7_PS, BHV_P7_DOC, BHV_P7_DOCN);
+    BHV_P7_NV = 0;
+    var h = _bhv_p7_walk(BHV_P7_FNV_BASIS, root);
+    BHV_P7_LEN = 0;
+    _bhv_p7_put("P7-00.01 bayan_json_v_parse_ctx, the form-1 text's tree [tag, size, bytes, binary64] = ");
+    _bhv_p7_dec(BHV_P7_NV);
+    _bhv_p7_put(" ");
+    _bhv_p7_hex(h, 16);
+    _bhv_p7_close();
+    return 0;
+}
+
+# A decimal environment value (BHAVA_P7_ROUNDS, BHAVA_P7_SCALE) in [lo, hi]; dflt when it is unset; -1 when it is
+# anything else.
+fn _bhv_p7_env(dflt, lo, hi, name): i64 {
+    var s = getenv(name);
+    if (s == 0) { return dflt; }
+    var v = 0;
+    var i = 0;
+    while (load8(s + i) != 0) {
+        var c = load8(s + i);
+        if (c < 48 || c > 57 || i >= 6) { return 0 - 1; }
+        v = v * 10 + (c - 48);
+        i = i + 1;
+    }
+    if (i == 0 || v < lo || v > hi) { return 0 - 1; }
+    return v;
+}
+
+# Sorts the n words at p in place, ascending (an insertion sort: n is the rounds, at most 99).
+fn _bhv_p7_sort(p, n): i64 {
+    var x = 1;
+    while (x < n) {
+        var v = load64(p + 8 * x);
+        var y = x - 1;
+        while (y >= 0 && load64(p + 8 * y) > v) {
+            store64(p + 8 * (y + 1), load64(p + 8 * y));
+            y = y - 1;
+        }
+        store64(p + 8 * (y + 1), v);
+        x = x + 1;
+    }
+    return 0;
+}
+
+# The timing build (-D P7_TIME; scripts/p7_cost.py runs it).
+fn _bhv_p7_time(): i64 {
+    var rounds = _bhv_p7_env(11, 1, 99, "BHAVA_P7_ROUNDS");
+    var scale = _bhv_p7_env(1, 1, 256, "BHAVA_P7_SCALE");
+    BHV_P7_LEN = 0;
+    if (rounds < 0 || scale < 0) {
+        _bhv_p7_put("P7-T refused: BHAVA_P7_ROUNDS is 1 to 99 and BHAVA_P7_SCALE 1 to 256");
+        _bhv_p7_close();
+        return 2;
+    }
+    var tname = "x86_64-elf";
+    #ifdef CYRIUS_ARCH_AARCH64
+    tname = "aarch64";
+    #endif
+    #ifdef CYRIUS_TARGET_WIN
+    tname = "x86_64-pe";
+    #endif
+    _bhv_p7_put("P7-T target = ");
+    _bhv_p7_put(tname);
+    _bhv_p7_close();
+    var ov = bench_clock_overhead_ns();
+    var tick = bench_clock_tick_ns();
+    _bhv_p7_put("P7-T clock [read ns, tick ns] = ");
+    _bhv_p7_dec(ov);
+    _bhv_p7_put(" ");
+    _bhv_p7_dec(tick);
+    _bhv_p7_close();
+    _bhv_p7_put("P7-T rounds [rounds, scale] = ");
+    _bhv_p7_dec(rounds);
+    _bhv_p7_put(" ");
+    _bhv_p7_dec(scale);
+    _bhv_p7_close();
+    var nr = BHV_P7_NROWS;
+    var h1 = alloc(8 * nr);
+    var wh = alloc(8 * nr);
+    var wd = alloc(8 * nr);
+    var un = alloc(8 * nr);
+    var bk = alloc(8 * nr);
+    var res = alloc(8 * nr * rounds);
+    if (h1 == 0 || wh == 0 || wd == 0 || un == 0 || bk == 0 || res == 0) { return 1; }
+    var k = 0;
+    while (k < nr) {
+        var n = BHV_P7_N;
+        if (BHV_P7_FN[k] == BHV_P7_F_JSON) { n = BHV_P7_JSON_PLAIN; }
+        store64(h1 + 8 * k, _bhv_p7_run(k, n));
+        store64(wd + 8 * k, 0);
+        store64(un + 8 * k, 0);
+        k = k + 1;
+    }
+    var r = 0;
+    while (r < rounds) {
+        var q = 0;
+        while (q < nr) {
+            k = (q + (r * nr) / rounds) % nr;
+            var calls = BHV_P7_CALLS[k] / scale;
+            if (calls < 1) { calls = 1; }
+            var b = bench_new(BHV_P7_ID[k]);
+            if (b == 0) { return 1; }
+            bench_batch_start(b);
+            var w = _bhv_p7_run(k, calls);
+            bench_batch_stop(b, calls);
+            store64(res + 8 * (k * rounds + r), bench_avg_ps(b));
+            if (r == 0) {
+                store64(wh + 8 * k, w);
+                store64(bk + 8 * k, bench_iterations(b));
+            } elif (w != load64(wh + 8 * k) || bench_iterations(b) != load64(bk + 8 * k)) {
+                store64(wd + 8 * k, load64(wd + 8 * k) + 1);
+            }
+            if (bench_min_resolved(b) == 0) { store64(un + 8 * k, load64(un + 8 * k) + 1); }
+            q = q + 1;
+        }
+        r = r + 1;
+    }
+    k = 0;
+    while (k < nr) {
+        var a = res + 8 * k * rounds;
+        _bhv_p7_sort(a, rounds);
+        _bhv_p7_head(k);
+        _bhv_p7_dec(load64(bk + 8 * k));
+        _bhv_p7_put(" ");
+        _bhv_p7_dec(load64(a));
+        _bhv_p7_put(" ");
+        _bhv_p7_dec(load64(a + 8 * ((rounds - 1) / 2)));
+        _bhv_p7_put(" ");
+        _bhv_p7_dec(load64(a + 8 * (rounds - 1)));
+        _bhv_p7_put(" ");
+        _bhv_p7_dec(load64(un + 8 * k));
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load64(h1 + 8 * k), 16);
+        _bhv_p7_put(" ");
+        _bhv_p7_hex(load64(wh + 8 * k), 16);
+        _bhv_p7_put(" ");
+        _bhv_p7_dec(load64(wd + 8 * k));
+        _bhv_p7_close();
+        k = k + 1;
+    }
+    _bhv_p7_put("P7-T rows = ");
+    _bhv_p7_dec(nr);
+    _bhv_p7_close();
+    return 0;
+}
+
+# Builds the tables, then prints the plain build's lines, or with -D P7_TIME times the rows.
+fn main(): i64 {
+    alloc_init();
+    if (_bhv_p7_init() != 0) {
+        BHV_P7_LEN = 0;
+        _bhv_p7_put("P7-00.00 an allocation was refused");
+        _bhv_p7_close();
+        return 1;
+    }
+    #ifdef P7_TIME
+    return _bhv_p7_time();
+    #endif
+    #ifndef P7_TIME
+    return _bhv_p7_plain();
+    #endif
+}
+
+var BHV_P7_RC = main();
+sys_exit_group(BHV_P7_RC);

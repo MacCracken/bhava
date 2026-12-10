@@ -1,0 +1,8 @@
+# Probe P4's compile facts (scripts/probes/run.sh's header has the forms).
+#
+# -D P4_DUMP: the build that also prints, before each hashed line, its items as `D <id> …` (the form
+# `python3 -I -B scripts/probes/p4_json.py --dump <id>` prints), run by hand to find a hash that differs; it must
+# build with no warning, and its binary differs from the plain build's.
+clean P4_DUMP
+
+facts 1

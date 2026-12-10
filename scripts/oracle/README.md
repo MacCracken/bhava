@@ -66,6 +66,14 @@ python3 -I -B scripts/oracle/rfc3339_ref.py --sites .     # the chrono, DateTime
 python3 -I -B scripts/oracle/rfc3339_ref.py --xcheck      # selah's 1,169 recorded chrono rows (a difference: exit 0)
 ```
 
+M0 part 3b's tool, the JSON oracle (ADR 011; probe P4's reference uses it; section below):
+
+```sh
+python3 -I -B scripts/oracle/json_ref.py --self-test      # serde_json 1.0.154's and JavaScript's text, 2.1.0's reader
+python3 -I -B scripts/oracle/json_ref.py --xcheck         # the self-test, then selah's 12,030 recorded serde_json
+                                                         # float rows (a difference: exit 0)
+```
+
 `gen.py` takes the repo root as its argument and reads and writes everything under it. Every mode first runs the
 self-checks below, so a broken reader or model stops it before anything is written.
 
@@ -117,6 +125,7 @@ comment records the release that wrote them, and the self-check line names the h
 | `gen_ucd.py` | The Unicode table generator (ADR 014 Text 2), at M0 scope: verifies the extracts and builds the tables (below). It writes no `src/ucd.cyr` until M1b chooses the encoding. Its self-test has 239 checks |
 | `text_ref.py` | The second, independent model of Rust 1.100's text (ADR 014 Text 3–5; below): the char predicates, `to_lowercase` with Final_Sigma, the trims, splits and patterns, `{:.N}`, `{:0N}`, the `{}` of floats and integers, and the UTF-8 decoder; `--sites` holds the spec's text and format facts to its hand-read tables |
 | `rfc3339_ref.py` | chrono 0.4.45's `DateTime<Utc>` as 2.1.0 uses it (ADR 014 Time 1–4; below): the RFC 3339 writer and relaxed reader, the fields, `signed_duration_since` and `TimeDelta`; `--sites` holds the chrono, DateTime-operation and field facts to its tables |
+| `json_ref.py` | serde_json 1.0.154's text as bhava 2.1.0 writes it (zmij 1.0.23's shortest float digits and layout, the string escapes, a derived struct's and a `serde_json::Value` map's member order), JavaScript's (Number::toString, JSON.stringify) of secureyeoman's widened binary32 values, and serde_json's approximate number reader with serde's `as f32` (ADR 011 Decisions 2, 3 and 8; ADR 009 row 31; below). `--xcheck` compares selah's recorded serde_json rows, never gating |
 | `digests.txt` | One sha256 per golden file (D2), and a comment naming the MPFR release that wrote them. `--check` requires the corpus on disk and the regenerated corpus to match it, and the file to be exactly what `--digests` writes |
 
 ## Self-checks (every `gen.py` run)
@@ -615,8 +624,11 @@ text, cited line by line in its docstring: nothing is built or run (ADR 008). po
 
 **The Unicode version.** Rust 1.100's `char` and `str` methods are Unicode **18.0.0**: `core::char::UNICODE_VERSION`
 is `(18, 0, 0)` at the tag `1.100.0`. `gen_ucd.py` ties it to the spec through the fact `rustsrc.cargo_toml()`
-(`rust-version = "1.100"`, RUST_UNICODE) and refuses an MSRV it does not name. The stdlib's `lib/unicode` (17.0.0) and
-Python's `unicodedata` (16.0.0 here) are never read.
+(`rust-version = "1.100"`, RUST_UNICODE) and refuses an MSRV it does not name. None of this section's three tools
+reads the stdlib's `lib/unicode` (17.0.0); `gen_ucd.py` and `text_ref.py` never read Python's `unicodedata` (16.0.0
+here), and `rfc3339_ref.py`'s self-test reads it only to check that its six non-ASCII test digits are Nd. Probe P5
+holds `lib/unicode` to `text_ref.py` (`port-parity.md` §14.12), and probe P7's reference takes its category row from
+`unicodedata` (§14.14).
 
 **`gen_ucd.py`** reads `ucd/`'s nine extracts and refuses (a difference, exit 1) any whose bytes, provenance lines,
 counts or `# Total code points` line are not the recorded ones; every extract's sha256 is pinned, and `ucd/README.md`
@@ -651,6 +663,9 @@ and the maximal subpart's length; `from_utf8`, `from_utf8_lossy`, `utf8_error`).
   type read by hand off `rust-old/src`, and requires each text row's model to exist; under `BHAVA_SPEC=check` it holds
   `rust-old/src` to SPEC_SHA256.
 - `--agree` is probe P5's Python half: for every scalar value, the six predicates and the lowercase of both models.
+  Probe P5's M0 half, `scripts/probes/p5_stdlib.py`, imports this model too (never `gen_ucd.py`) to hold the stdlib's
+  `lib/unicode` to it (`port-parity.md` §14.12). `json_ref.py`'s self-test (dragon's digits) and probe P7's reference
+  (`scripts/probes/p7_cost.py`, its `unicode_to_lower` row) import it as well.
 - The default self-test (806,576 checks, one process) samples the exhaustive sweeps; `--full` (22.4 million checks)
   runs them on at most min(8, half the CPUs this process may use) workers, for the record.
 
@@ -663,3 +678,36 @@ the fields; `sub` (`signed_duration_since` with the leap-second rule, refusing i
 `datetime_ops()` (4) and `datetime_fields()` (6) to CHRONO_SITES, DATETIME_OPS and DATETIME_FIELDS. `--xcheck` compares
 selah 1.0.2's 1,169 recorded rows (chrono's own output from selah's Rust oracle), reported, never gating: from M0 part
 3a a differing row is printed and the exit status stays 0; only a row it cannot model, or a failed self-test, exits 1.
+
+## The JSON oracle: `json_ref.py` (M0 part 3b)
+
+`json_ref.py` is the reference M1b's `fmtf.cyr` (the shortest-digit writer) and `json.cyr` (the readers) are checked
+against, and probe P4's reference (`scripts/probes/p4_json.py`) builds its texts and documents with it. It reads no
+spec, so it is no spec fact (D17): the versions are the ones `rust-old/Cargo.lock` locks, serde_json 1.0.154 (its float
+text zmij 1.0.23's) and serde_core 1.0.229, read as text from the cargo registry and cited line by line in its
+docstring. Nothing is built or run (ADR 008); the standard library, and MPFR for the self-test's read-backs.
+
+- **Float text** (`f32_text`, `f64_text`): the shortest digits that read back at the value's width, the nearest of
+  them, an exact tie to the even digit (`shortest`, exact on Python integers), in zmij's layout: positional while the
+  first digit's exponent is in −6..=12 (f32) or −5..=15 (f64), `.0` on an integer, otherwise `d[.ddd]e±k` unpadded;
+  `null` for a NaN or ±∞. Rust's `{}` (text_ref.display) has the same digits but takes a tie up: 2^-12 is
+  `0.00024414062` here, `0.00024414063` there.
+- **Strings and members** (`serde_string`, `js_string`, `serde_struct`, `value_object`): serde_json's ESCAPE table and
+  ECMA-262's QuoteJSONString, the same text for any Rust string; a struct's fields in declaration order, a `Value`
+  map's by name (BTreeMap) or as given (`preserve_order`).
+- **JavaScript** (`js_number`, `js_json_number`, `widen`): Number::toString of a binary64 (the same digits, laid out on
+  n: positional for −6 < n ≤ 21, `e+` / `e-` otherwise, `0` for ±0) and JSON.stringify's `null`: secureyeoman's form 2.
+- **The reader** (`serde_number`, `serde_f32`, `serde_f64`): serde_json's default number parse (`float_roundtrip` off,
+  as 2.1.0 builds it), the u64 significand and one multiply or divide by POW10 in IEEE binary64, transcribed with its
+  overflow and error paths, then serde's `as f32`. It reads `7.038531e-26` right (serde_json's own test_roundtrip_f32),
+  where the nearest binary64 narrowed once does not (port-parity.md §14.11).
+
+The self-test (82,739 checks, about 2.3 s) holds the model to zmij's and serde_json's own test vectors, ECMA-262's
+layouts, text_ref's dragon digits on 26,092 values (2,147 at the layout boundaries, 23,935 drawn by splitmix64 and 10
+named; a row may differ only on an exact tie taken down to the even digit: 27 of the 48 ties met), MPFR's read-back of
+every text, Python's `json.dumps` over every scalar value, serde_json's number-parse tests and the texts ADR 011 and
+ADR 009 row 31 name. `--xcheck` reads selah 1.0.2's `tests/golden/fmtf.tsv` at its tag (sha256 `9a10e19d…`, the same at
+1.0.0–1.0.2), as `rfc3339_ref.py --xcheck` reads selah's chrono rows, and compares its 5,418 `f32::to_json` and 6,612
+`f64::to_json` rows: all 12,030 agree at this writing. A differing row is printed and counted, never gated; selah absent
+or at another file is "unverified". Exit codes: 0 passed or compared; 1 a failed self-test or a row it cannot read; 2 a
+usage error.

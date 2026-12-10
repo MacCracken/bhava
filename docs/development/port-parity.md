@@ -1,9 +1,10 @@
 # Port parity: measured baselines and probe results
 
 The port plan's record of what was measured (§5 step 9). Each section names the part that measured it, the date, the
-toolchain (cyrius 6.7.18 throughout) and the host (x86_64 Linux; aarch64 under qemu-aarch64 11.1.4; x86_64 PE under wine
-11.23). The probes' sources are in `scripts/probes/`, run by `bash scripts/probes/run.sh`; the reference tooling is in
-`scripts/oracle/` (its README lists the commands and the generated files). Nothing here runs Rust.
+toolchain (cyrius 6.7.18 throughout) and the host (x86_64 Linux; aarch64 under qemu-aarch64 11.1.4, and P7's costs on a
+Raspberry Pi 4 too, §14.14; x86_64 PE under wine 11.23). The probes' sources are in `scripts/probes/`, run by
+`bash scripts/probes/run.sh`; the reference tooling is in `scripts/oracle/` (its README lists the commands and the
+generated files). Nothing here runs Rust.
 
 ## 1. P1, the math check (M0 part 2a, 2026-12-07)
 
@@ -745,21 +746,33 @@ hand-written shared files to its type-aware check, accepting only their bit idio
 `rust-old/` is gone, `spec_facts.py --tools` checks the record's form and every tool, but a hand edit of an answer
 that keeps every tool running passes: the record is then the spec, edited deliberately or not at all.
 
-## 14. The toolchain probes: P0, P2, P3 and P8–P12 (M0 part 3b, bites 1 and 2, 2026-12-08 to 2026-12-09)
+## 14. The probes: P0 and P2–P12 (M0 part 3b, bites 1 to 3, 2026-12-08 to 2026-12-09)
 
 Bite 1 (2026-12-08) landed four probes, P0, P2, P8 and P11, and the harness that runs them (§14.1–§14.5). Bite 2
 (2026-12-08 to 2026-12-09) landed four more, P12, P9, P10 and P3 (§14.6–§14.9), gave the harness `.features` (§14.5),
-and closed `gen_f64.py`'s open findings (§14.10). `bash scripts/probes/run.sh` builds and runs each probe program on
-x86_64 ELF, aarch64 (qemu-aarch64 11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13): nine programs,
-P0's two, P1's, P2's, P3's, P8's, P10's, P11's and P12's. P9 (`scripts/p9_bundles.py`) and P12's name check
-(`scripts/p12_names.py`) are scripts `gates.sh` runs itself. Each piece was written, then hardened over rounds, seven in
-bite 1 and six to eight in bite 2 (§14.6–§14.10 give each count): a fixer injected faults into a scratch copy, an
+and closed `gen_f64.py`'s open findings (§14.10). Bite 3 (2026-12-09) landed the data and measurement probes, P4–P7
+(§14.11–§14.14; plan §5 step 9). P4 (`p4_json.cyr`, with `scripts/oracle/json_ref.py`) pins bayan 1.11.1's JSON reader
+and printer, `f64_parse_n` and chrono.cyr's RFC 3339, each beside the accurate answer, on documents shaped like
+secureyeoman's too. P5 (`p5_stdlib.cyr`) holds the stdlib's Unicode at the pin to `text_ref.py`, at every recorded
+departure and the sides of each N range in every gate; its sweep of every code point runs by hand (`-D P5_ALL`). P6
+(`scripts/p6_drift.py`) measures the f32 drift of 2.1.0's stateful sessions in a Python model, in binary32, binary64 and
+exact arithmetic, since no module exists before M3. P7 (`p7_cost.cyr`) holds 45 of its 52 timed rows' results to their
+references; its cost record runs by hand (`scripts/p7_cost.py --record`, on this host's x86_64 ELF and a Raspberry Pi
+4's aarch64). `bash scripts/probes/run.sh` builds and runs each probe program on x86_64 ELF, aarch64 (qemu-aarch64
+11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13): twelve programs, P0's two, P1's, P2's, P3's,
+P4's, P5's, P7's, P8's, P10's, P11's and P12's. P9 (`scripts/p9_bundles.py`), P12's name check (`scripts/p12_names.py`)
+and P6 are scripts `gates.sh` runs itself (P6 has no `.cyr` until its library half, `scripts/probes/p6_drift.cyr`, joins
+`run.sh` at M3); `gates.sh` also runs `json_ref.py --xcheck` (§14.11) and the self-test of P7's driver (§14.14). Each
+piece was written, then hardened over rounds, seven in bite 1, six to eight in bite 2 and four in bite 3 (built,
+independently verified, fixed and closed; §14.6–§14.14 give each count): a fixer injected faults into a scratch copy, an
 independent re-verifier tried to refute the fix, and from bite 1's fourth round a verifier did the same to the harness.
 Bite 1's six programs ran on the three targets in about 40 s; the nine ran in 71.0 s (`run.sh` in the real tree,
 2026-12-09, load average 1.3–1.6: `probes: all ok (9 probes on 3 targets, 33 checks)`, as in an untimed run just
-before). Every rule CLAUDE.md states about the language rests on a pinned line or fact here; what a probe measured only
-in scratch is named as not pinned. The sibling re-pin after bite 2 (2026-12-09, §15) re-measured P12 and P9 at the new
-tags: §14.6 and §14.7 give the re-pin's figures, and mark bite 2's as such.
+before); bite 3's twelve ran in 79.7 s and 79.9 s (two runs in the real tree, 2026-12-09, load average 0.1–1.2:
+`probes: all ok (12 probes on 3 targets, 45 checks)`). Every rule CLAUDE.md states about the language rests on a pinned
+line or fact here; what a probe measured only in scratch is named as not pinned. The sibling re-pin after bite 2
+(2026-12-09, §15) re-measured P12 and P9 at the new tags: §14.6 and §14.7 give the re-pin's figures, and mark bite 2's
+as such.
 
 ### 14.1 P0, the language facts: `p0_lang.cyr` and `p0_forms.cyr`
 
@@ -1641,27 +1654,581 @@ version. **Cost** (three interleaved runs, load average 1.9 to 4.4): `--check` 0
 - A long flat chain costs cubic time (`b + b + …` in an i64 slot: 1.8 s at 200 terms, 14.5 s at 400; 1,000 raise
   RecursionError; an earlier version), state.md's open item.
 
+### 14.11 P4, JSON at the pin: `p4_json.cyr`, `p4_json.py` and `json_ref.py`
+
+P4 measures what M1b's `src/json.cyr` will stand on, through the cyrius 6.7.18 stdlib: bayan 1.11.1's tree parser
+(`bayan_json_v_parse_ctx`, the path json.cyr takes), the stdlib's `f64_parse_n` behind it, bayan's printer and
+chrono.cyr's RFC 3339, each beside the accurate answer: the binary64 and binary32 nearest a number's text (MPFR),
+serde_json 1.0.154's and JavaScript's text (`json_ref.py`) and chrono 0.4.45's (`rfc3339_ref.py`). It builds no module:
+`json.cyr`, `fmtf.cyr` and `time.cyr` are M1b's. `scripts/probes/p4_json.cyr` (2,118 lines, 537 of them
+`p4_json.py --table`'s table) prints the 220 lines its reference `p4_json.py` (1,350 lines) prints, identical on the
+three targets (`scripts/probes/run.sh p4_json`, 2026-12-09: `probes: all ok (1 probes on 3 targets, 4 checks)`);
+`p4_json.compile` (8 lines) holds 1 fact, `clean P4_DUMP`. The builds: 577,256 bytes (ELF), 1,490,504 (aarch64),
+1,410,560 (PE). The probe includes `lib/bayan.cyr` directly (a locked leaf the sibling bundles vendor; it joins
+`[deps] stdlib` with json.cyr at M1b). Like every plain build here, it notes that 30 lib/ files, bayan.cyr among them,
+are outside the declared footprint: a note, not a warning.
+
+**The reference.** `p4_json.py` models bayan and chrono.cyr from their text, each rule cited by line (bayan's every
+message and offset, a FLOAT's value as MPFR's nearest binary64 after `f64_parse_n`'s exponent saturation, I/2026-11-17;
+chrono.cyr's truncating `/` and `%`, year loops from 1970, `store8`'s bytes and the NUL end). bayan's printer is the one
+recorded table (P4-07, 19 texts, each with its reason). Most lines show the pin's answer beside the accurate one, with a
+flag (P4-02's give bayan's verdict alone), so a defect is a canary next to the correct answer. The probe's table is the
+reference's output pasted in: the reference exits 1 naming a stale table, and the hashes (P2's step, §14.2) fold every
+text, so a drift fails a line too. Each of the 62 hashed lines has a `--dump <id>` in the reference and the same
+`D <id> …` items in a `-D P4_DUMP` build (checked: identical). The lines hold bayan and chrono.cyr to the models, not
+the models to each other. Of the oracles' texts only json_ref's document layout (again by the probe's `_bhv_p4_build`)
+and rfc3339_ref's sweep texts (by `_bhv_p4_rfc`: P4-06.23, .25, .27) are built twice; P4-03's and P4-05's number texts
+are json_ref's on both sides, held by its self-test (Not pinned).
+
+**What it pins** (each line the same on the three targets):
+- **Numbers** (P4-01, 49 tokens parsed alone): `-0` is INT 0, so a reader takes +0 where the text is −0 (.01: `0 0`);
+  `-0.0` is FLOAT −0. 2^63 − 1 and −2^63 read; one past either is refused ("integer is out of range for i64" at 0: .07,
+  .09). `1e400` and `-1e400` read as ±∞ FLOAT, no error (.10–.11), `1e-400` as +0. `f64_parse_n` is the nearest binary64
+  at both ends (.13–.19: `…158e308` f64::MAX, `…159e308` +∞, `…327e-324` +0, `…328e-324` 2^-1074). Where that binary64
+  is a binary32 midpoint, narrowing once misses the nearest binary32: `1.0000000596046448` gives 0x3F800000 (nearest
+  0x3F800001), `3.4028235677973366e38` +∞ (f32::MAX), serde_json's `±7.038531e-26` ±0x15AE43FE, not ±0x15AE43FD
+  (.20–.21, .23–.24: `1 0`, the binary64 right). An INT must reach an f32 through `_bhv_of_int`: `1152921573326323713`
+  gives the nearest, 0x5D800001, and `f64_from` then narrowing 0x5D800000 (.22). JavaScript's spellings read (`300`,
+  `99999998430674940` as INT; `0.000004999999873689376` as FLOAT) except `100000002004087730000`, refused past i64
+  (.29). `01`, `+1`, `.5`, `1.`, `-`, `1e`, `1e+`, `NaN`, `nan`, `Infinity` and `0x10` are refused with their messages
+  and offsets (.37–.47). Two 1 MB tokens (I/2026-11-17): exactly 1e299 reads as +0, 1e-300 as +∞ (.48–.49).
+- **Structure** (P4-02, 55 documents): a duplicate key refuses the document at the second key's offset, compared decoded
+  (against a `\u` escape of it) and inside a member no type reads (.01–.04); sibling objects may share a key. A lone
+  surrogate escape is refused with one of five messages (.06–.09, .46); a pair decodes to F0 9F 98 80; `\u0000` puts a
+  NUL in a key or a value. Raw 0x01, TAB and LF (.13–.15) and DEL are accepted in a string, and invalid UTF-8 (FF FE,
+  the overlong C0 AF, ED A0 80, F4 90 80 80, a truncated E2 82: .17–.21) is copied as it is. Whitespace is SP, TAB, LF
+  and CR only: FF, VT, NBSP and a BOM are "unexpected character" at 0 (.28–.31). Trailing content, `[1,]`, `{"a":1,}`,
+  `[1 2]`, `{"a" 1}`, `{1:2}`, `tru`, `nul`, `[fals]`, an empty or blank document and the six unterminated forms tried
+  (.43–.45, .47–.49) are refused at their offsets. 128 nested arrays or objects read; 129 are refused ("nesting too
+  deep" at 128 and 640: .52–.55).
+- **Binary32 text** (P4-03, 185 values in 8 families: edges, bhava's constants, both layouts' switches, selah's 16 exact
+  ties, integers −1e20 to 9e20 (2^24, 2^53, 2^63 among them), a value a decade from 10^-45 to 10^37, ±0x15AE43FD; a
+  hashed line a family, one for each text not read back): serde_json's text reads back to every value but ±0x15AE43FD
+  (.20–.21). JavaScript's (the binary32 widened, Number::toString) reads back but for −0, written `0` (.02), and the 10
+  values of magnitude in [2^63, 10^21), written as integers past i64, refused (.06–.09, .12–.15, .17–.18).
+- **`f64_parse_n` at large** (P4-04): 12,288 generated tokens (4,096 each of 1–19-digit integers × 10^−345…10^310,
+  20–40-digit significands with a point, and values at the subnormal and overflow ends), each the nearest binary64 on
+  the three targets, none refused. `mid` counts the binary64s that are binary32 midpoints: 3 in family A (`710391e2`,
+  `951741e2`, `3584985e1`, exact decimals on a midpoint, where the tie to even is the nearest), 0 in B and C.
+- **secureyeoman's documents** (P4-05, 45 lines): EmotionalState, StressState, EnergyState, FlowState and
+  CircadianRhythm (fields hand-read from rust-old/src, cited by line: `p4_json.py`'s SCHEMA) in three forms
+  (serde_json's; JavaScript's of the `Value`, members by name or in declaration order as `preserve_order` keeps them)
+  and three value sets (Default with a 9-digit fraction in the time; seeded in each field's range; edges: −0, 2^-149,
+  1e-7, 5e-6, 0.1, f32::MAX, u32::MAX, an id holding `"`, `\`, LF, NUL, 0x1F, DEL, é, U+2028 and U+1F600, an empty id, a
+  time before 1970, a half-life of +∞). The probe's layout (`_bhv_p4_build`) and json_ref's hash alike on all 45, 97 to
+  586 bytes. Every document reads; every leaf, found by name, reads back but +∞ (`null` in both forms) and, in
+  JavaScript's form, −0: the edge documents read 18 of 19 leaves (serde) and 17 (JavaScript) for EmotionalState, and 4
+  of 5, 7 of 9, 10 of 12 and 3 of 4 (JavaScript) for the other four.
+- **chrono.cyr** (P4-06): `iso8601` is right at every instant measured from 1970 to 9999 (the canaries and 20,500 swept)
+  and writes `1970-01-01T00:00:0/Z` for −1, `1970-01-00T00:00:00Z` for −86400, `1970-01-D/T00:00:00Z` for 0001-01-01 and
+  `:000-01-01T00:00:00Z` for 10000-01-01. `iso8601_parse` reads `+01:00` as `Z` (1775046896, chrono 1775043296), drops a
+  fraction, and accepts `2026-02-31`, `2026x04-…` and a missing `Z`, which chrono refuses; it takes lowercase `t`/`z`
+  and a space separator, as chrono does (.16, .19). It refuses a leap second `:60` and `+10000-…`, which chrono reads,
+  and reads `1969-12-31T23:59:59Z` as 31,535,999 and `0001-01-01T00:00:00Z` as 0. Sweeps of whole seconds: 20,000
+  instants in 1970–2099 and 500 in 2100–9999 write rfc3339_ref's texts (differ 0) and parse back (wrong 0), checking
+  rfc3339_ref's writer there; all 5,000 in 0001–1969 differ and parse wrong, 13 texts ending at a NUL (`store8` of 48
+  plus a negative field). The probe's writer (`_bhv_p4_rfc`, Hinnant's civil dates) matches rfc3339_ref at all 25,500.
+- **bayan's printer** (P4-07): 7 of 19 texts are not serde_json's: five by layout (`100000000000000000000.0` for 1e20,
+  `18014398509481984.0` for 2^54, `0.000001` for 1e-6, …), one not shortest (`9.999999999999999e+22` for 1e23), one a
+  tie taken down (`2251799813685247.7`, serde_json's even `…7.8`). ADR 011's choice of `fmtf.cyr` stands.
+
+**`json_ref.py`** (1,073 lines, `scripts/oracle/README.md`'s new section) models serde_json 1.0.154's float text (zmij
+1.0.23's shortest digits, exact on Python integers, ties to even; positional for k in −6..=12 (f32) or −5..=15 (f64)),
+its escapes and member order, ECMA-262's Number::toString and JSON.stringify for the widened form, and serde_json's
+number reader with serde's `as f32` (2.1.0's, transcribed). Its self-test (82,739 checks, 2.3 s) holds the digits to
+text_ref's dragon on 26,092 values (differing only on 27 of the 48 exact ties, taken down), to zmij's, serde_json's and
+ECMA-262's vectors, MPFR's read-back and `json.dumps`. `--xcheck` (2.6 s, the self-test first) reads selah 1.0.2's
+`tests/golden/fmtf.tsv`: all 12,030 `to_json` rows agree (5,418 f32, 6,612 f64), never gating. Its gates.sh step fails
+on a failed self-test, a selah row it cannot read and, outside `--ci`, an absent selah ("unverified").
+
+**Measured, not pinned** (scratch). All 2,139,095,039 positive finite nonzero binary32 values' serde_json text (x86_64
+ELF, 2026-12-09), printed by sharira 2.1.2's copy of selah's printer (8 processes, about 11 minutes): the nearest
+binary64 narrowed once misreads exactly 0x15AE43FD (`7.038531e-26`) and, by symmetry, its negative (P4-01.24 and
+P4-03.21 pin the negative's text); 2.1.0's reading (serde_json's parse, in Cyrius) misreads none. The printer agrees
+with `json_ref.f32_text` on 521,864 of them (every 4,099th of each process's walk), each read back by json_ref's reader.
+serde_json's test_roundtrip_f32 holds this text: 7038531 ÷ 1e32 is 0x3AB5C87FAFFFFFFF, narrowing to 0x15AE43FD, where
+the text's nearest binary64 is the midpoint 0x3AB5C87FB0000000. So the port's midpoint step (ADR 011 Decision 5) keeps
+its reading of serde_json's own f32 text equal to 2.1.0's; M1b re-runs the sweep through `fmtf.cyr` and json.cyr,
+expecting 0. The design's feasibility scratch (not re-run) read 179,925 texts through bayan, each the nearest binary64
+on the three targets, and parsed P7-06.02's 355-byte document in about 22.5 µs (a loaded host).
+
+**secureyeoman, read only.** No migration in its history creates `simulation.composite_states`:
+`git log --all -S composite_states` finds only 54f235b9 (2026-04-01 14:23), which added the store code; the migrations
+at 2529a258^ (001–003) create ten `simulation` tables, none `composite_states`; the native bridge was removed about five
+hours later (2529a258, 19:11). Rows in either form probably never existed. The maintainer kept ADR 011's promise
+(2026-12-09), so json.cyr reads form 2's integers past i64, which bayan at the pin refuses, as floats (Decision 5, M1b).
+That build pinned bhava 2.0.0 and serde_json "1" with no Cargo.lock; P4 carries both member orders.
+
+**Faults and cost.** Over four stages (built, independently verified, fixed, closed), 52 faults were injected: 16 in the
+reference's models, 18 in a probe copy, 13 at verification and 5 at the close (three against gates.sh's
+`json_ref.py --xcheck` step, which caught them). P4 caught the rest but six: two first-round gaps since closed (P4-01
+reads an INT through `_bhv_p4_rd32`, so INT through `f64_from` fails .22; the edge id holds DEL, so a writer escaping it
+fails P4-05.07), two json_ref text errors that still read back (its self-test fails both) and two equivalent mutants
+(Not pinned). `run.sh p4_json` takes 5.2–5.6 s (three runs, load 0.1–1.1); the program 0.09 s on ELF, 0.77 s under
+qemu-aarch64, 0.13 s under a running wineserver (0.87 s cold); the reference 1.3 s. The gate grows by about 9 s (with
+the new file's lint, 0.4 s). Parse cost is P7's (P7-06.02, §14.14).
+
+**Not pinned:**
+- The exhaustive round trip above and plan §7's 9k+ floats' writer rows at each precision: M1b, through `fmtf.cyr`.
+- json_ref's text where it still reads back: its f32 positional range made −6..=13, or its exact ties taken up, printed
+  the same 220 lines in the reference and the rebuilt probe; its self-test fails both. One that does not read back fails
+  the reference (binary32 digits cut to six: `edges: 1.17549e-38 reads as 0x7fffe1, written from 0x7fffff`).
+- Equivalent: a string leaf's flag forced to 1 (every string reads back, and a misread one would still fail its hashed
+  bytes); `f64_parse_n`'s W+1 check removed (6 texts at or just above binary64 midpoints read alike, each the nearest
+  binary64: `_f64p_approx` sends them, as 677 of P4-04's tokens, to the exact tier).
+- serde derive's verdicts on a whole document (missing, unknown and repeated fields): M3, M5 and M6, each type's codec.
+- Which serde_json, zmij, Node and `preserve_order` secureyeoman used: P4's JavaScript is ECMA-262's, ties to even;
+  `1e20`, `1E+20`, `1e-07` and `1E-7` read alike (P4-01.32–.35): the same value, not the same bytes.
+- The other five `DateTime` fields (ADR 009 row 16), RFC 3339 with fractions and before 1970: M1b's `time.cyr`.
+- bayan's streaming parser and flat `bayan_json_parse`, which json.cyr does not take.
+- Real Windows, CI's wine 9.0 and real aarch64 (P4 ran under qemu-user). At the pin move bayan 1.11.2 changes P4-01's
+  INT range, `-0` and `1e400`, P4-02's raw controls and UTF-8, and P4-07; the re-recorded lines are the move's evidence
+  for retiring ADR 011's stand-ins and row L7, and P4-06's for row L2.
+
+### 14.12 P5, the stdlib's Unicode at the pin: `p5_stdlib.cyr` and `p5_stdlib.py`
+
+`scripts/probes/p5_stdlib.cyr` (541 lines, 23 fns), its reference `p5_stdlib.py` (265 lines) and `p5_stdlib.compile`
+(6 lines, 1 fact: `clean P5_ALL`) are P5's M0 half. They measure cyrius 6.7.18's `lib/unicode` (Unicode 17.0.0:
+`casefold.cyr`, `categories.cyr` and the decoder in `_decode.cyr`, byte-identical to the toolchain's own copy) through
+its public names against `scripts/oracle/text_ref.py` (Rust 1.100, Unicode 18.0.0, §11). The stdlib's own generator
+built it from its own UCD 17.0.0 files, so P5 checks text_ref against an independent implementation, as ADR 014 Text 5
+asks ("P4 and P5 check them"): where the two agree, each confirms the other, and every departure is explained. The
+reference imports text_ref, never `gen_ucd.py`. P5's Python half, `text_ref.py --agree`, holds `gen_ucd.py`'s tables to
+text_ref (§11), and its M1b half sweeps `src/ucd.cyr` and `text.cyr` (plan §7). `lib/unicode` reaches `lib/` through
+`lib/jantu.cyr` and `lib/bayan.cyr`, and `cyrius.lock` pins its files, but it stays outside `[deps] stdlib` until bayan
+joins it at M1b, so the probe includes `casefold.cyr` and `categories.cyr` directly (a footprint note, no warning). The
+builds are 190,256 bytes (ELF), 423,616 (aarch64) and 372,736 (PE), no static-data advisory.
+
+**The default build** (the gate's) prints 50 lines, identical on the three targets (`run.sh p5_stdlib` in the real tree,
+2026-12-09). It holds the stdlib to its recorded departures, to text_ref where the two agree (P5-01.03, .05 and
+.07 to .12, P5-02.03, P5-03.08 and .09) and, beside each end of each N range, to `is_numeric` (P5-05); so it holds D10's
+two records (U+0130 and ΑΣ) and ADR 014's Context rows for lowercase and the decoder.
+- **P5-01** (12 lines): `str_lower_unicode` against `str::to_lowercase`. It departs at U+0130 (`69` against `69 CC 87`)
+  and in three Final_Sigma contexts, "ΑΣ", "ΑΣ Α" and "ΑΣ." (σ against ς): P5-01.01, .02, .04 and .06. It agrees on Σ
+  alone, a medial Σ ("ΑΣΑ"), "ʰΣ" (U+02B0 is Cased and Case_Ignorable, so Rust skips it: nothing cased precedes Σ),
+  U+023A (2 bytes to 3), U+212A (3 bytes to 1), U+1E9E (to ß), ß and ASCII.
+- **P5-02** (3): `unicode_fold`, ADR 014's rejected alternative: ß folds to `0073 0073` and ς to `03C3`, where Rust's
+  lowercase keeps both; İ gives `0069 0307` in both.
+- **P5-03** (11; .10 and .11: the buffer, below): the decoder, through `str_lower_unicode`, on ill-formed bytes, against
+  `String::from_utf8_lossy` then `to_lowercase` (`rust lossy`: no `&str` holds such bytes, so Rust's side is the
+  reading ADR 009 row 15 leaves open for M1b, not 2.1.0's). Overlong forms decode (.01, .02: `C0 80` and `E0 80 80`
+  give `00`); a surrogate (.03, `ED A0 80`), a value past U+10FFFF (.04, `F4 90 80 80`) and lead bytes F5 to F7 (.05:
+  0x140000, 0x180000, 0x1C0000) are decoded and written back; a truncated sequence gives one U+FFFD per byte (.06,
+  `E2 82`: two; .07, `E2 82 41`: two and `a`), Rust one per maximal subpart. A lone `80` and `F8 80 80 80` agree (.08,
+  .09): F8 is the first lead byte refused (`b0 < 248`, `_decode.cyr:121`).
+- **P5-04** (21): every code point where `unicode_to_lower` departs: U+0130 (category Lu, the simple mapping), and 20
+  code points the stdlib's own `unicode_category` calls Cn (29) and Rust maps: U+A7DD to U+0277, U+A7E2 to U+027C,
+  U+AB6C to U+AB4B, U+AB6D to U+AB4C, and 16 in U+1DF40..U+1DF7E, each to the next code point.
+- **P5-05** (3): every range where `unicode_category`'s Nd, Nl or No departs from `is_numeric`: U+1246F,
+  U+12475..U+1247F and U+12550..U+12686, 323 code points, Cn at every one (`29 x 1`, `29 x 11`, `29 x 311`), all N in
+  Rust. Each line also prints the stdlib's category beside each end, read in the same walk, and Rust's `is_numeric`
+  there: U+1246E Nl (9), numeric; U+12470 and U+12474 Po (17), U+12480 Lo (4), U+1254F and U+12687 Cn, none numeric.
+  A side departing too makes the reference exit 1, so each range is maximal in every gate; the sides of .01 and .02,
+  not Cn, catch a walk that reads one category for all.
+
+**The record.** `p5_stdlib.py` prints Rust's side from text_ref, and the stdlib's as text_ref's answer where no
+departure is recorded (P5-02's folds and P5-03's decoder steps are recorded for every line). Each departure has the
+stdlib's answer and a reason: the simple mapping (U+0130: UnicodeData's field 13, without SpecialCasing's
+unconditional row), no Final_Sigma (each code point alone), folding is not lowercase (P5-02), the decoder's
+acceptances and truncation, the buffer, or unassigned (Cn) in 17.0.0. The reference exits 1 when a recorded departure
+is none, a reason and its evidence disagree, a P5-01 to P5-03 line's sides differ with no reason or agree with one, or
+a code point beside an N range departs. The Rust values the probe prints are written into its calls, so the line
+comparison holds each to text_ref. By hand (2026-12-09, not gated), DerivedAge-18.0.0.txt gives Age 18.0 for all 343
+and 1.1 for U+0130 (unicode.org's file, sha256 `58b04334e3a31f9612694bbc3f6bff4a302b7d424565bca9c47e30aa74f8dbac`).
+
+**`str_lower_unicode`'s buffer.** It allocates 2n + 8 bytes for n input bytes (`casefold.cyr:205`), rounded up to 8 by
+`alloc`, then its decoder's 8-byte out-slot (`:209`), then, after its loop, the result's 16-byte `Str` header. The
+decoder gives U+FFFD, 3 bytes, for each byte it cannot read, so ill-formed input writes up to 3n bytes. Each step
+decodes into the out-slot before writing its own bytes, so once the bytes written before a step pass the buffer's end,
+that decode and every later one write their word over them, and the last step's word stays where its own bytes do not
+cover it: the output is damaged when the bytes before its last step pass the buffer's end (U+FFFD writes 3, an ASCII
+byte 1), and the result's header lies inside it once it passes the out-slot. P5-03.10 is "Здравствуйте" in Windows-1251
+(12 lead bytes from 0xC0 up, none continued): 33 bytes before its last step, in a 32-byte buffer, 36 in all, byte 32
+`FD` (U+FFFD's low byte) where Rust's has `BD`. P5-03.11 is 23 bytes `80`: 2n + 8 = 54 rounds up to 56, so its 69 bytes
+first depart from Rust's at byte 56, not 54, holding `alloc`'s rounding; the result's header lies inside them (1). The
+reference replays the buffer (`through_buffer`); the three targets agree (`alloc.cyr` and `alloc_windows.cyr` both round
+to 8). cyrius at 82e871d5f (2026-12-06, the local checkout) has the same `casefold.cyr` and `_decode.cyr`; no issue,
+open or archived, nor its CHANGELOG reports it (searched 2026-12-09). bhava's lowercase is `text.cyr`'s own (ADR 014
+Text 3), so the port never calls the function.
+
+**`-D P5_ALL`** (by hand, as P3_LONG; the `clean` fact builds it for ELF in every gate, never running it) sweeps every
+code point, 0 to U+10FFFF (1,114,112, the 2,048 surrogates included): `unicode_to_lower` as 186 runs of one delta
+stepping by 1 or 2 (P5-06), Nd, Nl or No as 146 ranges (P5-07), and 8 counts (P5-08): 1,112,064 scalar values; 1,488
+code points mapped elsewhere (Rust 1,508, §10, less the 20); 1,924 N code points (Rust 2,247, less the 323); no
+surrogate mapped, all 2,048 Cs. `p5_stdlib.py --all` (1.7 s) predicts every line from text_ref and the record, so a
+match shows P5-04 and P5-05 list every departure: `unicode_to_lower` and N depart from Rust's only at U+0130 and at code
+points the stdlib calls Cn, all new in 18.0 by DerivedAge. Each target printed `--all`'s 390 lines (the real tree,
+2026-12-09, from warning-free builds of 194,352, 423,616 and 372,736 bytes): ELF in 1.46 s, aarch64 under qemu 11.4 s,
+PE under wine 2.4 s at load 0.4 to 0.7; up to 1.48, 11.5 and 2.5 s at load 1.3 to 1.8, and 3.2, 21.6 and 5.0 s at load 8
+to 9, in other rounds. It runs at each milestone's end and every pin move (commands in the probe's header).
+
+**Faults.** Four rounds (built, independently verified, fixed, closed) planted 65 faults one at a time in a scratch
+tree, each run with `run.sh p5_stdlib`. The fix round ran 60 (the earlier 42 against the revised files, and 18 new) on
+ELF (three on the three targets), and 52 fail the gate: 19 of 19 in the reference, 3 of 4 in `text_ref.py`, 15 of 18
+in the probe, 5 of 7 in both files, 9 of 11 in a scratch `lib/unicode`, and 1 of 1, a stale `p5_stdlib.expected`
+(run.sh refuses it). Among the `lib/unicode` faults, the buffer made 3n + 8 is one fix upstream could make: .10 then
+equals Rust's lossy text and .11 prints `-1` and `0`, on the three targets. Of the 8 that pass, one is equivalent
+(.11's scan stopping at byte 1), one is text_ref's (Final_Sigma's following check skipping no Case_Ignorable:
+`text_ref.py --self-test`, in `gates.sh`, fails on `AΣʰ`), and six fail only the by-hand run. Of the closing check's
+5, three are caught (at P5-05.01, P5-03.11 and P5-05.02); `_bhv_p5_unhex`'s lone-digit guard removed passes (a
+lone-digit row still fails on its hex or `bytes.fromhex`), and its bound raised to 128 passes (Not pinned).
+
+**Cost.** `run.sh p5_stdlib` takes 1.6 s in the real tree when no PE run has just ended (1.55 to 1.63 s at load 0.1 to
+1.7; 2.8 s at load 8.2): five builds (the plain one, the `P5_ALL` fact's and three targets'), the runs (ELF 1 ms,
+aarch64 15 ms, PE 0.78 s, mostly wine's start) and the reference (0.09 s). Right after another `run.sh` it takes 0.87 s
+(PE 0.03 s); after `p4_json`, its place in a full run, it adds 0.80 to 0.85 s (scratch, load 1.4 to 1.6). Alone it
+reports `probes: all ok (1 probes on 3 targets, 4 checks)`. Lookup costs are P7's (§14.14).
+
+**Not pinned.**
+- What `lib/unicode` lacks (by `grep`): no function for Alphabetic, White_Space, Cased or Case_Ignorable, so no
+  `is_alphabetic`, `is_whitespace` or Final_Sigma context; bhava's tables will answer them (M1b).
+- The sweep, and completeness beyond the printed lines: stopping at U+10FFFE, the last run unflushed, U+1DF7E or U+1246F
+  dropped in both files, the stdlib losing U+1E921's mapping or U+0030's N: each fails only `P5_ALL` (scratch, ELF).
+- The Age 18.0 check (DerivedAge is not committed); real Windows, CI's wine 9.0 and aarch64's kernel (every PE value is
+  wine 11.23's; qemu-user runs on the x86_64 kernel).
+- Which ill-formed texts come back whole: in scratch, four Windows-1251 texts of 10 to 13 bytes whose bytes before the
+  last step stay inside the buffer did ("Здравствуйте" and a 13th letter: 36 in 40).
+- Where the overrun goes past the header (not run); `str_upper_unicode`'s, whose buffer is the same (`:224`, read, not
+  run); `unicode_to_upper`, `unicode_to_title` and `normalize.cyr`, unused by bhava; `unicode_fold` past ß, ς and İ.
+- `_bhv_p5_unhex`'s bound and `BHV_P5_BYTES`'s size, 64 each, tied by a comment: the bound 128 and a 70-byte row pass
+  both runs, 6 bytes past the buffer unseen; only lint's warning on the 321-character line fails `gates.sh`.
+- `BHV_P5_BYTES` shrunk to 32 alone, a 40-byte row given through two locals, passes `run.sh`, fmt, lint and doc; the
+  by-hand run fails at P5-06.001 (the 8 bytes land in `BHV_P5_RLO`).
+- The decoder alone (`_uc_decode_utf8` is private): `_bhv_utf8_next` against `text_ref.utf8_next` over every 1- to
+  3-byte sequence and the 4-byte ones is a `text.cyr` suite at M1b.
+
+**What waits.** M1b: P5's M1b half (the sweep of `src/ucd.cyr` and `text.cyr`), the decoder's suite, and `lib/unicode`
+in `[deps] stdlib` with bayan. Part 3c: L3's draft (plan §10) takes the overrun with its condition, the decoder's
+acceptances and the 21 lowercase and 323 N departures.
+
+**At the pin move.** A `lib/unicode` that changes P5's lines (a newer Unicode, full lowercase, a stricter decoder, the
+buffer fixed) fails P5 by design, as the 3n + 8 fault does. Review the diff, record it in L3, then re-record
+`p5_stdlib.py`'s departures and run `P5_ALL` on the three targets; never edit the departures only to make P5 pass.
+
+### 14.13 P6, the f32 drift: `scripts/p6_drift.py`
+
+`scripts/p6_drift.py` (2,659 lines; `python3 -I -B`, the standard library and MPFR through ctypes) is P6 at M0: no
+module of either tier exists before M3, so it measures bhava 2.1.0's formulas in a Python model, not the port. Like P9
+and P12's name check it is a script gates.sh runs, not a `run.sh` probe (P6 has no `.cyr` until its library half). Its
+record, `scripts/p6_drift.expected` (163 cases in 493 lines, under a header holding their sha256), is written only by
+`--record`. gates.sh runs `--self-test` and `--check`, which recomputes the 93 quick cases' 210 lines and holds every
+line to the digest; `--check --all` recomputes all 163, by hand at milestone ends and pin moves. ADR 012's "What f32
+costs" holds the tables (from `--report`). Four rounds (built, independently verified, fixed, closed) planted 71 faults;
+each that passed a round's gate now fails it, is equivalent or is named under Not pinned.
+
+**The model.** Each statement is transcribed once, in 2.1.0's operation order, with its `file:line`: mood/types.rs's
+`set`, `nudge`, `blend`, `magnitude`, `dominant_emotion`, `apply_decay` (the factor at :338), `stimulate_at` and
+`classify`; damping.rs's `new`, `impulse`, `step` (its plan at :53–67) and `is_settled`; energy.rs's `tick`, `level` and
+`exertion_from_mood`; stress.rs's `tick` and `level`; flow.rs's `tick`, `effective_thresholds` and `check_conditions`;
+circadian.rs's `local_hour`, `alertness` and modifiers; rhythm.rs's `modulate`s and `apply_rhythms`; the decay,
+pressure, learning and conviction statements of relationship.rs, growth.rs, preference.rs and belief.rs; and
+secureyeoman's `signal_tick` (`crates/sy-core/src/ecosystem/personality.rs:160–201` at 34af1d83). Four contexts run it:
+**B32**, the f32 tier (binary32 operations, binary64 islands, `as f32` a round-to-nearest narrow, transcendentals
+correctly rounded); **B64**, binary64; **X32** and **X64**, exact (MPFR at 256 bits over its widest exponent range,
+casts the identity) on each tier's own inputs (an f32 literal or input is its text's nearest binary32 in X32, binary64
+in X64; island inputs and TAU binary64 in both; times integer µs). P6-05 and P6-10.01 run Fraction for X (Q32, Q64; Q0
+on the decimal texts). Every Track case reports B32 − X32 and B64 − X64 (each tier's arithmetic), X32 − X64 (the inputs'
+rounding) and B32 − B64 (plan §3's metric); P6-02 reports each tier against exact and B32 − B64, preference learning
+each tier against its outcomes' exact mean. A label differing between two contexts is a flip, attributed by its pair; at
+a decimal tie a tier can agree with the decimals while its exact run does not (P6-03.01, P6-04.30 and .36, P6-08.02).
+
+**The spec, through its facts.** Nothing reads rust-old/ (D17). The transcriptions' 206 literals (module, line, text,
+width, unary minus), 7 constants and 12 method sites are tables, held by the self-test to rustsrc's recorded facts (text
+access made to fail): `float_literal_sites` for the 154 cited lines, `const_items`, `clamp_call_sites` and
+`clamp_or_calls` for the 26 clamp calls' signed literal bounds and defaults, `float_method_sites`, and
+`core_const_sites` for TAU's four sites. The facts record no width, and no unary minus outside a clamp. Each method site
+of a modelled module is modelled or listed as not. Without rust-old/, a copy of `scripts/` runs both steps unchanged,
+asking 31 recorded facts (12 `float_literal_sites`, 12 `clamp_call_sites`, 4 `const_items`, one each of the others);
+under `BHAVA_SPEC=check` the self-test passes. The cases hold the rest (planted singly): each of the 14 minuses dropped
+changes a quick line; of 206 widths flipped, 153 are exact in binary32, 42 change a quick line, classify's 0.15 fails
+the self-test and 10 change nothing (Not pinned).
+
+**The cases** (`P6-nn.mm`; the quick count first):
+- P6-01 (66 of 66): `apply_decay`'s factor at half-lives of 1 s, 60 s, 300 s, 1 h, 1 day and 1 week by Δt of 1 µs to 1 h
+  (ten values; from 100 µs, 65 steps of Δt ± ⌊Δt/64⌋ µs), and per half-life the largest Δt whose narrowed factor is 0.
+- P6-02 (4 of 18): one component decayed at a constant Δt until the f32 state stops (at most 10⁷ ticks), X in closed
+  form (m − b = (m0 − b)·2^(−k·Δt/h)), the f64 tier run to the same tick.
+- P6-03 (1 of 4): six-component moods, a seeded ±0.5 stimulus every 120 frames, `classify` and `dominant_emotion` each
+  frame; half-lives 300 s at 60 Hz (20 s quick; 1 h), 1 h at 60 Hz for 1 h from joy 0.15 alone, 1 day at 1 Hz for a day.
+- P6-04 (2 of 38): (ζ, ω) in {(0.3, 1), (1, 1), (2, 1), (0.01, 1), (0.3, 30), (0.3, 1,000)} by dt in {1/240, 1/60, 1/30,
+  0.1, 1, 10} s, a seeded impulse every 10 s (F the largest), for at most 10 min and 40,000 sub-steps; errors over
+  F/ω and F.
+- P6-05 (2 of 4): the sub-step plan for dt = k/240 s, k = 1 … 2,400, over a decimal (ζ, ω) grid of 6 by 10 and a seeded
+  one of 60 pairs (quick: ζ 0.3 with ω 1, 3 and 6 to k = 240; 6 seeded pairs at every tenth k).
+- P6-06 (4 of 10): ultradian (by the minute: 6 h; 48 h in 2026 and in 2100), seasonal (2028) and default biorhythm
+  (hourly, 10 days or a year; each second for an hour, 10 years on); `apply_rhythms` fresh and fed back (June and
+  December: rhythm.rs:296–303's misuse).
+- P6-07 (1 of 2): `alertness` and modifiers for five chronotypes: quick, at offsets −20, −14, −5.5, 0, 5.75, 14 and 20
+  (±20 past circadian.rs:140's clamp to ±14) over 48 steps of 3,661 s; all, the five within it by the minute for 48 h.
+- P6-08 to P6-12 (13 of 21): energy (a 0.02 drain from full, exertion 0.8 then rest, 10⁵ seeded ticks), stress (10⁵
+  ticks), flow's entry at build rates 0.020 … 0.100, relationship decay, growth pressure against 3.0, preference decay,
+  its 0.01 cut and learning (to 10⁶ outcomes), belief conviction, `signal_tick` over a week (2,493 bursts). P6-10.02
+  puts each modelled level, condition and branch test but preference's gain test at its threshold (damping's plan test:
+  P6-05's ties); P6-10.03 drives past both bounds each clamp, floor or guard of an argument or public field no session
+  reaches.
+
+**Measured over the quick cases** (in scratch): all 61 transcription functions and 20 case functions run. Of a battery's
+80 faults (each bound of the 40 calls of `clamp`, `clamp_or`, `norm01`, `bal11`, `min` and `max` dropped), 71 change
+a line, 8 are never reached (Not pinned) and relationship.rs:92's floor is equivalent (:93 returns at any rate ≤ 0).
+Four bounds that a later clamp hid (stress.rs:56's ceiling, energy.rs:77's floor, damping.rs:32–33) now change
+P6-10.03's line. **What it pins.** Per case: parameters; per pair, the largest |error| over all values and frames, its
+frame and the last frame's largest (binary64 bits); per label, each pair's flip count and first frame; per context,
+a P2-style hash of every frame's values and labels; and its figures (stall, threshold and entry ticks, distances,
+threshold and bound results; the f64 stall '-' in P6-02, whose runs end at the f32 tier's tick or the 10⁷ cap; a known
+value holds its detection). The lines depend only on values, the same on any host with a correct MPFR 4.x and IEEE
+binary64 Python (argued, as for gen.py's digests; measured on one host: MPFR 4.2.2, Python 3.14.10).
+
+**Figures** (model figures; ADR 012's Tables 1 and 2 hold the rest):
+- **Lost decay** (P6-01). The f32 factor is 0, and the call's decay lost (`last_updated` moves on), at every Δt up to
+  2 µs at a 60 s half-life, 12 µs at the default 300 s, 154 µs at 1 h, 3,714 µs at 1 day and 26,003 µs at 1 week, where
+  60 Hz decays nothing. The f64 tier loses none from 1 µs.
+- **Stalls** (P6-02). Toward a baseline the f32 state stops ulp/(2·factor) short: at the default half-life and 60 Hz
+  after 183,041 ticks, 3.9e-4 short (exact: 4.3e-4); at 1 day and 60 Hz after 4,194,306 ticks (19.4 h), frozen 0.25
+  short at 0.55, halving 19 % fast; from −0.9 toward −0.2 there, no stop in 10⁷ ticks, 13 % slow. Toward 0, a subnormal
+  stop (1.8e-41 against 2.0e-41). The f64 tier stalls in none of the 18 runs within the f32 tier's ticks (run on alone
+  at the default half-life and 60 Hz, it stops after 705,016 ticks, 7.2e-13 short: scratch, not pinned).
+- **Flips in the f32 tier.** From a baseline of joy 0.15 (a 1 h half-life, 60 Hz), `classify` and `dominant_emotion`
+  differ from exact on 500 frames (8.3 s) from 15.2 min, the factor 0.3 % large (P6-03.03). At damping's plan ties
+  (ζ 0.3, ω 30, dt 1/60 s and 1/30 s) X32 takes the other plan at every call, both tiers the decimals' (P6-04.28–.29).
+- **Flips in the f64 tier,** at decimal ties where the f32 tier and the decimals agree, among them: flow at build rate
+  0.100 enters at tick 11, not 10 (P6-10.01); the damping plan departs from the decimals' in 1,361 of 144,000 tie-grid
+  cases, the f32 tier's in none (P6-05.02); the first halving at 1 h and 1 s takes 3,601 ticks where exact takes 3,600
+  (P6-02.10; at 300 s and 1 ms, 300,001 and 300,000, the f32 tier 298,450: P6-02.04). Energy's 0.02 drain is High at
+  tick 5 in B64 and X64 alike, from the inputs (binary64's 0.02 and 0.9: P6-08.01).
+- **Rhythms** (P6-06). The f32 tier is within 7.9e-9 of exact (ultradian; 2,048 of its 5,760 outputs are not the exact
+  value correctly rounded), 5.6e-9 (seasonal; the biorhythm hourly for a year), 6.1e-9 (each second, 10 years on) and
+  2.2e-8 (`apply_rhythms`). The f64 tier is phase-limited by binary64's TAU · t: 4.3e-11 in 2026, 1.2e-10 in 2100. Fed
+  back, `apply_rhythms` saturates each moving component at ±1 in 20 to 152 one-minute ticks (P6-06.03, .09).
+
+**Self-test** (2.6–2.9 s; 31,080 checks): 17,658 B-context operations against `mpfr_ref._round_exact` on seeded pairs;
+12,003 exact operations against Fraction and, rounded, `mpfr_ref.py`'s exp, pow, sin and cos, with the exponent range
+after a binary64 call (it computes 2^-1100); the closed form against 1,000 exact steps at two settings, to 2^-240; 900
+checks of 300 integer-µs differences against `rfc3339_ref.py`; 277 citation checks; 226 source checks (each literal and
+constant used, each method's call count, no host transcendental or `**`); 7 known values, recomputed in review with
+Decimal at 80 digits, sums of 0.1 and a plain binary64 loop (among them flow at 0.100 entering at tick 10, 11, 10, 10
+and 10 in B32, B64, Q32, Q64 and Q0, and the f64 stall at tick 54 of 200); and 7 record scenarios. Each of 37 MUTANTS
+(one planted fault) must change its session's lines: 15 in the contexts and the model, 10 strictness flips, 4 clamps
+dropped, 2 guards made strict, flow's floor and ceiling unordered, EarlyBird's minus dropped, the seeded grid a pair
+short, and the record's digest, tags and case list unchecked: 37 of 37, none by raising. gates.sh's floors: at least
+31,080 checks and 37 mutants, all caught.
+
+**Faults.** Each of the 71 ran in a scratch copy of `scripts/` through `--self-test` and `--check`, the fixing round's
+59 and the closing check's 3 escapes through the `all` cases they reach too: 64 fail the gate (of the fixing round's 53,
+21 by `--check` alone, 27 by both, 5 by the self-test alone), and 7 pass: 4 equivalent (365.25 marked f32; IEEE
+additions commuted; `elapsed <= 0` made `<`; relationship.rs:92's floor dropped), 2 that no case shows (Not pinned) and
+an `all` case's parameter edited (P6-11.04), which `--check --all` finds. **Cost** (this host, 16 threads, load
+1.0–1.8): `--self-test` 2.6–2.9 s and `--check` 3.4–3.7 s, about 6 s on the gate; `--record` 407.9 s and `--check --all`
+406.4 s, single-threaded (P6-03's two hour-long 60 Hz sessions about 50 s each).
+
+**What waits.** The library half (`scripts/probes/p6_drift.cyr`, joining `run.sh` at M3) runs each module's rows on the
+f32 tier's functions on three targets: mood and damping at M3 (gen.py's class T models cross-check the model), rhythm,
+stress, growth and relationship at M5, energy, circadian, flow, preference and `signal_tick` at M6, conviction at M7. At
+M12 the f64 tier's column follows, and class F (2) lists its tie flips. 3.0 keeps the lost and stalled decay,
+documented; "decay at sub-ulp factors" is a 3.2.x backlog item with its own ADR then (maintainer, 2026-12-09).
+
+**Not pinned.**
+- The operation order, held by review alone until M3: a transcription error is shared by all four contexts.
+- A change to `all` lines alone, even by hand with the digest recomputed, passes both steps; `--check --all` finds it.
+- A literal's width at 10 thresholds (energy.rs:134–135, stress.rs:34 and :89, flow.rs:89 and :91–95 but frustration's),
+  each compared with an f32 where no binary32 lies between its two roundings (only exact values between them show it).
+- Operands 0 or 1 in every case: the ultradian phase offset (0: added before the division, it passes) and preference's
+  two bias gains (1: its gain test, preference.rs:49, is never seen at an outcome of 0).
+- The bounds of five calls no input in range reaches (8 bounds, held by the citation and literal-use checks alone:
+  energy.rs:224, preference.rs:56 and :225, stress.rs:56's floor, damping.rs:66's floor of 1).
+- The dt, half-life, τ and elapsed-time guards (some held by mutants) and NaN fallbacks (unreached): not in the battery.
+- The port's bits in either tier (M3 onward), 2.1.0's glibc bits (class F (1), M11), the f64 tier's library (M12).
+- Settings, seeds and grids beyond the cases; the monitor's token streams and aggregates, belief's world model,
+  contagion, `compose_mood_prompt`'s text, active causes, `record_outcome`'s clamp and eviction, `apply_decay`'s
+  millisecond fallback (mood/types.rs:330), and the NaN and infinity paths (transcribed, never reached).
+- X's own error (about n·2^-256 after n operations: argued, not bounded per case); another host or MPFR release.
+- `performance`'s exp (energy.rs:124) and `deviation`'s sqrt (mood/types.rs:376), not modelled; damping at ζ 1 or 2 with
+  ω 1 and dt 1 s or 10 s (every context stays at rest).
+
+### 14.14 P7, cost: `p7_cost.cyr` and `scripts/p7_cost.py`
+
+P7 (plan §5 step 9; ADR 010 Decision 5) has two halves. The gated half is `scripts/probes/p7_cost.cyr` (1,924 lines, 81
+fns), its reference `p7_cost.py` (619 lines, MPFR) and `p7_cost.compile` (6 lines, 1 fact: `clean P7_TIME`, the timing
+build), which hold 45 of its 52 timed rows' results to their references on x86_64 ELF, aarch64 and PE. The recorded
+half, `scripts/p7_cost.py` (1,285 lines), times the rows by hand on this host's x86_64 ELF and a Raspberry Pi 4's
+aarch64. Speed is never gated (plan §9); the hashes are no second correctness gate beside `cr_verify.py` (§5) and P2
+(§14.2). Built, verified, fixed and closed on 2026-12-09: of the final files' 32 mutants 25 were caught.
+
+**The rows** (52) each loop over 1,024 arguments built first (the clock none, the JSON row one text), folding each
+result into P2's hash. P7-01: 4 floors, no call, never subtracted. P7-02: the eight on set S, sharira P9's arguments.
+P7-03: 9 comparators: `f64_exp`, `f64_ln` and `f64_exp2`, fdlibm's `f64_sin` and `f64_cos`, ganita 1.2.15's
+`ganita_f64_pow`, and kimiya's exp, ln and pow narrowed by `f32_from` (crf32's three, no midpoint test). P7-04: 8
+accurate paths, forced. P7-05: 16 call sites over ADR 010's table on seeded arguments in each site's range (the
+ultradian sin at Unix seconds 1.7e9 to 1.834e9; the decay at pow(2, −el/h) and pow(2, −1)). P7-06: 7 substrates of the
+library paths: `clock_epoch_ns()`, bayan 1.11.1's `bayan_json_v_parse_ctx` on a 355-byte form-1 EmotionalState text, the
+stdlib's `unicode_category` and `unicode_to_lower` on 16 Unicode ranges, `str_builder_add_a` of 64 and 256 bytes and
+`strlen` of 64 bytes at 8 offsets.
+
+**What the gate pins.** The plain build prints 54 lines, identical on the three targets (`run.sh p7_cost`:
+`ok, 54 lines` on each): a line a row, P7-00.01 (the JSON tree) and P7-00.02 (52 rows). The reference rebuilds every
+argument by the probe's recipe; the math rows' results (the eight, the accurate paths, the narrowings, the sites) are
+MPFR 4.2.2's on every target. The floors are held to the words they load, the categories to Python 3.14's `unicodedata`
+(Unicode 16.0.0), `unicode_to_lower` to `text_ref`'s simple lowercase (UCD 18.0.0; U+0130 fails a full-lowercase
+reference), the builders and `strlen` to their bytes, and the JSON row and P7-00.01's walk of the parsed tree (23
+values, every byte and bit) to Python's `json`; every argument is hashed too (a `strlen` string's address mod 8
+included). The first six comparators and the clock print `-` for the hash (ADR 008). Each of the six carries
+`ulp1 1024`: on all three targets its loop body is within one ulp of the correctly rounded value of the function its id
+names at all 1,024 arguments (a row calling another builtin fails it). The `f64_sin`, `f64_cos` and `ganita_f64_pow`
+lines end `ne 40`, `ne 26` and `ne 97`, the arguments where the result is not that value, on all three (a row calling
+kimiya's function fails it); `f64_exp`, `f64_ln` and `f64_exp2` differ by target (in scratch at 0, 1 and 1 arguments on
+x86_64 and PE, 110, 92 and 87 on aarch64) and print none. Each sin and cos line carries `ph <count>`, its arguments at
+or past 2^20, where kimiya reduces by Payne–Hanek: 1,024 on the ultradian row (P7-05.03), 0 on every other.
+
+**The timing build** (`-D P7_TIME`) runs each row's plain pass (its hash, H1), then R rounds (11 by default), round r
+starting at row 52·r/R rounded down, each (row, round) one `bench.cyr` window of 2 ms or more, past its resolution bar
+(0.22–0.28 ms here). Each row prints its booked calls, minimum, median and maximum ps a call, unresolved windows, H1 and
+first-window hash W. **The driver**, `python3 -I -B scripts/p7_cost.py --record`, builds it warning-free for ELF and
+aarch64, copies the aarch64 binary to the pi over one ssh connection held for the record, runs a warm-up on each target,
+then 3 processes on each, alternating, each pinned with `taskset` after a 10-s cool-down and the quiet check, and holds
+each held row's H1 and W to the reference's words in every process. A row's figure is the minimum over processes of its
+median over rounds; a spread ((max − min)/min) over 5% or an unresolved window exits 1: re-run. The quiet check (exit 3
+on a failure): the 1-minute load below 1.0, on the pi waited for up to 120 s; no Runner.Worker (an Actions job), cyrius,
+cycc*, cc5*, qemu-* or wine* process; the pinned CPU and its SMT siblings at least 95% idle over 2 s; this host's Tctl
+at most 55 °C, waited for up to 120 s. Ten dry runs and a pi process timed alone showed why: a process at 75.9 °C ran
+about 5% slower than two at 42 and 40 °C; an ssh login left the pi's cpu3 36–41% idle; the 75-s pi process lifted the
+pi's load from 0.09 to 0.74, still 0.45 when a record's next pi check comes. The pi is cleaned up after any failure,
+Ctrl-C, SIGTERM or SIGHUP. `--check` runs both timing builds small (aarch64 under qemu), holding H1 and W (1.9–2.0 s);
+`--dry-run` is the record's procedure at 3 rounds, its quiet checks only reported; `--self-test` builds nothing: 56
+cases (17 whole records through a fake World) and 40 mutants, every one caught (2.3–2.5 s; gates.sh holds both counts as
+floors). Only this host (AMD Ryzen 7 5800H, amd-pstate-epp powersave, hpet) and the pi (Raspberry Pi 4 Model B,
+cpufreq-dt ondemand, 1.5 GHz) give costs; PE and qemu carry bits only.
+
+**The record** (2026-12-09, default `--record`, through a wrapper keeping each process's output, the driver's `main`
+unchanged) ran twice, 7 min 20 s each, before the driver gained the pi's load wait and its SIGTERM and SIGHUP handlers;
+neither changes a timed process, and the pi's load read 0.20–0.69 at its checks, so the wait would not have engaged. All
+16 quiet checks passed (here load 0.00–0.04 and Tctl 35.9–37.4 °C), and no Actions job ran. Both verdicts are `re-run`,
+on the builder rows alone (†: over 5% in a record): record 1 refused P7-06.06 on the pi (6.4%, bold), record 2 P7-06.05
+here (5.7%) and P7-06.06 on the pi (5.8%). Every other row's spread was at most 4.4% here and 2.7% on the pi, and no row
+moved more than 1.0% between the records. The table is record 1's. A figure is ns a call, the minimum over three
+processes of each one's median over 11 rounds; "sharira P9" is ADR 010's table (sharira's host and day); "against" is
+the ratio to the named row on x86_64 ELF; the Rust column is 2.1.0's recorded bench of the whole function a row sits in
+(13 benches for 14 rows: 12 of the 16 sites, the clock, the parse; indicative: plan §11), named in the benchmark record.
+
+| id | row | x86_64 ELF ns | spread | aarch64 (pi) ns | spread | sharira P9 | against | Rust 2.1.0 |
+|---|---|---|---|---|---|---|---|---|
+| P7-01.01 | floor, a binary32 | 2.1 | 0.9% | 45.3 | 0.4% |  |  |  |
+| P7-01.02 | floor, a binary32 pair | 3.3 | 2.9% | 57.4 | 1.0% |  |  |  |
+| P7-01.03 | floor, a binary64 | 2.2 | 2.7% | 45.1 | 0.3% |  |  |  |
+| P7-01.04 | floor, a binary64 pair | 3.1 | 0.9% | 53.8 | 0.2% |  |  |  |
+| P7-02.01 | `_bhv_cr_expf` | 54.9 | 0.0% | 599.6 | 0.1% | 72 | 1.35× P7-02.04 |  |
+| P7-02.02 | `_bhv_cr_logf` | 62.4 | 0.2% | 728.3 | 1.2% | 88 | 1.27× P7-02.05 |  |
+| P7-02.03 | `_bhv_cr_powf` | 137.1 | 0.2% | 1,440 | 0.2% | 154 | 1.05× P7-02.06 |  |
+| P7-02.04 | `_bhv64_cr_exp` | 40.7 | 0.4% | 486.8 | 0.3% | 45 | 2.77× P7-03.01 |  |
+| P7-02.05 | `_bhv64_cr_log` | 49.3 | 0.2% | 624.1 | 1.2% | 53 | 1.55× P7-03.02 |  |
+| P7-02.06 | `_bhv64_cr_pow` | 130.6 | 0.0% | 1,311 | 0.1% | 133 | 0.71× P7-03.06 |  |
+| P7-02.07 | `_bhv64_cr_sin` | 75.4 | 0.4% | 822.1 | 0.3% | 83 | 2.29× P7-03.04 |  |
+| P7-02.08 | `_bhv64_cr_cos` | 78.1 | 0.1% | 814.4 | 1.1% | 87 | 2.24× P7-03.05 |  |
+| P7-03.01 | `f64_exp` (builtin) | 14.7 | 0.2% | 410.8 | 0.1% | 20 |  |  |
+| P7-03.02 | `f64_ln` (builtin) | 31.9 | 0.7% | 502.5 | 0.2% | 22 |  |  |
+| P7-03.03 | `f64_exp2` (builtin) | 13.9 | 0.1% | 556.3 | 0.1% |  |  |  |
+| P7-03.04 | `f64_sin` (stdlib) | 32.9 | 0.3% | 394.7 | 0.1% | 35 |  |  |
+| P7-03.05 | `f64_cos` (stdlib) | 34.8 | 0.0% | 400.4 | 0.6% | 37 |  |  |
+| P7-03.06 | `ganita_f64_pow` | 183.3 | 0.1% | 1,471 | 0.1% |  |  |  |
+| P7-03.07 | exp narrowed, no midpoint test | 42.8 | 0.2% | 518.9 | 0.0% |  | 0.78× P7-02.01 |  |
+| P7-03.08 | ln narrowed, no midpoint test | 50.7 | 0.1% | 658.7 | 1.3% |  | 0.81× P7-02.02 |  |
+| P7-03.09 | pow narrowed, no midpoint test | 133.0 | 0.1% | 1,349 | 1.5% |  | 0.97× P7-02.03 |  |
+| P7-04.01 | kimiya's exp accurate path | 1,643 | 0.2% | 22,074 | 0.1% |  | 40.33× P7-02.04 |  |
+| P7-04.02 | kimiya's ln accurate path | 1,573 | 0.0% | 21,164 | 2.5% |  | 31.89× P7-02.05 |  |
+| P7-04.03 | kimiya's pow accurate path | 3,285 | 0.4% | 43,794 | 1.3% |  | 25.14× P7-02.06 |  |
+| P7-04.04 | kimiya's sin accurate path | 2,151 | 0.3% | 28,600 | 0.0% |  | 28.54× P7-02.07 |  |
+| P7-04.05 | kimiya's cos accurate path | 2,148 | 0.4% | 28,604 | 0.1% |  | 27.51× P7-02.08 |  |
+| P7-04.06 | `_bhv_exp_side` (expf's tie-break) | 1,621 | 0.3% | 21,764 | 0.3% |  | 29.53× P7-02.01 |  |
+| P7-04.07 | logf at P2's 8 midpoints | 1,621 | 0.2% | 21,458 | 1.1% |  | 25.98× P7-02.02 |  |
+| P7-04.08 | powf at P2's 10 midpoints | 3,437 | 0.2% | 45,787 | 0.0% |  | 25.08× P7-02.03 |  |
+| P7-05.01 | decay pow(2, −el/h) | 130.7 | 0.1% | 1,311 | 0.1% |  | 1.00× P7-02.06 | 50.8 |
+| P7-05.02 | decay pow(2, −1) | 130.5 | 0.0% | 1,311 | 0.1% |  | 1.00× P7-02.06 | 50.8 |
+| P7-05.03 | ultradian sin | 656.2 | 0.1% | 7,743 | 0.0% |  | 8.71× P7-02.07 | 15.4 |
+| P7-05.04 | biorhythm sin | 84.3 | 0.3% | 850.9 | 0.2% |  | 1.12× P7-02.07 | 57.9 |
+| P7-05.05 | circadian cos | 80.3 | 0.3% | 834.7 | 1.0% |  | 1.03× P7-02.08 | 40.9 |
+| P7-05.06 | seasonal cos | 78.4 | 0.0% | 812.4 | 0.8% |  | 1.00× P7-02.08 | 17.1 |
+| P7-05.07 | recency, ExponentialDecay exp | 40.7 | 0.2% | 487.2 | 0.1% |  | 1.00× P7-02.04 | 9.40 |
+| P7-05.08 | logistic and sigmoid exp | 40.7 | 0.1% | 486.9 | 0.6% |  | 1.00× P7-02.04 | 10.6 |
+| P7-05.09 | microbiology exp | 40.7 | 0.1% | 487.3 | 0.1% |  | 1.00× P7-02.04 | 10.2 |
+| P7-05.10 | energy expf | 55.9 | 0.3% | 622.7 | 0.0% |  | 1.02× P7-02.01 | 2.77 |
+| P7-05.11 | physiology, proximity expf | 54.3 | 0.3% | 599.6 | 0.1% |  | 0.99× P7-02.01 | 3.61 |
+| P7-05.12 | the three logf sites | 62.6 | 0.9% | 728.8 | 1.1% |  | 1.00× P7-02.02 |  |
+| P7-05.13 | ACT-R ln n, ln age | 49.4 | 0.1% | 624.1 | 1.4% |  | 1.00× P7-02.05 |  |
+| P7-05.14 | physiology ln hr | 49.4 | 0.1% | 624.0 | 1.4% |  | 1.00× P7-02.05 |  |
+| P7-05.15 | wind chill powf(0.16) | 137.3 | 0.0% | 1,442 | 0.7% |  | 1.00× P7-02.03 | 6.63 |
+| P7-05.16 | intuition powf(1/3) | 137.1 | 0.9% | 1,444 | 0.5% |  | 1.00× P7-02.03 |  |
+| P7-06.01 | `clock_epoch_ns()` | 1,334 | 0.7% | 1,118 | 0.3% |  |  | 1,845 |
+| P7-06.02 | bayan's parse, 355 B | 10,000 (28.17/B) | 0.0% | 120,728 (340.08/B) | 0.2% |  |  | 628 |
+| P7-06.03 | `unicode_category` | 771.6 | 0.1% | 5,175 | 0.2% |  |  |  |
+| P7-06.04 | `unicode_to_lower` | 420.2 | 0.1% | 2,898 | 1.5% |  |  |  |
+| P7-06.05 | builder append, 64 B † | 118.0 (1.84/B) | 4.5% | 1,506 (23.53/B) | 4.7% |  |  |  |
+| P7-06.06 | builder append, 256 B † | 405.3 (1.58/B) | 1.3% | 5,664 (22.13/B) | **6.4%** |  | 3.43× P7-06.05 |  |
+| P7-06.07 | `strlen`, 64 B | 34.4 (0.54/B) | 0.9% | 501.2 (7.83/B) | 0.0% |  |  |  |
+
+**What the record shows.** The eight cost 40.7–137.1 ns here and 487–1,440 ns on the pi, each below sharira P9's figure.
+The forced accurate paths cost 25.1–40.3 times their fast paths here (29.5–45.3 on the pi). Each call site costs what
+its primitive costs on set S (0.99–1.03 times here, 1.00–1.04 on the pi) but biorhythm's sin (1.12 here) and the
+ultradian sin (8.71 times here, 9.42 on the pi); the decay's pow takes no shortcut at y = −1 and is 2.57 times Rust's
+whole `apply_decay`. bayan's parse is 28.17 ns a byte, above selah's 14–25 (plan §9). The pi costs 10.0–14.6 times this
+host on most rows, 17.4–21.6 on the floors, 8.0–40.0 on the six comparators, 6.7 and 6.9 on the Unicode lookups and 0.84
+on the clock. P7-04.01 and .06 spread at most 0.4% here in both records (6.6% and 6.1% in one dry run, its first process
+slower). The builder rows vary by process, not by round, as in the dry runs (the pi's over 5% in 9 of 10, up to 11.7%):
+over both records' six they spread 5.7% (P7-06.05 here) and 7.4% (P7-06.06, pi), the pi's process 2 fastest in both.
+
+**What waits.** The library paths are their bench twins', each against its P7 floor: at M3 `apply_decay` (P7-05.01,
+.02), a Cyrius-only `stimulate_at` (plus its nudge) and `stimulate` (plus P7-06.01); at M4 sentiment `analyze` and
+`compose_system_prompt` (P7-06.03–.07). At M1b the text rows move to bhava's `ucd.cyr` and `text.cyr`, and `json.cyr`
+picks its allocator. The maintainer decides the 5% bar for the builder rows, which both records refused.
+
+**Cost.** The plain build is 621,632 bytes (ELF), 1,543,104 (aarch64) and 1,508,352 (PE) and runs in 0.028–0.031 s (ELF)
+and 0.26–0.29 s (qemu); the reference takes 0.43–0.44 s, `run.sh p7_cost` 3.9–4.2 s with wine's server up (7.4–10.4 s in
+three runs, wine cold: not pinned). An 11-round process takes 6.4–6.8 s here, 74.2–75 s on the pi; a dry run 137–145 s.
+
+**Not pinned.**
+- Every time (two records, one day, one Ryzen 7 5800H, one Pi 4; never real Windows or CI's wine); the frequency during
+  a process; that no Actions job ran between checks (a 2-s watch of the runner listener's children, the pi runner's
+  logs); the cause of the builders' spread between processes.
+- Which of two same-bit paths a row times: an accurate row or its fast path, a narrowing or crf32's, an exp, ln or exp2
+  comparator or kimiya's (`ulp1` holds, no `ne`), kimiya's sin by Payne–Hanek (a 2^22 threshold gives the same bits).
+- The row order (dropping the rotation passes), W in the gate, the comparators' bits past `ulp1` and `ne`, the clock's.
+- The record procedure on the real machines (the self-test drives a fake World); a record waiting on the pi's load.
+- A pi process running at a signal runs on (some 20 s); SIGKILL leaves the pi's directory and connection (30 min), and a
+  second signal mid-clean-up the connection.
+- bayan's trees, never freed (an 11-round process peaked at 15–17 MB resident, ELF); its other paths are P4's (§14.11).
+- `unicodedata` 16.0.0 as reference (CI's may differ); the sites' arguments, in range, not in operation order (§5).
+
 ## 15. Not yet measured
 
-Probes P4–P7 (M0 part 3b, bite 3, the next step after the sibling re-pin; part 3c's upstream drafts for cyrius and the
-stdlib, then M1a, follow it): JSON (P4), Unicode (P5's Python half runs from M0 part 2c, §11: `text_ref.py --agree`; its
-Cyrius half comes with `ucd.cyr` and `text.cyr` at M1b), the f32 drift (P6, its table into ADR 012) and the cost of the
-library paths and the eight primitives (P7; §5 has only the A/B costs of the NaN test and of its removal at the re-pin).
-Class F (1) of each module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI workflow is
-measured on its first run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3, §14.7, §14.9).
+Probes P4–P7 ran at M0 part 3b, bite 3 (§14.11–§14.14); part 3c's upstream drafts for cyrius and the stdlib, then
+M1a, follow it. What they leave waits for the modules they measure:
+- **M1b.** P4's exhaustive round trip through bhava's own `fmtf.cyr` and `json.cyr`, plan §7's writer rows (9k+ floats
+  at each precision), and `time.cyr`'s RFC 3339 rows (fractions, instants before 1970, the other five `DateTime`
+  fields: §14.11). P5's M1b half: the sweep of bhava's generated tables (`src/ucd.cyr`) and `text.cyr` over every scalar
+  value, and the decoder's suite. Its Python half, `text_ref.py --agree`, runs from M0 part 2c (§11); its M0 half, the
+  stdlib against `text_ref.py` (§14.12), holds D10's strings, the recorded departures and the N ranges' sides in every
+  gate, and sweeps every code point by hand. P7's text rows move to bhava's own `ucd.cyr` and `text.cyr` (§14.14).
+- **M3 on.** P6's library half (`scripts/probes/p6_drift.cyr`, joining `run.sh`) runs each module's rows on the f32
+  tier's functions as the module lands, mood and damping at M3 and the rest at M5 to M7, and the f64 tier's column at
+  M12 (§14.13). P7's library paths are their bench twins', each read against its P7 floor: `apply_decay`, `stimulate_at`
+  and `stimulate` at M3, sentiment `analyze` and `compose_system_prompt` at M4 (§14.14). Each type's codec over P4's
+  documents, with serde derive's verdicts on a whole document, comes at M3, M5 and M6 (§14.11).
 
-**The sibling re-pin** (M0 part 3b, 2026-12-09) is done and measured, in the working tree after bite 2's commit
-(9bfabfc), uncommitted at this writing and to be committed as its own change. Every sibling release is pinned where
-bhava pins it: kimiya 2.0.2 in `vendor_crmath.py`'s `KIMIYA_TAG`, and jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira
-2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0 in cyrius.cyml and cyrius.lock, with lib/ re-vendored with every
-feature (patra stays 1.16.6); pramana 2.0.2 and ushma 2.0.1 reach bhava only through the siblings that copy from them.
-The math part is done (§2, §5): kimiya 2.0.2's tables are `const` literals, ADR 010 Decision 5's signaling-NaN tests are
-gone from the five f64 names, and `_bhv_cr_powf` keeps its binary32 test. P12 calls tanmatra 2.1.0's `TmTimeContext` and
-`TmSimulationClock` (§14.6). P9's `SHAPE` and `L10_CROSSINGS` are re-recorded, and no P9 set prints the static-data
-advisory (§14.7). §14.6's and §14.7's sizes and P9's records are the re-pin's; the figures they mark as bite 2's are the
-old tags'. Not re-measured at the re-pin: the full `cr_verify.py` run (§5; `--quick` passes), P9's `--no-dce` (§14.7)
-and `p12_matrix.py` (the toolchain pin did not move). gates.sh holds P9's self-test to the re-pin's counts (§14.7), and
-CI fetches kimiya 2.0.2, held to `KIMIYA_TAG` by a gates.sh step (§13).
+Class F (1) of each module's rows is measured from M1a, by running its model under `as_2_1_0()`. The CI workflow is
+measured on its first run on a GitHub runner (§13), and with it the PE pins on CI's wine (§14.3, §14.7, §14.9, §14.11,
+§14.12).
+
+**The sibling re-pin** (M0 part 3b, 2026-12-09) is done and measured, after bite 2's commit (9bfabfc), and committed on
+its own (5f6eddb). Every sibling release is pinned where bhava pins it: kimiya 2.0.2 in `vendor_crmath.py`'s
+`KIMIYA_TAG`, and jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0
+in cyrius.cyml and cyrius.lock, with lib/ re-vendored with every feature (patra stays 1.16.6); pramana 2.0.2 and ushma
+2.0.1 reach bhava only through the siblings that copy from them. The math part is done (§2, §5): kimiya 2.0.2's tables
+are `const` literals, ADR 010 Decision 5's signaling-NaN tests are gone from the five f64 names, and `_bhv_cr_powf`
+keeps its binary32 test. P12 calls tanmatra 2.1.0's `TmTimeContext` and `TmSimulationClock` (§14.6). P9's `SHAPE` and
+`L10_CROSSINGS` are re-recorded, and no P9 set prints the static-data advisory (§14.7). §14.6's and §14.7's sizes and
+P9's records are the re-pin's; the figures they mark as bite 2's are the old tags'. Not re-measured at the re-pin: the
+full `cr_verify.py` run (§5; `--quick` passes), P9's `--no-dce` (§14.7) and `p12_matrix.py` (the toolchain pin did not
+move). gates.sh holds P9's self-test to the re-pin's counts (§14.7), and CI fetches kimiya 2.0.2, held to `KIMIYA_TAG`
+by a gates.sh step (§13).
 
 **Pending: the toolchain pin move** past 6.7.18, scheduled. It stops P12's gate step by design (`TOOLCHAIN`, §14.6)
-until §14.6's re-arm procedure re-measures the name check's rules at the new release.
+until §14.6's re-arm procedure re-measures the name check's rules at the new release. A stdlib that changes P4's or P5's
+lines fails them; reviewed and re-recorded, those lines are the move's evidence (§14.11, §14.12). `-D P5_ALL` and
+`p6_drift.py --check --all` run by hand at it (§14.12, §14.13).

@@ -172,8 +172,75 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
     kept descriptor). `-D P3_LONG` runs by hand (16,000 cycles; 1,600 for the store). It found that patra 1.16.6
     keeps each open's WAL path on the bump heap (L18; patra 1.17.0 frees it; port-parity.md §14.9).
 
+- **port: M0 part 3b, bite 3** (2026-12-09) — data and measurement (plan §5 step 9;
+  [port-parity.md](docs/development/port-parity.md) §14.11–§14.14), each piece built, independently verified, fixed and
+  closed:
+  - **probe P4** — `scripts/probes/p4_json.cyr`, with its reference `p4_json.py` and `p4_json.compile`: JSON at the pin.
+    bayan 1.11.1's parse of numbers, documents and secureyeoman's two forms, `f64_parse_n` at large, chrono.cyr's
+    RFC 3339 against chrono's, and bayan's printer against serde_json's; 220 lines, identical on x86_64 ELF, aarch64 and
+    PE. The nearest binary64 narrowed once misreads serde_json's own text for ±0x15AE43FD (`±7.038531e-26`), so the
+    port's midpoint step is needed for serde_json's f32 output, not only for long texts (ADR 011 Decision 3);
+    chrono.cyr's writer is wrong at every instant measured before 1970 and at 10000-01-01 (L2; port-parity.md §14.11).
+  - **scripts/oracle/json_ref.py** — serde_json 1.0.154's and JavaScript's text and serde_json's number reader, with a
+    self-test (82,739 checks) and a cross-check of selah 1.0.2's 12,030 recorded rows, which the gate requires run and
+    never fails on a difference (ADR 008, ADR 011).
+  - **probe P5** — `scripts/probes/p5_stdlib.cyr` holds cyrius 6.7.18's `lib/unicode` (Unicode 17.0.0) to `text_ref.py`
+    (Rust 1.100, Unicode 18.0.0) on three targets: D10's two records (U+0130, Final_Sigma), `unicode_fold`, the
+    decoder's acceptances, and the 21 lowercase and 323 N departures (all but U+0130 new in Unicode 18.0), each N range
+    shown maximal; `-D P5_ALL`, run by hand, sweeps every code point and finds no other. It found that
+    `str_lower_unicode`'s buffer of 2n + 8 bytes is overrun by ill-formed input whose U+FFFD replacements outgrow it (a
+    12-letter Windows-1251 word does), damaging its output (P5-03.10, .11; evidence for L3; port-parity.md §14.12).
+  - **probe P6** (`scripts/p6_drift.py`, `scripts/p6_drift.expected`) — the f32 drift of 2.1.0's stateful sessions (mood
+    decay and stimuli, damping, energy, stress, flow, rhythms, circadian, relationship, growth, preference, belief,
+    secureyeoman's `signal_tick`) in binary32, binary64 and exact arithmetic (Python and MPFR at 256 bits), with the
+    modelled statements' threshold tests at their thresholds and their reachable bounds driven past (port-parity.md
+    §14.13 names the exceptions); gated by `--self-test` and `--check`; ADR 012's "What f32 costs" tables. The f32 tier
+    loses a whole call's decay where the narrowed factor is 0 (every Δt ≤ 12 µs at the default half-life, ≤ 26 ms at a
+    week) and stalls short of the baseline; 3.0 keeps it, documented, and "decay at sub-ulp factors" joins the 3.2.x
+    backlog (the maintainer, 2026-12-09; [roadmap](docs/development/roadmap.md)).
+  - **probe P7** (`scripts/probes/p7_cost.cyr`, `p7_cost.py`, `p7_cost.compile`) — the eight correctly rounded
+    primitives and their accurate paths, the 6.7.18 builtins and ganita's pow, bhava's 16 call-site rows, and the
+    substrates of the four library paths (`clock_epoch_ns()`, bayan's tree parse, the stdlib's Unicode lookups, a
+    builder append, `strlen`), 45 of the 52 rows' results held to MPFR or their own references on x86_64 ELF, aarch64
+    and PE (the builtins and ganita's pow only within one ulp, the sin, cos and pow comparators also by a count of the
+    arguments that differ, the clock's not at all); and `scripts/p7_cost.py`, the by-hand recording driver (costs on the
+    build host's x86_64 ELF and a Raspberry Pi 4's aarch64 only, PE and qemu carrying bits; a quiet check of load, the
+    Actions runner's job, builds and emulators, CPU idle and temperature, the pi's load and the host's temperature
+    waited for up to 120 s; interleaved processes; the minimum over three processes; a 5% spread bar; the pi's directory
+    and connection removed after any failure, Ctrl-C, SIGTERM or SIGHUP; a self-test that drives whole records through a
+    fake World). The record (2026-12-09): the eight primitives 40.7–137.1 ns on x86_64 ELF and 487–1,440 ns on the pi,
+    the decay's pow 130.7 ns (2.57 times Rust's whole `apply_decay`), the ultradian sin 656.2 ns (8.71 times sin on
+    set S), bayan's parse 28.2 ns a byte; both records' verdicts were `re-run`, on the builder rows alone, whose 5% bar
+    awaits the maintainer (`docs/development/port-parity.md` §14.14;
+    [benchmarks-rust-v-cyrius.md](docs/benchmarks-rust-v-cyrius.md)).
+
 ### Changed
 
+- **scripts/probes/run.sh** (M0 part 3b, bite 3) — P4, P5 and P7 join `PROBES` (12 probes). P6 has no `.cyr` until its
+  library half (M3), so `gates.sh` runs its script, as it runs P9's and P12's name check.
+- **scripts/gates.sh** (M0 part 3b, bite 3) — section 1 runs `json_ref.py --xcheck` (its self-test first) beside
+  `rfc3339_ref.py --xcheck`: selah 1.0.2's recorded serde_json rows are checked, a summary line is required and no
+  difference gates (ADR 008). After P9's self-test it runs `p6_drift.py --self-test`, held to its floors (at least
+  31,080 checks and 37 mutants, every one caught), and `--check` (the 93 quick cases), and
+  `scripts/p7_cost.py --self-test` (no build), held to its floors (at least 56 cases and 40 mutants, every one caught).
+  Section 5 runs P4, P5 and P7 through `run.sh`. It is the lean gate (the maintainer, 2026-12-09): the steps' measured
+  times add about 20 s, and `-D P5_ALL`, `p6_drift.py --check --all` and P7's `--record` run by hand. CI's
+  sibling-checkout comment names `json_ref.py --xcheck` among selah 1.0.2's readers.
+- **docs** (M0 part 3b, bite 3) — `port-parity.md`: its header (P7's costs on a Raspberry Pi 4), §14.11–§14.14 (P4–P7,
+  P7's record included), §14's heading and intro, and §15. ADR 011: the form-2 finding in Context (no secureyeoman
+  migration creates the table its rows would be in; the maintainer kept form 2, 2026-12-09), the midpoint fact in
+  Decision 3, P4's pinned rows in Decision 5, Decision 8's writers, P4 and cross-check bullets, the Alternatives (P4's
+  printer rows) and Consequences (P7's parse cost). ADR 012: its date and Consequences, and "What f32 costs", P6's
+  tables (model figures until the library half from M3) and the maintainer's decision that 3.0 keeps the lost and
+  stalled decay; `PreferenceStore::decay`, not `PreferenceBank::decay`. ADR 009 rows 15 and 31; ADR 010's pointer to
+  P7's figures; ADR 014's header, its Context rows for lowercase, the decoder, the Unicode version and RFC 3339, and
+  Text 5. The port plan: D10, §3, §5 step 9's P4–P7 rows, the re-pin's commit and bite 3's note, §6.1's class F row,
+  §6.2's decay and two-forms items, §7, §9, §10's note on P4 and its L2, L3 and L7 rows, §11, §12's 3.2.x list and §13.
+  CLAUDE.md: P6's record among the generated files. The roadmap: 3.1.0's P6 sentence, and "decay at sub-ulp factors" on
+  the 3.2.x backlog. `state.md`: bite 3's block, the re-pin's commit, and Next (part 3c with bite 3's candidates, then
+  M1a). The benchmark record: P7's place in the method, and its floors' table with 2.1.0's figures beside the rows that
+  have one (indicative). `scripts/oracle/README.md`: json_ref's commands, file row and section, P5's M0 half and
+  text_ref's other importers beside `--agree`, and who reads `lib/unicode` and `unicodedata` (the Unicode version).
 - **the sibling re-pin** (M0 part 3b, 2026-12-09) — `cyrius.cyml`'s optional dependencies move to the siblings' repair
   releases: jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2, jivanu 2.0.3, mastishk 2.0.2 and tanmatra 2.1.0
   (patra stays 1.16.6, the stdlib's). `cyrius.lock` pins each by commit, with the same 50 leaves, and `lib/` is

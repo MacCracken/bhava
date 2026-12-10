@@ -54,7 +54,8 @@ tools answer from that record by default. `BHAVA_SPEC=check` reads `rust-old/` i
 answers; `spec_facts.py --check` proves the record current while `rust-old/` exists. A new reader of the spec is a
 fact, recorded by `spec_facts.py --freeze` after review, never a direct read. Generated files are never edited by hand:
 constants, the `<module>_data.cyr` tables, the golden corpus (`tests/golden/`, never committed; its digests are),
-`spec_facts.txt`, the vendored primitives and printers, and everything under `src/f64/` and `tests/f64/`.
+`spec_facts.txt`, P6's record (`scripts/p6_drift.expected`, written by `p6_drift.py --record`), the vendored primitives
+and printers, and everything under `src/f64/` and `tests/f64/`.
 
 ## Development Process
 

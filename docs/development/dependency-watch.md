@@ -24,7 +24,7 @@ port carries a stand-in for (port plan §10), so a pin move is the moment to ret
 
 | Library | At the pin | Upstream, 2026-12-07 | Used for | What the newer release would retire |
 |---|---|---|---|---|
-| bayan | 1.11.1 | 1.11.2 | JSON (D6), from M1b | L7: `JSON_OPT_KEEP_DUPLICATES`; invalid UTF-8 and raw control bytes refused in strings |
+| bayan | 1.11.1 | 1.11.2 | JSON (D6), from M1b | L7: `JSON_OPT_KEEP_DUPLICATES`; invalid UTF-8 and raw control bytes refused in strings. 1.11.2 also changes what P4 pins at 1.11.1 (port-parity.md §14.11): an integer's range, `-0`, `1e400` |
 | sakshi | 2.5.10 | 2.6.2 (2.7.0 unreleased) | logging (D12), from M1a | L6: `sakshi_span_enter_at(level, …)`, a level-gated span |
 | patra | 1.16.6 | 1.17.0 | `BhvPatraStore` (D8), M9 | L9 (first half): an over-length `STR` literal refused; L18 |
 | ganita | 1.2.15 | 1.3.0 | not used | L1: an opt-in correctly rounded tier (kimiya's set is vendored meanwhile) |

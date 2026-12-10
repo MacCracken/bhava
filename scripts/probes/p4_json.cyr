@@ -1,0 +1,2118 @@
+# Probe 4 (port plan §5 step 9, P4): JSON at the pin. bayan 1.11.1's tree parser (`bayan_json_v_parse_ctx`, the path
+# src/json.cyr takes at M1b), the stdlib's `f64_parse_n` behind it, bayan's printer (`bayan_f64_to_json`) and
+# chrono.cyr's RFC 3339 (`iso8601`, `iso8601_parse`), measured against the accurate answers: the binary64 and binary32
+# nearest a number's text, serde_json 1.0.154's and JavaScript's text of a binary32 (secureyeoman's two forms, ADR 011
+# Context) and chrono 0.4.45's RFC 3339. It builds no module: json.cyr, fmtf.cyr and time.cyr are M1b's.
+#
+# Its reference is scripts/probes/p4_json.py (MPFR through scripts/oracle/mpfr_ref.py; scripts/oracle/json_ref.py and
+# rfc3339_ref.py), which models what bayan and chrono.cyr do from their source and prints the lines every target must
+# print; its docstring gives each line's form. The groups:
+#   P4-01  number tokens, each parsed alone: INT or FLOAT, bayan's binary64, the binary32 a reader takes (a FLOAT
+#          narrowed once, an INT through `_bhv_of_int`) and `via_f64`, the INT's `f64_from` narrowed (the coercion an
+#          f32 reader must not take), beside MPFR's nearest binary64 and binary32 and whether each is that; the grammar
+#          refusals; I/2026-11-17's two tokens of about 1 MB, built here.
+#   P4-02  documents: duplicate keys, surrogate escapes, raw control bytes, invalid UTF-8 (copied as it is), escapes,
+#          whitespace, trailing content, the 128-level cap; each read (a one-line dump) or refused (message, offset).
+#   P4-03  binary32 values in families: serde_json's text and JavaScript's (the binary32 widened, Number::toString),
+#          each parsed and read as an f32 reader at the pin reads it; one hashed line a family, then a line for each
+#          text that does not read back to its value.
+#   P4-04  `f64_parse_n` through bayan at large: three families of 4,096 generated tokens (splitmix64, the same stream
+#          as the reference's), hashed, with the binary64s that are binary32 midpoints counted (`_bhv_f32_is_mid`).
+#   P4-05  secureyeoman's five documents (EmotionalState, StressState, EnergyState, FlowState, CircadianRhythm) in three
+#          forms (serde_json's; JavaScript's of the `Value`, members by name or in declaration order) and three value
+#          sets. The document is built here (`_bhv_p4_build`) from its leaves' texts, by this file's own layout and
+#          string escapes, and the reference builds it with json_ref, so their hashes check one against the other.
+#          Then each leaf is found by name and read as a reader at the pin would.
+#   P4-06  chrono.cyr beside chrono's answers: iso8601 at eight instants, iso8601_parse of fourteen texts, and sweeps
+#          of whole seconds against this file's own RFC 3339 writer (`_bhv_p4_rfc`, held to rfc3339_ref by the hashes).
+#   P4-07  bayan's printer beside serde_json's f64 text.
+# A hash is probe P2's step: from FNV-1a's offset basis, each 64-bit word w makes m = (h ^ w) · 1099511628211 mod 2^64
+# and h = m ^ (m >> 32); a text folds its length, then each byte. Each line is one write (P8's rule). It prints 220
+# lines (P4-01 49, -02 55, -03 21, -04 3, -05 45, -06 28, -07 19), identical on x86_64 ELF, aarch64 and PE (measured
+# 2026-12-09: 0.09 s on ELF, 0.82 s under qemu-aarch64, 0.14 s under a running wineserver; the reference 1.3 s).
+#
+# The table (between the table markers, below) is `p4_json.py --table`'s output, pasted after review: the tokens and
+# their MPFR values, the cases, each binary32 with its two texts, each document's leaves, rfc3339_ref's answers and
+# serde_json's f64 texts. The reference refuses a stale table by name. Includes: lib/bayan.cyr directly (a locked leaf
+# the sibling bundles vendor; it joins `[deps] stdlib` with json.cyr at M1b) and src/'s math layer for `_bhv_narrow`,
+# `_bhv_of_int` and `_bhv_f32_is_mid`. chrono.cyr is in `[deps] stdlib`. Every plain build in this tree, this one too,
+# notes that 30 lib/ files, bayan.cyr among them, are outside the declared footprint (a `--features` build lists fewer):
+# a note, not a warning.
+#
+# -D P4_DUMP (by hand; its fact is `clean`) also prints, before each hashed line, its items as `D <id> …`, the form
+# `p4_json.py --dump <id>` prints, so a failing hash is found by a diff.
+#
+#   cyrius build scripts/probes/p4_json.cyr build/probes/p4_json && ./build/probes/p4_json
+#   bash scripts/probes/run.sh p4_json      # three targets, against p4_json.py
+
+include "lib/bayan.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+
+const BHV_P4_FNV_BASIS = 0xCBF29CE484222325;
+const BHV_P4_FNV_PRIME = 1099511628211;
+const BHV_P4_LINE_MAX = 4000;
+
+# The line being built, its length, the current group and its last id.
+var BHV_P4_LINE: u8[4096];
+var BHV_P4_LEN = 0;
+var BHV_P4_GROUP = 0;
+var BHV_P4_ID = 0;
+# 1 in a -D P4_DUMP build: print each hashed line's items.
+var BHV_P4_DUMP = 0;
+# bayan's parser state (_JP_STATE_SIZE, 48 bytes).
+var BHV_P4_PS: i64[6];
+# splitmix64's state.
+var BHV_P4_RNG = 0;
+
+# ── output ──
+
+fn _bhv_p4_putc(c): i64 {
+    if (BHV_P4_LEN < BHV_P4_LINE_MAX) {
+        store8(&BHV_P4_LINE + BHV_P4_LEN, c);
+        BHV_P4_LEN = BHV_P4_LEN + 1;
+    }
+    return 0;
+}
+
+fn _bhv_p4_puts(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        _bhv_p4_putc(load8(s + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _bhv_p4_putn(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        _bhv_p4_putc(load8(p + i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _bhv_p4_nib(d): i64 {
+    if (d < 10) { return 48 + d; }
+    return 87 + d;
+}
+
+# `0x` and nd hex digits of v.
+fn _bhv_p4_hex(v, nd): i64 {
+    _bhv_p4_puts("0x");
+    var k = nd - 1;
+    while (k >= 0) {
+        _bhv_p4_putc(_bhv_p4_nib((v >> (k * 4)) & 15));
+        k = k - 1;
+    }
+    return 0;
+}
+
+# A signed decimal (i64::MIN included: the digits come from the negative value).
+fn _bhv_p4_int(v): i64 {
+    var buf: u8[24];
+    var n = 0;
+    var u = v;
+    if (v == 0) {
+        _bhv_p4_putc(48);
+        return 0;
+    }
+    while (u != 0) {
+        var d = u % 10;
+        if (d < 0) { d = 0 - d; }
+        store8(&buf + n, 48 + d);
+        n = n + 1;
+        u = u / 10;
+    }
+    if (v < 0) { _bhv_p4_putc(45); }
+    while (n > 0) {
+        n = n - 1;
+        _bhv_p4_putc(load8(&buf + n));
+    }
+    return 0;
+}
+
+# Bytes as a quoted text writes them: `"` and `\` after a backslash, 0x20–0x7E as they are, every other byte `\xNN`.
+fn _bhv_p4_esc(p, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c == 34 || c == 92) {
+            _bhv_p4_putc(92);
+            _bhv_p4_putc(c);
+        } elif (c >= 32 && c <= 126) {
+            _bhv_p4_putc(c);
+        } else {
+            _bhv_p4_puts("\\x");
+            _bhv_p4_putc(_bhv_p4_nib((c >> 4) & 15));
+            _bhv_p4_putc(_bhv_p4_nib(c & 15));
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# A token or input as a line shows it: quoted, or past 64 bytes its first and last 16 and its length.
+fn _bhv_p4_shown(p, n): i64 {
+    _bhv_p4_putc(34);
+    if (n <= 64) {
+        _bhv_p4_esc(p, n);
+        _bhv_p4_putc(34);
+        return 0;
+    }
+    _bhv_p4_esc(p, 16);
+    _bhv_p4_puts("..");
+    _bhv_p4_esc(p + n - 16, 16);
+    _bhv_p4_puts("\" (");
+    _bhv_p4_int(n);
+    _bhv_p4_puts(" bytes)");
+    return 0;
+}
+
+fn _bhv_p4_quoted(p, n): i64 {
+    _bhv_p4_putc(34);
+    _bhv_p4_esc(p, n);
+    _bhv_p4_putc(34);
+    return 0;
+}
+
+# Starts a line with the next id of the current group: `P4-0G.NN `.
+fn _bhv_p4_id(): i64 {
+    BHV_P4_ID = BHV_P4_ID + 1;
+    _bhv_p4_puts("P4-0");
+    _bhv_p4_int(BHV_P4_GROUP);
+    _bhv_p4_putc(46);
+    _bhv_p4_putc(48 + BHV_P4_ID / 10);
+    _bhv_p4_putc(48 + BHV_P4_ID % 10);
+    _bhv_p4_putc(32);
+    return 0;
+}
+
+# A dump line's prefix for the id the next hashed line takes: `D P4-0G.NN `.
+fn _bhv_p4_did(): i64 {
+    var next = BHV_P4_ID + 1;
+    _bhv_p4_puts("D P4-0");
+    _bhv_p4_int(BHV_P4_GROUP);
+    _bhv_p4_putc(46);
+    _bhv_p4_putc(48 + next / 10);
+    _bhv_p4_putc(48 + next % 10);
+    _bhv_p4_putc(32);
+    return 0;
+}
+
+fn _bhv_p4_end(): i64 {
+    store8(&BHV_P4_LINE + BHV_P4_LEN, 10);
+    print(&BHV_P4_LINE, BHV_P4_LEN + 1);
+    BHV_P4_LEN = 0;
+    return 0;
+}
+
+fn _bhv_p4_group(g): i64 {
+    BHV_P4_GROUP = g;
+    BHV_P4_ID = 0;
+    return 0;
+}
+
+# ── the hash and the generator ──
+
+#must_use
+fn _bhv_p4_fold(h, w): i64 {
+    var m = (h ^ w) * BHV_P4_FNV_PRIME;
+    return m ^ (m >> 32);
+}
+
+#must_use
+fn _bhv_p4_foldn(h, p, n): i64 {
+    var r = _bhv_p4_fold(h, n);
+    var i = 0;
+    while (i < n) {
+        r = _bhv_p4_fold(r, load8(p + i));
+        i = i + 1;
+    }
+    return r;
+}
+
+# splitmix64 (json_ref.py's _Rng): the next 64-bit word.
+fn _bhv_p4_next(): i64 {
+    BHV_P4_RNG = BHV_P4_RNG + 0x9E3779B97F4A7C15;
+    var z = BHV_P4_RNG;
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EB;
+    return z ^ (z >> 31);
+}
+
+# A draw below m (m > 0): the next word shifted right once (so non-negative), mod m.
+fn _bhv_p4_below(m): i64 {
+    return (_bhv_p4_next() >> 1) % m;
+}
+
+# ── bayan ──
+
+# Parses n bytes at p: the root node, or 0 with the error in BHV_P4_PS.
+fn _bhv_p4_parse(p, n): i64 {
+    return bayan_json_v_parse_ctx(&BHV_P4_PS, p, n);
+}
+
+fn _bhv_p4_refused(): i64 {
+    _bhv_p4_puts("refused \"");
+    var m = bayan_json_state_error(&BHV_P4_PS);
+    _bhv_p4_esc(m, strlen(m));
+    _bhv_p4_puts("\" at ");
+    _bhv_p4_int(bayan_json_state_error_pos(&BHV_P4_PS));
+    return 0;
+}
+
+# A node's tag (7 for 0, a refusal or an absent member) and word (an INT's value, a FLOAT's bits; a refusal's offset).
+fn _bhv_p4_tag(v): i64 {
+    if (v == 0) { return 7; }
+    return bayan_json_v_tag(v);
+}
+
+fn _bhv_p4_word(v): i64 {
+    var t = _bhv_p4_tag(v);
+    if (t == JTAG_INT || t == JTAG_FLOAT) { return load64(v + 8); }
+    return 0;
+}
+
+fn _bhv_p4_tagname(t): i64 {
+    if (t == JTAG_NULL) { return "null"; }
+    if (t == JTAG_BOOL) { return "bool"; }
+    if (t == JTAG_INT) { return "int"; }
+    if (t == JTAG_FLOAT) { return "float"; }
+    if (t == JTAG_STR) { return "str"; }
+    if (t == JTAG_ARR) { return "arr"; }
+    if (t == JTAG_OBJ) { return "obj"; }
+    return "absent";
+}
+
+# The binary32 an f32 reader at the pin takes (a FLOAT narrowed once, an INT through _bhv_of_int), or -1.
+fn _bhv_p4_rd32(v): i64 {
+    var t = _bhv_p4_tag(v);
+    if (t == JTAG_FLOAT) {
+        var d: f64 = 0.0;
+        store64(&d, load64(v + 8));
+        return _bhv_narrow(d) & 0xFFFFFFFF;
+    }
+    if (t == JTAG_INT) { return _bhv_of_int(load64(v + 8)) & 0xFFFFFFFF; }
+    return 0 - 1;
+}
+
+# An f64 reader's binary64 (a FLOAT's bits, an INT by f64_from), or -1.
+fn _bhv_p4_rd64(v): i64 {
+    var t = _bhv_p4_tag(v);
+    if (t == JTAG_FLOAT) { return load64(v + 8); }
+    if (t == JTAG_INT) {
+        var d: f64 = f64_from(load64(v + 8));
+        return load64(&d);
+    }
+    return 0 - 1;
+}
+
+# `<node>`: int n, float bits, a tag's name, or the refusal.
+fn _bhv_p4_node(v): i64 {
+    if (v == 0) { return _bhv_p4_refused(); }
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_INT) {
+        _bhv_p4_puts("int ");
+        return _bhv_p4_int(load64(v + 8));
+    }
+    if (t == JTAG_FLOAT) {
+        _bhv_p4_puts("float ");
+        return _bhv_p4_hex(load64(v + 8), 16);
+    }
+    return _bhv_p4_puts(_bhv_p4_tagname(t));
+}
+
+# One line's dump of a tree: null, true, false, int N, float 0x…, str "…", […], {"key":…}.
+fn _bhv_p4_dump(v): i64 {
+    var t = bayan_json_v_tag(v);
+    if (t == JTAG_NULL) { return _bhv_p4_puts("null"); }
+    if (t == JTAG_BOOL) {
+        if (bayan_json_v_bool(v) == 1) { return _bhv_p4_puts("true"); }
+        return _bhv_p4_puts("false");
+    }
+    if (t == JTAG_INT || t == JTAG_FLOAT) { return _bhv_p4_node(v); }
+    if (t == JTAG_STR) {
+        var s = bayan_json_v_str(v);
+        _bhv_p4_puts("str ");
+        return _bhv_p4_quoted(str_data(s), str_len(s));
+    }
+    var i = 0;
+    if (t == JTAG_ARR) {
+        _bhv_p4_putc(91);
+        while (i < bayan_json_v_arr_len(v)) {
+            if (i > 0) { _bhv_p4_putc(44); }
+            _bhv_p4_dump(bayan_json_v_arr_get(v, i));
+            i = i + 1;
+        }
+        return _bhv_p4_putc(93);
+    }
+    _bhv_p4_putc(123);
+    while (i < bayan_json_v_obj_len(v)) {
+        if (i > 0) { _bhv_p4_putc(44); }
+        var k = bayan_json_v_obj_key(v, i);
+        _bhv_p4_quoted(str_data(k), str_len(k));
+        _bhv_p4_putc(58);
+        _bhv_p4_dump(bayan_json_v_obj_val(v, i));
+        i = i + 1;
+    }
+    return _bhv_p4_putc(125);
+}
+
+# ── P4-01: number tokens ──
+
+# The table's tokens: pointer, length, MPFR's binary64 and binary32, and whether the token is a decimal text.
+var BHV_P4_TOKP: i64[64];
+var BHV_P4_TOKN: i64[64];
+var BHV_P4_TOK64: i64[64];
+var BHV_P4_TOK32: i64[64];
+var BHV_P4_TOKH: i64[64];
+var BHV_P4_NTOK = 0;
+
+fn _bhv_p4_tok(p, n, n64, n32, has): i64 {
+    var i = BHV_P4_NTOK;
+    BHV_P4_TOKP[i] = p;
+    BHV_P4_TOKN[i] = n;
+    BHV_P4_TOK64[i] = n64;
+    BHV_P4_TOK32[i] = n32;
+    BHV_P4_TOKH[i] = has;
+    BHV_P4_NTOK = i + 1;
+    return 0;
+}
+
+# I/2026-11-17's tokens, built here: 1, `0.`, 999,700 zeros and `1e1000000` (exactly 1e299); 2, `1`, 999,700 zeros
+# and `e-1000000` (exactly 1e-300). MPFR's values are the issue's (0x7E031CFD3999F7B0, 0x01A56E1FC2F8F359), and their
+# binary32 roundings +inf and +0.
+fn _bhv_p4_tok_big(k): i64 {
+    var z = 999700;
+    var p = alloc(z + 16);
+    var n = 0;
+    if (k == 1) {
+        store8(p, 48);
+        store8(p + 1, 46);
+        n = 2;
+    } else {
+        store8(p, 49);
+        n = 1;
+    }
+    memset(p + n, 48, z);
+    n = n + z;
+    if (k == 1) {
+        memcpy(p + n, "1e1000000", 9);
+        return _bhv_p4_tok(p, n + 9, 0x7E031CFD3999F7B0, 0x7F800000, 1);
+    }
+    memcpy(p + n, "e-1000000", 9);
+    return _bhv_p4_tok(p, n + 9, 0x01A56E1FC2F8F359, 0, 1);
+}
+
+fn _bhv_p4_flag(a, b): i64 {
+    if (a == b) { return _bhv_p4_putc(49); }
+    return _bhv_p4_putc(48);
+}
+
+fn _bhv_p4_g01(): i64 {
+    _bhv_p4_group(1);
+    var i = 0;
+    while (i < BHV_P4_NTOK) {
+        var p = BHV_P4_TOKP[i];
+        var n = BHV_P4_TOKN[i];
+        var v = _bhv_p4_parse(p, n);
+        var b64 = 0;
+        var b32 = 0;
+        _bhv_p4_id();
+        _bhv_p4_shown(p, n);
+        _bhv_p4_puts(" = ");
+        if (v == 0) {
+            _bhv_p4_refused();
+        } elif (bayan_json_v_tag(v) == JTAG_INT) {
+            var iv = load64(v + 8);
+            var d: f64 = f64_from(iv);
+            b64 = load64(&d);
+            b32 = _bhv_p4_rd32(v);
+            _bhv_p4_puts("int ");
+            _bhv_p4_int(iv);
+            _bhv_p4_puts(" of_int ");
+            _bhv_p4_hex(b32, 8);
+            _bhv_p4_puts(" via_f64 ");
+            _bhv_p4_hex(_bhv_narrow(d), 8);
+        } else {
+            b64 = load64(v + 8);
+            b32 = _bhv_p4_rd32(v);
+            _bhv_p4_puts("float ");
+            _bhv_p4_hex(b64, 16);
+            _bhv_p4_puts(" narrow ");
+            _bhv_p4_hex(b32, 8);
+        }
+        _bhv_p4_puts(" | near ");
+        if (BHV_P4_TOKH[i] == 0) {
+            _bhv_p4_puts("- - - -");
+        } else {
+            _bhv_p4_hex(BHV_P4_TOK64[i], 16);
+            _bhv_p4_putc(32);
+            _bhv_p4_hex(BHV_P4_TOK32[i], 8);
+            if (v == 0) {
+                _bhv_p4_puts(" - -");
+            } else {
+                _bhv_p4_putc(32);
+                _bhv_p4_flag(b64, BHV_P4_TOK64[i]);
+                _bhv_p4_putc(32);
+                _bhv_p4_flag(b32, BHV_P4_TOK32[i]);
+            }
+        }
+        _bhv_p4_end();
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── P4-02: structure ──
+
+var BHV_P4_CASEN: i64[64];
+var BHV_P4_CASENL: i64[64];
+var BHV_P4_CASEP: i64[64];
+var BHV_P4_CASEL: i64[64];
+var BHV_P4_NCASE = 0;
+
+fn _bhv_p4_case(name, nn, p, n): i64 {
+    var i = BHV_P4_NCASE;
+    BHV_P4_CASEN[i] = name;
+    BHV_P4_CASENL[i] = nn;
+    BHV_P4_CASEP[i] = p;
+    BHV_P4_CASEL[i] = n;
+    BHV_P4_NCASE = i + 1;
+    return 0;
+}
+
+# depth levels of `[` then as many `]`, or of `{"a":`, then `1`, then as many `}`.
+fn _bhv_p4_case_nest(name, nn, depth, obj): i64 {
+    var p = alloc(depth * 6 + 8);
+    var n = 0;
+    var k = 0;
+    while (k < depth) {
+        if (obj == 1) {
+            memcpy(p + n, "{\"a\":", 5);
+            n = n + 5;
+        } else {
+            store8(p + n, 91);
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    if (obj == 1) {
+        store8(p + n, 49);
+        n = n + 1;
+    }
+    k = 0;
+    while (k < depth) {
+        if (obj == 1) { store8(p + n, 125); } else { store8(p + n, 93); }
+        n = n + 1;
+        k = k + 1;
+    }
+    return _bhv_p4_case(name, nn, p, n);
+}
+
+fn _bhv_p4_g02(): i64 {
+    _bhv_p4_group(2);
+    var i = 0;
+    while (i < BHV_P4_NCASE) {
+        var v = _bhv_p4_parse(BHV_P4_CASEP[i], BHV_P4_CASEL[i]);
+        _bhv_p4_id();
+        _bhv_p4_putn(BHV_P4_CASEN[i], BHV_P4_CASENL[i]);
+        _bhv_p4_putc(32);
+        _bhv_p4_shown(BHV_P4_CASEP[i], BHV_P4_CASEL[i]);
+        _bhv_p4_puts(" = ");
+        if (v == 0) {
+            _bhv_p4_refused();
+        } else {
+            _bhv_p4_puts("read ");
+            _bhv_p4_dump(v);
+        }
+        _bhv_p4_end();
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── P4-03: binary32 values, serde_json's text and JavaScript's ──
+
+# Families (name, first value, count) and values (bits, serde text, JavaScript text): 40 bytes a value.
+var BHV_P4_FAMN: i64[16];
+var BHV_P4_FAMNL: i64[16];
+var BHV_P4_FAM0: i64[16];
+var BHV_P4_FAMC: i64[16];
+var BHV_P4_NFAM = 0;
+var BHV_P4_VALS = 0;
+var BHV_P4_NVAL = 0;
+
+fn _bhv_p4_fam(name, nn): i64 {
+    BHV_P4_FAMN[BHV_P4_NFAM] = name;
+    BHV_P4_FAMNL[BHV_P4_NFAM] = nn;
+    BHV_P4_FAM0[BHV_P4_NFAM] = BHV_P4_NVAL;
+    BHV_P4_FAMC[BHV_P4_NFAM] = 0;
+    BHV_P4_NFAM = BHV_P4_NFAM + 1;
+    return 0;
+}
+
+fn _bhv_p4_val(bits, s, sn, j, jn): i64 {
+    var r = BHV_P4_VALS + BHV_P4_NVAL * 40;
+    store64(r, bits);
+    store64(r + 8, s);
+    store64(r + 16, sn);
+    store64(r + 24, j);
+    store64(r + 32, jn);
+    BHV_P4_NVAL = BHV_P4_NVAL + 1;
+    BHV_P4_FAMC[BHV_P4_NFAM - 1] = BHV_P4_FAMC[BHV_P4_NFAM - 1] + 1;
+    return 0;
+}
+
+# The fold of one text of one value (form 0 serde, 1 JavaScript); BHV_P4_SAME gets whether it reads back.
+var BHV_P4_SAME = 0;
+
+fn _bhv_p4_fold32(h, r, form): i64 {
+    var bits = load64(r);
+    var p = load64(r + 8 + form * 16);
+    var n = load64(r + 16 + form * 16);
+    var v = _bhv_p4_parse(p, n);
+    var rd = _bhv_p4_rd32(v);
+    var t = _bhv_p4_tag(v);
+    var w = _bhv_p4_word(v);
+    if (v == 0) { w = bayan_json_state_error_pos(&BHV_P4_PS); }
+    BHV_P4_SAME = 0;
+    if (rd == bits) { BHV_P4_SAME = 1; }
+    var x = _bhv_p4_fold(h, bits);
+    x = _bhv_p4_foldn(x, p, n);
+    x = _bhv_p4_fold(_bhv_p4_fold(x, t), w);
+    return _bhv_p4_fold(_bhv_p4_fold(x, rd), BHV_P4_SAME);
+}
+
+# A dump item's one form: `<form> "<text>" <tag> 0x<word> <reader>`.
+fn _bhv_p4_item32(r, form): i64 {
+    var p = load64(r + 8 + form * 16);
+    var n = load64(r + 16 + form * 16);
+    var v = _bhv_p4_parse(p, n);
+    var w = _bhv_p4_word(v);
+    if (v == 0) { w = bayan_json_state_error_pos(&BHV_P4_PS); }
+    if (form == 0) { _bhv_p4_puts("serde "); } else { _bhv_p4_puts("js "); }
+    _bhv_p4_quoted(p, n);
+    _bhv_p4_putc(32);
+    if (v == 0) { _bhv_p4_puts("refused"); } else { _bhv_p4_puts(_bhv_p4_tagname(_bhv_p4_tag(v))); }
+    _bhv_p4_putc(32);
+    _bhv_p4_hex(w, 16);
+    _bhv_p4_putc(32);
+    var rd = _bhv_p4_rd32(v);
+    if (rd < 0) { return _bhv_p4_putc(45); }
+    return _bhv_p4_hex(rd, 8);
+}
+
+fn _bhv_p4_g03(): i64 {
+    _bhv_p4_group(3);
+    var f = 0;
+    while (f < BHV_P4_NFAM) {
+        var h0 = BHV_P4_FNV_BASIS;
+        var h1 = BHV_P4_FNV_BASIS;
+        var s0 = 0;
+        var s1 = 0;
+        var k = 0;
+        while (k < BHV_P4_FAMC[f]) {
+            var r = BHV_P4_VALS + (BHV_P4_FAM0[f] + k) * 40;
+            h0 = _bhv_p4_fold32(h0, r, 0);
+            s0 = s0 + BHV_P4_SAME;
+            h1 = _bhv_p4_fold32(h1, r, 1);
+            s1 = s1 + BHV_P4_SAME;
+            if (BHV_P4_DUMP == 1) {
+                _bhv_p4_did();
+                _bhv_p4_hex(load64(r), 8);
+                _bhv_p4_putc(32);
+                _bhv_p4_item32(r, 0);
+                _bhv_p4_puts(" | ");
+                _bhv_p4_item32(r, 1);
+                _bhv_p4_end();
+            }
+            k = k + 1;
+        }
+        _bhv_p4_id();
+        _bhv_p4_putn(BHV_P4_FAMN[f], BHV_P4_FAMNL[f]);
+        _bhv_p4_putc(32);
+        _bhv_p4_int(BHV_P4_FAMC[f]);
+        _bhv_p4_puts(" values: serde ");
+        _bhv_p4_hex(h0, 16);
+        _bhv_p4_puts(" same ");
+        _bhv_p4_int(s0);
+        _bhv_p4_puts(" | js ");
+        _bhv_p4_hex(h1, 16);
+        _bhv_p4_puts(" same ");
+        _bhv_p4_int(s1);
+        _bhv_p4_end();
+        # Then each text that does not read back to its value.
+        k = 0;
+        while (k < BHV_P4_FAMC[f]) {
+            var r2 = BHV_P4_VALS + (BHV_P4_FAM0[f] + k) * 40;
+            var form = 0;
+            while (form < 2) {
+                var p = load64(r2 + 8 + form * 16);
+                var n = load64(r2 + 16 + form * 16);
+                var v = _bhv_p4_parse(p, n);
+                var rd = _bhv_p4_rd32(v);
+                if (rd != load64(r2)) {
+                    _bhv_p4_id();
+                    _bhv_p4_putn(BHV_P4_FAMN[f], BHV_P4_FAMNL[f]);
+                    _bhv_p4_putc(32);
+                    _bhv_p4_hex(load64(r2), 8);
+                    if (form == 0) { _bhv_p4_puts(" serde "); } else { _bhv_p4_puts(" js "); }
+                    _bhv_p4_quoted(p, n);
+                    _bhv_p4_puts(" = ");
+                    _bhv_p4_node(v);
+                    _bhv_p4_puts(" read ");
+                    if (rd < 0) { _bhv_p4_putc(45); } else { _bhv_p4_hex(rd, 8); }
+                    _bhv_p4_puts(" same 0");
+                    _bhv_p4_end();
+                }
+                form = form + 1;
+            }
+            k = k + 1;
+        }
+        f = f + 1;
+    }
+    return 0;
+}
+
+# ── P4-04: f64_parse_n at large ──
+
+var BHV_P4_TOKBUF: u8[96];
+
+# nd decimal digits, the first nonzero, appended at p + n; the new length.
+fn _bhv_p4_digits(p, n, nd): i64 {
+    store8(p + n, 49 + _bhv_p4_below(9));
+    var k = 1;
+    while (k < nd) {
+        store8(p + n + k, 48 + _bhv_p4_below(10));
+        k = k + 1;
+    }
+    return n + nd;
+}
+
+# `e` and the signed decimal e appended at p + n; the new length.
+fn _bhv_p4_exp(p, n, e): i64 {
+    var m = n;
+    store8(p + m, 101);
+    m = m + 1;
+    var u = e;
+    if (e < 0) {
+        store8(p + m, 45);
+        m = m + 1;
+        u = 0 - e;
+    }
+    var buf: u8[8];
+    var k = 0;
+    if (u == 0) {
+        store8(&buf, 48);
+        k = 1;
+    }
+    while (u > 0) {
+        store8(&buf + k, 48 + u % 10);
+        k = k + 1;
+        u = u / 10;
+    }
+    while (k > 0) {
+        k = k - 1;
+        store8(p + m, load8(&buf + k));
+        m = m + 1;
+    }
+    return m;
+}
+
+# The next token of family f (0 A, 1 B, 2 C) into BHV_P4_TOKBUF; its length.
+fn _bhv_p4_gen(f): i64 {
+    var p = &BHV_P4_TOKBUF;
+    var n = 0;
+    if (f == 0) {
+        var nd = 1 + _bhv_p4_below(19);
+        n = _bhv_p4_digits(p, 0, nd);
+        return _bhv_p4_exp(p, n, 0 - 345 + _bhv_p4_below(656));
+    }
+    if (f == 1) {
+        var nb = 20 + _bhv_p4_below(21);
+        var dig: u8[48];
+        _bhv_p4_digits(&dig, 0, nb);
+        var pt = 1 + _bhv_p4_below(nb - 1);
+        memcpy(p, &dig, pt);
+        store8(p + pt, 46);
+        memcpy(p + pt + 1, &dig + pt, nb - pt);
+        return _bhv_p4_exp(p, nb + 1, 0 - 300 + _bhv_p4_below(591));
+    }
+    var nc = 1 + _bhv_p4_below(17);
+    n = _bhv_p4_digits(p, 0, nc);
+    var t = 0;
+    if (_bhv_p4_below(2) == 0) { t = 0 - 345 + _bhv_p4_below(46); } else { t = 295 + _bhv_p4_below(16); }
+    return _bhv_p4_exp(p, n, t - (nc - 1));
+}
+
+fn _bhv_p4_g04(): i64 {
+    _bhv_p4_group(4);
+    BHV_P4_RNG = 0x50344A534F4E3034;
+    var f = 0;
+    while (f < 3) {
+        var h64 = BHV_P4_FNV_BASIS;
+        var h32 = BHV_P4_FNV_BASIS;
+        var refused = 0;
+        var mid = 0;
+        var i = 0;
+        while (i < 4096) {
+            var n = _bhv_p4_gen(f);
+            var v = _bhv_p4_parse(&BHV_P4_TOKBUF, n);
+            var t = _bhv_p4_tag(v);
+            var w = _bhv_p4_word(v);
+            if (v == 0) {
+                w = bayan_json_state_error_pos(&BHV_P4_PS);
+                refused = refused + 1;
+            }
+            h64 = _bhv_p4_fold(_bhv_p4_fold(_bhv_p4_foldn(h64, &BHV_P4_TOKBUF, n), t), w);
+            var n32 = 0 - 1;
+            if (t == JTAG_FLOAT) {
+                n32 = _bhv_p4_rd32(v);
+                var d: f64 = 0.0;
+                store64(&d, w);
+                mid = mid + _bhv_f32_is_mid(d);
+            }
+            h32 = _bhv_p4_fold(h32, n32);
+            if (BHV_P4_DUMP == 1) {
+                _bhv_p4_did();
+                _bhv_p4_quoted(&BHV_P4_TOKBUF, n);
+                _bhv_p4_putc(32);
+                if (v == 0) { _bhv_p4_puts("refused"); } else { _bhv_p4_puts(_bhv_p4_tagname(t)); }
+                _bhv_p4_putc(32);
+                _bhv_p4_hex(w, 16);
+                _bhv_p4_putc(32);
+                if (n32 < 0) { _bhv_p4_putc(45); } else { _bhv_p4_hex(n32, 8); }
+                _bhv_p4_end();
+            }
+            i = i + 1;
+        }
+        _bhv_p4_id();
+        _bhv_p4_putc(65 + f);
+        _bhv_p4_puts(" 4096 tokens: refused ");
+        _bhv_p4_int(refused);
+        _bhv_p4_puts(" f64 ");
+        _bhv_p4_hex(h64, 16);
+        _bhv_p4_puts(" f32 ");
+        _bhv_p4_hex(h32, 16);
+        _bhv_p4_puts(" mid ");
+        _bhv_p4_int(mid);
+        _bhv_p4_end();
+        f = f + 1;
+    }
+    return 0;
+}
+
+# ── P4-05: secureyeoman's five documents ──
+
+# Leaves, 56 bytes each: kind (1 f32, 2 f64, 3 u32, 4 string, 5 an array's length), value (bits, the u32, the
+# count), and two texts: serde_json's and JavaScript's for a float, the bytes (twice) for a string.
+const BHV_P4_LF32 = 1;
+const BHV_P4_LF64 = 2;
+const BHV_P4_LU32 = 3;
+const BHV_P4_LSTR = 4;
+const BHV_P4_LCNT = 5;
+var BHV_P4_LEAVES = 0;
+var BHV_P4_NLEAF = 0;
+# Value sets: type (0 EmotionalState … 4 CircadianRhythm), set name, first leaf.
+var BHV_P4_SETT: i64[16];
+var BHV_P4_SETN: i64[16];
+var BHV_P4_SETNL: i64[16];
+var BHV_P4_SET0: i64[16];
+var BHV_P4_NSET = 0;
+
+fn _bhv_p4_doc(t, name, nn): i64 {
+    BHV_P4_SETT[BHV_P4_NSET] = t;
+    BHV_P4_SETN[BHV_P4_NSET] = name;
+    BHV_P4_SETNL[BHV_P4_NSET] = nn;
+    BHV_P4_SET0[BHV_P4_NSET] = BHV_P4_NLEAF;
+    BHV_P4_NSET = BHV_P4_NSET + 1;
+    return 0;
+}
+
+fn _bhv_p4_leaf(kind, val, s, sn, j, jn): i64 {
+    var r = BHV_P4_LEAVES + BHV_P4_NLEAF * 56;
+    store64(r, kind);
+    store64(r + 8, val);
+    store64(r + 16, s);
+    store64(r + 24, sn);
+    store64(r + 32, j);
+    store64(r + 40, jn);
+    BHV_P4_NLEAF = BHV_P4_NLEAF + 1;
+    return 0;
+}
+
+fn _bhv_p4_lf32(bits, s, sn, j, jn): i64 { return _bhv_p4_leaf(BHV_P4_LF32, bits, s, sn, j, jn); }
+fn _bhv_p4_lf64(bits, s, sn, j, jn): i64 { return _bhv_p4_leaf(BHV_P4_LF64, bits, s, sn, j, jn); }
+fn _bhv_p4_lu32(v): i64 { return _bhv_p4_leaf(BHV_P4_LU32, v, 0, 0, 0, 0); }
+fn _bhv_p4_lstr(s, sn): i64 { return _bhv_p4_leaf(BHV_P4_LSTR, 0, s, sn, s, sn); }
+fn _bhv_p4_lcount(n): i64 { return _bhv_p4_leaf(BHV_P4_LCNT, n, 0, 0, 0, 0); }
+
+# The document being built and the leaf cursor. Fragments (a member's text) are written to BHV_P4_ARENA one after
+# another; an object or array is written after its parts, by copying them in its order.
+var BHV_P4_ARENA = 0;
+var BHV_P4_ATOP = 0;
+var BHV_P4_CUR = 0;
+
+fn _bhv_p4_aput(c): i64 {
+    store8(BHV_P4_ARENA + BHV_P4_ATOP, c);
+    BHV_P4_ATOP = BHV_P4_ATOP + 1;
+    return 0;
+}
+
+fn _bhv_p4_aputn(p, n): i64 {
+    memcpy(BHV_P4_ARENA + BHV_P4_ATOP, p, n);
+    BHV_P4_ATOP = BHV_P4_ATOP + n;
+    return 0;
+}
+
+fn _bhv_p4_aputs(s): i64 { return _bhv_p4_aputn(s, strlen(s)); }
+
+# serde_json's string escapes (ser.rs:2135–2165; QuoteJSONString's for a Rust string): `"` and `\` after a backslash,
+# \b \t \n \f \r, \u00xx (lowercase) for the other bytes below 0x20, every other byte as it is.
+fn _bhv_p4_ajstr(p, n): i64 {
+    _bhv_p4_aput(34);
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c == 34 || c == 92) {
+            _bhv_p4_aput(92);
+            _bhv_p4_aput(c);
+        } elif (c == 8) {
+            _bhv_p4_aputs("\\b");
+        } elif (c == 9) {
+            _bhv_p4_aputs("\\t");
+        } elif (c == 10) {
+            _bhv_p4_aputs("\\n");
+        } elif (c == 12) {
+            _bhv_p4_aputs("\\f");
+        } elif (c == 13) {
+            _bhv_p4_aputs("\\r");
+        } elif (c < 32) {
+            _bhv_p4_aputs("\\u00");
+            _bhv_p4_aput(_bhv_p4_nib((c >> 4) & 15));
+            _bhv_p4_aput(_bhv_p4_nib(c & 15));
+        } else {
+            _bhv_p4_aput(c);
+        }
+        i = i + 1;
+    }
+    return _bhv_p4_aput(34);
+}
+
+# The next leaf's record, the cursor moved on.
+fn _bhv_p4_take(): i64 {
+    var r = BHV_P4_LEAVES + BHV_P4_CUR * 56;
+    BHV_P4_CUR = BHV_P4_CUR + 1;
+    return r;
+}
+
+# The next leaf as a fragment in form (0 serde, 1 JavaScript sorted, 2 JavaScript declared); its start, its length in
+# BHV_P4_FLEN.
+var BHV_P4_FLEN = 0;
+
+fn _bhv_p4_fleaf(form): i64 {
+    var r = _bhv_p4_take();
+    var a = BHV_P4_ATOP;
+    var kind = load64(r);
+    if (kind == BHV_P4_LF32 || kind == BHV_P4_LF64) {
+        if (form == 0) { _bhv_p4_aputn(load64(r + 16), load64(r + 24)); }
+        else { _bhv_p4_aputn(load64(r + 32), load64(r + 40)); }
+    } elif (kind == BHV_P4_LU32) {
+        var v = load64(r + 8);
+        var buf: u8[24];
+        var k = 0;
+        if (v == 0) {
+            store8(&buf, 48);
+            k = 1;
+        }
+        while (v > 0) {
+            store8(&buf + k, 48 + v % 10);
+            k = k + 1;
+            v = v / 10;
+        }
+        while (k > 0) {
+            k = k - 1;
+            _bhv_p4_aput(load8(&buf + k));
+        }
+    } else {
+        _bhv_p4_ajstr(load64(r + 16), load64(r + 24));
+    }
+    BHV_P4_FLEN = BHV_P4_ATOP - a;
+    return a;
+}
+
+# The byte order of two NUL-terminated names: negative, 0 or positive (String's Ord on ASCII names).
+fn _bhv_p4_cmp(a, b): i64 {
+    var i = 0;
+    while (load8(a + i) != 0 && load8(a + i) == load8(b + i)) { i = i + 1; }
+    return load8(a + i) - load8(b + i);
+}
+
+# An object of m members (names: cstrings; fragments: starts and lengths), in declaration order (forms 0 and 2) or
+# by the names' bytes (form 1: a serde_json::Value's BTreeMap); its start, its length in BHV_P4_FLEN.
+fn _bhv_p4_fobj(form, m, names, starts, lens): i64 {
+    var order: i64[12];
+    var i = 0;
+    while (i < m) {
+        order[i] = i;
+        i = i + 1;
+    }
+    if (form == 1) {
+        i = 1;
+        while (i < m) {
+            var j = i;
+            while (j > 0 && _bhv_p4_cmp(load64(names + order[j - 1] * 8), load64(names + order[j] * 8)) > 0) {
+                var t = order[j];
+                order[j] = order[j - 1];
+                order[j - 1] = t;
+                j = j - 1;
+            }
+            i = i + 1;
+        }
+    }
+    var a = BHV_P4_ATOP;
+    _bhv_p4_aput(123);
+    i = 0;
+    while (i < m) {
+        var o = order[i];
+        if (i > 0) { _bhv_p4_aput(44); }
+        var nm = load64(names + o * 8);
+        _bhv_p4_ajstr(nm, strlen(nm));
+        _bhv_p4_aput(58);
+        _bhv_p4_aputn(BHV_P4_ARENA + load64(starts + o * 8), load64(lens + o * 8));
+        i = i + 1;
+    }
+    _bhv_p4_aput(125);
+    BHV_P4_FLEN = BHV_P4_ATOP - a;
+    return a;
+}
+
+# A MoodVector: its six f32 leaves (mood/types.rs:53–60).
+fn _bhv_p4_fmood(form): i64 {
+    var names: i64[6];
+    var starts: i64[6];
+    var lens: i64[6];
+    names[0] = "joy";
+    names[1] = "arousal";
+    names[2] = "dominance";
+    names[3] = "trust";
+    names[4] = "interest";
+    names[5] = "frustration";
+    var i = 0;
+    while (i < 6) {
+        starts[i] = _bhv_p4_fleaf(form);
+        lens[i] = BHV_P4_FLEN;
+        i = i + 1;
+    }
+    return _bhv_p4_fobj(form, 6, &names, &starts, &lens);
+}
+
+# A string array: the count leaf, then each string leaf.
+fn _bhv_p4_fstrs(form): i64 {
+    var n = load64(_bhv_p4_take() + 8);
+    var starts: i64[8];
+    var lens: i64[8];
+    var i = 0;
+    while (i < n) {
+        starts[i] = _bhv_p4_fleaf(form);
+        lens[i] = BHV_P4_FLEN;
+        i = i + 1;
+    }
+    var a = BHV_P4_ATOP;
+    _bhv_p4_aput(91);
+    i = 0;
+    while (i < n) {
+        if (i > 0) { _bhv_p4_aput(44); }
+        _bhv_p4_aputn(BHV_P4_ARENA + starts[i], lens[i]);
+        i = i + 1;
+    }
+    _bhv_p4_aput(93);
+    BHV_P4_FLEN = BHV_P4_ATOP - a;
+    return a;
+}
+
+# EmotionalState.active_causes: the count leaf, then each ActiveCause (id, emotions; mood/types.rs:246–251).
+fn _bhv_p4_fcauses(form): i64 {
+    var n = load64(_bhv_p4_take() + 8);
+    var starts: i64[8];
+    var lens: i64[8];
+    var names: i64[2];
+    var cs: i64[2];
+    var cl: i64[2];
+    var i = 0;
+    while (i < n) {
+        names[0] = "id";
+        names[1] = "emotions";
+        cs[0] = _bhv_p4_fleaf(form);
+        cl[0] = BHV_P4_FLEN;
+        cs[1] = _bhv_p4_fstrs(form);
+        cl[1] = BHV_P4_FLEN;
+        starts[i] = _bhv_p4_fobj(form, 2, &names, &cs, &cl);
+        lens[i] = BHV_P4_FLEN;
+        i = i + 1;
+    }
+    var a = BHV_P4_ATOP;
+    _bhv_p4_aput(91);
+    i = 0;
+    while (i < n) {
+        if (i > 0) { _bhv_p4_aput(44); }
+        _bhv_p4_aputn(BHV_P4_ARENA + starts[i], lens[i]);
+        i = i + 1;
+    }
+    _bhv_p4_aput(93);
+    BHV_P4_FLEN = BHV_P4_ATOP - a;
+    return a;
+}
+
+# Each type's field names in declaration order (the reference's SCHEMA, from rust-old/src: stress.rs:15–26,
+# energy.rs:22–41, flow.rs:52–81, circadian.rs:87–99, mood/types.rs:267–279).
+fn _bhv_p4_names(t, names): i64 {
+    if (t == 0) {
+        store64(names, "mood");
+        store64(names + 8, "baseline");
+        store64(names + 16, "decay_half_life_secs");
+        store64(names + 24, "last_updated");
+        store64(names + 32, "active_causes");
+        return 5;
+    }
+    if (t == 1) {
+        store64(names, "load");
+        store64(names + 8, "recovery_rate");
+        store64(names + 16, "accumulation_rate");
+        store64(names + 24, "threshold_fatigue");
+        store64(names + 32, "threshold_burnout");
+        return 5;
+    }
+    if (t == 2) {
+        store64(names, "energy");
+        store64(names + 8, "fitness");
+        store64(names + 16, "fatigue");
+        store64(names + 24, "recovery_rate");
+        store64(names + 32, "drain_rate");
+        store64(names + 40, "fitness_tau");
+        store64(names + 48, "fatigue_tau");
+        store64(names + 56, "fitness_gain");
+        store64(names + 64, "fatigue_gain");
+        return 9;
+    }
+    if (t == 3) {
+        store64(names, "phase");
+        store64(names + 8, "accumulator");
+        store64(names + 16, "flow_duration");
+        store64(names + 24, "interest_threshold");
+        store64(names + 32, "frustration_ceiling");
+        store64(names + 40, "arousal_floor");
+        store64(names + 48, "arousal_ceiling");
+        store64(names + 56, "dominance_floor");
+        store64(names + 64, "energy_threshold");
+        store64(names + 72, "alertness_threshold");
+        store64(names + 80, "build_rate");
+        store64(names + 88, "entry_threshold");
+        return 12;
+    }
+    store64(names, "chronotype");
+    store64(names + 8, "primary_amplitude");
+    store64(names + 16, "secondary_amplitude");
+    store64(names + 24, "utc_offset_hours");
+    return 4;
+}
+
+fn _bhv_p4_typename(t): i64 {
+    if (t == 0) { return "EmotionalState"; }
+    if (t == 1) { return "StressState"; }
+    if (t == 2) { return "EnergyState"; }
+    if (t == 3) { return "FlowState"; }
+    return "CircadianRhythm";
+}
+
+# Builds set s's document in form into the arena; its start, its length in BHV_P4_FLEN.
+fn _bhv_p4_build(s, form): i64 {
+    BHV_P4_ATOP = 0;
+    BHV_P4_CUR = BHV_P4_SET0[s];
+    var t = BHV_P4_SETT[s];
+    var names: i64[12];
+    var starts: i64[12];
+    var lens: i64[12];
+    var m = _bhv_p4_names(t, &names);
+    var i = 0;
+    while (i < m) {
+        if (t == 0 && i < 2) {
+            starts[i] = _bhv_p4_fmood(form);
+        } elif (t == 0 && i == 4) {
+            starts[i] = _bhv_p4_fcauses(form);
+        } else {
+            starts[i] = _bhv_p4_fleaf(form);
+        }
+        lens[i] = BHV_P4_FLEN;
+        i = i + 1;
+    }
+    return _bhv_p4_fobj(form, m, &names, &starts, &lens);
+}
+
+# The leaf walk: each leaf found by name in the parsed tree, folded into the hash with whether the reader's value is
+# the source's (the reference's leaf_fold).
+var BHV_P4_LH = 0;
+var BHV_P4_LI = 0;
+var BHV_P4_LSAME = 0;
+
+fn _bhv_p4_wleaf(v): i64 {
+    var r = _bhv_p4_take();
+    var kind = load64(r);
+    var t = _bhv_p4_tag(v);
+    var h = _bhv_p4_fold(_bhv_p4_fold(BHV_P4_LH, BHV_P4_LI), t);
+    var rd = 0;
+    var same = 0;
+    var w = _bhv_p4_word(v);
+    if (kind == BHV_P4_LSTR) {
+        var sp = 0;
+        var sn = 0;
+        if (t == JTAG_STR) {
+            var s = bayan_json_v_str(v);
+            sp = str_data(s);
+            sn = str_len(s);
+        }
+        h = _bhv_p4_foldn(h, sp, sn);
+        if (t == JTAG_STR && sn == load64(r + 24)) { same = memeq(sp, load64(r + 16), sn); }
+    } else {
+        h = _bhv_p4_fold(h, w);
+        if (kind == BHV_P4_LF32) {
+            rd = _bhv_p4_rd32(v);
+        } elif (kind == BHV_P4_LF64) {
+            rd = _bhv_p4_rd64(v);
+        } else {
+            rd = 0 - 1;
+            if (t == JTAG_INT) { rd = w; }
+        }
+        if (rd == load64(r + 8)) { same = 1; }
+    }
+    BHV_P4_LH = _bhv_p4_fold(_bhv_p4_fold(h, rd), same);
+    BHV_P4_LSAME = BHV_P4_LSAME + same;
+    if (BHV_P4_DUMP == 1) {
+        _bhv_p4_did();
+        _bhv_p4_puts("leaf ");
+        _bhv_p4_int(BHV_P4_LI);
+        _bhv_p4_putc(32);
+        _bhv_p4_puts(_bhv_p4_tagname(t));
+        _bhv_p4_putc(32);
+        _bhv_p4_hex(w, 16);
+        _bhv_p4_putc(32);
+        if (kind == BHV_P4_LSTR) { _bhv_p4_hex(0, 16); }
+        elif (rd == 0 - 1) { _bhv_p4_putc(45); }
+        else { _bhv_p4_hex(rd, 16); }
+        _bhv_p4_puts(" same ");
+        _bhv_p4_int(same);
+        _bhv_p4_end();
+    }
+    BHV_P4_LI = BHV_P4_LI + 1;
+    return 0;
+}
+
+fn _bhv_p4_member(v, name): i64 {
+    if (_bhv_p4_tag(v) != JTAG_OBJ) { return 0; }
+    return bayan_json_v_obj_get_by_cstr(v, name);
+}
+
+fn _bhv_p4_elem(v, i): i64 {
+    if (_bhv_p4_tag(v) != JTAG_ARR) { return 0; }
+    return bayan_json_v_arr_get(v, i);
+}
+
+fn _bhv_p4_walk(s, root): i64 {
+    BHV_P4_CUR = BHV_P4_SET0[s];
+    var t = BHV_P4_SETT[s];
+    var names: i64[12];
+    var m = _bhv_p4_names(t, &names);
+    var i = 0;
+    while (i < m) {
+        var v = _bhv_p4_member(root, names[i]);
+        if (t == 0 && i < 2) {
+            _bhv_p4_wleaf(_bhv_p4_member(v, "joy"));
+            _bhv_p4_wleaf(_bhv_p4_member(v, "arousal"));
+            _bhv_p4_wleaf(_bhv_p4_member(v, "dominance"));
+            _bhv_p4_wleaf(_bhv_p4_member(v, "trust"));
+            _bhv_p4_wleaf(_bhv_p4_member(v, "interest"));
+            _bhv_p4_wleaf(_bhv_p4_member(v, "frustration"));
+        } elif (t == 0 && i == 4) {
+            var nc = load64(_bhv_p4_take() + 8);
+            var c = 0;
+            while (c < nc) {
+                var el = _bhv_p4_elem(v, c);
+                _bhv_p4_wleaf(_bhv_p4_member(el, "id"));
+                var ems = _bhv_p4_member(el, "emotions");
+                var ne = load64(_bhv_p4_take() + 8);
+                var e = 0;
+                while (e < ne) {
+                    _bhv_p4_wleaf(_bhv_p4_elem(ems, e));
+                    e = e + 1;
+                }
+                c = c + 1;
+            }
+        } else {
+            _bhv_p4_wleaf(v);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn _bhv_p4_g05(): i64 {
+    _bhv_p4_group(5);
+    var s = 0;
+    while (s < BHV_P4_NSET) {
+        var form = 0;
+        while (form < 3) {
+            var a = _bhv_p4_build(s, form);
+            var n = BHV_P4_FLEN;
+            var doc = BHV_P4_ARENA + a;
+            var v = _bhv_p4_parse(doc, n);
+            if (BHV_P4_DUMP == 1) {
+                _bhv_p4_did();
+                _bhv_p4_quoted(doc, n);
+                _bhv_p4_end();
+            }
+            BHV_P4_LH = _bhv_p4_foldn(BHV_P4_FNV_BASIS, doc, n);
+            BHV_P4_LI = 0;
+            BHV_P4_LSAME = 0;
+            if (v != 0) { _bhv_p4_walk(s, v); }
+            _bhv_p4_id();
+            _bhv_p4_puts(_bhv_p4_typename(BHV_P4_SETT[s]));
+            _bhv_p4_putc(32);
+            _bhv_p4_putn(BHV_P4_SETN[s], BHV_P4_SETNL[s]);
+            if (form == 0) { _bhv_p4_puts(" serde "); }
+            elif (form == 1) { _bhv_p4_puts(" js-sorted "); }
+            else { _bhv_p4_puts(" js-declared "); }
+            _bhv_p4_int(n);
+            _bhv_p4_puts(" bytes hash ");
+            _bhv_p4_hex(BHV_P4_LH, 16);
+            if (v == 0) {
+                _bhv_p4_putc(32);
+                _bhv_p4_refused();
+            } else {
+                _bhv_p4_puts(" leaves ");
+                _bhv_p4_int(BHV_P4_LI);
+                _bhv_p4_puts(" same ");
+                _bhv_p4_int(BHV_P4_LSAME);
+            }
+            _bhv_p4_end();
+            form = form + 1;
+        }
+        s = s + 1;
+    }
+    return 0;
+}
+
+# ── P4-06: chrono.cyr ──
+
+var BHV_P4_ISOS: i64[16];
+var BHV_P4_ISOP: i64[16];
+var BHV_P4_ISON: i64[16];
+var BHV_P4_NISO = 0;
+# Parse texts: text, length, ok, secs, nanos, kind, kind's length.
+var BHV_P4_PT = 0;
+var BHV_P4_NPT = 0;
+
+fn _bhv_p4_iso(secs, p, n): i64 {
+    BHV_P4_ISOS[BHV_P4_NISO] = secs;
+    BHV_P4_ISOP[BHV_P4_NISO] = p;
+    BHV_P4_ISON[BHV_P4_NISO] = n;
+    BHV_P4_NISO = BHV_P4_NISO + 1;
+    return 0;
+}
+
+fn _bhv_p4_ptext(p, n, ok, secs, nanos, k, kn): i64 {
+    var r = BHV_P4_PT + BHV_P4_NPT * 56;
+    store64(r, p);
+    store64(r + 8, n);
+    store64(r + 16, ok);
+    store64(r + 24, secs);
+    store64(r + 32, nanos);
+    store64(r + 40, k);
+    store64(r + 48, kn);
+    BHV_P4_NPT = BHV_P4_NPT + 1;
+    return 0;
+}
+
+# floor(a / b) for b > 0.
+fn _bhv_p4_fdiv(a, b): i64 {
+    var q = a / b;
+    if (a % b < 0) { q = q - 1; }
+    return q;
+}
+
+fn _bhv_p4_w2(p, v): i64 {
+    store8(p, 48 + v / 10);
+    store8(p + 1, 48 + v % 10);
+    return 0;
+}
+
+# This probe's RFC 3339 writer for a whole second of years 1–9999 (`YYYY-MM-DDTHH:MM:SSZ`, NUL-terminated, 20
+# bytes): Howard Hinnant's civil_from_days, as rfc3339_ref.py's writer.
+fn _bhv_p4_rfc(secs, p): i64 {
+    var days = _bhv_p4_fdiv(secs, 86400);
+    var sod = secs - days * 86400;
+    var z = days + 719468;
+    var era = _bhv_p4_fdiv(z, 146097);
+    var doe = z - era * 146097;
+    var yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    var y = yoe + era * 400;
+    var doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    var mp = (5 * doy + 2) / 153;
+    var d = doy - (153 * mp + 2) / 5 + 1;
+    var m = mp + 3;
+    if (mp >= 10) { m = mp - 9; }
+    if (m <= 2) { y = y + 1; }
+    _bhv_p4_w2(p, y / 100);
+    _bhv_p4_w2(p + 2, y % 100);
+    store8(p + 4, 45);
+    _bhv_p4_w2(p + 5, m);
+    store8(p + 7, 45);
+    _bhv_p4_w2(p + 8, d);
+    store8(p + 10, 84);
+    _bhv_p4_w2(p + 11, sod / 3600);
+    store8(p + 13, 58);
+    _bhv_p4_w2(p + 14, (sod / 60) % 60);
+    store8(p + 16, 58);
+    _bhv_p4_w2(p + 17, sod % 60);
+    store8(p + 19, 90);
+    store8(p + 20, 0);
+    return 20;
+}
+
+fn _bhv_p4_g06(): i64 {
+    _bhv_p4_group(6);
+    var i = 0;
+    while (i < BHV_P4_NISO) {
+        var c = iso8601(BHV_P4_ISOS[i]);
+        _bhv_p4_id();
+        _bhv_p4_puts("iso8601 ");
+        _bhv_p4_int(BHV_P4_ISOS[i]);
+        _bhv_p4_puts(" = ");
+        _bhv_p4_quoted(c, strlen(c));
+        _bhv_p4_puts(" | rfc3339 ");
+        _bhv_p4_quoted(BHV_P4_ISOP[i], BHV_P4_ISON[i]);
+        _bhv_p4_puts(" same ");
+        var same = 0;
+        if (strlen(c) == BHV_P4_ISON[i]) { same = memeq(c, BHV_P4_ISOP[i], BHV_P4_ISON[i]); }
+        _bhv_p4_int(same);
+        _bhv_p4_end();
+        i = i + 1;
+    }
+    i = 0;
+    while (i < BHV_P4_NPT) {
+        var r = BHV_P4_PT + i * 56;
+        var got = iso8601_parse(load64(r));
+        _bhv_p4_id();
+        _bhv_p4_puts("parse ");
+        _bhv_p4_quoted(load64(r), load64(r + 8));
+        _bhv_p4_puts(" = ");
+        _bhv_p4_int(got);
+        _bhv_p4_puts(" | rfc3339 ");
+        var ok = 0;
+        if (load64(r + 16) == 1) {
+            _bhv_p4_int(load64(r + 24));
+            _bhv_p4_puts(" s ");
+            _bhv_p4_int(load64(r + 32));
+            _bhv_p4_puts(" ns");
+            if (got == load64(r + 24) && load64(r + 32) == 0) { ok = 1; }
+        } else {
+            _bhv_p4_puts("refused ");
+            _bhv_p4_putn(load64(r + 40), load64(r + 48));
+            if (got == 0 - 1) { ok = 1; }
+        }
+        _bhv_p4_puts(" same ");
+        _bhv_p4_int(ok);
+        _bhv_p4_end();
+        i = i + 1;
+    }
+    # The sweeps: 20,000 instants in 1970–2099, 500 in 2100–9999 and 5,000 in 0001–1969.
+    BHV_P4_RNG = 0x50344348524F4E4F;
+    var f = 0;
+    while (f < 3) {
+        var cnt = 20000;
+        if (f == 1) { cnt = 500; }
+        if (f == 2) { cnt = 5000; }
+        var secs = alloc(cnt * 8);
+        var k = 0;
+        while (k < cnt) {
+            var x = 0;
+            if (f == 0) { x = _bhv_p4_below(4102444800); }
+            elif (f == 1) { x = 4102444800 + _bhv_p4_below(253402300800 - 4102444800); }
+            else { x = 0 - 62135596800 + _bhv_p4_below(62135596800); }
+            store64(secs + k * 8, x);
+            k = k + 1;
+        }
+        var hc = BHV_P4_FNV_BASIS;
+        var hr = BHV_P4_FNV_BASIS;
+        var differ = 0;
+        var own: u8[24];
+        k = 0;
+        while (k < cnt) {
+            var sx = load64(secs + k * 8);
+            var ct = iso8601(sx);
+            var cn = strlen(ct);
+            var on = _bhv_p4_rfc(sx, &own);
+            hc = _bhv_p4_foldn(hc, ct, cn);
+            hr = _bhv_p4_foldn(hr, &own, on);
+            if (cn != on || memeq(ct, &own, on) == 0) { differ = differ + 1; }
+            if (BHV_P4_DUMP == 1) {
+                _bhv_p4_did();
+                _bhv_p4_int(sx);
+                _bhv_p4_putc(32);
+                _bhv_p4_quoted(ct, cn);
+                _bhv_p4_putc(32);
+                _bhv_p4_quoted(&own, on);
+                _bhv_p4_end();
+            }
+            k = k + 1;
+        }
+        _bhv_p4_id();
+        _bhv_p4_puts("write ");
+        if (f == 0) { _bhv_p4_puts("1970-2099 "); } elif (f == 1) { _bhv_p4_puts("2100-9999 "); }
+        else { _bhv_p4_puts("0001-1969 "); }
+        _bhv_p4_int(cnt);
+        _bhv_p4_puts(" instants: chrono ");
+        _bhv_p4_hex(hc, 16);
+        _bhv_p4_puts(" rfc3339 ");
+        _bhv_p4_hex(hr, 16);
+        _bhv_p4_puts(" differ ");
+        _bhv_p4_int(differ);
+        _bhv_p4_end();
+        var hp = BHV_P4_FNV_BASIS;
+        var wrong = 0;
+        k = 0;
+        while (k < cnt) {
+            var sy = load64(secs + k * 8);
+            _bhv_p4_rfc(sy, &own);
+            var got2 = iso8601_parse(&own);
+            hp = _bhv_p4_fold(hp, got2);
+            if (got2 != sy) { wrong = wrong + 1; }
+            if (BHV_P4_DUMP == 1) {
+                _bhv_p4_did();
+                _bhv_p4_int(sy);
+                _bhv_p4_putc(32);
+                _bhv_p4_int(got2);
+                _bhv_p4_end();
+            }
+            k = k + 1;
+        }
+        _bhv_p4_id();
+        _bhv_p4_puts("parse ");
+        if (f == 0) { _bhv_p4_puts("1970-2099 "); } elif (f == 1) { _bhv_p4_puts("2100-9999 "); }
+        else { _bhv_p4_puts("0001-1969 "); }
+        _bhv_p4_int(cnt);
+        _bhv_p4_puts(" instants: chrono ");
+        _bhv_p4_hex(hp, 16);
+        _bhv_p4_puts(" wrong ");
+        _bhv_p4_int(wrong);
+        _bhv_p4_end();
+        f = f + 1;
+    }
+    return 0;
+}
+
+# ── P4-07: bayan's printer ──
+
+var BHV_P4_GB: i64[32];
+var BHV_P4_GP: i64[32];
+var BHV_P4_GN: i64[32];
+var BHV_P4_NG = 0;
+
+fn _bhv_p4_grisu(bits, p, n): i64 {
+    BHV_P4_GB[BHV_P4_NG] = bits;
+    BHV_P4_GP[BHV_P4_NG] = p;
+    BHV_P4_GN[BHV_P4_NG] = n;
+    BHV_P4_NG = BHV_P4_NG + 1;
+    return 0;
+}
+
+fn _bhv_p4_g07(): i64 {
+    _bhv_p4_group(7);
+    var buf: u8[64];
+    var i = 0;
+    while (i < BHV_P4_NG) {
+        var n = bayan_f64_to_json(BHV_P4_GB[i], &buf);
+        _bhv_p4_id();
+        _bhv_p4_hex(BHV_P4_GB[i], 16);
+        _bhv_p4_puts(" bayan ");
+        _bhv_p4_quoted(&buf, n);
+        _bhv_p4_puts(" | serde ");
+        _bhv_p4_quoted(BHV_P4_GP[i], BHV_P4_GN[i]);
+        _bhv_p4_puts(" same ");
+        var same = 0;
+        if (n == BHV_P4_GN[i]) { same = memeq(&buf, BHV_P4_GP[i], n); }
+        _bhv_p4_int(same);
+        _bhv_p4_end();
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The table, then the seven groups in order.
+fn main(): i64 {
+    alloc_init();
+    #ifdef P4_DUMP
+    BHV_P4_DUMP = 1;
+    #endif
+    BHV_P4_VALS = alloc(400 * 40);
+    BHV_P4_LEAVES = alloc(400 * 56);
+    BHV_P4_ARENA = alloc(65536);
+    BHV_P4_PT = alloc(32 * 56);
+    _bhv_p4_tab01();
+    _bhv_p4_tab02();
+    _bhv_p4_tab03();
+    _bhv_p4_tab05();
+    _bhv_p4_tab06();
+    _bhv_p4_tab07();
+    _bhv_p4_g01();
+    _bhv_p4_g02();
+    _bhv_p4_g03();
+    _bhv_p4_g04();
+    _bhv_p4_g05();
+    _bhv_p4_g06();
+    _bhv_p4_g07();
+    return 0;
+}
+
+# ── table: written by `python3 -I -B scripts/probes/p4_json.py --table`; never edited by hand ──
+
+# P4-01: each token, then MPFR's nearest binary64 and binary32 (has 0: no decimal text).
+fn _bhv_p4_tab01(): i64 {
+    _bhv_p4_tok("-0", 2, 0x8000000000000000, 0x80000000, 1);
+    _bhv_p4_tok("-0.0", 4, 0x8000000000000000, 0x80000000, 1);
+    _bhv_p4_tok("0", 1, 0x0000000000000000, 0x00000000, 1);
+    _bhv_p4_tok("1", 1, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok("1.0", 3, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok("9223372036854775807", 19, 0x43e0000000000000, 0x5f000000, 1);
+    _bhv_p4_tok("9223372036854775808", 19, 0x43e0000000000000, 0x5f000000, 1);
+    _bhv_p4_tok("-9223372036854775808", 20, 0xc3e0000000000000, 0xdf000000, 1);
+    _bhv_p4_tok("-9223372036854775809", 20, 0xc3e0000000000000, 0xdf000000, 1);
+    _bhv_p4_tok("1e400", 5, 0x7ff0000000000000, 0x7f800000, 1);
+    _bhv_p4_tok("-1e400", 6, 0xfff0000000000000, 0xff800000, 1);
+    _bhv_p4_tok("1e-400", 6, 0x0000000000000000, 0x00000000, 1);
+    _bhv_p4_tok("1.7976931348623157e308", 22, 0x7fefffffffffffff, 0x7f800000, 1);
+    _bhv_p4_tok("1.7976931348623158e308", 22, 0x7fefffffffffffff, 0x7f800000, 1);
+    _bhv_p4_tok("1.7976931348623159e308", 22, 0x7ff0000000000000, 0x7f800000, 1);
+    _bhv_p4_tok("2.2250738585072011e-308", 23, 0x000fffffffffffff, 0x00000000, 1);
+    _bhv_p4_tok("2.4703282292062327e-324", 23, 0x0000000000000000, 0x00000000, 1);
+    _bhv_p4_tok("2.4703282292062328e-324", 23, 0x0000000000000001, 0x00000000, 1);
+    _bhv_p4_tok("5e-324", 6, 0x0000000000000001, 0x00000000, 1);
+    _bhv_p4_tok("1.0000000596046448", 18, 0x3ff0000010000000, 0x3f800001, 1);
+    _bhv_p4_tok("3.4028235677973366e38", 21, 0x47effffff0000000, 0x7f7fffff, 1);
+    _bhv_p4_tok("1152921573326323713", 19, 0x43b0000010000000, 0x5d800001, 1);
+    _bhv_p4_tok("7.038531e-26", 12, 0x3ab5c87fb0000000, 0x15ae43fd, 1);
+    _bhv_p4_tok("-7.038531e-26", 13, 0xbab5c87fb0000000, 0x95ae43fd, 1);
+    _bhv_p4_tok("300", 3, 0x4072c00000000000, 0x43960000, 1);
+    _bhv_p4_tok("-5", 2, 0xc014000000000000, 0xc0a00000, 1);
+    _bhv_p4_tok("99999998430674940", 17, 0x4376345780000000, 0x5bb1a2bc, 1);
+    _bhv_p4_tok("9007199254740993", 16, 0x4340000000000000, 0x5a000000, 1);
+    _bhv_p4_tok("100000002004087730000", 21, 0x4415af1d80000000, 0x60ad78ec, 1);
+    _bhv_p4_tok("0.000004999999873689376", 23, 0x3ed4f8b580000000, 0x36a7c5ac, 1);
+    _bhv_p4_tok("1.0000000116860974e-7", 21, 0x3e7ad7f2a0000000, 0x33d6bf95, 1);
+    _bhv_p4_tok("1e20", 4, 0x4415af1d78b58c40, 0x60ad78ec, 1);
+    _bhv_p4_tok("1E+20", 5, 0x4415af1d78b58c40, 0x60ad78ec, 1);
+    _bhv_p4_tok("1e-07", 5, 0x3e7ad7f29abcaf48, 0x33d6bf95, 1);
+    _bhv_p4_tok("1E-7", 4, 0x3e7ad7f29abcaf48, 0x33d6bf95, 1);
+    _bhv_p4_tok("0.1e1", 5, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok("01", 2, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok("+1", 2, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok(".5", 2, 0x3fe0000000000000, 0x3f000000, 1);
+    _bhv_p4_tok("1.", 2, 0x3ff0000000000000, 0x3f800000, 1);
+    _bhv_p4_tok("-", 1, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("1e", 2, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("1e+", 3, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("NaN", 3, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("nan", 3, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("Infinity", 8, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok("0x10", 4, 0x0000000000000000, 0x00000000, 0);
+    _bhv_p4_tok_big(1);
+    _bhv_p4_tok_big(2);
+    return 0;
+}
+
+# P4-02: each case's name and input.
+fn _bhv_p4_tab02(): i64 {
+    _bhv_p4_case("dup-top", 7, "{\"a\":1,\"a\":2}", 13);
+    _bhv_p4_case("dup-nested", 10, "{\"x\":{\"a\":1,\"a\":2}}", 19);
+    _bhv_p4_case("dup-decoded", 11, "{\"a\":1,\"\\u0061\":2}", 18);
+    _bhv_p4_case("dup-unread", 10, "{\"id\":\"x\",\"extra\":{\"k\":1,\"k\":2}}", 32);
+    _bhv_p4_case("same-key-apart", 14, "[{\"a\":1},{\"a\":2}]", 17);
+    _bhv_p4_case("lone-high-end", 13, "\"\\ud800\"", 8);
+    _bhv_p4_case("lone-high-text", 14, "\"\\ud800abcdef\"", 14);
+    _bhv_p4_case("high-then-not-low", 17, "\"\\ud800\\u0041\"", 14);
+    _bhv_p4_case("lone-low", 8, "\"\\udc00\"", 8);
+    _bhv_p4_case("pair", 4, "\"\\ud83d\\ude00\"", 14);
+    _bhv_p4_case("nul-key", 7, "{\"\\u0000\":1}", 12);
+    _bhv_p4_case("nul-value", 9, "\"a\\u0000b\"", 10);
+    _bhv_p4_case("raw-01", 6, "\"a\x01b\"", 5);
+    _bhv_p4_case("raw-tab", 7, "\"a\x09b\"", 5);
+    _bhv_p4_case("raw-lf", 6, "\"a\x0ab\"", 5);
+    _bhv_p4_case("raw-del", 7, "\"a\x7fb\"", 5);
+    _bhv_p4_case("utf8-fffe", 9, "\"\xff\xfe\"", 4);
+    _bhv_p4_case("utf8-overlong", 13, "\"\xc0\xaf\"", 4);
+    _bhv_p4_case("utf8-surrogate", 14, "\"\xed\xa0\x80\"", 5);
+    _bhv_p4_case("utf8-past-10ffff", 16, "\"\xf4\x90\x80\x80\"", 6);
+    _bhv_p4_case("utf8-truncated", 14, "\"\xe2\x82\"", 4);
+    _bhv_p4_case("short-escapes", 13, "\"\\\"\\\\\\/\\b\\f\\n\\r\\t\"", 18);
+    _bhv_p4_case("e-acute", 7, "\"\xc3\xa9\"", 4);
+    _bhv_p4_case("bad-escape", 10, "\"\\x\"", 4);
+    _bhv_p4_case("bad-hex", 7, "\"\\u12g4\"", 8);
+    _bhv_p4_case("short-hex", 9, "\"\\u12\"", 6);
+    _bhv_p4_case("ws", 2, " \x09\x0a\x0d1\x0d\x0a\x09 ", 9);
+    _bhv_p4_case("ws-ff", 5, "\x0c1", 2);
+    _bhv_p4_case("ws-vt", 5, "\x0b1", 2);
+    _bhv_p4_case("ws-nbsp", 7, "\xc2\xa01", 3);
+    _bhv_p4_case("bom", 3, "\xef\xbb\xbf1", 4);
+    _bhv_p4_case("trailing", 8, "1 x", 3);
+    _bhv_p4_case("empty", 5, "", 0);
+    _bhv_p4_case("blank", 5, "   ", 3);
+    _bhv_p4_case("array-comma", 11, "[1,]", 4);
+    _bhv_p4_case("object-comma", 12, "{\"a\":1,}", 8);
+    _bhv_p4_case("array-space", 11, "[1 2]", 5);
+    _bhv_p4_case("no-colon", 8, "{\"a\" 1}", 7);
+    _bhv_p4_case("number-key", 10, "{1:2}", 5);
+    _bhv_p4_case("tru", 3, "tru", 3);
+    _bhv_p4_case("nul", 3, "nul", 3);
+    _bhv_p4_case("empties", 7, "{\"a\":[],\"b\":{}}", 15);
+    _bhv_p4_case("unterminated-string", 19, "\"abc", 4);
+    _bhv_p4_case("unterminated-array", 18, "[1", 2);
+    _bhv_p4_case("lone-backslash", 14, "\"\\", 2);
+    _bhv_p4_case("low-bad-hex", 11, "\"\\ud800\\u00g0\"", 14);
+    _bhv_p4_case("key-eof", 7, "{\"a\":1,", 7);
+    _bhv_p4_case("colon-eof", 9, "{\"a\"", 4);
+    _bhv_p4_case("value-eof", 9, "{\"a\":", 5);
+    _bhv_p4_case("literals", 8, "[true,false,null]", 17);
+    _bhv_p4_case("fals", 4, "[fals]", 6);
+    _bhv_p4_case_nest("depth-128-arrays", 16, 128, 0);
+    _bhv_p4_case_nest("depth-129-arrays", 16, 129, 0);
+    _bhv_p4_case_nest("depth-128-objects", 17, 128, 1);
+    _bhv_p4_case_nest("depth-129-objects", 17, 129, 1);
+    return 0;
+}
+
+# P4-03: each family, then each value's binary32 bits, serde_json's text and JavaScript's.
+fn _bhv_p4_tab03(): i64 {
+    _bhv_p4_fam("edges", 5);
+    _bhv_p4_val(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_val(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_val(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_val(0x80000001, "-1e-45", 6, "-1.401298464324817e-45", 22);
+    _bhv_p4_val(0x007fffff, "1.1754942e-38", 13, "1.1754942106924411e-38", 22);
+    _bhv_p4_val(0x00800000, "1.1754944e-38", 13, "1.1754943508222875e-38", 22);
+    _bhv_p4_val(0x00800001, "1.1754945e-38", 13, "1.175494490952134e-38", 21);
+    _bhv_p4_val(0x7f7fffff, "3.4028235e+38", 13, "3.4028234663852886e+38", 22);
+    _bhv_p4_val(0xff7fffff, "-3.4028235e+38", 14, "-3.4028234663852886e+38", 23);
+    _bhv_p4_val(0x3f800000, "1.0", 3, "1", 1);
+    _bhv_p4_val(0xbf800000, "-1.0", 4, "-1", 2);
+    _bhv_p4_val(0x3f7fffff, "0.99999994", 10, "0.9999999403953552", 18);
+    _bhv_p4_val(0x3f800001, "1.0000001", 9, "1.0000001192092896", 18);
+    _bhv_p4_fam("constants", 9);
+    _bhv_p4_val(0x3ca3d70a, "0.02", 4, "0.019999999552965164", 20);
+    _bhv_p4_val(0x3d4ccccd, "0.05", 4, "0.05000000074505806", 19);
+    _bhv_p4_val(0x3f19999a, "0.6", 3, "0.6000000238418579", 18);
+    _bhv_p4_val(0x3f666666, "0.9", 3, "0.8999999761581421", 18);
+    _bhv_p4_val(0x3cf5c28f, "0.03", 4, "0.029999999329447746", 20);
+    _bhv_p4_val(0x42700000, "60.0", 4, "60", 2);
+    _bhv_p4_val(0x41700000, "15.0", 4, "15", 2);
+    _bhv_p4_val(0x3c23d70a, "0.01", 4, "0.009999999776482582", 20);
+    _bhv_p4_val(0x3ecccccd, "0.4", 3, "0.4000000059604645", 18);
+    _bhv_p4_val(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_val(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_val(0x3f333333, "0.7", 3, "0.699999988079071", 17);
+    _bhv_p4_val(0x3f800000, "1.0", 3, "1", 1);
+    _bhv_p4_val(0x3f000000, "0.5", 3, "0.5", 3);
+    _bhv_p4_val(0x3e4ccccd, "0.2", 3, "0.20000000298023224", 19);
+    _bhv_p4_val(0x43960000, "300.0", 5, "300", 3);
+    _bhv_p4_val(0xc0000000, "-2.0", 4, "-2", 2);
+    _bhv_p4_val(0xbf800000, "-1.0", 4, "-1", 2);
+    _bhv_p4_val(0x40000000, "2.0", 3, "2", 1);
+    _bhv_p4_val(0x41600000, "14.0", 4, "14", 2);
+    _bhv_p4_val(0xc1600000, "-14.0", 5, "-14", 3);
+    _bhv_p4_val(0x3e800000, "0.25", 4, "0.25", 4);
+    _bhv_p4_val(0x3f400000, "0.75", 4, "0.75", 4);
+    _bhv_p4_val(0x3f4ccccd, "0.8", 3, "0.800000011920929", 17);
+    _bhv_p4_val(0x3f59999a, "0.85", 4, "0.8500000238418579", 18);
+    _bhv_p4_val(0x3f733333, "0.95", 4, "0.949999988079071", 17);
+    _bhv_p4_val(0x3e19999a, "0.15", 4, "0.15000000596046448", 19);
+    _bhv_p4_val(0x3eb33333, "0.35", 4, "0.3499999940395355", 18);
+    _bhv_p4_val(0xbf000000, "-0.5", 4, "-0.5", 4);
+    _bhv_p4_val(0x38d1b717, "0.0001", 6, "0.00009999999747378752", 22);
+    _bhv_p4_fam("serde-layout", 12);
+    _bhv_p4_val(0x33d6bf94, "9.9999994e-8", 12, "9.999999406318238e-8", 20);
+    _bhv_p4_val(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_val(0x33d6bf96, "1.0000001e-7", 12, "1.000000082740371e-7", 20);
+    _bhv_p4_val(0x358637bc, "9.999999e-7", 11, "9.99999883788405e-7", 19);
+    _bhv_p4_val(0x358637bd, "0.000001", 8, "9.999999974752427e-7", 20);
+    _bhv_p4_val(0x358637be, "0.0000010000001", 15, "0.0000010000001111620804", 24);
+    _bhv_p4_val(0x3727c5ab, "0.000009999999", 14, "0.00000999999883788405", 22);
+    _bhv_p4_val(0x3727c5ac, "0.00001", 7, "0.000009999999747378752", 23);
+    _bhv_p4_val(0x3727c5ad, "0.000010000001", 14, "0.000010000000656873453", 23);
+    _bhv_p4_val(0x5368d4a4, "999999900000.0", 14, "999999930368", 12);
+    _bhv_p4_val(0x5368d4a5, "1000000000000.0", 15, "999999995904", 12);
+    _bhv_p4_val(0x5368d4a6, "1000000060000.0", 15, "1000000061440", 13);
+    _bhv_p4_val(0x551184e6, "9999999000000.0", 15, "9999998779392", 13);
+    _bhv_p4_val(0x551184e7, "1e+13", 5, "9999999827968", 13);
+    _bhv_p4_val(0x551184e8, "1.0000001e+13", 13, "10000000876544", 14);
+    _bhv_p4_fam("js-layout", 9);
+    _bhv_p4_val(0x33d6bf94, "9.9999994e-8", 12, "9.999999406318238e-8", 20);
+    _bhv_p4_val(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_val(0x33d6bf96, "1.0000001e-7", 12, "1.000000082740371e-7", 20);
+    _bhv_p4_val(0x358637bc, "9.999999e-7", 11, "9.99999883788405e-7", 19);
+    _bhv_p4_val(0x358637bd, "0.000001", 8, "9.999999974752427e-7", 20);
+    _bhv_p4_val(0x358637be, "0.0000010000001", 15, "0.0000010000001111620804", 24);
+    _bhv_p4_val(0x60ad78eb, "9.999999e+19", 12, "99999993207994710000", 20);
+    _bhv_p4_val(0x60ad78ec, "1e+20", 5, "100000002004087730000", 21);
+    _bhv_p4_val(0x60ad78ed, "1.0000001e+20", 13, "100000010800180760000", 21);
+    _bhv_p4_val(0x6258d726, "9.9999995e+20", 13, "999999949672133200000", 21);
+    _bhv_p4_val(0x6258d727, "1e+21", 5, "1.0000000200408773e+21", 22);
+    _bhv_p4_val(0x6258d728, "1.0000001e+21", 13, "1.0000000904096215e+21", 22);
+    _bhv_p4_val(0x64078677, "9.999999e+21", 12, "9.999998652296402e+21", 21);
+    _bhv_p4_val(0x64078678, "1e+22", 5, "9.999999778196308e+21", 21);
+    _bhv_p4_val(0x64078679, "1.0000001e+22", 13, "1.0000000904096215e+22", 22);
+    _bhv_p4_fam("ties", 4);
+    _bhv_p4_val(0x39800000, "0.00024414062", 13, "0.000244140625", 14);
+    _bhv_p4_val(0x49800002, "1048576.2", 9, "1048576.25", 10);
+    _bhv_p4_val(0x4a000001, "2097152.2", 9, "2097152.25", 10);
+    _bhv_p4_val(0x4a7fffff, "4194303.8", 9, "4194303.75", 10);
+    _bhv_p4_val(0xc9fb2fea, "-2057725.2", 10, "-2057725.25", 11);
+    _bhv_p4_val(0x4a063ae7, "2199225.8", 9, "2199225.75", 10);
+    _bhv_p4_val(0x49dbd63e, "1800903.8", 9, "1800903.75", 10);
+    _bhv_p4_val(0x4a7a0845, "4096529.2", 9, "4096529.25", 10);
+    _bhv_p4_val(0xca0ebd25, "-2338633.2", 10, "-2338633.25", 11);
+    _bhv_p4_val(0xca141d1d, "-2426695.2", 10, "-2426695.25", 11);
+    _bhv_p4_val(0xc9f1620a, "-1977409.2", 10, "-1977409.25", 11);
+    _bhv_p4_val(0xca2f51ad, "-2872427.2", 10, "-2872427.25", 11);
+    _bhv_p4_val(0xca6e66f1, "-3905980.2", 10, "-3905980.25", 11);
+    _bhv_p4_val(0x49f23b36, "1984358.8", 9, "1984358.75", 10);
+    _bhv_p4_val(0x49d715f6, "1761982.8", 9, "1761982.75", 10);
+    _bhv_p4_val(0xc8c04214, "-393744.62", 10, "-393744.625", 11);
+    _bhv_p4_fam("integers", 8);
+    _bhv_p4_val(0x4b800000, "16777216.0", 10, "16777216", 8);
+    _bhv_p4_val(0x4b800001, "16777218.0", 10, "16777218", 8);
+    _bhv_p4_val(0x5a000000, "9.007199e+15", 12, "9007199254740992", 16);
+    _bhv_p4_val(0x5effffff, "9.2233715e+18", 13, "9223371487098962000", 19);
+    _bhv_p4_val(0x5f000000, "9.223372e+18", 12, "9223372036854776000", 19);
+    _bhv_p4_val(0x5bb1a2bc, "1e+17", 5, "99999998430674940", 17);
+    _bhv_p4_val(0x5f0ac723, "1e+19", 5, "9999999980506448000", 19);
+    _bhv_p4_val(0x62432809, "9e+20", 5, "899999982852417500000", 21);
+    _bhv_p4_val(0x4ceb79a3, "123456790.0", 11, "123456792", 9);
+    _bhv_p4_val(0xe0ad78ec, "-1e+20", 6, "-100000002004087730000", 22);
+    _bhv_p4_val(0xc3960000, "-300.0", 6, "-300", 4);
+    _bhv_p4_fam("decades", 7);
+    _bhv_p4_val(0x00000002, "3e-45", 5, "2.802596928649634e-45", 21);
+    _bhv_p4_val(0x0000003d, "8.5e-44", 7, "8.547920632381384e-44", 21);
+    _bhv_p4_val(0x00000050, "1.12e-43", 8, "1.1210387714598537e-43", 22);
+    _bhv_p4_val(0x000016ec, "8.223e-42", 9, "8.222819388658027e-42", 21);
+    _bhv_p4_val(0x0000e958, "8.3708e-41", 10, "8.370796506490727e-41", 21);
+    _bhv_p4_val(0x0003649d, "3.116e-40", 9, "3.1159973301958795e-40", 22);
+    _bhv_p4_val(0x0059e157, "8.254196e-39", 12, "8.254195862572724e-39", 21);
+    _bhv_p4_val(0x00af278b, "1.6085397e-38", 13, "1.6085397172002822e-38", 22);
+    _bhv_p4_val(0x035598d2, "6.2770503e-37", 13, "6.277050329655502e-37", 21);
+    _bhv_p4_val(0x054aeba0, "9.541272e-36", 12, "9.541271832208536e-36", 21);
+    _bhv_p4_val(0x068da99e, "5.3287535e-35", 13, "5.328753516623738e-35", 21);
+    _bhv_p4_val(0x07816a54, "1.9472257e-34", 13, "1.9472256775913124e-34", 22);
+    _bhv_p4_val(0x0a101c62, "6.938686e-33", 12, "6.938686013514721e-33", 21);
+    _bhv_p4_val(0x0b50059b, "4.006356e-32", 12, "4.006355992923808e-32", 21);
+    _bhv_p4_val(0x0c6c0a26, "1.8183833e-31", 13, "1.8183832609338943e-31", 22);
+    _bhv_p4_val(0x0f058ada, "6.584148e-30", 12, "6.584148112854031e-30", 21);
+    _bhv_p4_val(0x10abda56, "6.778401e-29", 12, "6.77840071723702e-29", 20);
+    _bhv_p4_val(0x11ec5ec2, "3.7292634e-28", 13, "3.729263373717044e-28", 21);
+    _bhv_p4_val(0x13ed4dba, "5.9903855e-27", 13, "5.990385536002837e-27", 21);
+    _bhv_p4_val(0x15792d48, "5.032087e-26", 12, "5.0320870150272715e-26", 22);
+    _bhv_p4_val(0x165106da, "1.6885048e-25", 13, "1.6885047521096378e-25", 22);
+    _bhv_p4_val(0x181ace75, "2.0008268e-24", 13, "2.0008267653116344e-24", 22);
+    _bhv_p4_val(0x19d09811, "2.1568115e-23", 13, "2.1568115058737417e-23", 22);
+    _bhv_p4_val(0x1bc60010, "3.2756393e-22", 13, "3.2756392646778243e-22", 22);
+    _bhv_p4_val(0x1d561a21, "2.8336173e-21", 13, "2.8336172501738927e-21", 22);
+    _bhv_p4_val(0x1f893d67, "5.812334e-20", 12, "5.812333854355021e-20", 21);
+    _bhv_p4_val(0x2110c9dd, "4.905626e-19", 12, "4.905626159006584e-19", 21);
+    _bhv_p4_val(0x22c6af24, "5.3853445e-18", 13, "5.385344488775461e-18", 21);
+    _bhv_p4_val(0x24b607b0, "7.894294e-17", 12, "7.894294128850876e-17", 21);
+    _bhv_p4_val(0x26149c68, "5.1559785e-16", 13, "5.155978488396388e-16", 21);
+    _bhv_p4_val(0x271ff035, "2.21959e-15", 11, "2.2195899106988758e-15", 22);
+    _bhv_p4_val(0x29759545, "5.45304e-14", 11, "5.4530398886686385e-14", 22);
+    _bhv_p4_val(0x2b84668f, "9.40763e-13", 11, "9.40762984007193e-13", 20);
+    _bhv_p4_val(0x2ceaf486, "6.6778276e-12", 13, "6.677827561751837e-12", 21);
+    _bhv_p4_val(0x2ed5e980, "9.7275965e-11", 13, "9.727596506081682e-11", 21);
+    _bhv_p4_val(0x300bc5dd, "5.0849086e-10", 13, "5.08490860529065e-10", 20);
+    _bhv_p4_val(0x3213a724, "8.5945295e-9", 12, "8.594529532501838e-9", 20);
+    _bhv_p4_val(0x32822a3a, "1.5153194e-8", 12, "1.5153194254935443e-8", 21);
+    _bhv_p4_val(0x34a2af0f, "3.0302223e-7", 12, "3.030222330835386e-7", 20);
+    _bhv_p4_val(0x368b5b4e, "0.000004153152", 14, "0.000004153152076469269", 23);
+    _bhv_p4_val(0x3890118b, "0.00006869723", 13, "0.0000686972271068953", 21);
+    _bhv_p4_val(0x39a0fa8e, "0.00030704256", 13, "0.0003070425591431558", 21);
+    _bhv_p4_val(0x3c05af19, "0.008159422", 11, "0.008159422315657139", 20);
+    _bhv_p4_val(0x3db97774, "0.09055987", 10, "0.09055987000465393", 19);
+    _bhv_p4_val(0x3f3db83b, "0.7410924", 9, "0.7410923838615417", 18);
+    _bhv_p4_val(0x411bee21, "9.745637", 8, "9.745636940002441", 17);
+    _bhv_p4_val(0x42421a44, "48.52565", 8, "48.52565002441406", 17);
+    _bhv_p4_val(0x436d6dbe, "237.42868", 9, "237.42868041992188", 18);
+    _bhv_p4_val(0x455fc17e, "3580.0933", 9, "3580.09326171875", 16);
+    _bhv_p4_val(0x47a40f10, "83998.125", 9, "83998.125", 9);
+    _bhv_p4_val(0x48f4b02a, "501121.3", 8, "501121.3125", 11);
+    _bhv_p4_val(0x4ad262b7, "6893915.5", 9, "6893915.5", 9);
+    _bhv_p4_val(0x4c307ad5, "46263124.0", 10, "46263124", 8);
+    _bhv_p4_val(0x4e280393, "704701630.0", 11, "704701632", 9);
+    _bhv_p4_val(0x5003a89c, "8835461000.0", 12, "8835461120", 10);
+    _bhv_p4_val(0x51a61c68, "89180140000.0", 13, "89180143616", 11);
+    _bhv_p4_val(0x5330b061, "758873400000.0", 14, "758873391104", 12);
+    _bhv_p4_val(0x54e79ec3, "7958408000000.0", 15, "7958408200192", 13);
+    _bhv_p4_val(0x55edad9f, "3.2666244e+13", 13, "32666244087808", 14);
+    _bhv_p4_val(0x5853e9ab, "9.320022e+14", 12, "932002198978560", 15);
+    _bhv_p4_val(0x5a00f495, "9.074429e+15", 12, "9074429451567104", 16);
+    _bhv_p4_val(0x5ba22bec, "9.129448e+16", 12, "91294477678805000", 17);
+    _bhv_p4_val(0x5d1c267b, "7.032385e+17", 12, "703238497435123700", 18);
+    _bhv_p4_val(0x5e1d4917, "2.8334038e+18", 13, "2833403806505500700", 19);
+    _bhv_p4_val(0x608057c2, "7.398459e+19", 12, "73984589320675130000", 20);
+    _bhv_p4_val(0x6210ec8d, "6.683441e+20", 12, "668344106694710700000", 21);
+    _bhv_p4_val(0x636dbcee, "4.3854922e+21", 13, "4.3854921641927513e+21", 22);
+    _bhv_p4_val(0x65001885, "3.78072e+22", 11, "3.780720095781817e+22", 21);
+    _bhv_p4_val(0x66eb258e, "5.5522444e+23", 13, "5.552244425917236e+23", 21);
+    _bhv_p4_val(0x681e52e4, "2.990652e+24", 12, "2.990651865755555e+24", 21);
+    _bhv_p4_val(0x6a4eb180, "6.2469235e+25", 13, "6.246923472283074e+25", 21);
+    _bhv_p4_val(0x6b8793b7, "3.278051e+26", 12, "3.278050985502445e+26", 21);
+    _bhv_p4_val(0x6c5a2cba, "1.0550282e+27", 13, "1.0550281755825325e+27", 22);
+    _bhv_p4_val(0x6e148264, "1.1490354e+28", 13, "1.1490353511689315e+28", 22);
+    _bhv_p4_val(0x7115d1bc, "7.418691e+29", 12, "7.418691162332584e+29", 21);
+    _bhv_p4_val(0x72b92f76, "7.335949e+30", 12, "7.33594925692361e+30", 20);
+    _bhv_p4_val(0x73844179, "2.095676e+31", 12, "2.0956760515090907e+31", 22);
+    _bhv_p4_val(0x760202b1, "6.592316e+32", 12, "6.59231620911621e+32", 20);
+    _bhv_p4_val(0x770808ee, "2.7591152e+33", 13, "2.759115188829079e+33", 21);
+    _bhv_p4_val(0x7937e3f2, "5.967585e+34", 12, "5.967585033170193e+34", 21);
+    _bhv_p4_val(0x7b1ee5cc, "8.250437e+35", 12, "8.250437379928919e+35", 21);
+    _bhv_p4_val(0x7c940e75, "6.150025e+36", 12, "6.150025267940958e+36", 21);
+    _bhv_p4_val(0x7e6c28cc, "7.847741e+37", 12, "7.847740912278517e+37", 21);
+    _bhv_p4_fam("midpoint", 8);
+    _bhv_p4_val(0x15ae43fd, "7.038531e-26", 12, "7.038530691851209e-26", 21);
+    _bhv_p4_val(0x95ae43fd, "-7.038531e-26", 13, "-7.038530691851209e-26", 22);
+    return 0;
+}
+
+# P4-05: each document's type and set, then its leaves in declaration order (an f32 or f64 with
+# its serde_json and JavaScript texts, a u32, a string's bytes, and an array's length).
+fn _bhv_p4_tab05(): i64 {
+    _bhv_p4_doc(0, "fresh", 5);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf64(0x4072c00000000000, "300.0", 5, "300", 3);
+    _bhv_p4_lstr("2026-04-01T14:23:45.123456789Z", 30);
+    _bhv_p4_lcount(0);
+    _bhv_p4_doc(0, "ticked", 6);
+    _bhv_p4_lf32(0x3f6c97a6, "0.924189", 8, "0.9241889715194702", 18);
+    _bhv_p4_lf32(0x3e8859a4, "0.2663089", 9, "0.26630890369415283", 19);
+    _bhv_p4_lf32(0x3f3c1f9d, "0.7348574", 9, "0.7348573803901672", 18);
+    _bhv_p4_lf32(0x3e1045d4, "0.14089137", 10, "0.14089137315750122", 19);
+    _bhv_p4_lf32(0xbec8f9e7, "-0.3925316", 10, "-0.3925316035747528", 19);
+    _bhv_p4_lf32(0xbf61df05, "-0.88230926", 11, "-0.8823092579841614", 19);
+    _bhv_p4_lf32(0xbef9d29d, "-0.48793498", 11, "-0.48793497681617737", 20);
+    _bhv_p4_lf32(0xbece9c6b, "-0.40353712", 11, "-0.4035371243953705", 19);
+    _bhv_p4_lf32(0x3e76c719, "0.24099387", 10, "0.24099387228488922", 19);
+    _bhv_p4_lf32(0xbe4801c8, "-0.1953193", 10, "-0.1953192949295044", 19);
+    _bhv_p4_lf32(0xbd40b18f, "-0.047044333", 12, "-0.047044333070516586", 21);
+    _bhv_p4_lf32(0xbe08603e, "-0.13317963", 11, "-0.13317963480949402", 20);
+    _bhv_p4_lf64(0x409c200000000000, "1800.0", 6, "1800", 4);
+    _bhv_p4_lstr("2026-04-01T14:24:47.500Z", 24);
+    _bhv_p4_lcount(2);
+    _bhv_p4_lstr("threat_active", 13);
+    _bhv_p4_lcount(2);
+    _bhv_p4_lstr("Frustration", 11);
+    _bhv_p4_lstr("Arousal", 7);
+    _bhv_p4_lstr("deadline_pressure", 17);
+    _bhv_p4_lcount(1);
+    _bhv_p4_lstr("Interest", 8);
+    _bhv_p4_doc(0, "edge", 4);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_lf32(0x36a7c5ac, "0.000005", 8, "0.000004999999873689376", 23);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0xbf800000, "-1.0", 4, "-1", 2);
+    _bhv_p4_lf32(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_lf32(0xbe99999a, "-0.3", 4, "-0.30000001192092896", 20);
+    _bhv_p4_lf32(0x007fffff, "1.1754942e-38", 13, "1.1754942106924411e-38", 22);
+    _bhv_p4_lf32(0x3f800000, "1.0", 3, "1", 1);
+    _bhv_p4_lf32(0xb8d1b717, "-0.0001", 7, "-0.00009999999747378752", 23);
+    _bhv_p4_lf32(0x3f7fbe77, "0.999", 5, "0.9990000128746033", 18);
+    _bhv_p4_lf64(0x7ff0000000000000, "null", 4, "null", 4);
+    _bhv_p4_lstr("1969-07-20T20:17:40Z", 20);
+    _bhv_p4_lcount(2);
+    _bhv_p4_lstr("q\"b\\n\x0az\x00\x1f\x7f \xc3\xa9 \xe2\x80\xa8 \xf0\x9f\x98\x80", 22);
+    _bhv_p4_lcount(3);
+    _bhv_p4_lstr("Joy", 3);
+    _bhv_p4_lstr("Trust", 5);
+    _bhv_p4_lstr("Dominance", 9);
+    _bhv_p4_lstr("", 0);
+    _bhv_p4_lcount(0);
+    _bhv_p4_doc(1, "fresh", 5);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x3ca3d70a, "0.02", 4, "0.019999999552965164", 20);
+    _bhv_p4_lf32(0x3d4ccccd, "0.05", 4, "0.05000000074505806", 19);
+    _bhv_p4_lf32(0x3f19999a, "0.6", 3, "0.6000000238418579", 18);
+    _bhv_p4_lf32(0x3f666666, "0.9", 3, "0.8999999761581421", 18);
+    _bhv_p4_doc(1, "ticked", 6);
+    _bhv_p4_lf32(0x3f2499ce, "0.6429719", 9, "0.6429718732833862", 18);
+    _bhv_p4_lf32(0x3d14eace, "0.03635674", 10, "0.036356739699840546", 20);
+    _bhv_p4_lf32(0x3f354d38, "0.7082095", 9, "0.7082095146179199", 18);
+    _bhv_p4_lf32(0x3e7f2463, "0.24916224", 10, "0.2491622418165207", 18);
+    _bhv_p4_lf32(0x3f53e2ec, "0.8276813", 9, "0.827681303024292", 17);
+    _bhv_p4_doc(1, "edge", 4);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_lf32(0x36a7c5ac, "0.000005", 8, "0.000004999999873689376", 23);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_doc(2, "fresh", 5);
+    _bhv_p4_lf32(0x3f800000, "1.0", 3, "1", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lf32(0x3cf5c28f, "0.03", 4, "0.029999999329447746", 20);
+    _bhv_p4_lf32(0x3ca3d70a, "0.02", 4, "0.019999999552965164", 20);
+    _bhv_p4_lf32(0x42700000, "60.0", 4, "60", 2);
+    _bhv_p4_lf32(0x41700000, "15.0", 4, "15", 2);
+    _bhv_p4_lf32(0x3c23d70a, "0.01", 4, "0.009999999776482582", 20);
+    _bhv_p4_lf32(0x3cf5c28f, "0.03", 4, "0.029999999329447746", 20);
+    _bhv_p4_doc(2, "ticked", 6);
+    _bhv_p4_lf32(0x3f14399c, "0.57900405", 10, "0.5790040493011475", 18);
+    _bhv_p4_lf32(0x3f096438, "0.53668547", 10, "0.5366854667663574", 18);
+    _bhv_p4_lf32(0x3ecad70d, "0.39617196", 10, "0.3961719572544098", 18);
+    _bhv_p4_lf32(0x3f0b8248, "0.5449567", 9, "0.5449566841125488", 18);
+    _bhv_p4_lf32(0x3f44b5d9, "0.7683998", 9, "0.7683997750282288", 18);
+    _bhv_p4_lf32(0x42881d34, "68.05704", 8, "68.05703735351562", 17);
+    _bhv_p4_lf32(0x4225e0f2, "41.469673", 9, "41.46967315673828", 17);
+    _bhv_p4_lf32(0x3e42e9e3, "0.19034533", 10, "0.19034533202648163", 19);
+    _bhv_p4_lf32(0x3f2dd7a3, "0.6790716", 9, "0.6790716052055359", 18);
+    _bhv_p4_doc(2, "edge", 4);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_lf32(0x36a7c5ac, "0.000005", 8, "0.000004999999873689376", 23);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0x7f7fffff, "3.4028235e+38", 13, "3.4028234663852886e+38", 22);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_doc(3, "fresh", 5);
+    _bhv_p4_lstr("Inactive", 8);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_lu32(0);
+    _bhv_p4_lf32(0x3ecccccd, "0.4", 3, "0.4000000059604645", 18);
+    _bhv_p4_lf32(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0x3f333333, "0.7", 3, "0.699999988079071", 17);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_lf32(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_lf32(0x3d4ccccd, "0.05", 4, "0.05000000074505806", 19);
+    _bhv_p4_lf32(0x3f800000, "1.0", 3, "1", 1);
+    _bhv_p4_doc(3, "ticked", 6);
+    _bhv_p4_lstr("Active", 6);
+    _bhv_p4_lf32(0x3f0c18e3, "0.54725474", 10, "0.547254741191864", 17);
+    _bhv_p4_lu32(37);
+    _bhv_p4_lf32(0x3f1c627b, "0.6108777", 9, "0.6108776926994324", 18);
+    _bhv_p4_lf32(0x3ebff838, "0.37494063", 10, "0.3749406337738037", 18);
+    _bhv_p4_lf32(0x3d6787ed, "0.056526113", 11, "0.05652611330151558", 19);
+    _bhv_p4_lf32(0x3ececf7a, "0.40392667", 10, "0.40392667055130005", 19);
+    _bhv_p4_lf32(0x3f4b8404, "0.79498315", 10, "0.7949831485748291", 18);
+    _bhv_p4_lf32(0x3ecb16d2, "0.39665848", 10, "0.3966584801673889", 18);
+    _bhv_p4_lf32(0x3e77e82d, "0.24209662", 10, "0.24209661781787872", 19);
+    _bhv_p4_lf32(0x3f2c80c1, "0.6738396", 9, "0.6738396286964417", 18);
+    _bhv_p4_lf32(0x3ec2df02, "0.38060766", 10, "0.3806076645851135", 18);
+    _bhv_p4_doc(3, "edge", 4);
+    _bhv_p4_lstr("Disrupted", 9);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lu32(4294967295);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_lf32(0x36a7c5ac, "0.000005", 8, "0.000004999999873689376", 23);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0x7f7fffff, "3.4028235e+38", 13, "3.4028234663852886e+38", 22);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    _bhv_p4_lf32(0x36a7c5ac, "0.000005", 8, "0.000004999999873689376", 23);
+    _bhv_p4_doc(4, "fresh", 5);
+    _bhv_p4_lstr("Neutral", 7);
+    _bhv_p4_lf32(0x3e99999a, "0.3", 3, "0.30000001192092896", 19);
+    _bhv_p4_lf32(0x3dcccccd, "0.1", 3, "0.10000000149011612", 19);
+    _bhv_p4_lf32(0x00000000, "0.0", 3, "0", 1);
+    _bhv_p4_doc(4, "ticked", 6);
+    _bhv_p4_lstr("NightOwl", 8);
+    _bhv_p4_lf32(0x3f379ecd, "0.71726686", 10, "0.717266857624054", 17);
+    _bhv_p4_lf32(0x3db37a12, "0.087635174", 11, "0.08763517439365387", 19);
+    _bhv_p4_lf32(0x407c321a, "3.940558", 8, "3.9405579566955566", 18);
+    _bhv_p4_doc(4, "edge", 4);
+    _bhv_p4_lstr("EarlyBird", 9);
+    _bhv_p4_lf32(0x80000000, "-0.0", 4, "0", 1);
+    _bhv_p4_lf32(0x00000001, "1e-45", 5, "1.401298464324817e-45", 21);
+    _bhv_p4_lf32(0x33d6bf95, "1e-7", 4, "1.0000000116860974e-7", 21);
+    return 0;
+}
+
+# P4-06: rfc3339_ref's text of each iso8601 instant, then each parse text with rfc3339_ref's
+# reading (ok 1: secs and nanos; ok 0: the error kind's name).
+fn _bhv_p4_tab06(): i64 {
+    _bhv_p4_iso(0, "1970-01-01T00:00:00Z", 20);
+    _bhv_p4_iso(1775046896, "2026-04-01T12:34:56Z", 20);
+    _bhv_p4_iso(0 - 1, "1969-12-31T23:59:59Z", 20);
+    _bhv_p4_iso(0 - 86400, "1969-12-31T00:00:00Z", 20);
+    _bhv_p4_iso(253402300799, "9999-12-31T23:59:59Z", 20);
+    _bhv_p4_iso(253402300800, "+10000-01-01T00:00:00Z", 22);
+    _bhv_p4_iso(0 - 62135596800, "0001-01-01T00:00:00Z", 20);
+    _bhv_p4_iso(9223372036, "2262-04-11T23:47:16Z", 20);
+    _bhv_p4_ptext("2026-04-01T12:34:56.789Z", 24, 1, 1775046896, 789000000, "", 0);
+    _bhv_p4_ptext("2026-04-01T12:34:56Z", 20, 1, 1775046896, 0, "", 0);
+    _bhv_p4_ptext("2026-04-01T12:34:56+01:00", 25, 1, 1775043296, 0, "", 0);
+    _bhv_p4_ptext("1969-12-31T23:59:59Z", 20, 1, 0 - 1, 0, "", 0);
+    _bhv_p4_ptext("2016-12-31T23:59:60Z", 20, 1, 1483228799, 1000000000, "", 0);
+    _bhv_p4_ptext("2026-02-31T00:00:00Z", 20, 0, 0, 0, "OutOfRange", 10);
+    _bhv_p4_ptext("2026x04-01T12:34:56Z", 20, 0, 0, 0, "Invalid", 7);
+    _bhv_p4_ptext("2026-04-01t12:34:56z", 20, 1, 1775046896, 0, "", 0);
+    _bhv_p4_ptext("+10000-01-01T00:00:00Z", 22, 1, 253402300800, 0, "", 0);
+    _bhv_p4_ptext("2026-04-01T12:34:56", 19, 0, 0, 0, "TooShort", 8);
+    _bhv_p4_ptext("2026-04-01 12:34:56Z", 20, 1, 1775046896, 0, "", 0);
+    _bhv_p4_ptext("2026-04-01T14:23:45.123456789Z", 30, 1, 1775053425, 123456789, "", 0);
+    _bhv_p4_ptext("0001-01-01T00:00:00Z", 20, 1, 0 - 62135596800, 0, "", 0);
+    _bhv_p4_ptext("9999-12-31T23:59:59Z", 20, 1, 253402300799, 0, "", 0);
+    return 0;
+}
+
+# P4-07: each binary64 and serde_json's text of it.
+fn _bhv_p4_tab07(): i64 {
+    _bhv_p4_grisu(0x0000000000000000, "0.0", 3);
+    _bhv_p4_grisu(0x8000000000000000, "-0.0", 4);
+    _bhv_p4_grisu(0x3fb999999999999a, "0.1", 3);
+    _bhv_p4_grisu(0x3ff0000000000000, "1.0", 3);
+    _bhv_p4_grisu(0x4072c00000000000, "300.0", 5);
+    _bhv_p4_grisu(0x7ff8000000000000, "null", 4);
+    _bhv_p4_grisu(0xfff0000000000000, "null", 4);
+    _bhv_p4_grisu(0x0000000000000001, "5e-324", 6);
+    _bhv_p4_grisu(0x444b1ae4d6e2ef50, "1e+21", 5);
+    _bhv_p4_grisu(0x4415af1d78b58c40, "1e+20", 5);
+    _bhv_p4_grisu(0x44b52d02c7e14af6, "1e+23", 5);
+    _bhv_p4_grisu(0x4350000000000000, "1.8014398509481984e+16", 22);
+    _bhv_p4_grisu(0x431fffffffffffff, "2251799813685247.8", 18);
+    _bhv_p4_grisu(0x3eb0c6f7a0b5ed8d, "1e-6", 4);
+    _bhv_p4_grisu(0x3e7ad7f29abcaf48, "1e-7", 4);
+    _bhv_p4_grisu(0x3ed0000000000000, "3.814697265625e-6", 17);
+    _bhv_p4_grisu(0x3ecfffffffffffff, "3.8146972656249996e-6", 21);
+    _bhv_p4_grisu(0x3fb99999a0000000, "0.10000000149011612", 19);
+    _bhv_p4_grisu(0x7fefffffffffffff, "1.7976931348623157e+308", 23);
+    return 0;
+}
+
+# ── end of table ──
