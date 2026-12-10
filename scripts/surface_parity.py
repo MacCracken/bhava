@@ -39,7 +39,7 @@ rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
-          "traits", "mood/types", "mood/triggers"]
+          "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -61,6 +61,9 @@ TYPES = {
     "ActiveCause": ("BhvActiveCause", "active_cause"),
     "EmotionalState": ("BhvEmotionalState", "emotional_state"),
     "MoodTrigger": ("BhvMoodTrigger", "mood_trigger"),
+    "MoodSnapshot": ("BhvMoodSnapshot", "mood_snapshot"),
+    "MoodHistory": ("BhvMoodHistory", "mood_history"),
+    "CompoundEmotion": ("BhvCompoundEmotion", "compound_emotion"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -70,6 +73,7 @@ VARIANT = {
     "TraitLevel": "BHV_TRAIT_LEVEL_",
     "Emotion": "BHV_EMOTION_",
     "MoodState": "BHV_MOOD_STATE_",
+    "CompoundEmotion": "BHV_COMPOUND_EMOTION_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -114,11 +118,14 @@ MAPPED = {
     # `impl From<MoodVectorRaw> for MoodVector` is serde's `from`: the reader reads the raw fields and sanitizes them.
     ("mood/types", "From"): ["fn bhv_mood_vector_from_json", "fn _bhv_mood_sanitize_dim"],
     ("mood/types", "MAX_ACTIVE_CAUSES"): ["const BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES"],
+    # MoodHistoryRaw's `From`: the reader keeps `capacity.max(1)` and the newest that many (ADR 009 row 39).
+    ("mood/history", "From"): ["fn bhv_mood_history_from_json"],
+    # `iter()` is the oldest-first index into the ring.
+    ("mood/history", "iter"): ["fn bhv_mood_history_get"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
 LATER = {
-    "fn bhv_emotional_state_snapshot": "M3 part 4 (MoodSnapshot, with the history)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {
@@ -130,6 +137,7 @@ NOT_CARRIED = {
        for m in ("descriptions", "kind", "ocean", "profile")},
     # A private struct, serde's `from` source: bhv_mood_vector_from_json reads its fields (MAPPED's `From` above).
     ("mood/types", "MoodVectorRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("mood/history", "MoodHistoryRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}

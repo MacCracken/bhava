@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 4, the history and Plutchik's compounds** (2026-12-10) — `src/mood.cyr`: `BhvMoodSnapshot` and
+  `bhv_emotional_state_snapshot`; `BhvMoodHistory`, a ring that grows by doubling up to its capacity, with `new`,
+  `record`, `clone`, `drop`, `len`, `is_empty`, `get` (`iter`), `snapshots` (the ring's two runs), `average_deviation`,
+  `latest_state`, `state_distribution` (a stable sort by count), `deviation_trend`, `volatility`, `momentum` and the
+  JSON both ways (`capacity.max(1)` and the newest kept on reading); `detect_compound_emotions`.
+  `src/mood_shared.cyr`: `CompoundEmotion` and its codecs; `_bhv_usize_reached`. **ADR 009 row 39 (proposed):** a
+  `usize` is its i64 word read unsigned, so −1 is `usize::MAX` and every value round-trips, the rule plan §8 left for
+  M3. 3,521 rows (210,892 in all); 26 more mood tests and integration.rs's history pipeline (273 ported); the ring
+  after it wraps, a `usize::MAX` capacity and failed allocations checked; the fuzz harness reads histories, snapshots
+  and compounds; 4 more bench twins (14 of mood's 23).
 - **port: M3 part 3, EmotionalState** (2026-12-10) — `src/mood.cyr`: `BhvEmotionalState` (mood and baseline inline,
   the half-life an f64 island, `last_updated` a `BhvTime`, the causes a record array) with `new`, `with_baseline` and
   `default` (the wall clock), `drop`, `clone`, `set_decay_half_life` (InvalidDecayRate in a caller's record),
@@ -144,6 +154,8 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `mood/history_deviation_trend` 603 → 276 ns (Rust 2.1.0: 50.9): the history's sums walk the ring with a wrapping
+  index instead of a bounds-checked `get` and a division per snapshot.
 - `mood/blend` 45 → 33 ns: one alias-safe loop (dimension k of the result reads only dimension k of each input)
   instead of a temporary; `mood/nudge` 19 → 16 ns reading the dimension directly (Rust 2.1.0: 7.21, 1.66).
 - The profile's Markdown writer copies 75 table rows built once: `markdown/to_markdown` 1.59 µs → 477 ns (Rust 2.1.0:

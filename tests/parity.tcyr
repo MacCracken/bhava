@@ -1359,12 +1359,22 @@ fn _par_mood_enum(fp, fl): i64 {
             _par_got_i(bhv_mood_state_eq(a, b));
             return 1;
         }
+        if (_par_eq(fp, fl, "CompoundEmotion::eq") == 1) {
+            _par_got_i(bhv_compound_emotion_eq(a, b));
+            return 1;
+        }
         return 0;
     }
     if (_par_eq(fp, fl, "Emotion::to_string") == 1) { return _par_got_sb(sb, bhv_emotion_display(sb, a)); }
     if (_par_eq(fp, fl, "Emotion::to_json") == 1) { return _par_got_sb(sb, bhv_emotion_to_json(sb, a)); }
     if (_par_eq(fp, fl, "MoodState::to_string") == 1) { return _par_got_sb(sb, bhv_mood_state_display(sb, a)); }
     if (_par_eq(fp, fl, "MoodState::to_json") == 1) { return _par_got_sb(sb, bhv_mood_state_to_json(sb, a)); }
+    if (_par_eq(fp, fl, "CompoundEmotion::to_string") == 1) {
+        return _par_got_sb(sb, bhv_compound_emotion_display(sb, a));
+    }
+    if (_par_eq(fp, fl, "CompoundEmotion::to_json") == 1) {
+        return _par_got_sb(sb, bhv_compound_emotion_to_json(sb, a));
+    }
     return 0;
 }
 
@@ -1403,6 +1413,36 @@ fn _par_mood_doc(fp, fl): i64 {
             bhv_emotional_state_drop(&es);
         }
         if (r5 < 0) { return r5; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "CompoundEmotion::from_json") == 1) {
+        var t7, v7 = bhv_compound_emotion_from_json(text, n);
+        return _par_unit_read(t7, v7, "CompoundEmotion", _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT);
+    }
+    if (_par_eq(fp, fl, "MoodSnapshot::from_json") == 1) {
+        var ms: BhvMoodSnapshot;
+        var t8, v8 = bhv_mood_snapshot_from_json(text, n, &ms);
+        var r8 = _par_json_verdict(t8, v8);
+        if (r8 == 1) { return _par_got_snapshot(&ms); }
+        if (r8 < 0) { return r8; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MoodHistory::from_json") == 1) {
+        var mh: BhvMoodHistory;
+        var t9, v9 = bhv_mood_history_from_json(text, n, &mh);
+        var r9 = _par_json_verdict(t9, v9);
+        if (r9 == 1) {
+            _par_got_i(mh.capacity);
+            var hn = bhv_mood_history_len(&mh);
+            _par_got_seq(hn);
+            var hk = 0;
+            while (hk < hn) {
+                _par_got_snapshot(bhv_mood_history_get(&mh, hk));
+                hk = hk + 1;
+            }
+            bhv_mood_history_drop(&mh);
+        }
+        if (r9 < 0) { return r9; }
         return 1;
     }
     if (_par_eq(fp, fl, "ActiveCause::from_json") == 1) {
@@ -1687,6 +1727,11 @@ fn _par_es(fp, fl): i64 {
     }
     if (_par_es_in(0, &s) < 0) { return 0 - 1; }
     var r = 1;
+    if (_par_in_n == 15 && _par_eq(fp, fl, "EmotionalState::snapshot") == 1) {
+        var sn: BhvMoodSnapshot;
+        bhv_emotional_state_snapshot(&sn, &s);
+        return _par_got_snapshot(&sn);
+    }
     if (_par_eq(fp, fl, "EmotionalState::to_json") == 1) {
         if (_par_causes_in(15, &s) != _par_in_n) {
             r = 0 - 1;
@@ -1758,10 +1803,146 @@ fn _par_cause_to_json(): i64 {
     return r;
 }
 
+# Appends a snapshot: its mood (`g:`), state (`e:`), deviation (`g:`) and timestamp's secs and nanos (`i:`). 1.
+fn _par_got_snapshot(s: *BhvMoodSnapshot): i64 {
+    _par_got_mood(_bhv_mood_snapshot_mood_at(s));
+    _par_got_variant("MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT, s.state);
+    var d: f32 = s.deviation;
+    _par_got_g(d);
+    var t: *BhvTime = _bhv_mood_snapshot_timestamp_at(s);
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# Reads a whole snapshot from token k (its mood, state `i:`, deviation, timestamp's secs and nanos: 10 tokens). 1, -1.
+fn _par_snapshot_in(k, s: *BhvMoodSnapshot): i64 {
+    if (k + 10 > _par_in_n || _par_mood_in(k, _bhv_mood_snapshot_mood_at(s)) < 0) { return 0 - 1; }
+    s.state = _par_in(k + 6);
+    var d: f32 = _par_in(k + 7);
+    s.deviation = d;
+    var t: *BhvTime = _bhv_mood_snapshot_timestamp_at(s);
+    t.secs = _par_in(k + 8);
+    t.nanos = _par_in(k + 9);
+    return 1;
+}
+
+# MoodHistory, MoodSnapshot and Plutchik rows (M3 part 4).
+fn _par_history(fp, fl): i64 {
+    if (_par_eq(fp, fl, "detect_compound_emotions") == 1) {
+        var m: BhvMoodVector;
+        if (_par_in_n != 7 || _par_mood_in(0, &m) < 0) { return 0 - 1; }
+        var es: i64[8];
+        var xs: f32[8];
+        var t: f32 = _par_in(6);
+        var nc = bhv_detect_compound_emotions(&m, t, &es, &xs);
+        _par_got_seq(nc);
+        var k = 0;
+        while (k < nc) {
+            _par_got_variant("CompoundEmotion", _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT, es[k]);
+            var x: f32 = xs[k];
+            _par_got_g(x);
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MoodSnapshot::to_json") == 1) {
+        var sn: BhvMoodSnapshot;
+        if (_par_in_n != 10 || _par_snapshot_in(0, &sn) < 0) { return 0 - 1; }
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_mood_snapshot_to_json(sb, &sn));
+    }
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, _par_in(0));
+    var r = 1;
+    var whole = _par_eq(fp, fl, "MoodHistory::to_json");
+    var step = 2;
+    if (whole == 1) { step = 10; }
+    var j = 1;
+    while (r == 1 && j < _par_in_n) {
+        var one: BhvMoodSnapshot;
+        if (whole == 1) {
+            if (_par_snapshot_in(j, &one) < 0) { r = 0 - 1; }
+        } else {
+            bhv_mood_vector_neutral(_bhv_mood_snapshot_mood_at(&one));
+            one.state = _par_in(j);
+            var dv: f32 = _par_in(j + 1);
+            one.deviation = dv;
+            var ot: *BhvTime = _bhv_mood_snapshot_timestamp_at(&one);
+            ot.secs = 0;
+            ot.nanos = 0;
+        }
+        if (r == 1 && bhv_mood_history_record(&h, &one) != BHV_ERR_NONE) { r = 0 - 1; }
+        j = j + step;
+    }
+    if (r == 1) { r = _par_history_one(fp, fl, &h); }
+    bhv_mood_history_drop(&h);
+    return r;
+}
+
+# A row's result on the history built from its tokens.
+fn _par_history_one(fp, fl, h: *BhvMoodHistory): i64 {
+    var sn = _bhv_mood_state_names();
+    if (_par_eq(fp, fl, "MoodHistory::to_json") == 1) {
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_mood_history_to_json(sb, h));
+    }
+    if (_par_eq(fp, fl, "MoodHistory::record") == 1) {
+        var n = bhv_mood_history_len(h);
+        _par_got_seq(n);
+        var k = 0;
+        while (k < n) {
+            var s: *BhvMoodSnapshot = bhv_mood_history_get(h, k);
+            _par_got_variant("MoodState", sn, BHV_MOOD_STATE_COUNT, s.state);
+            var d: f32 = s.deviation;
+            _par_got_g(d);
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MoodHistory::latest_state") == 1) {
+        var ls = bhv_mood_history_latest_state(h);
+        if (ls < 0) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_variant("MoodState", sn, BHV_MOOD_STATE_COUNT, ls);
+    }
+    if (_par_eq(fp, fl, "MoodHistory::state_distribution") == 1) {
+        var st: i64[16];
+        var ct: i64[16];
+        var m = bhv_mood_history_state_distribution(h, &st, &ct);
+        _par_got_seq(m);
+        var j = 0;
+        while (j < m) {
+            _par_got_variant("MoodState", sn, BHV_MOOD_STATE_COUNT, st[j]);
+            _par_got_i(ct[j]);
+            j = j + 1;
+        }
+        return 1;
+    }
+    var x: f32 = f32_from(0.0);
+    if (_par_eq(fp, fl, "MoodHistory::average_deviation") == 1) {
+        x = bhv_mood_history_average_deviation(h);
+    } elif (_par_eq(fp, fl, "MoodHistory::deviation_trend") == 1) {
+        x = bhv_mood_history_deviation_trend(h);
+    } elif (_par_eq(fp, fl, "MoodHistory::volatility") == 1) {
+        x = bhv_mood_history_volatility(h);
+    } elif (_par_eq(fp, fl, "MoodHistory::momentum") == 1) {
+        x = bhv_mood_history_momentum(h);
+    } else {
+        return 0;
+    }
+    _par_got_g(x);
+    return 1;
+}
+
 # `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
 fn _par_mood(fp, fl): i64 {
     var doc = _par_sig("s");
     if (_par_starts(fp, fl, "EmotionalState::") == 1 && doc == 0) { return _par_es(fp, fl); }
+    var hist = _par_starts(fp, fl, "MoodHistory::") + _par_starts(fp, fl, "MoodSnapshot::");
+    if ((hist == 1 && doc == 0) || _par_eq(fp, fl, "detect_compound_emotions") == 1) { return _par_history(fp, fl); }
     if (_par_eq(fp, fl, "ActiveCause::to_json") == 1) { return _par_cause_to_json(); }
     if (_par_starts(fp, fl, "trigger_") == 1) { return _par_mood_preset(fp, fl); }
     if (_par_starts(fp, fl, "MoodTrigger::") == 1 && _par_eq(fp, fl, "MoodTrigger::from_json") == 0) {

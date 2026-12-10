@@ -10094,6 +10094,78 @@ fn bhv_active_cause_drop(c: *BhvActiveCause): i64 {
     return _bhv_active_cause_drop(c);
 }
 
+# ── CompoundEmotion (mood/plutchik.rs; M3 part 4) ──
+
+enum BhvCompoundEmotion {
+    BHV_COMPOUND_EMOTION_LOVE = 0;
+    BHV_COMPOUND_EMOTION_OPTIMISM = 1;
+    BHV_COMPOUND_EMOTION_SUBMISSION = 2;
+    BHV_COMPOUND_EMOTION_AWE = 3;
+    BHV_COMPOUND_EMOTION_REMORSE = 4;
+    BHV_COMPOUND_EMOTION_CONTEMPT = 5;
+    BHV_COMPOUND_EMOTION_AGGRESSIVENESS = 6;
+}
+
+# The number of CompoundEmotion members.
+const BHV_COMPOUND_EMOTION_COUNT = 7;
+
+#must_use
+fn _bhv_compound_emotion_names(): i64 {
+    return "Love\0Optimism\0Submission\0Awe\0Remorse\0Contempt\0Aggressiveness\0";
+}
+
+# Rust's Display of a CompoundEmotion (mood/plutchik.rs:19, a hand-written impl) as a C string; 0 for a value that is
+# no member.
+#must_use
+fn bhv_compound_emotion_str(c): i64 {
+    match c {
+        BHV_COMPOUND_EMOTION_LOVE => { return "love"; }
+        BHV_COMPOUND_EMOTION_OPTIMISM => { return "optimism"; }
+        BHV_COMPOUND_EMOTION_SUBMISSION => { return "submission"; }
+        BHV_COMPOUND_EMOTION_AWE => { return "awe"; }
+        BHV_COMPOUND_EMOTION_REMORSE => { return "remorse"; }
+        BHV_COMPOUND_EMOTION_CONTEMPT => { return "contempt"; }
+        BHV_COMPOUND_EMOTION_AGGRESSIVENESS => { return "aggressiveness"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a CompoundEmotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_compound_emotion_display(sb, c): i64 {
+    var s = bhv_compound_emotion_str(c);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_compound_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_compound_emotion_to_json(sb, c): i64 {
+    return _bhv_jw_variant(sb, _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT, c);
+}
+
+# Rust's `serde_json::from_str::<CompoundEmotion>(text)`: as bhv_emotion_from_json, over CompoundEmotion's names.
+fn bhv_compound_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT);
+}
+
+# ── usize (ADR 009 row 39) ──
+
+# 1 when the count n (0 … 2^63 − 1) is at least the usize whose i64 word is cap, compared unsigned: a negative word is
+# a usize at or past 2^63, which no count reaches. Else 0.
+#must_use
+fn _bhv_usize_reached(n, cap): i64 {
+    if (cap < 0) { return 0; }
+    if (n >= cap) { return 1; }
+    return 0;
+}
+
 # --- mood.cyr ---
 
 # mood.cyr — 2.1.0's mood/types.rs (M3): MoodVector, the f32 tier (part 1). Written by hand; its f64 twin is
@@ -11139,6 +11211,514 @@ fn bhv_emotional_state_from_json(text, len, out: *BhvEmotionalState): Result {
     return Ok(0);
 }
 
+# ── MoodSnapshot and MoodHistory (mood/history.rs; M3 part 4) ──
+#
+# A history is a ring of snapshots: `snapshots` holds `len` records from index `head`, wrapping at its allocated
+# `cap`, oldest first. `capacity` is the usize the history keeps at most, as its i64 word (ADR 009 row 39: −1 is
+# usize::MAX), never 0. The ring grows by doubling up to the capacity, so a large capacity allocates only what is
+# recorded. bhv_mood_history_drop gives the records back.
+
+# MoodSnapshot (mood/history.rs:11): a mood, its classification and deviation, and when it was taken.
+struct BhvMoodSnapshot {
+    mood: BhvMoodVector;
+    state: i64;
+    deviation: f32;
+    timestamp: BhvTime;
+}
+
+# MoodHistory (mood/history.rs:26): the ring and its capacity.
+struct BhvMoodHistory {
+    snapshots: BhvArray;
+    head: i64;
+    capacity: i64;
+}
+
+# Rust's `s.snapshot()` (mood/types.rs:434): the mood, `classify()`, `deviation()` and `last_updated`, into *out.
+# Returns 0.
+fn bhv_emotional_state_snapshot(out: *BhvMoodSnapshot, s: *BhvEmotionalState): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("snapshot", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var state = bhv_emotional_state_classify(s);
+    var dev: f32 = bhv_emotional_state_deviation(s);
+    _bhv_copy_words(_bhv_mood_snapshot_mood_at(out), _bhv_emotional_state_mood_at(s), sizeof(BhvMoodVector));
+    out.state = state;
+    out.deviation = dev;
+    var t: *BhvTime = _bhv_mood_snapshot_timestamp_at(out);
+    var l: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    t.secs = l.secs;
+    t.nanos = l.nanos;
+    return 0;
+}
+
+# Rust's `MoodHistory::new(capacity)` (mood/history.rs:54): empty, keeping at most `capacity.max(1)` snapshots (the
+# usize's i64 word; ADR 009 row 39). Allocates nothing. Returns 0.
+fn bhv_mood_history_new(out: *BhvMoodHistory, capacity): i64 {
+    var c = capacity;
+    if (c == 0) { c = 1; }
+    _bhv_arr_init(_bhv_mood_history_snapshots_at(out), sizeof(BhvMoodSnapshot));
+    out.head = 0;
+    out.capacity = c;
+    return 0;
+}
+
+# Gives back the history's records and leaves it empty, its capacity kept. Returns 0.
+fn bhv_mood_history_drop(h: *BhvMoodHistory): i64 {
+    _bhv_arr_drop(_bhv_mood_history_snapshots_at(h));
+    h.head = 0;
+    return 0;
+}
+
+# Rust's `h.len()` (mood/history.rs:84).
+#must_use
+fn bhv_mood_history_len(h: *BhvMoodHistory): i64 {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    return a.len;
+}
+
+# Rust's `h.is_empty()` (mood/history.rs:91). 1 or 0.
+#must_use
+fn bhv_mood_history_is_empty(h: *BhvMoodHistory): i64 {
+    if (bhv_mood_history_len(h) == 0) { return 1; }
+    return 0;
+}
+
+# Snapshot i of the history, oldest first (0 ≤ i < len), or 0 for any other i: Rust's `h.iter().nth(i)`. Valid until
+# the next record or drop.
+#must_use
+fn bhv_mood_history_get(h: *BhvMoodHistory, i): *BhvMoodSnapshot {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_snapshot_at(a.data, (h.head + i) % a.cap);
+}
+
+# Rust's `h.snapshots()` (mood/history.rs:72): the snapshots as two runs of records, oldest first, into out[0] (the
+# first run's address), out[1] (its length), out[2] and out[3] (the second's, 0 and 0 when the ring does not wrap).
+# Their order together is iter's; where the first run ends is the port's ring's (VecDeque's is its own; ADR 009 row
+# 39). Returns the length.
+fn bhv_mood_history_snapshots(h: *BhvMoodHistory, out: *i64): i64 {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    out[0] = 0;
+    out[1] = 0;
+    out[2] = 0;
+    out[3] = 0;
+    if (a.len == 0) { return 0; }
+    var first = a.cap - h.head;
+    if (first > a.len) { first = a.len; }
+    out[0] = _bhv_mood_snapshot_at(a.data, h.head);
+    out[1] = first;
+    if (first < a.len) {
+        out[2] = a.data;
+        out[3] = a.len - first;
+    }
+    return a.len;
+}
+
+# Makes room for one more record: the ring's records moved, in order, into a block twice as large (8 at first), never
+# past the capacity. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the history unchanged.
+fn _bhv_mood_history_grow(h: *BhvMoodHistory): i64 {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var n = a.cap * 2;
+    if (n < 8) { n = 8; }
+    if (_bhv_usize_reached(n, h.capacity) == 1) { n = h.capacity; }
+    if (n > _BHV_ARR_MAX_BYTES / a.stride) { return BHV_ERR_OUT_OF_MEMORY; }
+    var p = _bhv_alloc(n * a.stride);
+    if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < a.len) {
+        _bhv_copy_bytes(p + k * a.stride, _bhv_mood_snapshot_at(a.data, (h.head + k) % a.cap), a.stride);
+        k = k + 1;
+    }
+    _bhv_free(a.data);
+    a.data = p;
+    a.cap = n;
+    h.head = 0;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `h.record(snapshot)` (mood/history.rs:62): the oldest dropped while the length is at least the capacity, then
+# a copy of the snapshot at s (which may not lie in the history) appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with
+# the history unchanged.
+fn bhv_mood_history_record(h: *BhvMoodHistory, s: *BhvMoodSnapshot): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("record", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    if (_bhv_usize_reached(a.len, h.capacity) == 0 && a.len == a.cap) {
+        if (_bhv_mood_history_grow(h) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    }
+    while (_bhv_usize_reached(a.len, h.capacity) == 1) {
+        h.head = (h.head + 1) % a.cap;
+        a.len = a.len - 1;
+    }
+    _bhv_copy_bytes(_bhv_mood_snapshot_at(a.data, (h.head + a.len) % a.cap), s, a.stride);
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# Rust's derived `h.clone()`: *out gets a copy of h's snapshots, in order, and its capacity. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_mood_history_clone(out: *BhvMoodHistory, h: *BhvMoodHistory): i64 {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var c: BhvMoodHistory;
+    bhv_mood_history_new(&c, h.capacity);
+    var ca: *BhvArray = _bhv_mood_history_snapshots_at(&c);
+    if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < a.len) {
+        _bhv_copy_bytes(_bhv_mood_snapshot_at(ca.data, k), bhv_mood_history_get(h, k), a.stride);
+        k = k + 1;
+    }
+    ca.len = a.len;
+    _bhv_copy_words(out, &c, sizeof(BhvMoodHistory));
+    return BHV_ERR_NONE;
+}
+
+# The ring index of snapshot k (0 ≤ k < len): head + k, wrapped once (both are below the allocated count).
+#must_use
+fn _bhv_mood_history_slot(h: *BhvMoodHistory, k): i64 {
+    var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var i = h.head + k;
+    if (i >= a.cap) { i = i - a.cap; }
+    return i;
+}
+
+# The deviations of snapshots a … b − 1 summed as Rust's `sum()` sums (a fold from −0.0, in order), walking the ring
+# with a wrapping index (no division per element: `history_deviation_trend` 603 → see
+# docs/benchmarks-rust-v-cyrius.md). Returns the bits.
+#must_use
+fn _bhv_mood_history_sum(h: *BhvMoodHistory, a, b): i64 {  # f32
+    var arr: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var sum: f32 = -f32_from(0.0);
+    var i = _bhv_mood_history_slot(h, a);
+    var k = a;
+    while (k < b) {
+        var s: *BhvMoodSnapshot = _bhv_mood_snapshot_at(arr.data, i);
+        var d: f32 = s.deviation;
+        sum = sum + d;
+        i = i + 1;
+        if (i == arr.cap) { i = 0; }
+        k = k + 1;
+    }
+    return sum;
+}
+
+# Rust's `h.average_deviation()` (mood/history.rs:97): 0.0 when empty, else the deviations' sum over the count.
+# Returns the bits.
+#must_use
+fn bhv_mood_history_average_deviation(h: *BhvMoodHistory): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("average_deviation", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_mood_history_len(h);
+    if (n == 0) { return f32_from(0.0); }
+    var sum: f32 = _bhv_mood_history_sum(h, 0, n);
+    var nf: f32 = _bhv_of_int(n);
+    var r: f32 = sum / nf;
+    return r;
+}
+
+# Rust's `h.latest_state()` (mood/history.rs:108): the newest snapshot's state, or -1 (None) when empty.
+#must_use
+fn bhv_mood_history_latest_state(h: *BhvMoodHistory): i64 {
+    var n = bhv_mood_history_len(h);
+    if (n == 0) { return 0 - 1; }
+    var s: *BhvMoodSnapshot = bhv_mood_history_get(h, n - 1);
+    return s.state;
+}
+
+# Rust's `h.state_distribution()` (mood/history.rs:116): each state's count in first-seen order, then sorted by count,
+# descending, ties in first-seen order (a stable sort); the states into states and the counts into counts (room for
+# 12 each). Returns their number.
+fn bhv_mood_history_state_distribution(h: *BhvMoodHistory, states: *i64, counts: *i64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("state_distribution", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var m = 0;
+    var n = bhv_mood_history_len(h);
+    var k = 0;
+    while (k < n) {
+        var s: *BhvMoodSnapshot = bhv_mood_history_get(h, k);
+        var j = 0;
+        while (j < m && states[j] != s.state) { j = j + 1; }
+        if (j < m) {
+            counts[j] = counts[j] + 1;
+        } elif (m < BHV_MOOD_STATE_COUNT) {
+            states[m] = s.state;
+            counts[m] = 1;
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    # Insertion sort, stable: an entry moves left only past a strictly smaller count.
+    var i = 1;
+    while (i < m) {
+        var st = states[i];
+        var c = counts[i];
+        var p = i;
+        while (p > 0 && counts[p - 1] < c) {
+            states[p] = states[p - 1];
+            counts[p] = counts[p - 1];
+            p = p - 1;
+        }
+        states[p] = st;
+        counts[p] = c;
+        i = i + 1;
+    }
+    return m;
+}
+
+# Rust's `h.deviation_trend()` (mood/history.rs:136): 0.0 below two snapshots; else the newer half's average deviation
+# less the older half's, the older half the first `len / 2`. Returns the bits.
+#must_use
+fn bhv_mood_history_deviation_trend(h: *BhvMoodHistory): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("deviation_trend", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_mood_history_len(h);
+    if (n < 2) { return f32_from(0.0); }
+    var half = n / 2;
+    var first: f32 = _bhv_mood_history_sum(h, 0, half);
+    var second: f32 = _bhv_mood_history_sum(h, half, n);
+    var hf: f32 = _bhv_of_int(half);
+    var rf: f32 = _bhv_of_int(n - half);
+    var fa: f32 = first / hf;
+    var sa: f32 = second / rf;
+    var r: f32 = sa - fa;
+    return r;
+}
+
+# Rust's `h.volatility()` (mood/history.rs:154): 0.0 below two snapshots; else the sample standard deviation of the
+# deviations, each squared distance from the mean `powi(2)`, summed as `sum()` sums, over n − 1, then `sqrt`. Returns
+# the bits.
+#must_use
+fn bhv_mood_history_volatility(h: *BhvMoodHistory): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("volatility", 10);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_mood_history_len(h);
+    if (n < 2) { return f32_from(0.0); }
+    var mean: f32 = bhv_mood_history_average_deviation(h);
+    var arr: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var sum: f32 = -f32_from(0.0);
+    var i = h.head;
+    var k = 0;
+    while (k < n) {
+        var s: *BhvMoodSnapshot = _bhv_mood_snapshot_at(arr.data, i);
+        var d: f32 = s.deviation;
+        var x: f32 = d - mean;
+        var sq: f32 = _bhv_powi(x, 2);
+        sum = sum + sq;
+        i = i + 1;
+        if (i == arr.cap) { i = 0; }
+        k = k + 1;
+    }
+    var nf: f32 = _bhv_of_int(n - 1);
+    var v: f32 = sum / nf;
+    var r: f32 = _bhv_sqrt(v);
+    return r;
+}
+
+# Rust's `h.momentum()` (mood/history.rs:174): 0.0 below two snapshots; else the least-squares slope of deviation over
+# the index, its four sums accumulated from 0.0 in order; 0.0 when `|denom| < f32::EPSILON`. Returns the bits.
+#must_use
+fn bhv_mood_history_momentum(h: *BhvMoodHistory): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("momentum", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_mood_history_len(h);
+    if (n < 2) { return f32_from(0.0); }
+    var nf: f32 = _bhv_of_int(n);
+    var sx: f32 = f32_from(0.0);
+    var sy: f32 = f32_from(0.0);
+    var sxy: f32 = f32_from(0.0);
+    var sxx: f32 = f32_from(0.0);
+    var arr: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var i = h.head;
+    var k = 0;
+    while (k < n) {
+        var x: f32 = _bhv_of_int(k);
+        var s: *BhvMoodSnapshot = _bhv_mood_snapshot_at(arr.data, i);
+        var y: f32 = s.deviation;
+        sx = sx + x;
+        sy = sy + y;
+        sxy = sxy + x * y;
+        sxx = sxx + x * x;
+        i = i + 1;
+        if (i == arr.cap) { i = 0; }
+        k = k + 1;
+    }
+    var denom: f32 = nf * sxx - sx * sx;
+    var ad: f32 = _bhv_abs(denom);
+    var eps: f32 = BHV_CORE_EPSILON;
+    if (ad < eps) { return f32_from(0.0); }
+    var r: f32 = (nf * sxy - sx * sy) / denom;
+    return r;
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"mood":…,"state":"Calm","deviation":…,"timestamp":"…"}`. Appends to builder sb
+# as far as it allows; returns the whole length.
+fn bhv_mood_snapshot_to_json(sb, s: *BhvMoodSnapshot): i64 {
+    var w = _bhv_sb_fit(sb, "{\"mood\":", 8);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_mood_snapshot_mood_at(s));
+    w = w + _bhv_sb_fit(sb, ",\"state\":", 9);
+    w = w + bhv_mood_state_to_json(sb, s.state);
+    w = w + _bhv_sb_fit(sb, ",\"deviation\":", 13);
+    var d: f32 = s.deviation;
+    w = w + _bhv_jw_num(sb, d);
+    w = w + _bhv_sb_fit(sb, ",\"timestamp\":\"", 14);
+    w = w + bhv_time_write(sb, _bhv_mood_snapshot_timestamp_at(s));
+    return w + _bhv_sb_fit(sb, "\"}", 2);
+}
+
+# A MoodSnapshot node as serde's derive reads it (all four fields required): the mood as MoodVector reads it, the
+# state a unit MoodState, the deviation a number (the binary32 nearest it), the timestamp a string chrono reads. Into
+# *out: 1, or 0 with *out partly written.
+fn _bhv_jr_mood_snapshot(doc, v, out: *BhvMoodSnapshot): i64 {
+    var slots[32];
+    var sk[8];
+    var xb: f32[2];
+    var tp[8];
+    var tn[8];
+    if (_bhv_jr_struct(v, "mood\0state\0deviation\0timestamp\0", 4, &slots) == 0) { return 0; }
+    if (_bhv_jr_mood_vector(doc, load64(&slots), _bhv_mood_snapshot_mood_at(out)) == 0) { return 0; }
+    var sn = _bhv_mood_state_names();
+    if (_bhv_jr_unit(load64(&slots + 8), sn, BHV_MOOD_STATE_COUNT, &sk) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots + 24), &tp, &tn) == 0) { return 0; }
+    if (bhv_time_read(load64(&tp), load64(&tn), _bhv_mood_snapshot_timestamp_at(out)) == 0) { return 0; }
+    out.state = load64(&sk);
+    var d: f32 = xb[0];
+    out.deviation = d;
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<MoodSnapshot>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_mood_snapshot_from_json(text, len, out: *BhvMoodSnapshot): Result {
+    var doc[_BHV_JSON_DOC];
+    var tmp: BhvMoodSnapshot;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_mood_snapshot(&doc, _bhv_json_root(&doc), &tmp) == 0) {
+        e = BHV_ERR_DESERIALIZE;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    _bhv_copy_bytes(out, &tmp, sizeof(BhvMoodSnapshot));
+    return Ok(0);
+}
+
+# Rust's `serde_json::to_string(&h)`: `{"snapshots":[…],"capacity":N}`, oldest first, the capacity the usize's
+# unsigned decimal. Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_mood_history_to_json(sb, h: *BhvMoodHistory): i64 {
+    var w = _bhv_sb_fit(sb, "{\"snapshots\":[", 14);
+    var n = bhv_mood_history_len(h);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_mood_snapshot_to_json(sb, bhv_mood_history_get(h, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
+    w = w + _bhv_jw_u64(sb, h.capacity);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<MoodHistory>(text)` (`serde(from = "MoodHistoryRaw")`, mood/history.rs:36): both
+# fields required (by name, or the array `[snapshots, capacity]`), every snapshot read as MoodSnapshot reads it, the
+# capacity an integer in 0 … 2^64 − 1 (its i64 word; ADR 009 row 39); then `capacity.max(1)` and only the newest that
+# many kept. Ok(0) with *out a new history (written whole, never dropped first); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_mood_history_from_json(text, len, out: *BhvMoodHistory): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var cw[8];
+    var tmp: BhvMoodSnapshot;
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 1);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var sv = 0;
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "snapshots\0capacity\0", 2, &slots) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } else {
+            sv = load64(&slots);
+            if (sv == 0 || bayan_json_v_tag(sv) != JTAG_ARR) { e = BHV_ERR_DESERIALIZE; }
+        }
+        if (e == BHV_ERR_NONE && _bhv_jr_uint(load64(&slots + 8), 0 - 1, &cw) == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (e == BHV_ERR_NONE) {
+            bhv_mood_history_new(&h, load64(&cw));
+            var n = bayan_json_v_arr_len(sv);
+            # The newest `keep` are kept; every snapshot is read, as serde reads them all before `From` drops some.
+            var keep = n;
+            if (_bhv_usize_reached(n, h.capacity) == 1) { keep = h.capacity; }
+            var ha: *BhvArray = _bhv_mood_history_snapshots_at(&h);
+            if (_bhv_arr_reserve(ha, keep) != BHV_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
+            var k = 0;
+            while (e == BHV_ERR_NONE && k < n) {
+                if (_bhv_jr_mood_snapshot(&doc, bayan_json_v_arr_get(sv, k), &tmp) == 0) {
+                    e = BHV_ERR_DESERIALIZE;
+                } elif (k >= n - keep) {
+                    _bhv_copy_bytes(_bhv_mood_snapshot_at(ha.data, ha.len), &tmp, ha.stride);
+                    ha.len = ha.len + 1;
+                }
+                k = k + 1;
+            }
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_mood_history_drop(&h);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &h, sizeof(BhvMoodHistory));
+    return Ok(0);
+}
+
+# ── Plutchik's compound emotions (mood/plutchik.rs; M3 part 4) ──
+
+# Appends (compound c, intensity x) at index n of es and xs. Returns n + 1.
+fn _bhv_compound_put(es: *i64, xs: *f32, n: i64, c: i64, x: f32): i64 {
+    es[n] = c;
+    xs[n] = x;
+    return n + 1;
+}
+
+# Rust's `detect_compound_emotions(mood, threshold)` (mood/plutchik.rs:38): each compound whose two dimensions pass the
+# threshold (a negative dimension below `-threshold`), in the source's order, with the pair's average (a sum or
+# difference over 2.0); the compounds into es and the intensities into xs (room for 7 each). Returns their number.
+fn bhv_detect_compound_emotions(m: *BhvMoodVector, threshold: f32, es: *i64, xs: *f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("detect_compound_emotions", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t: f32 = threshold;
+    var nt: f32 = -threshold;
+    var two: f32 = f32_from(2.0);
+    var j: f32 = m.joy;
+    var a: f32 = m.arousal;
+    var d: f32 = m.dominance;
+    var tr: f32 = m.trust;
+    var i: f32 = m.interest;
+    var f: f32 = m.frustration;
+    var n = 0;
+    if (j > t && tr > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_LOVE, (j + tr) / two); }
+    if (j > t && i > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_OPTIMISM, (j + i) / two); }
+    if (tr > t && d < nt) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_SUBMISSION, (tr - d) / two); }
+    if (d < nt && a > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_AWE, (-d + a) / two); }
+    if (j < nt && f > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_REMORSE, (-j + f) / two); }
+    if (f > t && tr < nt) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_CONTEMPT, (f - tr) / two); }
+    if (f > t && i > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_AGGRESSIVENESS, (f + i) / two); }
+    return n;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -11352,4 +11932,43 @@ fn _bhv_emotional_state_last_updated_at(p): *BhvTime {
 #pure
 fn _bhv_emotional_state_active_causes_at(p): *BhvArray {
     return p + 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvTime);
+}
+
+# BhvMoodSnapshot: 52 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodSnapshot array at base.
+#must_use
+#pure
+fn _bhv_mood_snapshot_at(base, i): *BhvMoodSnapshot {
+    return base + i * sizeof(BhvMoodSnapshot);
+}
+
+# The address of `mood` (BhvMoodVector) in the BhvMoodSnapshot at p.
+#must_use
+#pure
+fn _bhv_mood_snapshot_mood_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `timestamp` (BhvTime) in the BhvMoodSnapshot at p.
+#must_use
+#pure
+fn _bhv_mood_snapshot_timestamp_at(p): *BhvTime {
+    return p + 8 + sizeof(BhvMoodVector) + sizeof(f32);
+}
+
+# BhvMoodHistory: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodHistory array at base.
+#must_use
+#pure
+fn _bhv_mood_history_at(base, i): *BhvMoodHistory {
+    return base + i * sizeof(BhvMoodHistory);
+}
+
+# The address of `snapshots` (BhvArray) in the BhvMoodHistory at p.
+#must_use
+#pure
+fn _bhv_mood_history_snapshots_at(p): *BhvArray {
+    return p + 0;
 }

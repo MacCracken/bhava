@@ -274,6 +274,62 @@ fn main(): i64 {
     assert_eq(q16_active_causes.cap, 108, "BhvEmotionalState.active_causes.cap through the helper");
     assert_eq(q16_active_causes.stride, 109, "BhvEmotionalState.active_causes.stride through the helper");
     assert_eq(_bhv_emotional_state_at(m16, 3), m16 + 3 * sizeof(BhvEmotionalState), "BhvEmotionalState record 3");
+    # BhvMoodSnapshot
+    assert_eq(sizeof(BhvMoodSnapshot), 8 + sizeof(BhvMoodVector) + sizeof(f32) + sizeof(BhvTime),
+      "sizeof(BhvMoodSnapshot)");
+    var m17 = alloc(sizeof(BhvMoodSnapshot) + 8);
+    var p17: *BhvMoodSnapshot = _bhv_mood_snapshot_at(m17, 0);
+    var v17_1: f32 = f32_from(1.5);
+    p17.mood.joy = v17_1;
+    var v17_2: f32 = f32_from(2.5);
+    p17.mood.arousal = v17_2;
+    var v17_3: f32 = f32_from(3.5);
+    p17.mood.dominance = v17_3;
+    var v17_4: f32 = f32_from(4.5);
+    p17.mood.trust = v17_4;
+    var v17_5: f32 = f32_from(5.5);
+    p17.mood.interest = v17_5;
+    var v17_6: f32 = f32_from(6.5);
+    p17.mood.frustration = v17_6;
+    p17.state = 97;
+    var v17_8: f32 = f32_from(8.5);
+    p17.deviation = v17_8;
+    p17.timestamp.secs = 99;
+    p17.timestamp.nanos = 100;
+    var q17_mood: *BhvMoodVector = _bhv_mood_snapshot_mood_at(m17);
+    var r17_1: f32 = q17_mood.joy;
+    assert_eq(_bhv_total_key(r17_1), _bhv_total_key(v17_1), "BhvMoodSnapshot.mood.joy through the helper");
+    var r17_2: f32 = q17_mood.arousal;
+    assert_eq(_bhv_total_key(r17_2), _bhv_total_key(v17_2), "BhvMoodSnapshot.mood.arousal through the helper");
+    var r17_3: f32 = q17_mood.dominance;
+    assert_eq(_bhv_total_key(r17_3), _bhv_total_key(v17_3), "BhvMoodSnapshot.mood.dominance through the helper");
+    var r17_4: f32 = q17_mood.trust;
+    assert_eq(_bhv_total_key(r17_4), _bhv_total_key(v17_4), "BhvMoodSnapshot.mood.trust through the helper");
+    var r17_5: f32 = q17_mood.interest;
+    assert_eq(_bhv_total_key(r17_5), _bhv_total_key(v17_5), "BhvMoodSnapshot.mood.interest through the helper");
+    var r17_6: f32 = q17_mood.frustration;
+    assert_eq(_bhv_total_key(r17_6), _bhv_total_key(v17_6),
+      "BhvMoodSnapshot.mood.frustration through the helper");
+    var q17_timestamp: *BhvTime = _bhv_mood_snapshot_timestamp_at(m17);
+    assert_eq(q17_timestamp.secs, 99, "BhvMoodSnapshot.timestamp.secs through the helper");
+    assert_eq(q17_timestamp.nanos, 100, "BhvMoodSnapshot.timestamp.nanos through the helper");
+    assert_eq(_bhv_mood_snapshot_at(m17, 3), m17 + 3 * sizeof(BhvMoodSnapshot), "BhvMoodSnapshot record 3");
+    # BhvMoodHistory
+    assert_eq(sizeof(BhvMoodHistory), 16 + sizeof(BhvArray), "sizeof(BhvMoodHistory)");
+    var m18 = alloc(sizeof(BhvMoodHistory) + 8);
+    var p18: *BhvMoodHistory = _bhv_mood_history_at(m18, 0);
+    p18.snapshots.data = 91;
+    p18.snapshots.len = 92;
+    p18.snapshots.cap = 93;
+    p18.snapshots.stride = 94;
+    p18.head = 95;
+    p18.capacity = 96;
+    var q18_snapshots: *BhvArray = _bhv_mood_history_snapshots_at(m18);
+    assert_eq(q18_snapshots.data, 91, "BhvMoodHistory.snapshots.data through the helper");
+    assert_eq(q18_snapshots.len, 92, "BhvMoodHistory.snapshots.len through the helper");
+    assert_eq(q18_snapshots.cap, 93, "BhvMoodHistory.snapshots.cap through the helper");
+    assert_eq(q18_snapshots.stride, 94, "BhvMoodHistory.snapshots.stride through the helper");
+    assert_eq(_bhv_mood_history_at(m18, 3), m18 + 3 * sizeof(BhvMoodHistory), "BhvMoodHistory record 3");
     return assert_summary();
 }
 

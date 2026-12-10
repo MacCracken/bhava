@@ -117,3 +117,42 @@ fn _bhv_emotional_state_last_updated_at(p): *BhvTime {
 fn _bhv_emotional_state_active_causes_at(p): *BhvArray {
     return p + 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvTime);
 }
+
+# BhvMoodSnapshot: 52 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodSnapshot array at base.
+#must_use
+#pure
+fn _bhv_mood_snapshot_at(base, i): *BhvMoodSnapshot {
+    return base + i * sizeof(BhvMoodSnapshot);
+}
+
+# The address of `mood` (BhvMoodVector) in the BhvMoodSnapshot at p.
+#must_use
+#pure
+fn _bhv_mood_snapshot_mood_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `timestamp` (BhvTime) in the BhvMoodSnapshot at p.
+#must_use
+#pure
+fn _bhv_mood_snapshot_timestamp_at(p): *BhvTime {
+    return p + 8 + sizeof(BhvMoodVector) + sizeof(f32);
+}
+
+# BhvMoodHistory: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMoodHistory array at base.
+#must_use
+#pure
+fn _bhv_mood_history_at(base, i): *BhvMoodHistory {
+    return base + i * sizeof(BhvMoodHistory);
+}
+
+# The address of `snapshots` (BhvArray) in the BhvMoodHistory at p.
+#must_use
+#pure
+fn _bhv_mood_history_snapshots_at(p): *BhvArray {
+    return p + 0;
+}

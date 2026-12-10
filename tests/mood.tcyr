@@ -31,11 +31,11 @@ include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
 var _md_hdr[3];
-var _md_buf: u8[512];
+var _md_buf: u8[4096];
 
 # An empty builder on the suite's buffer.
 fn _md_sb(): i64 {
-    return bhv_sb_on(&_md_hdr, &_md_buf, 512);
+    return bhv_sb_on(&_md_hdr, &_md_buf, 4096);
 }
 
 # 1 when `(a - b).abs() < tol`, as Rust's assertions write it.
@@ -1154,6 +1154,412 @@ fn state_owned(): i64 {
     return 0;
 }
 
+# ── MoodHistory and Plutchik (part 4) ──
+
+# Records the snapshot of state s into history h.
+fn _md_rec(h: *BhvMoodHistory, s: *BhvEmotionalState): i64 {
+    var sn: BhvMoodSnapshot;
+    bhv_emotional_state_snapshot(&sn, s);
+    return bhv_mood_history_record(h, &sn);
+}
+
+# rust src/mood/tests.rs: test_history_new, test_history_record, test_history_capacity, test_history_iter
+# rust src/mood/tests.rs: test_history_capacity_zero_becomes_one, test_history_latest_state, test_snapshot_fields
+fn history_basics(): i64 {
+    test_group("mood: test_history_new, _record, _capacity, _iter, _latest_state, test_snapshot_fields");
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 10);
+    assert_eq(bhv_mood_history_is_empty(&h) + (bhv_mood_history_len(&h) == 0), 2, "new: empty");
+    assert_eq(bhv_mood_history_latest_state(&h), 0 - 1, "latest_state: None");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    _md_rec(&h, &s);
+    assert_eq(bhv_mood_history_len(&h), 1, "one record");
+    assert_eq(bhv_mood_history_is_empty(&h), 0, "not empty");
+    assert_eq(bhv_mood_history_latest_state(&h), BHV_MOOD_STATE_CALM, "latest_state: Calm");
+    _md_rec(&h, &s);
+    var n = 0;
+    while (bhv_mood_history_get(&h, n) != 0) { n = n + 1; }
+    assert_eq(n, 2, "iter: two");
+    var c: BhvMoodHistory;
+    bhv_mood_history_new(&c, 3);
+    var k = 0;
+    while (k < 5) {
+        _md_rec(&c, &s);
+        k = k + 1;
+    }
+    assert_eq(bhv_mood_history_len(&c), 3, "capacity 3 keeps 3");
+    var z: BhvMoodHistory;
+    bhv_mood_history_new(&z, 0);
+    assert_eq(bhv_mood_history_is_empty(&z) + (z.capacity == 1), 2, "capacity 0 becomes 1");
+    var e: BhvEmotionalState;
+    bhv_emotional_state_new(&e);
+    bhv_emotional_state_stimulate(&e, BHV_EMOTION_JOY, f32_from(0.8));
+    var sn: BhvMoodSnapshot;
+    bhv_emotional_state_snapshot(&sn, &e);
+    var d: f32 = sn.deviation;
+    var sj: f32 = sn.mood.joy;
+    var ej: f32 = _md_es_get(&e, BHV_EMOTION_JOY);
+    assert_eq(sn.state, BHV_MOOD_STATE_EUPHORIC, "snapshot: Euphoric");
+    assert_eq(_md_lt(f32_from(0.0), d) + _md_is(sj, ej), 2, "its deviation above 0, its joy the state's");
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&c);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_history_average_deviation, test_history_average_deviation_empty
+# rust src/mood/tests.rs: test_history_state_distribution, test_history_state_distribution_empty
+# rust src/mood/tests.rs: audit_state_distribution_is_deterministic
+fn history_distribution(): i64 {
+    test_group("mood: average_deviation, state_distribution");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero: f32 = f32_from(0.0);
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 10);
+    var a0: f32 = bhv_mood_history_average_deviation(&h);
+    assert_eq(_md_near(a0, zero, eps), 1, "empty: average 0");
+    var st: i64[16];
+    var ct: i64[16];
+    assert_eq(bhv_mood_history_state_distribution(&h, &st, &ct), 0, "empty: no distribution");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    _md_rec(&h, &s);
+    var a1: f32 = bhv_mood_history_average_deviation(&h);
+    assert_eq(_md_near(a1, zero, eps), 1, "one calm record: average 0");
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    _md_rec(&h, &s);
+    assert_eq(bhv_mood_history_state_distribution(&h, &st, &ct), 2, "calm then euphoric: two states");
+    var g: BhvMoodHistory;
+    bhv_mood_history_new(&g, 10);
+    var calm: BhvEmotionalState;
+    bhv_emotional_state_new(&calm);
+    var joy: BhvEmotionalState;
+    bhv_emotional_state_new(&joy);
+    bhv_mood_vector_set(_bhv_emotional_state_mood_at(&joy), BHV_EMOTION_JOY, f32_from(0.9));
+    _md_rec(&g, &joy);
+    _md_rec(&g, &calm);
+    var m = bhv_mood_history_state_distribution(&g, &st, &ct);
+    assert_eq(m, 2, "two states");
+    assert_eq(st[0] * 100 + st[1], BHV_MOOD_STATE_EUPHORIC * 100 + BHV_MOOD_STATE_CALM, "ties keep first-seen order");
+    _md_rec(&g, &calm);
+    m = bhv_mood_history_state_distribution(&g, &st, &ct);
+    assert_eq(st[0] * 100 + ct[0], BHV_MOOD_STATE_CALM * 100 + 2, "Cyrius: the larger count first");
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&g);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_history_deviation_trend_stable, test_history_deviation_trend_escalating
+# rust src/mood/tests.rs: test_history_deviation_trend_two_snapshots, test_history_deviation_trend_calming
+# rust tests/integration.rs: test_trigger_classify_history_pipeline
+fn history_trend(): i64 {
+    test_group("mood: deviation_trend, the trigger-classify-history pipeline");
+    var zero: f32 = f32_from(0.0);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 10);
+    var k = 0;
+    while (k < 4) {
+        _md_rec(&h, &s);
+        k = k + 1;
+    }
+    var t0: f32 = bhv_mood_history_deviation_trend(&h);
+    assert_eq(_md_near(t0, zero, BHV_CORE_EPSILON), 1, "four calm: stable");
+    var u: BhvMoodHistory;
+    bhv_mood_history_new(&u, 10);
+    _md_rec(&u, &s);
+    _md_rec(&u, &s);
+    var f: BhvEmotionalState;
+    bhv_emotional_state_new(&f);
+    bhv_emotional_state_stimulate(&f, BHV_EMOTION_FRUSTRATION, f32_from(0.8));
+    _md_rec(&u, &f);
+    _md_rec(&u, &f);
+    var t1: f32 = bhv_mood_history_deviation_trend(&u);
+    assert_eq(_md_lt(zero, t1), 1, "calm then stimulated: escalating");
+    var two: BhvMoodHistory;
+    bhv_mood_history_new(&two, 10);
+    _md_rec(&two, &s);
+    var j: BhvEmotionalState;
+    bhv_emotional_state_new(&j);
+    bhv_emotional_state_stimulate(&j, BHV_EMOTION_JOY, f32_from(0.8));
+    _md_rec(&two, &j);
+    var t2: f32 = bhv_mood_history_deviation_trend(&two);
+    assert_eq(_md_lt(zero, t2), 1, "two snapshots: escalating");
+    var c: BhvMoodHistory;
+    bhv_mood_history_new(&c, 10);
+    var fr: BhvEmotionalState;
+    bhv_emotional_state_new(&fr);
+    bhv_emotional_state_stimulate(&fr, BHV_EMOTION_FRUSTRATION, f32_from(0.9));
+    _md_rec(&c, &fr);
+    _md_rec(&c, &fr);
+    _md_rec(&c, &s);
+    _md_rec(&c, &s);
+    var t3: f32 = bhv_mood_history_deviation_trend(&c);
+    assert_eq(_md_lt(t3, zero), 1, "stimulated then calm: calming");
+    var ps: BhvEmotionalState;
+    bhv_emotional_state_new(&ps);
+    var ph: BhvMoodHistory;
+    bhv_mood_history_new(&ph, 10);
+    _md_rec(&ph, &ps);
+    assert_eq(bhv_emotional_state_classify(&ps), BHV_MOOD_STATE_CALM, "pipeline: calm first");
+    var tr: BhvMoodTrigger;
+    bhv_trigger_praised(&tr);
+    bhv_emotional_state_apply_trigger(&ps, &tr);
+    _md_rec(&ph, &ps);
+    var ls = bhv_mood_history_latest_state(&ph);
+    var good = (ls == BHV_MOOD_STATE_CONTENT) + (ls == BHV_MOOD_STATE_EUPHORIC);
+    assert_eq(good, 1, "pipeline: praise leaves a positive state");
+    var t4: f32 = bhv_mood_history_deviation_trend(&ph);
+    assert_eq(_md_lt(zero, t4), 1, "pipeline: escalating");
+    bhv_mood_trigger_drop(&tr);
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&u);
+    bhv_mood_history_drop(&two);
+    bhv_mood_history_drop(&c);
+    bhv_mood_history_drop(&ph);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_volatility_stable, test_volatility_varying, test_momentum_escalating
+# rust src/mood/tests.rs: test_momentum_calming
+fn history_volatility(): i64 {
+    test_group("mood: volatility, momentum");
+    var zero: f32 = f32_from(0.0);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 10);
+    var k = 0;
+    while (k < 5) {
+        _md_rec(&h, &s);
+        k = k + 1;
+    }
+    var v0: f32 = bhv_mood_history_volatility(&h);
+    assert_eq(_md_lt(v0, f32_from(0.01)), 1, "five calm: volatility below 0.01");
+    var w: BhvMoodHistory;
+    bhv_mood_history_new(&w, 10);
+    var a: BhvEmotionalState;
+    bhv_emotional_state_new(&a);
+    _md_rec(&w, &a);
+    bhv_emotional_state_stimulate(&a, BHV_EMOTION_JOY, f32_from(0.8));
+    _md_rec(&w, &a);
+    var b: BhvEmotionalState;
+    bhv_emotional_state_new(&b);
+    _md_rec(&w, &b);
+    bhv_emotional_state_stimulate(&b, BHV_EMOTION_FRUSTRATION, f32_from(0.9));
+    _md_rec(&w, &b);
+    var v1: f32 = bhv_mood_history_volatility(&w);
+    assert_eq(_md_lt(f32_from(0.1), v1), 1, "swinging: volatility above 0.1");
+    var e: BhvMoodHistory;
+    bhv_mood_history_new(&e, 10);
+    var es: BhvEmotionalState;
+    bhv_emotional_state_new(&es);
+    k = 0;
+    while (k < 5) {
+        var kf: f32 = _bhv_of_int(k);
+        var x: f32 = f32_from(0.1) * (kf + f32_from(1.0));
+        bhv_emotional_state_stimulate(&es, BHV_EMOTION_JOY, x);
+        _md_rec(&e, &es);
+        k = k + 1;
+    }
+    var m0: f32 = bhv_mood_history_momentum(&e);
+    assert_eq(_md_lt(zero, m0), 1, "rising stimuli: momentum above 0");
+    var c: BhvMoodHistory;
+    bhv_mood_history_new(&c, 10);
+    var cs: BhvEmotionalState;
+    bhv_emotional_state_new(&cs);
+    bhv_emotional_state_stimulate(&cs, BHV_EMOTION_FRUSTRATION, f32_from(0.9));
+    _md_rec(&c, &cs);
+    k = 0;
+    while (k < 4) {
+        bhv_mood_vector_decay(_bhv_emotional_state_mood_at(&cs), f32_from(0.3));
+        _md_rec(&c, &cs);
+        k = k + 1;
+    }
+    var m1: f32 = bhv_mood_history_momentum(&c);
+    assert_eq(_md_lt(m1, zero), 1, "decaying: momentum below 0");
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&w);
+    bhv_mood_history_drop(&e);
+    bhv_mood_history_drop(&c);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_history_serde, audit_history_deserialize_enforces_capacity
+fn history_serde(): i64 {
+    test_group("mood: test_history_serde, audit_history_deserialize_enforces_capacity");
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 5);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    _md_rec(&h, &s);
+    var sb = _md_sb();
+    var n = bhv_mood_history_to_json(sb, &h);
+    var r: BhvMoodHistory;
+    var t, v = bhv_mood_history_from_json(load64(sb), n, &r);
+    assert_eq(is_ok(t) + (bhv_mood_history_len(&r) == 1), 2, "one snapshot reads back");
+    var k = 0;
+    while (k < 4) {
+        _md_rec(&h, &s);
+        k = k + 1;
+    }
+    sb = _md_sb();
+    n = bhv_mood_history_to_json(sb, &h);
+    # serde_json::Value's `v["capacity"] = 2`: the text's capacity digit, the byte before the closing brace.
+    store8(load64(sb) + n - 2, 50);
+    var q: BhvMoodHistory;
+    var t2, v2 = bhv_mood_history_from_json(load64(sb), n, &q);
+    assert_eq(is_ok(t2) + (bhv_mood_history_len(&q) == 2), 2, "capacity 2 on reading keeps the newest 2");
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&r);
+    bhv_mood_history_drop(&q);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_compound_love, test_compound_contempt, test_compound_none_neutral
+# rust src/mood/tests.rs: test_compound_display
+fn compound_emotions(): i64 {
+    test_group("mood: test_compound_love, _contempt, _none_neutral, _display");
+    var es: i64[8];
+    var xs: f32[8];
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.6));
+    var n = bhv_detect_compound_emotions(&m, f32_from(0.3), &es, &xs);
+    var love = 0;
+    var k = 0;
+    while (k < n) {
+        if (es[k] == BHV_COMPOUND_EMOTION_LOVE) { love = 1; }
+        k = k + 1;
+    }
+    assert_eq(love, 1, "joy 0.7 and trust 0.6: Love");
+    var c: BhvMoodVector;
+    bhv_mood_vector_neutral(&c);
+    bhv_mood_vector_set(&c, BHV_EMOTION_FRUSTRATION, f32_from(0.7));
+    bhv_mood_vector_set(&c, BHV_EMOTION_TRUST, f32_from(-0.6));
+    n = bhv_detect_compound_emotions(&c, f32_from(0.3), &es, &xs);
+    var contempt = 0;
+    k = 0;
+    while (k < n) {
+        if (es[k] == BHV_COMPOUND_EMOTION_CONTEMPT) { contempt = 1; }
+        k = k + 1;
+    }
+    assert_eq(contempt, 1, "frustration 0.7 and trust -0.6: Contempt");
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    assert_eq(bhv_detect_compound_emotions(&z, f32_from(0.3), &es, &xs), 0, "neutral: none");
+    var sb = _md_sb();
+    bhv_compound_emotion_display(sb, BHV_COMPOUND_EMOTION_LOVE);
+    assert_eq(_md_text(sb, "love"), 1, "Love displays \"love\"");
+    sb = _md_sb();
+    bhv_compound_emotion_display(sb, BHV_COMPOUND_EMOTION_AGGRESSIVENESS);
+    assert_eq(_md_text(sb, "aggressiveness"), 1, "Aggressiveness displays \"aggressiveness\"");
+    return 0;
+}
+
+# Cyrius: the ring (snapshots() as two runs once it wraps, in iter's order), a usize::MAX capacity (ADR 009 row 39)
+# written and read back, and the allocations failing cleanly.
+fn history_ring(): i64 {
+    test_group("mood: the history's ring, a usize::MAX capacity, failed allocations");
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 5);
+    var sn: BhvMoodSnapshot;
+    bhv_mood_vector_neutral(_bhv_mood_snapshot_mood_at(&sn));
+    sn.state = 0;
+    var tt: *BhvTime = _bhv_mood_snapshot_timestamp_at(&sn);
+    tt.secs = 0;
+    tt.nanos = 0;
+    var k = 0;
+    while (k < 13) {
+        var kf: f32 = _bhv_of_int(k);
+        sn.deviation = kf;
+        bhv_mood_history_record(&h, &sn);
+        k = k + 1;
+    }
+    var runs: i64[4];
+    var n = bhv_mood_history_snapshots(&h, &runs);
+    var order = 0;
+    var j = 0;
+    while (j < n) {
+        var p = runs[0] + j * sizeof(BhvMoodSnapshot);
+        if (j >= runs[1]) { p = runs[2] + (j - runs[1]) * sizeof(BhvMoodSnapshot); }
+        if (p != bhv_mood_history_get(&h, j)) { order = order + 1; }
+        j = j + 1;
+    }
+    assert_eq(n + runs[1] + runs[3], 10, "five kept, split over the two runs");
+    assert_eq(order, 0, "the two runs in iter's order");
+    var first: *BhvMoodSnapshot = bhv_mood_history_get(&h, 0);
+    var fd: f32 = first.deviation;
+    assert_eq(_md_is(fd, f32_from(8.0)), 1, "the oldest kept is the 9th recorded");
+    var u: BhvMoodHistory;
+    bhv_mood_history_new(&u, 0 - 1);
+    k = 0;
+    while (k < 40) {
+        bhv_mood_history_record(&u, &sn);
+        k = k + 1;
+    }
+    assert_eq(bhv_mood_history_len(&u), 40, "usize::MAX: unbounded");
+    var sb = _md_sb();
+    bhv_mood_history_drop(&u);
+    bhv_mood_history_new(&u, 0 - 1);
+    var w = bhv_mood_history_to_json(sb, &u);
+    assert_eq(_md_text(sb, "{\"snapshots\":[],\"capacity\":18446744073709551615}"), 1, "written as the usize");
+    var r: BhvMoodHistory;
+    var t, v = bhv_mood_history_from_json(load64(sb), w, &r);
+    assert_eq(is_ok(t) + (r.capacity == 0 - 1), 2, "and read back as its word");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var g: BhvMoodHistory;
+    bhv_mood_history_new(&g, 100);
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(bhv_mood_history_record(&g, &sn), BHV_ERR_OUT_OF_MEMORY, "record: out of memory");
+    _bhv_alloc_disarm();
+    assert_eq(bhv_mood_history_len(&g), 0, "and nothing recorded");
+    k = 0;
+    while (k < 8) {
+        bhv_mood_history_record(&g, &sn);
+        k = k + 1;
+    }
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(bhv_mood_history_record(&g, &sn), BHV_ERR_OUT_OF_MEMORY, "growing past 8: out of memory");
+    _bhv_alloc_disarm();
+    assert_eq(bhv_mood_history_len(&g), 8, "the eight kept");
+    var c: BhvMoodHistory;
+    c.capacity = 7;
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(bhv_mood_history_clone(&c, &g), BHV_ERR_OUT_OF_MEMORY, "clone: out of memory");
+    _bhv_alloc_disarm();
+    assert_eq(c.capacity, 7, "*out untouched");
+    bhv_mood_history_clone(&c, &g);
+    assert_eq(bhv_mood_history_len(&c), 8, "a clone holds the eight");
+    sb = _md_sb();
+    w = bhv_mood_history_to_json(sb, &g);
+    var other = 0;
+    k = 1;
+    while (k <= 12) {
+        var q: BhvMoodHistory;
+        _bhv_alloc_fail_at(k, 1);
+        var tq, vq = bhv_mood_history_from_json(load64(sb), w, &q);
+        _bhv_alloc_disarm();
+        if (is_ok(tq) == 1) {
+            bhv_mood_history_drop(&q);
+        } elif (vq != BHV_ERR_OUT_OF_MEMORY) {
+            other = other + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "from_json under failures: Ok or out of memory");
+    bhv_mood_history_drop(&g);
+    bhv_mood_history_drop(&c);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&r);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -1178,6 +1584,13 @@ fn main(): i64 {
     state_causes();
     state_serde();
     state_owned();
+    history_basics();
+    history_distribution();
+    history_trend();
+    history_volatility();
+    history_serde();
+    compound_emotions();
+    history_ring();
     return assert_summary();
 }
 

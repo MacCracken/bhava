@@ -1,8 +1,9 @@
 # bhava — the mood benchmarks: the twins of 2.1.0's `mood` group (benches/benchmarks.rs:69)
 # Stdlib auto-included via cyrius.cyml
 #
-# Part 1's five, `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`, and part 3's, `stimulate`,
-# `deviation`, `apply_decay`, `classify` and `apply_trigger`, each over 10^6 calls on 2.1.0's vectors and states. The
+# Part 1's five, `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`; part 3's, `stimulate`, `deviation`,
+# `apply_decay`, `classify` and `apply_trigger`; part 4's, `snapshot`, `history_record`, `history_deviation_trend` and
+# `compound_emotions`; each over 10^6 calls on 2.1.0's vectors and states. The
 # inputs are read from memory each call, as black_box hides them from the optimizer; docs/benchmarks-rust-v-cyrius.md
 # holds 2.1.0's recorded times beside these.
 
@@ -107,6 +108,91 @@ fn bench_state(name, which, s: *BhvEmotionalState, t: *BhvMoodTrigger, n: i64): 
     return 0;
 }
 
+# mood/snapshot, mood/history_record, mood/history_deviation_trend and mood/compound_emotions on 2.1.0's inputs:
+# history_record records one snapshot into a history of capacity 100 holding 99, the newest dropped again after each
+# call (criterion's iter_batched rebuilds the 99 outside the timing).
+fn bench_history(n: i64): i64 {
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    var sn: BhvMoodSnapshot;
+    var b = bench_new("mood/snapshot");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        bhv_emotional_state_snapshot(&sn, &s);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 100);
+    var c: BhvEmotionalState;
+    bhv_emotional_state_new(&c);
+    i = 0;
+    while (i < 99) {
+        bhv_emotional_state_snapshot(&sn, &c);
+        bhv_mood_history_record(&h, &sn);
+        i = i + 1;
+    }
+    var ha: *BhvArray = _bhv_mood_history_snapshots_at(&h);
+    var r = bench_new("mood/history_record");
+    bench_batch_start(r);
+    i = 0;
+    while (i < n) {
+        bhv_emotional_state_snapshot(&sn, &c);
+        bhv_mood_history_record(&h, &sn);
+        ha.len = 99;
+        i = i + 1;
+    }
+    bench_batch_stop(r, n);
+    bench_report(r);
+    var t: BhvMoodHistory;
+    bhv_mood_history_new(&t, 100);
+    var e: BhvEmotionalState;
+    bhv_emotional_state_new(&e);
+    i = 0;
+    while (i < 50) {
+        var fi: f32 = _bhv_of_int(i);
+        var x: f32 = f32_from(0.01) * fi;
+        bhv_emotional_state_stimulate(&e, BHV_EMOTION_JOY, x);
+        bhv_emotional_state_snapshot(&sn, &e);
+        bhv_mood_history_record(&t, &sn);
+        i = i + 1;
+    }
+    var d = bench_new("mood/history_deviation_trend");
+    bench_batch_start(d);
+    i = 0;
+    while (i < n) {
+        var tr: f32 = bhv_mood_history_deviation_trend(&t);
+        _mb_sink = tr;
+        i = i + 1;
+    }
+    bench_batch_stop(d, n);
+    bench_report(d);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.6));
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    var es: i64[8];
+    var xs: f32[8];
+    var th: f32 = 0.2;
+    var ce = bench_new("mood/compound_emotions");
+    bench_batch_start(ce);
+    i = 0;
+    while (i < n) {
+        _mb_sink = bhv_detect_compound_emotions(&m, th, &es, &xs);
+        i = i + 1;
+    }
+    bench_batch_stop(ce, n);
+    bench_report(ce);
+    bhv_mood_history_drop(&h);
+    bhv_mood_history_drop(&t);
+    return 0;
+}
+
 # Runs the twins on 2.1.0's vectors.
 fn main(): i64 {
     alloc_init();
@@ -152,6 +238,7 @@ fn main(): i64 {
     bhv_emotional_state_stimulate(&st, BHV_EMOTION_JOY, f32_from(0.2));
     bench_state("mood/apply_trigger", 4, &st, &tr, n);
     bhv_mood_trigger_drop(&tr);
+    bench_history(n);
     return 0;
 }
 

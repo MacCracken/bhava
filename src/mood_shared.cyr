@@ -296,3 +296,75 @@ fn bhv_active_cause_from_json(text, len, out: *BhvActiveCause): Result {
 fn bhv_active_cause_drop(c: *BhvActiveCause): i64 {
     return _bhv_active_cause_drop(c);
 }
+
+# ── CompoundEmotion (mood/plutchik.rs; M3 part 4) ──
+
+enum BhvCompoundEmotion {
+    BHV_COMPOUND_EMOTION_LOVE = 0;
+    BHV_COMPOUND_EMOTION_OPTIMISM = 1;
+    BHV_COMPOUND_EMOTION_SUBMISSION = 2;
+    BHV_COMPOUND_EMOTION_AWE = 3;
+    BHV_COMPOUND_EMOTION_REMORSE = 4;
+    BHV_COMPOUND_EMOTION_CONTEMPT = 5;
+    BHV_COMPOUND_EMOTION_AGGRESSIVENESS = 6;
+}
+
+# The number of CompoundEmotion members.
+const BHV_COMPOUND_EMOTION_COUNT = 7;
+
+#must_use
+fn _bhv_compound_emotion_names(): i64 {
+    return "Love\0Optimism\0Submission\0Awe\0Remorse\0Contempt\0Aggressiveness\0";
+}
+
+# Rust's Display of a CompoundEmotion (mood/plutchik.rs:19, a hand-written impl) as a C string; 0 for a value that is
+# no member.
+#must_use
+fn bhv_compound_emotion_str(c): i64 {
+    match c {
+        BHV_COMPOUND_EMOTION_LOVE => { return "love"; }
+        BHV_COMPOUND_EMOTION_OPTIMISM => { return "optimism"; }
+        BHV_COMPOUND_EMOTION_SUBMISSION => { return "submission"; }
+        BHV_COMPOUND_EMOTION_AWE => { return "awe"; }
+        BHV_COMPOUND_EMOTION_REMORSE => { return "remorse"; }
+        BHV_COMPOUND_EMOTION_CONTEMPT => { return "contempt"; }
+        BHV_COMPOUND_EMOTION_AGGRESSIVENESS => { return "aggressiveness"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a CompoundEmotion to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_compound_emotion_display(sb, c): i64 {
+    var s = bhv_compound_emotion_str(c);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_compound_emotion_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_compound_emotion_to_json(sb, c): i64 {
+    return _bhv_jw_variant(sb, _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT, c);
+}
+
+# Rust's `serde_json::from_str::<CompoundEmotion>(text)`: as bhv_emotion_from_json, over CompoundEmotion's names.
+fn bhv_compound_emotion_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT);
+}
+
+# ── usize (ADR 009 row 39) ──
+
+# 1 when the count n (0 … 2^63 − 1) is at least the usize whose i64 word is cap, compared unsigned: a negative word is
+# a usize at or past 2^63, which no count reaches. Else 0.
+#must_use
+fn _bhv_usize_reached(n, cap): i64 {
+    if (cap < 0) { return 0; }
+    if (n >= cap) { return 1; }
+    return 0;
+}

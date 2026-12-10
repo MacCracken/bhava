@@ -2729,6 +2729,7 @@ def mood_rows():
         m.row("MoodVector::from_json", "A", [g.sb(d)], out, "MoodVectorRaw, then sanitize_dim per field")
     mood_trigger_rows(m, emos)
     mood_state_rows(m, emos, states)
+    mood_history_rows(m, emos, states)
     return m
 
 
@@ -3144,6 +3145,282 @@ def mood_state_rows(m, emos, states_names):
         except JsonRefused:
             out = [g.NONE]
         m.row("ActiveCause::from_json", "A", [g.s(d)], out)
+
+
+# ── mood: history.rs and plutchik.rs (M3 part 4) ──
+
+U64 = 1 << 64
+# CompoundEmotion's Display (mood/plutchik.rs:19–32, a hand-written impl), transcribed.
+COMPOUND_DISPLAY = {"Love": "love", "Optimism": "optimism", "Submission": "submission", "Awe": "awe",
+                    "Remorse": "remorse", "Contempt": "contempt", "Aggressiveness": "aggressiveness"}
+
+
+def es_snapshot(st):
+    """`snapshot()` (mood/types.rs:434): the mood, `classify()`, `deviation()` and `last_updated`, as (mood, state
+    name, deviation, (secs, nanos))."""
+    mood, base, _, last, _ = st
+    return (list(mood), es_classify(mood), es_deviation(mood, base), last)
+
+
+def hist_record(snaps, cap, snap):
+    """`record` (mood/history.rs:62): while the length is at least `capacity.max(1)` the oldest is dropped; then the
+    snapshot is appended. `cap` is the usize, 0 … 2^64 − 1 (ADR 009 row 39)."""
+    out = list(snaps)
+    while len(out) >= max(cap, 1):
+        out.pop(0)
+    out.append(snap)
+    return out
+
+
+def hist_average(devs):
+    """`average_deviation` (mood/history.rs:97): 0.0 when empty, else the deviations summed as `sum()` sums (from
+    −0.0) over `len() as f32`."""
+    if not devs:
+        return 0.0
+    return T32.rnd(rsum32(devs) / T32.rnd(float(len(devs))))
+
+
+def hist_distribution(states):
+    """`state_distribution` (mood/history.rs:116): each state's count in first-seen order, then a stable sort by
+    count, descending (`sort_by_key(Reverse(n))`), so ties keep first-seen order."""
+    dist = []
+    for s in states:
+        for d in dist:
+            if d[0] == s:
+                d[1] += 1
+                break
+        else:
+            dist.append([s, 1])
+    return sorted(dist, key=lambda d: -d[1])
+
+
+def hist_trend(devs):
+    """`deviation_trend` (mood/history.rs:136): 0.0 below two; else the second half's average less the first's, the
+    halves `len / 2` and the rest, each summed as `sum()` sums."""
+    n = len(devs)
+    if n < 2:
+        return 0.0
+    R, half = T32.rnd, n // 2
+    fa = R(rsum32(devs[:half]) / R(float(half)))
+    sa = R(rsum32(devs[half:]) / R(float(n - half)))
+    return R(sa - fa)
+
+
+def hist_volatility(devs):
+    """`volatility` (mood/history.rs:154): 0.0 below two; else the deviations' squared distances from the mean
+    (`powi(2)`, one product) summed as `sum()` sums, over `n - 1`, then `sqrt`."""
+    n = len(devs)
+    if n < 2:
+        return 0.0
+    R = T32.rnd
+    mean = hist_average(devs)
+    sq = []
+    for d in devs:
+        x = R(d - mean)
+        sq.append(R(x * x))
+    return rsqrt(T32, R(rsum32(sq) / R(float(n - 1))))
+
+
+def hist_momentum(devs):
+    """`momentum` (mood/history.rs:174): the least-squares slope of deviation over index, the four sums accumulated
+    from 0.0 with `+=` in order; 0.0 below two or when `|denom| < f32::EPSILON`."""
+    n = len(devs)
+    if n < 2:
+        return 0.0
+    R = T32.rnd
+    nf = R(float(n))
+    sx = sy = sxy = sxx = 0.0
+    for i, y in enumerate(devs):
+        x = R(float(i))
+        sx = R(sx + x)
+        sy = R(sy + y)
+        sxy = R(sxy + R(x * y))
+        sxx = R(sxx + R(x * x))
+    denom = R(R(nf * sxx) - R(sx * sx))
+    if abs(denom) < F32_EPSILON:
+        return 0.0
+    return R(R(R(nf * sxy) - R(sx * sy)) / denom)
+
+
+def snap_json(s):
+    """serde_json's text of a MoodSnapshot: `mood`, `state` (its variant's name), `deviation`, `timestamp`."""
+    mood, state, dev, ts = s
+    return ('{"mood":' + mood_json(mood) + ',"state":"' + state + '","deviation":' + json_ref.f32_text(T32.bits(dev))
+            + ',"timestamp":"' + rfc3339_ref.write(*ts) + '"}')
+
+
+def hist_json(snaps, cap):
+    """serde_json's text of a MoodHistory: `snapshots` (front to back) and `capacity`, the usize's decimal."""
+    return '{"snapshots":[' + ",".join(snap_json(s) for s in snaps) + '],"capacity":' + str(cap) + "}"
+
+
+def json_snapshot_value(v, states):
+    """A MoodSnapshot from a parsed value: all four fields required; the mood as MoodVector reads it, the state a
+    unit MoodState, the deviation a number (the nearest binary32), the timestamp a string chrono reads."""
+    mood, state, dev, ts = json_struct_value(v, ["mood", "state", "deviation", "timestamp"])
+    mood = json_mood_value(mood)
+    st = states[json_unit(state, states)]
+    if not (isinstance(dev, tuple) and dev[0] == "num"):
+        raise JsonRefused("a deviation that is no number")
+    if not isinstance(ts, str):
+        raise JsonRefused("a time that is no string")
+    r = rfc3339_ref.read(ts)
+    if isinstance(r, rfc3339_ref.ParseError):
+        raise JsonRefused("a time chrono refuses")
+    return (mood, st, g.from_bits32(nearest_bits(dev[1], 32)), r)
+
+
+def json_history(b, states):
+    """serde's reading of a MoodHistory (`serde(from = "MoodHistoryRaw")`): both fields required, `snapshots` an array
+    of MoodSnapshot, `capacity` a JSON integer in 0 … 2^64 − 1 (serde_json's usize); then `capacity.max(1)` and the
+    oldest dropped past it. (snapshots, capacity), or JsonRefused."""
+    snaps, cap = json_struct_value(json_doc(b), ["snapshots", "capacity"])
+    if not isinstance(snaps, list):
+        raise JsonRefused("snapshots that are no array")
+    out = [json_snapshot_value(s, states) for s in snaps]
+    if not (isinstance(cap, tuple) and cap[0] == "num" and re.fullmatch(r"(0|[1-9][0-9]*)", cap[1])):
+        raise JsonRefused("a capacity that is no unsigned integer")
+    c = int(cap[1])
+    if c >= U64:
+        raise JsonRefused("a capacity past usize")
+    c = max(c, 1)
+    while len(out) > c:
+        out.pop(0)
+    return out, c
+
+
+def compounds(m, t):
+    """`detect_compound_emotions(mood, threshold)` (mood/plutchik.rs:38): each pair test in the source's order, each
+    intensity one binary32 sum or difference over 2.0."""
+    R = T32.rnd
+    j, a, d, tr, i, f = m
+    nt = -t
+    out = []
+    if j > t and tr > t:
+        out.append(("Love", R(R(j + tr) / 2.0)))
+    if j > t and i > t:
+        out.append(("Optimism", R(R(j + i) / 2.0)))
+    if tr > t and d < nt:
+        out.append(("Submission", R(R(tr - d) / 2.0)))
+    if d < nt and a > t:
+        out.append(("Awe", R(R(-d + a) / 2.0)))
+    if j < nt and f > t:
+        out.append(("Remorse", R(R(-j + f) / 2.0)))
+    if f > t and tr < nt:
+        out.append(("Contempt", R(R(f - tr) / 2.0)))
+    if f > t and i > t:
+        out.append(("Aggressiveness", R(R(f + i) / 2.0)))
+    return out
+
+
+def word(c):
+    """The i64 word of a usize: its value, or less 2^64 at or past 2^63 (ADR 009 row 39)."""
+    return c - U64 if c >= 1 << 63 else c
+
+
+def mood_history_rows(m, emos, states):
+    """history.rs and plutchik.rs: `EmotionalState::snapshot`; MoodHistory's `record` (its contents after a run of
+    records), `average_deviation`, `latest_state`, `state_distribution`, `deviation_trend`, `volatility` and `momentum`
+    over runs at every kind of capacity (0, 1, small, `usize::MAX`) and deviations of every kind (a history's tokens:
+    its capacity's word, then each recorded snapshot's state and deviation); the JSON of a snapshot and a history both
+    ways; CompoundEmotion's Display, JSON and `==`, and `detect_compound_emotions`."""
+    rng = Rng(SEED + 1800)
+    R = T32.rnd
+    for st in es_states(rng, 60):
+        mood, sname, dev, ts = es_snapshot(st)
+        m.row("EmotionalState::snapshot", "A", [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
+              g.i(st[3][1])], [T32.tok(x) for x in mood] + [g.e("MoodState", sname), T32.tok(dev), g.i(ts[0]),
+              g.i(ts[1])])
+    caps = [0, 1, 2, 3, 5, 10, 100, U64 - 1, 1 << 63, 7]
+    devs_pool = list(T32.specials()) + [R(x) for x in (0.1, 0.25, 0.5, 0.75, 1.5, 0.3, 0.7)]
+    for k in range(160):
+        cap = caps[k % len(caps)]
+        n = rng.int(0, 24)
+        recs = []
+        for _ in range(n):
+            d = devs_pool[rng.int(0, len(devs_pool) - 1)] if rng.unit() < 0.25 else R(rng.uniform(0.0, 1.8))
+            recs.append((rng.int(0, 11), d))
+        snaps = []
+        for s, d in recs:
+            snaps = hist_record(snaps, cap, (s, d))
+        ins = [g.i(word(cap))] + [t for s, d in recs for t in (g.i(s), T32.tok(d))]
+        dv = [d for _, d in snaps]
+        m.row("MoodHistory::record", "A", ins, [g.v(len(snaps))] + [t for s, d in snaps
+                                                                    for t in (g.e("MoodState", states[s]), T32.tok(d))])
+        m.row("MoodHistory::average_deviation", "A", ins, [T32.tok(hist_average(dv))])
+        m.row("MoodHistory::latest_state", "A", ins, [g.NONE if not snaps else g.e("MoodState", states[snaps[-1][0]])])
+        dist = hist_distribution([s for s, _ in snaps])
+        m.row("MoodHistory::state_distribution", "A", ins,
+              [g.v(len(dist))] + [t for s, c in dist for t in (g.e("MoodState", states[s]), g.i(c))])
+        m.row("MoodHistory::deviation_trend", "A", ins, [T32.tok(hist_trend(dv))])
+        m.row("MoodHistory::volatility", "A", ins, [T32.tok(hist_volatility(dv))])
+        m.row("MoodHistory::momentum", "A", ins, [T32.tok(hist_momentum(dv))])
+
+    def snap_toks(s):
+        mood, sname, dev, ts = s
+        return [T32.tok(x) for x in mood] + [g.e("MoodState", sname), T32.tok(dev), g.i(ts[0]), g.i(ts[1])]
+    snaps_all = [es_snapshot(st) for st in es_states(rng, 30)]
+    snaps_fin = [s for s in snaps_all if s[2] == s[2] and not math.isinf(s[2])
+                 and all(x == x and not math.isinf(x) for x in s[0])]
+    for s in snaps_all[:20]:
+        m.row("MoodSnapshot::to_json", "A", [T32.tok(x) for x in s[0]] + [g.i(states.index(s[1])), T32.tok(s[2]),
+              g.i(s[3][0]), g.i(s[3][1])], [g.s(snap_json(s))])
+    docs = []
+    for k in range(12):
+        cap = caps[k % len(caps)]
+        sel = snaps_fin[k % 5: k % 5 + k % 7]
+        docs.append(hist_json(sel, cap))
+    one = snap_json(snaps_fin[0])
+    docs += ['{"capacity":2,"snapshots":[' + one + "," + one + "," + one + "]}", '[[' + one + '],3]',
+             '{"snapshots":[],"capacity":0}', '{"snapshots":[' + one + '],"capacity":18446744073709551615}',
+             '{"snapshots":[],"capacity":18446744073709551616}', '{"snapshots":[],"capacity":-1}',
+             '{"snapshots":[],"capacity":1.0}', '{"snapshots":[],"capacity":"3"}', '{"snapshots":[]}',
+             '{"capacity":3}', '{"snapshots":null,"capacity":3}', '{"snapshots":[{}],"capacity":3}',
+             '{"snapshots":[' + one.replace('"state":"', '"state":"x') + '],"capacity":3}',
+             '{"snapshots":[' + one.replace('"timestamp":"', '"timestamp":"x') + '],"capacity":3}',
+             '{"snapshots":[' + one + '],"capacity":3,"x":[1]}', '[[],1,2]', "[]", "{}", "null", ""]
+    for d in docs:
+        try:
+            snaps, cap = json_history(d.encode(), states)
+            out = [g.i(word(cap)), g.v(len(snaps))] + [t for s in snaps for t in snap_toks(s)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("MoodHistory::from_json", "A", [g.s(d)], out)
+    for k in range(10):
+        cap = caps[k % len(caps)]
+        sel = snaps_all[k:k + k % 6]
+        ins = [g.i(word(cap))] + [t for s in sel for t in [T32.tok(x) for x in s[0]] + [g.i(states.index(s[1])),
+                                  T32.tok(s[2]), g.i(s[3][0]), g.i(s[3][1])]]
+        kept = []
+        for s in sel:
+            kept = hist_record(kept, cap, s)
+        m.row("MoodHistory::to_json", "A", ins, [g.s(hist_json(kept, max(cap, 1)))], "MoodHistory::new(capacity), then record")
+    for s in snaps_fin[:10]:
+        try:
+            out = snap_toks(json_snapshot_value(json_doc(snap_json(s).encode()), states))
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("MoodSnapshot::from_json", "A", [g.s(snap_json(s))], out)
+    cps = enum_variants("mood/plutchik", "CompoundEmotion")
+    if sorted(cps) != sorted(COMPOUND_DISPLAY):
+        raise SystemExit("gen: COMPOUND_DISPLAY does not match the spec's CompoundEmotion")
+    for i, c in enumerate(cps):
+        m.row("CompoundEmotion::to_string", "A", [g.i(i)], [g.s(COMPOUND_DISPLAY[c])], f"CompoundEmotion::{c}")
+        m.row("CompoundEmotion::to_json", "A", [g.i(i)], [g.s(f'"{c}"')], f"CompoundEmotion::{c}")
+        for j in range(len(cps)):
+            m.row("CompoundEmotion::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(cps):
+        try:
+            out = [g.e("CompoundEmotion", cps[json_unit(json_doc(d), cps)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("CompoundEmotion::from_json", "A", [g.sb(d)], out)
+    ts_ = list(T32.specials()) + [R(x) for x in (0.2, 0.3, 0.5, 0.6, 0.7, -0.2, 0.0999999)]
+    for k, v in enumerate(mood_vectors(rng, 150)):
+        for t_ in ts_[k % 4::4]:
+            out = compounds(v, t_)
+            m.row("detect_compound_emotions", "A", [T32.tok(x) for x in v] + [T32.tok(t_)],
+                  [g.v(len(out))] + [x for c, val in out for x in (g.e("CompoundEmotion", c), T32.tok(val))])
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

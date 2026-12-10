@@ -36,8 +36,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10 (469ff92) |
 | M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10 |
 | M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10 |
-| M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10, uncommitted at this writing |
-| M3 parts 4–5: history, memory, Plutchik; baselines, contagion, damping, the mood prompt | — |
+| M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10 |
+| M3 part 4: `MoodSnapshot`, `MoodHistory`, Plutchik's compounds; ADR 009 row 39 (usize) | done 2026-12-10, uncommitted at this writing |
+| M3 part 5: the memory bank, contagion, damping | — |
+| M3 part 6: the baselines, the mood prompt; M3 done | — |
 | M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -713,6 +715,13 @@ documents in all three forms among them); 246 Rust tests ported, 74 later; 10 of
 golden rows and are tested by structure (ADR 014 Time 6). Next: part 4, `MoodSnapshot` and `MoodHistory`
 (with `snapshot`), the memory bank and Plutchik's compounds; then part 5, the baselines, contagion, damping and the
 mood prompt, which ends M3.
+
+**M3 part 4 is done (2026-12-10):** the history, the snapshot and Plutchik's compounds. 210,892 rows (mood 14,890);
+273 Rust tests ported, 47 later; 14 of mood's 23 bench twins. **Open for the maintainer:** ADR 009 row 39, the rule
+plan §8 asked M3 to choose for a `usize`: the port reads the i64 word unsigned (−1 is `usize::MAX`; comparisons with a
+capacity unsigned; JSON over the whole u64 range), exact for every value, where sharira and jantu saturate and bodh
+refuses. M3 now runs to part 6: part 5 the memory bank (its eviction by `total_cmp`'s minimum and its congruent recall,
+a stable sort on `total_cmp`), contagion and damping; part 6 the baselines and the mood prompt.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

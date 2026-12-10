@@ -164,19 +164,24 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/apply_decay` | 50.8 | 334 | — |
 | `mood/classify` | 8.53 | 55 | — |
 | `mood/apply_trigger` | 1,446 | 1,827 | — |
-| `mood/snapshot` | 16.2 | — | — |
+| `mood/snapshot` | 16.2 | 112 | — |
 | `mood/mood_trait_influence` | 3.83 | — | — |
-| `mood/history_record` | 81.7 | — | — |
-| `mood/history_deviation_trend` | 50.9 | — | — |
+| `mood/history_record` | 81.7 | 149 | — |
+| `mood/history_deviation_trend` | 50.9 | 276 | — |
 | `mood/derive_baseline` | 67.0 | — | — |
 | `mood/compose_mood_prompt` | 277 | — | — |
 | `mood/mood_tone_guide` | 1.08 | — | — |
 | `mood/action_tendency` | 6.58 | — | — |
 | `mood/contagion` | 11.0 | — | — |
-| `mood/compound_emotions` | 26.6 | — | — |
+| `mood/compound_emotions` | 26.6 | 24 | — |
 | `mood/damped_step` | 8.70 | — | — |
 | `mood/memory_recall` | 58.9 | — | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+
+*M3 part 4 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: `snapshot` is `classify` and
+`deviation` (55 and 35 ns) and the copies; `history_record` takes a snapshot and records it into 99 of 100, the newest
+dropped again each call where criterion rebuilds the history outside the timing; `history_deviation_trend` walks the
+ring with a wrapping index (603 ns through `get` and a division per snapshot); `compound_emotions` is under Rust's.*
 
 *M3 part 3 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF, 10^6 calls: `stimulate` and
 `apply_trigger` read the wall clock each call, as Rust's do; `apply_decay` (`now` 5 minutes on, the mood and clock

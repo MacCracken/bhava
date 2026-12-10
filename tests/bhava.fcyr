@@ -13,7 +13,8 @@
 # description or none, and 15 members, and read back the same from its own to_markdown; and the OceanScores reader.
 # M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN; part 2: the
 # MoodTrigger reader, whose accepted trigger must read back from its own text; part 3: the EmotionalState and
-# ActiveCause readers. Sentiment text joins at M4 and the store at M9.
+# ActiveCause readers; part 4: the MoodHistory, MoodSnapshot and CompoundEmotion readers. Sentiment text joins at M4
+# and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -47,6 +48,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds8 = "{\"snapshots\":[{\"mood\":[0.5,0,0,0,0,0],\"state\":\"Content\",\"deviation\":0.5,\"timestamp\":\"2026-12-10T12:00:00Z\"}],\"capacity\":2}\0";  #skip-lint
 var _fz_seeds7 = "{\"mood\":{\"joy\":0.5,\"arousal\":0,\"dominance\":0,\"trust\":0,\"interest\":0,\"frustration\":0},\"baseline\":[0,0,0,0,0,0],\"decay_half_life_secs\":300.0,\"last_updated\":\"2026-12-10T12:00:00.5Z\",\"active_causes\":[{\"id\":\"c\",\"emotions\":[\"Joy\"]}]}\0";  #skip-lint
 var _fz_seeds6 = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0,\"interest\":1e39,\"frustration\":-0}\0{\"name\":\"praised\",\"responses\":[[\"Joy\",0.4],[{\"Trust\":null},0.1]]}\0";  #skip-lint
 var _fz_seeds5 = "# Bot\n\nA bot\n\n## Traits\n\n| Trait | Level | Name |\n|---|---|---|\n| humor | highest | c |\n| warmth | low | x |\n\0{\"openness\":0.5,\"conscientiousness\":-0.3,\"extraversion\":0.7,\"agreeableness\":0.2,\"neuroticism\":-0.4}\0";  #skip-lint
@@ -283,6 +285,60 @@ fn fz_state(data, len): i64 {
     return 0;
 }
 
+# The MoodHistory, MoodSnapshot and CompoundEmotion readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out
+# untouched on an Err; an accepted history's capacity is no 0 and its length within it (ADR 009 row 39), its
+# snapshots' states members and moods in [-1, 1], and its own text reads back to the same length and capacity (a
+# snapshot with a non-finite deviation excepted: serde_json writes it as `null`).
+fn fz_history(data, len): i64 {
+    var t1, v1 = bhv_compound_emotion_from_json(data, len);
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t1) == 1 && bhv_compound_emotion_str(v1) == 0) { fz_fail("an accepted CompoundEmotion is no member"); }
+    var sn: BhvMoodSnapshot;
+    sn.state = 77;
+    var t2, v2 = bhv_mood_snapshot_from_json(data, len, &sn);
+    if (is_ok(t2) == 0) {
+        if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (sn.state != 77) { fz_fail("a refused read changed *out"); }
+    } elif (bhv_mood_state_str(sn.state) == 0) {
+        fz_fail("an accepted snapshot's state is no member");
+    }
+    var h: BhvMoodHistory;
+    h.capacity = 77;
+    var t3, v3 = bhv_mood_history_from_json(data, len, &h);
+    if (is_ok(t3) == 0) {
+        if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (h.capacity != 77) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    var n = bhv_mood_history_len(&h);
+    if (h.capacity == 0 || _bhv_usize_reached(n, h.capacity) == 1 && n != h.capacity) {
+        fz_fail("an accepted history's length passes its capacity");
+    }
+    var finite = 1;
+    var k = 0;
+    while (k < n) {
+        var s: *BhvMoodSnapshot = bhv_mood_history_get(&h, k);
+        if (bhv_mood_state_str(s.state) == 0) { fz_fail("an accepted history holds a state that is no member"); }
+        var d: f32 = s.deviation;
+        if (_bhv_is_nan(d) == 1 || d - d != f32_from(0.0)) { finite = 0; }
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var w = bhv_mood_history_to_json(sb, &h);
+    if (w > 4096) {
+        fz_fail("a history's text outgrew the harness's buffer");
+    } elif (finite == 1) {
+        var q: BhvMoodHistory;
+        var t4, v4 = bhv_mood_history_from_json(&_fz_md, w, &q);
+        if (is_ok(t4) == 0 || bhv_mood_history_len(&q) != n || q.capacity != h.capacity) {
+            fz_fail("a history reads back changed");
+        }
+        if (is_ok(t4) == 1) { bhv_mood_history_drop(&q); }
+    }
+    bhv_mood_history_drop(&h);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -345,6 +401,7 @@ fn fz_mood(data, len): i64 {
     }
     fz_trigger(data, len);
     fz_state(data, len);
+    fz_history(data, len);
     var lo: f32 = f32_from(-1.0);
     var hi: f32 = f32_from(1.0);
     var f: *f32 = &m;
@@ -421,10 +478,13 @@ fn fz_markdown(data, len): i64 {
 }
 
 # Copies seed k (of the six NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
-# 2 in _fz_seeds5, 2 in _fz_seeds6, then 1 in _fz_seeds7) into _fz_in; returns its length.
+# 2 in _fz_seeds5, 2 in _fz_seeds6, 1 in _fz_seeds7, then 1 in _fz_seeds8) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 20) {
+    if (k >= 21) {
+        p = _fz_seeds8;
+        k = k - 21;
+    } elif (k >= 20) {
         p = _fz_seeds7;
         k = k - 20;
     } elif (k >= 18) {
@@ -468,7 +528,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(21));
+            n = fz_seed(fz_below(22));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);
