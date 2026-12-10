@@ -1,0 +1,217 @@
+# bhava — src/curves.cyr: Rust 2.1.0's curves.rs tests and doc examples, ported
+# Stdlib auto-included via cyrius.cyml
+#
+# curves.rs's tests run here as they are written, and its two doc examples (`doc ExponentialDecay`,
+# `doc LogisticCurve`); its two serde tests (`exponential_serde_roundtrip`, `logistic_serde_roundtrip`) land with
+# src/json.cyr at M1b. tests/golden/curves.tsv holds `new`, `decay_factor` and `evaluate` over their whole grid at
+# 0 ulp. Rust's `(a - b).abs() < 1e-10` is _cv_near (Cyrius has no exponent literals: the bound is written out).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/curves.cyr"
+
+# 1 when |a − b| < tol, as Rust's `(a - b).abs() < tol`.
+fn _cv_near(a: f64, b: f64, tol: f64): i64 {
+    var d: f64 = _bhv64_abs(a - b);
+    if (d < tol) { return 1; }
+    return 0;
+}
+
+# 1 when a and b are the same f64, bit for bit (Rust's `assert_eq!` of these values).
+fn _cv_is(a: f64, b: f64): i64 {
+    if (_bhv64_total_key(a) == _bhv64_total_key(b)) { return 1; }
+    return 0;
+}
+
+# ── ExponentialDecay ──
+
+# rust src/curves.rs: exponential_no_elapsed, exponential_half_life, exponential_two_half_lives
+fn exponential_factors(): i64 {
+    test_group("curves: exponential_no_elapsed, _half_life, _two_half_lives");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 10.0);
+    var f0: f64 = bhv_exponential_decay_decay_factor(&d, 0.0);
+    assert_eq(_cv_near(f0, 1.0, 0.0000000001), 1, "decay_factor(0.0) ~ 1.0");
+    var f1: f64 = bhv_exponential_decay_decay_factor(&d, 10.0);
+    assert_eq(_cv_near(f1, 0.5, 0.0000000001), 1, "decay_factor(10.0) ~ 0.5");
+    var f2: f64 = bhv_exponential_decay_decay_factor(&d, 20.0);
+    assert_eq(_cv_near(f2, 0.25, 0.0000000001), 1, "decay_factor(20.0) ~ 0.25");
+    return 0;
+}
+
+# rust src/curves.rs: exponential_negative_elapsed
+fn exponential_negative_elapsed(): i64 {
+    test_group("curves: exponential_negative_elapsed");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 10.0);
+    var f: f64 = bhv_exponential_decay_decay_factor(&d, -5.0);
+    assert_eq(_cv_near(f, 1.0, 0.0000000001), 1, "decay_factor(-5.0) ~ 1.0");
+    return 0;
+}
+
+# rust src/curves.rs: exponential_invalid_half_life_clamped
+fn exponential_invalid_half_life_clamped(): i64 {
+    test_group("curves: exponential_invalid_half_life_clamped");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 0.0);
+    var a: f64 = bhv_exponential_decay_half_life(&d);
+    assert_eq(_cv_is(a, 1.0), 1, "new(0.0).half_life() == 1.0");
+    bhv_exponential_decay_new(&d, -5.0);
+    var b: f64 = bhv_exponential_decay_half_life(&d);
+    assert_eq(_cv_is(b, 1.0), 1, "new(-5.0).half_life() == 1.0");
+    bhv_exponential_decay_new(&d, BHV64_CORE_NAN);
+    var c: f64 = bhv_exponential_decay_half_life(&d);
+    assert_eq(_cv_is(c, 1.0), 1, "new(NAN).half_life() == 1.0");
+    return 0;
+}
+
+# rust src/curves.rs: exponential_lambda
+fn exponential_lambda(): i64 {
+    test_group("curves: exponential_lambda");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 10.0);
+    var lam: f64 = bhv_exponential_decay_lambda(&d);
+    var want: f64 = BHV64_CORE_LN_2 / 10.0;
+    assert_eq(_cv_near(lam, want, 0.000000000000001), 1, "lambda() ~ LN_2 / 10.0");
+    return 0;
+}
+
+# rust src/curves.rs: audit_decay_factor_nan_elapsed_is_one
+fn audit_decay_factor_nan_elapsed_is_one(): i64 {
+    test_group("curves: audit_decay_factor_nan_elapsed_is_one");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 10.0);
+    var f: f64 = bhv_exponential_decay_decay_factor(&d, BHV64_CORE_NAN);
+    assert_eq(_cv_is(f, 1.0), 1, "decay_factor(NAN) == 1.0");
+    return 0;
+}
+
+# ── LogisticCurve ──
+
+# rust src/curves.rs: logistic_midpoint, logistic_far_positive, logistic_far_negative
+fn logistic_basics(): i64 {
+    test_group("curves: logistic_midpoint, _far_positive, _far_negative");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 0.0, 4.0);
+    var m: f64 = bhv_logistic_curve_evaluate(&c, 0.0);
+    assert_eq(_cv_near(m, 0.5, 0.0000000001), 1, "evaluate(0.0) ~ 0.5");
+    var hi: f64 = bhv_logistic_curve_evaluate(&c, 5.0);
+    assert_eq(hi > 0.99, 1, "evaluate(5.0) > 0.99");
+    var lo: f64 = bhv_logistic_curve_evaluate(&c, -5.0);
+    assert_eq(lo < 0.01, 1, "evaluate(-5.0) < 0.01");
+    return 0;
+}
+
+# rust src/curves.rs: logistic_shifted_midpoint
+fn logistic_shifted_midpoint(): i64 {
+    test_group("curves: logistic_shifted_midpoint");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 5.0, 2.0);
+    var m: f64 = bhv_logistic_curve_evaluate(&c, 5.0);
+    assert_eq(_cv_near(m, 0.5, 0.0000000001), 1, "evaluate(5.0) ~ 0.5");
+    return 0;
+}
+
+# rust src/curves.rs: logistic_steepness_effect
+fn logistic_steepness_effect(): i64 {
+    test_group("curves: logistic_steepness_effect");
+    var shallow: BhvLogisticCurve;
+    var steep: BhvLogisticCurve;
+    bhv_logistic_curve_new(&shallow, 0.0, 1.0);
+    bhv_logistic_curve_new(&steep, 0.0, 10.0);
+    var a: f64 = bhv_logistic_curve_evaluate(&steep, 1.0);
+    var b: f64 = bhv_logistic_curve_evaluate(&shallow, 1.0);
+    assert_eq(a > b, 1, "the steeper curve is closer to 1.0 at x = 1");
+    return 0;
+}
+
+# rust src/curves.rs: audit_logistic_nan_is_midpoint
+fn audit_logistic_nan_is_midpoint(): i64 {
+    test_group("curves: audit_logistic_nan_is_midpoint");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 0.0, BHV64_CORE_NAN);
+    var v: f64 = bhv_logistic_curve_evaluate(&c, 1.0);
+    assert_eq(_cv_is(v, 0.5), 1, "evaluate(1.0) == 0.5 with a NaN steepness");
+    return 0;
+}
+
+# ── the doc examples ──
+
+# rust src/curves.rs: doc ExponentialDecay
+fn doc_exponential_decay(): i64 {
+    test_group("curves: doc ExponentialDecay");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 10.0);
+    var f0: f64 = bhv_exponential_decay_decay_factor(&d, 0.0);
+    assert_eq(_cv_near(f0, 1.0, 0.0000000001), 1, "at t = 0, full value remains");
+    var f1: f64 = bhv_exponential_decay_decay_factor(&d, 10.0);
+    assert_eq(_cv_near(f1, 0.5, 0.0000000001), 1, "at t = half_life, half remains");
+    var f2: f64 = bhv_exponential_decay_decay_factor(&d, 20.0);
+    assert_eq(_cv_near(f2, 0.25, 0.0000000001), 1, "at t = 2 * half_life, a quarter remains");
+    return 0;
+}
+
+# rust src/curves.rs: doc LogisticCurve
+fn doc_logistic_curve(): i64 {
+    test_group("curves: doc LogisticCurve");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 0.0, 4.0);
+    var m: f64 = bhv_logistic_curve_evaluate(&c, 0.0);
+    assert_eq(_cv_near(m, 0.5, 0.0000000001), 1, "at the midpoint, 0.5");
+    var hi: f64 = bhv_logistic_curve_evaluate(&c, 5.0);
+    assert_eq(hi > 0.99, 1, "far positive: near 1.0");
+    var lo: f64 = bhv_logistic_curve_evaluate(&c, -5.0);
+    assert_eq(lo < 0.01, 1, "far negative: near 0.0");
+    return 0;
+}
+
+# The derived `==` and the exact ends the grid holds too, read here by name.
+fn curves_eq_and_ends(): i64 {
+    test_group("curves: ==, the exact half-life and the saturating ends");
+    var a: BhvExponentialDecay;
+    var b: BhvExponentialDecay;
+    bhv_exponential_decay_new(&a, 300.0);
+    bhv_exponential_decay_new(&b, 300.0);
+    assert_eq(bhv_exponential_decay_eq(&a, &b), 1, "equal half-lives are equal");
+    bhv_exponential_decay_new(&b, 301.0);
+    assert_eq(bhv_exponential_decay_eq(&a, &b), 0, "other half-lives are not");
+    var f: f64 = bhv_exponential_decay_decay_factor(&a, 300.0);
+    assert_eq(_cv_is(f, 0.5), 1, "decay_factor(half_life) is 0.5 exactly (exp correctly rounded)");
+    var c: BhvLogisticCurve;
+    var e: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 3.0, 2.5);
+    bhv_logistic_curve_new(&e, 3.0, 2.5);
+    assert_eq(bhv_logistic_curve_eq(&c, &e), 1, "equal curves are equal");
+    bhv_logistic_curve_new(&c, 0.0, 4.0);
+    var top: f64 = bhv_logistic_curve_evaluate(&c, 1000.0);
+    assert_eq(_cv_is(top, 1.0), 1, "evaluate(1000) saturates to 1.0");
+    var bottom: f64 = bhv_logistic_curve_evaluate(&c, -1000.0);
+    assert_eq(_cv_is(bottom, 0.0), 1, "evaluate(-1000) saturates to 0.0");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    exponential_factors();
+    exponential_negative_elapsed();
+    exponential_invalid_half_life_clamped();
+    exponential_lambda();
+    audit_decay_factor_nan_elapsed_is_one();
+    logistic_basics();
+    logistic_shifted_midpoint();
+    logistic_steepness_effect();
+    audit_logistic_nan_is_midpoint();
+    doc_exponential_decay();
+    doc_logistic_curve();
+    curves_eq_and_ends();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

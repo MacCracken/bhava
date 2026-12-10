@@ -38,7 +38,7 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
-PORTED = ["error", "types"]
+PORTED = ["error", "types", "curves", "macros"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -46,6 +46,8 @@ TYPES = {
     "Normalized01": (None, "normalized01"),
     "Balanced11": (None, "balanced11"),
     "ThresholdClassifier": ("BhvThresholdClassifier", "threshold_classifier"),
+    "ExponentialDecay": ("BhvExponentialDecay", "exponential_decay"),
+    "LogisticCurve": ("BhvLogisticCurve", "logistic_curve"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -64,16 +66,25 @@ MAPPED = {
     ("types", "evict_min"): ["fn bhv_evict_min_index"],
     ("types", "clamp_or"): ["fn _bhv_clamp_or"],
     ("types", "clamp_or_f64"): ["fn _bhv64_clamp_or"],
+    # DecayCurve has one implementor and no caller (ADR 009 row 8): the trait, its method and the impl are
+    # ExponentialDecay's function.
+    ("curves", "DecayCurve"): ["fn bhv_exponential_decay_decay_factor"],
+    ("curves", "decay_factor"): ["fn bhv_exponential_decay_decay_factor"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
 LATER = {
     "fn bhv_normalized01_to_json": "M1b (src/json.cyr)", "fn bhv_normalized01_from_json": "M1b (src/json.cyr)",
     "fn bhv_balanced11_to_json": "M1b (src/json.cyr)", "fn bhv_balanced11_from_json": "M1b (src/json.cyr)",
+    "fn bhv_exponential_decay_to_json": "M1b (src/json.cyr)",
+    "fn bhv_exponential_decay_from_json": "M1b (src/json.cyr)",
+    "fn bhv_logistic_curve_to_json": "M1b (src/json.cyr)", "fn bhv_logistic_curve_from_json": "M1b (src/json.cyr)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {
     ("error", "Network"): "D7; ADR 009 row 5 (the `ai` feature's reqwest error, never produced)",
+    ("macros", "impl_display"): ("plan §4.4, Rust mechanics: a crate-internal macro_rules! that writes an enum's "
+                                 "Display; each enum's text ports with that enum (M2 on)"),
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Hash": "plan §4.4"}

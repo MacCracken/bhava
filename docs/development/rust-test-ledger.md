@@ -8,11 +8,11 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 43 ported, 1 attributed, 4 due in a later part, 1439 not yet due. Ported modules: error, types.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 58 ported, 1 attributed, 6 due in a later part, 1422 not yet due. Ported modules: error, types, curves, macros.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
-| M1a | 65 | 43 | 1 |
+| M1a | 65 | 58 | 1 |
 | M2 | 105 | 0 | 0 |
 | M3 | 144 | 0 | 0 |
 | M4 | 170 | 0 | 0 |
@@ -28,6 +28,23 @@
 
 | File | Test | Milestone | How |
 |---|---|---|---|
+| `src/curves.rs` | `exponential_no_elapsed` | M1a | ported: `tests/curves.tcyr:31` |
+| `src/curves.rs` | `exponential_half_life` | M1a | ported: `tests/curves.tcyr:31` |
+| `src/curves.rs` | `exponential_two_half_lives` | M1a | ported: `tests/curves.tcyr:31` |
+| `src/curves.rs` | `exponential_negative_elapsed` | M1a | ported: `tests/curves.tcyr:45` |
+| `src/curves.rs` | `exponential_invalid_half_life_clamped` | M1a | ported: `tests/curves.tcyr:55` |
+| `src/curves.rs` | `exponential_lambda` | M1a | ported: `tests/curves.tcyr:71` |
+| `src/curves.rs` | `exponential_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
+| `src/curves.rs` | `logistic_midpoint` | M1a | ported: `tests/curves.tcyr:94` |
+| `src/curves.rs` | `logistic_far_positive` | M1a | ported: `tests/curves.tcyr:94` |
+| `src/curves.rs` | `logistic_far_negative` | M1a | ported: `tests/curves.tcyr:94` |
+| `src/curves.rs` | `logistic_shifted_midpoint` | M1a | ported: `tests/curves.tcyr:108` |
+| `src/curves.rs` | `logistic_steepness_effect` | M1a | ported: `tests/curves.tcyr:118` |
+| `src/curves.rs` | `logistic_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
+| `src/curves.rs` | `audit_decay_factor_nan_elapsed_is_one` | M1a | ported: `tests/curves.tcyr:82` |
+| `src/curves.rs` | `audit_logistic_nan_is_midpoint` | M1a | ported: `tests/curves.tcyr:131` |
+| `src/curves.rs` | `doc ExponentialDecay` | M1a | ported: `tests/curves.tcyr:143` |
+| `src/curves.rs` | `doc LogisticCurve` | M1a | ported: `tests/curves.tcyr:157` |
 | `src/error.rs` | `test_unknown_trait` | M1a | ported: `tests/error.tcyr:57` |
 | `src/error.rs` | `test_unknown_level` | M1a | ported: `tests/error.tcyr:68` |
 | `src/error.rs` | `test_mood_out_of_range` | M1a | ported: `tests/error.tcyr:80` |

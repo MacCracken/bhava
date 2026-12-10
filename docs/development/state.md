@@ -25,8 +25,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 3c: step 10 (the upstream drafts and their ledger) | done 2026-12-10 |
 | M1a part 1: errors (`error.cyr`), the text writers (`text.cyr`) and the vendored printer (`fmtf.cyr`) | done 2026-12-10 (aef3c48) |
 | M1a part 2: `logging.cyr` (`BHAVA_LOG`, `_bhv_span_enter`, events) | done 2026-12-10 (c4fd5f5) |
-| M1a part 3: `types.cyr` (the newtypes, the classifier, `evict_min`) | done 2026-12-10, uncommitted at this writing |
-| M1a part 4: `curves.cyr` | — |
+| M1a part 3: `types.cyr` (the newtypes, the classifier, `evict_min`) | done 2026-12-10 (a6d8552) |
+| M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10, uncommitted at this writing |
 | M1b–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -618,8 +618,15 @@ corpus has 6 modules and 28,820 rows; `tests/logging.tcyr`, the fuzz harness and
 
 **M1a part 3 is done (2026-12-10):** `src/types.cyr`, the first tier module (ADR 009 rows 37–38); the corpus has 7
 modules and 30,551 rows; the ledger counts 43 of 1,487 tests ported, 4 later (types.rs's serde tests, with
-`json.cyr`), 1 attributed. Next: part 4, `curves.cyr` (an f64 island; ADR 009 row 8's `DecayCurve` kind switch; its
-two serde tests and the two newtypes' wait for M1b), which closes M1a but for those JSON items.
+`json.cyr`), 1 attributed.
+
+**M1a part 4 is done (2026-12-10), and with it M1a's code:** `src/curves.cyr` (ADR 009 row 8 closed: no kind switch);
+the corpus has 8 modules and 33,158 rows, all ok; the ledger counts 58 of 1,487 tests ported, 6 later (the serde tests
+of types.rs and curves.rs, with `json.cyr`), 1 attributed; surface parity carries 55 items of M1a's 4 modules, 8 JSON
+names later. `libm_model.py --report` measures module rows now (`MODULE_MODELS`): glibc's `exp` matches the
+reference on all 2,548 class-C `curves` rows, so 2.1.0's curves already gave these bits. Not yet run for M1a's end: the by-hand milestone sweeps (`-D P5_ALL`, `p6_drift.py --check --all`) and the
+range-edge sweep the gate still skips (each M1a grid already holds its bounds and their neighbours). Next: M1b
+(`fmtf.cyr` is in already; `json.cyr`, `ucd.cyr`, `text.cyr`'s rest, `time.cyr`, `owned.cyr`), then M2, traits.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

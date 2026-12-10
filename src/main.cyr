@@ -16,6 +16,7 @@ include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
 include "src/types.cyr"
+include "src/curves.cyr"
 # ── end of the generated list ──
 
 # Prints the library's readiness and returns 0.

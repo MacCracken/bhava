@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1a part 4, curves** (2026-12-10) — `src/curves.cyr`, an f64 island in both tiers:
+  `BhvExponentialDecay` (`new` keeps a finite positive half-life, else 1.0; `lambda = LN_2 / half_life`;
+  `decay_factor`) and `BhvLogisticCurve` (`new`, `evaluate`, 0.5 for NaN), each with `_eq`. `DecayCurve`, with one
+  implementor and no caller, is `bhv_exponential_decay_decay_factor` and no kind switch (ADR 009 row 8, closed).
+  gen.py's `curves` module (2,607 rows; `decay_factor` and `evaluate` class C at 0 ulp, `exp` correctly rounded)
+  passes; `tests/curves.tcyr` ports curves.rs's 13 tests and 2 doc examples (its 2 serde tests at M1b);
+  `tests/curves.bcyr` twins the 2 `curves` benches. macros.rs's `impl_display` is recorded as Rust mechanics. M1a's
+  code is complete: its JSON codecs and 6 serde tests wait for `json.cyr` (M1b).
+- **`scripts/oracle/libm_model.py`: the modules' models** (class F (1), measured, never gated). The first module rows
+  downstream of a transcendental (curves) are measured by rerunning gen.py's builder under `as_2_1_0()`
+  (`MODULE_MODELS`, `module_check`, 6 new self-test checks): glibc 2.44's `exp` gives the reference's bits on all
+  2,548 class-C `curves` rows.
 - **port: M1a part 3, types** (2026-12-10) — `src/types.cyr`, the first tier module (its f64 twin compiles under
   `gen_f64.py --build`): `Normalized01` and `Balanced11` as their f32 (`new`, `get`, `default`, `from`, Display,
   `_eq`, `_cmp`; ADR 009 row 37), their consts generated into `src/constants.cyr` as
@@ -37,6 +49,8 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `curves/exponential_decay` 46 ns, `curves/logistic_evaluate` 52 ns (Rust 2.1.0: 9.40, 10.6 with glibc's `exp`):
+  one correctly rounded `exp` (P7's 40.7 ns floor) plus the call.
 - `types/normalized01_new` 9 ns, `types/balanced11_new` 8 ns, `types/normalized01_get` 3 ns (Rust 2.1.0: 0.54,
   0.55, 0.50, inlined under criterion; loop floor 2 ns): `docs/benchmarks-rust-v-cyrius.md`.
 - `logging/span_filtered` (a span pair with spans off): 8 ns, against 148 ns for sakshi's ungated pair

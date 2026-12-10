@@ -1,0 +1,63 @@
+# bhava — src/curves.cyr's benchmarks: the twins of 2.1.0's `curves` group (benches/benchmarks.rs:1193)
+# Stdlib auto-included via cyrius.cyml
+#
+# Each twin times what Rust's closure times, over 10^6 calls: `decay.decay_factor(black_box(150.0))` on
+# `ExponentialDecay::new(300.0)`, and `logistic.evaluate(black_box(0.5))` on `LogisticCurve::new(0.0, 4.0)`. The input
+# is read from a global each call, as black_box hides it; probe P7's floors (P7-05.07, P7-05.08) put the correctly
+# rounded exp these call beside them (docs/benchmarks-rust-v-cyrius.md).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/curves.cyr"
+
+var _cb_el: f64 = 150.0;
+var _cb_x: f64 = 0.5;
+var _cb_sink: f64 = 0.0;
+
+# curves/exponential_decay: `decay.decay_factor(black_box(150.0))`, half-life 300.
+fn bench_exponential_decay(n: i64): i64 {
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 300.0);
+    var b = bench_new("curves/exponential_decay");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var r: f64 = bhv_exponential_decay_decay_factor(&d, _cb_el);
+        _cb_sink = r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# curves/logistic_evaluate: `logistic.evaluate(black_box(0.5))` on `LogisticCurve::new(0.0, 4.0)`.
+fn bench_logistic_evaluate(n: i64): i64 {
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 0.0, 4.0);
+    var b = bench_new("curves/logistic_evaluate");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var r: f64 = bhv_logistic_curve_evaluate(&c, _cb_x);
+        _cb_sink = r;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the two twins.
+fn main(): i64 {
+    alloc_init();
+    bench_exponential_decay(1000000);
+    bench_logistic_evaluate(1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

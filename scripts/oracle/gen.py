@@ -1504,6 +1504,67 @@ def types_rows():
     return m
 
 
+# ── curves: ExponentialDecay and LogisticCurve (M1a part 4; an f64 island) ──
+
+def core_f64(base):
+    """The binary64 value of a core constant bhava names (`CORE_LN_2`: f64::consts::LN_2), from its recorded bits."""
+    return g.from_bits(next(c for c in core_items() if c["base"] == base)["bits"][64])
+
+
+def exp_decay_new(half_life):
+    """`ExponentialDecay::new(half_life)` (curves.rs:71): a half-life that is finite and > 0 kept, else 1.0; then
+    `lambda = LN_2 / hl`, one correctly rounded binary64 division. Returns (half_life, lambda)."""
+    hl = half_life if math.isfinite(half_life) and half_life > 0.0 else 1.0
+    return hl, core_f64("CORE_LN_2") / hl
+
+
+def exp_decay_factor(lam, elapsed):
+    """`decay_factor(elapsed)` (curves.rs:100): 1.0 for a NaN or non-positive elapsed, else `(-lambda * elapsed)
+    .exp()`: the negation exact, one rounded product, then exp correctly rounded (MPFR)."""
+    if elapsed != elapsed or elapsed <= 0.0:
+        return 1.0
+    return T64.exp(-lam * elapsed)
+
+
+def logistic(midpoint, steepness, x):
+    """`LogisticCurve::evaluate(x)` (curves.rs:143): `1.0 / (1.0 + (-steepness * (x - midpoint)).exp())`, each
+    operation one binary64 rounding in the source's order, exp correctly rounded; 0.5 when that is NaN."""
+    v = 1.0 / (1.0 + T64.exp(-steepness * (x - midpoint)))
+    return 0.5 if v != v else v
+
+
+def curves_rows():
+    """tests/golden/curves.tsv: curves.rs is an f64 island, the same binary64 code in both tiers, so its rows are one
+    set. `ExponentialDecay::new` (B: one division) over every special and half-lives from 1 µs to centuries;
+    `decay_factor` (C, 0 ulp) over those half-lives × elapsed times from 0 to many half-lives, NaN and ±∞ included;
+    `LogisticCurve::evaluate` (C) over the specials of all three inputs, the saturating ends, and seeded draws."""
+    m = g.Module("curves")
+    T = T64
+    rng = Rng(SEED + 400)
+    sp = list(T.specials())
+    hls = sp + [10.0, 300.0, 3600.0, 86400.0, 604800.0, 0.000001, 1e-300 * 1e-8, 1e300, 31557600.0 * 100]
+    hls += [rng.log_uniform(-6, 9) for _ in range(30)]
+    for h in hls:
+        hl, lam = exp_decay_new(h)
+        m.row("ExponentialDecay::new", "B", [T.tok(h)], [T.tok(hl), T.tok(lam)], "(half_life(), lambda())")
+    els = sp + [150.0, 10.0, 20.0, 0.0000001, 1e9, 3600.0 * 24 * 7]
+    for h in hls[:30]:
+        hl, lam = exp_decay_new(h)
+        for e in els + [hl, 2.0 * hl, 0.5 * hl, 1000.0 * hl] + [rng.log_uniform(-6, 9) for _ in range(6)]:
+            m.row("ExponentialDecay::decay_factor", "C", [T.tok(h), T.tok(e)], [T.tok(exp_decay_factor(lam, e))],
+                  "ExponentialDecay::new(h).decay_factor(e)")
+    lsp = [0.0, -0.0, 1.0, -1.0, 0.5, 4.0, -4.0, 1e300, -1e300, INF, -INF, T.qnan, T.snan]
+    triples = [(a, b, c) for a in lsp[:9] for b in lsp for c in lsp[:9]]
+    triples += [(0.0, 4.0, x) for x in (0.0, 5.0, -5.0, 0.5, 177.0, 178.0, -186.0, -187.0, 745.0, -746.0)]
+    triples += [(5.0, 2.0, 5.0), (3.0, 2.5, 3.0), (0.0, 1.0, 1.0), (0.0, 10.0, 1.0), (0.0, NAN, 1.0)]
+    for _ in range(400):
+        triples.append((rng.uniform(-10.0, 10.0), rng.uniform(-20.0, 20.0), rng.uniform(-20.0, 20.0)))
+    for a, b, c in triples:
+        m.row("LogisticCurve::evaluate", "C", [T.tok(a), T.tok(b), T.tok(c)], [T.tok(logistic(a, b, c))],
+              "LogisticCurve::new(midpoint, steepness).evaluate(x)")
+    return m
+
+
 # ── logging: BHAVA_LOG's grammar (M1a; ADR 009 row 10, D12) ──
 
 # lib/log.cyr's levels, and src/logging.cyr's BHV_LOG_OFF; the rows name them.
@@ -1588,7 +1649,7 @@ def logging_rows():
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
-           ("error", error_rows), ("logging", logging_rows), ("types", types_rows)]
+           ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows)]
 
 
 # ── src/main.cyr's include block ──

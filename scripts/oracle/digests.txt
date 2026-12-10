@@ -3,10 +3,11 @@
 # writes. The golden files name no MPFR release, so the digests depend on the values alone.
 # MPFR 4.2.2 wrote these. Regenerate after a reviewed change only: python3 -I -B scripts/oracle/gen.py --digests .
 bfe8ad572f9eb72edfce242f652b350b7bec98685b11a64ab57aa36ebe353b40  tests/golden/constants.tsv
+ede1235596af2352665b231c3d72f6347afbdfe6fa40b9495ee17307909aa360  tests/golden/curves.tsv
 2fe39d61f2a58f05b2cfdd663d1bcee89f2a57301d45ad6cbc84960b68a671a0  tests/golden/error.tsv
 3eecacb4b34cfced836fada1c3e17bade6dd35048304ce64e92643cb37bb1835  tests/golden/logging.tsv
 466235f096ff1d7df669f9183b27c1ef0452911940aba78b52a936d7eedb5380  tests/golden/math.tsv
 90df676aaca5f4a94680c8822ed4277052ef5ed994e37541b89860269928da73  tests/golden/midpoints.tsv
-51c4d001ab13e45565fa45481da40ba5d8fd5e4b05c53ba1e40277584c174065  tests/golden/modules.txt
+e2b745b969b3cd4ad585a624c4383aba82967eabec5c6d35d839c6f04cacda35  tests/golden/modules.txt
 88596aac212b52de6695b79e2418797cab2ecbef84679d9dd4e6a0a1212ff9e2  tests/golden/text.tsv
 299cb39781011ed77358c4498cda3481c98b26b337f07c7d36acb6ca26b85481  tests/golden/types.tsv

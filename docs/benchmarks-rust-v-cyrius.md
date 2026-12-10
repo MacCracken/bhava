@@ -110,8 +110,12 @@ call, `new` making two more (`_bhv_is_finite`, `_bhv_clamp`). `bench` reports wh
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `curves/exponential_decay` | 9.40 | — | — |
-| `curves/logistic_evaluate` | 10.6 | — | — |
+| `curves/exponential_decay` | 9.40 | 46 | — |
+| `curves/logistic_evaluate` | 10.6 | 52 | — |
+
+*M1a part 4 (2026-12-10), `tests/curves.bcyr`: the minimum of three runs, x86_64 ELF, a quiet host, loop floor 2 ns.
+Each is one correctly rounded `exp` (P7-05.07 and P7-05.08's floor, 40.7 ns, above) plus the call; Rust's is
+glibc's `exp`, which is not correctly rounded (ADR 010).*
 
 ## traits (3)
 

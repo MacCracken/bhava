@@ -4425,3 +4425,121 @@ fn bhv_evict_min_index(scores: *f64, n: i64): i64 {
     }
     return min_idx;
 }
+
+# --- curves.cyr ---
+
+# curves.cyr — 2.1.0's curves.rs: ExponentialDecay and LogisticCurve, and DecayCurve's one method (M1a part 4). A
+# tier module that is wholly an f64 island (ADR 012): its arithmetic is binary64 in both tiers, through the f64 names
+# the transform never renames (_bhv64_cr_exp, _bhv64_is_finite, BHV64_CORE_LN_2), and only its own names take each
+# tier's prefix (bhv_ here, bhv64_ in gen_f64.py's twin).
+#
+# `pub trait DecayCurve` has one implementor and no caller in 2.1.0 (ADR 009 row 8), so it is no Cyrius trait and no
+# kind switch: its method is ExponentialDecay's function, bhv_exponential_decay_decay_factor. Each struct is
+# caller-owned and passed by pointer (plan §8). Their JSON (ExponentialDecay's reader takes `half_life` only and runs
+# `new`, LogisticCurve's both fields as read) lands with src/json.cyr at M1b (ADR 011 Decision 4).
+
+# ── ExponentialDecay ──
+
+# Rust's ExponentialDecay (curves.rs:43): the half-life, finite and > 0, and `lambda = LN_2 / half_life`, computed
+# once by bhv_exponential_decay_new.
+struct BhvExponentialDecay {
+    half_life: f64;
+    lambda: f64;
+}
+
+# Rust's `ExponentialDecay::new(half_life)` (curves.rs:71): fills *out with the half-life when it is finite and > 0,
+# else 1.0 (never a panic), and `lambda = core::f64::consts::LN_2 / half_life`, one correctly rounded division.
+# Returns 0.
+fn bhv_exponential_decay_new(out: *BhvExponentialDecay, half_life: f64): i64 {
+    var hl: f64 = 1.0;
+    if (_bhv64_is_finite(half_life) == 1 && half_life > 0.0) { hl = half_life; }
+    var ln2: f64 = BHV64_CORE_LN_2;
+    out.half_life = hl;
+    out.lambda = ln2 / hl;
+    return 0;
+}
+
+# Rust's `d.half_life()` (curves.rs:86): the half-life.
+#must_use
+fn bhv_exponential_decay_half_life(p: *BhvExponentialDecay): f64 {
+    var hl: f64 = p.half_life;
+    return hl;
+}
+
+# Rust's `d.lambda()` (curves.rs:93): the decay constant λ = ln 2 / half_life.
+#must_use
+fn bhv_exponential_decay_lambda(p: *BhvExponentialDecay): f64 {
+    var lam: f64 = p.lambda;
+    return lam;
+}
+
+# Rust's `d.decay_factor(elapsed)` (DecayCurve, curves.rs:100): the fraction left after `elapsed`, 1.0 for a NaN or
+# non-positive elapsed, else `(-lambda * elapsed).exp()`: the negation exact, one rounded product, exp correctly
+# rounded (ADR 010). 2^(−elapsed / half_life) in exact arithmetic.
+#must_use
+fn bhv_exponential_decay_decay_factor(p: *BhvExponentialDecay, elapsed: f64): f64 {
+    var one: f64 = 1.0;
+    if (elapsed != elapsed || elapsed <= 0.0) { return one; }
+    var lam: f64 = p.lambda;
+    var arg: f64 = -lam * elapsed;
+    var r: f64 = _bhv64_cr_exp(arg);
+    return r;
+}
+
+# Rust's derived `a == b`: both fields equal as f64s (NaN equal to nothing, −0 equal to +0; `new` stores neither a NaN
+# nor a zero half-life). 1 or 0.
+#must_use
+fn bhv_exponential_decay_eq(a: *BhvExponentialDecay, b: *BhvExponentialDecay): i64 {
+    var ha: f64 = a.half_life;
+    var hb: f64 = b.half_life;
+    var la: f64 = a.lambda;
+    var lb: f64 = b.lambda;
+    if (ha == hb && la == lb) { return 1; }
+    return 0;
+}
+
+# ── LogisticCurve ──
+
+# Rust's LogisticCurve (curves.rs:126): `f(x) = 1 / (1 + e^(-steepness * (x - midpoint)))`, both fields public and
+# stored as given.
+struct BhvLogisticCurve {
+    midpoint: f64;
+    steepness: f64;
+}
+
+# Rust's `LogisticCurve::new(midpoint, steepness)` (curves.rs:135): fills *out with both, unchecked. Returns 0.
+fn bhv_logistic_curve_new(out: *BhvLogisticCurve, midpoint: f64, steepness: f64): i64 {
+    out.midpoint = midpoint;
+    out.steepness = steepness;
+    return 0;
+}
+
+# Rust's `c.evaluate(x)` (curves.rs:148): `1.0 / (1.0 + (-steepness * (x - midpoint)).exp())`, each operation one
+# binary64 rounding in the source's order and exp correctly rounded; 0.5 when the result is NaN (a NaN input or
+# parameter, or ∞ − ∞, or 0 × ∞). It saturates to exactly 0.0 or 1.0 at the ends.
+#must_use
+fn bhv_logistic_curve_evaluate(p: *BhvLogisticCurve, x: f64): f64 {
+    var m: f64 = p.midpoint;
+    var s: f64 = p.steepness;
+    var d: f64 = x - m;
+    var arg: f64 = -s * d;
+    var e: f64 = _bhv64_cr_exp(arg);
+    var den: f64 = 1.0 + e;
+    var v: f64 = 1.0 / den;
+    if (v != v) {
+        var half: f64 = 0.5;
+        return half;
+    }
+    return v;
+}
+
+# Rust's derived `a == b`: both fields equal as f64s. 1 or 0.
+#must_use
+fn bhv_logistic_curve_eq(a: *BhvLogisticCurve, b: *BhvLogisticCurve): i64 {
+    var ma: f64 = a.midpoint;
+    var mb: f64 = b.midpoint;
+    var sa: f64 = a.steepness;
+    var sb: f64 = b.steepness;
+    if (ma == mb && sa == sb) { return 1; }
+    return 0;
+}

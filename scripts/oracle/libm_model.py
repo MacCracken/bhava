@@ -106,9 +106,11 @@ by the harness's rule (tests/ulp.cyr): identical bits; else a NaN against a NaN 
 (Rust leaves an arithmetic NaN's bits unspecified, so the harness matches them: reported apart); else a flip
 (NaN-ness, an infinity against anything but itself, or +0 against -0, the sign-of-zero rule); else a misrounding of
 so many ulps on the ordered-integer line, where +0 and -0 are one point. A class-C row whose function is not one of
-these stops the report (exit 1): a module row downstream of a transcendental (M1a onward) is measured by running its
-gen.py model under `as_2_1_0()`, which this report does not yet do for any module but math. The rows fall in three
-parts (`part_of`), each reported apart:
+these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4):
+those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
+builder under `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
+function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
+reference by the same rule, in its own section. The other rows fall in three parts (`part_of`), each reported apart:
 - **2.1.0's calls**, the headline: every binary32 row but the midpoints (the f32 tier keeps 2.1.0's types), and the
   binary64 rows of the f64 islands' functions (`exp`, `ln`, `sin`, `cos`, and the decay's `2.0f64.powf`);
 - **the binary32 midpoint arguments** (midpoints.tsv, checked equal to scripts/oracle/midpoints32.tsv, probe P2's
@@ -567,6 +569,10 @@ CLASSES = ("A", "B", "C", "D", "T", "F")
 ROW_FNS = {"f32::exp": ("expf", 1), "f32::ln": ("logf", 1), "f32::powf": ("powf", 2), "f64::exp": ("exp", 1),
            "f64::ln": ("log", 1), "f64::powf": ("pow", 2), "f64::sin": ("sin", 1), "f64::cos": ("cos", 1)}
 
+# The golden files whose class-C rows are a module's model output downstream of a transcendental (M1a on) → the gen.py
+# builder that writes them. module_check measures each by rerunning that builder under as_2_1_0('release').
+MODULE_MODELS = {"curves.tsv": "curves_rows"}
+
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"
 DECAY_FAMILY = "2.0f64.powf(-elapsed / h)"
@@ -712,7 +718,8 @@ def load_corpus(root):
 def class_c_items(corpus):
     """[Item] of every class-C row: its width, family, input bits and reference bits. Refuses a row whose function
     ROW_FNS does not map (naming each such function and its count) and a row whose tokens are not its width's."""
-    unmapped = collections.Counter((r.file, r.fn) for r in corpus if r.cls == "C" and r.fn not in ROW_FNS)
+    unmapped = collections.Counter((r.file, r.fn) for r in corpus
+                                   if r.cls == "C" and r.fn not in ROW_FNS and r.file not in MODULE_MODELS)
     if unmapped:
         names = ", ".join(f"{fn} in {file} ({n} rows)" for (file, fn), n in sorted(unmapped.items()))
         raise Refusal(f"class-C rows with no glibc mapping: {names}. A row that is one call of a libm function gets a "
@@ -720,7 +727,7 @@ def class_c_items(corpus):
                       f"as_2_1_0(), which this report must add for that module")
     items = []
     for r in corpus:
-        if r.cls != "C":
+        if r.cls != "C" or r.file in MODULE_MODELS:
             continue
         w = 32 if r.fn.startswith("f32::") else 64
         args = [token_bits(t, w) for t in r.ins]
@@ -1109,6 +1116,81 @@ def _wrong_rows(p, m, names, what):
                   f"{_hex(it.ref, it.width)}")
 
 
+def module_check(root, corpus, libm=None):
+    """{(file, fn): Tally} of MODULE_MODELS's class-C rows: each builder must write its file's rows exactly with gen's
+    own hooks (else the model or the corpus changed); rerun under as_2_1_0('release', libm) with MPFR's `_call` swapped
+    for a tripwire, every row must keep its function, class and inputs, a row of another class its outputs, and the
+    tripwire must see no MPFR transcendental outside a hook (a bypass would hide glibc's bits). Each class-C row's one
+    binary64 or binary32 output is then compared with the corpus's by tests/ulp.cyr's rule. Raises Refusal."""
+    try:
+        import gen
+        if root is not None:
+            gen.rs.set_root(root)
+    except Exception as exc:  # noqa: BLE001  (a broken generator is the tool failing)
+        raise Refusal(f"the module check cannot import gen.py: {type(exc).__name__}: {exc}") from None
+    out = {}
+    for name, builder in MODULE_MODELS.items():
+        want = [r for r in corpus if r.file == name]
+        if not want:
+            raise Refusal(f"the module check: the corpus has no {name} rows: write the corpus with `{WRITE}`")
+        outside, depth, real_call = [0], [0], mpfr_ref._call
+
+        def tripwire(fmt, fname, args):
+            if not depth[0]:
+                outside[0] += 1
+            return real_call(fmt, fname, args)
+
+        def counted(hook):
+            def call(*xs):
+                depth[0] += 1
+                try:
+                    return hook(*xs)
+                finally:
+                    depth[0] -= 1
+            return call
+        try:
+            own = getattr(gen, builder)().rows
+            with as_2_1_0("release", libm):
+                for t in gen.TIERS:
+                    for k in HOOKS:
+                        if getattr(t, k) is not None:
+                            setattr(t, k, counted(getattr(t, k)))
+                mpfr_ref._call = tripwire
+                try:
+                    got = getattr(gen, builder)().rows
+                finally:
+                    mpfr_ref._call = real_call
+        except Exception as exc:  # noqa: BLE001  (the model failing is the tool failing)
+            raise Refusal(f"the module check: gen.{builder}() failed: {type(exc).__name__}: {exc}") from None
+        if len(own) != len(want) or any(split_line(line) != (r.fn, r.cls, r.ins, r.outs, r.note)
+                                        for r, line in zip(want, own)):
+            raise Refusal(f"the module check: gen.{builder}() does not write {name}: the model or the corpus "
+                          f"changed; run `{CHECK}`")
+        if outside[0]:
+            raise Refusal(f"the module check: gen.{builder}() under glibc's hooks called MPFR {outside[0]:,} times "
+                          f"outside the tier's hooks: its model code must call the tier's exp / log / pow")
+        if len(got) != len(want):
+            raise Refusal(f"the module check: gen.{builder}() under glibc's hooks writes {len(got):,} rows, not "
+                          f"{len(want):,}")
+        for r, line in zip(want, got):
+            fields = split_line(line)
+            where = f"the module check: {name}:{r.line} ({r.fn})"
+            if fields is None or fields[:3] != (r.fn, r.cls, r.ins):
+                raise Refusal(f"{where}: the rerun under glibc's hooks changed its function, class or inputs")
+            if r.cls != "C":
+                if fields[3] != r.outs:
+                    raise Refusal(f"{where}: a class-{r.cls} row's outputs changed under glibc's hooks")
+                continue
+            w = 32 if r.outs and r.outs[0].startswith("g:") else 64
+            ref, b = (token_bits(r.outs[0], w) if len(r.outs) == 1 else None,
+                      token_bits(fields[3][0], w) if len(fields[3]) == 1 else None)
+            if ref is None or b is None:
+                raise Refusal(f"{where}: a class-C row needs one float output, has {r.outs} -> {fields[3]}")
+            kind, d = compare(b, ref, w)
+            out.setdefault((name, r.fn), Tally()).add(kind, d, (r.line, _hex(b, w), _hex(ref, w)))
+    return out
+
+
 def report(root):
     """The class F (1) report (module docstring), printed only once every check has passed. Returns 0; raises Refusal
     or HostFailure."""
@@ -1141,6 +1223,7 @@ def report(root):
     names = [v for v, _ in results]
     vs = " / ".join(names)
     hk = hook_check(root, corpus, items, hook_lows, host)
+    mods = module_check(root, corpus)
 
     part = [part_of(it) for it in items]
     pairs = {P: [(it, low) for it, low, q in zip(items, lows["release"], part) if q == P] for P in PARTS}
@@ -1311,6 +1394,25 @@ def report(root):
       f"{calls}.")
 
     p()
+    p("## The modules' models under as_2_1_0() (M1a on)")
+    p()
+    p(f"Each module's gen.py builder writes its golden file exactly with gen's own hooks, and is rerun with glibc's "
+      f"({host_variant} variant, release build; no MPFR call outside the hooks); each class-C row's output against "
+      f"the reference:")
+    p()
+    p("| File | Row function | Rows | Differ | Misrounded (max ulp) | Flips | NaN payload only |")
+    p("|---|---|---:|---:|---:|---:|---:|")
+    for (fname, fn), t in sorted(mods.items()):
+        differ = t.ulp + sum(t.flips.values())
+        p(f"| {fname} | `{fn}` | {t.rows:,} | {differ:,} | {t.ulp:,} ({t.max_ulp:,}) | {sum(t.flips.values()):,} | "
+          f"{t.payload:,} |")
+    for (fname, fn), t in sorted(mods.items()):
+        for line, got_hex, ref_hex in t.first:
+            p(f"- {fname}:{line} `{fn}`: glibc's model gives {got_hex}, the reference {ref_hex}")
+    mod_rows = sum(t.rows for t in mods.values())
+    mod_differ = sum(t.ulp + sum(t.flips.values()) for t in mods.values())
+
+    p()
     t0 = totals[0]
     nb = sum(hk["bypassed"].values())
     others = "".join(f"; {names[k]}: {totals[k].differ:,} differ ({totals[k].ulp:,} misrounded, at most "
@@ -1320,7 +1422,8 @@ def report(root):
       f"({t0.ulp:,} misrounded, at most {t0.max_ulp:,} ulp; {t0.nflips:,} flips), {t0.payload:,} NaN payload only"
       f"{others}{agree}; midpoints {' / '.join(str(r) for r in right)} of {len(mids)} correctly rounded; no 2.1.0 "
       f"counterpart, {n[NO_COUNTERPART]:,} rows: {_cells(other, 'differ')} differ; exact lowerings "
-      f"{' / '.join(str(d) for d in exact_differ)} of {len(exact):,} differ; the hook check agrees"
+      f"{' / '.join(str(d) for d in exact_differ)} of {len(exact):,} differ; modules' models, {mod_rows:,} "
+      f"class-C rows: {mod_differ:,} differ; the hook check agrees"
       f"{f' ({nb:,} rows bypassed, all KNOWN_BYPASS)' if nb else ''}")
     print("\n".join(out))
     return 0
@@ -1689,6 +1792,52 @@ def self_test():
     hk = hook_run(model(), corpus_of=model(fn="f64::abs"))
     ok(isinstance(hk, str) and "the model or the corpus changed" in hk, f"the hook check takes another corpus: {hk}")
     ok(gen.T64.sin is own_sin and gen.T64.exp is own_exp, "as_2_1_0 restores gen's hooks after a refusal")
+    # The module check, on a builder of the self-test's own put into gen for the run: class-C rows of the tier's sin
+    # (one ulp up under the model libm) and an A row; then a bypass, and a corpus the builder no longer writes.
+    def mod_builder(sin=None):
+        def run():
+            m = gen.g.Module("mod")
+            for x in XS:
+                m.row("M::f", "C", [T64.tok(x)], [T64.tok((sin or T64.sin)(x))])
+            m.row("M::g", "A", [T64.tok(1.0)], [T64.tok(2.0)])
+            return m
+        return run
+
+    def mod_run(builder, corpus_of=None):
+        corpus = parse_golden("mod.tsv", (corpus_of or builder)().render("the self-test"))
+        saved = dict(MODULE_MODELS)
+        MODULE_MODELS.clear()
+        MODULE_MODELS["mod.tsv"] = "_libm_selftest_rows"
+        gen._libm_selftest_rows = builder
+        try:
+            return module_check(None, corpus, model_libm)
+        except Refusal as exc:
+            return str(exc)
+        finally:
+            MODULE_MODELS.clear()
+            MODULE_MODELS.update(saved)
+            del gen._libm_selftest_rows
+    one = parse_golden("zz.tsv", "# rows: 1\nM::f\tC\tf:0000000000000000\tf:0000000000000000\tx\n")
+    MODULE_MODELS["zz.tsv"] = "unused"
+    try:
+        ok(class_c_items(one) == [], "class_c_items leaves a module file's class-C rows to the module check")
+    finally:
+        del MODULE_MODELS["zz.tsv"]
+    try:
+        class_c_items(one)
+        ok(False, "an unmapped class-C row outside MODULE_MODELS passed")
+    except Refusal:
+        ok(True, "")
+    mc = mod_run(mod_builder())
+    t = mc.get(("mod.tsv", "M::f")) if isinstance(mc, dict) else None
+    ok(t is not None and (t.rows, t.ulp, t.max_ulp) == (len(XS), len(XS), 1) and ("mod.tsv", "M::g") not in mc,
+       f"the module check measures each class-C row's misrounding: {mc}")
+    mc = mod_run(mod_builder(sin=mpfr_ref.sin))
+    ok(isinstance(mc, str) and "called MPFR" in mc and "outside the tier's hooks" in mc,
+       f"the module check refuses a bypass: {mc}")
+    mc = mod_run(mod_builder(), corpus_of=mod_builder(sin=lambda x: 0.0))
+    ok(isinstance(mc, str) and "does not write mod.tsv" in mc, f"the module check refuses a stale corpus: {mc}")
+    ok(gen.T64.sin is own_sin, "as_2_1_0 restores gen's hooks after the module check")
     ok(set(SCANNED) <= set(gen.rs.FLOAT_METHODS), "rustsrc's float_method_sites() scans every SCANNED method")
     ok(exact_result("f64::rem_euclid", "fmod", (F(-1.0), F(24.0)), {("fmod", (F(-1.0), F(24.0))): F(-1.0)})
        == F(23.0), "rem_euclid's add")
