@@ -78,6 +78,9 @@ include "src/mood_shared.cyr"
 include "src/mood.cyr"
 include "src/archetype_data.cyr"
 include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -2767,6 +2770,235 @@ fn _par_archetype(fp, fl): i64 {
     return res;
 }
 
+# ── spirit and presets rows (M4) ──────────────────────────────────────────────────────────────────────
+
+# Adds the element at input token k (`s:` text, `s:` description, `g:` strength, `i:` flag) to list `which` (0 passions,
+# 1 inspirations, 2 pains) of *s, then sets its strength and flag to the tokens' own, as a public field allows. 1; -1
+# for a malformed row.
+fn _par_spirit_add(s: *BhvSpirit, which, k): i64 {
+    var t = _par_in_cstr(k);
+    var d = _par_in_cstr(k + 1);
+    var x: f32 = _par_in(k + 2);
+    if (t == 0 || d == 0) { return 0 - 1; }
+    var e = 0;
+    if (which == 0) {
+        e = bhv_spirit_add_passion(s, t, strlen(t), d, strlen(d), x);
+        var p: *BhvPassion = bhv_spirit_passion(s, bhv_spirit_passion_count(s) - 1);
+        p.intensity = x;
+        p.is_active = _par_in(k + 3);
+    } elif (which == 1) {
+        e = bhv_spirit_add_inspiration(s, t, strlen(t), d, strlen(d), x);
+        var q: *BhvInspiration = bhv_spirit_inspiration(s, bhv_spirit_inspiration_count(s) - 1);
+        q.impact = x;
+        q.is_active = _par_in(k + 3);
+    } else {
+        e = bhv_spirit_add_pain(s, t, strlen(t), d, strlen(d), x);
+        var r: *BhvPain = bhv_spirit_pain(s, bhv_spirit_pain_count(s) - 1);
+        r.severity = x;
+        r.is_active = _par_in(k + 3);
+    }
+    if (e != BHV_ERR_NONE) { return 0 - 1; }
+    return 1;
+}
+
+# Appends an element as its two texts, its strength and its flag. 1.
+fn _par_got_item(p: *BhvPassion): i64 {
+    _par_got_text(p.name, p.name_len);
+    _par_got_text(p.description, p.description_len);
+    var x: f32 = p.intensity;
+    _par_got_g(x);
+    _par_got_i(p.is_active);
+    return 1;
+}
+
+# The element readers' and Spirit's: one document.
+fn _par_spirit_doc(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    var r = 0;
+    if (_par_eq(fp, fl, "Spirit::from_json") == 1) {
+        var s: BhvSpirit;
+        var t0, v0 = bhv_spirit_from_json(text, n, &s);
+        r = _par_json_verdict(t0, v0);
+        if (r < 0) { return r; }
+        if (r == 0) { return 1; }
+        _par_got_i(bhv_spirit_passion_count(&s));
+        _par_got_i(bhv_spirit_inspiration_count(&s));
+        _par_got_i(bhv_spirit_pain_count(&s));
+        var k = 0;
+        while (k < bhv_spirit_passion_count(&s)) {
+            _par_got_item(bhv_spirit_passion(&s, k));
+            k = k + 1;
+        }
+        k = 0;
+        while (k < bhv_spirit_inspiration_count(&s)) {
+            _par_got_item(_bhv_spirit_item(bhv_spirit_inspiration(&s, k)));
+            k = k + 1;
+        }
+        k = 0;
+        while (k < bhv_spirit_pain_count(&s)) {
+            _par_got_item(_bhv_spirit_item(bhv_spirit_pain(&s, k)));
+            k = k + 1;
+        }
+        bhv_spirit_drop(&s);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Passion::from_json") == 1) {
+        var p: BhvPassion;
+        var t1, v1 = bhv_passion_from_json(text, n, &p);
+        r = _par_json_verdict(t1, v1);
+        if (r == 1) {
+            _par_got_item(&p);
+            bhv_passion_drop(&p);
+        }
+        if (r < 0) { return r; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Inspiration::from_json") == 1) {
+        var q: BhvInspiration;
+        var t2, v2 = bhv_inspiration_from_json(text, n, &q);
+        r = _par_json_verdict(t2, v2);
+        if (r == 1) {
+            _par_got_item(_bhv_spirit_item(&q));
+            bhv_inspiration_drop(&q);
+        }
+        if (r < 0) { return r; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Pain::from_json") == 1) {
+        var u: BhvPain;
+        var t3, v3 = bhv_pain_from_json(text, n, &u);
+        r = _par_json_verdict(t3, v3);
+        if (r == 1) {
+            _par_got_item(_bhv_spirit_item(&u));
+            bhv_pain_drop(&u);
+        }
+        if (r < 0) { return r; }
+        return 1;
+    }
+    return 0;
+}
+
+# `spirit` rows: src/spirit.cyr (M4 part 2).
+fn _par_spirit(fp, fl): i64 {
+    if (_par_sig("s") == 1) { return _par_spirit_doc(fp, fl); }
+    var sb = _par_tx();
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    var adds = _par_eq(fp, fl, "Spirit::add_passion") + 2 * _par_eq(fp, fl, "Spirit::add_inspiration");
+    adds = adds + 3 * _par_eq(fp, fl, "Spirit::add_pain");
+    if (adds > 0) {
+        var t = _par_in_cstr(0);
+        var d = _par_in_cstr(1);
+        var x: f32 = _par_in(2);
+        if (t == 0 || d == 0) { return 0 - 1; }
+        if (adds == 1) {
+            if (bhv_spirit_add_passion(&s, t, strlen(t), d, strlen(d), x) != BHV_ERR_NONE) { return 0 - 1; }
+            _par_got_item(bhv_spirit_passion(&s, 0));
+        } elif (adds == 2) {
+            if (bhv_spirit_add_inspiration(&s, t, strlen(t), d, strlen(d), x) != BHV_ERR_NONE) { return 0 - 1; }
+            _par_got_item(_bhv_spirit_item(bhv_spirit_inspiration(&s, 0)));
+        } else {
+            if (bhv_spirit_add_pain(&s, t, strlen(t), d, strlen(d), x) != BHV_ERR_NONE) { return 0 - 1; }
+            _par_got_item(_bhv_spirit_item(bhv_spirit_pain(&s, 0)));
+        }
+        bhv_spirit_drop(&s);
+        return 1;
+    }
+    var one = _par_eq(fp, fl, "Passion::to_json") + 2 * _par_eq(fp, fl, "Inspiration::to_json");
+    one = one + 3 * _par_eq(fp, fl, "Pain::to_json");
+    var w = 0;
+    if (one > 0) {
+        if (_par_spirit_add(&s, one - 1, 0) < 0) { return 0 - 1; }
+        if (one == 1) {
+            w = bhv_passion_to_json(sb, bhv_spirit_passion(&s, 0));
+        } elif (one == 2) {
+            w = bhv_inspiration_to_json(sb, bhv_spirit_inspiration(&s, 0));
+        } else {
+            w = bhv_pain_to_json(sb, bhv_spirit_pain(&s, 0));
+        }
+        bhv_spirit_drop(&s);
+        return _par_got_sb(sb, w);
+    }
+    var at = 3;
+    var j = 0;
+    while (j < 3) {
+        var k = 0;
+        while (k < _par_in(j)) {
+            if (_par_spirit_add(&s, j, at) < 0) { return 0 - 1; }
+            at = at + 4;
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    # A clone answers, so every row checks bhv_spirit_clone too.
+    var c: BhvSpirit;
+    if (at != _par_in_n || bhv_spirit_clone(&c, &s) != BHV_ERR_NONE) { return 0 - 1; }
+    bhv_spirit_drop(&s);
+    var res = 0;
+    if (_par_eq(fp, fl, "Spirit::active_count") == 1) {
+        _par_got_i(bhv_spirit_active_count(&c));
+        res = 1;
+    } elif (_par_eq(fp, fl, "Spirit::is_empty") == 1) {
+        _par_got_i(bhv_spirit_is_empty(&c));
+        res = 1;
+    } elif (_par_eq(fp, fl, "Spirit::compose_prompt") == 1) {
+        res = _par_got_sb(sb, bhv_spirit_compose_prompt(sb, &c));
+    } elif (_par_eq(fp, fl, "Spirit::to_json") == 1) {
+        res = _par_got_sb(sb, bhv_spirit_to_json(sb, &c));
+    }
+    bhv_spirit_drop(&c);
+    return res;
+}
+
+# `presets` rows: src/presets_shared.cyr (M4 part 2).
+fn _par_presets(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "list_presets") == 1) {
+        var ids: i64[4];
+        var n = bhv_list_presets(&ids);
+        _par_got_seq(n);
+        var i = 0;
+        while (i < n) {
+            _par_got_text(ids[i], strlen(ids[i]));
+            i = i + 1;
+        }
+        return 1;
+    }
+    var q = _par_in_cstr(0);
+    if (q == 0) { return 0 - 1; }
+    var p: BhvPersonalityPreset;
+    var t, v = bhv_get_preset(q, strlen(q), &p);
+    if (is_ok(t) == 0) { return 0 - 1; }
+    if (v == 0) {
+        _par_got_none();
+        return 1;
+    }
+    # A clone answers, so every row checks bhv_personality_preset_clone too.
+    var c: BhvPersonalityPreset;
+    if (bhv_personality_preset_clone(&c, &p) != BHV_ERR_NONE) { return 0 - 1; }
+    bhv_personality_preset_drop(&p);
+    var pr: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&c);
+    var ic: *BhvIdentityContent = _bhv_personality_preset_identity_at(&c);
+    var res = 0;
+    if (_par_eq(fp, fl, "get_preset") == 1) {
+        _par_got_text(c.id, strlen(c.id));
+        _par_got_text(c.name, strlen(c.name));
+        _par_got_text(c.summary, strlen(c.summary));
+        _par_got_text(pr.name, pr.name_len);
+        _par_got_text(pr.description, pr.description_len);
+        _par_got_levels(pr);
+        res = _par_got_ic(ic);
+    } elif (_par_eq(fp, fl, "preset::compose_prompt") == 1) {
+        res = _par_got_sb(sb, bhv_personality_profile_compose_prompt(sb, pr));
+    } elif (_par_eq(fp, fl, "preset::compose_identity_prompt") == 1) {
+        res = _par_got_sb(sb, bhv_compose_identity_prompt(sb, ic));
+    }
+    bhv_personality_preset_drop(&c);
+    return res;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -2794,6 +3026,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "traits") == 1) { return _par_traits(fp, fl); }
     if (_par_eq(mp, ml, "mood") == 1) { return _par_mood(fp, fl); }
     if (_par_eq(mp, ml, "archetype") == 1) { return _par_archetype(fp, fl); }
+    if (_par_eq(mp, ml, "spirit") == 1) { return _par_spirit(fp, fl); }
+    if (_par_eq(mp, ml, "presets") == 1) { return _par_presets(fp, fl); }
     return 0;
 }
 

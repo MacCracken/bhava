@@ -1,0 +1,77 @@
+# bhava — the presets benchmarks: the twins of 2.1.0's `presets` group (benches/benchmarks.rs:448)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its three, each over 10^6 calls. `get_preset` makes the preset's four texts and gives them back inside the timing, as
+# criterion's `iter` drops each result there; the two prompts of `preset_full_prompt` go into a rewound caller builder.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _pb_sink = 0;
+var _pb_hdr[3];
+var _pb_buf: u8[8192];
+
+# Times n calls of `which` (0 get_preset, 1 list_presets, 2 the full prompt) and reports it as `name`.
+fn bench_preset(name, which, n: i64): i64 {
+    var sb = bhv_sb_on(&_pb_hdr, &_pb_buf, 8192);
+    var ids: i64[2];
+    var p: BhvPersonalityPreset;
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 1) {
+            _pb_sink = bhv_list_presets(&ids);
+        } else {
+            var t, v = bhv_get_preset("agnos", 5, &p);
+            if (which == 2) {
+                store64(sb + 8, 0);
+                _pb_sink = bhv_personality_profile_compose_prompt(sb, _bhv_personality_preset_profile_at(&p));
+                _pb_sink = bhv_compose_identity_prompt(sb, _bhv_personality_preset_identity_at(&p));
+            }
+            bhv_personality_preset_drop(&p);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    var n = 1000000;
+    bench_preset("presets/get_preset", 0, n);
+    bench_preset("presets/list_presets", 1, n);
+    bench_preset("presets/preset_full_prompt", 2, n);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

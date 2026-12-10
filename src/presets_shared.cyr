@@ -1,0 +1,120 @@
+# presets_shared.cyr — 2.1.0's presets.rs (M4 part 2): the built-in personality presets, each a profile and an
+# identity. Neither holds a float, so the module is shared by both precision tiers and never transformed (ADR 012
+# Decision 5); its data is src/presets_data.cyr's.
+
+# Rust's PersonalityPreset (presets.rs:12): `id`, `name` and `summary` static C strings, and a profile and an identity
+# the preset owns. bhv_personality_preset_drop gives them back; a consumer may keep either by copying its record and
+# leaving an empty one in its place (bhv_crew_member_new does so for an identity).
+struct BhvPersonalityPreset {
+    id;
+    name;
+    summary;
+    profile: BhvPersonalityProfile;
+    identity: BhvIdentityContent;
+}
+
+# Each preset's packed trait levels (src/traits_shared.cyr), filled once from presets_data.cyr before the program's
+# first statement, never written again.
+var _bhv_preset_words: i64[2];
+
+# Fills _bhv_preset_words. Returns 1.
+fn _bhv_preset_fill(): i64 {
+    var k = 0;
+    while (k < BHV_PRESET_COUNT) {
+        var d = _bhv_preset_levels_at(k);
+        var w = _BHV_PROFILE_ALL_BALANCED;
+        var j = 0;
+        while (j < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+            w = _bhv_profile_with(w, j, load8(d + j) - 48);
+            j = j + 1;
+        }
+        _bhv_preset_words[k] = w;
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_preset_ready = _bhv_preset_fill();
+
+# Rust's `list_presets()` (presets.rs:32): the preset ids, C strings, into out (room for BHV_PRESET_COUNT words).
+# Returns their number.
+fn bhv_list_presets(out: *i64): i64 {
+    var k = 0;
+    while (k < BHV_PRESET_COUNT) {
+        out[k] = _bhv_preset_id_at(k);
+        k = k + 1;
+    }
+    return BHV_PRESET_COUNT;
+}
+
+# Rust's `get_preset(id)` (presets.rs:22), the id the n bytes at p: Ok(1) with *out a new preset, the caller's to drop;
+# Ok(0) (None) for any other id, Err(BHV_ERR_OUT_OF_MEMORY) when a text can't be had, *out untouched and nothing kept
+# either way.
+fn bhv_get_preset(p, n, out: *BhvPersonalityPreset): Result {
+    var k = 0;
+    while (k < BHV_PRESET_COUNT) {
+        var id = _bhv_preset_id_at(k);
+        if (strlen(id) == n && memeq(id, p, n) == 1) {
+            var e = _bhv_preset_make(out, k);
+            if (e != BHV_ERR_NONE) { return Err(e); }
+            return Ok(1);
+        }
+        k = k + 1;
+    }
+    return Ok(0);
+}
+
+# Preset k (0 ≤ k < BHV_PRESET_COUNT; presets.rs:40, :92) into *out, a new preset: BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn _bhv_preset_make(out: *BhvPersonalityPreset, k): i64 {
+    var r: BhvPersonalityPreset;
+    r.id = _bhv_preset_id_at(k);
+    r.name = _bhv_preset_name_at(k);
+    r.summary = _bhv_preset_summary_at(k);
+    var pr: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&r);
+    var ic: *BhvIdentityContent = _bhv_personality_preset_identity_at(&r);
+    bhv_identity_content_default(ic);
+    var s = _bhv_preset_profile_at(k);
+    var e = bhv_personality_profile_new(pr, s, strlen(s));
+    if (e != BHV_ERR_NONE) { return e; }
+    s = _bhv_preset_description_at(k);
+    e = bhv_personality_profile_set_description(pr, s, strlen(s));
+    pr.traits = _bhv_preset_words[k];
+    var j = _bhv_preset_first_at(k);
+    var end = _bhv_preset_first_at(k + 1);
+    while (j < end && e == BHV_ERR_NONE) {
+        s = _bhv_preset_pair_text(j);
+        e = bhv_identity_content_set(ic, _bhv_preset_pair_layer(j), s, strlen(s));
+        j = j + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_personality_preset_drop(&r);
+        return e;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvPersonalityPreset));
+    return BHV_ERR_NONE;
+}
+
+# Gives back the preset's profile and identity; it can be dropped again. Returns 0.
+fn bhv_personality_preset_drop(p: *BhvPersonalityPreset): i64 {
+    bhv_personality_profile_drop(_bhv_personality_preset_profile_at(p));
+    return bhv_identity_content_drop(_bhv_personality_preset_identity_at(p));
+}
+
+# Rust's derived `p.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_personality_preset_clone(out: *BhvPersonalityPreset, src: *BhvPersonalityPreset): i64 {
+    var r: BhvPersonalityPreset;
+    r.id = src.id;
+    r.name = src.name;
+    r.summary = src.summary;
+    var pr: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&r);
+    var e = bhv_personality_profile_clone(pr, _bhv_personality_preset_profile_at(src));
+    if (e != BHV_ERR_NONE) { return e; }
+    e = bhv_identity_content_clone(_bhv_personality_preset_identity_at(&r), _bhv_personality_preset_identity_at(src));
+    if (e != BHV_ERR_NONE) {
+        bhv_personality_profile_drop(pr);
+        return e;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvPersonalityPreset));
+    return BHV_ERR_NONE;
+}

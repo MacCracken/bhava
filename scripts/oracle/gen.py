@@ -4525,6 +4525,186 @@ def archetype_rows():
     return m
 
 
+# ── spirit and presets (M4 part 2) ──
+
+SPIRIT_INTRO = ("Your Spirit is the animating force within you — the passions that drive you, the inspirations that "
+                "illuminate your path, and the pains that ground your empathy.\n\n")
+# Each list of a Spirit: its field, its type, the type's fields, and compose_prompt's heading and label for it.
+SPIRIT_LISTS = [
+    ("passions", "Passion", ["name", "description", "intensity", "is_active"],
+     "### Passions\nWhat drives me:\n", "intensity"),
+    ("inspirations", "Inspiration", ["source", "description", "impact", "is_active"],
+     "### Inspirations\nWhat inspires me:\n", "impact"),
+    ("pains", "Pain", ["trigger", "description", "severity", "is_active"],
+     "### Pain Points\nWhat causes me distress:\n", "severity"),
+]
+
+
+def spirit_unit(x):
+    """`unit(x)` (spirit.rs:60): a NaN 0.0, else clamped to [0, 1]."""
+    return 0.0 if x != x else rclamp(x, 0.0, 1.0)
+
+
+def spirit_prompt(sp):
+    """`compose_prompt()` (spirit.rs:139): nothing for a spirit of no element; else the opening, then a section for each
+    list with an active element, a line for each active one, `{:.1}` of its strength. sp: three lists of (text,
+    description, strength, active)."""
+    if not any(sp):
+        return ""
+    out = SPIRIT_INTRO
+    for items, (_, _, _, head, label) in zip(sp, SPIRIT_LISTS):
+        if any(a for _, _, _, a in items):
+            out += head
+            for n, d, x, a in items:
+                if a:
+                    s = "NaN" if x != x else text_ref.fixed(float(x), 1, 32)
+                    out += f"- **{n}** ({label}: {s}): {d}\n"
+            out += "\n"
+    return out
+
+
+def spirit_item_json(it, fields):
+    n, d, x, a = it
+    vals = [json_ref.serde_string(n), json_ref.serde_string(d), json_ref.f32_text(T32.bits(x)), "true" if a else "false"]
+    return "{" + ",".join(f'"{k}":{v}' for k, v in zip(fields, vals)) + "}"
+
+
+def spirit_json(sp):
+    return "{" + ",".join(f'"{f}":[' + ",".join(spirit_item_json(it, fs) for it in items) + "]"
+                          for items, (f, _, fs, _, _) in zip(sp, SPIRIT_LISTS)) + "}"
+
+
+def json_spirit_item(v, fields):
+    """A Passion, Inspiration or Pain from a parsed value: two strings, a number (the binary32 nearest it, unclamped),
+    a bool."""
+    n, d, x, a = json_struct_value(v, fields)
+    if not isinstance(n, str) or not isinstance(d, str) or not isinstance(a, bool):
+        raise JsonRefused("a field of another type")
+    if not (isinstance(x, tuple) and x[0] == "num"):
+        raise JsonRefused("a strength that is no number")
+    return n, d, g.from_bits32(nearest_bits(x[1], 32)), a
+
+
+def spirit_rows():
+    """tests/golden/spirit.tsv, class A: `add_passion`, `add_inspiration` and `add_pain` (the strength through `unit`),
+    `active_count`, `is_empty`, `compose_prompt` over strengths of every kind (a public field holds any f32) and
+    inactive elements, and the JSON both ways of the three element types and of Spirit. An element's tokens: its text,
+    its description (`s:`, ill-formed ones read lossily), its strength `g:` and its flag `i:`; a spirit's: its three
+    counts `i:`, then its elements."""
+    m = g.Module("spirit")
+    rng = Rng(SEED + 2200)
+    R = T32.rnd
+    texts = [b"coding", b"", "Zoë".encode(), b"a\xffb", b"open source", b"line\nbreak", b'q"uote', b"tech debt"]
+    xs = list(T32.specials()) + [R(x) for x in (0.9, 0.8, 0.6, 0.05, 0.15, 0.25, 0.35, 0.45, 0.95, 5.0, -1.0, 0.0499)]
+
+    def low(b):
+        return text_ref.from_utf8_lossy(b)
+
+    def item(n):
+        return (texts[n % len(texts)], texts[(n * 3 + 1) % len(texts)], xs[(n * 5) % len(xs)], rng.unit() < 0.7)
+
+    def raw(it):
+        return [g.sb(it[0]), g.sb(it[1]), T32.tok(it[2]), g.i(int(it[3]))]
+
+    def got(it):
+        return [g.s(it[0]), g.s(it[1]), T32.tok(it[2]), g.b(it[3])]
+
+    def lossy(it):
+        return low(it[0]), low(it[1]), it[2], it[3]
+    for k, (_, ty, fields, _, _) in enumerate(SPIRIT_LISTS):
+        add = f"Spirit::add_{ty.lower()}"
+        for n in range(40):
+            it = item(n + 7 * k)
+            m.row(add, "A", raw(it)[:3], got((low(it[0]), low(it[1]), spirit_unit(it[2]), True)))
+            m.row(f"{ty}::to_json", "A", raw(it), [g.s(spirit_item_json(lossy(it), fields))])
+        a, b, c, d = fields
+        docs = [f'{{"{a}":"t","{b}":"d","{c}":0.5,"{d}":true}}', f'{{"{d}":false,"{c}":7,"x":[1],"{b}":"","{a}":"é"}}',
+                '["t","d",0.25,true]', f'{{"{a}":"t","{b}":"d","{c}":1e39,"{d}":true}}', '["t","d",0.25]',
+                f'{{"{a}":"t","{b}":"d","{c}":-0,"{d}":false}}', f'{{"{a}":"t","{b}":"d","{c}":0.5}}',
+                f'{{"{a}":null,"{b}":"d","{c}":0.5,"{d}":true}}', f'{{"{a}":"t","{b}":"d","{c}":"1","{d}":true}}',
+                f'{{"{a}":"t","{b}":"d","{c}":0.5,"{d}":1}}', f'{{"{a}":"t","{b}":"d","{c}":null,"{d}":true}}',
+                f'{{"{a}":"t","{b}":"d","{c}":1e400,"{d}":true}}', f'{{"{a}":"t","{b}":1,"{c}":0.5,"{d}":true}}',
+                f'{{"{a}":"t","{b}":"d","{c}":0.5,"{d}":null}}', "{}", "[]", "null", "", '"t"']
+        for x in docs:
+            try:
+                out = got(json_spirit_item(json_doc(x.encode()), fields))
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{ty}::from_json", "A", [g.s(x)], out)
+    sps = [[[], [], []], [[], [], [(b"x", b"d", R(0.5), False)]]]
+    for n in range(90):
+        sps.append([[item(n * 11 + 4 * j + i) for i in range([0, 1, 2, 3][(n >> (2 * j)) % 4])] for j in range(3)])
+    good = []
+    for sp in sps:
+        ins = [g.i(len(x)) for x in sp] + [t for x in sp for it in x for t in raw(it)]
+        ls = [[lossy(it) for it in x] for x in sp]
+        m.row("Spirit::active_count", "A", ins, [g.i(sum(it[3] for x in sp for it in x))])
+        m.row("Spirit::is_empty", "A", ins, [g.b(not any(sp))])
+        m.row("Spirit::compose_prompt", "A", ins, [g.s(spirit_prompt(ls))])
+        m.row("Spirit::to_json", "A", ins, [g.s(spirit_json(ls))])
+        good.append(spirit_json(ls))
+    p1 = '{"name":"n","description":"d","intensity":0.5,"is_active":true}'
+    docs = good[::4] + ['{"passions":[],"inspirations":[],"pains":[]}', "[[],[],[]]",
+                        '{"pains":[["t","d",1,false]],"passions":[' + p1 + '],"inspirations":[],"x":{}}',
+                        '{"passions":[' + p1 + '],"inspirations":[]}', '{"passions":null,"inspirations":[],"pains":[]}',
+                        '{"passions":[{}],"inspirations":[],"pains":[]}', '{"passions":{},"inspirations":[],"pains":[]}',
+                        '{"passions":[' + p1 + ',1],"inspirations":[],"pains":[]}',
+                        '{"passions":[],"inspirations":[' + p1 + '],"pains":[]}', "[[],[]]", "{}", "[]", "null", ""]
+    for d in docs:
+        try:
+            vs = json_struct_value(json_doc(d.encode()), [f for f, _, _, _, _ in SPIRIT_LISTS])
+            if not all(isinstance(x, list) for x in vs):
+                raise JsonRefused("a list that is no array")
+            its = [[json_spirit_item(x, fs) for x in v] for v, (_, _, fs, _, _) in zip(vs, SPIRIT_LISTS)]
+            out = [g.i(len(x)) for x in its] + [t for x in its for it in x for t in got(it)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("Spirit::from_json", "A", [g.s(d)], out)
+    return m
+
+
+def preset_defs():
+    """presets.rs's presets (rustsrc.preset_tables, a fact), the list and the lookup checked against them: dicts of id,
+    name, summary, profile, description, levels (15 TraitLevel indices: Balanced unless set) and content (an
+    IdentityContent's five layers)."""
+    d = rs.preset_tables()
+    kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    if d["list"] != [p["id"] for p in d["presets"]] or d["get"] != [(p["id"], p["fn"]) for p in d["presets"]]:
+        raise SystemExit("gen: list_presets, get_preset and the preset fns disagree")
+    out = []
+    for p in d["presets"]:
+        lv = [levels.index("Balanced")] * len(kinds)
+        for k, v in p["traits"]:
+            lv[kinds.index(k)] = levels.index(v)
+        c = template_apply([(LAYERS.index(k), x) for k, x in p["identity"]])
+        out.append({**{k: p[k] for k in ("id", "name", "summary", "profile", "description")}, "levels": lv, "content": c})
+    return out
+
+
+def presets_rows():
+    """tests/golden/presets.tsv, class A: `list_presets`; `get_preset` of each id (its id, name and summary, its
+    profile's name, description and 15 levels, its identity's five layers) and of names that are none (n:); each
+    preset's personality prompt and identity prompt, every byte."""
+    m = g.Module("presets")
+    kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    behs = {(k, lv): t for k, lv, t in rs.trait_descriptions()["trait_behavior"]}
+    ps = preset_defs()
+    m.row("list_presets", "A", [], [g.v(len(ps))] + [g.s(p["id"]) for p in ps])
+    for p in ps:
+        m.row("get_preset", "A", [g.s(p["id"])],
+              [g.s(p[k]) for k in ("id", "name", "summary", "profile", "description")]
+              + [g.e("TraitLevel", levels[v]) for v in p["levels"]]
+              + [g.NONE if x is None else g.s(x) for x in p["content"]])
+        ins = [behs[(k, levels[v])] for k, v in zip(kinds, p["levels"]) if levels[v] != "Balanced"]
+        m.row("preset::compose_prompt", "A", [g.s(p["id"])],
+              [g.s("## Personality\n\n" + "".join(f"- {b}\n" for b in ins))], "get_preset(id).profile.compose_prompt()")
+        m.row("preset::compose_identity_prompt", "A", [g.s(p["id"])], [g.s(arche_identity_prompt(p["content"]))],
+              "compose_identity_prompt(&get_preset(id).identity)")
+    for q in (b"nonexistent", b"blue-shirt-guy", b"friday", b"", b"AGNOS", b"agnos ", b"agno", b"t-ron\xff", b"t_ron"):
+        m.row("get_preset", "A", [g.sb(q)], [g.NONE])
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -4924,7 +5104,8 @@ def logging_rows():
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
-           ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows)]
+           ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
+           ("spirit", spirit_rows), ("presets", presets_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -5121,6 +5302,37 @@ def archetype_data():
     return "\n".join(out[:-1]) + "\n"
 
 
+# ── src/presets_data.cyr (M4 part 2) ──
+
+def presets_data():
+    """src/presets_data.cyr: presets.rs's static data (rustsrc.preset_tables, a fact): each preset's id, name, summary,
+    profile name and description, its 15 trait levels, and its identity's (layer, text) pairs."""
+    ps = preset_defs()
+    pairs = [(k, x) for p in ps for k, x in enumerate(p["content"]) if x is not None]
+    first = [sum(x is not None for q in ps[:i] for x in q["content"]) for i in range(len(ps))]
+    out = ["# presets_data.cyr — presets.rs's static data: the built-in personality presets (M4).", "#",
+           "# GENERATED by scripts/oracle/gen.py from the spec's recorded fact rustsrc.preset_tables",
+           "# (rust-old/src/presets.rs, read as text; D17). Do not edit.", "# Regenerate: " + REGENERATE, "#"]
+    out += wrap("#", "A preset is its index in `list_presets`' order, a layer src/archetype_shared.cyr's "
+                "BHV_IDENTITY_LAYER_* member, a trait and a level src/traits_shared.cyr's. Shared by both precision "
+                "tiers: no float.")
+    out += ["", "# The number of presets, `list_presets().len()`.", f"const BHV_PRESET_COUNT = {len(ps)};",
+            "# The presets' (layer, text) pairs, all told.", f"const _BHV_PRESET_PAIRS = {len(pairs)};", ""]
+    for key, name, what in (("id", "_bhv_preset_id_at", "id"), ("name", "_bhv_preset_name_at", "name"),
+                            ("summary", "_bhv_preset_summary_at", "summary"),
+                            ("profile", "_bhv_preset_profile_at", "profile's name"),
+                            ("description", "_bhv_preset_description_at", "profile's description")):
+        out += match_fn(f"Preset k's {what}; 0 past the last.", name, [p[key] for p in ps], 0)
+    out += wrap("#", "Preset k's trait levels, a digit a trait in TraitKind's declaration order (0 Lowest to 4 Highest); "
+                "0 past the last.")
+    out += match_fn("", "_bhv_preset_levels_at", ["".join(map(str, p["levels"])) for p in ps], 0)[1:]
+    out += match_fn("The index of preset k's first pair; past the last, the number of pairs.", "_bhv_preset_first_at",
+                    first, "_BHV_PRESET_PAIRS")
+    out += match_fn("Pair k's layer; -1 past the last.", "_bhv_preset_pair_layer", [k for k, _ in pairs], "0 - 1")
+    out += match_fn("Pair k's text; 0 past the last.", "_bhv_preset_pair_text", [x for _, x in pairs], 0)
+    return "\n".join(out[:-1]) + "\n"
+
+
 # ── src/main.cyr's include block ──
 
 MAIN_BEGIN = "# ── GENERATED by scripts/oracle/gen.py: [lib]'s list, in order. Do not edit between these lines. ──"
@@ -5210,6 +5422,7 @@ def outputs(root):
     out["src/ucd.cyr"] = ucd_data(root)
     out["src/traits_data.cyr"] = traits_data()
     out["src/archetype_data.cyr"] = archetype_data()
+    out["src/presets_data.cyr"] = presets_data()
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

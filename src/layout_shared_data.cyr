@@ -147,3 +147,26 @@ fn _bhv_crew_member_at(base, i): *BhvCrewMember {
 fn _bhv_crew_member_identity_at(p): *BhvIdentityContent {
     return p + 16;
 }
+
+# BhvPersonalityPreset: 144 bytes.
+
+# The address of record i of a strided BhvPersonalityPreset array at base.
+#must_use
+#pure
+fn _bhv_personality_preset_at(base, i): *BhvPersonalityPreset {
+    return base + i * sizeof(BhvPersonalityPreset);
+}
+
+# The address of `profile` (BhvPersonalityProfile) in the BhvPersonalityPreset at p.
+#must_use
+#pure
+fn _bhv_personality_preset_profile_at(p): *BhvPersonalityProfile {
+    return p + 24;
+}
+
+# The address of `identity` (BhvIdentityContent) in the BhvPersonalityPreset at p.
+#must_use
+#pure
+fn _bhv_personality_preset_identity_at(p): *BhvIdentityContent {
+    return p + 64;
+}

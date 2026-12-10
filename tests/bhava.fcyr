@@ -15,7 +15,8 @@
 # MoodTrigger reader, whose accepted trigger must read back from its own text; part 3: the EmotionalState and
 # ActiveCause readers; part 4: the MoodHistory, MoodSnapshot and CompoundEmotion readers; part 5: the memory bank's,
 # a memory's, ContagionParams' and DampedResponse's; part 6: AdaptiveBaseline's and ActionTendency's. M4 part 1: the
-# archetype readers, the owned copy of a text and its char count. Sentiment text joins later in M4, the store at M9.
+# archetype readers, the owned copy of a text and its char count; part 2: the spirit readers. Sentiment text joins
+# later in M4, the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -39,6 +40,9 @@ include "src/mood_shared.cyr"
 include "src/mood.cyr"
 include "src/archetype_data.cyr"
 include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -46,9 +50,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[27];
-const _FZ_READERS = 27;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0";  #skip-lint
+var _fz_seen: i64[31];
+const _FZ_READERS = 31;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -63,6 +67,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds12 = "{\"passions\":[{\"name\":\"n\",\"description\":\"d\",\"intensity\":0.5,\"is_active\":true}],\"inspirations\":[[\"s\",\"d\",0.25,false]],\"pains\":[]}\0[\"t\",\"d\",0.5,true]\0{\"name\":\"n\",\"description\":\"d\",\"intensity\":7,\"is_active\":true}\0";  #skip-lint
 var _fz_seeds11 = "\"Warmth\"\0\"Joy\"\0\"Calm\"\0\"Love\"\0{\"id\":\"c\",\"emotions\":[\"Joy\",{\"Trust\":null}]}\0{\"mood\":[0.5,0,0,0,0,0],\"state\":\"Content\",\"deviation\":0.5,\"timestamp\":\"2026-12-10T12:00:00Z\"}\0{\"tag\":\"t\",\"mood\":[0.5,0,0,0,0,0],\"intensity\":0.5}\0{\"expressiveness\":0.5,\"susceptibility\":0.25}\0[0.5,0.5,0.25,0.75,0.1]\0{\"soul\":\"s \\u00e9\",\"spirit\":null,\"heart\":\"\"}\0{\"required_layers\":[\"Soul\",{\"Heart\":null}],\"max_layer_length\":20,\"min_layer_length\":null}\0{\"name\":\"n\",\"identity\":{\"brain\":\"b\",\"body\":\"c\"}}\0\"Heart\"\0{\"TheOne\":null}\0";  #skip-lint
 var _fz_seeds10 = "{\"core\":[0,0,0,0,0,0],\"adapted\":[0.5,0,0,0,0,0],\"adaptation_rate\":0.01,\"recovery_rate\":0.05}\0{\"Approach\":{\"intensity\":0.5}}\0";  #skip-lint
 var _fz_seeds9 = "{\"memories\":[{\"tag\":\"a\",\"mood\":[0.5,0,0,0,0,0],\"intensity\":0.75}],\"capacity\":3}\0{\"position\":0.5,\"velocity\":-1,\"zeta\":0.7,\"omega\":2}\0";  #skip-lint
@@ -227,6 +232,7 @@ fn fuzz_main(data, len): i64 {
     }
     fz_own(data, len);
     fz_archetype(data, len);
+    fz_spirit(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -632,6 +638,92 @@ fn fz_archetype(data, len): i64 {
     return 0;
 }
 
+# The spirit readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted spirit's
+# element texts are UTF-8, its prompt is as long as it says, and it writes the text it reads back to (serde_json writes
+# a strength past binary32's range as `null`, which no reader takes).
+fn fz_spirit(data, len): i64 {
+    var p: BhvPassion;
+    p.name_len = 77;
+    var t1, v1 = bhv_passion_from_json(data, len, &p);
+    fz_saw(28, t1);
+    if (is_ok(t1) == 1) {
+        bhv_passion_drop(&p);
+    } elif (v1 != BHV_ERR_DESERIALIZE || p.name_len != 77) {
+        fz_fail("a refused Passion gave another error or changed *out");
+    }
+    var q: BhvInspiration;
+    q.source_len = 77;
+    var t2, v2 = bhv_inspiration_from_json(data, len, &q);
+    fz_saw(29, t2);
+    if (is_ok(t2) == 1) {
+        bhv_inspiration_drop(&q);
+    } elif (v2 != BHV_ERR_DESERIALIZE || q.source_len != 77) {
+        fz_fail("a refused Inspiration gave another error or changed *out");
+    }
+    var r: BhvPain;
+    r.trigger_len = 77;
+    var t3, v3 = bhv_pain_from_json(data, len, &r);
+    fz_saw(30, t3);
+    if (is_ok(t3) == 1) {
+        bhv_pain_drop(&r);
+    } elif (v3 != BHV_ERR_DESERIALIZE || r.trigger_len != 77) {
+        fz_fail("a refused Pain gave another error or changed *out");
+    }
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    var t4, v4 = bhv_spirit_from_json(data, len, &s);
+    fz_saw(27, t4);
+    if (is_ok(t4) == 0) {
+        if (v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (bhv_spirit_is_empty(&s) == 0) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    var finite = 1;
+    var k = 0;
+    while (k < bhv_spirit_passion_count(&s)) {
+        var e: *BhvPassion = bhv_spirit_passion(&s, k);
+        var x: f32 = e.intensity;
+        if (_bhv_is_finite(x) == 0) { finite = 0; }
+        if (_bhv_utf8_ok(e.name, e.name_len) == 0 || _bhv_utf8_ok(e.description, e.description_len) == 0) {
+            fz_fail("an accepted passion's text is not UTF-8");
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < bhv_spirit_inspiration_count(&s)) {
+        var i: *BhvInspiration = bhv_spirit_inspiration(&s, k);
+        var y: f32 = i.impact;
+        if (_bhv_is_finite(y) == 0) { finite = 0; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < bhv_spirit_pain_count(&s)) {
+        var u: *BhvPain = bhv_spirit_pain(&s, k);
+        var z: f32 = u.severity;
+        if (_bhv_is_finite(z) == 0) { finite = 0; }
+        k = k + 1;
+    }
+    var pb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    if (bhv_spirit_compose_prompt(pb, &s) != bhv_sb_len(pb)) { fz_fail("a spirit's prompt miscounted"); }
+    var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var w = bhv_spirit_to_json(sb, &s);
+    var s2: BhvSpirit;
+    bhv_spirit_new(&s2);
+    var t5, v5 = bhv_spirit_from_json(&_fz_md, w, &s2);
+    if (is_ok(t5) != finite) { fz_fail("a spirit's own text reads back, or not, against its strengths"); }
+    if (is_ok(t5) == 1) {
+        var same = (bhv_spirit_passion_count(&s) == bhv_spirit_passion_count(&s2));
+        same = same + (bhv_spirit_inspiration_count(&s) == bhv_spirit_inspiration_count(&s2));
+        same = same + (bhv_spirit_pain_count(&s) == bhv_spirit_pain_count(&s2));
+        if (same != 3 || bhv_spirit_active_count(&s) != bhv_spirit_active_count(&s2)) {
+            fz_fail("a spirit reads back changed");
+        }
+    }
+    bhv_spirit_drop(&s2);
+    bhv_spirit_drop(&s);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -791,6 +883,7 @@ fn fz_seed_list(j): i64 {
         8 => { return _fz_seeds9; }
         9 => { return _fz_seeds10; }
         10 => { return _fz_seeds11; }
+        11 => { return _fz_seeds12; }
         _ => { return 0; }
     }
     return 0;

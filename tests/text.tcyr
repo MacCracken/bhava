@@ -108,6 +108,69 @@ fn text_small_buffer(): i64 {
     return 0;
 }
 
+# 1 when `{:.prec}` of (−1)^neg × m × 2^e is the same text from _bhv_text_fixed_parts and from the bignum.
+fn _tt_fixed_same(neg, m, e, prec): i64 {
+    var ha[24];
+    var hb[24];
+    var ba[360];
+    var bb[360];
+    var sa = bhv_sb_on(&ha, &ba, 360);
+    var sb = bhv_sb_on(&hb, &bb, 360);
+    var wa = _bhv_text_fixed_parts(sa, neg, m, e, prec);
+    var wb = _bhv_text_fixed_big(sb, neg, m, e, prec);
+    if (wa != wb || wa != bhv_sb_len(sa)) { return 0; }
+    return memeq(&ba, &bb, wa);
+}
+
+# Cyrius: the integer path of `{:.N}` against the bignum at every prec it takes (0 to 3) and one past it: seeded
+# mantissas of 1 to 53 bits at every exponent from -80 to 2, and exact ties, whose mantissa is odd at e = -1 … -4.
+fn text_fixed_paths(): i64 {
+    test_group("text: {:.N} by integers and by the bignum");
+    var bad = 0;
+    var x = 0x2545F4914F6CDD1D;
+    var e = 0 - 80;
+    while (e <= 2) {
+        var r = 0;
+        while (r < 60) {
+            x = x ^ (x << 13);
+            x = x ^ (x >> 7);
+            x = x ^ (x << 17);
+            var m = x >> (11 + r % 53);
+            var prec = 0;
+            while (prec <= 4) {
+                if (_tt_fixed_same(r % 2, m, e, prec) == 0) { bad = bad + 1; }
+                prec = prec + 1;
+            }
+            r = r + 1;
+        }
+        e = e + 1;
+    }
+    assert_eq(bad, 0, "seeded values at every exponent");
+    bad = 0;
+    var q = 1;
+    while (q < 4000) {
+        var k = 1;
+        while (k <= 4) {
+            var pr = 0;
+            while (pr <= 3) {
+                if (_tt_fixed_same(0, q, 0 - k, pr) == 0) { bad = bad + 1; }
+                pr = pr + 1;
+            }
+            k = k + 1;
+        }
+        q = q + 2;
+    }
+    var top = 0x1FFFFFFFFFFFFF;
+    e = 0 - 70;
+    while (e <= 0) {
+        var same = _tt_fixed_same(1, top, e, 3) + _tt_fixed_same(0, 0, e, 3) + _tt_fixed_same(0, 1, e, 0);
+        if (same != 3) { bad = bad + 1; }
+        e = e + 1;
+    }
+    assert_eq(bad, 0, "ties, the largest mantissa, 0 and 1");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -115,6 +178,7 @@ fn main(): i64 {
     text_lowercase();
     text_properties();
     text_small_buffer();
+    text_fixed_paths();
     return assert_summary();
 }
 

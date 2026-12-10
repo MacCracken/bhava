@@ -238,3 +238,60 @@ fn _bhv_adaptive_baseline_adapted_at(p): *BhvMoodVector {
 fn _bhv_action_tendency_at(base, i): *BhvActionTendency {
     return base + i * sizeof(BhvActionTendency);
 }
+
+# BhvPassion: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPassion array at base.
+#must_use
+#pure
+fn _bhv_passion_at(base, i): *BhvPassion {
+    return base + i * sizeof(BhvPassion);
+}
+
+# BhvInspiration: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvInspiration array at base.
+#must_use
+#pure
+fn _bhv_inspiration_at(base, i): *BhvInspiration {
+    return base + i * sizeof(BhvInspiration);
+}
+
+# BhvPain: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPain array at base.
+#must_use
+#pure
+fn _bhv_pain_at(base, i): *BhvPain {
+    return base + i * sizeof(BhvPain);
+}
+
+# BhvSpirit: 96 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSpirit array at base.
+#must_use
+#pure
+fn _bhv_spirit_at(base, i): *BhvSpirit {
+    return base + i * sizeof(BhvSpirit);
+}
+
+# The address of `passions` (BhvArray) in the BhvSpirit at p.
+#must_use
+#pure
+fn _bhv_spirit_passions_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `inspirations` (BhvArray) in the BhvSpirit at p.
+#must_use
+#pure
+fn _bhv_spirit_inspirations_at(p): *BhvArray {
+    return p + sizeof(BhvArray);
+}
+
+# The address of `pains` (BhvArray) in the BhvSpirit at p.
+#must_use
+#pure
+fn _bhv_spirit_pains_at(p): *BhvArray {
+    return p + 2 * sizeof(BhvArray);
+}

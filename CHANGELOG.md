@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M4 part 2, spirit and presets** (2026-12-10) — `src/spirit.cyr`, a tier module: `BhvPassion`,
+  `BhvInspiration` and `BhvPain`, one layout under three names, and `BhvSpirit` (`new`, `add_passion`,
+  `add_inspiration`, `add_pain`, `active_count`, `is_empty`, `compose_prompt`, `clone`, `drop`, counts and elements by
+  index, JSON both ways for all four). `src/presets_shared.cyr`, which holds no float: `BhvPersonalityPreset` owning a
+  profile and an identity, `bhv_get_preset` (Ok(1), Ok(0) for None, or out of memory), `bhv_list_presets`; its data,
+  `src/presets_data.cyr`, generated from a new recorded fact, `rustsrc.preset_tables`. 718 rows (223,022 in all); 27
+  unit tests and 15 integration tests (407 ported); the fuzz harness guards 31 readers; 4 bench twins.
 - **port: M4 part 1, archetype** (2026-12-10) — `src/archetype_shared.cyr`: all of archetype.rs, which holds no float, so
   one shared file serves both tiers: `BHV_COSMIC_ARCHETYPE_*`, `BHV_IDENTITY_LAYER_*`; `BhvIdentityContent` (`get`,
   `set`, `clear`, `populated_count`, `validate`, `is_valid`, `merge`, `clone`, `drop`, JSON both ways);
@@ -185,6 +192,9 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `spirit/compose_prompt` 1.44 µs → 846 ns (Rust 2.1.0: 239): `{:.N}` at 0 to 3 decimals is an exact integer division
+  with the same half-to-even rounding, where it built three 320-byte big numbers; the big-number path keeps the rest,
+  and `tests/text.tcyr` holds the two together over seeded values, every tie and the exponents' edges.
 - `archetype/template_apply` 7.33 µs → 835 ns (Rust 2.1.0: 108): an owned copy of a text that is UTF-8 already is one
   validity scan, ASCII eight bytes at a time, and a straight copy, where it was decoded twice. `mood/memory_recall`
   561 → 508 ns with it. `archetype/compose_identity_5_layers` 888 → 726 ns: a layer's name is one lookup.

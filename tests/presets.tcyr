@@ -1,0 +1,313 @@
+# bhava — src/presets_shared.cyr: Rust 2.1.0's presets tests, ported (M4 part 2)
+# Stdlib auto-included via cyrius.cyml
+#
+# presets.rs's unit tests, and integration.rs's on the presets with the profile, the identity and the mood (the f32
+# tier's). tests/golden/presets.tsv holds every field and both prompts of each preset, byte for byte.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _pt_hdr[3];
+var _pt_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _pt_sb(): i64 {
+    return bhv_sb_on(&_pt_hdr, &_pt_buf, 4096);
+}
+
+# 1 when the n bytes at h hold the C string `want` (Rust's `str::contains`).
+fn _pt_in(h, n, want): i64 {
+    var m = strlen(want);
+    var i = 0;
+    while (i + m <= n) {
+        if (memeq(h + i, want, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the text in builder sb holds the C string `want`.
+fn _pt_has(sb, want): i64 {
+    return _pt_in(load64(sb), bhv_sb_len(sb), want);
+}
+
+# The preset of the C string id into *p. 1, or 0 for none.
+fn _pt_get(id, p: *BhvPersonalityPreset): i64 {
+    var t, v = bhv_get_preset(id, strlen(id), p);
+    if (is_ok(t) == 0) { return 0; }
+    return v;
+}
+
+# The level of kind k in the preset's profile.
+fn _pt_level(p: *BhvPersonalityPreset, k): i64 {
+    return bhv_personality_profile_get_trait(_bhv_personality_preset_profile_at(p), k);
+}
+
+# 1 when layer k of the preset's identity has the C string `want` in it.
+fn _pt_layer(p: *BhvPersonalityPreset, k, want): i64 {
+    var ln[8];
+    var q = bhv_identity_content_get(_bhv_personality_preset_identity_at(p), k, &ln);
+    if (q == 0) { return 0; }
+    return _pt_in(q, load64(&ln), want);
+}
+
+# rust src/presets.rs: test_list_presets, test_get_preset_found, test_get_preset_not_found, test_tron_is_risk_averse
+# rust src/presets.rs: test_agnos_is_balanced_and_present, test_agnos_identity_content, test_tron_identity_content
+fn lookups(): i64 {
+    test_group("presets: test_list_presets, test_get_preset_*, each preset's levels and identity");
+    var ids: i64[2];
+    assert_eq(bhv_list_presets(&ids), 2, "two presets");
+    assert_streq(ids[0], "agnos", "agnos");
+    assert_streq(ids[1], "t-ron", "t-ron");
+    var a: BhvPersonalityPreset;
+    assert_eq(_pt_get("agnos", &a), 1, "agnos is found");
+    assert_streq(a.name, "AGNOS", "its name");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_CURIOSITY), BHV_TRAIT_LEVEL_HIGHEST, "Curiosity Highest");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_PATIENCE), BHV_TRAIT_LEVEL_HIGHEST, "Patience Highest");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_DIRECTNESS), BHV_TRAIT_LEVEL_HIGH, "Directness High");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_VERBOSITY), BHV_TRAIT_LEVEL_LOW, "Verbosity Low");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_HUMOR), BHV_TRAIT_LEVEL_BALANCED, "Humor Balanced");
+    assert_eq(_pt_level(&a, BHV_TRAIT_KIND_FORMALITY), BHV_TRAIT_LEVEL_BALANCED, "Formality Balanced");
+    var soul = _pt_layer(&a, BHV_IDENTITY_LAYER_SOUL, "AGNOS");
+    soul = soul + _pt_layer(&a, BHV_IDENTITY_LAYER_SOUL, "made manifest");
+    assert_eq(soul, 2, "its Soul");
+    bhv_personality_preset_drop(&a);
+    var t: BhvPersonalityPreset;
+    assert_eq(_pt_get("t-ron", &t), 1, "t-ron is found");
+    assert_eq(_pt_level(&t, BHV_TRAIT_KIND_RISK_TOLERANCE), BHV_TRAIT_LEVEL_LOWEST, "RiskTolerance Lowest");
+    assert_eq(_pt_level(&t, BHV_TRAIT_KIND_DIRECTNESS), BHV_TRAIT_LEVEL_HIGHEST, "Directness Highest");
+    soul = _pt_layer(&t, BHV_IDENTITY_LAYER_SOUL, "T.Ron") + _pt_layer(&t, BHV_IDENTITY_LAYER_SOUL, "security");
+    assert_eq(soul, 2, "its Soul");
+    bhv_personality_preset_drop(&t);
+    var none = _pt_get("nonexistent", &t) + _pt_get("blue-shirt-guy", &t) + _pt_get("friday", &t);
+    assert_eq(none, 0, "no other preset");
+    return 0;
+}
+
+# rust src/presets.rs: test_preset_generates_prompt, test_all_presets_valid, test_all_presets_have_active_traits
+# rust src/presets.rs: test_all_presets_have_description, test_all_presets_generate_identity_prompt
+# rust src/presets.rs: test_preset_ids_match_list
+# rust tests/integration.rs: test_preset_generates_valid_prompt, test_all_presets_generate_prompts
+# rust tests/integration.rs: test_preset_identity_includes_preamble_and_layers, test_preset_markdown_roundtrip
+fn every_preset(): i64 {
+    test_group("presets: test_all_presets_*, the prompts, test_preset_markdown_roundtrip");
+    var ids: i64[2];
+    var n = bhv_list_presets(&ids);
+    var k = 0;
+    while (k < n) {
+        var p: BhvPersonalityPreset;
+        assert_eq(_pt_get(ids[k], &p), 1, ids[k]);
+        assert_streq(p.id, ids[k], "the preset's id is its list entry");
+        assert_eq((strlen(p.name) > 0) + (strlen(p.summary) > 0), 2, "a name and a summary");
+        var pr: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&p);
+        assert_eq(bhv_personality_profile_trait_count(pr), 15, "fifteen traits");
+        assert_eq((pr.description != 0) + (pr.description_len > 0), 2, "a description");
+        var tv: i64[30];
+        var active = bhv_personality_profile_active_traits(pr, _bhv_trait_value_at(&tv, 0));
+        assert_eq(active >= 3, 1, "three active traits");
+        var sb = _pt_sb();
+        bhv_personality_profile_compose_prompt(sb, pr);
+        assert_eq(_pt_has(sb, "## Personality"), 1, "a personality prompt");
+        sb = _pt_sb();
+        bhv_compose_identity_prompt(sb, _bhv_personality_preset_identity_at(&p));
+        var parts = _pt_has(sb, "In Our Image") + _pt_has(sb, "### Soul") + _pt_has(sb, "### Spirit");
+        assert_eq(parts, 3, "the identity's");
+        assert_eq(_pt_has(sb, p.name), 1, "which names the preset");
+        sb = _pt_sb();
+        var w = bhv_personality_profile_to_markdown(sb, pr);
+        var back: BhvPersonalityProfile;
+        var t, v = bhv_personality_profile_from_markdown(load64(sb), w, &back);
+        assert_eq(is_ok(t) + v + (back.traits == pr.traits), 3, "every trait survives Markdown");
+        bhv_personality_profile_drop(&back);
+        bhv_personality_preset_drop(&p);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when a < b.
+fn _pt_lt(a: f32, b: f32): i64 {
+    if (a < b) { return 1; }
+    return 0;
+}
+
+# rust tests/integration.rs: test_personality_distance_presets, test_personality_distance_symmetry
+# rust tests/integration.rs: test_personality_distance_self_is_zero, test_preset_group_averages, test_blend_presets
+# rust tests/integration.rs: test_compatibility_presets, test_preset_mood_baseline
+fn profiles(): i64 {
+    test_group("presets: the two profiles' distance, averages, blend, compatibility and mood baselines");
+    var a: BhvPersonalityPreset;
+    var t: BhvPersonalityPreset;
+    _pt_get("agnos", &a);
+    _pt_get("t-ron", &t);
+    var pa: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&a);
+    var pt: *BhvPersonalityProfile = _bhv_personality_preset_profile_at(&t);
+    var d1: f32 = bhv_personality_profile_distance(pa, pt);
+    var d2: f32 = bhv_personality_profile_distance(pt, pa);
+    assert_eq(_pt_lt(f32_from(0.3), d1), 1, "far apart");
+    var df: f32 = d1 - d2;
+    var adf: f32 = _bhv_abs(df);
+    assert_eq(_pt_lt(adf, BHV_CORE_EPSILON), 1, "the same either way");
+    var s1: f32 = bhv_personality_profile_distance(pa, pa);
+    var s2: f32 = bhv_personality_profile_distance(pt, pt);
+    var as1: f32 = _bhv_abs(s1);
+    var as2: f32 = _bhv_abs(s2);
+    assert_eq(_pt_lt(as1, BHV_CORE_EPSILON) + _pt_lt(as2, BHV_CORE_EPSILON), 2, "no distance to itself");
+    var g1: f32 = bhv_personality_profile_group_average(pa, BHV_TRAIT_GROUP_SOCIAL);
+    var g2: f32 = bhv_personality_profile_group_average(pt, BHV_TRAIT_GROUP_SOCIAL);
+    assert_eq(_pt_lt(g2, g1), 1, "AGNOS is the more social");
+    var b: BhvPersonalityProfile;
+    bhv_personality_profile_blend(&b, pa, pt, f32_from(0.5));
+    var w = bhv_personality_profile_get_trait(&b, BHV_TRAIT_KIND_WARMTH);
+    assert_eq((w > BHV_TRAIT_LEVEL_LOW) + (w < BHV_TRAIT_LEVEL_HIGHEST), 2, "the blend's warmth lies between");
+    bhv_personality_profile_drop(&b);
+    var c: f32 = bhv_personality_profile_group_compatibility(pa, pt, BHV_TRAIT_GROUP_SOCIAL);
+    assert_eq(_pt_lt(c, f32_from(0.8)), 1, "a low social compatibility");
+    var ma: BhvMoodVector;
+    var mt: BhvMoodVector;
+    bhv_derive_mood_baseline(&ma, pa);
+    bhv_derive_mood_baseline(&mt, pt);
+    var ja: f32 = ma.joy;
+    var jt: f32 = mt.joy;
+    assert_eq(_pt_lt(jt, ja), 1, "AGNOS is the more joyful at rest");
+    bhv_personality_preset_drop(&a);
+    bhv_personality_preset_drop(&t);
+    return 0;
+}
+
+# rust tests/integration.rs: test_crew_from_presets, test_merge_preset_identities
+# rust tests/integration.rs: test_custom_profile_with_full_identity
+fn identities(): i64 {
+    test_group("presets: a crew, a merge and a custom profile with a full identity");
+    var ids: i64[2];
+    var n = bhv_list_presets(&ids);
+    var ms: i64[24];
+    var k = 0;
+    while (k < n) {
+        var p: BhvPersonalityPreset;
+        _pt_get(ids[k], &p);
+        var id: *BhvIdentityContent = _bhv_personality_preset_identity_at(&p);
+        bhv_crew_member_new(_bhv_crew_member_at(&ms, k), p.name, strlen(p.name), id);
+        bhv_personality_preset_drop(&p);
+        k = k + 1;
+    }
+    var sb = _pt_sb();
+    bhv_compose_crew_prompt(sb, &ms, n);
+    var crew = _pt_has(sb, "Crew (2 members)") + _pt_has(sb, "### AGNOS") + _pt_has(sb, "### T.Ron");
+    assert_eq(crew, 3, "a crew of both");
+    var m: BhvIdentityContent;
+    var ia: *BhvIdentityContent = _bhv_crew_member_identity_at(_bhv_crew_member_at(&ms, 0));
+    var it: *BhvIdentityContent = _bhv_crew_member_identity_at(_bhv_crew_member_at(&ms, 1));
+    bhv_identity_content_merge(&m, ia, it, "\n\n", 2);
+    var ln[8];
+    var soul = bhv_identity_content_get(&m, BHV_IDENTITY_LAYER_SOUL, &ln);
+    assert_eq(_pt_in(soul, load64(&ln), "AGNOS") + _pt_in(soul, load64(&ln), "T.Ron"), 2, "merged: both souls");
+    bhv_identity_content_drop(&m);
+    bhv_crew_member_drop(_bhv_crew_member_at(&ms, 0));
+    bhv_crew_member_drop(_bhv_crew_member_at(&ms, 1));
+    var pr: BhvPersonalityProfile;
+    bhv_personality_profile_new(&pr, "custom", 6);
+    bhv_personality_profile_set_trait(&pr, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&pr, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SOUL, "The core.", 9);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "The drive.", 10);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_BRAIN, "The mind.", 9);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_BODY, "The form.", 9);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_HEART, "The pulse.", 10);
+    sb = _pt_sb();
+    bhv_personality_profile_compose_prompt(sb, &pr);
+    assert_eq(_pt_has(sb, "funny"), 1, "a custom profile's prompt");
+    sb = _pt_sb();
+    bhv_compose_identity_prompt(sb, &c);
+    var both = _pt_has(sb, "### Soul") + _pt_has(sb, "### Heart");
+    assert_eq(both * 10 + bhv_identity_content_populated_count(&c), 25, "and its five-layer identity's");
+    bhv_identity_content_drop(&c);
+    bhv_personality_profile_drop(&pr);
+    return 0;
+}
+
+# Cyrius: each of a preset's four texts failing, in get_preset and in clone: an error code, nothing leaked, *out as it
+# was.
+fn failures(): i64 {
+    test_group("presets: failed allocations");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var p: BhvPersonalityPreset;
+    _pt_get("agnos", &p);
+    var bad = 0;
+    var oom = 0;
+    var k = 1;
+    while (k <= 5) {
+        var q: BhvPersonalityPreset;
+        q.id = 77;
+        _bhv_alloc_fail_at(k, 1);
+        var t, v = bhv_get_preset("t-ron", 5, &q);
+        _bhv_alloc_disarm();
+        if (is_ok(t) == 1) {
+            bhv_personality_preset_drop(&q);
+        } else {
+            if (v == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+            if (q.id != 77) { bad = bad + 1; }
+        }
+        q.id = 77;
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_personality_preset_clone(&q, &p);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            bhv_personality_preset_drop(&q);
+        } else {
+            if (e == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+            if (q.id != 77) { bad = bad + 1; }
+        }
+        k = k + 1;
+    }
+    assert_eq(oom, 8, "four texts each way, each failing once");
+    assert_eq(bad, 0, "a failure leaves *out as it was");
+    bhv_personality_preset_drop(&p);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    lookups();
+    every_preset();
+    profiles();
+    identities();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

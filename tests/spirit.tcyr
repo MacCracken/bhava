@@ -1,0 +1,308 @@
+# bhava — src/spirit.cyr: Rust 2.1.0's spirit tests, ported (M4 part 2)
+# Stdlib auto-included via cyrius.cyml
+#
+# spirit.rs's unit tests, and integration.rs's on a spirit in an identity. tests/golden/spirit.tsv holds the prompt,
+# the readers and the writers over strengths of every kind; the last group checks what only the port has.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _st_hdr[3];
+var _st_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _st_sb(): i64 {
+    return bhv_sb_on(&_st_hdr, &_st_buf, 4096);
+}
+
+# 1 when the n bytes at h hold the C string `want` (Rust's `str::contains`).
+fn _st_in(h, n, want): i64 {
+    var m = strlen(want);
+    var i = 0;
+    while (i + m <= n) {
+        if (memeq(h + i, want, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the text in builder sb holds the C string `want`.
+fn _st_has(sb, want): i64 {
+    return _st_in(load64(sb), bhv_sb_len(sb), want);
+}
+
+# 1 when the n bytes at p are the C string want.
+fn _st_is(p, n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    return memeq(p, want, n);
+}
+
+# Adds a passion, an inspiration or a pain from C strings.
+fn _st_passion(s: *BhvSpirit, a, d, x: f32): i64 {
+    return bhv_spirit_add_passion(s, a, strlen(a), d, strlen(d), x);
+}
+
+fn _st_inspiration(s: *BhvSpirit, a, d, x: f32): i64 {
+    return bhv_spirit_add_inspiration(s, a, strlen(a), d, strlen(d), x);
+}
+
+fn _st_pain(s: *BhvSpirit, a, d, x: f32): i64 {
+    return bhv_spirit_add_pain(s, a, strlen(a), d, strlen(d), x);
+}
+
+# 1 when `(a - b).abs() < f32::EPSILON`, as Rust's assertions write it.
+fn _st_near(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# rust src/spirit.rs: test_spirit_new, test_add_passion, test_add_inspiration, test_add_pain, test_intensity_clamped
+# rust src/spirit.rs: test_active_count, test_is_empty
+fn adds(): i64 {
+    test_group("spirit: test_spirit_new, test_add_*, test_intensity_clamped, test_active_count, test_is_empty");
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    assert_eq(bhv_spirit_is_empty(&s) * 10 + bhv_spirit_active_count(&s), 10, "new: empty, nothing active");
+    _st_passion(&s, "coding", "Writing elegant solutions", f32_from(0.9));
+    var p: *BhvPassion = bhv_spirit_passion(&s, 0);
+    assert_eq(bhv_spirit_passion_count(&s), 1, "one passion");
+    assert_eq(_st_is(p.name, p.name_len, "coding") + (p.is_active == 1), 2, "coding, active");
+    var x: f32 = p.intensity;
+    assert_eq(_st_near(x, f32_from(0.9)), 1, "at 0.9");
+    assert_eq(bhv_spirit_is_empty(&s), 0, "not empty now");
+    bhv_spirit_drop(&s);
+    _st_inspiration(&s, "great mentors", "Learning from the best", f32_from(0.8));
+    var i: *BhvInspiration = bhv_spirit_inspiration(&s, 0);
+    assert_eq(bhv_spirit_inspiration_count(&s), 1, "one inspiration");
+    assert_eq(_st_is(i.source, i.source_len, "great mentors"), 1, "great mentors");
+    _st_pain(&s, "broken trust", "When promises are betrayed", f32_from(0.7));
+    var q: *BhvPain = bhv_spirit_pain(&s, 0);
+    assert_eq(bhv_spirit_pain_count(&s), 1, "one pain");
+    assert_eq(_st_is(q.trigger, q.trigger_len, "broken trust"), 1, "broken trust");
+    bhv_spirit_drop(&s);
+    _st_passion(&s, "test", "desc", f32_from(5.0));
+    _st_passion(&s, "test2", "desc", f32_from(-1.0));
+    p = bhv_spirit_passion(&s, 0);
+    x = p.intensity;
+    p = bhv_spirit_passion(&s, 1);
+    var y: f32 = p.intensity;
+    assert_eq(_st_near(x, f32_from(1.0)) + _st_near(y, f32_from(0.0)), 2, "5 clamps to 1, -1 to 0");
+    bhv_spirit_drop(&s);
+    _st_passion(&s, "a", "desc", f32_from(0.5));
+    _st_inspiration(&s, "b", "desc", f32_from(0.5));
+    _st_pain(&s, "c", "desc", f32_from(0.5));
+    assert_eq(bhv_spirit_active_count(&s), 3, "three active");
+    p = bhv_spirit_passion(&s, 0);
+    p.is_active = 0;
+    assert_eq(bhv_spirit_active_count(&s), 2, "one switched off: two");
+    bhv_spirit_drop(&s);
+    return 0;
+}
+
+# rust src/spirit.rs: test_compose_prompt_empty, test_compose_prompt_full, test_compose_prompt_inactive_excluded
+# rust src/spirit.rs: test_compose_prompt_partial, audit_nan_intensities_are_zeroed
+fn prompts(): i64 {
+    test_group("spirit: test_compose_prompt_*, audit_nan_intensities_are_zeroed");
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    var sb = _st_sb();
+    assert_eq(bhv_spirit_compose_prompt(sb, &s) + bhv_sb_len(sb), 0, "an empty spirit: no text");
+    _st_passion(&s, "coding", "Writing elegant code", f32_from(0.9));
+    _st_inspiration(&s, "open source", "Community collaboration", f32_from(0.8));
+    _st_pain(&s, "tech debt", "Accumulated shortcuts", f32_from(0.6));
+    bhv_spirit_compose_prompt(sb, &s);
+    assert_eq(_st_has(sb, "### Passions") + _st_has(sb, "coding"), 2, "passions");
+    assert_eq(_st_has(sb, "### Inspirations") + _st_has(sb, "open source"), 2, "inspirations");
+    assert_eq(_st_has(sb, "### Pain Points") + _st_has(sb, "tech debt"), 2, "pains");
+    assert_eq(_st_has(sb, "- **coding** (intensity: 0.9): Writing elegant code\n"), 1, "a passion's line");
+    bhv_spirit_drop(&s);
+    _st_passion(&s, "active", "visible", f32_from(0.9));
+    _st_passion(&s, "inactive", "hidden", f32_from(0.5));
+    var p: *BhvPassion = bhv_spirit_passion(&s, 1);
+    p.is_active = 0;
+    sb = _st_sb();
+    bhv_spirit_compose_prompt(sb, &s);
+    assert_eq(_st_has(sb, "active") * 10 + _st_has(sb, "hidden"), 10, "the inactive one left out");
+    bhv_spirit_drop(&s);
+    _st_passion(&s, "only passion", "desc", f32_from(0.5));
+    sb = _st_sb();
+    bhv_spirit_compose_prompt(sb, &s);
+    var rest = _st_has(sb, "### Inspirations") + _st_has(sb, "### Pain Points");
+    assert_eq(_st_has(sb, "### Passions") * 10 + rest, 10, "one section only");
+    bhv_spirit_drop(&s);
+    var nan: f32 = _bhv_nan();
+    _st_passion(&s, "p", "d", nan);
+    _st_inspiration(&s, "i", "d", nan);
+    _st_pain(&s, "x", "d", nan);
+    p = bhv_spirit_passion(&s, 0);
+    var x: f32 = p.intensity;
+    var zero: f32 = f32_from(0.0);
+    assert_eq(_bhv_total_key(x) == _bhv_total_key(zero), 1, "a NaN intensity is 0.0");
+    sb = _st_sb();
+    bhv_spirit_compose_prompt(sb, &s);
+    assert_eq(_st_has(sb, "NaN"), 0, "and the prompt names no NaN");
+    bhv_spirit_drop(&s);
+    return 0;
+}
+
+# rust src/spirit.rs: test_serde_roundtrip, test_passion_serde
+fn serde(): i64 {
+    test_group("spirit: test_serde_roundtrip, test_passion_serde");
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    _st_passion(&s, "coding", "Writing code", f32_from(0.9));
+    _st_inspiration(&s, "mentors", "Great teachers", f32_from(0.8));
+    _st_pain(&s, "bugs", "Production failures", f32_from(0.7));
+    var sb = _st_sb();
+    var n = bhv_spirit_to_json(sb, &s);
+    var r: BhvSpirit;
+    var t, v = bhv_spirit_from_json(load64(sb), n, &r);
+    var counts = bhv_spirit_passion_count(&r) * 100 + bhv_spirit_inspiration_count(&r) * 10;
+    counts = counts + bhv_spirit_pain_count(&r);
+    assert_eq(is_ok(t) * 1000 + counts, 1111, "one of each back");
+    var p: *BhvPassion = bhv_spirit_passion(&r, 0);
+    assert_eq(_st_is(p.name, p.name_len, "coding"), 1, "the passion's name");
+    sb = _st_sb();
+    n = bhv_passion_to_json(sb, p);
+    var q: BhvPassion;
+    var t2, v2 = bhv_passion_from_json(load64(sb), n, &q);
+    assert_eq(is_ok(t2) + _st_is(q.name, q.name_len, "coding") + (q.is_active == 1), 3, "a passion alone");
+    bhv_passion_drop(&q);
+    bhv_spirit_drop(&r);
+    bhv_spirit_drop(&s);
+    return 0;
+}
+
+# rust tests/integration.rs: test_spirit_into_identity
+fn into_identity(): i64 {
+    test_group("spirit: test_spirit_into_identity");
+    var s: BhvSpirit;
+    bhv_spirit_default(&s);
+    _st_passion(&s, "helping", "Serving users effectively", f32_from(0.9));
+    _st_pain(&s, "errors", "When things go wrong", f32_from(0.6));
+    var sb = _st_sb();
+    var n = bhv_spirit_compose_prompt(sb, &s);
+    assert_eq(n > 0, 1, "a prompt");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SOUL, "I am an assistant.", 18);
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SPIRIT, load64(sb), n);
+    sb = _st_sb();
+    bhv_compose_identity_prompt(sb, &c);
+    assert_eq(_st_has(sb, "### Spirit") + _st_has(sb, "helping"), 2, "the spirit is the Spirit layer's text");
+    bhv_identity_content_drop(&c);
+    bhv_spirit_drop(&s);
+    return 0;
+}
+
+# Cyrius: an index past a list, the arrays' growth, a clone's own texts, and every allocation that can fail failing: an
+# error code, nothing leaked, *out and the spirit as they were.
+fn owned(): i64 {
+    test_group("spirit: indexes, growth, clone, failed allocations");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var s: BhvSpirit;
+    bhv_spirit_new(&s);
+    var none = (bhv_spirit_passion(&s, 0) == 0) + (bhv_spirit_inspiration(&s, 0 - 1) == 0);
+    none = none + (bhv_spirit_pain(&s, 9) == 0);
+    assert_eq(none, 3, "no element at an index past the list");
+    var name: u8[8];
+    var k = 0;
+    while (k < 20) {
+        store8(&name, 65 + k);
+        bhv_spirit_add_pain(&s, &name, 1, "d", 1, f32_from(0.5));
+        k = k + 1;
+    }
+    _st_passion(&s, "p", "", f32_from(0.25));
+    _st_inspiration(&s, "i", "e", f32_from(0.75));
+    var last: *BhvPain = bhv_spirit_pain(&s, 19);
+    assert_eq(bhv_spirit_pain_count(&s) * 100 + load8(last.trigger), 2084, "twenty pains, the last one T");
+    var c: BhvSpirit;
+    bhv_spirit_clone(&c, &s);
+    var cl: *BhvPain = bhv_spirit_pain(&c, 19);
+    store8(cl.trigger, 90);
+    last = bhv_spirit_pain(&s, 19);
+    assert_eq(load8(last.trigger), 84, "a clone's texts are its own");
+    bhv_spirit_drop(&c);
+    var sb = _st_sb();
+    var n = bhv_spirit_to_json(sb, &s);
+    var oom = 0;
+    var kept = 0;
+    k = 1;
+    while (k <= 60) {
+        var r: BhvSpirit;
+        bhv_spirit_new(&r);
+        _bhv_alloc_fail_at(k, 1);
+        var e1 = bhv_spirit_clone(&r, &s);
+        _bhv_alloc_disarm();
+        if (e1 == BHV_ERR_OUT_OF_MEMORY) {
+            oom = oom + 1;
+            if (bhv_spirit_is_empty(&r) == 0) { kept = kept + 1; }
+        }
+        bhv_spirit_drop(&r);
+        _bhv_alloc_fail_at(k, 1);
+        var tj, vj = bhv_spirit_from_json(load64(sb), n, &r);
+        _bhv_alloc_disarm();
+        if (is_ok(tj) == 0 && bhv_spirit_is_empty(&r) == 0) { kept = kept + 1; }
+        bhv_spirit_drop(&r);
+        k = k + 1;
+    }
+    # Three record arrays, and two texts for each of the 22 elements but the one empty description.
+    assert_eq(oom, 46, "a clone's 46 blocks, each failing once");
+    assert_eq(kept, 0, "a failure leaves *out as it was");
+    _bhv_alloc_fail_at(1, 1);
+    var e2 = _st_passion(&s, "x", "y", f32_from(0.5));
+    _bhv_alloc_disarm();
+    _bhv_alloc_fail_at(2, 1);
+    var e3 = _st_passion(&s, "x", "y", f32_from(0.5));
+    _bhv_alloc_disarm();
+    assert_eq((e2 == BHV_ERR_OUT_OF_MEMORY) + (e3 == BHV_ERR_OUT_OF_MEMORY), 2, "an add refused at each text");
+    assert_eq(bhv_spirit_passion_count(&s), 1, "and the spirit unchanged");
+    bhv_spirit_drop(&s);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    adds();
+    prompts();
+    serde();
+    into_identity();
+    owned();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

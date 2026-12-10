@@ -1883,6 +1883,48 @@ def archetype_tables():
     return {"description": desc, "preamble": pre, "templates": temps, "list": names, "get": arms}
 
 
+@fact("rustsrc.preset_tables")
+def preset_tables():
+    """presets.rs's static data (M4 part 2; the generated src/presets_data.cyr): 'presets', one dict a preset fn in
+    source order: 'fn', 'id', 'name', 'summary', 'profile' (the profile's name), 'description', 'traits' [(kind,
+    level)] as `set_trait` sets them and 'identity' [(layer, text)] as `set` sets them; 'list', `list_presets`' ids;
+    'get', [(id, fn)] of `get_preset`'s arms. A text is its literal with each line continuation (a backslash, a newline
+    and the next line's leading whitespace) taken out; any other escape is refused, and each body's own count of its
+    calls must equal what was read (ValueError otherwise)."""
+    src = module_src("presets")
+    lit = r'"((?:[^"\\]|\\\n\s*)*)"'
+
+    def text(x):
+        return re.sub(r"\\\n\s*", "", x)
+
+    def body(head):
+        at = src.index(head)
+        o = src.index("{", at)
+        return src[o + 1:matching(src, o)]
+    out = []
+    for m in re.finditer(r"\nfn (\w+)\(\) -> PersonalityPreset \{", src):
+        b = body(m.group(0)[1:-1])
+        one = {"fn": m.group(1)}
+        for key, pat in (("id", r"\bid: " + lit), ("name", r"\bname: " + lit), ("summary", r"\bsummary: " + lit),
+                         ("profile", r"PersonalityProfile::new\(" + lit + r"\)"),
+                         ("description", r"profile\.description\s*=\s*Some\(" + lit + r"\.into\(\)\)")):
+            found = re.findall(pat, b)
+            if len(found) != 1:
+                raise ValueError(f"presets {m.group(1)}: {key} read {len(found)} times")
+            one[key] = text(found[0])
+        one["traits"] = re.findall(r"profile\.set_trait\(TraitKind::(\w+), TraitLevel::(\w+)\);", b)
+        one["identity"] = [(k, text(x)) for k, x in
+                           re.findall(r"identity\.set\(\s*IdentityLayer::(\w+),\s*" + lit + r",?\s*\);", b)]
+        if b.count("set_trait(") != len(one["traits"]) or b.count("identity.set(") != len(one["identity"]):
+            raise ValueError(f"presets {m.group(1)}: a trait or a layer was not read")
+        out.append(one)
+    gb = body("pub fn get_preset(")
+    arms = re.findall(r'"([^"\\]*)" => Some\((\w+)\(\)\),', gb)
+    if gb.count("=>") != len(arms) + 1 or "_ => None," not in gb:
+        raise ValueError("get_preset: an arm was not read")
+    return {"presets": out, "list": re.findall(r'"([^"\\]*)"', body("pub fn list_presets()")), "get": arms}
+
+
 @fact("rustsrc.format_placeholders")
 def format_placeholders():
     """[(spec, arg, module, line)] of every placeholder in the library code's format strings (format_spec_sites'

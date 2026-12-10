@@ -239,9 +239,13 @@ allocate their five texts and give them back inside the timing, as criterion dro
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `presets/get_preset` | 62.5 | — | — |
-| `presets/list_presets` | 0.39 | — | — |
-| `presets/preset_full_prompt` | 599 | — | — |
+| `presets/get_preset` | 62.5 | 1,051 | — |
+| `presets/list_presets` | 0.39 | 12 | — |
+| `presets/preset_full_prompt` | 599 | 2,211 | — |
+
+*M4 part 2 (2026-12-10), `tests/presets.bcyr`, the minimum of three runs, x86_64 ELF: `get_preset` makes four owned
+texts (474 bytes) and gives them back inside the timing, as criterion drops each result there; `list_presets`
+writes the ids into the caller's words where 2.1.0 returns a static slice.*
 
 ## appraisal (2)
 
@@ -268,7 +272,10 @@ table and makes five clamp calls.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `spirit/compose_prompt` | 239 | — | — |
+| `spirit/compose_prompt` | 239 | 846 | — |
+
+*M4 part 2 (2026-12-10), `tests/spirit.bcyr`, the minimum of three runs, x86_64 ELF: the prompt goes into a rewound
+caller builder. It was 1.44 µs while each `{:.1}` built three big numbers.*
 
 ## relationship (2)
 

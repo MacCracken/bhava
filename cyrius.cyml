@@ -129,6 +129,9 @@ modules = [
     "src/mood.cyr",
     "src/archetype_data.cyr",
     "src/archetype_shared.cyr",
+    "src/spirit.cyr",
+    "src/presets_data.cyr",
+    "src/presets_shared.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

@@ -40,7 +40,7 @@ rs.set_root(root)
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
-          "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype"]
+          "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -80,6 +80,11 @@ TYPES = {
     "ValidationError": (None, "error"),
     "ArchetypeTemplate": ("BhvArchetypeTemplate", "archetype_template"),
     "CrewMember": ("BhvCrewMember", "crew_member"),
+    "Passion": ("BhvPassion", "passion"),
+    "Inspiration": ("BhvInspiration", "inspiration"),
+    "Pain": ("BhvPain", "pain"),
+    "Spirit": ("BhvSpirit", "spirit"),
+    "PersonalityPreset": ("BhvPersonalityPreset", "personality_preset"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {

@@ -1,0 +1,501 @@
+# spirit.cyr — 2.1.0's spirit.rs (M4 part 2): the passions, inspirations and pains that drive an agent, and the prompt
+# text of its Spirit layer. The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+#
+# The three element types have one layout: two owned texts (src/owned.cyr: UTF-8, the caller's bytes read lossily), a
+# strength and a flag. So one set of private functions serves them, each element seen as a BhvPassion, and the public
+# ones give each type its own names. A strength is clamped where 2.1.0 clamps it, in the three `add` functions; a field
+# is public and a document's is read as it is, so it can hold any value.
+
+# Rust's Passion (spirit.rs:14): what drives the agent. `name` (`name_len` bytes), `description`, `intensity` (0.0 mild
+# interest to 1.0 burning drive) and `is_active`, 1 or 0.
+struct BhvPassion {
+    name: i64;
+    name_len: i64;
+    description: i64;
+    description_len: i64;
+    intensity: f32;
+    is_active: i64;
+}
+
+# Rust's Inspiration (spirit.rs:27): what lights the agent's path. `impact` is 0.0 (subtle) to 1.0 (defining).
+struct BhvInspiration {
+    source: i64;
+    source_len: i64;
+    description: i64;
+    description_len: i64;
+    impact: f32;
+    is_active: i64;
+}
+
+# Rust's Pain (spirit.rs:40): what grounds the agent's empathy. `severity` is 0.0 (discomfort) to 1.0 (deep wound).
+struct BhvPain {
+    trigger: i64;
+    trigger_len: i64;
+    description: i64;
+    description_len: i64;
+    severity: f32;
+    is_active: i64;
+}
+
+# Rust's Spirit (spirit.rs:53): its three lists, each a record array of its elements in the order they were added. A
+# spirit owns its elements; bhv_spirit_drop gives them back.
+struct BhvSpirit {
+    passions: BhvArray;
+    inspirations: BhvArray;
+    pains: BhvArray;
+}
+
+# ── an element of any of the three types ──
+
+# The element at p, a BhvPassion, BhvInspiration or BhvPain, as a BhvPassion.
+#must_use
+fn _bhv_spirit_item(p): *BhvPassion {
+    return p;
+}
+
+# Fills *out with a new element: copies of the two texts, the strength and the flag as they are. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn _bhv_spirit_item_fill(out: *BhvPassion, name, nl, desc, dl, x: f32, active): i64 {
+    var l1[8];
+    var l2[8];
+    var q = _bhv_own_text(name, nl, &l1);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var d = _bhv_own_text(desc, dl, &l2);
+    if (d == 0) {
+        _bhv_own_free(q);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.name = q;
+    out.name_len = load64(&l1);
+    out.description = d;
+    out.description_len = load64(&l2);
+    out.intensity = x;
+    out.is_active = active;
+    return BHV_ERR_NONE;
+}
+
+# Gives back the element's two texts; it can be dropped again. Returns 0.
+fn _bhv_spirit_item_drop(p: *BhvPassion): i64 {
+    _bhv_own_free(p.name);
+    _bhv_own_free(p.description);
+    p.name = &_bhv_empty_text;
+    p.name_len = 0;
+    p.description = &_bhv_empty_text;
+    p.description_len = 0;
+    return 0;
+}
+
+# A copy of the element at src, its own texts, into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn _bhv_spirit_item_clone(out: *BhvPassion, src: *BhvPassion): i64 {
+    var x: f32 = src.intensity;
+    return _bhv_spirit_item_fill(out, src.name, src.name_len, src.description, src.description_len, x, src.is_active);
+}
+
+# Appends an element as serde_json writes it, its four fields named by the NUL-separated names. Returns its length.
+fn _bhv_spirit_item_to_json(sb, p: *BhvPassion, names): i64 {
+    var x: f32 = p.intensity;
+    var w = _bhv_sb_byte(sb, 123);
+    w = w + _bhv_jw_key(sb, names, 1);
+    w = w + _bhv_jw_str(sb, p.name, p.name_len);
+    w = w + _bhv_jw_key(sb, _bhv_name_at(names, 4, 1), 0);
+    w = w + _bhv_jw_str(sb, p.description, p.description_len);
+    w = w + _bhv_jw_key(sb, _bhv_name_at(names, 4, 2), 0);
+    w = w + _bhv_jw_num(sb, x);
+    w = w + _bhv_jw_key(sb, _bhv_name_at(names, 4, 3), 0);
+    w = w + _bhv_jw_bool(sb, p.is_active);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An element's node as serde's derive reads it, its four fields (the names) all required: two strings, a number (the
+# binary32 nearest it, unclamped, as 2.1.0 reads it) and a bool. Into *out, a new element: 1; 0 for a node serde
+# refuses and -1 when a text can't be had, *out untouched either way.
+fn _bhv_jr_spirit_item(doc, v, names, out: *BhvPassion): i64 {
+    var slots[32];
+    var np[8];
+    var nl[8];
+    var dp[8];
+    var dl[8];
+    var on[8];
+    var xb: f32[2];
+    if (_bhv_jr_struct(v, names, 4, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots), &np, &nl) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots + 8), &dp, &dl) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb) == 0) { return 0; }
+    if (_bhv_jr_bool(load64(&slots + 24), &on) == 0) { return 0; }
+    var x: f32 = xb[0];
+    var e = _bhv_spirit_item_fill(out, load64(&np), load64(&nl), load64(&dp), load64(&dl), x, load64(&on));
+    if (e != BHV_ERR_NONE) { return 0 - 1; }
+    return 1;
+}
+
+# A document holding one element into *out: Ok(0); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out
+# untouched and nothing kept.
+fn _bhv_spirit_item_from_json(text, len, names, out: *BhvPassion): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_spirit_item(&doc, _bhv_json_root(&doc), names, out);
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── Passion, Inspiration, Pain ──
+
+# Passion's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_passion_fields(): i64 {
+    return "name\0description\0intensity\0is_active\0";
+}
+
+# Inspiration's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_inspiration_fields(): i64 {
+    return "source\0description\0impact\0is_active\0";
+}
+
+# Pain's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_pain_fields(): i64 {
+    return "trigger\0description\0severity\0is_active\0";
+}
+
+# Rust's `serde_json::to_string(&passion)`. Returns the whole length.
+fn bhv_passion_to_json(sb, p: *BhvPassion): i64 {
+    return _bhv_spirit_item_to_json(sb, p, _bhv_passion_fields());
+}
+
+# Rust's `serde_json::to_string(&inspiration)`. Returns the whole length.
+fn bhv_inspiration_to_json(sb, p: *BhvInspiration): i64 {
+    return _bhv_spirit_item_to_json(sb, _bhv_spirit_item(p), _bhv_inspiration_fields());
+}
+
+# Rust's `serde_json::to_string(&pain)`. Returns the whole length.
+fn bhv_pain_to_json(sb, p: *BhvPain): i64 {
+    return _bhv_spirit_item_to_json(sb, _bhv_spirit_item(p), _bhv_pain_fields());
+}
+
+# Rust's `serde_json::from_str::<Passion>(text)`: Ok(0) with *out a new passion (bhv_passion_drop gives it back);
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_passion_from_json(text, len, out: *BhvPassion): Result {
+    return _bhv_spirit_item_from_json(text, len, _bhv_passion_fields(), out);
+}
+
+# Rust's `serde_json::from_str::<Inspiration>(text)`, as bhv_passion_from_json reads a Passion.
+fn bhv_inspiration_from_json(text, len, out: *BhvInspiration): Result {
+    return _bhv_spirit_item_from_json(text, len, _bhv_inspiration_fields(), _bhv_spirit_item(out));
+}
+
+# Rust's `serde_json::from_str::<Pain>(text)`, as bhv_passion_from_json reads a Passion.
+fn bhv_pain_from_json(text, len, out: *BhvPain): Result {
+    return _bhv_spirit_item_from_json(text, len, _bhv_pain_fields(), _bhv_spirit_item(out));
+}
+
+# Gives back a passion's texts (one read by bhv_passion_from_json: a spirit drops its own). Returns 0.
+fn bhv_passion_drop(p: *BhvPassion): i64 {
+    return _bhv_spirit_item_drop(p);
+}
+
+# Gives back an inspiration's texts. Returns 0.
+fn bhv_inspiration_drop(p: *BhvInspiration): i64 {
+    return _bhv_spirit_item_drop(_bhv_spirit_item(p));
+}
+
+# Gives back a pain's texts. Returns 0.
+fn bhv_pain_drop(p: *BhvPain): i64 {
+    return _bhv_spirit_item_drop(_bhv_spirit_item(p));
+}
+
+# ── Spirit ──
+
+# Rust's `Spirit::new()` (spirit.rs:68), an empty spirit. Into *out; allocates nothing. Returns 0.
+fn bhv_spirit_new(out: *BhvSpirit): i64 {
+    _bhv_arr_init(_bhv_spirit_passions_at(out), sizeof(BhvPassion));
+    _bhv_arr_init(_bhv_spirit_inspirations_at(out), sizeof(BhvInspiration));
+    _bhv_arr_init(_bhv_spirit_pains_at(out), sizeof(BhvPain));
+    return 0;
+}
+
+# Rust's `Spirit::default()`: bhv_spirit_new.
+fn bhv_spirit_default(out: *BhvSpirit): i64 {
+    return bhv_spirit_new(out);
+}
+
+# Gives back every element of the list and its records. Returns 0.
+fn _bhv_spirit_list_drop(a: *BhvArray): i64 {
+    var k = 0;
+    while (k < a.len) {
+        _bhv_spirit_item_drop(_bhv_passion_at(a.data, k));
+        k = k + 1;
+    }
+    return _bhv_arr_drop(a);
+}
+
+# Gives back every element and leaves *s an empty spirit, which can be used or dropped again. Returns 0.
+fn bhv_spirit_drop(s: *BhvSpirit): i64 {
+    _bhv_spirit_list_drop(_bhv_spirit_passions_at(s));
+    _bhv_spirit_list_drop(_bhv_spirit_inspirations_at(s));
+    return _bhv_spirit_list_drop(_bhv_spirit_pains_at(s));
+}
+
+# Appends copies of src's elements to the empty list *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out part
+# filled, the caller's to drop.
+fn _bhv_spirit_list_clone(out: *BhvArray, src: *BhvArray): i64 {
+    var e = _bhv_arr_reserve(out, src.len);
+    var k = 0;
+    while (k < src.len && e == BHV_ERR_NONE) {
+        e = _bhv_spirit_item_clone(_bhv_passion_at(out.data, k), _bhv_passion_at(src.data, k));
+        if (e == BHV_ERR_NONE) { out.len = k + 1; }
+        k = k + 1;
+    }
+    return e;
+}
+
+# Rust's derived `s.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_spirit_clone(out: *BhvSpirit, src: *BhvSpirit): i64 {
+    var r: BhvSpirit;
+    bhv_spirit_new(&r);
+    var e = _bhv_spirit_list_clone(_bhv_spirit_passions_at(&r), _bhv_spirit_passions_at(src));
+    if (e == BHV_ERR_NONE) {
+        e = _bhv_spirit_list_clone(_bhv_spirit_inspirations_at(&r), _bhv_spirit_inspirations_at(src));
+    }
+    if (e == BHV_ERR_NONE) { e = _bhv_spirit_list_clone(_bhv_spirit_pains_at(&r), _bhv_spirit_pains_at(src)); }
+    if (e != BHV_ERR_NONE) {
+        bhv_spirit_drop(&r);
+        return e;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvSpirit));
+    return BHV_ERR_NONE;
+}
+
+# Appends an active element to the list: copies of the two texts, and the strength through `unit` (spirit.rs:60: a NaN
+# 0.0, else clamped to [0, 1]). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn _bhv_spirit_add(a: *BhvArray, name, nl, desc, dl, x: f32): i64 {
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var u: f32 = _bhv_clamp_or(x, lo, hi, lo);
+    var e = _bhv_arr_reserve(a, a.len + 1);
+    if (e != BHV_ERR_NONE) { return e; }
+    e = _bhv_spirit_item_fill(_bhv_passion_at(a.data, a.len), name, nl, desc, dl, u, 1);
+    if (e == BHV_ERR_NONE) { a.len = a.len + 1; }
+    return e;
+}
+
+# Rust's `s.add_passion(name, description, intensity)` (spirit.rs:74), the texts the nl bytes at name and the dl at
+# desc. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the spirit unchanged.
+fn bhv_spirit_add_passion(s: *BhvSpirit, name, nl, desc, dl, intensity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("add_passion", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_spirit_add(_bhv_spirit_passions_at(s), name, nl, desc, dl, intensity);
+}
+
+# Rust's `s.add_inspiration(source, description, impact)` (spirit.rs:90), as bhv_spirit_add_passion adds a passion.
+fn bhv_spirit_add_inspiration(s: *BhvSpirit, source, sl, desc, dl, impact: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("add_inspiration", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_spirit_add(_bhv_spirit_inspirations_at(s), source, sl, desc, dl, impact);
+}
+
+# Rust's `s.add_pain(trigger, description, severity)` (spirit.rs:106), as bhv_spirit_add_passion adds a passion.
+fn bhv_spirit_add_pain(s: *BhvSpirit, trigger, tl, desc, dl, severity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("add_pain", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_spirit_add(_bhv_spirit_pains_at(s), trigger, tl, desc, dl, severity);
+}
+
+# Rust's `s.passions.len()`.
+#must_use
+fn bhv_spirit_passion_count(s: *BhvSpirit): i64 {
+    var a: *BhvArray = _bhv_spirit_passions_at(s);
+    return a.len;
+}
+
+# Rust's `s.inspirations.len()`.
+#must_use
+fn bhv_spirit_inspiration_count(s: *BhvSpirit): i64 {
+    var a: *BhvArray = _bhv_spirit_inspirations_at(s);
+    return a.len;
+}
+
+# Rust's `s.pains.len()`.
+#must_use
+fn bhv_spirit_pain_count(s: *BhvSpirit): i64 {
+    var a: *BhvArray = _bhv_spirit_pains_at(s);
+    return a.len;
+}
+
+# Rust's `&mut s.passions[i]`: its address (0 ≤ i < the count), or 0 for any other i. Valid until the next add or drop.
+#must_use
+fn bhv_spirit_passion(s: *BhvSpirit, i): *BhvPassion {
+    var a: *BhvArray = _bhv_spirit_passions_at(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_passion_at(a.data, i);
+}
+
+# Rust's `&mut s.inspirations[i]`, as bhv_spirit_passion.
+#must_use
+fn bhv_spirit_inspiration(s: *BhvSpirit, i): *BhvInspiration {
+    var a: *BhvArray = _bhv_spirit_inspirations_at(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_inspiration_at(a.data, i);
+}
+
+# Rust's `&mut s.pains[i]`, as bhv_spirit_passion.
+#must_use
+fn bhv_spirit_pain(s: *BhvSpirit, i): *BhvPain {
+    var a: *BhvArray = _bhv_spirit_pains_at(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_pain_at(a.data, i);
+}
+
+# The number of the list's active elements.
+#must_use
+fn _bhv_spirit_list_active(a: *BhvArray): i64 {
+    var n = 0;
+    var k = 0;
+    while (k < a.len) {
+        var p: *BhvPassion = _bhv_passion_at(a.data, k);
+        if (p.is_active != 0) { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `s.active_count()` (spirit.rs:122): the active elements of the three lists.
+#must_use
+fn bhv_spirit_active_count(s: *BhvSpirit): i64 {
+    var n = _bhv_spirit_list_active(_bhv_spirit_passions_at(s));
+    n = n + _bhv_spirit_list_active(_bhv_spirit_inspirations_at(s));
+    return n + _bhv_spirit_list_active(_bhv_spirit_pains_at(s));
+}
+
+# Rust's `s.is_empty()` (spirit.rs:130): no element at all, active or not. 1 or 0.
+#must_use
+fn bhv_spirit_is_empty(s: *BhvSpirit): i64 {
+    var n = bhv_spirit_passion_count(s) + bhv_spirit_inspiration_count(s);
+    if (n + bhv_spirit_pain_count(s) == 0) { return 1; }
+    return 0;
+}
+
+# Appends a list's section of the prompt: its head, a line `- **{name}** ({label}: {strength:.1}): {description}` for
+# each active element, and a blank line; nothing for a list with no active element. Returns its length.
+fn _bhv_spirit_section(sb, a: *BhvArray, head, label): i64 {
+    if (_bhv_spirit_list_active(a) == 0) { return 0; }
+    var w = _bhv_sb_cstr(sb, head);
+    var k = 0;
+    while (k < a.len) {
+        var p: *BhvPassion = _bhv_passion_at(a.data, k);
+        if (p.is_active != 0) {
+            var x: f32 = p.intensity;
+            w = w + _bhv_sb_fit(sb, "- **", 4);
+            w = w + _bhv_sb_fit(sb, p.name, p.name_len);
+            w = w + _bhv_sb_fit(sb, "** (", 4);
+            w = w + _bhv_sb_cstr(sb, label);
+            w = w + _bhv_text_fixed(sb, x, 1);
+            w = w + _bhv_sb_fit(sb, "): ", 3);
+            w = w + _bhv_sb_fit(sb, p.description, p.description_len);
+            w = w + _bhv_sb_byte(sb, 10);
+        }
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 10);
+}
+
+# Rust's `s.compose_prompt()` (spirit.rs:139), the text of the Spirit layer, appended to builder sb as far as its
+# capacity allows: nothing for an empty spirit; else the opening, then a section for each list with an active element.
+# Returns the whole length.
+fn bhv_spirit_compose_prompt(sb, s: *BhvSpirit): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_prompt", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (bhv_spirit_is_empty(s) == 1) { return 0; }
+    var w = _bhv_sb_fit(sb, "Your Spirit is the animating force within you — the passions that drive you,", 78);
+    w = w + _bhv_sb_fit(sb, " the inspirations that illuminate your path, ", 45);
+    w = w + _bhv_sb_fit(sb, "and the pains that ground your empathy.\n\n", 41);
+    var a: *BhvArray = _bhv_spirit_passions_at(s);
+    w = w + _bhv_spirit_section(sb, a, "### Passions\nWhat drives me:\n", "intensity: ");
+    a = _bhv_spirit_inspirations_at(s);
+    w = w + _bhv_spirit_section(sb, a, "### Inspirations\nWhat inspires me:\n", "impact: ");
+    a = _bhv_spirit_pains_at(s);
+    return w + _bhv_spirit_section(sb, a, "### Pain Points\nWhat causes me distress:\n", "severity: ");
+}
+
+# Appends a list as a JSON array of its elements. Returns its length.
+fn _bhv_spirit_list_to_json(sb, a: *BhvArray, names): i64 {
+    var w = _bhv_sb_byte(sb, 91);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_spirit_item_to_json(sb, _bhv_passion_at(a.data, k), names);
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 93);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"passions":[…],"inspirations":[…],"pains":[…]}`. Returns the whole length.
+fn bhv_spirit_to_json(sb, s: *BhvSpirit): i64 {
+    var w = _bhv_sb_fit(sb, "{\"passions\":", 12);
+    w = w + _bhv_spirit_list_to_json(sb, _bhv_spirit_passions_at(s), _bhv_passion_fields());
+    w = w + _bhv_sb_fit(sb, ",\"inspirations\":", 16);
+    w = w + _bhv_spirit_list_to_json(sb, _bhv_spirit_inspirations_at(s), _bhv_inspiration_fields());
+    w = w + _bhv_sb_fit(sb, ",\"pains\":", 9);
+    w = w + _bhv_spirit_list_to_json(sb, _bhv_spirit_pains_at(s), _bhv_pain_fields());
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A list's node, an array of elements, appended to the empty list *a: BHV_ERR_NONE, or an error's code with *a part
+# filled, the caller's to drop.
+fn _bhv_jr_spirit_list(doc, v, names, a: *BhvArray): i64 {
+    var n = _bhv_jr_len(v);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    var k = 0;
+    while (k < n) {
+        var e = _bhv_arr_reserve(a, k + 1);
+        if (e != BHV_ERR_NONE) { return e; }
+        var r = _bhv_jr_spirit_item(doc, bayan_json_v_arr_get(v, k), names, _bhv_passion_at(a.data, k));
+        if (r == 0) { return BHV_ERR_DESERIALIZE; }
+        if (r < 0) { return BHV_ERR_OUT_OF_MEMORY; }
+        a.len = k + 1;
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<Spirit>(text)`: the three lists, all required. Ok(0) with *out a new spirit;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_spirit_from_json(text, len, out: *BhvSpirit): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[24];
+    var r: BhvSpirit;
+    bhv_spirit_new(&r);
+    var names = "passions\0inspirations\0pains\0";
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_struct(_bhv_json_root(&doc), names, 3, &slots) == 0) { e = BHV_ERR_DESERIALIZE; }
+    if (e == BHV_ERR_NONE) {
+        e = _bhv_jr_spirit_list(&doc, load64(&slots), _bhv_passion_fields(), _bhv_spirit_passions_at(&r));
+    }
+    if (e == BHV_ERR_NONE) {
+        var ia: *BhvArray = _bhv_spirit_inspirations_at(&r);
+        e = _bhv_jr_spirit_list(&doc, load64(&slots + 8), _bhv_inspiration_fields(), ia);
+    }
+    if (e == BHV_ERR_NONE) {
+        e = _bhv_jr_spirit_list(&doc, load64(&slots + 16), _bhv_pain_fields(), _bhv_spirit_pains_at(&r));
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_spirit_drop(&r);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvSpirit));
+    return Ok(0);
+}

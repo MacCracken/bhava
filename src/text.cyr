@@ -601,8 +601,51 @@ fn _bhv_fx_bn_divmod_small(a, d): i64 {
 
 # Appends Rust's `{:.prec}` of the finite value (−1)^neg × m × 2^e (0 <= m < 2^53): the exact value rounded to prec
 # decimals (0 … 30: the most the 40-limb bignum holds at the largest f64; a larger prec reads as 30, a negative one as
-# 0), half to even. Returns its length.
+# 0), half to even. Returns its length. At a prec of 3 or less and an e of 0 or less, m × 10^prec fits an i64 (2^53 ×
+# 1000 < 2^63) and integers give the same digits; _bhv_text_fixed_big, the bignum, does the rest.
 fn _bhv_text_fixed_parts(sb, neg, m, e, prec): i64 {
+    if (prec < 0) { prec = 0; }
+    if (prec > 3 || e > 0 || e == 0 - 63) { return _bhv_text_fixed_big(sb, neg, m, e, prec); }
+    var a = m;
+    var i = 0;
+    while (i < prec) {
+        a = a * 10;
+        i = i + 1;
+    }
+    var k = 0 - e;
+    if (k > 63) {
+        # Below half of 2^k whatever a is.
+        a = 0;
+    } elif (k > 0) {
+        var q = a >> k;
+        var rest = a - (q << k);
+        var half = 1 << (k - 1);
+        if (rest > half || (rest == half && (q & 1) == 1)) { q = q + 1; }
+        a = q;
+    }
+    # The digits from the last, with the point before the last prec, at least one before it.
+    var dg[32];
+    var at = 32;
+    var nd = 0;
+    while (a > 0 || nd <= prec) {
+        if (nd == prec && prec > 0) {
+            at = at - 1;
+            store8(&dg + at, 46);
+        }
+        at = at - 1;
+        store8(&dg + at, 48 + a % 10);
+        a = a / 10;
+        nd = nd + 1;
+    }
+    if (neg != 0) {
+        at = at - 1;
+        store8(&dg + at, 45);
+    }
+    return _bhv_sb_fit(sb, &dg + at, 32 - at);
+}
+
+# _bhv_text_fixed_parts at any exponent and prec, by the bignum. Returns its length.
+fn _bhv_text_fixed_big(sb, neg, m, e, prec): i64 {
     var p = prec;
     if (p < 0) { p = 0; }
     if (p > 30) { p = 30; }
