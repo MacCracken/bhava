@@ -32,9 +32,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10 (d495d42) |
 | M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10 (50d239a) |
 | M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10 (5bc3fac) |
-| M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10, uncommitted at this writing |
-| M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity | — |
-| M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10 (93690d3) |
+| M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10, uncommitted at this writing |
+| M3–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -607,8 +607,8 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 
 ## Consumers
 
-- **agnosai** 2.6.1 (Cyrius) waits on M2: its `personality` field emits `null`, and `agnosai_personality_score` is the
-  function to fill.
+- **agnosai** 2.6.1 (Cyrius) waited on M2, whose surface is complete (2026-12-10): its `personality` field emits
+  `null`, and `agnosai_personality_score` is the function to fill.
 - **secureyeoman** 0.5.5 (Rust) uses crates.io `bhava = "2.0.0"` and stays on 2.x until its own port (D19).
 - **hoosh** 2.12.3 (Cyrius) is the named sentiment consumer; its tree carries only svara's scalar bridge today.
 - **joshua**: no local repo.
@@ -674,6 +674,14 @@ the JSON layer's open costs 11.4 µs for a profile's 380-byte document (`serde/p
 Rust's 1.28), the bayan parse and the pre-pass; a json.cyr review for later. Next: part 3, the profile's Markdown both
 ways (`to_markdown`, `from_markdown` with Rust's `lines`, `trim` and `split('|')`) and OCEAN, which completes M2 and
 agnosai's surface.
+
+**M2 part 3 is done (2026-12-10), and with it M2:** the profile's Markdown both ways (`from_markdown` returns `Ok(1)`
+for Some, `Ok(0)` for None; `text.cyr` gains `_bhv_trim` and a word-at-a-time `_bhv_byte_index`), the two parsers,
+`OceanScores` with its JSON, `to_ocean`, `profile_from_ocean`, entropy and extremity. 196,002 rows (traits 18,522);
+traits/mod.rs's 105 tests all ported (170 in the ledger); M2's 17 bench twins and the two `serde/personality` ones;
+surface parity carries every M2 module, `traits/mod.rs`'s re-exports included. Open: `from_normalized` costs 23 ns a
+call (its `round` and `as i8` through the shims), most of `ocean/from_ocean`'s 634 ns and of `personality/blend`'s
+530 (Rust 61.8 and 107), a candidate for the mathx review with the JSON layer's open cost above. Next: M3, mood.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

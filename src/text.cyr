@@ -431,6 +431,65 @@ fn _bhv_lower(sb, p, n): i64 {
     return w;
 }
 
+# The index of the first byte c in p[i .. n), or n when there is none. Eight bytes at a time while eight remain: a
+# word holds c exactly when the word xor c's pattern has a zero byte, `((x - 0x01…) & ~x) & 0x80…` nonzero; that word is
+# then searched byte by byte.
+#must_use
+fn _bhv_byte_index(p, n, i, c): i64 {
+    var pat = c * 0x0101010101010101;
+    var j = i;
+    while (j + 8 <= n) {
+        var x = load64(p + j) ^ pat;
+        if ((((x - 0x0101010101010101) & (~x)) & 0x8080808080808080) != 0) { break; }
+        j = j + 8;
+    }
+    while (j < n) {
+        if (load8(p + j) == c) { return j; }
+        j = j + 1;
+    }
+    return n;
+}
+
+# Rust's `str::trim` (core/src/str/mod.rs:2185, `trim_matches(char::is_whitespace)`) of the n bytes at p, read as
+# from_utf8_lossy reads them (an ill-formed sequence is one U+FFFD, which is no whitespace): the offset of the text
+# left into *ap, and its length returned. Both ends fall on sequence boundaries, so the bytes p[a .. a + len) read
+# lossily are the trimmed text. A text that is all whitespace leaves length 0 at offset n.
+fn _bhv_trim(p, n, ap): i64 {
+    var cp[8];
+    var i = 0;
+    while (i < n) {
+        var c = load8(p + i);
+        if (c < 128) {
+            if (c != 32 && (c < 9 || c > 13)) { break; }
+            i = i + 1;
+        } else {
+            var k = _bhv_utf8_next(p, n, i, &cp);
+            if (_bhv_is_ws(load64(&cp)) == 0) { break; }
+            i = i + k;
+        }
+    }
+    store64(ap, i);
+    # The end. Trailing ASCII whitespace is stepped over from the back, and an ASCII byte that is no whitespace ends the
+    # text: an ASCII byte is always a char of its own in a lossy reading. At a byte past ASCII the forward reading
+    # decides (a lossy reading is defined forward only): the end of the last char before e that is no whitespace. The
+    # bytes from e on are ASCII, so reading p[i .. e) alone gives the same chars as reading all n.
+    var e = n;
+    while (e > i) {
+        var d = load8(p + e - 1);
+        if (d >= 128) { break; }
+        if (d != 32 && (d < 9 || d > 13)) { return e - i; }
+        e = e - 1;
+    }
+    var last = i;
+    var j = i;
+    while (j < e) {
+        var m = _bhv_utf8_next(p, e, j, &cp);
+        j = j + m;
+        if (_bhv_is_ws(load64(&cp)) == 0) { last = j; }
+    }
+    return last - i;
+}
+
 # ── Rust's `{:.N}` of a float (ADR 014 Text 4) ──
 #
 # UPSTREAM(L4): cyrius:docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md

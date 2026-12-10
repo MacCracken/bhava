@@ -38,18 +38,8 @@ rs.set_root(root)
 # The modules whose part has landed (plan §7): each module's tests are due when it joins.
 PORTED = ["error", "types", "curves", "macros", "traits"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
-# M2 parts 1 and 2 ported traits/mod.rs's tests on the enums, the descriptions and the profile; the Markdown
-# parser's and OCEAN's wait for part 3.
-_M2_PART3 = [
-    "test_to_markdown", "test_from_markdown_roundtrip", "test_from_markdown_missing_name",
-    "test_from_markdown_no_description", "test_markdown_all_presets_roundtrip", "test_parse_trait_kind_all",
-    "test_parse_trait_level_all", "test_parse_unknown", "audit_markdown_description_rows_are_not_traits",
-    "test_to_ocean_balanced", "test_to_ocean_warm_creative", "test_to_ocean_skeptical_impatient",
-    "test_profile_from_ocean_roundtrip_direction", "test_ocean_serde", "test_entropy_all_balanced",
-    "test_entropy_mixed", "test_extremity_all_balanced", "test_extremity_all_highest", "test_extremity_range",
-]
+# M2's three parts ported every test of traits/mod.rs; none waits.
 LATER = {
-    **{("src/traits/mod.rs", t): "M2 part 3 (the profile's Markdown, OCEAN)" for t in _M2_PART3},
 }
 # Due tests whose subject the port does not carry: (file, test) -> the ADR 009 row that drops it. Plan §6.2's proposal,
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".

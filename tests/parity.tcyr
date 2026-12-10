@@ -889,6 +889,48 @@ fn _par_traits_doc(fp, fl): i64 {
         if (r5 < 0) { return r5; }
         return 1;
     }
+    if (_par_eq(fp, fl, "PersonalityProfile::from_markdown") == 1) {
+        var pm: BhvPersonalityProfile;
+        var t6, v6 = bhv_personality_profile_from_markdown(text, n, &pm);
+        if (is_ok(t6) == 0) { return 0 - 1; }
+        if (v6 == 0) {
+            _par_got_none();
+            return 1;
+        }
+        _par_got_text(pm.name, pm.name_len);
+        if (pm.description == 0) {
+            _par_got_none();
+        } else {
+            _par_got_text(pm.description, pm.description_len);
+        }
+        _par_got_levels(&pm);
+        bhv_personality_profile_drop(&pm);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "parse_trait_kind") == 1) {
+        var pk = _bhv_parse_trait_kind(text, n);
+        if (pk < 0) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_variant("TraitKind", _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, pk);
+    }
+    if (_par_eq(fp, fl, "parse_trait_level") == 1) {
+        var pl = _bhv_parse_trait_level(text, n);
+        if (pl < 0) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_variant("TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, pl);
+    }
+    if (_par_eq(fp, fl, "OceanScores::from_json") == 1) {
+        var oc: BhvOceanScores;
+        var t7, v7 = bhv_ocean_scores_from_json(text, n, &oc);
+        var r7 = _par_json_verdict(t7, v7);
+        if (r7 == 1) { return _par_got_ocean(&oc); }
+        if (r7 < 0) { return r7; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "TraitValue::from_json") == 1) {
         var tv: BhvTraitValue;
         var t4, v4 = bhv_trait_value_from_json(text, n, &tv);
@@ -1044,8 +1086,9 @@ fn _par_got_levels(p: *BhvPersonalityProfile): i64 {
     return 1;
 }
 
-# PersonalityProfile::to_json rows: the name (`s:`), the description (`s:` or `n:`), then 15 levels.
-fn _par_profile_to_json(): i64 {
+# PersonalityProfile::to_json and ::to_markdown rows (`md` 0 and 1): the name (`s:`), the description (`s:` or `n:`),
+# then 15 levels.
+fn _par_profile_to_text(md): i64 {
     if (_par_in_n != 17) { return 0 - 1; }
     var nm = _par_in_cstr(0);
     if (nm == 0) { return 0 - 1; }
@@ -1061,7 +1104,11 @@ fn _par_profile_to_json(): i64 {
     if (r == 1 && _par_levels_in(2, &p) < 0) { r = 0 - 1; }
     if (r == 1) {
         var sb = _par_tx();
-        r = _par_got_sb(sb, bhv_personality_profile_to_json(sb, &p));
+        if (md == 1) {
+            r = _par_got_sb(sb, bhv_personality_profile_to_markdown(sb, &p));
+        } else {
+            r = _par_got_sb(sb, bhv_personality_profile_to_json(sb, &p));
+        }
     }
     bhv_personality_profile_drop(&p);
     return r;
@@ -1079,6 +1126,21 @@ fn _par_profile_one(fp, fl, pa: *BhvPersonalityProfile): i64 {
         return _par_got_levels(pa);
     }
     if (_par_in_n != 16) { return 0; }
+    if (_par_eq(fp, fl, "PersonalityProfile::to_ocean") == 1) {
+        var oc: BhvOceanScores;
+        bhv_personality_profile_to_ocean(&oc, pa);
+        return _par_got_ocean(&oc);
+    }
+    if (_par_eq(fp, fl, "personality_entropy") == 1) {
+        var en: f32 = bhv_personality_entropy(pa);
+        _par_got_g(en);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "personality_extremity") == 1) {
+        var ex: f32 = bhv_personality_extremity(pa);
+        _par_got_g(ex);
+        return 1;
+    }
     if (_par_eq(fp, fl, "PersonalityProfile::active_traits") == 1) {
         var n = bhv_personality_profile_active_traits(pa, &_par_tvs);
         _par_got_seq(n);
@@ -1145,7 +1207,8 @@ fn _par_profile_two(fp, fl, pa: *BhvPersonalityProfile, pb: *BhvPersonalityProfi
 
 # PersonalityProfile rows (M2 part 2): each profile is built from its tokens, used and dropped.
 fn _par_profile(fp, fl): i64 {
-    if (_par_eq(fp, fl, "PersonalityProfile::to_json") == 1) { return _par_profile_to_json(); }
+    if (_par_eq(fp, fl, "PersonalityProfile::to_json") == 1) { return _par_profile_to_text(0); }
+    if (_par_eq(fp, fl, "PersonalityProfile::to_markdown") == 1) { return _par_profile_to_text(1); }
     var pa: BhvPersonalityProfile;
     var k = _par_profile_in(0, &pa);
     if (k < 0) { return 0 - 1; }
@@ -1165,11 +1228,77 @@ fn _par_profile(fp, fl): i64 {
     return r;
 }
 
+# Appends the five scores of *o, in declaration order, as `g:` results. 1.
+fn _par_got_ocean(o: *BhvOceanScores): i64 {
+    var x0: f32 = o.openness;
+    var x1: f32 = o.conscientiousness;
+    var x2: f32 = o.extraversion;
+    var x3: f32 = o.agreeableness;
+    var x4: f32 = o.neuroticism;
+    _par_got_g(x0);
+    _par_got_g(x1);
+    _par_got_g(x2);
+    _par_got_g(x3);
+    _par_got_g(x4);
+    return 1;
+}
+
+# Reads five `g:` input tokens from k into *o. 1; -1 when one is no `g:` token.
+fn _par_ocean_in(k, o: *BhvOceanScores): i64 {
+    if (k + 5 > _par_in_n) { return 0 - 1; }
+    var j = 0;
+    while (j < 5) {
+        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        j = j + 1;
+    }
+    var x0: f32 = _par_in(k);
+    var x1: f32 = _par_in(k + 1);
+    var x2: f32 = _par_in(k + 2);
+    var x3: f32 = _par_in(k + 3);
+    var x4: f32 = _par_in(k + 4);
+    o.openness = x0;
+    o.conscientiousness = x1;
+    o.extraversion = x2;
+    o.agreeableness = x3;
+    o.neuroticism = x4;
+    return 1;
+}
+
+# OceanScores rows (M2 part 3): `to_json` and `eq` on five and ten scores, and `profile_from_ocean` on a name and
+# five scores.
+fn _par_ocean(fp, fl): i64 {
+    var a: BhvOceanScores;
+    var b: BhvOceanScores;
+    if (_par_eq(fp, fl, "profile_from_ocean") == 1) {
+        var nm = _par_in_cstr(0);
+        if (nm == 0 || _par_in_n != 6 || _par_ocean_in(1, &a) < 0) { return 0 - 1; }
+        var p: BhvPersonalityProfile;
+        if (bhv_profile_from_ocean(&p, nm, strlen(nm), &a) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_text(p.name, p.name_len);
+        _par_got_levels(&p);
+        bhv_personality_profile_drop(&p);
+        return 1;
+    }
+    if (_par_ocean_in(0, &a) < 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "OceanScores::to_json") == 1 && _par_in_n == 5) {
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_ocean_scores_to_json(sb, &a));
+    }
+    if (_par_eq(fp, fl, "OceanScores::eq") == 1 && _par_in_n == 10) {
+        if (_par_ocean_in(5, &b) < 0) { return 0 - 1; }
+        _par_got_i(bhv_ocean_scores_eq(&a, &b));
+        return 1;
+    }
+    return 0;
+}
+
 # `traits` rows: src/traits_shared.cyr and src/traits.cyr (M2).
 fn _par_traits(fp, fl): i64 {
-    if (_par_starts(fp, fl, "PersonalityProfile::") == 1 && _par_eq(fp, fl, "PersonalityProfile::from_json") == 0) {
-        return _par_profile(fp, fl);
-    }
+    var doc = _par_eq(fp, fl, "PersonalityProfile::from_json") + _par_eq(fp, fl, "PersonalityProfile::from_markdown");
+    if (_par_starts(fp, fl, "PersonalityProfile::") == 1 && doc == 0) { return _par_profile(fp, fl); }
+    if (_par_starts(fp, fl, "personality_") == 1) { return _par_profile(fp, fl); }
+    if (_par_starts(fp, fl, "OceanScores::") == 1 && _par_sig("s") == 0) { return _par_ocean(fp, fl); }
+    if (_par_eq(fp, fl, "profile_from_ocean") == 1) { return _par_ocean(fp, fl); }
     if (_par_sig("g") == 1) {
         if (_par_eq(fp, fl, "TraitLevel::from_normalized") == 0) { return 0; }
         var x: f32 = _par_in(0);

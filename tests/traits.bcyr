@@ -1,4 +1,5 @@
-# bhava — the traits benchmarks: the twins of 2.1.0's `traits`, `personality` and `serde/personality_*` benches
+# bhava — the traits benchmarks: the twins of 2.1.0's `traits`, `personality`, `serde/personality_*`, `markdown`
+# and `ocean` benches
 # Stdlib auto-included via cyrius.cyml
 #
 # Each twin times what Rust's closure times, over 10^6 calls: `trait_behavior(black_box(Humor), black_box(Highest))`,
@@ -156,6 +157,93 @@ fn bench_profile_serde(p: *BhvPersonalityProfile, n: i64): i64 {
     return 0;
 }
 
+# ── markdown and ocean (benches/benchmarks.rs:495, :288) ──
+
+# markdown/to_markdown and markdown/from_markdown on 2.1.0's "BenchBot" (described, Humor Highest, Warmth High,
+# Precision High): the writer into a buffer reset before each call, the reader of its text with each result dropped.
+fn bench_markdown(n: i64): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "BenchBot", 8);
+    bhv_personality_profile_set_description(&p, "A benchmark personality", 23);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_HIGH);
+    var sb = bhv_sb_on(&_tb_hdr, &_tb_buf, 1024);
+    var b = bench_new("markdown/to_markdown");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _tb_sink = bhv_personality_profile_to_markdown(sb, &p);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var len = bhv_sb_len(sb);
+    var d = bench_new("markdown/from_markdown");
+    bench_batch_start(d);
+    i = 0;
+    while (i < n) {
+        var r: BhvPersonalityProfile;
+        var t, v = bhv_personality_profile_from_markdown(&_tb_buf, len, &r);
+        if (v == 1) { bhv_personality_profile_drop(&r); }
+        _tb_sink = v;
+        i = i + 1;
+    }
+    bench_batch_stop(d, n);
+    bench_report(d);
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# ocean/to_ocean, ocean/from_ocean and ocean/entropy on 2.1.0's "test" (Warmth Highest, Creativity High) and its
+# scores (0.7, 0.3, 0.5, 0.6, -0.2); each from_ocean result is dropped.
+fn bench_ocean(n: i64): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_HIGH);
+    var o: BhvOceanScores;
+    var b = bench_new("ocean/to_ocean");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        bhv_personality_profile_to_ocean(&o, &p);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var s: BhvOceanScores;
+    s.openness = 0.7;
+    s.conscientiousness = 0.3;
+    s.extraversion = 0.5;
+    s.agreeableness = 0.6;
+    s.neuroticism = -0.2;
+    var f = bench_new("ocean/from_ocean");
+    bench_batch_start(f);
+    i = 0;
+    while (i < n) {
+        var r: BhvPersonalityProfile;
+        _tb_sink = bhv_profile_from_ocean(&r, "test", 4, &s);
+        bhv_personality_profile_drop(&r);
+        i = i + 1;
+    }
+    bench_batch_stop(f, n);
+    bench_report(f);
+    var e = bench_new("ocean/entropy");
+    bench_batch_start(e);
+    i = 0;
+    while (i < n) {
+        var en: f32 = bhv_personality_entropy(&p);
+        _tb_sink = en;
+        i = i + 1;
+    }
+    bench_batch_stop(e, n);
+    bench_report(e);
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
 # Runs the twins.
 fn main(): i64 {
     alloc_init();
@@ -186,6 +274,8 @@ fn main(): i64 {
     bhv_personality_profile_set_trait(&s, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
     bhv_personality_profile_set_trait(&s, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
     bench_profile_serde(&s, 100000);
+    bench_markdown(100000);
+    bench_ocean(n);
     bhv_personality_profile_drop(&p);
     bhv_personality_profile_drop(&q);
     bhv_personality_profile_drop(&s);

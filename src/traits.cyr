@@ -272,3 +272,227 @@ fn bhv_personality_profile_mutate_toward(p: *BhvPersonalityProfile, target: *Bhv
     p.traits = w;
     return changed;
 }
+
+# ── OCEAN (traits/ocean.rs; M2 part 3) ──
+
+# OceanScores (traits/ocean.rs:17): the Big Five scores, each meant in -1.0 ..= 1.0. Its five f32 fields are
+# consecutive, so the JSON helpers read it as an f32 array.
+struct BhvOceanScores {
+    openness: f32;
+    conscientiousness: f32;
+    extraversion: f32;
+    agreeableness: f32;
+    neuroticism: f32;
+}
+
+# The fields' names in declaration order, NUL-separated, for the JSON helpers.
+#must_use
+fn _bhv_ocean_names(): i64 {
+    return "openness\0conscientiousness\0extraversion\0agreeableness\0neuroticism\0";
+}
+
+# Rust's derived `a == b`: every field equal by f32's `==` (a NaN equals nothing; −0 equals +0). 1 or 0.
+#must_use
+fn bhv_ocean_scores_eq(a: *BhvOceanScores, b: *BhvOceanScores): i64 {
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var k = 0;
+    while (k < 5) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        if (x != y) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Rust's `serde_json::to_string(&o)`: `{"openness":…,…,"neuroticism":…}`, each field serde_json's f32 text (`null` for
+# a NaN or an infinity). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_ocean_scores_to_json(sb, o: *BhvOceanScores): i64 {
+    var fp: *f32 = o;
+    return _bhv_jw_fields(sb, fp, 5, _bhv_ocean_names());
+}
+
+# Rust's `serde_json::from_str::<OceanScores>(text)`: the struct as serde's derive reads it (by name in any order,
+# unknown members skipped, all five required and none repeated, or the array of five), each field a number read as
+# the binary32 nearest it (ADR 009 row 31). Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_ocean_scores_from_json(text, len, out: *BhvOceanScores): Result {
+    return _bhv_fields_from_json(text, len, out, 5, _bhv_ocean_names());
+}
+
+# Rust's `p.to_ocean()` (traits/ocean.rs:29): each score a weighted sum of normalized levels, in the source's order (so
+# `((a + b) + c) - d`, each product and sum one rounding; neuroticism's first term is `-n(Patience) * 0.3`), then
+# `.clamp(-1.0, 1.0)`. *out is written after every level is read. Returns 0.
+fn bhv_personality_profile_to_ocean(out: *BhvOceanScores, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("to_ocean", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var cr: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CREATIVITY)];
+    var cu: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CURIOSITY)];
+    var rt: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_RISK_TOLERANCE)];
+    var pr: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_PRECISION)];
+    var fo: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_FORMALITY)];
+    var au: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_AUTONOMY)];
+    var wa: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_WARMTH)];
+    var hu: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_HUMOR)];
+    var ve: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_VERBOSITY)];
+    var co: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CONFIDENCE)];
+    var di: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_DIRECTNESS)];
+    var em: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_EMPATHY)];
+    var pa: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_PATIENCE)];
+    var sk: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_SKEPTICISM)];
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var o: f32 = cr * f32_from(0.35) + cu * f32_from(0.35) + rt * f32_from(0.15) - pr * f32_from(0.15);
+    var c: f32 = pr * f32_from(0.4) + fo * f32_from(0.25) - rt * f32_from(0.2) + au * f32_from(0.15);
+    var e: f32 = wa * f32_from(0.3) + hu * f32_from(0.2) + ve * f32_from(0.15) + co * f32_from(0.2);
+    e = e + di * f32_from(0.15);
+    var a: f32 = em * f32_from(0.3) + wa * f32_from(0.25) + pa * f32_from(0.2) - sk * f32_from(0.15);
+    a = a - di * f32_from(0.1);
+    var n: f32 = -pa * f32_from(0.3) - co * f32_from(0.3) + sk * f32_from(0.2) - em * f32_from(0.2);
+    var oc: f32 = _bhv_clamp(o, lo, hi);
+    var cc: f32 = _bhv_clamp(c, lo, hi);
+    var ec: f32 = _bhv_clamp(e, lo, hi);
+    var ac: f32 = _bhv_clamp(a, lo, hi);
+    var nc: f32 = _bhv_clamp(n, lo, hi);
+    out.openness = oc;
+    out.conscientiousness = cc;
+    out.extraversion = ec;
+    out.agreeableness = ac;
+    out.neuroticism = nc;
+    return 0;
+}
+
+# Sets kind k of profile p to `TraitLevel::from_normalized(v)`. Returns 0.
+fn _bhv_ocean_set(p: *BhvPersonalityProfile, k: i64, v: f32): i64 {
+    return bhv_personality_profile_set_trait(p, k, bhv_trait_level_from_normalized(v));
+}
+
+# Rust's `profile_from_ocean(name, ocean)` (traits/ocean.rs:66): a new profile named by the `len` bytes at `name`
+# (read lossily), each of the 15 kinds set to `TraitLevel::from_normalized` of its weighted scores (each product and
+# sum one rounding; Skepticism's first term is `-a * 0.4`). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out
+# untouched. *out is written whole, never dropped first.
+fn bhv_profile_from_ocean(out: *BhvPersonalityProfile, name, len, ocean: *BhvOceanScores): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("profile_from_ocean", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var o: f32 = ocean.openness;
+    var c: f32 = ocean.conscientiousness;
+    var e: f32 = ocean.extraversion;
+    var a: f32 = ocean.agreeableness;
+    var n: f32 = ocean.neuroticism;
+    var pr: BhvPersonalityProfile;
+    if (bhv_personality_profile_new(&pr, name, len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_CREATIVITY, o * f32_from(0.8));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_CURIOSITY, o * f32_from(0.8));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_RISK_TOLERANCE, o * f32_from(0.4) - c * f32_from(0.4));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_PRECISION, c * f32_from(0.8));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_FORMALITY, c * f32_from(0.5) - e * f32_from(0.3));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_AUTONOMY, c * f32_from(0.4));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_WARMTH, e * f32_from(0.5) + a * f32_from(0.4));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_HUMOR, e * f32_from(0.6));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_VERBOSITY, e * f32_from(0.5));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_CONFIDENCE, e * f32_from(0.5) - n * f32_from(0.4));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_DIRECTNESS, e * f32_from(0.3) - a * f32_from(0.3));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_EMPATHY, a * f32_from(0.7));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_PATIENCE, a * f32_from(0.4) - n * f32_from(0.4));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_SKEPTICISM, -a * f32_from(0.4) + n * f32_from(0.3));
+    _bhv_ocean_set(&pr, BHV_TRAIT_KIND_PEDAGOGY, a * f32_from(0.3) + o * f32_from(0.3));
+    out.name = pr.name;
+    out.name_len = pr.name_len;
+    out.description = pr.description;
+    out.description_len = pr.description_len;
+    out.traits = pr.traits;
+    return BHV_ERR_NONE;
+}
+
+# personality_entropy's logarithmic terms: `q * q.ln()` for the share `q = c / 15` of each count c (1 … 15, by c), and
+# `5.0f32.ln()`. Filled once before the program's first statement runs, by the operations entropy would run per call,
+# so the bits are theirs (`ocean/entropy` 367 → see docs/benchmarks-rust-v-cyrius.md); never written again.
+var _bhv_entropy_terms: f32[16];
+var _bhv_entropy_ln5: f32 = 0.0;
+
+# Fills _bhv_entropy_terms and _bhv_entropy_ln5. Returns 1.
+fn _bhv_entropy_fill(): i64 {
+    var total: f32 = _bhv_of_int(BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    var c = 1;
+    while (c <= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var cf: f32 = _bhv_of_int(c);
+        var q: f32 = cf / total;
+        var lq: f32 = _bhv_cr_logf(q);
+        var tm: f32 = q * lq;
+        _bhv_entropy_terms[c] = tm;
+        c = c + 1;
+    }
+    var five: f32 = f32_from(5.0);
+    var l5: f32 = _bhv_cr_logf(five);
+    _bhv_entropy_ln5 = l5;
+    return 1;
+}
+
+var _bhv_entropy_ready = _bhv_entropy_fill();
+
+# Rust's `personality_entropy(p)` (traits/ocean.rs:125): the levels counted; from 0.0, `entropy -= q * q.ln()` for
+# each nonzero count's share `q = count / 15`, in level order (the term from _bhv_entropy_terms); then
+# `entropy / 5.0f32.ln()`. Both logarithms are correctly rounded (ADR 008). 0.0 for a profile at one level; 1.0 for
+# five levels three times each. Returns the bits.
+#must_use
+fn bhv_personality_entropy(p: *BhvPersonalityProfile): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("personality_entropy", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var counts: i64[8];
+    var j = 0;
+    while (j < BHV_TRAIT_LEVEL_COUNT) {
+        counts[j] = 0;
+        j = j + 1;
+    }
+    var w = p.traits;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var lv = _bhv_profile_level(w, k);
+        counts[lv] = counts[lv] + 1;
+        k = k + 1;
+    }
+    var ent: f32 = f32_from(0.0);
+    j = 0;
+    while (j < BHV_TRAIT_LEVEL_COUNT) {
+        var c = counts[j];
+        if (c > 0) {
+            var tm: f32 = _bhv_entropy_terms[c];
+            ent = ent - tm;
+        }
+        j = j + 1;
+    }
+    var l5: f32 = _bhv_entropy_ln5;
+    var r: f32 = ent / l5;
+    return r;
+}
+
+# Rust's `personality_extremity(p)` (traits/ocean.rs:142): the normalized levels' magnitudes summed as Rust's `sum()`
+# sums (a fold from −0.0, in TraitKind::ALL order), over 15. 0.0 for an all-Balanced profile, 1.0 when every level is
+# an end. Returns the bits.
+#must_use
+fn bhv_personality_extremity(p: *BhvPersonalityProfile): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("personality_extremity", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var sum: f32 = -f32_from(0.0);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = _bhv_trait_norms[_bhv_profile_level(w, k)];
+        var ax: f32 = _bhv_abs(x);
+        sum = sum + ax;
+        k = k + 1;
+    }
+    var total: f32 = _bhv_of_int(BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    var r: f32 = sum / total;
+    return r;
+}

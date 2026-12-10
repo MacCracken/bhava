@@ -9,7 +9,9 @@
 # struct, a transparent newtype, the i32 reader), which must answer Ok or Err(BHV_ERR_DESERIALIZE), leave *out as it
 # was on an Err and keep no block. M2 part 1: the unit-variant and TraitValue readers, under the same rules; part 2:
 # the PersonalityProfile reader, whose accepted profile must hold UTF-8 texts and 15 members, and which keeps no block
-# once dropped. Markdown joins at M2 part 3, sentiment text at M4 and the store at M9.
+# once dropped; part 3: the profile's Markdown reader, whose every profile must hold a trimmed name, a trimmed
+# description or none, and 15 members, and read back the same from its own to_markdown; and the OceanScores reader.
+# Sentiment text joins at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -39,6 +41,9 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds5 = "# Bot\n\nA bot\n\n## Traits\n\n| Trait | Level | Name |\n|---|---|---|\n| humor | highest | c |\n| warmth | low | x |\n\0{\"openness\":0.5,\"conscientiousness\":-0.3,\"extraversion\":0.7,\"agreeableness\":0.2,\"neuroticism\":-0.4}\0";  #skip-lint
+var _fz_md_hdr[3];
+var _fz_md: u8[4096];
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -177,15 +182,91 @@ fn fuzz_main(data, len): i64 {
         }
         bhv_personality_profile_drop(&pp);
     }
+    var oc: BhvOceanScores;
+    oc.openness = 0.25;
+    var t7, v7 = bhv_ocean_scores_from_json(data, len, &oc);
+    if (is_ok(t7) == 0) {
+        if (v7 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        var o0: f32 = oc.openness;
+        if (_bhv_total_key(o0) != _bhv_total_key(f32_from(0.25))) { fz_fail("a refused read changed *out"); }
+    }
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
+    fz_markdown(data, len);
+    if (_bhv_alloc_live != before) { fz_fail("a Markdown read kept a block"); }
     return 0;
 }
 
-# Copies seed k (of the four NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, then 1 in
-# _fz_seeds4) into _fz_in; returns its length.
+# 1 when the n bytes at p are their own trim (no whitespace at either end).
+fn fz_trimmed(p, n): i64 {
+    var a[8];
+    if (_bhv_trim(p, n, &a) != n || load64(&a) != 0) { return 0; }
+    return 1;
+}
+
+# The Markdown reader on the input: None leaves *out as it was; a profile holds a non-empty trimmed UTF-8 name, a
+# trimmed UTF-8 description or none, and 15 members, and reads back the same from its own to_markdown.
+fn fz_markdown(data, len): i64 {
+    var pm: BhvPersonalityProfile;
+    pm.name = 7;
+    var t, v = bhv_personality_profile_from_markdown(data, len, &pm);
+    if (is_ok(t) == 0) {
+        fz_fail("from_markdown gave an error");
+        return 0;
+    }
+    if (v == 0) {
+        if (pm.name != 7) { fz_fail("from_markdown's None changed *out"); }
+        return 0;
+    }
+    if (pm.name_len == 0 || _bhv_utf8_ok(pm.name, pm.name_len) == 0 || fz_trimmed(pm.name, pm.name_len) == 0) {
+        fz_fail("a Markdown profile's name is empty, not UTF-8 or not trimmed");
+    }
+    if (pm.description != 0) {
+        var dn = pm.description_len;
+        if (_bhv_utf8_ok(pm.description, dn) == 0 || fz_trimmed(pm.description, dn) == 0) {
+            fz_fail("a Markdown profile's description is not UTF-8 or not trimmed");
+        }
+    }
+    var k = 0;
+    while (k < 15) {
+        if (bhv_trait_level_str(bhv_personality_profile_get_trait(&pm, k)) == 0) {
+            fz_fail("a Markdown profile holds no member");
+        }
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var n = bhv_personality_profile_to_markdown(sb, &pm);
+    var q: BhvPersonalityProfile;
+    var t2, v2 = bhv_personality_profile_from_markdown(&_fz_md, n, &q);
+    if (n > 4096 || is_ok(t2) == 0 || v2 != 1) {
+        fz_fail("a Markdown profile's own text does not read back");
+    } else {
+        var same = 1;
+        if (q.name_len != pm.name_len || memeq(q.name, pm.name, pm.name_len) == 0) { same = 0; }
+        if (q.traits != pm.traits) { same = 0; }
+        if ((q.description == 0) != (pm.description == 0)) {
+            same = 0;
+        } elif (q.description != 0) {
+            if (q.description_len != pm.description_len) {
+                same = 0;
+            } elif (memeq(q.description, pm.description, pm.description_len) == 0) {
+                same = 0;
+            }
+        }
+        if (same == 0) { fz_fail("a Markdown profile reads back changed"); }
+        bhv_personality_profile_drop(&q);
+    }
+    bhv_personality_profile_drop(&pm);
+    return 0;
+}
+
+# Copies seed k (of the five NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
+# then 2 in _fz_seeds5) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 15) {
+    if (k >= 16) {
+        p = _fz_seeds5;
+        k = k - 16;
+    } elif (k >= 15) {
         p = _fz_seeds4;
         k = k - 15;
     } elif (k >= 13) {
@@ -220,7 +301,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(16));
+            n = fz_seed(fz_below(18));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);

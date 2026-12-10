@@ -222,9 +222,15 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `ocean/to_ocean` | 6.33 | — | — |
-| `ocean/from_ocean` | 61.8 | — | — |
-| `ocean/entropy` | 16.9 | — | — |
+| `ocean/to_ocean` | 6.33 | 65 | — |
+| `ocean/from_ocean` | 61.8 | 622 | — |
+| `ocean/entropy` | 16.9 | 58 | — |
+
+*M2 part 3 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF. `entropy` reads its 15 possible
+`q * q.ln()` terms and `ln 5` from a table filled once by the same operations (367 ns with four or five correctly
+rounded logarithms per call, 57 ns each). `from_ocean` is 15 `from_normalized` calls at 23 ns (`round` and `as i8`
+through the shims) and a name's block (103 ns allocated and dropped); `to_ocean` reads 14 levels from the normalized
+table and makes five clamp calls.*
 
 ## spirit (1)
 
@@ -243,8 +249,13 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `markdown/to_markdown` | 762 | — | — |
-| `markdown/from_markdown` | 2,353 | — | — |
+| `markdown/to_markdown` | 762 | 472 | — |
+| `markdown/from_markdown` | 2,353 | 3,720 | — |
+
+*M2 part 3 (2026-12-10), `tests/traits.bcyr`, 10^5 calls, x86_64 ELF, the minimum of three runs. The writer copies one
+of 75 table rows built once per kind (1.59 µs writing each row's five pieces); the reader finds `\n` and `|` eight
+bytes at a time and steps back over a line's trailing ASCII whitespace (7.45 µs scanning byte by byte and decoding
+each whole line). It allocates three blocks per call: the name, the gathered lines and the description.*
 
 ## ai (5)
 

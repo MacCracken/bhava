@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M2 part 3, the profile's Markdown and OCEAN** (2026-12-10) — `src/traits_shared.cyr`: `to_markdown` into a
+  caller builder and `from_markdown` (`Ok(1)` Some, `Ok(0)` None, `Err(OutOfMemory)`), transcribed line by line with
+  Rust's `lines()`, Unicode `trim()` (`_bhv_trim`, `src/text.cyr`), `strip_prefix`, `starts_with` and `split('|')`,
+  the input read as `from_utf8_lossy` reads it (ADR 009 row 15); `parse_trait_kind` / `parse_trait_level`.
+  `src/traits.cyr`: `BhvOceanScores` with `eq` and JSON both ways, `to_ocean`, `profile_from_ocean`,
+  `personality_entropy` (both logarithms correctly rounded, ADR 008) and `personality_extremity`. 2,080 rows pass
+  (196,002 in all); `tests/traits.tcyr` ports the last 19 of traits/mod.rs's tests (170 ported in all) with
+  out-of-memory and edge checks; the fuzz harness reads Markdown, every profile it accepts reading back the same from
+  its own text, and OceanScores; 5 more bench twins (19 of the traits benches). Surface parity takes `traits/ocean`
+  and `traits/mod.rs`, whose re-exports are the items' own names. M2 is done.
 - **port: M2 part 2, PersonalityProfile** (2026-12-10) — `BhvPersonalityProfile` (`src/traits_shared.cyr`): its 15
   levels packed in one word (ADR 001's Cyrius form), its name and description owned as lossy UTF-8 blocks
   (`_bhv_own_text`, `src/owned.cyr`; ADR 009 row 3), `new`, `drop`, `clone`, the setters, `set_trait` / `get_trait`,
@@ -102,6 +112,12 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- The profile's Markdown writer copies 75 table rows built once: `markdown/to_markdown` 1.59 µs → 477 ns (Rust 2.1.0:
+  762). Its reader finds `\n` and `|` eight bytes at a time and steps back over a line's trailing ASCII whitespace
+  instead of decoding the whole line: `markdown/from_markdown` 7.45 → 3.74 µs (Rust: 2.35). `personality_entropy`
+  reads its 15 possible `q * q.ln()` terms and `ln 5`, computed once by the same operations: `ocean/entropy` 367 → 58 ns
+  (Rust: 16.9). `ocean/to_ocean` 65 ns, `ocean/from_ocean` 634 ns (Rust: 6.33, 61.8): `from_normalized` costs 23 ns
+  of each of its 15 calls, and a name's block 103 ns. Minimum of three runs, x86_64 ELF.
 - Text writers copy eight bytes at a time (`_bhv_copy_bytes` in `_bhv_sb_fit`; the pinned stdlib's `memcpy` moves one,
   cyrius I/2026-11-02): `personality/compose_prompt` 504 → 208 ns (Rust 2.1.0: 123), with the behavior texts' lengths
   kept in a table (691 → 504 first). The profile's float methods read a level's `normalized()` from a five-entry table:

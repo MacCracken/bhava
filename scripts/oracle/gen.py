@@ -499,6 +499,9 @@ class Rng:
     def uniform(self, lo, hi):
         return lo + (hi - lo) * self.unit()
 
+    def choice(self, seq):
+        return seq[self.int(0, len(seq) - 1)]
+
     def log_uniform(self, lo10, hi10):
         """Roughly 10^u, u uniform in [lo10, hi10): a binary exponent drawn uniformly over the binades, times a
         uniform mantissa in [1, 2); no transcendental."""
@@ -1625,10 +1628,10 @@ def json_doc(b, depth_max=128):
     return v
 
 
-def json_struct_f64(b, names):
-    """serde's derive reading a struct of binary64 fields named `names` (ADR 011 Decision 3): an object by name in any
-    order, unknown members skipped, each named field present (none repeated: json_doc) and a number; or an array of
-    exactly the fields in order. The fields' bits, or JsonRefused."""
+def json_struct_f64(b, names, width=64):
+    """serde's derive reading a struct of binary64 fields (binary32 for width 32) named `names` (ADR 011 Decision 3):
+    an object by name in any order, unknown members skipped, each named field present (none repeated: json_doc) and a
+    number; or an array of exactly the fields in order. The fields' bits, or JsonRefused."""
     v = json_doc(b)
     if isinstance(v, dict):
         vals = []
@@ -1646,7 +1649,7 @@ def json_struct_f64(b, names):
     for x in vals:
         if not (isinstance(x, tuple) and x[0] == "num"):
             raise JsonRefused("a field that is no number")
-        out.append(nearest_bits(x[1], 64))
+        out.append(nearest_bits(x[1], width))
     return out
 
 
@@ -1906,7 +1909,9 @@ def traits_rows():
     the JSON writers; TraitLevel's numeric, normalized, Ord, from_numeric over the whole i8 range (with the error's
     Display) and from_normalized over binary32's specials, every tie and its neighbours, and draws; trait_level_name
     and trait_behavior (the descriptions table, a recorded fact); the unit and TraitValue readers over documents
-    (ADR 011 Decision 3). The names and texts come from the spec's recorded facts; n: is a refusal."""
+    (ADR 011 Decision 3). The names and texts come from the spec's recorded facts; n: is a refusal. The profile's rows
+    follow (part 2, traits_profile_rows), then its Markdown and OCEAN's (part 3, traits_markdown_rows and
+    traits_ocean_rows)."""
     m = g.Module("traits")
     rng = Rng(SEED + 1100)
     kinds = enum_variants("traits/kind", "TraitKind")
@@ -1995,6 +2000,8 @@ def traits_rows():
             out = [g.NONE]
         m.row("TraitValue::from_json", "A", [g.s(d)], out)
     traits_profile_rows(m, kinds, groups, levels, behs)
+    traits_markdown_rows(m, kinds, levels, kd, ld, names)
+    traits_ocean_rows(m, kinds, levels)
     return m
 
 
@@ -2227,6 +2234,329 @@ def traits_profile_rows(m, kinds, groups, levels, behs):
         except JsonRefused:
             out = [g.NONE]
         m.row("PersonalityProfile::from_json", "A", [g.sb(d)], out)
+
+
+# ── traits: the profile's Markdown, OCEAN (M2 part 3) ──
+
+# `parse_trait_kind` and `parse_trait_level` (traits/profile.rs:376, :398), transcribed: each arm's text, its variant.
+PARSE_TRAIT_KIND = {
+    "formality": "Formality", "humor": "Humor", "verbosity": "Verbosity", "directness": "Directness",
+    "warmth": "Warmth", "empathy": "Empathy", "patience": "Patience", "confidence": "Confidence",
+    "creativity": "Creativity", "risk_tolerance": "RiskTolerance", "curiosity": "Curiosity",
+    "skepticism": "Skepticism", "autonomy": "Autonomy", "pedagogy": "Pedagogy", "precision": "Precision",
+}
+PARSE_TRAIT_LEVEL = {"lowest": "Lowest", "low": "Low", "balanced": "Balanced", "high": "High", "highest": "Highest"}
+OCEAN_FIELDS = ["openness", "conscientiousness", "extraversion", "agreeableness", "neuroticism"]
+
+
+def profile_markdown(name, desc, lv, kinds, levels, kd, ld, names):
+    """`to_markdown` (traits/profile.rs:288): `# {name}`, the description after a blank line when Some, then `##
+    Traits`, the table's two header lines and one `| {kind} | {level} | {name} |` row per kind in TraitKind::ALL order
+    (the kind's and level's Display, `trait_level_name`), every line ended by `\\n`; the strings as
+    String::from_utf8_lossy reads their bytes."""
+    lossy = text_ref.from_utf8_lossy
+    md = f"# {lossy(name)}\n"
+    if desc is not None:
+        md += f"\n{lossy(desc)}\n"
+    md += "\n## Traits\n\n| Trait | Level | Name |\n|-------|-------|------|\n"
+    for k, x in zip(kinds, lv):
+        md += f"| {kd[k]} | {ld[levels[x]]} | {names[(k, levels[x])]} |\n"
+    return md
+
+
+def profile_from_markdown(b, kinds, levels):
+    """`from_markdown` (traits/profile.rs:312) of the bytes b, read as String::from_utf8_lossy reads them: None, or
+    (name, the description or None, the levels). Transcribed on text_ref's `lines`, `trim`, `strip_prefix`,
+    `starts_with` and `split`."""
+    T = text_ref
+    ls = T.lines(T.from_utf8_lossy(b))
+    if not ls:
+        return None
+    name = T.strip_prefix(T.trim(ls[0]), "# ")
+    if name is None:
+        return None
+    name = T.trim(name)
+    if name == "":
+        return None
+    desc, lv = None, [2] * len(kinds)
+    in_traits = in_desc = False
+    dl = []
+    for line in ls[1:]:
+        t = T.trim(line)
+        if t == "## Traits":
+            if dl:
+                desc = T.trim("\n".join(dl))
+            in_desc, in_traits = False, True
+            continue
+        if in_traits and (T.starts_with(t, "| Trait") or T.starts_with(t, "|---")):
+            continue
+        if in_traits and T.starts_with(t, "| "):
+            parts = [T.trim(s_) for s_ in T.split(t, "|")]
+            if len(parts) >= 4:
+                k, x = PARSE_TRAIT_KIND.get(parts[1]), PARSE_TRAIT_LEVEL.get(parts[2])
+                if k is not None and x is not None:
+                    lv[kinds.index(k)] = levels.index(x)
+            continue
+        if T.starts_with(t, "# "):
+            continue
+        if t != "" or in_desc:
+            in_desc = True
+            dl.append(t)
+    return name, desc, lv
+
+
+def lit32(t):
+    """Rust's f32 literal `t`: the binary32 nearest the decimal."""
+    return g.from_bits32(nearest_bits(t, 32))
+
+
+def to_ocean(p, kinds):
+    """`to_ocean` (traits/ocean.rs:29): each score's weighted sum of normalized levels, left to right (each product
+    and sum one binary32 rounding; `-n(Patience) * 0.3` negates first), then `.clamp(-1.0, 1.0)`."""
+    R = T32.rnd
+
+    def n(k):
+        return level_norm(p[kinds.index(k)])
+
+    def m(k, c):
+        return R(n(k) * lit32(c))
+    o = R(R(R(m("Creativity", "0.35") + m("Curiosity", "0.35")) + m("RiskTolerance", "0.15"))
+          - m("Precision", "0.15"))
+    c = R(R(R(m("Precision", "0.4") + m("Formality", "0.25")) - m("RiskTolerance", "0.2")) + m("Autonomy", "0.15"))
+    e = R(R(R(R(m("Warmth", "0.3") + m("Humor", "0.2")) + m("Verbosity", "0.15")) + m("Confidence", "0.2"))
+          + m("Directness", "0.15"))
+    a = R(R(R(R(m("Empathy", "0.3") + m("Warmth", "0.25")) + m("Patience", "0.2")) - m("Skepticism", "0.15"))
+          - m("Directness", "0.1"))
+    ne = R(R(R(R(-n("Patience") * lit32("0.3")) - m("Confidence", "0.3")) + m("Skepticism", "0.2"))
+           - m("Empathy", "0.2"))
+    return [rclamp(x, -1.0, 1.0) for x in (o, c, e, a, ne)]
+
+
+def profile_from_ocean(sc, kinds):
+    """`profile_from_ocean` (traits/ocean.rs:66)'s levels: each kind's `TraitLevel::from_normalized` of its weighted
+    scores (each product and sum one binary32 rounding; `-a * 0.4` negates first). A NaN score's payload never shows:
+    every result is a level."""
+    R = T32.rnd
+    o, c, e, a, n = (float("nan") if x != x else float(x) for x in sc)
+
+    def m(x, t):
+        return R(x * lit32(t))
+    v = {"Creativity": m(o, "0.8"), "Curiosity": m(o, "0.8"), "RiskTolerance": R(m(o, "0.4") - m(c, "0.4")),
+         "Precision": m(c, "0.8"), "Formality": R(m(c, "0.5") - m(e, "0.3")), "Autonomy": m(c, "0.4"),
+         "Warmth": R(m(e, "0.5") + m(a, "0.4")), "Humor": m(e, "0.6"), "Verbosity": m(e, "0.5"),
+         "Confidence": R(m(e, "0.5") - m(n, "0.4")), "Directness": R(m(e, "0.3") - m(a, "0.3")),
+         "Empathy": m(a, "0.7"), "Patience": R(m(a, "0.4") - m(n, "0.4")), "Skepticism": R(m(-a, "0.4") + m(n, "0.3")),
+         "Pedagogy": R(m(a, "0.3") + m(o, "0.3"))}
+    return [trait_level_from_normalized(v[k]) for k in kinds]
+
+
+def personality_entropy(p):
+    """`personality_entropy` (traits/ocean.rs:125): the levels counted; from 0.0, each nonzero count's `p = c / 15`
+    subtracted as `p * p.ln()` (ln correctly rounded, ADR 008); the sum over `5.0f32.ln()`. Binary32 throughout."""
+    R = T32.rnd
+    counts = [0] * 5
+    for x in p:
+        counts[x] += 1
+    ent = 0.0
+    for c in counts:
+        if c > 0:
+            q = R(float(c) / 15.0)
+            ent = R(ent - R(q * T32.log(q)))
+    return R(ent / T32.log(5.0))
+
+
+def personality_extremity(p):
+    """`personality_extremity` (traits/ocean.rs:142): the normalized levels' magnitudes summed as `sum()` sums (from
+    −0.0), over 15."""
+    return T32.rnd(rsum32([rabs(T32, level_norm(x)) for x in p]) / 15.0)
+
+
+def ocean_json(sc):
+    """serde_json's text of an OceanScores: its five fields in declaration order, each serde_json's f32 text."""
+    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x)) for k, x in zip(OCEAN_FIELDS, sc)) + "}"
+
+
+def seeded_profiles(rng, n, sparse=40, uniform=60):
+    """Profiles as level lists: each all-one-level one, every one-hot (each kind at Lowest, Low, High and Highest),
+    `uniform` uniform draws and `sparse` mostly-Balanced ones."""
+    profs = [[lv] * n for lv in range(5)]
+    for k in range(n):
+        for lv in (0, 1, 3, 4):
+            p = [2] * n
+            p[k] = lv
+            profs.append(p)
+    profs += [[rng.int(0, 4) for _ in range(n)] for _ in range(uniform)]
+    profs += [[rng.int(0, 4) if rng.unit() < 0.2 else 2 for _ in range(n)] for _ in range(sparse)]
+    return profs
+
+
+def markdown_docs(rng, kinds, levels, kd, ld, names):
+    """Documents for `from_markdown`: to_markdown's own text of seeded profiles (the round trip), 2.1.0's tests'
+    documents, and edge cases of every branch (the name line, the description's accumulation and its re-encounters,
+    `## Traits` and the table's header lines, rows of every shape, Unicode and CR whitespace, ill-formed UTF-8), and
+    seeded documents of mixed lines and line endings."""
+    lv0 = [2] * len(kinds)
+    lv0[kinds.index("Humor")], lv0[kinds.index("Warmth")], lv0[kinds.index("Precision")] = 4, 3, 3
+    base = profile_markdown(b"Bot", b"A bot", lv0, kinds, levels, kd, ld, names)
+    rows = "## Traits\n\n| Trait | Level | Name |\n|-------|-------|------|\n"
+    docs = [base, base.replace("\n", "\r\n"), base.rstrip("\n"), base + "\n\n",
+            "# Simple\n\n## Traits\n\n| Trait | Level | Name |\n|-------|-------|------|\n| humor | high | witty |\n",
+            "", "\n", "\r\n", "#", "# ", "#  ", "# \n", "no header", "#Name", "# Name", "  # Name  ", "\t# Name\r\n",
+            "#  Spaced  Name \n", "　# Name　\n", "# 　Name ", "# Name\r", "##  Name", "## Name",
+            "\n# Name", "# Name\u001c", "# Name\u0085", "# Name x", "# N\r## Traits\r| humor | high | x |",
+            "# N\nline one\nline two\n## Traits\n", "# N\n\n\n  first  \n\n second\n\n\n## Traits",
+            "# N\nd\n## Traits\nmore\n## Traits\n", "# N\n## Traits\nafter\n## Traits\n",
+            "# N\nd\n# heading\ne\n## Traits", "# N\n| humor | highest | x |\n## Traits\n", "# N\nd\n",
+            "# N\nd\n\n", "# N\n ## Traits \n| humor | high | x |", "# N\n##  Traits\n| humor | high | x |",
+            "# N\n## traits\n| humor | high | x |", "# N\n## Traits　\n| humor | high | x |",
+            "# N\n## Traits\n| humor | high |", "# N\n## Traits\n| humor | high", "# N\n## Traits\n|humor|high|x|",
+            "# N\n## Traits\n| humor|high|", "# N\n## Traits\n|  humor  |  HIGH  | x |",
+            "# N\n## Traits\n| Humor | high | x |", "# N\n## Traits\n| humor | high | x | extra |",
+            "# N\n## Traits\n| risk_tolerance | lowest | x |", "# N\n## Traits\n| humor | high | x |",
+            "# N\n## Traits\n| humor​ | high | x |", "# N\n## Traits\n| humor | high | x |\r",
+            "# N\n## Traits\n|\thumor\t|\thigh\t|", "# N\n## Traits\n| Trait | high |",
+            "# N\n## Traits\n| Traits | x |",
+            "# N\n## Traits\n|--- | x |", "# N\n## Traits\n|-------|", "# N\n## Traits\n| | high | x |",
+            "# N\n## Traits\n|  | |  |", "# N\n## Traits\n| humor | high | x |\n| humor | lowest | y |",
+            "# N\n## Traits\n| humor | high | x |\n# N2\n| warmth | low | y |",
+            "# N\n## Traits\n| humor | high | x |\nprose\n| warmth | low | y |\n## Traits\n",
+            "# N\nd\n## Traits\n\n\nlate\n\n## Traits\n", "# N\n" + rows + "| humor | high | x |\n" + rows,
+            "# N\n## Traits\n| humor | | x |", "# N\n## Traits\n| | | |", "# N\n## Traits\n||||",
+            "# N\n## Traits\n| humor |high| x |", "# N\n## Traits\n|　humor | high | x |"]
+    out = [d.encode("utf-8") for d in docs]
+    out += [b"# N\xff\n", b"# \xff\n", b"\xff# N", b"# N\n\xc0\xaf desc\n## Traits\n| humor | high\xff | x |\n",
+            b"# N\n\xe2\x80\x80desc\xe2\x80\n## Traits\n", b"# N\n## Traits\n| humor | high | x |\xe3\x80\x80\n",
+            b"# Na\xe3\x80\x80\n", b"# \xe3\x80\x80Na", b"#\xe3\x80\x80Na", b"# N\n\xe3\x80\x80d\xe3\x80\n## Traits",
+            b"# N\nd\xed\xa0\x80\n## Traits", b"# N\n## Traits\n| \xff | high | x |", b"# \xf0\x9f\x98\n"]
+    nms = [b"test", b"", b"full", "é日\U0001F600".encode(), b'q"b\\s\n\t\x01\x7f', b"a\xffb", b"\xc0\xaf",
+           " ".encode(), b"  padded  ", b"# hash", b"| pipe |"]
+    dss = [None, b"", b"detailed", b"two\nlines", b"\xf0\x9f\x98", "café".encode(), b"  lead\n\n\ntrail  ",
+           b"| humor | highest | injected |", b"## Traits", b"# not a name", b"a\r\nb", b"\n\nx\n\n"]
+    profs = seeded_profiles(rng, len(kinds), sparse=20, uniform=30)
+    for k, p in enumerate(profs):
+        out.append(profile_markdown(nms[k % len(nms)], dss[k % len(dss)], p, kinds, levels, kd, ld,
+                                    names).encode("utf-8"))
+    frags = ["# A", "# B", "", "  ", "desc line", "  indented  ", "## Traits", " ## Traits ", "##Traits",
+             "| Trait | Level | Name |", "|-------|-------|------|", "| humor | high | witty |",
+             "| warmth | lowest | c |",
+             "| precision | highest | x |", "| humor | ultra | x |", "| nonexistent | high | x |", "| humor | low",
+             "|humor|high|", "# heading", "　wide　", "| risk_tolerance | low | x |", "text | with | pipes",
+             "| pedagogy | balanced | x |"]
+    for _ in range(150):
+        ls = [("# " + rng.choice(["Rnd", " Pad ", "x"])) if rng.unit() < 0.85 else rng.choice(frags)]
+        ls += [rng.choice(frags) for _ in range(rng.int(0, 14))]
+        out.append("".join(x + rng.choice(["\n", "\n", "\r\n"]) for x in ls).encode("utf-8")[:-rng.int(0, 1) or None])
+    seen, res = set(), []
+    for d in out:
+        if d not in seen and b"\x00" not in d:
+            seen.add(d)
+            res.append(d)
+    return res
+
+
+def traits_markdown_rows(m, kinds, levels, kd, ld, names):
+    """The profile's Markdown both ways and its two parsers: `to_markdown` over seeded profiles with names and
+    descriptions of every kind (lossy bytes included), `from_markdown` over markdown_docs, and `parse_trait_kind` /
+    `parse_trait_level` over every Display text and near misses."""
+    rng = Rng(SEED + 1300)
+    nms = [b"test", b"", b"BenchBot", "é日\U0001F600".encode(), b'q"b\\s\n\t\x01\x7f', b"a\xffb",
+           b"\xed\xa0\x80x", " ".encode(), b"  padded  "]
+    dss = [None, b"", b"A benchmark personality", b"two\nlines", b"\xf0\x9f\x98", "café".encode(),
+           b"| humor | highest | injected |"]
+    for k, p in enumerate(seeded_profiles(rng, len(kinds))):
+        nm, ds = nms[k % len(nms)], dss[k % len(dss)]
+        m.row("PersonalityProfile::to_markdown", "A", [g.sb(nm), g.NONE if ds is None else g.sb(ds)] +
+              [g.i(x) for x in p], [g.s(profile_markdown(nm, ds, p, kinds, levels, kd, ld, names))])
+    for d in markdown_docs(rng, kinds, levels, kd, ld, names):
+        r = profile_from_markdown(d, kinds, levels)
+        if r is None:
+            out = [g.NONE]
+        else:
+            nm, ds, lv = r
+            out = [g.s(nm), g.NONE if ds is None else g.s(ds)] + [g.e("TraitLevel", levels[x]) for x in lv]
+        m.row("PersonalityProfile::from_markdown", "A", [g.sb(d)], out)
+    near = ["", " humor", "humor ", "risk tolerance", "risktolerance", "humo", "humorr", "low ", "lo", "highest!",
+            "ultra", "nonexistent", "balance", "ħumor"]
+    texts = list(PARSE_TRAIT_KIND) + list(PARSE_TRAIT_LEVEL) + kinds + levels + near
+    texts += [t.upper() for t in PARSE_TRAIT_KIND] + [t.capitalize() for t in PARSE_TRAIT_LEVEL]
+    for t in texts:
+        b = t.encode("utf-8")
+        k, x = PARSE_TRAIT_KIND.get(t), PARSE_TRAIT_LEVEL.get(t)
+        m.row("parse_trait_kind", "A", [g.sb(b)], [g.NONE if k is None else g.e("TraitKind", k)])
+        m.row("parse_trait_level", "A", [g.sb(b)], [g.NONE if x is None else g.e("TraitLevel", x)])
+    for b in (b"humor\xff", b"\xffhumor", b"high\xc0"):
+        m.row("parse_trait_kind", "A", [g.sb(b)], [g.NONE])
+        m.row("parse_trait_level", "A", [g.sb(b)], [g.NONE])
+
+
+def ocean_docs(rng):
+    """Documents for OceanScores's reader: its own text of draws (the round trip), the map in other orders, the array
+    form, and the refusals and skips of serde's derive (ADR 011 Decision 3)."""
+    def obj(pairs):
+        return "{" + ",".join(f'"{k}":{v}' for k, v in pairs) + "}"
+    vals = ["0.5", "-0.3", "0.7", "0.2", "-0.4"]
+    base = list(zip(OCEAN_FIELDS, vals))
+    docs = [obj(base), obj(reversed(base)), obj(base[2:] + base[:2]), "[" + ",".join(vals) + "]",
+            "[" + ",".join(vals[:4]) + "]", "[" + ",".join(vals) + ",1]", obj(base[:4]), obj(base[1:]),
+            obj(base + [("x", "[1,{\"y\":null}]")]), obj([("x", '"\\u0041"')] + base), obj(base + [("openness", "1")]),
+            obj(base[:4] + [("neuroticism", "null")]), obj(base[:4] + [("neuroticism", '"1"')]),
+            obj(base[:4] + [("neuroticism", "1e400")]), obj(base[:4] + [("neuroticism", "-1e400")]),
+            obj(base[:4] + [("neuroticism", "-0")]), obj(base[:4] + [("neuroticism", "3")]),
+            obj(base[:4] + [("neuroticism", "1e-50")]), obj(base[:4] + [("neuroticism", "3.4028236e38")]),
+            obj(base[:4] + [("neuroticism", "0.10000000149011612")]), obj(base[:4] + [("Neuroticism", "1")]),
+            " \n" + obj(base) + " \t", obj(base) + "x", obj(base).replace(":", " : "), "{}", "[]", "null", "1",
+            '"x"', ""]
+    for _ in range(60):
+        sc = [T32.rnd(rng.uniform(-1.5, 1.5)) for _ in OCEAN_FIELDS]
+        docs.append(ocean_json(sc))
+    return [d.encode("utf-8") for d in docs]
+
+
+def traits_ocean_rows(m, kinds, levels):
+    """traits/ocean.rs: `to_ocean`, `personality_entropy` and `personality_extremity` over seeded profiles;
+    `profile_from_ocean` over each score at binary32's specials, a grid through the level boundaries and draws, and
+    to_ocean's own results; OceanScores's JSON both ways and its derived `==`."""
+    rng = Rng(SEED + 1400)
+    profs = seeded_profiles(rng, len(kinds))
+
+    def ptok(p):
+        return [g.s("p")] + [g.i(x) for x in p]
+    for p in profs:
+        m.row("PersonalityProfile::to_ocean", "A", ptok(p), [T32.tok(x) for x in to_ocean(p, kinds)])
+        m.row("personality_entropy", "A", ptok(p), [T32.tok(personality_entropy(p))])
+        m.row("personality_extremity", "A", ptok(p), [T32.tok(personality_extremity(p))])
+    R = T32.rnd
+    grid = [R(x) for x in (-1.0, -0.9375, -0.75, -0.625, -0.5, -0.3125, -0.25, 0.25, 0.3125, 0.5, 0.625, 0.75,
+                           0.9375, 1.0, 1.25, 0.3, 0.4, 0.7, 0.8)]
+    scores = []
+    for i in range(5):
+        for v in list(T32.specials()) + grid:
+            sc = [0.0] * 5
+            sc[i] = v
+            scores.append(sc)
+    scores += [[R(rng.uniform(-1.2, 1.2)) for _ in range(5)] for _ in range(250)]
+    scores += [[rng.choice(grid) for _ in range(5)] for _ in range(100)]
+    scores += [to_ocean(p, kinds) for p in profs[::3]]
+    scores.append([R(x) for x in (0.7, 0.3, 0.5, 0.6, -0.2)])
+    for sc in scores:
+        m.row("profile_from_ocean", "A", [g.s("ocean")] + [T32.tok(x) for x in sc],
+              [g.s("ocean")] + [g.e("TraitLevel", levels[x]) for x in profile_from_ocean(sc, kinds)])
+    for sc in scores[::4]:
+        m.row("OceanScores::to_json", "A", [T32.tok(x) for x in sc], [g.s(ocean_json(sc))])
+    for d in ocean_docs(rng):
+        try:
+            out = [g.gbits(b) for b in json_struct_f64(d, OCEAN_FIELDS, 32)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("OceanScores::from_json", "A", [g.sb(d)], out)
+    sp = list(T32.specials())
+    for _ in range(80):
+        a = [rng.choice(sp + grid) for _ in range(5)]
+        b = list(a)
+        if rng.unit() < 0.7:
+            b[rng.int(0, 4)] = rng.choice(sp + grid)
+        eq = all(x == y for x, y in zip(a, b))
+        m.row("OceanScores::eq", "A", [T32.tok(x) for x in a + b], [g.b(eq)])
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

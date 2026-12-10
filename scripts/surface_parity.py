@@ -38,7 +38,8 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
-PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile"]
+PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
+          "traits"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -53,6 +54,7 @@ TYPES = {
     "TraitGroup": ("BhvTraitGroup", "trait_group"),
     "TraitLevel": ("BhvTraitLevel", "trait_level"),
     "PersonalityProfile": ("BhvPersonalityProfile", "personality_profile"),
+    "OceanScores": ("BhvOceanScores", "ocean_scores"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -90,20 +92,28 @@ MAPPED = {
     # pub(super) helpers of from_markdown, read by traits/mod.rs's tests.
     ("traits/profile", "parse_trait_kind"): ["fn _bhv_parse_trait_kind"],
     ("traits/profile", "parse_trait_level"): ["fn _bhv_parse_trait_level"],
+    # traits/mod.rs re-exports its submodules' items; Cyrius has one namespace, so each name is the item's own.
+    ("traits", "descriptions::{trait_behavior, trait_level_name}"): ["fn bhv_trait_behavior",
+                                                                      "fn bhv_trait_level_name"],
+    ("traits", "kind::{TraitGroup, TraitKind, TraitLevel, TraitValue}"): ["enum BhvTraitGroup", "enum BhvTraitKind",
+                                                                          "enum BhvTraitLevel", "struct BhvTraitValue"],
+    ("traits", "ocean::{OceanScores, personality_entropy, personality_extremity, profile_from_ocean}"): [
+        "struct BhvOceanScores", "fn bhv_personality_entropy", "fn bhv_personality_extremity",
+        "fn bhv_profile_from_ocean"],
+    ("traits", "profile::PersonalityProfile"): ["struct BhvPersonalityProfile"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
 LATER = {
-    "fn bhv_personality_profile_to_markdown": "M2 part 3 (Markdown both ways)",
-    "fn bhv_personality_profile_from_markdown": "M2 part 3 (Markdown both ways)",
-    "fn _bhv_parse_trait_kind": "M2 part 3 (Markdown both ways)",
-    "fn _bhv_parse_trait_level": "M2 part 3 (Markdown both ways)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {
     ("error", "Network"): "D7; ADR 009 row 5 (the `ai` feature's reqwest error, never produced)",
     ("macros", "impl_display"): ("plan §4.4, Rust mechanics: a crate-internal macro_rules! that writes an enum's "
                                  "Display; each enum's text ports with that enum (M2 on)"),
+    # traits/mod.rs's module tree: Cyrius has one namespace and no modules; [lib] lists each submodule's files.
+    **{("traits", m): "plan §4.4, Rust mechanics: the module tree (one Cyrius namespace; [lib] lists the files)"
+       for m in ("descriptions", "kind", "ocean", "profile")},
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}

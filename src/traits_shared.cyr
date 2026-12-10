@@ -350,19 +350,30 @@ var _bhv_traits_behavior_tab: i64[_BHV_TRAITS_PAIRS];
 # Each behavior text's length (0 for none), so the prompt writer copies it without measuring it.
 var _bhv_traits_behavior_len: i64[_BHV_TRAITS_PAIRS];
 
-# The variants' Rust names (their JSON) as C strings and lengths, by member, for the profile's JSON writer.
+# Each level name's length, for the Markdown writer.
+var _bhv_traits_name_len: i64[_BHV_TRAITS_PAIRS];
+
+# The variants' Rust names (their JSON) as C strings and lengths, by member, for the profile's JSON writer; their
+# Display texts and lengths, for its Markdown writer and reader.
 var _bhv_trait_kind_name_p: i64[16];
 var _bhv_trait_kind_name_n: i64[16];
 var _bhv_trait_level_name_p: i64[8];
 var _bhv_trait_level_name_n: i64[8];
+var _bhv_trait_kind_disp_p: i64[16];
+var _bhv_trait_kind_disp_n: i64[16];
+var _bhv_trait_level_disp_p: i64[8];
+var _bhv_trait_level_disp_n: i64[8];
 
-# Fills the three description tables from src/traits_data.cyr and the four name tables. Returns 1.
+# Fills the four description tables from src/traits_data.cyr and the eight name tables. Returns 1.
 fn _bhv_traits_fill_tables(): i64 {
     var j = 0;
     while (j < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
         var kn = _bhv_name_at(_bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, j);
         _bhv_trait_kind_name_p[j] = kn;
         _bhv_trait_kind_name_n[j] = strlen(kn);
+        var kd = bhv_trait_kind_str(j);
+        _bhv_trait_kind_disp_p[j] = kd;
+        _bhv_trait_kind_disp_n[j] = strlen(kd);
         j = j + 1;
     }
     j = 0;
@@ -370,11 +381,16 @@ fn _bhv_traits_fill_tables(): i64 {
         var ln = _bhv_name_at(_bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, j);
         _bhv_trait_level_name_p[j] = ln;
         _bhv_trait_level_name_n[j] = strlen(ln);
+        var ld = bhv_trait_level_str(j);
+        _bhv_trait_level_disp_p[j] = ld;
+        _bhv_trait_level_disp_n[j] = strlen(ld);
         j = j + 1;
     }
     var k = 0;
     while (k < _BHV_TRAITS_PAIRS) {
-        _bhv_traits_name_tab[k] = _bhv_traits_level_name_at(k);
+        var nm = _bhv_traits_level_name_at(k);
+        _bhv_traits_name_tab[k] = nm;
+        _bhv_traits_name_len[k] = strlen(nm);
         var b = _bhv_traits_behavior_at(k);
         _bhv_traits_behavior_tab[k] = b;
         _bhv_traits_behavior_len[k] = 0;
@@ -385,6 +401,40 @@ fn _bhv_traits_fill_tables(): i64 {
 }
 
 var _bhv_traits_tables_ready = _bhv_traits_fill_tables();
+
+# The profile's Markdown table rows, `| <kind> | <level> | <level name> |\n`, one per (kind, level) pair: at most 42
+# bytes each and 2,520 in all, written once into _bhv_traits_md_rows from the tables above, with each row's address and
+# length by kind × 5 + level. The writer copies one row per kind (`markdown/to_markdown` 1.59 µs → see
+# docs/benchmarks-rust-v-cyrius.md).
+var _bhv_traits_md_rows: u8[3072];
+var _bhv_traits_md_hdr[3];
+var _bhv_traits_md_at: i64[_BHV_TRAITS_PAIRS];
+var _bhv_traits_md_len: i64[_BHV_TRAITS_PAIRS];
+
+# Fills the three row tables. Returns 1.
+fn _bhv_traits_fill_md(): i64 {
+    var sb = bhv_sb_on(&_bhv_traits_md_hdr, &_bhv_traits_md_rows, 3072);
+    var base = load64(sb);
+    var k = 0;
+    while (k < _BHV_TRAITS_PAIRS) {
+        var kind = k / BHV_TRAIT_LEVEL_COUNT;
+        var lv = k % BHV_TRAIT_LEVEL_COUNT;
+        var at = bhv_sb_len(sb);
+        _bhv_sb_fit(sb, "| ", 2);
+        _bhv_sb_fit(sb, _bhv_trait_kind_disp_p[kind], _bhv_trait_kind_disp_n[kind]);
+        _bhv_sb_fit(sb, " | ", 3);
+        _bhv_sb_fit(sb, _bhv_trait_level_disp_p[lv], _bhv_trait_level_disp_n[lv]);
+        _bhv_sb_fit(sb, " | ", 3);
+        _bhv_sb_fit(sb, _bhv_traits_name_tab[k], _bhv_traits_name_len[k]);
+        _bhv_sb_fit(sb, " |\n", 3);
+        _bhv_traits_md_at[k] = base + at;
+        _bhv_traits_md_len[k] = bhv_sb_len(sb) - at;
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_traits_md_ready = _bhv_traits_fill_md();
 
 # Rust's `trait_level_name(kind, level)` (traits/descriptions.rs:5): the level's name on the kind's spectrum
 # ("deadpan" … "comedic" for Humor), as a C string; the empty text for a pair that is no member's.
@@ -817,4 +867,173 @@ fn bhv_personality_profile_from_json(text, len, out: *BhvPersonalityProfile): Re
     out.description_len = load64(&dl);
     out.traits = load64(&tw);
     return Ok(0);
+}
+
+# ── the profile's Markdown (traits/profile.rs:284–407; M2 part 3) ──
+
+# Rust's `parse_trait_kind(s)` (traits/profile.rs:376) of the n bytes at p: the TraitKind whose Display text they are
+# (`formality` … `precision`, exactly), or -1 (Rust's None).
+#must_use
+fn _bhv_parse_trait_kind(p, n): i64 {
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (_bhv_trait_kind_disp_n[k] == n && memeq(_bhv_trait_kind_disp_p[k], p, n) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `parse_trait_level(s)` (traits/profile.rs:398) of the n bytes at p: the TraitLevel whose Display text they
+# are (`lowest` … `highest`, exactly), or -1 (Rust's None).
+#must_use
+fn _bhv_parse_trait_level(p, n): i64 {
+    var k = 0;
+    while (k < BHV_TRAIT_LEVEL_COUNT) {
+        if (_bhv_trait_level_disp_n[k] == n && memeq(_bhv_trait_level_disp_p[k], p, n) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `p.to_markdown()` (traits/profile.rs:288): `# <name>`, then a blank line and the description when there is
+# one, then `## Traits`, the table's header and rule, and one `| <kind> | <level> | <level name> |` row per kind in
+# TraitKind::ALL order (the kind's and level's Display, trait_level_name), every line ended by `\n`. Appends to builder
+# sb as far as it allows; returns the whole length.
+fn bhv_personality_profile_to_markdown(sb, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("to_markdown", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = _bhv_sb_fit(sb, "# ", 2);
+    w = w + _bhv_sb_fit(sb, p.name, p.name_len);
+    w = w + _bhv_sb_byte(sb, 10);
+    if (p.description != 0) {
+        w = w + _bhv_sb_byte(sb, 10);
+        w = w + _bhv_sb_fit(sb, p.description, p.description_len);
+        w = w + _bhv_sb_byte(sb, 10);
+    }
+    w = w + _bhv_sb_fit(sb, "\n## Traits\n\n| Trait | Level | Name |\n|-------|-------|------|\n", 62);
+    var tw = p.traits;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var at = k * BHV_TRAIT_LEVEL_COUNT + _bhv_profile_level(tw, k);
+        w = w + _bhv_sb_fit(sb, _bhv_traits_md_at[at], _bhv_traits_md_len[at]);
+        k = k + 1;
+    }
+    return w;
+}
+
+# 1 when the n bytes at p start with the k bytes at s (Rust's `starts_with` of a `&str`), else 0.
+#must_use
+fn _bhv_md_prefix(p, n, s, k): i64 {
+    if (n < k) { return 0; }
+    return memeq(p, s, k);
+}
+
+# A table row of from_markdown (traits/profile.rs:347), the t bytes at tp, which start `| `: split at `|` and each part
+# trimmed; with at least four parts (three bars), the second and third parsed as a kind and a level, and the kind set to
+# the level when both parse. Returns 0.
+fn _bhv_md_trait_row(p: *BhvPersonalityProfile, tp, t): i64 {
+    var a[8];
+    var b1 = _bhv_byte_index(tp, t, 1, 124);
+    if (b1 >= t) { return 0; }
+    var b2 = _bhv_byte_index(tp, t, b1 + 1, 124);
+    if (b2 >= t) { return 0; }
+    var kn = _bhv_trim(tp + 1, b1 - 1, &a);
+    var kind = _bhv_parse_trait_kind(tp + 1 + load64(&a), kn);
+    var ln = _bhv_trim(tp + b1 + 1, b2 - b1 - 1, &a);
+    var level = _bhv_parse_trait_level(tp + b1 + 1 + load64(&a), ln);
+    if (kind >= 0 && level >= 0) { bhv_personality_profile_set_trait(p, kind, level); }
+    return 0;
+}
+
+# Rust's `PersonalityProfile::from_markdown(md)` (traits/profile.rs:312) of the len bytes at md, read as
+# String::from_utf8_lossy reads them, line by line (`lines()`: split at `\n`, no line after a final one) and each line
+# trimmed (`trim()`, Unicode whitespace). The first line must be `# <name>` with a name left after trimming, else Rust's
+# None. After it, `## Traits` starts the table and sets the description, when any line was gathered, to the gathered
+# lines joined by `\n` and trimmed; in the table, its header and rule lines are skipped and each `| ` line is a row
+# (_bhv_md_trait_row); any other `# ` line is skipped; every other line from the first that is not empty, up to the
+# next `## Traits`, is gathered. Gathered lines are never cleared, so a later `## Traits` sets the description again
+# from all of them. Ok(1) with *out a new profile (written whole, never dropped first); Ok(0) for None and
+# Err(BHV_ERR_OUT_OF_MEMORY), *out untouched and nothing kept.
+fn bhv_personality_profile_from_markdown(md, len, out: *BhvPersonalityProfile): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("from_markdown", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a[8];
+    var dl[8];
+    var pr: BhvPersonalityProfile;
+    if (md == 0 || len <= 0) { return Ok(0); }
+    var e = _bhv_byte_index(md, len, 0, 10);
+    var tn = _bhv_trim(md, e, &a);
+    var s = load64(&a);
+    if (_bhv_md_prefix(md + s, tn, "# ", 2) == 0) { return Ok(0); }
+    var nn = _bhv_trim(md + s + 2, tn - 2, &a);
+    if (nn == 0) { return Ok(0); }
+    if (bhv_personality_profile_new(&pr, md + s + 2 + load64(&a), nn) != BHV_ERR_NONE) {
+        return Err(BHV_ERR_OUT_OF_MEMORY);
+    }
+    # The gathered lines, joined by `\n`, in a block of len bytes (they and their separators fit: each line after the
+    # name's has a `\n` before it); desc_w is the joined length at the last `## Traits` that had any.
+    var scratch = 0;
+    var sw = 0;
+    var count = 0;
+    var desc_w = 0 - 1;
+    var in_traits = 0;
+    var in_desc = 0;
+    var i = e + 1;
+    while (i < len) {
+        var le = _bhv_byte_index(md, len, i, 10);
+        var t = _bhv_trim(md + i, le - i, &a);
+        var tp = md + i + load64(&a);
+        i = le + 1;
+        if (t == 9 && memeq(tp, "## Traits", 9) == 1) {
+            if (count > 0) { desc_w = sw; }
+            in_desc = 0;
+            in_traits = 1;
+        } elif (in_traits == 1 && _bhv_md_prefix(tp, t, "| Trait", 7) == 1) {
+            # the table's header: skipped
+        } elif (in_traits == 1 && _bhv_md_prefix(tp, t, "|---", 4) == 1) {
+            # the table's rule: skipped
+        } elif (in_traits == 1 && _bhv_md_prefix(tp, t, "| ", 2) == 1) {
+            _bhv_md_trait_row(&pr, tp, t);
+        } elif (_bhv_md_prefix(tp, t, "# ", 2) == 1) {
+            # a header met again: skipped
+        } elif (t != 0 || in_desc == 1) {
+            in_desc = 1;
+            if (scratch == 0) {
+                scratch = _bhv_alloc(len);
+                if (scratch == 0) {
+                    bhv_personality_profile_drop(&pr);
+                    return Err(BHV_ERR_OUT_OF_MEMORY);
+                }
+            }
+            if (count > 0) {
+                store8(scratch + sw, 10);
+                sw = sw + 1;
+            }
+            _bhv_copy_bytes(scratch + sw, tp, t);
+            sw = sw + t;
+            count = count + 1;
+        }
+    }
+    if (desc_w >= 0) {
+        var dn = _bhv_trim(scratch, desc_w, &a);
+        var d = _bhv_own_text(scratch + load64(&a), dn, &dl);
+        if (d == 0) {
+            _bhv_free(scratch);
+            bhv_personality_profile_drop(&pr);
+            return Err(BHV_ERR_OUT_OF_MEMORY);
+        }
+        pr.description = d;
+        pr.description_len = load64(&dl);
+    }
+    _bhv_free(scratch);
+    out.name = pr.name;
+    out.name_len = pr.name_len;
+    out.description = pr.description;
+    out.description_len = pr.description_len;
+    out.traits = pr.traits;
+    return Ok(1);
 }
