@@ -30,6 +30,11 @@
 #   crossings. Each arm checks its row's input kinds (_par_sig), so a row of another shape stays pending and fails;
 # - `midpoints` rows: every binary32 argument of the f32 tier's `ln` and `powf` whose correctly rounded binary64 result
 #   is a binary32 midpoint (probe P2), class C at 0 ulp, through the f32-tier dispatcher.
+# At M1a:
+# - `text` rows: Rust's `{}` of a float at both widths, class A, through src/text.cyr's `_bhv_text_float` /
+#   `_bhv64_text_float` (the vendored src/fmtf.cyr), against text_ref.py's model;
+# - `error` rows: each code's variant name (src/error.cyr's bhv_error_name), and every variant's Display text through
+#   bhv_error_display, class A, the float at its tier's width.
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -38,15 +43,18 @@ include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
 alloc_init();
 
-# The Rust variant name of an error code: no error codes until M1a (src/error.cyr).
+# The Rust variant name of an error code (src/error.cyr).
 #must_use
 fn _par_error_name(code): i64 {
-    return "?";
+    return bhv_error_name(code);
 }
 
 # ── math rows ───────────────────────────────────────────────────────────────────────
@@ -247,6 +255,107 @@ fn _par_math64(fp, fl): i64 {
 
 # ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
 
+# ── text and error rows (M1a) ─────────────────────────────────────────────────────────
+
+# The builder every text row writes into: 4 KiB, which every row's text fits, so a cut text fails its row.
+var _par_tx_hdr[3];
+var _par_tx_buf: u8[4096];
+
+# An empty builder over _par_tx_buf.
+fn _par_tx(): i64 {
+    return bhv_sb_on(&_par_tx_hdr, &_par_tx_buf, 4096);
+}
+
+# Appends the text in builder sb to the got list as an `s:` token; -1 when the writer's returned length is not the
+# builder's (a cut or miscounted text).
+fn _par_got_sb(sb, w): i64 {
+    if (w != bhv_sb_len(sb)) { return 0 - 1; }
+    _par_got_text(load64(sb), bhv_sb_len(sb));
+    return 1;
+}
+
+# `text` rows: Rust's `{}` of a float, through src/text.cyr.
+fn _par_text(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "f32::to_string") == 1 && _par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_text_float(sb, x));
+    }
+    if (_par_eq(fp, fl, "f64::to_string") == 1 && _par_sig("f") == 1) {
+        var d: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_text_float(sb, d));
+    }
+    return 0;
+}
+
+# The code of a `<Variant>::to_string` row's variant, from the fn name's part before `::`; -1 when none.
+fn _par_error_code(fp, fl): i64 {
+    var n = 0;
+    while (n < fl && load8(fp + n) != 58) { n = n + 1; }
+    var c = 1;
+    while (c < BHV_ERR_COUNT) {
+        if (_par_eq(fp, n, bhv_error_name(c)) == 1) { return c; }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+# `error` rows: each code's variant name, and each variant's Display text through src/error.cyr.
+fn _par_error(fp, fl): i64 {
+    if (_par_eq(fp, fl, "error::name") == 1 && _par_sig("i") == 1) {
+        _par_got_err(_par_in(0));
+        return 1;
+    }
+    var code = _par_error_code(fp, fl);
+    if (code < 0) { return 0; }
+    var e: BhvError;
+    var sb = _par_tx();
+    if (code == BHV_ERR_UNKNOWN_TRAIT_LEVEL && _par_sig("ss") == 1) {
+        var tn = _par_in_cstr(0);
+        var lv = _par_in_cstr(1);
+        if (tn == 0 || lv == 0) { return 0 - 1; }
+        bhv_error_unknown_trait_level(&e, tn, strlen(tn), lv, strlen(lv));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_MOOD_OUT_OF_RANGE && _par_sig("sg") == 1) {
+        var dim = _par_in_cstr(0);
+        if (dim == 0) { return 0 - 1; }
+        var v: f32 = _par_in(1);
+        bhv_error_mood_out_of_range(&e, dim, strlen(dim), v);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_MOOD_OUT_OF_RANGE && _par_sig("sf") == 1) {
+        var dim64 = _par_in_cstr(0);
+        if (dim64 == 0) { return 0 - 1; }
+        var v64: f64 = _par_in(1);
+        bhv64_error_mood_out_of_range(&e, dim64, strlen(dim64), v64);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_INVALID_DECAY_RATE && _par_sig("g") == 1) {
+        var r: f32 = _par_in(0);
+        bhv_error_invalid_decay_rate(&e, r);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_INVALID_DECAY_RATE && _par_sig("f") == 1) {
+        var r64: f64 = _par_in(0);
+        bhv64_error_invalid_decay_rate(&e, r64);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if ((code == BHV_ERR_TOO_LONG || code == BHV_ERR_TOO_SHORT) && _par_sig("sii") == 1) {
+        var layer = _par_in_cstr(0);
+        if (layer == 0) { return 0 - 1; }
+        bhv_error_length(&e, code, layer, strlen(layer), _par_in(1), _par_in(2));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (_par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        bhv_error_text(&e, code, text, strlen(text));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -262,6 +371,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     }
     # The binary32 arguments src/crf32.cyr's tie-break decides: f32-tier rows only (jantu's form).
     if (_par_eq(mp, ml, "midpoints") == 1) { return _par_math32(fp, fl); }
+    if (_par_eq(mp, ml, "text") == 1) { return _par_text(fp, fl); }
+    if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
     return 0;
 }
 

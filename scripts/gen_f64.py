@@ -99,7 +99,7 @@ themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free
   it hides the code that follows: measured); a non-ASCII character in code (a compile error outside strings and
   comments, a UTF-8 BOM included); a line whose twin would be wider than cyrius lint's 120 characters; in a comment,
   Rust's cast `as f32` inside a code span and a pairing of the precisions (above);
-- names: a vendored internal (`_bhv_km_`, `_BHV_KM_`); a crf32.cyr internal (its fns but the `_bhv_cr_*f` /
+- names: a vendored internal (`_bhv_km_`, `_BHV_KM_`, and fmtf.cyr's `_bhv_ff_`, `_BHV_FF_`); a crf32.cyr internal (its fns but the `_bhv_cr_*f` /
   `_bhv64_cr_*` wrappers); a shared name the transform keeps as it is that holds or takes f32: a global of f32, *f32
   or an f32 array (a `BHV_` one outside src/constants.cyr and the _data.cyr files included), a struct with an f32
   field (or a field of such a struct), a fn whose parameter or return is either; a name of jantu's or sharira's tiers
@@ -1031,6 +1031,9 @@ LINE_RULES = [
      "{m} not called directly: the transform rewrites only a call `_bhv_cr_<fn>f(`"),
     ("km", re.compile(r"\b_?(?:bhv|BHV)_(?:km|KM)_\w*"),
      "{m}, a vendored internal: a module reaches crmath only through _bhv_cr_*f and _bhv64_cr_* (src/crf32.cyr)"),
+    ("ff", re.compile(r"\b_?(?:bhv|BHV)_(?:ff|FF)_\w*"),
+     "{m}, a vendored internal: a module prints a float only through _bhv_text_float and _bhv64_text_float "
+     "(src/text.cyr)"),
     ("sibling", re.compile("|".join(rf"\b_?{a}(?:64)?_\w+|\b{b}(?:64)?[A-Z]\w*|\b_?{c}(?:64)?_\w+"
                                     for a, b, c in SIBLING_TIERED.values())),
      "{m}, a name of jantu's or sharira's tiers: how the f64 tier renames a sibling's names is settled with the "
@@ -3041,6 +3044,7 @@ REFUSED = [
     ("a vendored internal", "fn bhv_t(x: f64): f64 {\n    var y: f64 = _bhv_km_cr_exp(x);\n    return y;\n}",
      [(2, "km")]),
     ("a vendored table", "fn bhv_t(): i64 {\n    return _BHV_KM_CR_EXP_L1;\n}", [(2, "km")]),
+    ("the vendored printer", "fn bhv_t(a): i64 {\n    return _bhv_ff_bn_set(a, 1);\n}", [(2, "ff")]),
     ("a crf32.cyr internal", "fn bhv_t(d: f64): i64 {\n    return _bhv_sign(d);\n}", [(2, "crf32-internal")]),
     ("f32_to", "fn bhv_t(x: f32): f64 {\n    var d: f64 = f32_to(x);\n    return d;\n}", [(2, "f32-builtin")]),
     ("an f32 vector", "fn bhv_t(): i64 {\n    var v: f32v4;\n    return 0;\n}", [(2, "f32-builtin")]),

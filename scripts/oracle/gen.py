@@ -64,6 +64,7 @@ sys.path.insert(0, str(HERE))
 import golden as g  # noqa: E402
 import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
+import text_ref  # noqa: E402  (Rust's `{}` of a float, the `text` and `error` rows; ADR 014 Text 5)
 
 MPFR = mpfr_ref.VERSION                # named in digests.txt's comment and the self-check line, never in a golden file
 REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
@@ -1250,7 +1251,158 @@ def midpoint_rows():
     return m
 
 
-MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows)]
+# ── text: Rust's `{}` of a float (M1a) ──
+
+def display_text(t, x):
+    """Rust's `{}` of x at tier t (`impl Display for f32 / f64`): text_ref.py's model; `NaN` for every NaN."""
+    if x != x:
+        return "NaN"
+    return text_ref.display(float(x), t.width)
+
+
+def display_values(t, rng):
+    """The floats the `{}` rows print at tier t: the specials; every power of ten in the format's range (every third
+    one in binary64) with its neighbours; the integers around 2^23 and 2^24 (fmtf.cyr's integer fast path ends below
+    2^24); decimal fractions of bhava's literals; mood-range and unit draws; and seeded draws over the finite bit
+    patterns, uniform."""
+    R = t.rnd
+    xs = list(t.specials())
+    lo, hi, step = (-45, 38, 1) if t.width == 32 else (-323, 308, 3)
+    for k in range(lo, hi + 1, step):
+        p = R(float(Fraction(10) ** k)) if k < 0 else R(float(10 ** k))
+        if p == 0 or math.isinf(p):
+            continue
+        xs += [p, t.next_up(p), t.next_down(p)]
+    ints = [1, 2, 3, 7, 10, 42, 100, 1000, 2 ** 23 - 1, 2 ** 23, 2 ** 23 + 1, 2 ** 24 - 1, 2 ** 24, 2 ** 24 + 2,
+            2 ** 25, 10 ** 7, 123456789, 2 ** 53, 2 ** 53 + 2, 10 ** 16]
+    xs += [R(float(n)) for n in ints] + [-R(float(n)) for n in ints[:8]]
+    decimals = ("0.1", "0.2", "0.25", "0.3", "0.42", "0.5", "0.7", "0.75", "0.9", "0.01", "0.05", "0.001", "1.5",
+                "2.5", "0.15", "0.35", "0.6", "0.8", "0.95", "0.033", "1.1", "3.14159", "0.0001", "0.00001")
+    xs += [R(float(Fraction(d))) for d in decimals] + [-R(float(Fraction(d))) for d in decimals]
+    xs += [R(rng.uniform(-1.5, 1.5)) for _ in range(200)] + [R(rng.unit()) for _ in range(100)]
+    mask = (1 << t.width) - 1
+    exp_all = 0xFF << 23 if t.width == 32 else 0x7FF << 52
+    n = 0
+    while n < 1200:
+        b = rng.next() & mask
+        if b & exp_all == exp_all:
+            continue
+        xs.append(t.from_bits(b))
+        n += 1
+    return xs
+
+
+def text_rows():
+    """tests/golden/text.tsv: Rust's `{}` of a float (`f32::to_string`, `f64::to_string`), class A, from text_ref.py's
+    model of core's Display (Rust 1.100's flt2dec, read as text; ADR 014 Text 5), over display_values at each tier.
+    src/text.cyr's `_bhv_text_float` / `_bhv64_text_float` print through the vendored src/fmtf.cyr, the second
+    implementation."""
+    m = g.Module("text")
+    for t in TIERS:
+        rng = Rng(SEED + 100 + t.width)
+        for x in display_values(t, rng):
+            m.row(f"{t.ty}::to_string", "A", [t.tok(x)], [g.s(display_text(t, x))])
+    return m
+
+
+# ── error: BhavaError's and ValidationError's Display (M1a) ──
+
+# 2.1.0's Display texts, transcribed from error.rs:6–33 (thiserror's `#[error("…")]`) and archetype.rs:303–313
+# (ValidationError's `fmt`): (variant, the format string's line, the format, its fields in the variant's order).
+# Network (error.rs:28–30, the `ai` feature's) is not carried (D7). error_formats() holds each format's placeholders to
+# the spec's recorded facts (rustsrc.format_placeholders, D17).
+ERROR_FORMATS = (
+    ("UnknownTrait", "error", 7, "unknown trait: {name}", ("name",)),
+    ("UnknownTraitLevel", "error", 10, "unknown trait level '{level}' for trait '{trait_name}'",
+     ("trait_name", "level")),
+    ("MoodOutOfRange", "error", 13, "mood dimension out of range: {dimension} = {value} (must be -1.0..=1.0)",
+     ("dimension", "value")),
+    ("UnknownLayer", "error", 16, "unknown archetype layer: {name}", ("name",)),
+    ("UnknownPreset", "error", 19, "unknown preset: {id}", ("id",)),
+    ("InvalidConfig", "error", 22, "invalid personality config: {reason}", ("reason",)),
+    ("InvalidDecayRate", "error", 25, "decay rate must be positive: {rate}", ("rate",)),
+    ("Storage", "error", 32, "storage error: {0}", ("0",)),
+    ("MissingRequired", "archetype", 306, "required layer missing: {layer}", ("layer",)),
+    ("TooLong", "archetype", 308, "{layer} too long: {length} chars (max {max})", ("layer", "length", "max")),
+    ("TooShort", "archetype", 311, "{layer} too short: {length} chars (min {min})", ("layer", "length", "min")),
+)
+# D7's codes: BHV_ERR_NONE, the variants above in order, then the Cyrius-only codes (src/error.cyr).
+ERROR_CODES = ("None",) + tuple(f[0] for f in ERROR_FORMATS) + ("OutOfMemory", "Deserialize", "BufferTooSmall")
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
+
+
+def error_formats():
+    """ERROR_FORMATS, after proving each format's placeholders are the spec's at its line, in order (thiserror's are
+    recorded as `.field`, a tuple variant's as `.0`), and that the spec's error.rs has no other placeholder but
+    Network's (line 29)."""
+    facts = collections.defaultdict(list)
+    for spec, arg, mod, line in rs.format_placeholders():
+        if mod in ("error", "archetype"):
+            facts[(mod, line)].append((spec, arg))
+    for variant, mod, line, fmt, _ in ERROR_FORMATS:
+        want = [("", ("." if mod == "error" else "") + name) for name in PLACEHOLDER.findall(fmt)]
+        if facts.get((mod, line)) != want:
+            raise SystemExit(f"gen: {variant}'s format {fmt!r} does not match the spec's placeholders at {mod}.rs:"
+                             f"{line}: {facts.get((mod, line))}")
+    covered = {line for _, mod, line, _, _ in ERROR_FORMATS if mod == "error"} | {29}
+    extra = sorted(line for mod, line in facts if mod == "error" and line not in covered)
+    if extra:
+        raise SystemExit(f"gen: error.rs has placeholders at lines {extra} that ERROR_FORMATS does not model")
+    return ERROR_FORMATS
+
+
+# The texts the error rows carry: error.rs's tests' payloads, then UTF-8, quotes, a percent sign, whitespace and a long
+# text.
+ERROR_TEXTS = ("charisma", "humor", "manic", "joy", "arousal", "aura", "ghost", "empty name", "bad",
+               "connection refused", "", "ünïcödé", "日本語", "it's", "100%", "a b\tc\nd", '"q"', "x" * 300)
+# usize values for TooLong / TooShort: Rust's `{}` of each, up to usize::MAX.
+ERROR_USIZES = (0, 1, 7, 12, 4096, 2 ** 31, 2 ** 63 - 1, 2 ** 63, 2 ** 64 - 1)
+
+
+def error_rows():
+    """tests/golden/error.tsv, class A: each code's Rust variant name (`error::name`, i:code → E:<Variant>, and
+    `Unknown` for a value that is no code), and the Display text of every variant over ERROR_TEXTS, its f32 (f32 tier)
+    or f64 (f64 tier) over display_values' specials, the error.rs tests' values and seeded draws, and its usizes over
+    ERROR_USIZES (`<Variant>::to_string`)."""
+    formats = error_formats()
+    m = g.Module("error")
+    for code, name in enumerate(ERROR_CODES):
+        m.row("error::name", "A", [g.i(code)], [g.err(name)])
+    for code in (len(ERROR_CODES), 99, -1):
+        m.row("error::name", "A", [g.i(code)], [g.err("Unknown")])
+    for variant, _, _, fmt, fields in formats:
+        fn = f"{variant}::to_string"
+        if fields in (("name",), ("id",), ("reason",), ("0",), ("layer",)):
+            for text in ERROR_TEXTS:
+                m.row(fn, "A", [g.s(text)], [g.s(fmt.replace("{" + fields[0] + "}", text))])
+        elif variant == "UnknownTraitLevel":
+            for a, b in [("humor", "manic")] + [(ERROR_TEXTS[k], ERROR_TEXTS[-1 - k]) for k in range(len(ERROR_TEXTS))]:
+                m.row(fn, "A", [g.s(a), g.s(b)], [g.s(fmt.format(trait_name=a, level=b))])
+        elif variant in ("MoodOutOfRange", "InvalidDecayRate"):
+            for t in TIERS:
+                rng = Rng(SEED + 200 + t.width)
+                R = t.rnd
+                xs = list(t.specials()) + [R(1.5), R(2.5), R(-0.5), R(-1.5), R(1.0000001), R(-0.1)]
+                xs += [R(rng.uniform(-3.0, 3.0)) for _ in range(40)] + [t.from_bits(rng.next() & ((1 << t.width) - 1)
+                                                                                    & ~(1 << (t.width - 2)))
+                                                                        for _ in range(20)]
+                for k, x in enumerate(xs):
+                    text = display_text(t, x)
+                    if variant == "MoodOutOfRange":
+                        dim = ERROR_TEXTS[k % len(ERROR_TEXTS)]
+                        m.row(fn, "A", [g.s(dim), t.tok(x)], [g.s(fmt.format(dimension=dim, value=text))])
+                    else:
+                        m.row(fn, "A", [t.tok(x)], [g.s(fmt.format(rate=text))])
+        else:
+            for k, (n1, n2) in enumerate([(a, b) for a in ERROR_USIZES for b in ERROR_USIZES[::2]]):
+                layer = ERROR_TEXTS[k % len(ERROR_TEXTS)]
+                m.row(fn, "A", [g.s(layer), g.i(n1), g.i(n2)],
+                      [g.s(fmt.format(layer=layer, length=n1, **{fields[2]: n2}))])
+    return m
+
+
+MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
+           ("error", error_rows)]
 
 
 # ── src/main.cyr's include block ──

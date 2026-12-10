@@ -22,8 +22,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M0 part 2c: the text and time oracles (the UCD 18.0.0 extracts, `gen_ucd.py`, `text_ref.py`, `rfc3339_ref.py`) | done 2026-12-07 |
 | M0 part 3a: step 8 (`scripts/gates.sh`, CI running it whole) | done 2026-12-07 |
 | M0 part 3b: step 9 (probes P0 and P2–P12) | done 2026-12-09 (bite 1 2026-12-08); bite 3 uncommitted at this writing |
-| M0 part 3c: step 10 (the upstream drafts and their ledger) | — |
-| M1a–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M0 part 3c: step 10 (the upstream drafts and their ledger) | done 2026-12-10 |
+| M1a part 1: errors (`error.cyr`), the text writers (`text.cyr`) and the vendored printer (`fmtf.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M1a parts 2–4: `logging.cyr` (`BHAVA_LOG`, `_bhv_span`), `types.cyr`, `curves.cyr` | — |
+| M1b–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -603,6 +605,23 @@ oracles (M0 part 2c) have no golden rows yet: M1b's gen.py draws them from `text
 - **joshua**: no local repo.
 
 ## Next
+
+**M1a part 1 is done (2026-12-10):** `src/error.cyr`, `src/text.cyr` and `src/fmtf.cyr` (vendored, `UPSTREAM(L34)`)
+are in `[lib]`; the corpus has 5 modules and 28,505 rows, all ok; `tests/error.tcyr` passes on the three targets.
+`scripts/surface_parity.py` and `scripts/rust_test_ledger.py`, which the gate requires from M1a, read the spec through
+its recorded facts; each module joins their `PORTED` lists when its part lands. Next, in the plan's order
+(§7): M1a part 2, `logging.cyr` (`BHAVA_LOG`, `_bhv_span`, D12); part 3, `types.cyr` (`Normalized01`, `Balanced11`,
+`ThresholdClassifier`, `evict_min`; their JSON codecs wait for `json.cyr` at M1b); part 4, `curves.cyr` (an f64
+island).
+
+**Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
+session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
+request to commit; no multi-agent verification rounds). Part 3c below is deferred, not resumed first.
+
+**M0 part 3c is done (2026-12-10):** 14 new issues and 17 sections filed in cyrius, bayan, patra and ganita (the last
+ones uncommitted in cyrius, patra and ganita at this writing); the `str_lower_unicode` overrun's private report is in
+the gitignored `build/security/`, for security@agnosticos.org; `docs/development/issues/README.md`, plan §10's rows
+L19–L33 and `scripts/upstream_ledger.py` (gated) record them.
 
 Bite 3 is done and measured in the working tree, to be committed after the re-pin's commit, 5f6eddb (above). Then, in
 order:

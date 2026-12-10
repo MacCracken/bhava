@@ -191,7 +191,14 @@ verdict '^vendor_crmath: ok ' "vendor_crmath.py --check"
 KM_TAG=$(sed -nE 's/^KIMIYA_TAG = "([0-9.]+)"$/\1/p' scripts/vendor_crmath.py)
 grep -qE "kimiya:${KM_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
     fail "ci.yml's kimiya fetch is not at vendor_crmath.py's KIMIYA_TAG (${KM_TAG:-none})"
-skip "vendor_fmtf.py --check and the RFC 3339 transcription's check (M1b, when src/fmtf.cyr and src/time.cyr land)"
+# The shortest-digit printer (M1a): src/fmtf.cyr against selah's tag, which CI fetches for the JSON and RFC 3339
+# cross-checks too (.github/workflows/ci.yml, `selah:<tag>:<commit>`), so the two tags are held together here.
+PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_fmtf.py . --check
+verdict '^vendor_fmtf: ok ' "vendor_fmtf.py --check"
+FF_TAG=$(sed -nE 's/^TAG = "([0-9.]+)"$/\1/p' scripts/vendor_fmtf.py)
+grep -qE "selah:${FF_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
+    fail "ci.yml's selah fetch is not at vendor_fmtf.py's TAG (${FF_TAG:-none})"
+skip "the RFC 3339 transcription's check (M1b, when src/time.cyr lands)"
 [ "$GATES_CI" -eq 1 ] && skip "cr_verify.py on aarch64 and PE (--ci: no qemu or wine)"
 PAT='MISMATCH|DIFFER|cr_verify|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets "$CRV_TARGETS"
@@ -250,6 +257,13 @@ PAT='p12_names' run python3 -I -B scripts/p12_names.py --self-test
 PAT='p12_names: (ok|FAILED|CONFLICT|UNLOCKED|LEAF|UNREAD|STALE|cannot)' TAILN=8 run python3 -I -B \
     scripts/p12_names.py --check .
 grep -q '^p12_names: ok: ' "$STEP" || fail "p12_names.py --check (no 'ok' verdict)"
+# The upstream ledger (plan §10, M0 part 3c): every UPSTREAM(Ln) note names an open row, every open row's stand-in
+# file carries its note, every request a row names exists in its repository (unverified where it is not checked out),
+# and no draft in docs/development/issues/ waits unrecorded.
+PAT='upstream_ledger' run python3 -I -B scripts/upstream_ledger.py --self-test
+grep -q '^upstream_ledger --self-test: ok ' "$STEP" || fail "upstream_ledger.py --self-test (no 'ok' verdict)"
+PAT='upstream_ledger' run python3 -I -B scripts/upstream_ledger.py --check
+grep -q '^upstream_ledger: ok ' "$STEP" || fail "upstream_ledger.py --check (no 'ok' verdict)"
 # P9's self-test (no build, about 5 s): p9_bundles.py's readers and checks against synthetic build logs, binaries,
 # runs, manifests, rows and environments, and its main against a stand-in for cyrius and the runners; then each of
 # its mutants (the script with one check removed or weakened), every one caught. The floors rise with the counts.

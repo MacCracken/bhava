@@ -1,0 +1,122 @@
+# text.cyr — text into caller buffers, and Rust's `{}` of a float, an integer and a String (ADR 014 Text 4). Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5).
+#
+# Every writer in bhava appends to a str_builder (a 24-byte header: buf, len, cap) as far as its capacity allows and
+# never grows it, so writing text never allocates and never aborts; each returns the whole text's length, so a return
+# above the room that was left means the text was cut. bhv_sb_on makes such a builder on the caller's buffer.
+#
+# A float's `{}` is the vendored shortest-digit printer's (src/fmtf.cyr), reached only through the pair below:
+# `_bhv_text_float` takes the f32 tier's binary32 and `_bhv64_text_float` the binary64 of the f64 tier and the f64
+# islands, so a tier module's twin calls its own tier's name. M1b adds the UTF-8 decoder, full lowercase, the
+# properties and `{:.N}` (`_bhv_text_fixed` / `_bhv64_text_fixed`) here.
+# UPSTREAM(L34): cyrius:docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md
+#   the pair calls the stdlib's printer once it ships; parity: every text and error row unchanged.
+
+# Makes `hdr` (24 bytes: buf, len, cap) a str_builder on the caller's buffer `buf` of `cap` bytes, empty, and returns
+# it. bhava's writers append to it as far as `cap` allows and never grow it.
+fn bhv_sb_on(hdr, buf, cap): i64 {
+    store64(hdr, buf);
+    store64(hdr + 8, 0);
+    if (cap < 0) { cap = 0; }
+    store64(hdr + 16, cap);
+    return hdr;
+}
+
+# The number of bytes in builder sb.
+#must_use
+fn bhv_sb_len(sb): i64 {
+    return load64(sb + 8);
+}
+
+# Appends the n bytes at p to builder sb as far as its capacity allows, never growing it. Returns n.
+fn _bhv_sb_fit(sb, p, n): i64 {
+    if (n <= 0) { return 0; }
+    var len = load64(sb + 8);
+    var m = load64(sb + 16) - len;
+    if (n < m) { m = n; }
+    if (m > 0) {
+        memcpy(load64(sb) + len, p, m);
+        store64(sb + 8, len + m);
+    }
+    return n;
+}
+
+# Appends the byte c to sb when it has room, never growing it. Returns 1.
+fn _bhv_sb_byte(sb, c): i64 {
+    var len = load64(sb + 8);
+    if (len < load64(sb + 16)) {
+        store8(load64(sb) + len, c);
+        store64(sb + 8, len + 1);
+    }
+    return 1;
+}
+
+# Appends the C string s to sb as far as it fits. Returns its length.
+fn _bhv_sb_cstr(sb, s): i64 {
+    return _bhv_sb_fit(sb, s, strlen(s));
+}
+
+# Appends Rust's `{}` of a `usize` or `u64` (core/src/fmt/num.rs: its decimal digits, `0` for zero), n read as
+# unsigned: a negative n is 2^64 + n. Returns the text's length.
+fn _bhv_sb_uint(sb, n): i64 {
+    var digits[24];
+    var k = 0;
+    var v = n;
+    if (v < 0) {
+        # v as u64 over 10: halve it unsigned (the logical shift), then divide by 5.
+        var q = (v >> 1) / 5;
+        store8(&digits + k, 48 + (v - q * 10));
+        k = k + 1;
+        v = q;
+    }
+    while (k == 0 || v > 0) {
+        store8(&digits + k, 48 + v % 10);
+        v = v / 10;
+        k = k + 1;
+    }
+    var w = k;
+    while (k > 0) {
+        k = k - 1;
+        _bhv_sb_byte(sb, load8(&digits + k));
+    }
+    return w;
+}
+
+# Appends Rust's `{}` of a String: the `len` bytes at p as they are (a null p or a negative len is the empty text).
+# A Rust String is UTF-8 by type; how ill-formed bytes are read is ADR 009 row 15's, decided at M1b. Returns the
+# text's length.
+fn _bhv_text_str(sb, p, len): i64 {
+    if (p == 0 || len <= 0) { return 0; }
+    return _bhv_sb_fit(sb, p, len);
+}
+
+# The scratch builder the float printer writes into: Rust's `{}` of a binary64 is at most 327 bytes (`-` and the 326
+# of the smallest subnormal's `0.000…5`), of a binary32 at most 48, so fmtf.cyr never grows it.
+#must_use
+fn _bhv_text_scratch(hdr, buf): i64 {
+    store64(hdr, buf);
+    store64(hdr + 8, 0);
+    store64(hdr + 16, 352);
+    return hdr;
+}
+
+# Appends Rust's `{}` of the binary32 x (`impl Display for f32`): its own shortest round-trip digits, always
+# positional, no `.0` (`1.5`, `-0.5`, `100`, `0.0000001`, `-0`), `NaN` whatever its sign, `inf` and `-inf`.
+# Returns the text's length.
+fn _bhv_text_float(sb, x: f32): i64 {
+    var hdr[24];
+    var buf[352];
+    var t = _bhv_text_scratch(&hdr, &buf);
+    _bhv_ff_fmt_f32_display(t, x);
+    return _bhv_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# Appends Rust's `{}` of the binary64 x (`impl Display for f64`): its shortest round-trip digits, as
+# `_bhv_text_float` writes a binary32's. Returns the text's length.
+fn _bhv64_text_float(sb, x: f64): i64 {
+    var hdr[24];
+    var buf[352];
+    var t = _bhv_text_scratch(&hdr, &buf);
+    _bhv_ff_fmt_f64_display(t, x);
+    return _bhv_sb_fit(sb, &buf, load64(t + 8));
+}

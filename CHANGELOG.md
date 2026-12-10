@@ -2,6 +2,26 @@
 
 ## [Unreleased]
 
+### Added
+- **port: M1a part 1, errors** (2026-12-10) — `src/error.cyr`: the `BHV_ERR_*` codes (D7: `BhavaError`'s variants in
+  order with `Network` not carried, then `ValidationError`'s, then `OUT_OF_MEMORY`, `DESERIALIZE`,
+  `BUFFER_TOO_SMALL`), the `BhvError` record with `bhv_`/`bhv64_` constructor pairs for the two float payloads, and
+  `bhv_error_display`, 2.1.0's Display text byte for byte. `src/text.cyr` (writers into caller buffers that never grow,
+  and `_bhv_text_float` / `_bhv64_text_float`, Rust's `{}` of a float) and `src/fmtf.cyr`, selah 1.0.2's shortest-digit
+  printer vendored by `scripts/vendor_fmtf.py` (pulled forward from M1b; ledger row L34; gated). gen.py's `text`
+  (4,077 rows, from `text_ref.py`) and `error` (579 rows, whose formats it checks against the spec's recorded
+  placeholders) modules pass on the harness; `tests/error.tcyr` ports error.rs's 11 tests (`test_error_is_send_sync`
+  is not carried, §4.4) and tests the Cyrius surface. `result` joins the stdlib list. The gate's two M1a tools land:
+  `scripts/surface_parity.py` and `scripts/rust_test_ledger.py` (writing `docs/development/rust-test-ledger.md`),
+  both on the spec's recorded facts (D17); the ledger counts 1,487 tests, 11 ported and 1 attributed.
+- **port: M0 part 3c** (2026-12-09/10) — upstream requests for cyrius and its stdlib, filed in the target
+  repositories after a duplicate check (open and archived issues, uncommitted files, CHANGELOGs, every sibling's
+  drafts, and the folded libraries' own latest releases): 14 new issues (11 in cyrius, one each in bayan, patra and
+  ganita) and 17 sections in open cyrius issues; a heap overrun in `str_lower_unicode` went to cyrius's private
+  security channel. `docs/development/issues/README.md` records each filing and every candidate not filed, with its
+  reason; plan §10 gains rows L19–L33. `scripts/upstream_ledger.py` (`--check`, `--self-test`) holds the ledger to
+  the code and the target repositories, and `scripts/gates.sh` runs both.
+
 The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier), under the
 [port plan](docs/development/bhava-port-plan.md) and [ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md).
 `VERSION` stays at 2.1.0 until M11.

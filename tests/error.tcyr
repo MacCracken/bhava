@@ -1,0 +1,309 @@
+# bhava — src/error.cyr and src/text.cyr: Rust 2.1.0's error tests, ported, and the Cyrius surface
+# Stdlib auto-included via cyrius.cyml
+#
+# error.rs's tests run here as they are written but one: `test_error_is_send_sync` asserts Rust's auto traits, which
+# the port does not carry (plan §4.4; ADR 009 row 30). tests/golden/error.tsv holds every variant's whole Display text
+# over many payloads, and tests/golden/text.tsv Rust's `{}` of a float. Beside them: the codes and names (D7), the
+# Cyrius-only texts, the record's equality, both tiers' floats, and the writers' contract on a buffer too small.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+
+var _tx_hdr[3];
+var _tx_buf: u8[512];
+
+# An empty builder over a 512-byte buffer, which every text below fits.
+fn _tx(): i64 {
+    return bhv_sb_on(&_tx_hdr, &_tx_buf, 512);
+}
+
+# 1 when the text in builder sb contains the C string `needle` (Rust's `str::contains`).
+fn _tx_has(sb, needle): i64 {
+    var n = strlen(needle);
+    var len = bhv_sb_len(sb);
+    var k = 0;
+    while (k + n <= len) {
+        if (memeq(load64(sb) + k, needle, n) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when the text in builder sb is the C string `want`.
+fn _tx_is(sb, want): i64 {
+    var n = strlen(want);
+    if (bhv_sb_len(sb) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# The Display text of *e in a fresh builder, which it returns.
+fn _shown(e: *BhvError): i64 {
+    var sb = _tx();
+    bhv_error_display(sb, e);
+    return sb;
+}
+
+# Fills *e with `code` and the C string `text`.
+fn _err(e: *BhvError, code, text): i64 {
+    return bhv_error_text(e, code, text, strlen(text));
+}
+
+# rust src/error.rs: test_unknown_trait
+fn test_unknown_trait(): i64 {
+    test_group("error: test_unknown_trait");
+    var e: BhvError;
+    _err(&e, BHV_ERR_UNKNOWN_TRAIT, "charisma");
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "charisma"), 1, "e.to_string().contains(\"charisma\")");
+    assert_eq(_tx_is(sb, "unknown trait: charisma"), 1, "the whole text is thiserror's");
+    return 0;
+}
+
+# rust src/error.rs: test_unknown_level
+fn test_unknown_level(): i64 {
+    test_group("error: test_unknown_level");
+    var e: BhvError;
+    bhv_error_unknown_trait_level(&e, "humor", 5, "manic", 5);
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "humor"), 1, "contains \"humor\"");
+    assert_eq(_tx_has(sb, "manic"), 1, "contains \"manic\"");
+    assert_eq(_tx_is(sb, "unknown trait level 'manic' for trait 'humor'"), 1, "the level first, then the trait");
+    return 0;
+}
+
+# rust src/error.rs: test_mood_out_of_range
+fn test_mood_out_of_range(): i64 {
+    test_group("error: test_mood_out_of_range");
+    var e: BhvError;
+    bhv_error_mood_out_of_range(&e, "joy", 3, f32_from(1.5));
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "joy"), 1, "contains \"joy\"");
+    assert_eq(_tx_has(sb, "1.5"), 1, "contains \"1.5\"");
+    assert_eq(_tx_is(sb, "mood dimension out of range: joy = 1.5 (must be -1.0..=1.0)"), 1, "the whole text");
+    return 0;
+}
+
+# rust src/error.rs: test_invalid_config
+fn test_invalid_config(): i64 {
+    test_group("error: test_invalid_config");
+    var e: BhvError;
+    _err(&e, BHV_ERR_INVALID_CONFIG, "empty name");
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "empty name"), 1, "contains \"empty name\"");
+    assert_eq(_tx_is(sb, "invalid personality config: empty name"), 1, "the whole text");
+    return 0;
+}
+
+# rust src/error.rs: test_invalid_decay_rate
+fn test_invalid_decay_rate(): i64 {
+    test_group("error: test_invalid_decay_rate");
+    var e: BhvError;
+    bhv_error_invalid_decay_rate(&e, f32_from(-0.5));
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "-0.5"), 1, "contains \"-0.5\"");
+    assert_eq(_tx_is(sb, "decay rate must be positive: -0.5"), 1, "the whole text");
+    return 0;
+}
+
+# rust src/error.rs: test_result_alias
+fn test_result_alias(): i64 {
+    test_group("error: test_result_alias");
+    var t, v = Ok(42);
+    assert_eq(is_ok(t), 1, "Ok(42).is_ok()");
+    assert_eq(v, 42, "its payload is 42");
+    return 0;
+}
+
+# rust src/error.rs: test_unknown_layer
+fn test_unknown_layer(): i64 {
+    test_group("error: test_unknown_layer");
+    var e: BhvError;
+    _err(&e, BHV_ERR_UNKNOWN_LAYER, "aura");
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "aura"), 1, "contains \"aura\"");
+    assert_eq(_tx_is(sb, "unknown archetype layer: aura"), 1, "the whole text");
+    return 0;
+}
+
+# rust src/error.rs: test_unknown_preset
+fn test_unknown_preset(): i64 {
+    test_group("error: test_unknown_preset");
+    var e: BhvError;
+    _err(&e, BHV_ERR_UNKNOWN_PRESET, "ghost");
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "ghost"), 1, "contains \"ghost\"");
+    assert_eq(_tx_is(sb, "unknown preset: ghost"), 1, "the whole text");
+    return 0;
+}
+
+# rust src/error.rs: test_mood_out_of_range_format
+fn test_mood_out_of_range_format(): i64 {
+    test_group("error: test_mood_out_of_range_format");
+    var e: BhvError;
+    bhv_error_mood_out_of_range(&e, "arousal", 7, f32_from(2.5));
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "arousal"), 1, "contains \"arousal\"");
+    assert_eq(_tx_has(sb, "2.5"), 1, "contains \"2.5\"");
+    assert_eq(_tx_has(sb, "-1.0..=1.0"), 1, "contains \"-1.0..=1.0\"");
+    return 0;
+}
+
+# rust src/error.rs: test_result_alias_err
+fn test_result_alias_err(): i64 {
+    test_group("error: test_result_alias_err");
+    var t, v = Err(BHV_ERR_INVALID_CONFIG);
+    assert_eq(is_err_result(t), 1, "Err(InvalidConfig).is_err()");
+    assert_eq(v, BHV_ERR_INVALID_CONFIG, "its payload is the code");
+    return 0;
+}
+
+# rust src/error.rs: test_storage_error
+fn test_storage_error(): i64 {
+    test_group("error: test_storage_error");
+    var e: BhvError;
+    _err(&e, BHV_ERR_STORAGE, "connection refused");
+    var sb = _shown(&e);
+    assert_eq(_tx_has(sb, "connection refused"), 1, "contains \"connection refused\"");
+    assert_eq(_tx_has(sb, "storage error"), 1, "contains \"storage error\"");
+    return 0;
+}
+
+# The codes are D7's: BhavaError's variants in order (Network not carried), ValidationError's, then the Cyrius-only
+# ones; each has its Rust name, and a value that is no code reads as Unknown.
+fn error_codes(): i64 {
+    test_group("error: the codes and names");
+    assert_eq(BHV_ERR_NONE, 0, "NONE is 0");
+    assert_eq(BHV_ERR_UNKNOWN_TRAIT, 1, "UnknownTrait first");
+    assert_eq(BHV_ERR_STORAGE, 8, "Storage follows InvalidDecayRate: Network is not carried");
+    assert_eq(BHV_ERR_MISSING_REQUIRED, 9, "ValidationError's after BhavaError's");
+    assert_eq(BHV_ERR_BUFFER_TOO_SMALL, 14, "the Cyrius-only codes last");
+    assert_eq(BHV_ERR_COUNT, 15, "15 codes, NONE included");
+    assert_streq(bhv_error_name(BHV_ERR_INVALID_DECAY_RATE), "InvalidDecayRate", "a variant's name");
+    assert_streq(bhv_error_name(BHV_ERR_OUT_OF_MEMORY), "OutOfMemory", "a Cyrius-only name");
+    assert_streq(bhv_error_name(BHV_ERR_COUNT), "Unknown", "past the last code");
+    assert_streq(bhv_error_name(0 - 1), "Unknown", "a negative value");
+    return 0;
+}
+
+# The texts of the codes 2.1.0 has no variant for, of BHV_ERR_NONE and of a value that is no code; ValidationError's.
+fn error_other_texts(): i64 {
+    test_group("error: the Cyrius-only and ValidationError texts");
+    var e: BhvError;
+    bhv_error_new(&e, BHV_ERR_OUT_OF_MEMORY);
+    assert_eq(_tx_is(_shown(&e), "an allocation was refused"), 1, "OutOfMemory");
+    bhv_error_new(&e, BHV_ERR_DESERIALIZE);
+    assert_eq(_tx_is(_shown(&e), "malformed JSON document"), 1, "Deserialize");
+    bhv_error_new(&e, BHV_ERR_BUFFER_TOO_SMALL);
+    assert_eq(_tx_is(_shown(&e), "the result buffer is too small"), 1, "BufferTooSmall");
+    bhv_error_new(&e, BHV_ERR_NONE);
+    assert_eq(_tx_is(_shown(&e), "no error"), 1, "NONE");
+    bhv_error_new(&e, 99);
+    assert_eq(_tx_is(_shown(&e), "unknown error"), 1, "no code");
+    _err(&e, BHV_ERR_MISSING_REQUIRED, "spirit");
+    assert_eq(_tx_is(_shown(&e), "required layer missing: spirit"), 1, "MissingRequired");
+    bhv_error_length(&e, BHV_ERR_TOO_LONG, "soul", 4, 12, 10);
+    assert_eq(_tx_is(_shown(&e), "soul too long: 12 chars (max 10)"), 1, "TooLong");
+    bhv_error_length(&e, BHV_ERR_TOO_SHORT, "soul", 4, 0 - 1, 0);
+    assert_eq(_tx_is(_shown(&e), "soul too short: 18446744073709551615 chars (min 0)"), 1, "a usize read unsigned");
+    return 0;
+}
+
+# The f64 tier's constructors print a binary64's own shortest digits, the f32 tier's a binary32's: 0.1 as an f32 is
+# `0.1`, and widened to an f64 it is 0.10000000149011612.
+fn error_tiers(): i64 {
+    test_group("error: both tiers' floats");
+    var e: BhvError;
+    bhv_error_invalid_decay_rate(&e, f32_from(0.1));
+    assert_eq(_tx_is(_shown(&e), "decay rate must be positive: 0.1"), 1, "a binary32's digits");
+    var w: f64 = _bhv_widen(f32_from(0.1));
+    bhv64_error_invalid_decay_rate(&e, w);
+    assert_eq(_tx_is(_shown(&e), "decay rate must be positive: 0.10000000149011612"), 1, "the binary64's digits");
+    bhv64_error_mood_out_of_range(&e, "trust", 5, 0.1);
+    assert_eq(_tx_is(_shown(&e), "mood dimension out of range: trust = 0.1 (must be -1.0..=1.0)"), 1, "f64 0.1");
+    var nan: f32 = _bhv_nan();
+    bhv_error_mood_out_of_range(&e, "joy", 3, -nan);
+    assert_eq(_tx_is(_shown(&e), "mood dimension out of range: joy = NaN (must be -1.0..=1.0)"), 1, "NaN, any sign");
+    var zero: f32 = f32_from(0.0);
+    bhv_error_invalid_decay_rate(&e, -zero);
+    assert_eq(_tx_is(_shown(&e), "decay rate must be positive: -0"), 1, "-0");
+    return 0;
+}
+
+# bhv_error_eq is ValidationError's `==`: the same code and equal fields, texts byte for byte.
+fn error_eq(): i64 {
+    test_group("error: bhv_error_eq");
+    var a: BhvError;
+    var b: BhvError;
+    bhv_error_length(&a, BHV_ERR_TOO_LONG, "soul", 4, 12, 10);
+    bhv_error_length(&b, BHV_ERR_TOO_LONG, "soul!", 4, 12, 10);
+    assert_eq(bhv_error_eq(&a, &b), 1, "equal texts at other addresses");
+    bhv_error_length(&b, BHV_ERR_TOO_SHORT, "soul", 4, 12, 10);
+    assert_eq(bhv_error_eq(&a, &b), 0, "another code");
+    bhv_error_length(&b, BHV_ERR_TOO_LONG, "soul", 4, 12, 11);
+    assert_eq(bhv_error_eq(&a, &b), 0, "another limit");
+    bhv_error_length(&b, BHV_ERR_TOO_LONG, "soup", 4, 12, 10);
+    assert_eq(bhv_error_eq(&a, &b), 0, "another text");
+    bhv_error_invalid_decay_rate(&a, f32_from(0.5));
+    bhv_error_invalid_decay_rate(&b, f32_from(0.5));
+    assert_eq(bhv_error_eq(&a, &b), 1, "equal floats");
+    bhv64_error_invalid_decay_rate(&b, 0.5);
+    assert_eq(bhv_error_eq(&a, &b), 0, "another width");
+    return 0;
+}
+
+# Every writer appends as far as the builder's capacity allows, never grows it, and returns the whole text's length.
+fn error_small_buffer(): i64 {
+    test_group("error: a buffer too small");
+    var hdr[24];
+    var buf: u8[16];
+    var sb = bhv_sb_on(&hdr, &buf, 10);
+    var e: BhvError;
+    _err(&e, BHV_ERR_UNKNOWN_PRESET, "ghost");
+    var w = bhv_error_display(sb, &e);
+    assert_eq(w, 21, "the whole text's length");
+    assert_eq(bhv_sb_len(sb), 10, "cut at the capacity");
+    assert_eq(memeq(&buf, "unknown pr", 10), 1, "its first 10 bytes");
+    assert_eq(load64(sb), &buf, "never grown");
+    var t = bhv_sb_on(&hdr, &buf, 4);
+    bhv_error_invalid_decay_rate(&e, f32_from(0.125));
+    assert_eq(bhv_error_display(t, &e), 34, "the float's text counted too");
+    assert_eq(bhv_sb_len(t), 4, "cut at 4");
+    var z = bhv_sb_on(&hdr, &buf, 0);
+    var x: f32 = f32_from(3.25);
+    assert_eq(_bhv_text_float(z, x), 4, "`3.25` into no room");
+    assert_eq(bhv_sb_len(z), 0, "nothing written");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    test_unknown_trait();
+    test_unknown_level();
+    test_mood_out_of_range();
+    test_invalid_config();
+    test_invalid_decay_rate();
+    test_result_alias();
+    test_unknown_layer();
+    test_unknown_preset();
+    test_mood_out_of_range_format();
+    test_result_alias_err();
+    test_storage_error();
+    error_codes();
+    error_other_texts();
+    error_tiers();
+    error_eq();
+    error_small_buffer();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

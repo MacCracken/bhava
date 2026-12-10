@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Surface parity (port plan §6.2, every milestone's gate): every public item of the Rust spec has its Cyrius name.
+
+    python3 -I -B scripts/surface_parity.py .
+
+sharira's scripts/surface_parity.py (jantu's, mastishk's before it), with bhava's names (D4) and modules, reading the
+spec only through its recorded facts (D17): rustsrc.public_items answers from scripts/oracle/spec_facts.txt, so this
+runs without rust-old/. For each module whose part has landed (PORTED), it checks that src/*.cyr defines the name D4
+gives each public item in the f32 tier:
+
+- `pub fn f`                                 -> `fn bhv_f(`
+- `impl T { pub fn m }`                      -> `fn bhv_<t>_m(`, with <t> from TYPES
+- `pub struct T` / `pub enum T`              -> `struct <TYPES[T]>` / `enum <TYPES[T]>`
+- a variant of a public enum                 -> its member, VARIANT's rule for the enum (`BHV_ERR_<SNAKE>` for
+                                                BhavaError)
+- `#[derive(PartialEq)]`                     -> `fn bhv_<t>_eq(`
+- `#[derive(Serialize)]` / `Deserialize`     -> `fn bhv_<t>_to_json(` / `fn bhv_<t>_from_json(` (D6)
+- `impl Display for T`, thiserror's Error    -> `fn bhv_<t>_display(`
+- `impl Default for T`                       -> `fn bhv_<t>_default(`
+- `#[derive(Debug)]`                         -> not carried (D13; ADR 009 row 30)
+
+Where the rules give no single name, MAPPED lists the Cyrius names that carry the item, and they are checked too; an
+item the accepted decisions drop is NOT_CARRIED, with its ADR 009 row. There are no other exemptions. A module not yet
+PORTED is counted under its milestone. Exits 1 on a missing name (MISSING), an item no rule or entry covers (UNKNOWN),
+or a MAPPED or NOT_CARRIED entry that names no Rust item (STALE). The f64 tier's names are checked from M12, when its
+twins exist (ADR 012 Decision 3). Nothing here runs Rust (ADR 008).
+"""
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith("-") else ".").resolve()
+sys.path.insert(0, str(root / "scripts/oracle"))
+import rustsrc as rs  # noqa: E402
+
+rs.set_root(root)
+
+# The modules whose part has landed (plan §7).
+PORTED = ["error"]
+# Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands.
+TYPES = {
+    "BhavaError": ("BhvErrorCode", "error"),
+}
+# Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
+VARIANT = {
+    "BhavaError": "BHV_ERR_",
+}
+# (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
+MAPPED = {
+    # A record holds an error's payloads (D7; ADR 009 row 5): the code, texts, float and integers, with constructors.
+    ("error", "BhavaError"): ["struct BhvError", "fn bhv_error_new", "fn bhv_error_text",
+                              "fn bhv_error_unknown_trait_level", "fn bhv_error_mood_out_of_range",
+                              "fn bhv_error_invalid_decay_rate", "fn bhv_error_name"],
+    # `Result<T>` is lib/result.cyr's value-form Result whose Err payload is a BHV_ERR_* code (D7).
+    ("error", "Result"): ["enum BhvErrorCode", "const BHV_ERR_COUNT"],
+}
+# (module, Rust item) -> the ADR 009 row (or decision) that drops it.
+NOT_CARRIED = {
+    ("error", "Network"): "D7; ADR 009 row 5 (the `ai` feature's reqwest error, never produced)",
+}
+DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
+                   "Eq": "with PartialEq", "Hash": "plan §4.4"}
+
+
+def snake(name):
+    """UpperCamel to upper snake: `UnknownTraitLevel` -> `UNKNOWN_TRAIT_LEVEL`."""
+    return re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", name).upper()
+
+
+def defined():
+    """The names src/*.cyr defines (src/f64/ left out), as `fn n`, `struct n`, `enum n`, `const n`, `var n` and, for
+    an enum's members, `member n`."""
+    names = set()
+    for path in sorted((root / "src").glob("*.cyr")):
+        text = path.read_text(encoding="utf-8")
+        for kind in ("fn", "struct", "enum", "const", "var"):
+            names |= {f"{kind} {n}" for n in re.findall(rf"^\s*(?:public\s+)?{kind}\s+(\w+)", text, re.M)}
+        for body in re.findall(r"^enum\s+\w+\s*\{(.*?)^\}", text, re.M | re.S):
+            names |= {f"member {n}" for n in re.findall(r"^\s*(\w+)\s*=", body, re.M)}
+    return names
+
+
+def wanted(module, it):
+    """[Cyrius names] the item must have, None when it is not carried, or raises KeyError when no rule covers it."""
+    key = (module, it["name"])
+    if key in NOT_CARRIED or (it["kind"] == "variant" and (module, f"{it['owner']}::{it['name']}") in NOT_CARRIED):
+        return None
+    need = list(MAPPED.get(key, []))
+    kind = it["kind"]
+    if kind in ("enum", "struct"):
+        cy, t = TYPES[it["name"]]
+        need.append(f"{kind} {cy}")
+        for attr in it.get("attrs", []):
+            m = re.match(r"derive\((.*)\)$", attr)
+            for d in (x.strip() for x in m.group(1).split(",")) if m else ():
+                if d == "PartialEq":
+                    need.append(f"fn bhv_{t}_eq")
+                elif d == "Serialize":
+                    need.append(f"fn bhv_{t}_to_json")
+                elif d == "Deserialize":
+                    need.append(f"fn bhv_{t}_from_json")
+                elif d == "PartialOrd":
+                    need.append(f"fn bhv_{t}_cmp")
+                elif d == "thiserror::Error":
+                    need.append(f"fn bhv_{t}_display")
+                elif d not in DROPPED_DERIVES:
+                    raise KeyError(f"derive {d}")
+    elif kind == "variant":
+        need.append(f"member {VARIANT[it['owner']]}{snake(it['name'])}")
+    elif kind == "method":
+        need.append(f"fn bhv_{TYPES[it['owner']][1]}_{it['name']}")
+    elif kind == "fn":
+        need.append(f"fn bhv_{it['name']}")
+    elif kind == "impl":
+        t = TYPES[it["owner"]][1]
+        trait = it["name"]
+        if trait == "Display":
+            need.append(f"fn bhv_{t}_display")
+        elif trait == "Default":
+            need.append(f"fn bhv_{t}_default")
+        elif trait == "Deserialize":
+            need.append(f"fn bhv_{t}_from_json")
+        elif trait == "Serialize":
+            need.append(f"fn bhv_{t}_to_json")
+        elif key not in MAPPED:
+            raise KeyError(f"impl {trait}")
+    elif kind == "field":
+        return []
+    elif key not in MAPPED:
+        raise KeyError(kind)
+    return need
+
+
+def main():
+    have = defined()
+    errors, checked, mapped, dropped, seen = [], 0, 0, 0, set()
+    for module in PORTED:
+        for it in rs.public_items(module):
+            if it.get("in_fn"):
+                continue
+            seen.add((module, it["name"]))
+            if it["kind"] == "variant":
+                seen.add((module, f"{it['owner']}::{it['name']}"))
+            try:
+                need = wanted(module, it)
+            except KeyError as e:
+                errors.append(f"UNKNOWN: {module}.rs:{it['line']}: {it['kind']} {it['name']} ({e}): add a rule, a "
+                              "TYPES entry or a MAPPED or NOT_CARRIED entry")
+                continue
+            if need is None:
+                dropped += 1
+                continue
+            checked += 1
+            mapped += (module, it["name"]) in MAPPED
+            errors += [f"MISSING: {module}.rs:{it['line']}: {it['kind']} {it['name']} -> {n}" for n in need
+                       if n not in have]
+    for key in list(MAPPED) + list(NOT_CARRIED):
+        if key[0] in PORTED and key not in seen:
+            errors.append(f"STALE: {key[0]}: {key[1]} names no public item of the spec")
+    scheduled = {}
+    for module in rs.modules():
+        if module not in PORTED and module != "lib":
+            scheduled[rs.milestone(module)] = scheduled.get(rs.milestone(module), 0) + 1
+    for e in errors:
+        print(e)
+    later = ", ".join(f"{ms} {n}" for ms, n in sorted(scheduled.items(), key=lambda x: int(re.sub(r"\D", "", x[0]))))
+    print(f"surface parity: {'FAILED' if errors else 'ok'}: {checked} items of {len(PORTED)} ported module(s) carried "
+          f"({mapped} mapped), {dropped} not carried; modules scheduled: {later}; the f64 tier from M12")
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

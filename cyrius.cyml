@@ -19,7 +19,7 @@ dce = true
 # (owned record arrays, D14), bayan (JSON, D6), sakshi + log (D12). chrono gives `clock_epoch_ns()` only (ADR 014,
 # Time 5); it joined at M0 part 3b, ahead of time.cyr, for probe P8.
 [deps]
-stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono"]
+stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono", "result"]
 
 # The bridge siblings (port plan D5, M10), each optional under its Rust feature name, never the dependency's own
 # name (I/2026-12-03: a feature named like its dependency never activates it). `cyrius deps --features <name>`
@@ -97,7 +97,8 @@ stdlib = ["assert", "bench", "overflow"]
 # part 2a it holds the generated constants and the math layer both tiers share: the vendored correctly rounded binary64
 # primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
 # binary32 narrowing and the f64 wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). Each module
-# joins it as it lands (port plan §7).
+# joins it as it lands (port plan §7): at M1a the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py),
+# the text writers (src/text.cyr) and the errors (src/error.cyr).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -105,4 +106,7 @@ modules = [
     "src/crmath.cyr",
     "src/crf32.cyr",
     "src/mathx.cyr",
+    "src/fmtf.cyr",
+    "src/text.cyr",
+    "src/error.cyr",
 ]
