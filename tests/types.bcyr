@@ -13,6 +13,9 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/ucd.cyr"
 include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
 include "src/types.cyr"
 
 var _tb_in: f32 = 0.7;

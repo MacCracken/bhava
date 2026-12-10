@@ -45,7 +45,9 @@
 #   at both widths (`f32::fixed`, `f64::fixed`: _bhv_text_fixed / _bhv64_text_fixed, M1b part 2);
 # - `ucd` rows: every scalar value through text.cyr's six predicates and _bhv_char_lower, against text_ref.py (probe
 #   P5's M1b half);
-# - `time` rows: src/time.cyr's RFC 3339 writer and reader, fields and differences, against rfc3339_ref.py.
+# - `time` rows: src/time.cyr's RFC 3339 writer and reader, fields and differences, against rfc3339_ref.py;
+# - `json` rows: src/json.cyr's writers and readers and M1a's codecs, against json_ref.py and gen.py's models of the
+#   nearest-value reading and serde's struct rules at bayan 1.11.1 (ADR 011).
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -60,6 +62,8 @@ include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
 include "src/types.cyr"
 include "src/curves.cyr"
 include "tests/parity_core.cyr"
@@ -662,6 +666,121 @@ fn _par_time(fp, fl): i64 {
     return 0;
 }
 
+# ── json rows (M1b) ───────────────────────────────────────────────────────────────────
+
+# A reader's verdict: 1 when it read (the caller appends the value), n: for Err(BHV_ERR_DESERIALIZE) (returns 0), -1
+# for any other error (an out-of-memory where the row expects a verdict fails the row).
+fn _par_json_verdict(t, v): i64 {
+    if (is_ok(t) == 1) { return 1; }
+    if (v == BHV_ERR_DESERIALIZE) {
+        _par_got_none();
+        return 0;
+    }
+    return 0 - 1;
+}
+
+# `json` rows: src/json.cyr's writers and readers, and M1a's codecs (types.cyr, curves.cyr).
+fn _par_json(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "f32::to_json") == 1 && _par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_jw_num(sb, x));
+    }
+    if (_par_eq(fp, fl, "f64::to_json") == 1 && _par_sig("f") == 1) {
+        var d: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_jw_num(sb, d));
+    }
+    if (_par_eq(fp, fl, "Normalized01::to_json") == 1 && _par_sig("g") == 1) {
+        var n0: f32 = _par_in(0);
+        return _par_got_sb(sb, bhv_normalized01_to_json(sb, n0));
+    }
+    if (_par_eq(fp, fl, "Balanced11::to_json") == 1 && _par_sig("g") == 1) {
+        var b0: f32 = _par_in(0);
+        return _par_got_sb(sb, bhv_balanced11_to_json(sb, b0));
+    }
+    if (_par_eq(fp, fl, "ExponentialDecay::to_json") == 1 && _par_sig("f") == 1) {
+        var ed: BhvExponentialDecay;
+        var h: f64 = _par_in(0);
+        bhv_exponential_decay_new(&ed, h);
+        return _par_got_sb(sb, bhv_exponential_decay_to_json(sb, &ed));
+    }
+    if (_par_eq(fp, fl, "LogisticCurve::to_json") == 1 && _par_sig("ff") == 1) {
+        var lc: BhvLogisticCurve;
+        var a: f64 = _par_in(0);
+        var b: f64 = _par_in(1);
+        bhv_logistic_curve_new(&lc, a, b);
+        return _par_got_sb(sb, bhv_logistic_curve_to_json(sb, &lc));
+    }
+    if (_par_sig("s") == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "str::to_json") == 1) { return _par_got_sb(sb, _bhv_jw_str(sb, text, n)); }
+    var w[16];
+    if (_par_eq(fp, fl, "f32::from_json") == 1) {
+        var t1, v1 = _bhv_num_from_json(text, n, &w);
+        var r1 = _par_json_verdict(t1, v1);
+        if (r1 == 1) { _par_got_g(load32(&w) & 0xFFFFFFFF); }
+        if (r1 < 0) { return r1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::from_json") == 1) {
+        var t2, v2 = _bhv64_num_from_json(text, n, &w);
+        var r2 = _par_json_verdict(t2, v2);
+        if (r2 == 1) { _par_got_f(load64(&w)); }
+        if (r2 < 0) { return r2; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "i32::from_json") == 1) {
+        var t3, v3 = _bhv_i32_from_json(text, n, &w);
+        var r3 = _par_json_verdict(t3, v3);
+        if (r3 == 1) { _par_got_i(load64(&w)); }
+        if (r3 < 0) { return r3; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Normalized01::from_json") == 1) {
+        var t4, v4 = bhv_normalized01_from_json(text, n, &w);
+        var r4 = _par_json_verdict(t4, v4);
+        if (r4 == 1) { _par_got_g(load32(&w) & 0xFFFFFFFF); }
+        if (r4 < 0) { return r4; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Balanced11::from_json") == 1) {
+        var t5, v5 = bhv_balanced11_from_json(text, n, &w);
+        var r5 = _par_json_verdict(t5, v5);
+        if (r5 == 1) { _par_got_g(load32(&w) & 0xFFFFFFFF); }
+        if (r5 < 0) { return r5; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ExponentialDecay::from_json") == 1) {
+        var e: BhvExponentialDecay;
+        var t6, v6 = bhv_exponential_decay_from_json(text, n, &e);
+        var r6 = _par_json_verdict(t6, v6);
+        if (r6 == 1) {
+            var hl: f64 = bhv_exponential_decay_half_life(&e);
+            var lam: f64 = bhv_exponential_decay_lambda(&e);
+            _par_got_f(hl);
+            _par_got_f(lam);
+        }
+        if (r6 < 0) { return r6; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "LogisticCurve::from_json") == 1) {
+        var c: BhvLogisticCurve;
+        var t7, v7 = bhv_logistic_curve_from_json(text, n, &c);
+        var r7 = _par_json_verdict(t7, v7);
+        if (r7 == 1) {
+            var mid: f64 = c.midpoint;
+            var st: f64 = c.steepness;
+            _par_got_f(mid);
+            _par_got_f(st);
+        }
+        if (r7 < 0) { return r7; }
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -684,6 +803,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "curves") == 1) { return _par_curves(fp, fl); }
     if (_par_eq(mp, ml, "ucd") == 1) { return _par_ucd(fp, fl); }
     if (_par_eq(mp, ml, "time") == 1) { return _par_time(fp, fl); }
+    if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     return 0;
 }
 

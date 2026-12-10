@@ -28,8 +28,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1a part 3: `types.cyr` (the newtypes, the classifier, `evict_min`) | done 2026-12-10 (a6d8552) |
 | M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10 (a4c2b6e) |
 | M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10 (2330d11) |
-| M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10, uncommitted at this writing |
-| M1b parts 3–4: `json.cyr` (with M1a's JSON items), `owned.cyr` | — |
+| M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10 (2f571e7) |
+| M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10, uncommitted at this writing |
+| M1b part 4: `owned.cyr`'s record arrays, arenas and stable sort | — |
 | M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -641,6 +642,16 @@ has 10 modules and 151,794 rows (`time.tsv` alone 107,864, 20 MB, generated, nev
 (`with_nanosecond`) and `BhvTime` cannot, gets an ADR 009 row (ADR 014 Time 1; 2.1.0 never makes one). Next: part 3,
 `json.cyr` (bayan, the pre-pass, the f32 midpoint reader, form 2's big integers; ADR 011) with M1a's JSON codecs and
 6 serde tests and P4's exhaustive binary32 round trip; part 4, `owned.cyr` (ADR 009 row 14); then M2, traits.
+
+**M1b part 3 is done (2026-12-10):** `src/json.cyr` (ADR 011's As-built note: the `i32` reader, `usize` past i64
+left to plan §8's M3 rule, the whole-document UTF-8 check) and M1a's JSON codecs, so M1a's Rust tests are all
+accounted for (64 ported, 1 attributed). The corpus has 11 modules and 162,816 rows. **Binary size:** bayan includes
+`lib/unicode`'s casefold, category and normalization tables as string literals, which DCE keeps at the pin (cyrius's
+open literal-retention issue), so every binary linking bhava grows from about 103 KB to 484 KB. **P4's exhaustive
+round trip** (by hand, measured, not pinned; x86_64 ELF, 8 range slices, about 8 min): every positive finite nonzero
+binary32 (2,139,095,039) written by `_bhv_jw_num` and read back by `_bhv_num_from_json` gives its own bits, 0
+misreads, 0x15AE43FD included (ADR 011 Decision 3's expectation; `port-parity.md` §14.11). Next: part 4, `owned.cyr`'s
+record arrays, arenas and stable sort (ADR 009 row 14: where NaN keys go); then M2, traits.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -1,16 +1,22 @@
 # bhava — src/curves.cyr: Rust 2.1.0's curves.rs tests and doc examples, ported
 # Stdlib auto-included via cyrius.cyml
 #
-# curves.rs's tests run here as they are written, and its two doc examples (`doc ExponentialDecay`,
-# `doc LogisticCurve`); its two serde tests (`exponential_serde_roundtrip`, `logistic_serde_roundtrip`) land with
-# src/json.cyr at M1b. tests/golden/curves.tsv holds `new`, `decay_factor` and `evaluate` over their whole grid at
-# 0 ulp. Rust's `(a - b).abs() < 1e-10` is _cv_near (Cyrius has no exponent literals: the bound is written out).
+# curves.rs's tests run here as they are written, and its two doc examples (`doc ExponentialDecay`, `doc
+# LogisticCurve`), and its two serde tests since M1b part 3 (src/json.cyr). tests/golden/curves.tsv holds `new`,
+# `decay_factor` and `evaluate` over their whole grid at 0 ulp. Rust's `(a - b).abs() < 1e-10` is _cv_near (Cyrius has
+# no exponent literals: the bound is written out).
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
 include "src/curves.cyr"
 
 # 1 when |a − b| < tol, as Rust's `(a - b).abs() < tol`.
@@ -193,6 +199,40 @@ fn curves_eq_and_ends(): i64 {
     return 0;
 }
 
+var _cv_hdr[3];
+var _cv_buf: u8[128];
+
+# rust src/curves.rs: exponential_serde_roundtrip
+fn exponential_serde_roundtrip(): i64 {
+    test_group("curves: exponential_serde_roundtrip");
+    var d: BhvExponentialDecay;
+    bhv_exponential_decay_new(&d, 300.0);
+    var sb = bhv_sb_on(&_cv_hdr, &_cv_buf, 128);
+    bhv_exponential_decay_to_json(sb, &d);
+    var want = "{\"half_life\":300.0}";
+    assert_eq(bhv_sb_len(sb) == strlen(want) && memeq(load64(sb), want, strlen(want)) == 1, 1, "{\"half_life\":300.0}");
+    var back: BhvExponentialDecay;
+    var t, v = bhv_exponential_decay_from_json(load64(sb), bhv_sb_len(sb), &back);
+    assert_eq(is_ok(t), 1, "from_str(&json) is Ok");
+    var h: f64 = bhv_exponential_decay_half_life(&back);
+    assert_eq(_cv_is(h, 300.0), 1, "back.half_life() == 300.0");
+    return 0;
+}
+
+# rust src/curves.rs: logistic_serde_roundtrip
+fn logistic_serde_roundtrip(): i64 {
+    test_group("curves: logistic_serde_roundtrip");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 3.0, 2.5);
+    var sb = bhv_sb_on(&_cv_hdr, &_cv_buf, 128);
+    bhv_logistic_curve_to_json(sb, &c);
+    var back: BhvLogisticCurve;
+    var t, v = bhv_logistic_curve_from_json(load64(sb), bhv_sb_len(sb), &back);
+    assert_eq(is_ok(t), 1, "from_str(&json) is Ok");
+    assert_eq(bhv_logistic_curve_eq(&back, &c), 1, "back == c");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -208,6 +248,8 @@ fn main(): i64 {
     doc_exponential_decay();
     doc_logistic_curve();
     curves_eq_and_ends();
+    exponential_serde_roundtrip();
+    logistic_serde_roundtrip();
     return assert_summary();
 }
 

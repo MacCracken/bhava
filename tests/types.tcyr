@@ -1,9 +1,8 @@
 # bhava — src/types.cyr: Rust 2.1.0's types.rs tests and doc examples, ported
 # Stdlib auto-included via cyrius.cyml
 #
-# types.rs's tests run here as they are written, and its four doc examples (`doc Normalized01`, …). The four serde
-# tests (`normalized01_serde_roundtrip`, `normalized01_deserialize_clamps`, `balanced11_serde_roundtrip`,
-# `balanced11_deserialize_clamps`) land with src/json.cyr at M1b. tests/golden/types.tsv holds `new`, Display,
+# types.rs's tests run here as they are written, and its four doc examples (`doc Normalized01`, …); its four serde
+# tests since M1b part 3 (src/json.cyr). tests/golden/types.tsv holds `new`, Display,
 # `classify` and evict_min's choice over their whole grid. Floats are compared bit for bit (_ty_is), which is what
 # Rust's `assert_eq!` of an f32 checks for every value here (no NaN, and the zeros are the ones Rust's code gives).
 # Rust's `evict_min` removes the element it chooses with `Vec::swap_remove`; the Cyrius caller does that itself
@@ -17,6 +16,9 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/ucd.cyr"
 include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
 include "src/types.cyr"
 
 var _ty_hdr[3];
@@ -363,6 +365,63 @@ fn types_edges(): i64 {
     return 0;
 }
 
+# The JSON text of the f32 x written as a newtype (`write` 0: Normalized01, 1: Balanced11), in the shared builder.
+fn _ty_json(x: f32, which): i64 {
+    var sb = bhv_sb_on(&_ty_hdr, &_ty_buf, 64);
+    if (which == 0) {
+        bhv_normalized01_to_json(sb, x);
+    } else {
+        bhv_balanced11_to_json(sb, x);
+    }
+    return sb;
+}
+
+# The value the C string text reads as (`which` 0: Normalized01, 1: Balanced11), or 1000.0 when it is refused.
+fn _ty_read(text, which): i64 {  # f32
+    var out: f32[1];
+    if (which == 0) {
+        var t, v = bhv_normalized01_from_json(text, strlen(text), &out);
+        if (is_ok(t) == 0) { return f32_from(1000.0); }
+    } else {
+        var t2, v2 = bhv_balanced11_from_json(text, strlen(text), &out);
+        if (is_ok(t2) == 0) { return f32_from(1000.0); }
+    }
+    var r: f32 = out[0];
+    return r;
+}
+
+# rust src/types.rs: normalized01_serde_roundtrip, normalized01_deserialize_clamps
+fn normalized01_serde(): i64 {
+    test_group("types: normalized01_serde_roundtrip, normalized01_deserialize_clamps");
+    var n: f32 = bhv_normalized01_new(f32_from(0.75));
+    var sb = _ty_json(n, 0);
+    assert_eq(_ty_text(sb, "0.75"), 1, "serde_json::to_string(&n) == \"0.75\"");
+    var back: f32 = _ty_read("0.75", 0);
+    assert_eq(_ty_is(back, n), 1, "from_str(&json) == n");
+    var a: f32 = _ty_read("5.0", 0);
+    assert_eq(_ty_is(a, f32_from(1.0)), 1, "\"5.0\" clamps to 1.0");
+    var b: f32 = _ty_read("-1.0", 0);
+    assert_eq(_ty_is(b, f32_from(0.0)), 1, "\"-1.0\" clamps to 0.0");
+    return 0;
+}
+
+# rust src/types.rs: balanced11_serde_roundtrip, balanced11_deserialize_clamps
+fn balanced11_serde(): i64 {
+    test_group("types: balanced11_serde_roundtrip, balanced11_deserialize_clamps");
+    var n: f32 = bhv_balanced11_new(f32_from(-0.25));
+    var sb = _ty_json(n, 1);
+    assert_eq(_ty_text(sb, "-0.25"), 1, "serde_json::to_string(&b) == \"-0.25\"");
+    var back: f32 = _ty_read("-0.25", 1);
+    assert_eq(_ty_is(back, n), 1, "from_str(&json) == b");
+    var a: f32 = _ty_read("5.0", 1);
+    assert_eq(_ty_is(a, f32_from(1.0)), 1, "\"5.0\" clamps to 1.0");
+    var b: f32 = _ty_read("-5.0", 1);
+    assert_eq(_ty_is(b, f32_from(-1.0)), 1, "\"-5.0\" clamps to -1.0");
+    var c: f32 = _ty_read("\"0.5\"", 1);
+    assert_eq(_ty_is(c, f32_from(1000.0)), 1, "a string is refused");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -387,6 +446,8 @@ fn main(): i64 {
     doc_newtypes();
     doc_classifier_and_evict();
     types_edges();
+    normalized01_serde();
+    balanced11_serde();
     return assert_summary();
 }
 

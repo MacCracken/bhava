@@ -17,6 +17,8 @@ include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
 include "src/types.cyr"
 include "src/curves.cyr"
 # ── end of the generated list ──

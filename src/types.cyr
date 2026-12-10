@@ -5,8 +5,8 @@
 # A newtype of one float is that float (ADR 009 row 37): a Normalized01 or a Balanced11 is its f32, returned as its
 # bits in an i64 like any f32 (`var n: f32 = bhv_normalized01_new(x);`), so it costs nothing beyond the clamp, as in
 # Rust. Their consts are the typed globals gen.py writes into src/constants.cyr: BHV_TYPES_NORMALIZED01_ZERO, _HALF,
-# _ONE and BHV_TYPES_BALANCED11_MIN, _ZERO, _MAX. Their JSON (`#[serde(transparent)]`, the hand-written readers that
-# run `new`) lands with src/json.cyr at M1b (ADR 011 Decision 4).
+# _ONE and BHV_TYPES_BALANCED11_MIN, _ZERO, _MAX. Their JSON is the bare number (`#[serde(transparent)]`), and the
+# readers run `new` on what they read, as 2.1.0's hand-written ones do (ADR 011 Decision 4; src/json.cyr).
 #
 # ThresholdClassifier<L> holds its table as two arrays the caller keeps alive, the thresholds and their labels, in the
 # table's order (ADR 009 row 38): Cyrius generics take no f32, and a label is an integer (an enum member). evict_min is
@@ -52,6 +52,26 @@ fn bhv_normalized01_from(v: f32): i64 {  # f32
 # sb as far as its capacity allows (src/text.cyr's rule) and returns the whole text's length.
 fn bhv_normalized01_display(sb, n: f32): i64 {
     return _bhv_text_float(sb, n);
+}
+
+# Rust's `serde_json::to_string(&x)` of a Normalized01 (`#[serde(transparent)]`): its f32's serde_json text (`0.75`,
+# `null` for a non-finite value). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_normalized01_to_json(sb, x: f32): i64 {
+    return _bhv_jw_num(sb, x);
+}
+
+# Rust's `serde_json::from_str::<Normalized01>(text)` (the hand-written Deserialize): any JSON number, as the binary32
+# nearest its text (ADR 009 row 31), then `Normalized01::new`, so a value out of range clamps and ±∞ reads as 0.0. Ok(0)
+# with the result at *out; Err(BHV_ERR_DESERIALIZE) for a document that is no number or one past binary64's range,
+# Err(BHV_ERR_OUT_OF_MEMORY) when the tree cannot be had; *out untouched on an Err.
+fn bhv_normalized01_from_json(text, len, out: *f32): Result {
+    var raw: f32[1];
+    var t, v = _bhv_num_from_json(text, len, &raw);
+    if (is_err_result(t) == 1) { return Err(v); }
+    var x: f32 = raw[0];
+    var r: f32 = bhv_normalized01_new(x);
+    out[0] = r;
+    return Ok(0);
 }
 
 # Rust's derived `a == b`: the f32s compared, NaN equal to nothing and −0 equal to +0. 1 or 0.
@@ -104,6 +124,26 @@ fn bhv_balanced11_from(v: f32): i64 {  # f32
 # allows and returns the whole text's length.
 fn bhv_balanced11_display(sb, b: f32): i64 {
     return _bhv_text_float(sb, b);
+}
+
+# Rust's `serde_json::to_string(&x)` of a Balanced11 (`#[serde(transparent)]`): its f32's serde_json text (`0.75`,
+# `null` for a non-finite value). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_balanced11_to_json(sb, x: f32): i64 {
+    return _bhv_jw_num(sb, x);
+}
+
+# Rust's `serde_json::from_str::<Balanced11>(text)` (the hand-written Deserialize): any JSON number, as the binary32
+# nearest its text (ADR 009 row 31), then `Balanced11::new`, so a value out of range clamps and ±∞ reads as 0.0. Ok(0)
+# with the result at *out; Err(BHV_ERR_DESERIALIZE) for a document that is no number or one past binary64's range,
+# Err(BHV_ERR_OUT_OF_MEMORY) when the tree cannot be had; *out untouched on an Err.
+fn bhv_balanced11_from_json(text, len, out: *f32): Result {
+    var raw: f32[1];
+    var t, v = _bhv_num_from_json(text, len, &raw);
+    if (is_err_result(t) == 1) { return Err(v); }
+    var x: f32 = raw[0];
+    var r: f32 = bhv_balanced11_new(x);
+    out[0] = r;
+    return Ok(0);
 }
 
 # Rust's derived `a == b`, as bhv_normalized01_eq. 1 or 0.

@@ -67,6 +67,8 @@ import rustsrc as rs  # noqa: E402
 import text_ref  # noqa: E402  (Rust's `{}` of a float, the `text` and `error` rows; ADR 014 Text 5)
 import gen_ucd  # noqa: E402  (the verified Unicode 18.0.0 tables src/ucd.cyr holds; ADR 014 Text 2)
 import rfc3339_ref  # noqa: E402  (chrono 0.4.45's RFC 3339 text, fields and differences; ADR 014 Time 2–4)
+import json_ref  # noqa: E402  (serde_json 1.0.154's text and number grammar; ADR 011 Decision 8)
+import json as _pyjson  # noqa: E402  (the document model's parser, held to serde's and bayan's rules below)
 
 MPFR = mpfr_ref.VERSION                # named in digests.txt's comment and the self-check line, never in a golden file
 REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
@@ -1533,6 +1535,282 @@ def time_rows():
     return m
 
 
+# ── json: serde_json 1.0.154's text and serde's reading, at bayan 1.11.1 (M1b part 3; ADR 011) ──
+
+# RFC 8259's number grammar (serde_json's: parse_number and its integer, fraction and exponent parts).
+JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
+
+
+class JsonRefused(Exception):
+    """A document or number the port's reader refuses (BHV_ERR_DESERIALIZE)."""
+
+
+def nearest_bits(text, width):
+    """The port's reading of a JSON number text (ADR 011 Decision 3; ADR 009 row 31): the binary64 (width 64) or
+    binary32 (width 32) nearest its exact decimal value, ties to even, `-0` and a negative value that rounds to zero
+    keeping the sign. JsonRefused where JSON's number grammar (RFC 8259, JSON_NUMBER, with JSON's whitespace around)
+    refuses the text, or where the exact value's nearest binary64 overflows ("number out of range"), for either width;
+    a binary32 past its range is ±∞, as `as f32` gives it. serde_json's own range verdict comes from its approximate
+    parse and differs at binary64's edge (`1.7976931348623158e308`: ADR 011 Decision 3), so only its grammar is
+    taken here. The value is exact rational arithmetic (Fraction): no host float but the final encoding."""
+    t = text.strip(" \t\n\r")
+    if not JSON_NUMBER.fullmatch(t):
+        raise JsonRefused(text)
+    neg = t.startswith("-")
+    fr = Fraction(t)
+    try:
+        d = float(fr)
+    except OverflowError:
+        raise JsonRefused(text) from None
+    if width == 64:
+        return g.bits(-0.0 if d == 0 and neg else d)
+    a = abs(fr)
+    if a == 0:
+        return 0x80000000 if neg else 0
+    e = a.numerator.bit_length() - a.denominator.bit_length()
+    if Fraction(2) ** e > a:
+        e -= 1
+    q = Fraction(2) ** (max(e, -126) - 23)
+    m, rem = divmod(a, q)
+    m = int(m)
+    if rem * 2 > q or (rem * 2 == q and m % 2 == 1):
+        m += 1
+    v = m * q
+    if v >= Fraction(2) ** 128:
+        b = 0x7F800000
+    else:
+        b = g.bits32(float(v))
+    return b | (0x80000000 if neg else 0)
+
+
+def json_doc(b, depth_max=128):
+    """The document at the bytes b as the port's reader parses it (ADR 011 Decisions 3 and 5): UTF-8 by Rust's rules
+    throughout, one JSON value with JSON's whitespace around it, no raw control byte in a string, no lone surrogate
+    escape and no key repeated in any object (bayan), at most 128 levels of nesting counting the root (bayan, P4-02.52–
+    .55). Numbers stay their text, as ('num', text). JsonRefused otherwise."""
+    try:
+        text = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise JsonRefused("not UTF-8") from None
+
+    def pairs(ps):
+        keys = [k for k, _ in ps]
+        if len(set(keys)) != len(keys):
+            raise JsonRefused("a repeated key")
+        return dict(ps)
+
+    def const(c):
+        raise JsonRefused(c)
+    try:
+        v = _pyjson.loads(text, object_pairs_hook=pairs, parse_float=lambda t: ("num", t),
+                          parse_int=lambda t: ("num", t), parse_constant=const)
+    except (ValueError, RecursionError):
+        raise JsonRefused("not one JSON value") from None
+
+    def walk(x, d):
+        if isinstance(x, dict):
+            if d + 1 > depth_max:
+                raise JsonRefused("nesting")
+            for k, y in x.items():
+                walk(k, d + 1)
+                walk(y, d + 1)
+        elif isinstance(x, list):
+            if d + 1 > depth_max:
+                raise JsonRefused("nesting")
+            for y in x:
+                walk(y, d + 1)
+        elif isinstance(x, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in x):
+            raise JsonRefused("a lone surrogate")
+    walk(v, 0)
+    return v
+
+
+def json_struct_f64(b, names):
+    """serde's derive reading a struct of binary64 fields named `names` (ADR 011 Decision 3): an object by name in any
+    order, unknown members skipped, each named field present (none repeated: json_doc) and a number; or an array of
+    exactly the fields in order. The fields' bits, or JsonRefused."""
+    v = json_doc(b)
+    if isinstance(v, dict):
+        vals = []
+        for n in names:
+            if n not in v:
+                raise JsonRefused("a missing field")
+            vals.append(v[n])
+    elif isinstance(v, list):
+        if len(v) != len(names):
+            raise JsonRefused("an array of another length")
+        vals = v
+    else:
+        raise JsonRefused("not a struct")
+    out = []
+    for x in vals:
+        if not (isinstance(x, tuple) and x[0] == "num"):
+            raise JsonRefused("a field that is no number")
+        out.append(nearest_bits(x[1], 64))
+    return out
+
+
+def json_number_doc(b, width):
+    """A document that is one JSON number (a transparent newtype's): its nearest value's bits, or JsonRefused."""
+    v = json_doc(b)
+    if not (isinstance(v, tuple) and v[0] == "num"):
+        raise JsonRefused("not a number")
+    return nearest_bits(v[1], width)
+
+
+def json_i32_doc(b):
+    """A document that is one JSON number read into an `i32` (ADR 011 Decision 3): an integer, no fraction, no
+    exponent, not `-0` (serde_json reads those as floats), in [−2^31, 2^31). The value, or JsonRefused."""
+    v = json_doc(b)
+    if not (isinstance(v, tuple) and v[0] == "num"):
+        raise JsonRefused("not a number")
+    t = v[1]
+    if not re.fullmatch(r"-?(0|[1-9][0-9]*)", t) or t == "-0":
+        raise JsonRefused("not an integer")
+    n = int(t)
+    if not -2 ** 31 <= n < 2 ** 31:
+        raise JsonRefused("outside i32")
+    return n
+
+
+def number_texts(rng):
+    """JSON number texts for the readers: serde_json's own text of values at both widths (the round trip), the texts
+    2.1.0 misreads (ADR 011 Decision 3), integers at every bound, signs and zeros, exponent forms long and short, the
+    range edges at both widths, secureyeoman's form-2 integers, and grammar serde refuses."""
+    out = ["0", "-0", "0.0", "-0.0", "1", "-1", "0.5", "1e-7", "1E+2", "1e0", "1.5e-5", "12345678901234567890",
+           "0.09501499143222059", "8e-28", "1.0000000596046448", "7.038531e-26", "-7.038531e-26",
+           "1.7976931348623157e308", "1.7976931348623158e308", "1.79769313486231581e308", "1e308", "1e309",
+           "-1e309", "1e400", "1e-400", "-1e-400", "4.9e-324", "2.4e-324", "2.5e-324", "1e-45", "7e-46",
+           "1.401298464324817e-45", "3.4028234663852886e38", "3.4028235e38", "3.4028236e38", "3.40282357e38",
+           "1e39", "-1e39", "100000002004087730000", "1152921573326323713", "9223372036854775807",
+           "9223372036854775808", "18446744073709551615", "18446744073709551616", "-9223372036854775808",
+           "-9223372036854775809", "1" + "0" * 400, "1e0000000000000001", "1e-0000000000000001",
+           "1.5e+0000000000000000000000000000002", "0.000000000000000000000000000000000000000000001", "123.456e-2",
+           "01", "1.", ".5", "+1", "1e", "1e+", "-", "--1", "NaN", "Infinity", "-Infinity", "0x10", "1_000", " 1",
+           "1 ", "\t-2.5\n"]
+    for t in TIERS:
+        for x in display_values(t, Rng(SEED + 800 + t.width))[:500]:
+            if x == x and not math.isinf(x):
+                out.append(json_ref.f32_text(g.bits32(x)) if t.width == 32 else json_ref.f64_text(g.bits(x)))
+    for _ in range(200):
+        out.append(f"{rng.uniform(-1000, 1000):.{rng.int(1, 25)}g}".replace("e+0", "e+").replace("e-0", "e-"))
+    seen, res = set(), []
+    for t in out:
+        if t not in seen:
+            seen.add(t)
+            res.append(t)
+    return res
+
+
+def struct_docs(names):
+    """Documents for a struct of f64 fields `names` (one or two): the map form in both orders, the array form, every
+    kind of unknown member (nested containers, escapes, a long number, `1e400`, a big integer, a surrogate pair),
+    whitespace, and each refusal ADR 011 names: a missing, repeated, null or string field, a repeated unknown key or
+    one inside an unknown member, an array of another length, other roots, invalid UTF-8, a raw control byte, a lone
+    surrogate escape, nesting past 128, trailing text."""
+    vals = ["0.0", "4.0", "-0", "1e-7", "300", "-5.5", "1e308", "1e400", "18446744073709551616", "2.5e-324"]
+    docs = []
+
+    def obj(pairs):
+        return "{" + ",".join(f'"{k}":{v}' for k, v in pairs) + "}"
+    for a in vals:
+        for b in vals[:4]:
+            vs = [a, b][:len(names)]
+            docs.append(obj(zip(names, vs)))
+            docs.append(obj(reversed(list(zip(names, vs)))))
+            docs.append("[" + ",".join(vs) + "]")
+    base = list(zip(names, ["1.5", "2.0"][:len(names)]))
+    unknowns = ['"x":1', '"x":[1,[2,{"y":null}]]', '"x":"a\\"b\\u0041\\n"', '"x":1e400', '"x":-1e400',
+                '"x":123456789012345678901234567890', '"x":-0', '"x":"\\ud83d\\ude00"', '"x":{"x":{"x":true}}',
+                '"lambda":0.5', '"x":"\\u0000"', '"x":"' + "\u00e9\u65e5" + '"']
+    for u in unknowns:
+        docs.append("{" + u + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}")
+        docs.append("{" + ",".join(f'"{k}":{v}' for k, v in base) + "," + u + "}")
+    docs += [" \t\n" + obj(base) + " \r\n", obj(base) + "x", obj(base) + obj(base), "", " ", "null", "1", '"x"',
+             "[]", "{}", "[1,2,3]", "[1]", '[1,"2"]', "[null,1]", obj(base[:1]), obj(base + [(names[0], "1")]),
+             "{" + ",".join(f'"{k}":null' for k in names) + "}", "{" + ",".join(f'"{k}":"1"' for k in names) + "}",
+             obj(base + [("x", "1"), ("x", "2")]), "{" + '"x":{"y":1,"y":2},' + ",".join(f'"{k}":{v}' for k, v in base)
+             + "}", obj(base)[:-1], "{" + '"x":"\\ud800",' + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             "{" + '"x":"\\udc00x",' + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             "{" + '"x":[' * 126 + "]" * 126 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             "{" + '"x":[' * 127 + "]" * 127 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             "{" + '"x":[' * 128 + "]" * 128 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             obj(base).replace(":", " : ").replace(",", " , "), obj(base).replace("{", "{ ")]
+    out = [d.encode("utf-8") for d in docs]
+    out += [b'{"x":"\xff",' + obj(base)[1:].encode(), b'{"x":"\xc0\xaf",' + obj(base)[1:].encode(),
+            b'{"x":"a\x01b",' + obj(base)[1:].encode(), b'{"x":"\xed\xa0\x80",' + obj(base)[1:].encode(),
+            b"\xef\xbb\xbf" + obj(base).encode()]
+    seen, res = set(), []
+    for d in out:
+        if d not in seen and b"\x00" not in d:
+            seen.add(d)
+            res.append(d)
+    return res
+
+
+def json_rows():
+    """tests/golden/json.tsv, class A (ADR 011 Decision 8): the writers against json_ref.py (serde_json 1.0.154's
+    float and string text), the f32 and f64 readers against nearest_bits (the binary32 or binary64 nearest a
+    number's text; ADR 009 row 31) over number_texts, the i32 reader, and M1a's codecs (Normalized01, Balanced11,
+    ExponentialDecay, LogisticCurve) over struct_docs and their writers. n: is a refusal (BHV_ERR_DESERIALIZE)."""
+    m = g.Module("json")
+    rng = Rng(SEED + 900)
+    for t in TIERS:
+        for x in display_values(t, Rng(SEED + 100 + t.width)):
+            text = json_ref.f32_text(t.bits(x)) if t.width == 32 else json_ref.f64_text(t.bits(x))
+            m.row(f"{t.ty}::to_json", "A", [t.tok(x)], [g.s(text)])
+    for b in lower_cases(rng)[:120] + [bytes([c]) for c in range(1, 128)] + [b"a\"b\\c\x7f\xe2\x80\xa8\xff"]:
+        m.row("str::to_json", "A", [g.sb(b)], [g.s(json_ref.serde_string(text_ref.from_utf8_lossy(b)))],
+              "of the bytes as String::from_utf8_lossy reads them")
+    for text in number_texts(rng):
+        enc = text.encode("utf-8")
+        for t in TIERS:
+            try:
+                out = [g.gbits(nearest_bits(text, 32)) if t.width == 32 else g.fbits(nearest_bits(text, 64))]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{t.ty}::from_json", "A", [g.sb(enc)], out, "the value nearest the text (ADR 009 row 31)")
+        try:
+            out = [g.i(json_i32_doc(enc))]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("i32::from_json", "A", [g.sb(enc)], out)
+        for name, lo, hi in (("Normalized01", 0.0, 1.0), ("Balanced11", -1.0, 1.0)):
+            try:
+                v = newtype_new(g.from_bits32(json_number_doc(enc, 32)), lo, hi)
+                out = [T32.tok(v)]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{name}::from_json", "A", [g.sb(enc)], out, "the nearest binary32, then new")
+    for x in display_values(T32, Rng(SEED + 950))[:200]:
+        for name in ("Normalized01", "Balanced11"):
+            m.row(f"{name}::to_json", "A", [T32.tok(x)], [g.s(json_ref.f32_text(T32.bits(x)))])
+    for d in struct_docs(["half_life"]):
+        try:
+            (h,) = json_struct_f64(d, ["half_life"])
+            hl, lam = exp_decay_new(g.from_bits(h))
+            out = [T64.tok(hl), T64.tok(lam)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ExponentialDecay::from_json", "A", [g.sb(d)], out, "Raw { half_life }, then new: (half_life, lambda)")
+    for d in struct_docs(["midpoint", "steepness"]):
+        try:
+            out = [g.fbits(b) for b in json_struct_f64(d, ["midpoint", "steepness"])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("LogisticCurve::from_json", "A", [g.sb(d)], out, "(midpoint, steepness)")
+    for h in list(T64.specials()) + [300.0, 10.0, 0.1, 1e300, 5e-324]:
+        hl, _ = exp_decay_new(h)
+        m.row("ExponentialDecay::to_json", "A", [T64.tok(h)], [g.s('{"half_life":' + json_ref.f64_text(T64.bits(hl))
+                                                                  + "}")], "ExponentialDecay::new(h)")
+    for a in [0.0, -0.0, 3.0, 1e-7, INF, NAN, 5e-324]:
+        for b in [4.0, 2.5, -INF, 1e300]:
+            m.row("LogisticCurve::to_json", "A", [T64.tok(a), T64.tok(b)],
+                  [g.s('{"midpoint":' + json_ref.f64_text(T64.bits(a)) + ',"steepness":' +
+                       json_ref.f64_text(T64.bits(b)) + "}")])
+    return m
+
+
 # ── ucd: every scalar value through text.cyr (M1b; probe P5's M1b half) ──
 
 # Rust's char predicates the sweep checks, by their golden names, with text_ref's model of each.
@@ -1890,7 +2168,7 @@ def logging_rows():
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
-           ("ucd", ucd_rows), ("time", time_rows)]
+           ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

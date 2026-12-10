@@ -74,11 +74,6 @@ MAPPED = {
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
 LATER = {
-    "fn bhv_normalized01_to_json": "M1b (src/json.cyr)", "fn bhv_normalized01_from_json": "M1b (src/json.cyr)",
-    "fn bhv_balanced11_to_json": "M1b (src/json.cyr)", "fn bhv_balanced11_from_json": "M1b (src/json.cyr)",
-    "fn bhv_exponential_decay_to_json": "M1b (src/json.cyr)",
-    "fn bhv_exponential_decay_from_json": "M1b (src/json.cyr)",
-    "fn bhv_logistic_curve_to_json": "M1b (src/json.cyr)", "fn bhv_logistic_curve_from_json": "M1b (src/json.cyr)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {

@@ -39,12 +39,6 @@ rs.set_root(root)
 PORTED = ["error", "types", "curves", "macros"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 LATER = {
-    ("src/types.rs", "normalized01_serde_roundtrip"): "M1b (src/json.cyr)",
-    ("src/types.rs", "normalized01_deserialize_clamps"): "M1b (src/json.cyr)",
-    ("src/types.rs", "balanced11_serde_roundtrip"): "M1b (src/json.cyr)",
-    ("src/types.rs", "balanced11_deserialize_clamps"): "M1b (src/json.cyr)",
-    ("src/curves.rs", "exponential_serde_roundtrip"): "M1b (src/json.cyr)",
-    ("src/curves.rs", "logistic_serde_roundtrip"): "M1b (src/json.cyr)",
 }
 # Due tests whose subject the port does not carry: (file, test) -> the ADR 009 row that drops it. Plan §6.2's proposal,
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".

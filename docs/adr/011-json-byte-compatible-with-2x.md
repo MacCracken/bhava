@@ -346,6 +346,25 @@ and writes f64 text.
      | `emotional_state_serialize` | 585.46 ns |
      | `emotional_state_deserialize` | 628.42 ns |
 
+*As built, M1b part 3 (2026-12-10).* `src/json.cyr` is sharira's file with bhava's names, and four changes:
+- **The `i32` reader** (`_bhv_jr_i32`, Decision 3's first way): the pre-pass still turns a negative integer into a
+  float, and the reader judges the number by its token in the caller's original text, which the document now keeps
+  (+112, +120): an integer in [−2³¹, 2³¹), with no fraction, exponent or `-0`. The `u8` fields read through
+  `_bhv_jr_uint` with bound 255.
+- **`usize` past `i64::MAX`:** the pre-pass keeps an integer in 2⁶³ … 2⁶⁴ − 1 as its bits, so `_bhv_jr_uint` can read
+  the whole u64 range; each codec passes its field's bound, and the rule for a `usize` field at or past 2⁶³ is plan
+  §8's, set at M3 with `new(capacity)`.
+- **The whole document is UTF-8 by Rust's rules** before the pre-pass runs (ADR 009 row 15), where sharira checks only
+  the strings it reads.
+- **The writers' and readers' float arrays take typed pointers** (`*f32`, `*f64`), which `gen_f64.py`'s shared-file
+  check requires.
+
+M1a's codecs landed with it: `Normalized01` and `Balanced11` as their bare number, read then put through `new`;
+`ExponentialDecay` as `{"half_life":…}`, read through `new`; and `LogisticCurve`'s two fields. `tests/golden/json.tsv`
+(11,022 rows) holds the writers against `json_ref.py`, the number readers against the binary32 or binary64 nearest each
+text (exact arithmetic; only JSON's grammar is taken from serde_json, whose range verdict at binary64's edge is its
+approximate parse's), the `i32` reader, and every codec over documents that probe each rule above, all equal.
+
 ## Consequences
 
 - **Positive**

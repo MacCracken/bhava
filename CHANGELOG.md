@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1b part 3, JSON** (2026-12-10) — `src/json.cyr`, sharira's JSON layer on bayan 1.11.1 with bhava's names
+  and ADR 011's changes: the `i32` reader judges a negative integer by its original text (the document keeps it),
+  the whole document is checked as UTF-8 first (ADR 009 row 15), and the float helpers take typed pointers.
+  `src/owned.cyr` starts with the freelist allocator and its failure hook. M1a's codecs land: `Normalized01` and
+  `Balanced11` (`_to_json`, `_from_json` through `new`), `ExponentialDecay` (`{"half_life":…}`, read through `new`)
+  and `LogisticCurve`; the 6 serde tests of types.rs and curves.rs are ported, so M1a's ledger is complete (64 ported,
+  1 attributed). gen.py's `json` module (11,022 rows: the writers against `json_ref.py`, the readers against the value
+  nearest each text by exact arithmetic, the `i32` reader, every codec over documents probing serde's struct rules
+  and bayan's refusals) passes; `tests/json.tcyr` checks that a read keeps no block and the out-of-memory path; the
+  fuzz harness runs the readers. Ledger rows L35–L38. `freelist`, `atomic` and `bayan` join the stdlib list; bayan
+  brings `lib/unicode`'s tables, about 380 KB in every binary (kept literals, the open DCE issue).
 - **port: M1b part 2, `{:.N}` and time** (2026-12-10) — `src/text.cyr` gains `_bhv_text_fixed` /
   `_bhv64_text_fixed`, Rust's `{:.N}` (exact value, half to even; sharira's printer on `fmtf.cyr`'s bignum, L4):
   3,468 `fixed` rows from `text_ref.py`. `src/time.cyr`: `BhvTime`, `BhvTimeDelta`, `bhv_time_now`, chrono 0.4.45's

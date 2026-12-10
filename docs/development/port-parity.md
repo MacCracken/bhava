@@ -1749,7 +1749,9 @@ with `json_ref.f32_text` on 521,864 of them (every 4,099th of each process's wal
 serde_json's test_roundtrip_f32 holds this text: 7038531 ÷ 1e32 is 0x3AB5C87FAFFFFFFF, narrowing to 0x15AE43FD, where
 the text's nearest binary64 is the midpoint 0x3AB5C87FB0000000. So the port's midpoint step (ADR 011 Decision 5) keeps
 its reading of serde_json's own f32 text equal to 2.1.0's; M1b re-runs the sweep through `fmtf.cyr` and json.cyr,
-expecting 0. The design's feasibility scratch (not re-run) read 179,925 texts through bayan, each the nearest binary64
+expecting 0. *Run at M1b part 3 (2026-12-10; by hand, measured, not pinned; x86_64 ELF): every positive finite nonzero
+binary32, 2,139,095,039 of them, written by bhava's `_bhv_jw_num` and read back by `_bhv_num_from_json`, gives its
+own bits: 0 misreads, 0x15AE43FD included.* The design's feasibility scratch (not re-run) read 179,925 texts through bayan, each the nearest binary64
 on the three targets, and parsed P7-06.02's 355-byte document in about 22.5 µs (a loaded host).
 
 **secureyeoman, read only.** No migration in its history creates `simulation.composite_states`:

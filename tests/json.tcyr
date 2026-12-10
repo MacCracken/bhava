@@ -1,0 +1,136 @@
+# bhava — src/json.cyr: the document's storage, the out-of-memory path and a few readers by name
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/json.tsv holds the writers, the number readers, the i32 reader and M1a's codecs over their grids. This
+# suite holds what rows cannot: a read keeps no block past its call (the allocation hook's live count), a document past
+# the inline arena takes and gives back the freelist arena, an allocation refused gives Err(BHV_ERR_OUT_OF_MEMORY) with
+# *out untouched, and the i32 reader's bounds by name.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/curves.cyr"
+
+# The C string s read as a LogisticCurve into *c: 1 when Ok, 0 when Err(BHV_ERR_DESERIALIZE), -1 for another error.
+fn _js_curve(s, c: *BhvLogisticCurve): i64 {
+    var t, v = bhv_logistic_curve_from_json(s, strlen(s), c);
+    if (is_ok(t) == 1) { return 1; }
+    if (v == BHV_ERR_DESERIALIZE) { return 0; }
+    return 0 - 1;
+}
+
+# A read keeps nothing: the hook's live count is back where it was after reads that pass and reads that refuse.
+fn json_keeps_nothing(): i64 {
+    test_group("json: a read keeps no block");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var c: BhvLogisticCurve;
+    var k = 0;
+    while (k < 200) {
+        _js_curve("{\"midpoint\":1.5,\"steepness\":2.0}", &c);
+        _js_curve("{\"midpoint\":1.5}", &c);
+        _js_curve("[1,\"x\"]", &c);
+        k = k + 1;
+    }
+    assert_eq(_bhv_alloc_live, before, "the live count is unchanged");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# A document whose tree outgrows the inline arena reads through a freelist arena, and gives it back.
+fn json_big_document(): i64 {
+    test_group("json: a document past the inline arena");
+    var cap = 40000;
+    var text = fl_alloc(cap);
+    var n = 0;
+    var head = "{\"x\":[";
+    memcpy(text, head, strlen(head));
+    n = strlen(head);
+    var k = 0;
+    while (k < 3000) {
+        if (k > 0) {
+            store8(text + n, 44);
+            n = n + 1;
+        }
+        store8(text + n, 48 + k % 10);
+        n = n + 1;
+        k = k + 1;
+    }
+    var tail = "],\"midpoint\":0.25,\"steepness\":-4.5}";
+    memcpy(text + n, tail, strlen(tail));
+    n = n + strlen(tail);
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var c: BhvLogisticCurve;
+    var t, v = bhv_logistic_curve_from_json(text, n, &c);
+    assert_eq(is_ok(t), 1, "read");
+    var m: f64 = c.midpoint;
+    var s: f64 = c.steepness;
+    assert_eq(_bhv64_total_key(m) == _bhv64_total_key(0.25) && _bhv64_total_key(s) == _bhv64_total_key(-4.5), 1,
+      "both fields, past 3,000 unknown elements");
+    assert_eq(_bhv_alloc_live, before, "the arena given back");
+    _bhv_alloc_track(0);
+    fl_free(text);
+    return 0;
+}
+
+# An allocation refused at any step gives Err(BHV_ERR_OUT_OF_MEMORY) and leaves *out as it was.
+fn json_out_of_memory(): i64 {
+    test_group("json: out of memory");
+    var c: BhvLogisticCurve;
+    bhv_logistic_curve_new(&c, 7.0, 8.0);
+    _bhv_alloc_fail_at(1, 1);
+    var t, v = bhv_logistic_curve_from_json("{\"midpoint\":1.5,\"steepness\":2.0}", 33, &c);
+    var fired = _bhv_alloc_disarm();
+    _bhv_alloc_track(0);
+    assert_eq(fired, 1, "the hook refused an allocation");
+    assert_eq(is_err_result(t), 1, "Err");
+    assert_eq(v, BHV_ERR_OUT_OF_MEMORY, "BHV_ERR_OUT_OF_MEMORY");
+    var m: f64 = c.midpoint;
+    assert_eq(_bhv64_total_key(m) == _bhv64_total_key(7.0), 1, "*out untouched");
+    return 0;
+}
+
+# The i32 reader by name (json.tsv holds the rest): both bounds, and the floats serde_json reads instead.
+fn json_i32(): i64 {
+    test_group("json: the i32 reader");
+    var w[8];
+    var t1, v1 = _bhv_i32_from_json("-2147483648", 11, &w);
+    assert_eq(is_ok(t1) == 1 && load64(&w) == 0 - 2147483648, 1, "i32::MIN");
+    var t2, v2 = _bhv_i32_from_json("2147483647", 10, &w);
+    assert_eq(is_ok(t2) == 1 && load64(&w) == 2147483647, 1, "i32::MAX");
+    var t3, v3 = _bhv_i32_from_json("2147483648", 10, &w);
+    assert_eq(is_ok(t3), 0, "past i32::MAX");
+    var t4, v4 = _bhv_i32_from_json("-0", 2, &w);
+    assert_eq(is_ok(t4), 0, "-0 is a float to serde_json");
+    var t5, v5 = _bhv_i32_from_json("-18000.0", 8, &w);
+    assert_eq(is_ok(t5), 0, "a fraction");
+    var t6, v6 = _bhv_i32_from_json("[-18000]", 8, &w);
+    assert_eq(is_ok(t6), 0, "not a number document");
+    var t7, v7 = _bhv_i32_from_json(" -18000 ", 8, &w);
+    assert_eq(is_ok(t7) == 1 && load64(&w) == 0 - 18000, 1, "-18000, whitespace around");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    json_keeps_nothing();
+    json_big_document();
+    json_out_of_memory();
+    json_i32();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);
