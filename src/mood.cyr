@@ -842,10 +842,11 @@ fn bhv_emotional_state_cause(s: *BhvEmotionalState, i): *BhvActiveCause {
 #must_use
 fn _bhv_emotional_state_find_cause(s: *BhvEmotionalState, id, len): i64 {
     var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var valid = _bhv_utf8_ok(id, len);
     var k = 0;
     while (k < a.len) {
         var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
-        if (_bhv_own_eq(id, len, c.id, c.id_len) == 1) { return k; }
+        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -911,11 +912,12 @@ fn bhv_emotional_state_add_active_cause(s: *BhvEmotionalState, id, len, es: *i64
 # removed (`retain`, the rest in order) and given back. 1 when any was, else 0.
 fn bhv_emotional_state_resolve_cause(s: *BhvEmotionalState, id, len): i64 {
     var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var valid = _bhv_utf8_ok(id, len);
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
-        if (_bhv_own_eq(id, len, c.id, c.id_len) == 1) {
+        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 1) {
             _bhv_active_cause_drop(c);
         } else {
             if (w != k) { _bhv_copy_words(_bhv_active_cause_at(a.data, w), c, sizeof(BhvActiveCause)); }
@@ -1547,4 +1549,754 @@ fn bhv_detect_compound_emotions(m: *BhvMoodVector, threshold: f32, es: *i64, xs:
     if (f > t && tr < nt) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_CONTEMPT, (f - tr) / two); }
     if (f > t && i > t) { n = _bhv_compound_put(es, xs, n, BHV_COMPOUND_EMOTION_AGGRESSIVENESS, (f + i) / two); }
     return n;
+}
+
+# ── EmotionalMemory and EmotionalMemoryBank (mood/memory.rs; M3 part 5) ──
+#
+# A bank is a record array of memories, in the order Rust's Vec keeps them (a swap-remove eviction moves the last into
+# the gap), and its capacity, the usize's i64 word (ADR 009 row 39), never 0. Each memory owns its tag (an owned
+# String); bhv_emotional_memory_bank_drop gives the tags and the records back.
+
+# EmotionalMemory (mood/memory.rs:7): a tag, the mood recorded with it and the memory's strength.
+struct BhvEmotionalMemory {
+    tag: i64;
+    tag_len: i64;
+    mood: BhvMoodVector;
+    intensity: f32;
+}
+
+# EmotionalMemoryBank (mood/memory.rs:30): the memories and the capacity.
+struct BhvEmotionalMemoryBank {
+    memories: BhvArray;
+    capacity: i64;
+}
+
+# `sanitize_intensity(x)` (mood/memory.rs:56): NaN to 0.0, else `x.clamp(0.0, 1.0)`. Returns the bits.
+#must_use
+fn _bhv_memory_sanitize(x: f32): i64 {  # f32
+    if (_bhv_is_nan(x) == 1) { return f32_from(0.0); }
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _bhv_clamp(x, lo, hi);
+    return c;
+}
+
+# Rust's `EmotionalMemoryBank::new(capacity)` (mood/memory.rs:67): empty, holding at most `capacity.max(1)` (the
+# usize's i64 word; ADR 009 row 39). Allocates nothing. Returns 0.
+fn bhv_emotional_memory_bank_new(out: *BhvEmotionalMemoryBank, capacity): i64 {
+    var c = capacity;
+    if (c == 0) { c = 1; }
+    _bhv_arr_init(_bhv_emotional_memory_bank_memories_at(out), sizeof(BhvEmotionalMemory));
+    out.capacity = c;
+    return 0;
+}
+
+# Rust's `EmotionalMemoryBank::default()` (mood/memory.rs:49): `new(DEFAULT_MEMORY_CAPACITY)`, 64. Returns 0.
+fn bhv_emotional_memory_bank_default(out: *BhvEmotionalMemoryBank): i64 {
+    return bhv_emotional_memory_bank_new(out, BHV_MOOD_MEMORY_DEFAULT_MEMORY_CAPACITY);
+}
+
+# Gives back the bank's tags and records and leaves it empty, its capacity kept. Returns 0.
+fn bhv_emotional_memory_bank_drop(b: *BhvEmotionalMemoryBank): i64 {
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var k = 0;
+    while (k < a.len) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+        _bhv_own_free(m.tag);
+        k = k + 1;
+    }
+    _bhv_arr_drop(a);
+    return 0;
+}
+
+# Rust's `b.len()` (mood/memory.rs:134).
+#must_use
+fn bhv_emotional_memory_bank_len(b: *BhvEmotionalMemoryBank): i64 {
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    return a.len;
+}
+
+# Rust's `b.is_empty()` (mood/memory.rs:140). 1 or 0.
+#must_use
+fn bhv_emotional_memory_bank_is_empty(b: *BhvEmotionalMemoryBank): i64 {
+    if (bhv_emotional_memory_bank_len(b) == 0) { return 1; }
+    return 0;
+}
+
+# Memory i of the bank (0 ≤ i < len), or 0 for any other i. The memories are private in Rust; this reads them for
+# the port's suites and for recall_congruent's results. Valid until the next call that changes the bank.
+#must_use
+fn _bhv_memory_bank_at(b: *BhvEmotionalMemoryBank, i): *BhvEmotionalMemory {
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_emotional_memory_at(a.data, i);
+}
+
+# The index of the memory whose tag is the `len` bytes at tag read lossily, the first if several, or -1.
+#must_use
+fn _bhv_memory_bank_find(b: *BhvEmotionalMemoryBank, tag, len): i64 {
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var valid = _bhv_utf8_ok(tag, len);
+    var k = 0;
+    while (k < a.len) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+        if (_bhv_own_match(tag, len, valid, m.tag, m.tag_len) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's derived `b.clone()`: *out gets copies of b's memories, in order, and its capacity. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_emotional_memory_bank_clone(out: *BhvEmotionalMemoryBank, b: *BhvEmotionalMemoryBank): i64 {
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var c: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&c, b.capacity);
+    var ca: *BhvArray = _bhv_emotional_memory_bank_memories_at(&c);
+    if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < a.len) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+        var nl[8];
+        var q = _bhv_own_text(m.tag, m.tag_len, &nl);
+        if (q == 0) {
+            bhv_emotional_memory_bank_drop(&c);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        var d: *BhvEmotionalMemory = _bhv_emotional_memory_at(ca.data, k);
+        _bhv_copy_bytes(d, m, ca.stride);
+        d.tag = q;
+        d.tag_len = load64(&nl);
+        ca.len = k + 1;
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvEmotionalMemoryBank));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `b.record(tag, mood, intensity)` (mood/memory.rs:73): the intensity sanitized (NaN 0.0, else clamped to
+# [0, 1]). A memory whose tag is the `len` bytes at tag (read lossily) takes the mood and intensity; else, while the
+# bank holds its capacity, the weakest memory by `total_cmp` (the first of equals) is swap-removed, and the new memory
+# appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the bank unchanged.
+fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: *BhvMoodVector,
+  intensity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("record", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var x: f32 = _bhv_memory_sanitize(intensity);
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var at = _bhv_memory_bank_find(b, tag, len);
+    if (at >= 0) {
+        var ex: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, at);
+        _bhv_copy_words(_bhv_emotional_memory_mood_at(ex), mood, sizeof(BhvMoodVector));
+        ex.intensity = x;
+        return BHV_ERR_NONE;
+    }
+    var nl[8];
+    var q = _bhv_own_text(tag, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var full = _bhv_usize_reached(a.len, b.capacity);
+    if (full == 0 && _bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
+        _bhv_own_free(q);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    while (_bhv_usize_reached(a.len, b.capacity) == 1 && a.len > 0) {
+        # min_by(total_cmp): the first memory of the least total key.
+        var w = 0;
+        var m0: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, 0);
+        var x0: f32 = m0.intensity;
+        var wk = _bhv_total_key(x0);
+        var k = 1;
+        while (k < a.len) {
+            var mk: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+            var xk: f32 = mk.intensity;
+            var kk = _bhv_total_key(xk);
+            if (kk < wk) {
+                w = k;
+                wk = kk;
+            }
+            k = k + 1;
+        }
+        var victim: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, w);
+        _bhv_own_free(victim.tag);
+        if (w != a.len - 1) { _bhv_copy_bytes(victim, _bhv_emotional_memory_at(a.data, a.len - 1), a.stride); }
+        a.len = a.len - 1;
+    }
+    var nm: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, a.len);
+    nm.tag = q;
+    nm.tag_len = load64(&nl);
+    _bhv_copy_words(_bhv_emotional_memory_mood_at(nm), mood, sizeof(BhvMoodVector));
+    nm.intensity = x;
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# *out = the mood at m with each dimension `set` to its value times k. Returns 0.
+fn _bhv_mood_scaled(out: *BhvMoodVector, m: *BhvMoodVector, k: f32): i64 {
+    _bhv_copy_words(out, m, sizeof(BhvMoodVector));
+    var p: *f32 = out;
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var v: f32 = p[e];
+        bhv_mood_vector_set(out, e, v * k);
+        e = e + 1;
+    }
+    return 0;
+}
+
+# Rust's `b.recall(tag)` (mood/memory.rs:110): the memory's mood with each dimension `set` to its value times the
+# memory's intensity, into *out: 1; 0 (None), *out untouched, when no memory has the tag (the `len` bytes at tag read
+# lossily).
+fn bhv_emotional_memory_bank_recall(b: *BhvEmotionalMemoryBank, tag, len, out: *BhvMoodVector): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("recall", 6);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var at = _bhv_memory_bank_find(b, tag, len);
+    if (at < 0) { return 0; }
+    var m: *BhvEmotionalMemory = _bhv_memory_bank_at(b, at);
+    var x: f32 = m.intensity;
+    _bhv_mood_scaled(out, _bhv_emotional_memory_mood_at(m), x);
+    return 1;
+}
+
+# Rust's `b.decay(rate)` (mood/memory.rs:124): a NaN rate changes nothing; else each intensity times
+# `1.0 - rate.clamp(0.0, 1.0)`, and only the memories left above 0.01 kept, in order (the rest given back). Returns 0.
+fn bhv_emotional_memory_bank_decay(b: *BhvEmotionalMemoryBank, rate: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv_is_nan(rate) == 1) { return 0; }
+    var lo: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var r: f32 = _bhv_clamp(rate, lo, one);
+    var k1: f32 = one - r;
+    var floor: f32 = f32_from(0.01);
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var w = 0;
+    var k = 0;
+    while (k < a.len) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+        var x: f32 = m.intensity;
+        var y: f32 = x * k1;
+        m.intensity = y;
+        if (y > floor) {
+            if (w != k) { _bhv_copy_bytes(_bhv_emotional_memory_at(a.data, w), m, a.stride); }
+            w = w + 1;
+        } else {
+            _bhv_own_free(m.tag);
+        }
+        k = k + 1;
+    }
+    a.len = w;
+    return 0;
+}
+
+# `mood_cosine(a, b)` (mood/memory.rs:200): the dot product and both squared magnitudes accumulated from 0.0 with `+=`
+# in Emotion::ALL order; 0.0 when `mag_a.sqrt() * mag_b.sqrt()` is below f32::EPSILON, else dot over it. Returns the
+# bits.
+#must_use
+fn _bhv_mood_cosine(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var dot: f32 = f32_from(0.0);
+    var ma: f32 = f32_from(0.0);
+    var mb: f32 = f32_from(0.0);
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var x: f32 = pa[e];
+        var y: f32 = pb[e];
+        dot = dot + x * y;
+        ma = ma + x * x;
+        mb = mb + y * y;
+        e = e + 1;
+    }
+    var sa: f32 = _bhv_sqrt(ma);
+    var sb: f32 = _bhv_sqrt(mb);
+    var denom: f32 = sa * sb;
+    var eps: f32 = BHV_CORE_EPSILON;
+    if (denom < eps) { return f32_from(0.0); }
+    var r: f32 = dot / denom;
+    return r;
+}
+
+# Rust's `b.recall_congruent(current_mood, top_n)` (mood/memory.rs:148): each memory scored by its mood's cosine with
+# the current mood times its intensity, sorted by `total_cmp`, descending, stably (`_bhv_sort_stable_words` on the
+# scores' total keys; a NaN score, which only a NaN or infinite mood gives, last in its order: ADR 009 row 14), and
+# the first top_n (a usize's word; ADR 009 row 39) memories' addresses written to out (room
+# for min(len, top_n)), valid until the bank changes. Ok(their number); Err(BHV_ERR_OUT_OF_MEMORY) when the sort's
+# arrays can't be had.
+fn bhv_emotional_memory_bank_recall_congruent(b: *BhvEmotionalMemoryBank, cur: *BhvMoodVector, top_n,
+  out: *i64): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("recall_congruent", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (top_n == 0) { return Ok(0); }
+    var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
+    var n = a.len;
+    if (n == 0) { return Ok(0); }
+    var idx: *i64 = _bhv_alloc_words(n);
+    if (idx == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var keys: *i64 = _bhv_alloc_words(n);
+    if (keys == 0) {
+        _bhv_free(idx);
+        return Err(BHV_ERR_OUT_OF_MEMORY);
+    }
+    var k = 0;
+    while (k < n) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, k);
+        var c: f32 = _bhv_mood_cosine(cur, _bhv_emotional_memory_mood_at(m));
+        var x: f32 = m.intensity;
+        var s: f32 = c * x;
+        # A NaN score sorts last (ADR 009 row 14): total_cmp would place it by its sign, which the hardware picks.
+        if (_bhv_is_nan(s) == 1) {
+            keys[k] = 0 - 9223372036854775807 - 1;
+        } else {
+            keys[k] = _bhv_total_key(s);
+        }
+        idx[k] = k;
+        k = k + 1;
+    }
+    if (_bhv_sort_stable_words(idx, n, keys, 1) != BHV_ERR_NONE) {
+        _bhv_free(idx);
+        _bhv_free(keys);
+        return Err(BHV_ERR_OUT_OF_MEMORY);
+    }
+    var take = n;
+    if (top_n > 0 && top_n < n) { take = top_n; }
+    k = 0;
+    while (k < take) {
+        out[k] = _bhv_emotional_memory_at(a.data, idx[k]);
+        k = k + 1;
+    }
+    _bhv_free(idx);
+    _bhv_free(keys);
+    return Ok(take);
+}
+
+# Rust's `b.recall_biased(tag, current_mood)` (mood/memory.rs:178): the memory's mood scaled by its intensity times
+# `1.0 + cosine.clamp(-1.0, 1.0) * 0.5`, clamped to [0, 1], into *out: 1; 0 (None), *out untouched, when no memory
+# has the tag.
+fn bhv_emotional_memory_bank_recall_biased(b: *BhvEmotionalMemoryBank, tag, len, cur: *BhvMoodVector,
+  out: *BhvMoodVector): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("recall_biased", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var at = _bhv_memory_bank_find(b, tag, len);
+    if (at < 0) { return 0; }
+    var m: *BhvEmotionalMemory = _bhv_memory_bank_at(b, at);
+    var c: f32 = _bhv_mood_cosine(cur, _bhv_emotional_memory_mood_at(m));
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var cc: f32 = _bhv_clamp(c, lo, hi);
+    var amp: f32 = hi + cc * f32_from(0.5);
+    var x: f32 = m.intensity;
+    var z: f32 = f32_from(0.0);
+    var eff: f32 = _bhv_clamp(x * amp, z, hi);
+    _bhv_mood_scaled(out, _bhv_emotional_memory_mood_at(m), eff);
+    return 1;
+}
+
+# Rust's `serde_json::to_string(&m)`: `{"tag":…,"mood":…,"intensity":…}`. Appends to builder sb as far as it allows;
+# returns the whole length.
+fn bhv_emotional_memory_to_json(sb, m: *BhvEmotionalMemory): i64 {
+    var w = _bhv_sb_fit(sb, "{\"tag\":", 7);
+    w = w + _bhv_jw_str(sb, m.tag, m.tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"mood\":", 8);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_emotional_memory_mood_at(m));
+    w = w + _bhv_sb_fit(sb, ",\"intensity\":", 13);
+    var x: f32 = m.intensity;
+    w = w + _bhv_jw_num(sb, x);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An EmotionalMemory node as serde's derive reads it (all three fields required): `tag` a string, `mood` as MoodVector
+# reads it, `intensity` a number (the binary32 nearest it, as it is). Into *out, with its own tag: 1; 0 for a node
+# serde refuses and -1 when the tag's block can't be had, *out untouched either way.
+fn _bhv_jr_emotional_memory(doc, v, out: *BhvEmotionalMemory): i64 {
+    var slots[24];
+    var tp[8];
+    var tn[8];
+    var xb: f32[2];
+    var mv: BhvMoodVector;
+    if (_bhv_jr_struct(v, "tag\0mood\0intensity\0", 3, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots), &tp, &tn) == 0) { return 0; }
+    if (_bhv_jr_mood_vector(doc, load64(&slots + 8), &mv) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb) == 0) { return 0; }
+    var nl[8];
+    var q = _bhv_own_text(load64(&tp), load64(&tn), &nl);
+    if (q == 0) { return 0 - 1; }
+    out.tag = q;
+    out.tag_len = load64(&nl);
+    _bhv_copy_words(_bhv_emotional_memory_mood_at(out), &mv, sizeof(BhvMoodVector));
+    var x: f32 = xb[0];
+    out.intensity = x;
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<EmotionalMemory>(text)`. Ok(0) with *out a new memory (its tag owned: give it back with
+# bhv_emotional_memory_drop); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_emotional_memory_from_json(text, len, out: *BhvEmotionalMemory): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_emotional_memory(&doc, _bhv_json_root(&doc), out);
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# Gives back a memory's tag. Returns 0.
+fn bhv_emotional_memory_drop(m: *BhvEmotionalMemory): i64 {
+    _bhv_own_free(m.tag);
+    m.tag = &_bhv_empty_text;
+    m.tag_len = 0;
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&b)`: `{"memories":[…],"capacity":N}`, in order, the capacity the usize's unsigned
+# decimal. Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_emotional_memory_bank_to_json(sb, b: *BhvEmotionalMemoryBank): i64 {
+    var w = _bhv_sb_fit(sb, "{\"memories\":[", 13);
+    var n = bhv_emotional_memory_bank_len(b);
+    var k = 0;
+    while (k < n) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_emotional_memory_to_json(sb, _bhv_memory_bank_at(b, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
+    w = w + _bhv_jw_u64(sb, b.capacity);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<EmotionalMemoryBank>(text)` (`serde(from = "EmotionalMemoryBankRaw")`,
+# mood/memory.rs:38): both fields required, every memory read as EmotionalMemory reads it and the capacity an integer in
+# 0 … 2^64 − 1 (its i64 word); then `capacity.max(1)`, the memories past it truncated (the first kept) and every
+# intensity sanitized. Ok(0) with *out a new bank (written whole, never dropped first); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_emotional_memory_bank_from_json(text, len, out: *BhvEmotionalMemoryBank): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var cw[8];
+    var bk: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&bk, 1);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var mv = 0;
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "memories\0capacity\0", 2, &slots) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } else {
+            mv = load64(&slots);
+            if (mv == 0 || bayan_json_v_tag(mv) != JTAG_ARR) { e = BHV_ERR_DESERIALIZE; }
+        }
+        if (e == BHV_ERR_NONE && _bhv_jr_uint(load64(&slots + 8), 0 - 1, &cw) == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (e == BHV_ERR_NONE) {
+            bhv_emotional_memory_bank_new(&bk, load64(&cw));
+            var n = bayan_json_v_arr_len(mv);
+            var keep = n;
+            if (_bhv_usize_reached(n, bk.capacity) == 1) { keep = bk.capacity; }
+            var ba: *BhvArray = _bhv_emotional_memory_bank_memories_at(&bk);
+            if (_bhv_arr_reserve(ba, keep) != BHV_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
+            # Every memory is read, as serde reads them all before `From` truncates; the first `keep` are kept.
+            var k = 0;
+            while (e == BHV_ERR_NONE && k < n) {
+                var tmp: BhvEmotionalMemory;
+                var r = _bhv_jr_emotional_memory(&doc, bayan_json_v_arr_get(mv, k), &tmp);
+                if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+                if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+                if (r == 1 && k < keep) {
+                    var x: f32 = tmp.intensity;
+                    var y: f32 = _bhv_memory_sanitize(x);
+                    tmp.intensity = y;
+                    _bhv_copy_bytes(_bhv_emotional_memory_at(ba.data, ba.len), &tmp, ba.stride);
+                    ba.len = ba.len + 1;
+                } elif (r == 1) {
+                    _bhv_own_free(tmp.tag);
+                }
+                k = k + 1;
+            }
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_emotional_memory_bank_drop(&bk);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &bk, sizeof(BhvEmotionalMemoryBank));
+    return Ok(0);
+}
+
+# ── ContagionParams and contagion (mood/contagion.rs; M3 part 5) ──
+
+# ContagionParams (mood/contagion.rs:9): how strongly an entity broadcasts and receives emotions.
+struct BhvContagionParams {
+    expressiveness: f32;
+    susceptibility: f32;
+}
+
+# The fields' names, for the JSON helpers.
+#must_use
+fn _bhv_contagion_params_names(): i64 {
+    return "expressiveness\0susceptibility\0";
+}
+
+# Rust's `ContagionParams::default()` (mood/contagion.rs:16): 0.5 and 0.5. Returns 0.
+fn bhv_contagion_params_default(out: *BhvContagionParams): i64 {
+    var h: f32 = f32_from(0.5);
+    out.expressiveness = h;
+    out.susceptibility = h;
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&p)`: `{"expressiveness":…,"susceptibility":…}`. Returns the whole length.
+fn bhv_contagion_params_to_json(sb, p: *BhvContagionParams): i64 {
+    var fp: *f32 = p;
+    return _bhv_jw_fields(sb, fp, 2, _bhv_contagion_params_names());
+}
+
+# Rust's `serde_json::from_str::<ContagionParams>(text)`: both fields required, each the binary32 nearest its number,
+# as they are. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_contagion_params_from_json(text, len, out: *BhvContagionParams): Result {
+    return _bhv_fields_from_json(text, len, out, 2, _bhv_contagion_params_names());
+}
+
+# Rust's `contagion_from_personality(profile)` (mood/contagion.rs:27): expressiveness
+# `(warmth * 0.4 + confidence * 0.3 + 0.5).clamp(0.0, 1.0)` and susceptibility
+# `(empathy * 0.5 - skepticism * 0.3 + 0.5).clamp(0.0, 1.0)`, of the normalized levels. Into *out; returns 0.
+fn bhv_contagion_from_personality(out: *BhvContagionParams, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("contagion_from_personality", 26);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var wa: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_WARMTH)];
+    var em: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_EMPATHY)];
+    var co: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_CONFIDENCE)];
+    var sk: f32 = _bhv_trait_norms[_bhv_profile_level(w, BHV_TRAIT_KIND_SKEPTICISM)];
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var ex: f32 = wa * f32_from(0.4) + co * f32_from(0.3) + f32_from(0.5);
+    var su: f32 = em * f32_from(0.5) - sk * f32_from(0.3) + f32_from(0.5);
+    var exc: f32 = _bhv_clamp(ex, lo, hi);
+    var suc: f32 = _bhv_clamp(su, lo, hi);
+    out.expressiveness = exc;
+    out.susceptibility = suc;
+    return 0;
+}
+
+# A parameter as compute_contagion takes it: NaN to 0.0, else clamped to [0, 1]. Returns the bits.
+#must_use
+fn _bhv_contagion_unit(x: f32): i64 {  # f32
+    if (_bhv_is_nan(x) == 1) { return f32_from(0.0); }
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var c: f32 = _bhv_clamp(x, lo, hi);
+    return c;
+}
+
+# Rust's `compute_contagion(sender_mood, sender_params, receiver_params, affinity)` (mood/contagion.rs:56): the
+# strength `expressiveness * susceptibility * |affinity|`, each parameter NaN to 0 and clamped to [0, 1], the affinity
+# NaN to 0 and clamped to [-1, 1]; a rival (affinity below 0.0; −0.0 is no rival) inverts the sign; each dimension
+# `set` to the sender's value times the strength times the sign, into *out (the sender is read first, so out may be
+# it). Returns 0.
+fn bhv_compute_contagion(out: *BhvMoodVector, sender: *BhvMoodVector, sp: *BhvContagionParams,
+  rp: *BhvContagionParams, affinity: f32): i64 {
+    #ifdef BHV_TRACING
+    var spn = _bhv_span_enter("compute_contagion", 17);
+    defer { _bhv_span_exit(spn); }
+    #endif
+    var z: f32 = f32_from(0.0);
+    var aff: f32 = z;
+    if (_bhv_is_nan(affinity) == 0) { aff = _bhv_clamp(affinity, f32_from(-1.0), f32_from(1.0)); }
+    var ex: f32 = sp.expressiveness;
+    var su: f32 = rp.susceptibility;
+    var ue: f32 = _bhv_contagion_unit(ex);
+    var us: f32 = _bhv_contagion_unit(su);
+    var aa: f32 = _bhv_abs(aff);
+    var strength: f32 = ue * us * aa;
+    var sign: f32 = f32_from(1.0);
+    if (aff < z) { sign = f32_from(-1.0); }
+    var src: f32[6];
+    var ps: *f32 = sender;
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var v: f32 = ps[e];
+        src[e] = v;
+        e = e + 1;
+    }
+    bhv_mood_vector_neutral(out);
+    e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var x: f32 = src[e];
+        bhv_mood_vector_set(out, e, x * strength * sign);
+        e = e + 1;
+    }
+    return 0;
+}
+
+# The vector whose address is word k of the n words at members.
+#must_use
+fn _bhv_mood_member(members, k): *BhvMoodVector {
+    return load64(members + 8 * k);
+}
+
+# Rust's `group_mood(members)` (mood/contagion.rs:80): neutral for no members; else each dimension summed from 0.0 with
+# `+=` over the n vectors whose addresses are at members, in order, unclamped, then `set` to the sum over n. Into *out
+# (the members are read first). Returns 0.
+fn bhv_group_mood(out: *BhvMoodVector, members, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("group_mood", 10);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (n <= 0) { return bhv_mood_vector_neutral(out); }
+    var sum: f32[6];
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var z: f32 = f32_from(0.0);
+        sum[e] = z;
+        e = e + 1;
+    }
+    var k = 0;
+    while (k < n) {
+        var mk: *BhvMoodVector = _bhv_mood_member(members, k);
+        var pm: *f32 = mk;
+        e = 0;
+        while (e < BHV_EMOTION_COUNT) {
+            var s: f32 = sum[e];
+            var v: f32 = pm[e];
+            var t: f32 = s + v;
+            sum[e] = t;
+            e = e + 1;
+        }
+        k = k + 1;
+    }
+    var nf: f32 = _bhv_of_int(n);
+    bhv_mood_vector_neutral(out);
+    e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var tot: f32 = sum[e];
+        bhv_mood_vector_set(out, e, tot / nf);
+        e = e + 1;
+    }
+    return 0;
+}
+
+# ── DampedResponse (mood/damping.rs; M3 part 5) ──
+
+# DampedResponse (mood/damping.rs:16): a second-order system's position and velocity, its damping ratio and natural
+# frequency.
+struct BhvDampedResponse {
+    position: f32;
+    velocity: f32;
+    zeta: f32;
+    omega: f32;
+}
+
+#must_use
+fn _bhv_damped_names(): i64 {
+    return "position\0velocity\0zeta\0omega\0";
+}
+
+# Rust's `DampedResponse::new(zeta, omega)` (mood/damping.rs:27): at rest, zeta and omega each `max(0.01)` (a NaN gives
+# 0.01). Returns 0.
+fn bhv_damped_response_new(out: *BhvDampedResponse, zeta: f32, omega: f32): i64 {
+    var z: f32 = f32_from(0.0);
+    var lo: f32 = f32_from(0.01);
+    var zm: f32 = _bhv_max(zeta, lo);
+    var wm: f32 = _bhv_max(omega, lo);
+    out.position = z;
+    out.velocity = z;
+    out.zeta = zm;
+    out.omega = wm;
+    return 0;
+}
+
+# Rust's `d.impulse(force)` (mood/damping.rs:38): `velocity += force`. Returns 0.
+fn bhv_damped_response_impulse(d: *BhvDampedResponse, force: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("impulse", 7);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var v: f32 = d.velocity;
+    var nv: f32 = v + force;
+    d.velocity = nv;
+    return 0;
+}
+
+# One semi-implicit Euler step of h: `a = -2.0 * zeta * omega * v - omega * omega * p`, `v += a * h`, `p += v * h`.
+fn _bhv_damped_once(d: *BhvDampedResponse, zeta: f32, omega: f32, h: f32): i64 {
+    var p: f32 = d.position;
+    var v: f32 = d.velocity;
+    var a: f32 = f32_from(-2.0) * zeta * omega * v - omega * omega * p;
+    var nv: f32 = v + a * h;
+    var np: f32 = p + nv * h;
+    d.velocity = nv;
+    d.position = np;
+    return 0;
+}
+
+# Rust's `d.step(dt)` (mood/damping.rs:52): nothing for a dt that is NaN, infinite or <= 0; zeta and omega `clamp_or`ed
+# at use to [0.01, 100] and [0.01, 1000] (NaN 1.0); one step when dt <= h_max = 0.5 / (omega * zeta.max(1.0)), else
+# `ceil(dt / h_max)` clamped to [1, 1024] (MAX_SUBSTEPS) sub-steps of `(dt / steps).min(h_max)`. Returns 0.
+fn bhv_damped_response_step(d: *BhvDampedResponse, dt: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("step", 4);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var z0: f32 = f32_from(0.0);
+    if (_bhv_is_finite(dt) == 0 || dt <= z0) { return 0; }
+    var one: f32 = f32_from(1.0);
+    var lo: f32 = f32_from(0.01);
+    var zs: f32 = d.zeta;
+    var ws: f32 = d.omega;
+    var zeta: f32 = _bhv_clamp_or(zs, lo, f32_from(100.0), one);
+    var omega: f32 = _bhv_clamp_or(ws, lo, f32_from(1000.0), one);
+    var zm: f32 = _bhv_max(zeta, one);
+    var h_max: f32 = f32_from(0.5) / (omega * zm);
+    if (dt <= h_max) { return _bhv_damped_once(d, zeta, omega, dt); }
+    var q: f32 = dt / h_max;
+    var c: f32 = _bhv_ceil(q);
+    var cap: f32 = _bhv_of_int(BHV_MOOD_DAMPING_MAX_SUBSTEPS);
+    var cl: f32 = _bhv_clamp(c, one, cap);
+    var steps = _bhv_to_u32(cl);
+    var sf: f32 = _bhv_of_int(steps);
+    var hq: f32 = dt / sf;
+    var h: f32 = _bhv_min(hq, h_max);
+    var k = 0;
+    while (k < steps) {
+        _bhv_damped_once(d, zeta, omega, h);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `d.is_settled(threshold)` (mood/damping.rs:84): both |position| and |velocity| below the threshold. 1 or 0.
+#must_use
+fn bhv_damped_response_is_settled(d: *BhvDampedResponse, threshold: f32): i64 {
+    var p: f32 = d.position;
+    var v: f32 = d.velocity;
+    var ap: f32 = _bhv_abs(p);
+    var av: f32 = _bhv_abs(v);
+    if (ap < threshold && av < threshold) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&d)`: its four fields in order. Returns the whole length.
+fn bhv_damped_response_to_json(sb, d: *BhvDampedResponse): i64 {
+    var fp: *f32 = d;
+    return _bhv_jw_fields(sb, fp, 4, _bhv_damped_names());
+}
+
+# Rust's `serde_json::from_str::<DampedResponse>(text)`: all four fields required, as they are. Ok(0) with *out filled;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_damped_response_from_json(text, len, out: *BhvDampedResponse): Result {
+    return _bhv_fields_from_json(text, len, out, 4, _bhv_damped_names());
 }

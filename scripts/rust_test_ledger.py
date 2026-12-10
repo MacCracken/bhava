@@ -39,9 +39,9 @@ rs.set_root(root)
 PORTED = ["error", "types", "curves", "macros", "traits", "mood"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs. M3 part 1 ported mood/tests.rs's tests on Emotion, MoodState and
-# MoodVector, part 2 the triggers' own, part 3 EmotionalState's, part 4 the history's and Plutchik's (_M3_DONE); the
-# rest wait for parts 5 and 6 (memory, contagion and damping; the baselines and the prompt). Each part adds its tests
-# to _M3_DONE.
+# MoodVector, part 2 the triggers' own, part 3 EmotionalState's, part 4 the history's and Plutchik's, part 5 memory's,
+# contagion's and damping's (_M3_DONE); the rest wait for part 6 (the baselines and the prompt). Each part adds its
+# tests to _M3_DONE.
 _M3_DONE = {
     "test_neutral_mood", "test_get_set", "test_clamp", "test_nudge", "test_intensity", "test_dominant_emotion",
     "test_decay", "test_blend", "test_emotion_display", "test_mood_serde", "test_emotion_all",
@@ -72,8 +72,15 @@ _M3_DONE = {
     "test_volatility_stable", "test_volatility_varying", "test_momentum_escalating", "test_momentum_calming",
     "audit_history_deserialize_enforces_capacity", "audit_state_distribution_is_deterministic",
     "test_compound_love", "test_compound_contempt", "test_compound_none_neutral", "test_compound_display",
+    "test_contagion_basic", "test_contagion_rival_inverts", "test_contagion_zero_affinity", "test_group_mood_single",
+    "test_group_mood_average", "test_group_mood_empty", "test_contagion_from_personality", "test_damped_underdamped",
+    "test_damped_overdamped_settles", "test_damped_serde", "test_memory_record_recall", "test_memory_recall_missing",
+    "test_memory_overwrite", "test_memory_capacity_eviction", "test_memory_decay", "test_memory_serde",
+    "audit_group_mood_does_not_saturate", "audit_contagion_clamps_affinity_and_params",
+    "audit_recall_biased_amplifies_congruent_mood", "audit_memory_bank_nan_and_capacity",
+    "audit_damped_response_large_dt_is_stable",
 }
-_M3_LATER = "M3 parts 5–6 (memory, contagion, damping; baselines, the prompt)"
+_M3_LATER = "M3 part 6 (the baselines, the mood prompt)"
 LATER = {
     **{("src/mood/tests.rs", t["name"]): _M3_LATER
        for t in rs.rust_tests("src/mood/tests.rs") if t["name"] not in _M3_DONE},

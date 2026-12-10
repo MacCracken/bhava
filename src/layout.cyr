@@ -156,3 +156,53 @@ fn _bhv_mood_history_at(base, i): *BhvMoodHistory {
 fn _bhv_mood_history_snapshots_at(p): *BhvArray {
     return p + 0;
 }
+
+# BhvEmotionalMemory: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEmotionalMemory array at base.
+#must_use
+#pure
+fn _bhv_emotional_memory_at(base, i): *BhvEmotionalMemory {
+    return base + i * sizeof(BhvEmotionalMemory);
+}
+
+# The address of `mood` (BhvMoodVector) in the BhvEmotionalMemory at p.
+#must_use
+#pure
+fn _bhv_emotional_memory_mood_at(p): *BhvMoodVector {
+    return p + 16;
+}
+
+# BhvEmotionalMemoryBank: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEmotionalMemoryBank array at base.
+#must_use
+#pure
+fn _bhv_emotional_memory_bank_at(base, i): *BhvEmotionalMemoryBank {
+    return base + i * sizeof(BhvEmotionalMemoryBank);
+}
+
+# The address of `memories` (BhvArray) in the BhvEmotionalMemoryBank at p.
+#must_use
+#pure
+fn _bhv_emotional_memory_bank_memories_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvContagionParams: 8 bytes in the f32 tier.
+
+# The address of record i of a strided BhvContagionParams array at base.
+#must_use
+#pure
+fn _bhv_contagion_params_at(base, i): *BhvContagionParams {
+    return base + i * sizeof(BhvContagionParams);
+}
+
+# BhvDampedResponse: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvDampedResponse array at base.
+#must_use
+#pure
+fn _bhv_damped_response_at(base, i): *BhvDampedResponse {
+    return base + i * sizeof(BhvDampedResponse);
+}

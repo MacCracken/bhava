@@ -3,7 +3,8 @@
 #
 # Part 1's five, `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`; part 3's, `stimulate`, `deviation`,
 # `apply_decay`, `classify` and `apply_trigger`; part 4's, `snapshot`, `history_record`, `history_deviation_trend` and
-# `compound_emotions`; each over 10^6 calls on 2.1.0's vectors and states. The
+# `compound_emotions`; part 5's, `contagion`, `damped_step` and `memory_recall`; each over 10^6 calls on 2.1.0's
+# vectors and states. The
 # inputs are read from memory each call, as black_box hides them from the optimizer; docs/benchmarks-rust-v-cyrius.md
 # holds 2.1.0's recorded times beside these.
 
@@ -193,6 +194,83 @@ fn bench_history(n: i64): i64 {
     return 0;
 }
 
+# mood/contagion, mood/damped_step and mood/memory_recall on 2.1.0's inputs: damped_step restores the response after
+# each call, as criterion's iter_batched rebuilds it outside the timing.
+fn bench_part5(n: i64): i64 {
+    var s: BhvMoodVector;
+    bhv_mood_vector_neutral(&s);
+    bhv_mood_vector_set(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_set(&s, BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    var sp: BhvContagionParams;
+    var rp: BhvContagionParams;
+    sp.expressiveness = 0.7;
+    sp.susceptibility = 0.0;
+    rp.expressiveness = 0.0;
+    rp.susceptibility = 0.6;
+    var out: BhvMoodVector;
+    var aff: f32 = 0.5;
+    var c = bench_new("mood/contagion");
+    bench_batch_start(c);
+    var i = 0;
+    while (i < n) {
+        bhv_compute_contagion(&out, &s, &sp, &rp, aff);
+        i = i + 1;
+    }
+    bench_batch_stop(c, n);
+    bench_report(c);
+    var d0: BhvDampedResponse;
+    bhv_damped_response_new(&d0, f32_from(0.5), f32_from(2.0));
+    bhv_damped_response_impulse(&d0, f32_from(1.0));
+    var d: BhvDampedResponse;
+    var dt: f32 = 0.05;
+    var ds = bench_new("mood/damped_step");
+    bench_batch_start(ds);
+    i = 0;
+    while (i < n) {
+        _bhv_copy_words(&d, &d0, sizeof(BhvDampedResponse));
+        bhv_damped_response_step(&d, dt);
+        i = i + 1;
+    }
+    bench_batch_stop(ds, n);
+    bench_report(ds);
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, 100);
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var tag: u8[16];
+    store8(&tag, 116);
+    store8(&tag + 1, 97);
+    store8(&tag + 2, 103);
+    store8(&tag + 3, 95);
+    i = 0;
+    while (i < 50) {
+        var len = 5;
+        if (i < 10) {
+            store8(&tag + 4, 48 + i);
+        } else {
+            store8(&tag + 4, 48 + i / 10);
+            store8(&tag + 5, 48 + i % 10);
+            len = 6;
+        }
+        var fi: f32 = _bhv_of_int(i);
+        var x: f32 = f32_from(0.5) + fi * f32_from(0.01);
+        bhv_emotional_memory_bank_record(&b, &tag, len, &z, x);
+        i = i + 1;
+    }
+    var r: BhvMoodVector;
+    var mr = bench_new("mood/memory_recall");
+    bench_batch_start(mr);
+    i = 0;
+    while (i < n) {
+        _mb_sink = bhv_emotional_memory_bank_recall(&b, "tag_25", 6, &r);
+        i = i + 1;
+    }
+    bench_batch_stop(mr, n);
+    bench_report(mr);
+    bhv_emotional_memory_bank_drop(&b);
+    return 0;
+}
+
 # Runs the twins on 2.1.0's vectors.
 fn main(): i64 {
     alloc_init();
@@ -239,6 +317,7 @@ fn main(): i64 {
     bench_state("mood/apply_trigger", 4, &st, &tr, n);
     bhv_mood_trigger_drop(&tr);
     bench_history(n);
+    bench_part5(n);
     return 0;
 }
 

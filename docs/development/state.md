@@ -37,8 +37,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10 |
 | M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10 |
 | M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10 |
-| M3 part 4: `MoodSnapshot`, `MoodHistory`, Plutchik's compounds; ADR 009 row 39 (usize) | done 2026-12-10, uncommitted at this writing |
-| M3 part 5: the memory bank, contagion, damping | — |
+| M3 part 4: `MoodSnapshot`, `MoodHistory`, Plutchik's compounds; ADR 009 row 39 (usize) | done 2026-12-10 |
+| M3 part 5: the memory bank, contagion, damping | done 2026-12-10, uncommitted at this writing |
 | M3 part 6: the baselines, the mood prompt; M3 done | — |
 | M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
@@ -722,6 +722,13 @@ plan §8 asked M3 to choose for a `usize`: the port reads the i64 word unsigned 
 capacity unsigned; JSON over the whole u64 range), exact for every value, where sharira and jantu saturate and bodh
 refuses. M3 now runs to part 6: part 5 the memory bank (its eviction by `total_cmp`'s minimum and its congruent recall,
 a stable sort on `total_cmp`), contagion and damping; part 6 the baselines and the mood prompt.
+
+**M3 part 5 is done (2026-12-10):** the memory bank, contagion and damping. 213,887 rows (mood 17,885); 294 Rust tests
+ported, 26 later; 17 of mood's 23 bench twins. `recall_congruent`'s `total_cmp` sort would place a NaN score by its
+sign bit, which x86 and aarch64 set differently, so the port puts NaN scores last (ADR 009 row 14's rule, its as-built
+note). Next: part 6, the baselines (`AdaptiveBaseline`, `derive_mood_baseline`, `emotion_amplifier`,
+`mood_trait_influence`) and the mood prompt (`compose_mood_prompt`, `mood_tone_guide`, `action_tendency`), which ends
+M3.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

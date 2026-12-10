@@ -1560,6 +1560,378 @@ fn history_ring(): i64 {
     return 0;
 }
 
+# ── memory, contagion, damping (part 5) ──
+
+# rust src/mood/tests.rs: test_contagion_basic, test_contagion_rival_inverts, test_contagion_zero_affinity
+# rust src/mood/tests.rs: audit_contagion_clamps_affinity_and_params, test_contagion_from_personality
+fn contagion(): i64 {
+    test_group("mood: test_contagion_*, audit_contagion_clamps_affinity_and_params");
+    var zero: f32 = f32_from(0.0);
+    var eps: f32 = BHV_CORE_EPSILON;
+    var s: BhvMoodVector;
+    bhv_mood_vector_neutral(&s);
+    bhv_mood_vector_set(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    var sp: BhvContagionParams;
+    var rp: BhvContagionParams;
+    sp.expressiveness = 0.8;
+    sp.susceptibility = 0.0;
+    rp.expressiveness = 0.0;
+    rp.susceptibility = 0.8;
+    var d: BhvMoodVector;
+    bhv_compute_contagion(&d, &s, &sp, &rp, f32_from(0.7));
+    var dj: f32 = d.joy;
+    assert_eq(_md_lt(zero, dj), 1, "a friend's joy spreads");
+    bhv_compute_contagion(&d, &s, &sp, &rp, f32_from(-0.5));
+    dj = d.joy;
+    assert_eq(_md_lt(dj, zero), 1, "a rival's joy inverts");
+    var dp: BhvContagionParams;
+    bhv_contagion_params_default(&dp);
+    bhv_compute_contagion(&d, &s, &dp, &dp, zero);
+    dj = d.joy;
+    var adj: f32 = _bhv_abs(dj);
+    assert_eq(_md_lt(adj, eps), 1, "affinity 0: nothing");
+    var h: BhvMoodVector;
+    bhv_mood_vector_neutral(&h);
+    bhv_mood_vector_set(&h, BHV_EMOTION_JOY, f32_from(0.5));
+    var capped: BhvMoodVector;
+    var unit: BhvMoodVector;
+    bhv_compute_contagion(&capped, &h, &dp, &dp, f32_from(10.0));
+    bhv_compute_contagion(&unit, &h, &dp, &dp, f32_from(1.0));
+    var cj: f32 = capped.joy;
+    var uj: f32 = unit.joy;
+    assert_eq(_md_near(cj, uj, eps), 1, "affinity 10 clamps to 1");
+    var nan: f32 = _bhv_nan();
+    bhv_compute_contagion(&d, &h, &dp, &dp, nan);
+    dj = d.joy;
+    adj = _bhv_abs(dj);
+    assert_eq(_md_lt(adj, eps), 1, "NaN affinity: nothing");
+    var inv: BhvContagionParams;
+    inv.expressiveness = -0.5;
+    inv.susceptibility = 0.5;
+    bhv_compute_contagion(&d, &h, &inv, &dp, f32_from(1.0));
+    dj = d.joy;
+    adj = _bhv_abs(dj);
+    assert_eq(_md_lt(adj, eps), 1, "a negative expressiveness clamps to 0");
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "warm", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_HIGHEST);
+    var cp: BhvContagionParams;
+    bhv_contagion_from_personality(&cp, &p);
+    var ce: f32 = cp.expressiveness;
+    var cs: f32 = cp.susceptibility;
+    var half: f32 = f32_from(0.5);
+    assert_eq(_md_lt(half, ce) + _md_lt(half, cs), 2, "a warm, empathic profile: both above 0.5");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_group_mood_single, test_group_mood_average, test_group_mood_empty
+# rust src/mood/tests.rs: audit_group_mood_does_not_saturate
+fn group_moods(): i64 {
+    test_group("mood: test_group_mood_*, audit_group_mood_does_not_saturate");
+    var ptrs: i64[8];
+    var out: BhvMoodVector;
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.6));
+    ptrs[0] = &m;
+    bhv_group_mood(&out, &ptrs, 1);
+    var oj: f32 = out.joy;
+    assert_eq(_md_near(oj, f32_from(0.6), BHV_CORE_EPSILON), 1, "one member: its mood");
+    var a: BhvMoodVector;
+    var b: BhvMoodVector;
+    bhv_mood_vector_neutral(&a);
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_set(&a, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_mood_vector_set(&b, BHV_EMOTION_JOY, f32_from(0.2));
+    ptrs[0] = &a;
+    ptrs[1] = &b;
+    bhv_group_mood(&out, &ptrs, 2);
+    oj = out.joy;
+    assert_eq(_md_near(oj, f32_from(0.5), f32_from(0.01)), 1, "0.8 and 0.2 average 0.5");
+    bhv_group_mood(&out, &ptrs, 0);
+    var it: f32 = bhv_mood_vector_intensity(&out);
+    assert_eq(_md_lt(it, BHV_CORE_EPSILON), 1, "no members: neutral");
+    var c: BhvMoodVector;
+    bhv_mood_vector_neutral(&c);
+    bhv_mood_vector_set(&c, BHV_EMOTION_JOY, f32_from(0.9));
+    ptrs[0] = &c;
+    ptrs[1] = &c;
+    ptrs[2] = &c;
+    bhv_group_mood(&out, &ptrs, 3);
+    oj = out.joy;
+    assert_eq(_md_near(oj, f32_from(0.9), f32_from(0.000001)), 1, "three of 0.9: 0.9, unsaturated");
+    var pos: BhvMoodVector;
+    var neg: BhvMoodVector;
+    bhv_mood_vector_neutral(&pos);
+    bhv_mood_vector_neutral(&neg);
+    bhv_mood_vector_set(&pos, BHV_EMOTION_JOY, f32_from(1.0));
+    bhv_mood_vector_set(&neg, BHV_EMOTION_JOY, f32_from(-1.0));
+    ptrs[0] = &pos;
+    ptrs[1] = &pos;
+    ptrs[2] = &pos;
+    ptrs[3] = &neg;
+    bhv_group_mood(&out, &ptrs, 4);
+    oj = out.joy;
+    assert_eq(_md_near(oj, f32_from(0.5), f32_from(0.000001)), 1, "1, 1, 1, -1: 0.5");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_damped_underdamped, test_damped_overdamped_settles, test_damped_serde
+# rust src/mood/tests.rs: audit_damped_response_large_dt_is_stable
+fn damped(): i64 {
+    test_group("mood: test_damped_*, audit_damped_response_large_dt_is_stable");
+    var zero: f32 = f32_from(0.0);
+    var d: BhvDampedResponse;
+    bhv_damped_response_new(&d, f32_from(0.3), f32_from(2.0));
+    bhv_damped_response_impulse(&d, f32_from(1.0));
+    var crossed = 0;
+    var k = 0;
+    while (k < 100) {
+        bhv_damped_response_step(&d, f32_from(0.05));
+        var p: f32 = d.position;
+        if (_md_lt(p, zero) == 1) { crossed = 1; }
+        k = k + 1;
+    }
+    assert_eq(crossed, 1, "underdamped: crosses zero");
+    var o: BhvDampedResponse;
+    bhv_damped_response_new(&o, f32_from(2.0), f32_from(1.0));
+    bhv_damped_response_impulse(&o, f32_from(1.0));
+    k = 0;
+    while (k < 500) {
+        bhv_damped_response_step(&o, f32_from(0.05));
+        k = k + 1;
+    }
+    assert_eq(bhv_damped_response_is_settled(&o, f32_from(0.05)), 1, "overdamped: settles");
+    var j: BhvDampedResponse;
+    bhv_damped_response_new(&j, f32_from(0.7), f32_from(1.5));
+    var sb = _md_sb();
+    var n = bhv_damped_response_to_json(sb, &j);
+    var r: BhvDampedResponse;
+    var t, v = bhv_damped_response_from_json(load64(sb), n, &r);
+    var rz: f32 = r.zeta;
+    assert_eq(is_ok(t) + _md_near(rz, f32_from(0.7), BHV_CORE_EPSILON), 2, "serde: zeta 0.7");
+    var l: BhvDampedResponse;
+    bhv_damped_response_new(&l, f32_from(1.0), f32_from(10.0));
+    bhv_damped_response_impulse(&l, f32_from(1.0));
+    k = 0;
+    while (k < 50) {
+        bhv_damped_response_step(&l, f32_from(1.0));
+        k = k + 1;
+    }
+    var lp: f32 = l.position;
+    var lv: f32 = l.velocity;
+    assert_eq(_bhv_is_finite(lp) + _bhv_is_finite(lv), 2, "large dt stays finite");
+    assert_eq(bhv_damped_response_is_settled(&l, f32_from(0.001)), 1, "and settles");
+    var before: f32 = l.position;
+    bhv_damped_response_step(&l, f32_from(-1.0));
+    bhv_damped_response_step(&l, _bhv_nan());
+    var after: f32 = l.position;
+    assert_eq(_md_near(after, before, BHV_CORE_EPSILON), 1, "negative and NaN dt: no-ops");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_memory_record_recall, test_memory_recall_missing, test_memory_overwrite
+# rust src/mood/tests.rs: test_memory_capacity_eviction, test_memory_decay, test_memory_serde
+fn memory_bank(): i64 {
+    test_group("mood: test_memory_*");
+    var zero: f32 = f32_from(0.0);
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, 10);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_emotional_memory_bank_record(&b, "happy_place", 11, &m, f32_from(0.9));
+    var r: BhvMoodVector;
+    assert_eq(bhv_emotional_memory_bank_recall(&b, "happy_place", 11, &r), 1, "recalled");
+    var rj: f32 = r.joy;
+    assert_eq(_md_lt(f32_from(0.5), rj), 1, "joy above 0.5");
+    assert_eq(bhv_emotional_memory_bank_recall(&b, "unknown", 7, &r), 0, "an unknown tag: None");
+    var o: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&o, 10);
+    var m1: BhvMoodVector;
+    bhv_mood_vector_neutral(&m1);
+    bhv_mood_vector_set(&m1, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_memory_bank_record(&o, "place", 5, &m1, f32_from(0.8));
+    var m2: BhvMoodVector;
+    bhv_mood_vector_neutral(&m2);
+    bhv_mood_vector_set(&m2, BHV_EMOTION_FRUSTRATION, f32_from(0.7));
+    bhv_emotional_memory_bank_record(&o, "place", 5, &m2, f32_from(0.9));
+    bhv_emotional_memory_bank_recall(&o, "place", 5, &r);
+    var rf: f32 = r.frustration;
+    assert_eq(_md_lt(zero, rf) + (bhv_emotional_memory_bank_len(&o) == 1), 2, "overwritten in place");
+    var e: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&e, 2);
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    bhv_emotional_memory_bank_record(&e, "a", 1, &z, f32_from(0.5));
+    bhv_emotional_memory_bank_record(&e, "b", 1, &z, f32_from(0.9));
+    bhv_emotional_memory_bank_record(&e, "c", 1, &z, f32_from(0.8));
+    assert_eq(bhv_emotional_memory_bank_len(&e), 2, "capacity 2");
+    assert_eq(bhv_emotional_memory_bank_recall(&e, "a", 1, &r), 0, "the weakest, a, evicted");
+    var f: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&f, 10);
+    bhv_emotional_memory_bank_record(&f, "fading", 6, &z, f32_from(0.1));
+    var k = 0;
+    while (k < 4) {
+        bhv_emotional_memory_bank_decay(&f, f32_from(0.5));
+        k = k + 1;
+    }
+    assert_eq(bhv_emotional_memory_bank_is_empty(&f), 1, "decayed below 0.01: gone");
+    var s: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&s, 10);
+    bhv_emotional_memory_bank_record(&s, "test", 4, &m1, f32_from(0.8));
+    var sb = _md_sb();
+    var n = bhv_emotional_memory_bank_to_json(sb, &s);
+    var q: BhvEmotionalMemoryBank;
+    var t, v = bhv_emotional_memory_bank_from_json(load64(sb), n, &q);
+    assert_eq(is_ok(t) + (bhv_emotional_memory_bank_len(&q) == 1), 2, "serde: one memory");
+    bhv_emotional_memory_bank_drop(&b);
+    bhv_emotional_memory_bank_drop(&o);
+    bhv_emotional_memory_bank_drop(&e);
+    bhv_emotional_memory_bank_drop(&f);
+    bhv_emotional_memory_bank_drop(&s);
+    bhv_emotional_memory_bank_drop(&q);
+    return 0;
+}
+
+# rust src/mood/tests.rs: audit_recall_biased_amplifies_congruent_mood, audit_memory_bank_nan_and_capacity
+fn memory_audits(): i64 {
+    test_group("mood: audit_recall_biased_amplifies_congruent_mood, audit_memory_bank_nan_and_capacity");
+    var tiny: f32 = f32_from(0.000001);
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, 4);
+    var happy: BhvMoodVector;
+    bhv_mood_vector_neutral(&happy);
+    bhv_mood_vector_set(&happy, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_memory_bank_record(&b, "party", 5, &happy, f32_from(0.5));
+    var r: BhvMoodVector;
+    bhv_emotional_memory_bank_recall_biased(&b, "party", 5, &happy, &r);
+    var rj: f32 = r.joy;
+    assert_eq(_md_near(rj, f32_from(0.375), tiny), 1, "a matching mood: x1.5");
+    var sad: BhvMoodVector;
+    bhv_mood_vector_neutral(&sad);
+    bhv_mood_vector_set(&sad, BHV_EMOTION_JOY, f32_from(-0.5));
+    bhv_emotional_memory_bank_recall_biased(&b, "party", 5, &sad, &r);
+    rj = r.joy;
+    assert_eq(_md_near(rj, f32_from(0.125), tiny), 1, "an opposite mood: x0.5");
+    var d: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_default(&d);
+    var mood: BhvMoodVector;
+    bhv_mood_vector_neutral(&mood);
+    var name: u8[8];
+    var i = 0;
+    while (i < 10) {
+        store8(&name, 109);
+        store8(&name + 1, 48 + i);
+        bhv_emotional_memory_bank_record(&d, &name, 2, &mood, f32_from(0.5));
+        i = i + 1;
+    }
+    assert_eq(bhv_emotional_memory_bank_len(&d), 10, "the default bank holds ten");
+    bhv_emotional_memory_bank_record(&d, "nan", 3, &mood, _bhv_nan());
+    var ptrs: i64[64];
+    var t1, v1 = bhv_emotional_memory_bank_recall_congruent(&d, &mood, 100, &ptrs);
+    assert_eq(is_ok(t1) + (v1 <= bhv_emotional_memory_bank_len(&d)), 2, "recall_congruent(100): at most len");
+    var t2, v2 = bhv_emotional_memory_bank_recall_congruent(&d, &mood, 0, &ptrs);
+    assert_eq(v2, 0, "recall_congruent(0): none");
+    var before = bhv_emotional_memory_bank_len(&d);
+    bhv_emotional_memory_bank_decay(&d, _bhv_nan());
+    assert_eq(bhv_emotional_memory_bank_len(&d), before, "NaN decay keeps the bank");
+    # Rust's raw string, built in pieces (a Cyrius literal cannot be split across lines).
+    var sb = _md_sb();
+    var mz = "\"mood\":{\"joy\":0,\"arousal\":0,\"dominance\":0,\"trust\":0,\"interest\":0,\"frustration\":0}";
+    _bhv_sb_cstr(sb, "{\"memories\":[{\"tag\":\"a\",");
+    _bhv_sb_cstr(sb, mz);
+    _bhv_sb_cstr(sb, ",\"intensity\":0.5},{\"tag\":\"b\",");
+    _bhv_sb_cstr(sb, mz);
+    var dn = _bhv_sb_cstr(sb, ",\"intensity\":0.5}],\"capacity\":0}");
+    var q: BhvEmotionalMemoryBank;
+    var t3, v3 = bhv_emotional_memory_bank_from_json(load64(sb), bhv_sb_len(sb), &q);
+    assert_eq(is_ok(t3) + (bhv_emotional_memory_bank_len(&q) == 1), 2, "capacity 0 reads as 1, one kept");
+    bhv_emotional_memory_bank_drop(&b);
+    bhv_emotional_memory_bank_drop(&d);
+    bhv_emotional_memory_bank_drop(&q);
+    return 0;
+}
+
+# Cyrius: NaN scores last in recall_congruent (ADR 009 row 14), whatever the NaN's sign; the bank's allocations failing
+# cleanly; clone; a usize::MAX top_n takes every memory.
+fn memory_owned(): i64 {
+    test_group("mood: recall_congruent's NaN rule, failed allocations, clone");
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, 8);
+    var ok: BhvMoodVector;
+    bhv_mood_vector_neutral(&ok);
+    bhv_mood_vector_set(&ok, BHV_EMOTION_JOY, f32_from(0.5));
+    var bad: BhvMoodVector;
+    bhv_mood_vector_neutral(&bad);
+    bad.trust = _bhv_nan();
+    bhv_emotional_memory_bank_record(&b, "n1", 2, &bad, f32_from(0.9));
+    bhv_emotional_memory_bank_record(&b, "good", 4, &ok, f32_from(0.4));
+    var pn: f32 = _bhv_nan();
+    var nn: f32 = -pn;
+    bad.trust = nn;
+    bhv_emotional_memory_bank_record(&b, "n2", 2, &bad, f32_from(0.8));
+    var ptrs: i64[16];
+    var t, v = bhv_emotional_memory_bank_recall_congruent(&b, &ok, 0 - 1, &ptrs);
+    var p0: *BhvEmotionalMemory = _bhv_emotional_memory_at(ptrs[0], 0);
+    var p1: *BhvEmotionalMemory = _bhv_emotional_memory_at(ptrs[1], 0);
+    var p2: *BhvEmotionalMemory = _bhv_emotional_memory_at(ptrs[2], 0);
+    assert_eq(v, 3, "usize::MAX top_n: all three");
+    assert_eq(_md_bytes(p0.tag, p0.tag_len, "good"), 1, "the scored memory first");
+    var last = _md_bytes(p1.tag, p1.tag_len, "n1") + _md_bytes(p2.tag, p2.tag_len, "n2");
+    assert_eq(last, 2, "NaN scores last, in order");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var c: BhvEmotionalMemoryBank;
+    c.capacity = 7;
+    var k = 1;
+    var kept = 0;
+    while (k <= 4) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_emotional_memory_bank_clone(&c, &b);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            bhv_emotional_memory_bank_drop(&c);
+            c.capacity = 7;
+        } elif (c.capacity != 7) {
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(kept, 0, "a failed clone leaves *out untouched");
+    var n0 = bhv_emotional_memory_bank_len(&b);
+    _bhv_alloc_fail_at(1, 1);
+    var e2 = bhv_emotional_memory_bank_record(&b, "new", 3, &ok, f32_from(0.5));
+    var t3, v3 = bhv_emotional_memory_bank_recall_congruent(&b, &ok, 3, &ptrs);
+    _bhv_alloc_disarm();
+    assert_eq(e2, BHV_ERR_OUT_OF_MEMORY, "record: out of memory");
+    assert_eq(bhv_emotional_memory_bank_len(&b), n0, "and the bank unchanged");
+    assert_eq(is_ok(t3) * 10 + v3, BHV_ERR_OUT_OF_MEMORY, "recall_congruent: Err(out of memory)");
+    var sb = _md_sb();
+    var w = bhv_emotional_memory_bank_to_json(sb, &b);
+    var other = 0;
+    k = 1;
+    while (k <= 12) {
+        var q: BhvEmotionalMemoryBank;
+        _bhv_alloc_fail_at(k, 1);
+        var tq, vq = bhv_emotional_memory_bank_from_json(load64(sb), w, &q);
+        _bhv_alloc_disarm();
+        if (is_ok(tq) == 1) {
+            bhv_emotional_memory_bank_drop(&q);
+        } elif (vq != BHV_ERR_OUT_OF_MEMORY && vq != BHV_ERR_DESERIALIZE) {
+            other = other + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "from_json under failures: Ok or an error code");
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    bhv_emotional_memory_bank_drop(&b);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -1591,6 +1963,12 @@ fn main(): i64 {
     history_serde();
     compound_emotions();
     history_ring();
+    contagion();
+    group_moods();
+    damped();
+    memory_bank();
+    memory_audits();
+    memory_owned();
     return assert_summary();
 }
 

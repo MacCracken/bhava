@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 5, the memory bank, contagion and damping** (2026-12-10) — `src/mood.cyr`: `BhvEmotionalMemory` and
+  `BhvEmotionalMemoryBank` (`new`, `default`, `record` with its overwrite and its eviction of the weakest by
+  `total_cmp`, `recall`, `recall_biased`, `recall_congruent`, `decay`, `len`, `is_empty`, `clone`, `drop`, the JSON both
+  ways with the bank's capacity, truncation and sanitized intensities); `BhvContagionParams` (`default`, JSON),
+  `compute_contagion`, `group_mood`, `contagion_from_personality`; `BhvDampedResponse` (`new`, `impulse`, `step` with
+  its sub-steps, `is_settled`, JSON). `src/owned.cyr`: `_bhv_sort_stable_words`, the stable sort on integer keys
+  (`_bhv_total_key`, exact in both tiers), one merge loop with the float sort; `_bhv_alloc_words`; `_bhv_bytes_eq` and
+  `_bhv_own_match`. **ADR 009 row 14, as-built note:** `recall_congruent`'s `sort_by(total_cmp)` puts a NaN score
+  last, since `total_cmp` would place it by a sign bit the hardware picks. 2,995 rows (213,887 in all); 21 more mood
+  tests (294 ported); the fuzz harness reads the bank, a memory, the params and the damped response; 3 more bench
+  twins (17 of mood's 23).
 - **port: M3 part 4, the history and Plutchik's compounds** (2026-12-10) — `src/mood.cyr`: `BhvMoodSnapshot` and
   `bhv_emotional_state_snapshot`; `BhvMoodHistory`, a ring that grows by doubling up to its capacity, with `new`,
   `record`, `clone`, `drop`, `len`, `is_empty`, `get` (`iter`), `snapshots` (the ring's two runs), `average_deviation`,
@@ -154,6 +165,9 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `mood/memory_recall` 2.29 µs → 561 ns (Rust 2.1.0: 58.9): a query that is UTF-8 is compared by its raw bytes,
+  eight at a time (`_bhv_own_match`), where every tag went through the lossy decoder a call per byte; the cause
+  lookups take the same path.
 - `mood/history_deviation_trend` 603 → 276 ns (Rust 2.1.0: 50.9): the history's sums walk the ring with a wrapping
   index instead of a bounds-checked `get` and a division per snapshot.
 - `mood/blend` 45 → 33 ns: one alias-safe loop (dimension k of the result reads only dimension k of each input)

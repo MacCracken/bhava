@@ -1415,6 +1415,53 @@ fn _par_mood_doc(fp, fl): i64 {
         if (r5 < 0) { return r5; }
         return 1;
     }
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::from_json") == 1) {
+        var bk: BhvEmotionalMemoryBank;
+        var ta, va = bhv_emotional_memory_bank_from_json(text, n, &bk);
+        var ra = _par_json_verdict(ta, va);
+        if (ra == 1) {
+            _par_got_i(bk.capacity);
+            _par_got_bank(&bk);
+            bhv_emotional_memory_bank_drop(&bk);
+        }
+        if (ra < 0) { return ra; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EmotionalMemory::from_json") == 1) {
+        var em: BhvEmotionalMemory;
+        var tb, vb = bhv_emotional_memory_from_json(text, n, &em);
+        var rb = _par_json_verdict(tb, vb);
+        if (rb == 1) {
+            _par_got_text(em.tag, em.tag_len);
+            _par_got_mood(_bhv_emotional_memory_mood_at(&em));
+            var ex: f32 = em.intensity;
+            _par_got_g(ex);
+            bhv_emotional_memory_drop(&em);
+        }
+        if (rb < 0) { return rb; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ContagionParams::from_json") == 1) {
+        var cp: BhvContagionParams;
+        var tc, vc = bhv_contagion_params_from_json(text, n, &cp);
+        var rc = _par_json_verdict(tc, vc);
+        if (rc == 1) {
+            var c0: f32 = cp.expressiveness;
+            var c1: f32 = cp.susceptibility;
+            _par_got_g(c0);
+            _par_got_g(c1);
+        }
+        if (rc < 0) { return rc; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DampedResponse::from_json") == 1) {
+        var dr: BhvDampedResponse;
+        var td, vd = bhv_damped_response_from_json(text, n, &dr);
+        var rd = _par_json_verdict(td, vd);
+        if (rd == 1) { _par_got_damped(&dr); }
+        if (rd < 0) { return rd; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "CompoundEmotion::from_json") == 1) {
         var t7, v7 = bhv_compound_emotion_from_json(text, n);
         return _par_unit_read(t7, v7, "CompoundEmotion", _bhv_compound_emotion_names(), BHV_COMPOUND_EMOTION_COUNT);
@@ -1937,9 +1984,254 @@ fn _par_history_one(fp, fl, h: *BhvMoodHistory): i64 {
     return 1;
 }
 
+# Appends a bank's memories in order: the count (`v:`), then each tag (`s:`), mood (`g:`) and intensity (`g:`). 1.
+fn _par_got_bank(b: *BhvEmotionalMemoryBank): i64 {
+    var n = bhv_emotional_memory_bank_len(b);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        var m: *BhvEmotionalMemory = _bhv_memory_bank_at(b, k);
+        _par_got_text(m.tag, m.tag_len);
+        _par_got_mood(_bhv_emotional_memory_mood_at(m));
+        var x: f32 = m.intensity;
+        _par_got_g(x);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads four `g:` tokens from k into the damped response *d. 1; -1.
+fn _par_damped_in(k, d: *BhvDampedResponse): i64 {
+    if (k + 4 > _par_in_n) { return 0 - 1; }
+    var f: *f32 = d;
+    var j = 0;
+    while (j < 4) {
+        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        var x: f32 = _par_in(k + j);
+        f[j] = x;
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Appends the damped response's four fields (`g:`). 1.
+fn _par_got_damped(d: *BhvDampedResponse): i64 {
+    var f: *f32 = d;
+    var j = 0;
+    while (j < 4) {
+        var x: f32 = f[j];
+        _par_got_g(x);
+        j = j + 1;
+    }
+    return 1;
+}
+
+# EmotionalMemoryBank rows: the bank built from the row's records, then the function on it.
+fn _par_bank(fp, fl): i64 {
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, _par_in(0));
+    var nrec = _par_in(1);
+    var k = 2;
+    var r = 1;
+    var j = 0;
+    while (r == 1 && j < nrec) {
+        var tag = _par_in_cstr(k);
+        var mv: BhvMoodVector;
+        if (tag == 0 || _par_mood_in(k + 1, &mv) < 0) {
+            r = 0 - 1;
+        } else {
+            var x: f32 = _par_in(k + 7);
+            if (bhv_emotional_memory_bank_record(&b, tag, strlen(tag), &mv, x) != BHV_ERR_NONE) { r = 0 - 1; }
+        }
+        k = k + 8;
+        j = j + 1;
+    }
+    if (r == 1) { r = _par_bank_one(fp, fl, &b, k); }
+    bhv_emotional_memory_bank_drop(&b);
+    return r;
+}
+
+# A row's result on the bank, its own inputs from token k.
+fn _par_bank_one(fp, fl, b: *BhvEmotionalMemoryBank, k): i64 {
+    var out: BhvMoodVector;
+    var cur: BhvMoodVector;
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::record") == 1) { return _par_got_bank(b); }
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::to_json") == 1) {
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_emotional_memory_bank_to_json(sb, b));
+    }
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::decay") == 1) {
+        var rate: f32 = _par_in(k);
+        bhv_emotional_memory_bank_decay(b, rate);
+        var n = bhv_emotional_memory_bank_len(b);
+        _par_got_seq(n);
+        var j = 0;
+        while (j < n) {
+            var m: *BhvEmotionalMemory = _bhv_memory_bank_at(b, j);
+            _par_got_text(m.tag, m.tag_len);
+            var x: f32 = m.intensity;
+            _par_got_g(x);
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::recall_congruent") == 1) {
+        if (_par_mood_in(k, &cur) < 0) { return 0 - 1; }
+        var ptrs: i64[128];
+        var top = _par_in(k + 6);
+        var t, v = bhv_emotional_memory_bank_recall_congruent(b, &cur, top, &ptrs);
+        if (is_ok(t) == 0) { return 0 - 1; }
+        _par_got_seq(v);
+        var i = 0;
+        while (i < v) {
+            var pm: *BhvEmotionalMemory = _bhv_emotional_memory_at(ptrs[i], 0);
+            _par_got_text(pm.tag, pm.tag_len);
+            i = i + 1;
+        }
+        return 1;
+    }
+    var q = _par_in_cstr(k);
+    if (q == 0) { return 0 - 1; }
+    var found = 0;
+    if (_par_eq(fp, fl, "EmotionalMemoryBank::recall") == 1) {
+        found = bhv_emotional_memory_bank_recall(b, q, strlen(q), &out);
+    } elif (_par_eq(fp, fl, "EmotionalMemoryBank::recall_biased") == 1) {
+        if (_par_mood_in(k + 1, &cur) < 0) { return 0 - 1; }
+        found = bhv_emotional_memory_bank_recall_biased(b, q, strlen(q), &cur, &out);
+    } else {
+        return 0;
+    }
+    if (found == 0) {
+        _par_got_none();
+        return 1;
+    }
+    return _par_got_mood(&out);
+}
+
+# Contagion and damping rows (M3 part 5), and the EmotionalMemory writer.
+fn _par_contagion(fp, fl): i64 {
+    var out: BhvMoodVector;
+    if (_par_eq(fp, fl, "ContagionParams::default") == 1) {
+        var cp: BhvContagionParams;
+        bhv_contagion_params_default(&cp);
+        var e0: f32 = cp.expressiveness;
+        var s0: f32 = cp.susceptibility;
+        _par_got_g(e0);
+        _par_got_g(s0);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ContagionParams::to_json") == 1) {
+        var c2: BhvContagionParams;
+        var x0: f32 = _par_in(0);
+        var x1: f32 = _par_in(1);
+        c2.expressiveness = x0;
+        c2.susceptibility = x1;
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_contagion_params_to_json(sb, &c2));
+    }
+    if (_par_eq(fp, fl, "compute_contagion") == 1) {
+        var sm: BhvMoodVector;
+        if (_par_in_n != 11 || _par_mood_in(0, &sm) < 0) { return 0 - 1; }
+        var sp: BhvContagionParams;
+        var rp: BhvContagionParams;
+        var a0: f32 = _par_in(6);
+        var a1: f32 = _par_in(7);
+        var a2: f32 = _par_in(8);
+        var a3: f32 = _par_in(9);
+        var aff: f32 = _par_in(10);
+        sp.expressiveness = a0;
+        sp.susceptibility = a1;
+        rp.expressiveness = a2;
+        rp.susceptibility = a3;
+        bhv_compute_contagion(&out, &sm, &sp, &rp, aff);
+        return _par_got_mood(&out);
+    }
+    if (_par_eq(fp, fl, "group_mood") == 1) {
+        var n = _par_in(0);
+        var vecs: f32[64];
+        var ptrs: i64[8];
+        if (n > 8 || _par_in_n != 1 + 6 * n) { return 0 - 1; }
+        var k = 0;
+        while (k < n) {
+            var vp: *BhvMoodVector = _bhv_mood_vector_at(&vecs, k);
+            if (_par_mood_in(1 + 6 * k, vp) < 0) { return 0 - 1; }
+            ptrs[k] = vp;
+            k = k + 1;
+        }
+        bhv_group_mood(&out, &ptrs, n);
+        return _par_got_mood(&out);
+    }
+    if (_par_eq(fp, fl, "contagion_from_personality") == 1) {
+        var pp: BhvPersonalityProfile;
+        if (_par_profile_in(0, &pp) < 0) { return 0 - 1; }
+        var cq: BhvContagionParams;
+        bhv_contagion_from_personality(&cq, &pp);
+        bhv_personality_profile_drop(&pp);
+        var q0: f32 = cq.expressiveness;
+        var q1: f32 = cq.susceptibility;
+        _par_got_g(q0);
+        _par_got_g(q1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EmotionalMemory::to_json") == 1) {
+        var tag = _par_in_cstr(0);
+        var em: BhvEmotionalMemory;
+        if (tag == 0 || _par_mood_in(1, _bhv_emotional_memory_mood_at(&em)) < 0) { return 0 - 1; }
+        em.tag = tag;
+        em.tag_len = strlen(tag);
+        var ex: f32 = _par_in(7);
+        em.intensity = ex;
+        var tb = _par_tx();
+        return _par_got_sb(tb, bhv_emotional_memory_to_json(tb, &em));
+    }
+    var d: BhvDampedResponse;
+    if (_par_eq(fp, fl, "DampedResponse::new") == 1) {
+        var z: f32 = _par_in(0);
+        var w: f32 = _par_in(1);
+        bhv_damped_response_new(&d, z, w);
+        return _par_got_damped(&d);
+    }
+    if (_par_damped_in(0, &d) < 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "DampedResponse::to_json") == 1) {
+        var db = _par_tx();
+        return _par_got_sb(db, bhv_damped_response_to_json(db, &d));
+    }
+    if (_par_eq(fp, fl, "DampedResponse::step_n") == 1) {
+        var dt: f32 = _par_in(5);
+        var s = 0;
+        while (s < _par_in(4)) {
+            bhv_damped_response_step(&d, dt);
+            s = s + 1;
+        }
+        return _par_got_damped(&d);
+    }
+    var y: f32 = _par_in(4);
+    if (_par_eq(fp, fl, "DampedResponse::step") == 1) {
+        bhv_damped_response_step(&d, y);
+        return _par_got_damped(&d);
+    }
+    if (_par_eq(fp, fl, "DampedResponse::impulse") == 1) {
+        bhv_damped_response_impulse(&d, y);
+        return _par_got_damped(&d);
+    }
+    if (_par_eq(fp, fl, "DampedResponse::is_settled") == 1) {
+        _par_got_i(bhv_damped_response_is_settled(&d, y));
+        return 1;
+    }
+    return 0;
+}
+
 # `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
 fn _par_mood(fp, fl): i64 {
     var doc = _par_sig("s");
+    if (_par_starts(fp, fl, "EmotionalMemoryBank::") == 1 && doc == 0) { return _par_bank(fp, fl); }
+    var part5 = _par_starts(fp, fl, "ContagionParams::") + _par_starts(fp, fl, "DampedResponse::");
+    part5 = part5 + _par_eq(fp, fl, "compute_contagion") + _par_eq(fp, fl, "group_mood");
+    part5 = part5 + _par_eq(fp, fl, "contagion_from_personality") + _par_eq(fp, fl, "EmotionalMemory::to_json");
+    var p5doc = _par_eq(fp, fl, "ContagionParams::from_json") + _par_eq(fp, fl, "DampedResponse::from_json");
+    if (part5 == 1 && p5doc == 0) {
+        return _par_contagion(fp, fl);
+    }
     if (_par_starts(fp, fl, "EmotionalState::") == 1 && doc == 0) { return _par_es(fp, fl); }
     var hist = _par_starts(fp, fl, "MoodHistory::") + _par_starts(fp, fl, "MoodSnapshot::");
     if ((hist == 1 && doc == 0) || _par_eq(fp, fl, "detect_compound_emotions") == 1) { return _par_history(fp, fl); }

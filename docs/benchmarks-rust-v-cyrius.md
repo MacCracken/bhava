@@ -172,11 +172,16 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/compose_mood_prompt` | 277 | — | — |
 | `mood/mood_tone_guide` | 1.08 | — | — |
 | `mood/action_tendency` | 6.58 | — | — |
-| `mood/contagion` | 11.0 | — | — |
+| `mood/contagion` | 11.0 | 145 | — |
 | `mood/compound_emotions` | 26.6 | 24 | — |
-| `mood/damped_step` | 8.70 | — | — |
-| `mood/memory_recall` | 58.9 | — | — |
+| `mood/damped_step` | 8.70 | 48 | — |
+| `mood/memory_recall` | 58.9 | 561 | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+
+*M3 part 5 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF (another project's suites ran on the
+host meanwhile): `contagion` is six `set` calls on the clamped strength; `damped_step` restores the response each call
+where criterion rebuilds it outside the timing; `memory_recall` finds "tag_25" among 50 memories by length and raw
+bytes (2.29 µs through the lossy decoder per tag), then scales the mood.*
 
 *M3 part 4 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: `snapshot` is `classify` and
 `deviation` (55 and 35 ns) and the copies; `history_record` takes a snapshot and records it into 99 of 100, the newest

@@ -2730,6 +2730,7 @@ def mood_rows():
     mood_trigger_rows(m, emos)
     mood_state_rows(m, emos, states)
     mood_history_rows(m, emos, states)
+    mood_memory_rows(m, emos)
     return m
 
 
@@ -3421,6 +3422,379 @@ def mood_history_rows(m, emos, states):
             out = compounds(v, t_)
             m.row("detect_compound_emotions", "A", [T32.tok(x) for x in v] + [T32.tok(t_)],
                   [g.v(len(out))] + [x for c, val in out for x in (g.e("CompoundEmotion", c), T32.tok(val))])
+
+
+# ── mood: memory.rs, contagion.rs, damping.rs (M3 part 5) ──
+
+def total_key32(x):
+    """`f32::total_cmp`'s key (core's: the bits as i32, the magnitude bits flipped when negative): −NaN < −∞ < … < −0
+    < +0 < … < +∞ < +NaN."""
+    b = T32.bits(x)
+    s = b - (1 << 32) if b & 0x80000000 else b
+    return s ^ 0x7FFFFFFF if s < 0 else s
+
+
+def sanitize_intensity(x):
+    """`sanitize_intensity` (mood/memory.rs:56): NaN to 0.0, else `clamp(0.0, 1.0)`."""
+    return 0.0 if x != x else rclamp(x, 0.0, 1.0)
+
+
+def bank_record(mems, cap, tag, mood, x):
+    """`record` (mood/memory.rs:73): the intensity sanitized; a memory of the same tag (the bytes read lossily) takes
+    the mood and intensity; else, while the bank is at `capacity.max(1)`, the weakest by `total_cmp` (the first of
+    equals) is swap-removed, and the memory pushed. A memory is [tag (str), mood, intensity]."""
+    x = sanitize_intensity(x)
+    tag = text_ref.from_utf8_lossy(tag)
+    for m_ in mems:
+        if m_[0] == tag:
+            m_[1], m_[2] = list(mood), x
+            return
+    while len(mems) >= max(cap, 1):
+        w = min(range(len(mems)), key=lambda i: (total_key32(mems[i][2]), i))
+        mems[w] = mems[-1]
+        mems.pop()
+    mems.append([tag, list(mood), x])
+
+
+def bank_find(mems, tag):
+    tag = text_ref.from_utf8_lossy(tag)
+    return next((m_ for m_ in mems if m_[0] == tag), None)
+
+
+def scaled_mood(mood, k):
+    """The mood with each dimension `set` to `get * k` (one binary32 product, then set's clamp and NaN refusal)."""
+    out = list(mood)
+    for e in range(6):
+        out = mood_set(out, e, T32.rnd(out[e] * k))
+    return out
+
+
+def mood_cosine(a, b):
+    """`mood_cosine` (mood/memory.rs:200): dot and both squared magnitudes accumulated from 0.0 with `+=`; 0.0 when
+    `sqrt(mag_a) * sqrt(mag_b)` is below f32::EPSILON (or NaN fails no test: it divides), else dot over it."""
+    R = T32.rnd
+    dot = ma = mb = 0.0
+    for x, y in zip(a, b):
+        dot = R(dot + R(x * y))
+        ma = R(ma + R(x * x))
+        mb = R(mb + R(y * y))
+    denom = R(rsqrt(T32, ma) * rsqrt(T32, mb))
+    if denom < F32_EPSILON:
+        return 0.0
+    return R(dot / denom)
+
+
+def bank_congruent(mems, cur, n):
+    """`recall_congruent` (mood/memory.rs:148): empty for top_n 0; else each memory scored `cosine * intensity`, a
+    stable sort by `total_cmp` descending, the first top_n. A NaN score (a NaN or infinite mood) goes last, in its
+    original order: `total_cmp` places a NaN by its sign, which Rust leaves unspecified for an arithmetic NaN and the
+    hardware decides (ADR 009 row 14's rule, extended at M3 part 5). Their indices."""
+    if n == 0:
+        return []
+    scored = [(i, T32.rnd(mood_cosine(cur, m_[1]) * m_[2])) for i, m_ in enumerate(mems)]
+    scored.sort(key=lambda s: (s[1] != s[1], 0 if s[1] != s[1] else -total_key32(s[1])))
+    return [i for i, _ in scored[:n]]
+
+
+def bank_biased(mems, tag, cur):
+    """`recall_biased` (mood/memory.rs:178): the memory's mood scaled by `(intensity * (1.0 + clamp(cos, -1, 1) *
+    0.5)).clamp(0.0, 1.0)`."""
+    m_ = bank_find(mems, tag)
+    if m_ is None:
+        return None
+    R = T32.rnd
+    amp = R(1.0 + R(rclamp(mood_cosine(cur, m_[1]), -1.0, 1.0) * 0.5))
+    return scaled_mood(m_[1], rclamp(R(m_[2] * amp), 0.0, 1.0))
+
+
+def bank_decay(mems, rate):
+    """`decay` (mood/memory.rs:124): a NaN rate changes nothing; else each intensity times `1.0 - rate.clamp(0, 1)`,
+    the memories left above 0.01 kept in order."""
+    if rate != rate:
+        return mems
+    R = T32.rnd
+    k = R(1.0 - rclamp(rate, 0.0, 1.0))
+    out = []
+    for m_ in mems:
+        x = R(m_[2] * k)
+        if x > lit32("0.01"):
+            out.append([m_[0], m_[1], x])
+    return out
+
+
+def memory_json(m_):
+    return ('{"tag":' + json_ref.serde_string(m_[0]) + ',"mood":' + mood_json(m_[1]) + ',"intensity":'
+            + json_ref.f32_text(T32.bits(m_[2])) + "}")
+
+
+def bank_json(mems, cap):
+    return '{"memories":[' + ",".join(memory_json(m_) for m_ in mems) + '],"capacity":' + str(cap) + "}"
+
+
+def json_memory_value(v):
+    """An EmotionalMemory from a parsed value: `tag` a string, `mood` as MoodVector reads it, `intensity` a number
+    (the nearest binary32, unsanitized: the bank's `From` sanitizes)."""
+    tag, mood, x = json_struct_value(v, ["tag", "mood", "intensity"])
+    if not isinstance(tag, str) or not (isinstance(x, tuple) and x[0] == "num"):
+        raise JsonRefused("a field of another type")
+    return [tag, json_mood_value(mood), g.from_bits32(nearest_bits(x[1], 32))]
+
+
+def json_bank(b):
+    """serde's reading of an EmotionalMemoryBank (`serde(from = "EmotionalMemoryBankRaw")`, mood/memory.rs:38): both
+    fields required, then `capacity.max(1)`, the memories past it truncated (the first kept) and each intensity
+    sanitized. (memories, capacity), or JsonRefused."""
+    mems, cap = json_struct_value(json_doc(b), ["memories", "capacity"])
+    if not isinstance(mems, list):
+        raise JsonRefused("memories that are no array")
+    out = [json_memory_value(x) for x in mems]
+    if not (isinstance(cap, tuple) and cap[0] == "num" and re.fullmatch(r"(0|[1-9][0-9]*)", cap[1])):
+        raise JsonRefused("a capacity that is no unsigned integer")
+    c = int(cap[1])
+    if c >= U64:
+        raise JsonRefused("a capacity past usize")
+    c = max(c, 1)
+    out = out[:c]
+    for m_ in out:
+        m_[2] = sanitize_intensity(m_[2])
+    return out, c
+
+
+def contagion(sender, sp, rp, aff):
+    """`compute_contagion` (mood/contagion.rs:56): the params' NaN to 0 and clamped to [0, 1], the affinity's NaN to 0
+    and clamped to [-1, 1]; `strength = e * s * |affinity|`, the sign of affinity >= 0.0 (−0.0 counts as +); each
+    dimension `set` to `sender * strength * sign`."""
+    R = T32.rnd
+
+    def unit(x):
+        return 0.0 if x != x else rclamp(x, 0.0, 1.0)
+    a = 0.0 if aff != aff else rclamp(aff, -1.0, 1.0)
+    strength = R(R(unit(sp[0]) * unit(rp[1])) * rabs(T32, a))
+    sign = 1.0 if a >= 0.0 else -1.0
+    out = [0.0] * 6
+    for e in range(6):
+        out = mood_set(out, e, R(R(sender[e] * strength) * sign))
+    return out
+
+
+def group_mood(members):
+    """`group_mood` (mood/contagion.rs:80): neutral for none; else each dimension summed from 0.0 with `+=` in order,
+    unclamped, then `set` to the sum over the count."""
+    if not members:
+        return [0.0] * 6
+    R = T32.rnd
+    s = [0.0] * 6
+    for mv in members:
+        for e in range(6):
+            s[e] = R(s[e] + mv[e])
+    out = [0.0] * 6
+    n = R(float(len(members)))
+    for e in range(6):
+        out = mood_set(out, e, R(s[e] / n))
+    return out
+
+
+def contagion_from_profile(lv, kinds):
+    """`contagion_from_personality` (mood/contagion.rs:27): `(warmth * 0.4 + confidence * 0.3 + 0.5)` and
+    `(empathy * 0.5 - skepticism * 0.3 + 0.5)`, each clamped to [0, 1]."""
+    R = T32.rnd
+
+    def n(k):
+        return level_norm(lv[kinds.index(k)])
+    ex = R(R(R(n("Warmth") * lit32("0.4")) + R(n("Confidence") * lit32("0.3"))) + 0.5)
+    su = R(R(R(n("Empathy") * 0.5) - R(n("Skepticism") * lit32("0.3"))) + 0.5)
+    return [rclamp(ex, 0.0, 1.0), rclamp(su, 0.0, 1.0)]
+
+
+def damp_new(z, w):
+    """`DampedResponse::new(zeta, omega)` (mood/damping.rs:27): at rest, each parameter `max(0.01)` (a NaN gives 0.01)."""
+    return [0.0, 0.0, rmax(z, lit32("0.01")), rmax(w, lit32("0.01"))]
+
+
+def damp_step(st, dt):
+    """`step(dt)` (mood/damping.rs:52): nothing for a dt that is no finite positive; zeta and omega `clamp_or`ed at use
+    to [0.01, 100] and [0.01, 1000] (NaN 1.0); one semi-implicit Euler step when dt <= h_max = 0.5 / (omega *
+    zeta.max(1.0)), else `ceil(dt / h_max)` clamped to [1, 1024] sub-steps of `(dt / steps).min(h_max)`; each step's
+    acceleration `-2.0 * zeta * omega * v - omega * omega * p`, then `v += a * h`, `p += v * h`."""
+    p, v, z, w = st
+    if dt != dt or math.isinf(dt) or dt <= 0.0:
+        return list(st)
+    R = T32.rnd
+    zeta = rclamp_or(z, lit32("0.01"), 100.0, 1.0)
+    omega = rclamp_or(w, lit32("0.01"), 1000.0, 1.0)
+    h_max = R(0.5 / R(omega * rmax(zeta, 1.0)))
+
+    def once(p, v, h):
+        a = R(R(R(R(-2.0 * zeta) * omega) * v) - R(R(omega * omega) * p))
+        v = R(v + R(a * h))
+        return R(p + R(v * h)), v
+    if dt <= h_max:
+        p, v = once(p, v, dt)
+        return [p, v, z, w]
+    q = R(dt / h_max)
+    c = q if math.isinf(q) else float(math.ceil(q))
+    steps = int(rclamp(c, 1.0, 1024.0))
+    h = rmin(R(dt / R(float(steps))), h_max)
+    for _ in range(steps):
+        p, v = once(p, v, h)
+    return [p, v, z, w]
+
+
+def damp_json(st):
+    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x))
+                          for k, x in zip(["position", "velocity", "zeta", "omega"], st)) + "}"
+
+
+def mood_memory_rows(m, emos):
+    """memory.rs, contagion.rs, damping.rs: the bank after a run of records at every kind of capacity (its contents),
+    then `recall`, `recall_biased`, `recall_congruent` and `decay` on it (a bank's tokens: its capacity's word, the
+    record count, then each record's tag `s:`, mood `g:` and intensity `g:`), the JSON both ways; ContagionParams'
+    default and JSON, `compute_contagion`, `group_mood`, `contagion_from_personality`; DampedResponse's `new`,
+    `impulse`, `step` (one call, and runs of up to 500 calls), `is_settled` and JSON."""
+    rng = Rng(SEED + 1900)
+    R = T32.rnd
+    kinds = enum_variants("traits/kind", "TraitKind")
+    tags = [b"a", b"b", b"c", b"party", b"home", b"x\xffy", "é".encode(), b""]
+    caps = [1, 2, 3, 5, 64, 0, U64 - 1, 4]
+    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.9, 0.8, 0.1, 0.0099999, 0.01, 1.5, -0.25)]
+    vs = mood_vectors(rng, 40)
+    for k in range(120):
+        cap = caps[k % len(caps)]
+        recs = []
+        for _ in range(rng.int(0, 10)):
+            x = xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.4 else R(rng.uniform(0.0, 1.0))
+            recs.append((tags[rng.int(0, len(tags) - 1)], vs[rng.int(0, len(vs) - 1)], x))
+        mems = []
+        for tg, mv, x in recs:
+            bank_record(mems, cap, tg, mv, x)
+        ins = [g.i(word(cap)), g.i(len(recs))] + [t for tg, mv, x in recs
+                                                  for t in [g.sb(tg)] + [T32.tok(y) for y in mv] + [T32.tok(x)]]
+
+        def mtoks(ms):
+            return [g.v(len(ms))] + [t for m_ in ms for t in [g.s(m_[0])] + [T32.tok(y) for y in m_[1]]
+                                     + [T32.tok(m_[2])]]
+        m.row("EmotionalMemoryBank::record", "A", ins, mtoks(mems))
+        q = tags[k % len(tags)]
+        r = bank_find(mems, q)
+        m.row("EmotionalMemoryBank::recall", "A", ins + [g.sb(q)],
+              [g.NONE] if r is None else [T32.tok(y) for y in scaled_mood(r[1], r[2])])
+        cur = vs[(k * 3) % len(vs)]
+        rb = bank_biased(mems, q, cur)
+        m.row("EmotionalMemoryBank::recall_biased", "A", ins + [g.sb(q)] + [T32.tok(y) for y in cur],
+              [g.NONE] if rb is None else [T32.tok(y) for y in rb])
+        top = [0, 1, 3, 100, U64 - 1][k % 5]
+        idx = bank_congruent(mems, cur, top)
+        m.row("EmotionalMemoryBank::recall_congruent", "A", ins + [T32.tok(y) for y in cur] + [g.i(word(top))],
+              [g.v(len(idx))] + [g.s(mems[i][0]) for i in idx])
+        rate = xs[k % len(xs)] if k % 2 else R(rng.uniform(0.0, 1.0))
+        m.row("EmotionalMemoryBank::decay", "A", ins + [T32.tok(rate)],
+              [g.v(len(d)) for d in [bank_decay(mems, rate)]] + [t for m_ in bank_decay(mems, rate)
+                                                                  for t in (g.s(m_[0]), T32.tok(m_[2]))])
+        if k < 30:
+            m.row("EmotionalMemoryBank::to_json", "A", ins, [g.s(bank_json(mems, max(cap, 1)))],
+                  "EmotionalMemoryBank::new(capacity), then record")
+    docs = []
+    for k in range(10):
+        mems = [[text_ref.from_utf8_lossy(tags[(k + j) % 7]), vs[(k + j) % len(vs)],
+                 R(rng.uniform(-0.5, 1.5))] for j in range(k % 5)]
+        mems = [x for i, x in enumerate(mems) if x[0] not in [y[0] for y in mems[:i]]]
+        fin = [x for x in mems if all(y == y and not math.isinf(y) for y in x[1])]
+        docs.append(bank_json(fin, caps[k % len(caps)] if caps[k % len(caps)] else 0))
+    one = memory_json(["a", [0.5, 0, 0, 0, 0, 0], 0.5])
+    docs += ['{"memories":[' + one + "," + one.replace('"a"', '"b"') + '],"capacity":0}',
+             '{"capacity":1,"memories":[' + one + "," + one.replace('"a"', '"b"') + "]}",
+             '{"memories":[' + one.replace("0.5}", "7.5}") + '],"capacity":3}',
+             '{"memories":[' + one.replace("0.5}", "-2}") + '],"capacity":3}',
+             '{"memories":[' + one.replace("0.5}", "1e39}") + '],"capacity":3}', '[[' + one + '],2]',
+             '{"memories":[],"capacity":18446744073709551615}', '{"memories":[],"capacity":-1}', '{"memories":[]}',
+             '{"memories":null,"capacity":1}', '{"memories":[{}],"capacity":1}',
+             '{"memories":[' + one.replace('"tag":"a"', '"tag":1') + '],"capacity":1}', "{}", "[]", "null", ""]
+    for d in docs:
+        try:
+            mems, cap = json_bank(d.encode())
+            out = [g.i(word(cap)), g.v(len(mems))] + [t for m_ in mems for t in [g.s(m_[0])]
+                                                      + [T32.tok(y) for y in m_[1]] + [T32.tok(m_[2])]]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("EmotionalMemoryBank::from_json", "A", [g.s(d)], out)
+    for d in [one, '{"mood":[0,0,0,0,0,0],"tag":"t","intensity":5}', '["t",[0,0,0,0,0,0],0.25]', '{"tag":"t"}',
+              '{"tag":"t","mood":{},"intensity":1}']:
+        try:
+            m_ = json_memory_value(json_doc(d.encode()))
+            out = [g.s(m_[0])] + [T32.tok(y) for y in m_[1]] + [T32.tok(m_[2])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("EmotionalMemory::from_json", "A", [g.s(d)], out)
+    for k in range(6):
+        mm = [text_ref.from_utf8_lossy(tags[k]), vs[k], xs[k]]
+        m.row("EmotionalMemory::to_json", "A", [g.sb(tags[k])] + [T32.tok(y) for y in vs[k]] + [T32.tok(xs[k])],
+              [g.s(memory_json(mm))])
+    m.row("ContagionParams::default", "A", [], [T32.tok(0.5), T32.tok(0.5)])
+    ps = list(T32.specials()) + [R(x) for x in (0.7, 0.6, 0.8, -0.5, 1.5, 0.3)]
+    affs = list(T32.specials()) + [R(x) for x in (0.7, -0.5, 10.0, -10.0, 0.25, -0.0)]
+    for k, sv in enumerate(vs):
+        for aff in affs[k % 3::3]:
+            sp = [ps[(k + 1) % len(ps)], ps[(k * 5) % len(ps)]]
+            rp = [ps[(k * 7) % len(ps)], ps[(k + 3) % len(ps)]]
+            m.row("compute_contagion", "A", [T32.tok(y) for y in sv + sp + rp] + [T32.tok(aff)],
+                  [T32.tok(y) for y in contagion(sv, sp, rp, aff)])
+    for k in range(60):
+        mem = [vs[rng.int(0, len(vs) - 1)] for _ in range(k % 7)]
+        m.row("group_mood", "A", [g.i(len(mem))] + [T32.tok(y) for mv in mem for y in mv],
+              [T32.tok(y) for y in group_mood(mem)])
+    for k in range(40):
+        lv = [rng.int(0, 4) for _ in kinds]
+        m.row("contagion_from_personality", "A", [g.s("p")] + [g.i(x) for x in lv],
+              [T32.tok(y) for y in contagion_from_profile(lv, kinds)])
+    for k in range(8):
+        sp = [ps[k], ps[k + 3]]
+        m.row("ContagionParams::to_json", "A", [T32.tok(y) for y in sp],
+              [g.s('{"expressiveness":' + json_ref.f32_text(T32.bits(sp[0])) + ',"susceptibility":'
+                   + json_ref.f32_text(T32.bits(sp[1])) + "}")])
+    for d in ['{"expressiveness":0.7,"susceptibility":0.0}', '[0.5,0.25]', '{"susceptibility":1,"expressiveness":-2}',
+              '{"expressiveness":0.7}', '{"expressiveness":null,"susceptibility":1}', "{}"]:
+        try:
+            out = [g.gbits(b) for b in json_struct_f64(d.encode(), ["expressiveness", "susceptibility"], 32)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ContagionParams::from_json", "A", [g.s(d)], out)
+    zs = list(T32.specials()) + [R(x) for x in (0.3, 0.5, 1.0, 2.0, 0.7, 1.5, 0.005, 150.0, 2000.0)]
+    for z in zs:
+        for w in zs[::3]:
+            m.row("DampedResponse::new", "A", [T32.tok(z), T32.tok(w)], [T32.tok(y) for y in damp_new(z, w)])
+    dts = list(T32.specials()) + [R(x) for x in (0.05, 0.016, 1.0, 0.5, 10.0, 1e6, 3e38, 0.001, 0.25)]
+    for k in range(200):
+        st = [R(rng.uniform(-2, 2)), R(rng.uniform(-5, 5)), zs[k % len(zs)], zs[(k * 7) % len(zs)]]
+        if k % 9 == 0:
+            st[rng.int(0, 1)] = xs[rng.int(0, len(xs) - 1)]
+        dt = dts[k % len(dts)] if k % 2 else R(rng.uniform(0.0, 2.0))
+        m.row("DampedResponse::step", "A", [T32.tok(y) for y in st] + [T32.tok(dt)],
+              [T32.tok(y) for y in damp_step(st, dt)])
+        f = R(rng.uniform(-2, 2))
+        m.row("DampedResponse::impulse", "A", [T32.tok(y) for y in st] + [T32.tok(f)],
+              [T32.tok(y) for y in [st[0], R(st[1] + f), st[2], st[3]]])
+        th = [R(0.05), R(1e-3), 0.0, INF, NAN][k % 5]
+        m.row("DampedResponse::is_settled", "A", [T32.tok(y) for y in st] + [T32.tok(th)],
+              [g.b(rabs(T32, st[0]) < th and rabs(T32, st[1]) < th)])
+        if k < 12:
+            m.row("DampedResponse::to_json", "A", [T32.tok(y) for y in st], [g.s(damp_json(st))])
+    for k in range(40):
+        st = damp_new([R(0.3), R(2.0), R(1.0), R(0.5)][k % 4], [R(2.0), R(1.0), R(10.0), R(1.5)][k % 4])
+        st[1] = R(st[1] + R(rng.uniform(0.5, 1.5)))
+        n = [10, 100, 500, 50][k % 4]
+        dt = [R(0.05), R(1.0), R(0.016), R(0.2)][k % 4]
+        s2 = list(st)
+        for _ in range(n):
+            s2 = damp_step(s2, dt)
+        m.row("DampedResponse::step_n", "A", [T32.tok(y) for y in st] + [g.i(n), T32.tok(dt)],
+              [T32.tok(y) for y in s2], "step(dt) n times")
+    for d in ['{"position":0.0,"velocity":0.0,"zeta":0.7,"omega":1.5}', '[1,2,3,4]', '{"position":1}',
+              '{"omega":1,"zeta":2,"velocity":3,"position":4}', "{}"]:
+        try:
+            out = [g.gbits(b) for b in json_struct_f64(d.encode(), ["position", "velocity", "zeta", "omega"], 32)]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("DampedResponse::from_json", "A", [g.s(d)], out)
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

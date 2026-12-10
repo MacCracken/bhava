@@ -73,6 +73,13 @@ fn _bhv_alloc(bytes): i64 {
     return p;
 }
 
+# A block of n words from _bhv_alloc, as a word pointer, or 0 when it can't be had (or n is past what a block may hold).
+#must_use
+fn _bhv_alloc_words(n): *i64 {
+    if (n < 0 || n > _BHV_ARR_MAX_BYTES / 8) { return 0; }
+    return _bhv_alloc(n * 8);
+}
+
 # Gives a block from _bhv_alloc back to the freelist; 0 is ignored. Returns 0.
 fn _bhv_free(p): i64 {
     if (p == 0) { return 0; }
@@ -292,6 +299,33 @@ fn _bhv_own_free(q): i64 {
     return _bhv_free(q);
 }
 
+# 1 when the n bytes at p and at q are the same (n >= 0), compared eight at a time while eight remain, else 0.
+#must_use
+fn _bhv_bytes_eq(p, q, n): i64 {
+    var i = 0;
+    while (i + 8 <= n) {
+        if (load64(p + i) != load64(q + i)) { return 0; }
+        i = i + 8;
+    }
+    while (i < n) {
+        if (load8(p + i) != load8(q + i)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+# _bhv_own_eq for a search, the query's validity found once (`valid`, _bhv_utf8_ok of the n bytes at p): a query that
+# is UTF-8 is its own lossy reading, so its raw bytes decide (`mood/memory_recall` 2.29 µs → see
+# docs/benchmarks-rust-v-cyrius.md); an ill-formed one takes _bhv_own_eq. 1 or 0.
+#must_use
+fn _bhv_own_match(p, n, valid, q, m): i64 {
+    if (valid == 1) {
+        if (n != m) { return 0; }
+        return _bhv_bytes_eq(p, q, n);
+    }
+    return _bhv_own_eq(p, n, q, m);
+}
+
 # 1 when the n bytes at p, read as `String::from_utf8_lossy` reads them, are the m bytes of UTF-8 at q (an owned text),
 # else 0: Rust's `String == String` of a caller's text and an owned one, without making the copy. Each ill-formed
 # subpart of p compares as U+FFFD's three bytes.
@@ -435,6 +469,40 @@ fn _bhv_sort_before(x: f64, y: f64, descending): i64 {
 # (n > 1 only; a call at a size the pool has seen allocates nothing).
 #must_use
 fn _bhv_sort_stable(idx: *i64, n, keys: *f64, descending): i64 {
+    return _bhv_sort_merge(idx, n, keys, 0, descending);
+}
+
+# _bhv_sort_stable on integer keys, `words[idx[k]]`, compared as i64: the stable sort of 2.1.0's one `sort_by` on
+# `total_cmp` (mood/memory.rs:167), whose keys are `_bhv_total_key` / `_bhv64_total_key`, exact in both tiers (a
+# binary64 holds a binary32's total key but not a binary64's). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with idx
+# untouched.
+#must_use
+fn _bhv_sort_stable_words(idx: *i64, n, words: *i64, descending): i64 {
+    return _bhv_sort_merge(idx, n, 0, words, descending);
+}
+
+# 1 when record a's key sorts strictly before record b's: the integer keys `words` when it is no null pointer, else the
+# float keys by _bhv_sort_before.
+#must_use
+fn _bhv_sort_key_before(keys: *f64, words: *i64, a, b, descending): i64 {
+    if (words != 0) {
+        var x = words[a];
+        var y = words[b];
+        if (descending == 1) {
+            if (x > y) { return 1; }
+            return 0;
+        }
+        if (x < y) { return 1; }
+        return 0;
+    }
+    var kx: f64 = keys[a];
+    var ky: f64 = keys[b];
+    return _bhv_sort_before(kx, ky, descending);
+}
+
+# The merge sort behind both: float keys, or integer keys when `words` is no null pointer.
+#must_use
+fn _bhv_sort_merge(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
     if (n <= 1) { return BHV_ERR_NONE; }
     var buf, slot = _bhv_scratch_take(n * 8);
     if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
@@ -456,9 +524,9 @@ fn _bhv_sort_stable(idx: *i64, n, keys: *f64, descending): i64 {
                 if (i >= mid) {
                     take_right = 1;
                 } elif (j < hi) {
-                    var kr: f64 = keys[load64(src + 8 * j)];
-                    var kl: f64 = keys[load64(src + 8 * i)];
-                    if (_bhv_sort_before(kr, kl, descending) == 1) { take_right = 1; }
+                    var rj = load64(src + 8 * j);
+                    var li = load64(src + 8 * i);
+                    if (_bhv_sort_key_before(keys, words, rj, li, descending) == 1) { take_right = 1; }
                 }
                 if (take_right == 1) {
                     store64(dst + 8 * k, load64(src + 8 * j));
