@@ -292,6 +292,29 @@ fn _bhv_own_free(q): i64 {
     return _bhv_free(q);
 }
 
+# 1 when the n bytes at p, read as `String::from_utf8_lossy` reads them, are the m bytes of UTF-8 at q (an owned text),
+# else 0: Rust's `String == String` of a caller's text and an owned one, without making the copy. Each ill-formed
+# subpart of p compares as U+FFFD's three bytes.
+#must_use
+fn _bhv_own_eq(p, n, q, m): i64 {
+    var cpw[8];
+    var i = 0;
+    var j = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            if (j + 3 > m || load8(q + j) != 239 || load8(q + j + 1) != 191 || load8(q + j + 2) != 189) { return 0; }
+            j = j + 3;
+        } else {
+            if (j + k > m || memeq(p + i, q + j, k) == 0) { return 0; }
+            j = j + k;
+        }
+        i = i + k;
+    }
+    if (j != m) { return 0; }
+    return 1;
+}
+
 # ── the work-table pool (sharira's, after kimiya's ADR 0007) ──
 #
 # The scratch a call needs (the stable sort's merge buffer, below) comes from a pool of 8 grow-only

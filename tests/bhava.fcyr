@@ -12,8 +12,8 @@
 # once dropped; part 3: the profile's Markdown reader, whose every profile must hold a trimmed name, a trimmed
 # description or none, and 15 members, and read back the same from its own to_markdown; and the OceanScores reader.
 # M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN; part 2: the
-# MoodTrigger reader, whose accepted trigger must read back from its own text. Sentiment text joins at M4 and the store
-# at M9.
+# MoodTrigger reader, whose accepted trigger must read back from its own text; part 3: the EmotionalState and
+# ActiveCause readers. Sentiment text joins at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -47,6 +47,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds7 = "{\"mood\":{\"joy\":0.5,\"arousal\":0,\"dominance\":0,\"trust\":0,\"interest\":0,\"frustration\":0},\"baseline\":[0,0,0,0,0,0],\"decay_half_life_secs\":300.0,\"last_updated\":\"2026-12-10T12:00:00.5Z\",\"active_causes\":[{\"id\":\"c\",\"emotions\":[\"Joy\"]}]}\0";  #skip-lint
 var _fz_seeds6 = "{\"joy\":7.5,\"arousal\":-3.0,\"dominance\":0.25,\"trust\":0,\"interest\":1e39,\"frustration\":-0}\0{\"name\":\"praised\",\"responses\":[[\"Joy\",0.4],[{\"Trust\":null},0.1]]}\0";  #skip-lint
 var _fz_seeds5 = "# Bot\n\nA bot\n\n## Traits\n\n| Trait | Level | Name |\n|---|---|---|\n| humor | highest | c |\n| warmth | low | x |\n\0{\"openness\":0.5,\"conscientiousness\":-0.3,\"extraversion\":0.7,\"agreeableness\":0.2,\"neuroticism\":-0.4}\0";  #skip-lint
 var _fz_md_hdr[3];
@@ -204,6 +205,84 @@ fn fuzz_main(data, len): i64 {
     return 0;
 }
 
+# The EmotionalState and ActiveCause readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err;
+# an accepted state's vectors in [-1, 1] (sanitized), its causes' ids UTF-8 and emotions members, and its own text
+# read back to the same state (a non-finite half-life excepted: serde_json writes it as `null`, which the reader
+# refuses).
+fn fz_state(data, len): i64 {
+    var c: BhvActiveCause;
+    c.id = 7;
+    var t1, v1 = bhv_active_cause_from_json(data, len, &c);
+    if (is_ok(t1) == 0) {
+        if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (c.id != 7) { fz_fail("a refused read changed *out"); }
+    } else {
+        bhv_active_cause_drop(&c);
+    }
+    var s: BhvEmotionalState;
+    var mark: f64 = 7.0;
+    s.decay_half_life_secs = mark;
+    var t2, v2 = bhv_emotional_state_from_json(data, len, &s);
+    if (is_ok(t2) == 0) {
+        if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        var h: f64 = s.decay_half_life_secs;
+        if (_bhv64_total_key(h) != _bhv64_total_key(mark)) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var pm: *f32 = _bhv_emotional_state_mood_at(&s);
+    var pb: *f32 = _bhv_emotional_state_baseline_at(&s);
+    var k = 0;
+    while (k < 6) {
+        var x: f32 = pm[k];
+        var y: f32 = pb[k];
+        if (_bhv_is_nan(x) == 1 || x < lo || x > hi || _bhv_is_nan(y) == 1 || y < lo || y > hi) {
+            fz_fail("an accepted state's vector holds a value past [-1, 1]");
+        }
+        k = k + 1;
+    }
+    var nc = bhv_emotional_state_cause_count(&s);
+    k = 0;
+    while (k < nc) {
+        var cc: *BhvActiveCause = bhv_emotional_state_cause(&s, k);
+        if (_bhv_utf8_ok(cc.id, cc.id_len) == 0) { fz_fail("an accepted cause's id is not UTF-8"); }
+        var j = 0;
+        while (j < bhv_active_cause_emotion_count(cc)) {
+            if (bhv_emotion_str(bhv_active_cause_emotion(cc, j)) == 0) { fz_fail("an accepted cause holds no member"); }
+            j = j + 1;
+        }
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var w = bhv_emotional_state_to_json(sb, &s);
+    var hl: f64 = s.decay_half_life_secs;
+    if (w > 4096) {
+        fz_fail("a state's text outgrew the harness's buffer");
+    } elif (_bhv64_is_nan(hl) == 0 && hl - hl == 0.0) {
+        var q: BhvEmotionalState;
+        var t3, v3 = bhv_emotional_state_from_json(&_fz_md, w, &q);
+        if (is_ok(t3) == 0) {
+            fz_fail("a state's own text does not read back");
+        } else {
+            var pq: *f32 = _bhv_emotional_state_mood_at(&q);
+            var same = bhv_time_eq(_bhv_emotional_state_last_updated_at(&q), _bhv_emotional_state_last_updated_at(&s));
+            if (bhv_emotional_state_cause_count(&q) != nc) { same = 0; }
+            k = 0;
+            while (k < 6) {
+                var a: f32 = pm[k];
+                var b: f32 = pq[k];
+                if (_bhv_total_key(a) != _bhv_total_key(b)) { same = 0; }
+                k = k + 1;
+            }
+            if (same == 0) { fz_fail("a state reads back changed"); }
+            bhv_emotional_state_drop(&q);
+        }
+    }
+    bhv_emotional_state_drop(&s);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -265,6 +344,7 @@ fn fz_mood(data, len): i64 {
         return 0;
     }
     fz_trigger(data, len);
+    fz_state(data, len);
     var lo: f32 = f32_from(-1.0);
     var hi: f32 = f32_from(1.0);
     var f: *f32 = &m;
@@ -341,10 +421,13 @@ fn fz_markdown(data, len): i64 {
 }
 
 # Copies seed k (of the six NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
-# 2 in _fz_seeds5, then 2 in _fz_seeds6) into _fz_in; returns its length.
+# 2 in _fz_seeds5, 2 in _fz_seeds6, then 1 in _fz_seeds7) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 18) {
+    if (k >= 20) {
+        p = _fz_seeds7;
+        k = k - 20;
+    } elif (k >= 18) {
         p = _fz_seeds6;
         k = k - 18;
     } elif (k >= 16) {
@@ -385,7 +468,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(20));
+            n = fz_seed(fz_below(21));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);

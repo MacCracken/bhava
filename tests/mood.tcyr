@@ -46,6 +46,12 @@ fn _md_near(a: f32, b: f32, tol: f32): i64 {
     return 0;
 }
 
+# 1 when a < b (f32's `<`).
+fn _md_lt(a: f32, b: f32): i64 {
+    if (a < b) { return 1; }
+    return 0;
+}
+
 # 1 when a and b are the same f32, bit for bit.
 fn _md_is(a: f32, b: f32): i64 {
     if (_bhv_total_key(a) == _bhv_total_key(b)) { return 1; }
@@ -512,6 +518,642 @@ fn mood_trigger_owned(): i64 {
     return 0;
 }
 
+# ── EmotionalState (part 3) ──
+
+# *out = t plus us microseconds (us >= 0), chrono's `t + Duration::microseconds(us)` for a time with nanos below 10^9.
+fn _md_plus_us(out: *BhvTime, t: *BhvTime, us): i64 {
+    var ns = t.nanos + (us % 1000000) * 1000;
+    out.secs = t.secs + us / 1000000 + ns / 1000000000;
+    out.nanos = ns % 1000000000;
+    return 0;
+}
+
+# 1 when a <= b as instants.
+fn _md_time_le(a: *BhvTime, b: *BhvTime): i64 {
+    if (a.secs < b.secs) { return 1; }
+    if (a.secs == b.secs && a.nanos <= b.nanos) { return 1; }
+    return 0;
+}
+
+# 1 when the two states' moods are the same bits and their last_updated the same instant.
+fn _md_same_state(a: *BhvEmotionalState, b: *BhvEmotionalState): i64 {
+    var pa: *f32 = _bhv_emotional_state_mood_at(a);
+    var pb: *f32 = _bhv_emotional_state_mood_at(b);
+    var k = 0;
+    while (k < 6) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        if (_md_is(x, y) == 0) { return 0; }
+        k = k + 1;
+    }
+    return bhv_time_eq(_bhv_emotional_state_last_updated_at(a), _bhv_emotional_state_last_updated_at(b));
+}
+
+# The state's mood dimension e.
+fn _md_es_get(s: *BhvEmotionalState, e): i64 {  # f32
+    var x: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(s), e);
+    return x;
+}
+
+# rust src/mood/tests.rs: test_emotional_state_new, test_stimulate, test_invalid_decay_rate
+# rust src/mood/tests.rs: test_emotional_state_default, test_emotional_state_with_baseline
+# rust src/mood/tests.rs: test_set_decay_half_life_valid, audit_decay_half_life_rejects_nan
+fn state_basics(): i64 {
+    test_group("mood: test_emotional_state_new, _default, _with_baseline, test_stimulate, the half-life");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero: f32 = f32_from(0.0);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var d0: f32 = bhv_emotional_state_deviation(&s);
+    assert_eq(_md_near(d0, zero, eps), 1, "new: deviation 0");
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.5));
+    var j: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    var d1: f32 = bhv_emotional_state_deviation(&s);
+    assert_eq(_md_lt(zero, j) + _md_lt(zero, d1), 2, "stimulate: joy and deviation above 0");
+    var e1, v1 = bhv_emotional_state_set_decay_half_life(&s, -1.0, 0);
+    var e2, v2 = bhv_emotional_state_set_decay_half_life(&s, 0.0, 0);
+    var e3, v3 = bhv_emotional_state_set_decay_half_life(&s, 60.0, 0);
+    assert_eq(is_ok(e1) + is_ok(e2), 0, "-1.0 and 0.0 are refused");
+    assert_eq(v1, BHV_ERR_INVALID_DECAY_RATE, "as InvalidDecayRate");
+    assert_eq(is_ok(e3), 1, "60.0 is taken");
+    var hl: f64 = s.decay_half_life_secs;
+    var sixty: f64 = 60.0;
+    assert_eq(_bhv64_total_key(hl), _bhv64_total_key(sixty), "the half-life is 60");
+    var nan: f64 = _bhv64_nan();
+    var er: BhvError;
+    var e4, v4 = bhv_emotional_state_set_decay_half_life(&s, nan, &er);
+    assert_eq(is_ok(e4), 0, "NaN is refused");
+    assert_eq(er.code, BHV_ERR_INVALID_DECAY_RATE, "the error record names InvalidDecayRate");
+    var inf: f64 = BHV64_CORE_INFINITY;
+    var e5, v5 = bhv_emotional_state_set_decay_half_life(&s, inf, 0);
+    assert_eq(is_ok(e5), 1, "+inf is taken (no decay)");
+    var df: BhvEmotionalState;
+    bhv_emotional_state_default(&df);
+    var d2: f32 = bhv_emotional_state_deviation(&df);
+    var h3: f64 = df.decay_half_life_secs;
+    var three: f64 = 300.0;
+    assert_eq(_md_near(d2, zero, eps), 1, "default: deviation 0");
+    assert_eq(_bhv64_total_key(h3), _bhv64_total_key(three), "default: half-life 300");
+    var b: BhvMoodVector;
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_set(&b, BHV_EMOTION_JOY, f32_from(0.5));
+    var w: BhvEmotionalState;
+    bhv_emotional_state_with_baseline(&w, &b);
+    var wj: f32 = _md_es_get(&w, BHV_EMOTION_JOY);
+    var wb: *BhvMoodVector = _bhv_emotional_state_baseline_at(&w);
+    var bj: f32 = wb.joy;
+    var d3: f32 = bhv_emotional_state_deviation(&w);
+    assert_eq(_md_near(wj, f32_from(0.5), eps) + _md_near(bj, f32_from(0.5), eps), 2, "with_baseline: both 0.5");
+    assert_eq(_md_near(d3, zero, eps), 1, "with_baseline: deviation 0");
+    bhv_emotional_state_drop(&s);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_apply_decay_no_time, test_apply_decay_toward_baseline, test_apply_decay_negative_elapsed
+# rust src/mood/tests.rs: test_deviation_with_baseline, audit_apply_decay_ignores_invalid_deserialized_half_life
+# rust src/mood/tests.rs: audit_apply_decay_sub_millisecond_precision
+# rust tests/integration.rs: test_decay_reduces_deviation
+fn state_decay(): i64 {
+    test_group("mood: test_apply_decay_*, test_deviation_with_baseline, the audits on decay");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero: f32 = f32_from(0.0);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.8));
+    var before: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    var last: BhvTime;
+    var lp: *BhvTime = _bhv_emotional_state_last_updated_at(&s);
+    last.secs = lp.secs;
+    last.nanos = lp.nanos;
+    bhv_emotional_state_apply_decay(&s, &last);
+    var after: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    assert_eq(_md_near(after, before, eps), 1, "zero elapsed: no decay");
+    var past: BhvTime;
+    past.secs = last.secs - 300;
+    past.nanos = last.nanos;
+    bhv_emotional_state_apply_decay(&s, &past);
+    after = _md_es_get(&s, BHV_EMOTION_JOY);
+    assert_eq(_md_near(after, before, eps), 1, "negative elapsed: no decay");
+    assert_eq(bhv_time_eq(lp, &last), 1, "and the clock is not rewound");
+    var b: BhvMoodVector;
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_set(&b, BHV_EMOTION_JOY, f32_from(0.3));
+    var w: BhvEmotionalState;
+    bhv_emotional_state_with_baseline(&w, &b);
+    var d0: f32 = bhv_emotional_state_deviation(&w);
+    assert_eq(_md_near(d0, zero, eps), 1, "at the baseline, deviation 0");
+    bhv_emotional_state_stimulate(&w, BHV_EMOTION_JOY, f32_from(0.5));
+    var d1: f32 = bhv_emotional_state_deviation(&w);
+    assert_eq(_md_lt(zero, d1), 1, "stimulated, deviation above 0");
+    var wl: *BhvTime = _bhv_emotional_state_last_updated_at(&w);
+    var hour: BhvTime;
+    hour.secs = wl.secs + 3600;
+    hour.nanos = wl.nanos;
+    bhv_emotional_state_apply_decay(&w, &hour);
+    var wj: f32 = _md_es_get(&w, BHV_EMOTION_JOY);
+    assert_eq(_md_near(wj, f32_from(0.3), f32_from(0.05)), 1, "an hour on, joy near the baseline's 0.3");
+    var v: BhvEmotionalState;
+    bhv_emotional_state_new(&v);
+    bhv_mood_vector_set(_bhv_emotional_state_mood_at(&v), BHV_EMOTION_JOY, f32_from(0.8));
+    var vz: f64 = 0.0;
+    v.decay_half_life_secs = vz;
+    var vl: *BhvTime = _bhv_emotional_state_last_updated_at(&v);
+    var later: BhvTime;
+    later.secs = vl.secs + 60;
+    later.nanos = vl.nanos;
+    bhv_emotional_state_apply_decay(&v, &later);
+    var vj: f32 = _md_es_get(&v, BHV_EMOTION_JOY);
+    assert_eq(_md_near(vj, f32_from(0.8), eps), 1, "a 0.0 half-life (deserialized): no decay");
+    var vn: f64 = _bhv64_nan();
+    v.decay_half_life_secs = vn;
+    bhv_emotional_state_apply_decay(&v, &later);
+    vj = _md_es_get(&v, BHV_EMOTION_JOY);
+    assert_eq(_md_near(vj, f32_from(0.8), eps), 1, "a NaN half-life: no decay");
+    var a: BhvEmotionalState;
+    bhv_emotional_state_new(&a);
+    var hl1: f64 = 1.0;
+    var ea, va = bhv_emotional_state_set_decay_half_life(&a, hl1, 0);
+    bhv_mood_vector_set(_bhv_emotional_state_mood_at(&a), BHV_EMOTION_JOY, f32_from(1.0));
+    var start: BhvTime;
+    bhv_time_now(&start);
+    var al: *BhvTime = _bhv_emotional_state_last_updated_at(&a);
+    al.secs = start.secs;
+    al.nanos = start.nanos;
+    var c: BhvEmotionalState;
+    bhv_emotional_state_clone(&c, &a);
+    var t: BhvTime;
+    var i = 1;
+    while (i <= 1000) {
+        _md_plus_us(&t, &start, 1500 * i);
+        bhv_emotional_state_apply_decay(&a, &t);
+        i = i + 1;
+    }
+    _md_plus_us(&t, &start, 1500000);
+    bhv_emotional_state_apply_decay(&c, &t);
+    var aj: f32 = _md_es_get(&a, BHV_EMOTION_JOY);
+    var cj: f32 = _md_es_get(&c, BHV_EMOTION_JOY);
+    assert_eq(_md_near(aj, cj, f32_from(0.001)), 1, "1000 steps of 1.5 ms decay as one of 1.5 s");
+    var two: BhvEmotionalState;
+    bhv_emotional_state_new(&two);
+    bhv_emotional_state_stimulate(&two, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_emotional_state_stimulate(&two, BHV_EMOTION_FRUSTRATION, f32_from(0.6));
+    var dv0: f32 = bhv_emotional_state_deviation(&two);
+    var tl: *BhvTime = _bhv_emotional_state_last_updated_at(&two);
+    var ten: BhvTime;
+    ten.secs = tl.secs + 600;
+    ten.nanos = tl.nanos;
+    bhv_emotional_state_apply_decay(&two, &ten);
+    var dv1: f32 = bhv_emotional_state_deviation(&two);
+    assert_eq(_md_lt(dv1, dv0), 1, "integration: decay lowers the deviation");
+    return 0;
+}
+
+# rust src/mood/tests.rs: audit_stimulate_at_applies_owed_decay_first
+# rust src/mood/tests.rs: audit_stimulate_at_past_time_does_not_rewind_clock
+# rust src/mood/tests.rs: audit_apply_trigger_at_uses_supplied_clock
+# rust tests/integration.rs: test_multiple_stimulations_accumulate, test_opposing_stimulations_cancel
+fn state_clocks(): i64 {
+    test_group("mood: the _at clocks' audits, stimulations accumulate and cancel");
+    var t0: BhvTime;
+    bhv_time_now(&t0);
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var e1, v1 = bhv_emotional_state_set_decay_half_life(&s, 60.0, 0);
+    var sl: *BhvTime = _bhv_emotional_state_last_updated_at(&s);
+    sl.secs = t0.secs;
+    sl.nanos = t0.nanos;
+    bhv_emotional_state_stimulate_at(&s, BHV_EMOTION_JOY, f32_from(0.8), &t0);
+    var t1: BhvTime;
+    t1.secs = t0.secs + 3600;
+    t1.nanos = t0.nanos;
+    bhv_emotional_state_stimulate_at(&s, BHV_EMOTION_JOY, f32_from(0.1), &t1);
+    var j: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(0.1), f32_from(0.001)), 1, "the owed decay lands before the new 0.1");
+    assert_eq(bhv_time_eq(sl, &t1), 1, "last_updated is the supplied time");
+    var p: BhvEmotionalState;
+    bhv_emotional_state_new(&p);
+    var pl: *BhvTime = _bhv_emotional_state_last_updated_at(&p);
+    pl.secs = t0.secs;
+    pl.nanos = t0.nanos;
+    var back: BhvTime;
+    back.secs = t0.secs - 30;
+    back.nanos = t0.nanos;
+    bhv_emotional_state_stimulate_at(&p, BHV_EMOTION_JOY, f32_from(0.3), &back);
+    var pj: f32 = _md_es_get(&p, BHV_EMOTION_JOY);
+    assert_eq(bhv_time_eq(pl, &t0), 1, "a past time does not rewind the clock");
+    assert_eq(_md_near(pj, f32_from(0.3), BHV_CORE_EPSILON), 1, "and the stimulus lands");
+    var q: BhvEmotionalState;
+    bhv_emotional_state_new(&q);
+    var ql: *BhvTime = _bhv_emotional_state_last_updated_at(&q);
+    ql.secs = t0.secs;
+    ql.nanos = t0.nanos;
+    var five: BhvTime;
+    five.secs = t0.secs + 5;
+    five.nanos = t0.nanos;
+    var tr: BhvMoodTrigger;
+    bhv_trigger_praised(&tr);
+    bhv_emotional_state_apply_trigger_at(&q, &tr, &five);
+    var qj: f32 = _md_es_get(&q, BHV_EMOTION_JOY);
+    assert_eq(bhv_time_eq(ql, &five) + _md_lt(f32_from(0.0), qj), 2, "apply_trigger_at uses the supplied clock");
+    var m: BhvEmotionalState;
+    bhv_emotional_state_new(&m);
+    bhv_emotional_state_stimulate(&m, BHV_EMOTION_JOY, f32_from(0.3));
+    bhv_emotional_state_stimulate(&m, BHV_EMOTION_JOY, f32_from(0.3));
+    bhv_emotional_state_stimulate(&m, BHV_EMOTION_JOY, f32_from(0.3));
+    var mj: f32 = _md_es_get(&m, BHV_EMOTION_JOY);
+    assert_eq(_md_lt(f32_from(0.8), mj), 1, "three stimuli of 0.3: joy above 0.8");
+    var o: BhvEmotionalState;
+    bhv_emotional_state_new(&o);
+    bhv_emotional_state_stimulate(&o, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_state_stimulate(&o, BHV_EMOTION_JOY, f32_from(-0.5));
+    var oj: f32 = _md_es_get(&o, BHV_EMOTION_JOY);
+    var ao: f32 = _bhv_abs(oj);
+    assert_eq(_md_lt(ao, f32_from(0.01)), 1, "+0.5 then -0.5: joy near 0");
+    bhv_mood_trigger_drop(&tr);
+    return 0;
+}
+
+# Cyrius (ADR 014 Time 6): each wall-clock form called between clock reads t0 and t1. new, with_baseline and default
+# set last_updated in [t0, t1] and every other field as Rust's; stimulate and apply_trigger, on a state with a positive
+# half-life (+inf included) and last_updated a second before t0, set it to some t in [t0, t1] and equal their `_at`
+# forms run at that t on a copy; with a NaN or non-positive half-life, last_updated stays and the `_at` form at any t
+# agrees.
+fn state_wall_clock(): i64 {
+    test_group("mood: the wall-clock forms, by structure (ADR 014 Time 6)");
+    var t0: BhvTime;
+    var t1: BhvTime;
+    var s: BhvEmotionalState;
+    bhv_time_now(&t0);
+    bhv_emotional_state_new(&s);
+    bhv_time_now(&t1);
+    var sl: *BhvTime = _bhv_emotional_state_last_updated_at(&s);
+    assert_eq(_md_time_le(&t0, sl) + _md_time_le(sl, &t1), 2, "new: last_updated in [t0, t1]");
+    var hl: f64 = s.decay_half_life_secs;
+    var three: f64 = 300.0;
+    var d: f32 = bhv_emotional_state_deviation(&s);
+    var it: f32 = bhv_mood_vector_intensity(_bhv_emotional_state_mood_at(&s));
+    var zero: f32 = f32_from(0.0);
+    var ok = _md_is(d, zero) + _md_is(it, zero) + bhv_emotional_state_cause_count(&s);
+    assert_eq(ok + (_bhv64_total_key(hl) == _bhv64_total_key(three)), 3, "new: neutral, 300 s, no causes");
+    var b: BhvMoodVector;
+    bhv_mood_vector_neutral(&b);
+    bhv_mood_vector_set(&b, BHV_EMOTION_TRUST, f32_from(-0.25));
+    var w: BhvEmotionalState;
+    bhv_time_now(&t0);
+    bhv_emotional_state_with_baseline(&w, &b);
+    bhv_time_now(&t1);
+    var wl: *BhvTime = _bhv_emotional_state_last_updated_at(&w);
+    assert_eq(_md_time_le(&t0, wl) + _md_time_le(wl, &t1), 2, "with_baseline: last_updated in [t0, t1]");
+    var wm: *BhvMoodVector = _bhv_emotional_state_mood_at(&w);
+    var wb: *BhvMoodVector = _bhv_emotional_state_baseline_at(&w);
+    var wt: f32 = wm.trust;
+    var bt: f32 = wb.trust;
+    assert_eq(_md_is(wt, f32_from(-0.25)) + _md_is(bt, f32_from(-0.25)), 2, "with_baseline: mood and baseline b");
+    var df: BhvEmotionalState;
+    bhv_time_now(&t0);
+    bhv_emotional_state_default(&df);
+    bhv_time_now(&t1);
+    var dl: *BhvTime = _bhv_emotional_state_last_updated_at(&df);
+    assert_eq(_md_time_le(&t0, dl) + _md_time_le(dl, &t1), 2, "default: last_updated in [t0, t1]");
+    var bad = 0;
+    var round = 0;
+    while (round < 6) {
+        var a: BhvEmotionalState;
+        bhv_emotional_state_new(&a);
+        bhv_mood_vector_set(_bhv_emotional_state_mood_at(&a), BHV_EMOTION_JOY, f32_from(0.6));
+        var h: f64 = 30.0;
+        if (round == 1) { h = BHV64_CORE_INFINITY; }
+        if (round == 2) { h = _bhv64_nan(); }
+        if (round == 3) { h = 0.0; }
+        if (round == 4) { h = -5.0; }
+        a.decay_half_life_secs = h;
+        var al: *BhvTime = _bhv_emotional_state_last_updated_at(&a);
+        al.secs = al.secs - 1;
+        var old: BhvTime;
+        old.secs = al.secs;
+        old.nanos = al.nanos;
+        var c: BhvEmotionalState;
+        bhv_emotional_state_clone(&c, &a);
+        var tr: BhvMoodTrigger;
+        bhv_trigger_threatened(&tr);
+        bhv_time_now(&t0);
+        if (round == 5) {
+            bhv_emotional_state_apply_trigger(&a, &tr);
+        } else {
+            bhv_emotional_state_stimulate(&a, BHV_EMOTION_JOY, f32_from(0.2));
+        }
+        bhv_time_now(&t1);
+        var at: BhvTime;
+        if (round >= 2 && round <= 4) {
+            # No decay: last_updated stays, and the _at form at any t agrees.
+            if (bhv_time_eq(al, &old) == 0) { bad = bad + 1; }
+            at.secs = t1.secs + 99;
+            at.nanos = 0;
+        } else {
+            if (_md_time_le(&t0, al) + _md_time_le(al, &t1) != 2) { bad = bad + 1; }
+            at.secs = al.secs;
+            at.nanos = al.nanos;
+        }
+        if (round == 5) {
+            bhv_emotional_state_apply_trigger_at(&c, &tr, &at);
+        } else {
+            bhv_emotional_state_stimulate_at(&c, BHV_EMOTION_JOY, f32_from(0.2), &at);
+        }
+        if (round >= 2 && round <= 4) {
+            # The `_at` form at another t leaves the clock as it was too.
+            if (bhv_time_eq(_bhv_emotional_state_last_updated_at(&c), &old) == 0) { bad = bad + 1; }
+        }
+        if (_md_same_state(&a, &c) == 0) { bad = bad + 1; }
+        bhv_mood_trigger_drop(&tr);
+        round = round + 1;
+    }
+    assert_eq(bad, 0, "stimulate and apply_trigger equal their _at forms at the time they read");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_classify_calm, test_classify_euphoric, test_classify_frustrated, test_classify_guarded
+# rust src/mood/tests.rs: test_classify_curious, test_classify_agitated, test_classify_melancholy
+# rust src/mood/tests.rs: test_classify_assertive, test_classify_overwhelmed, test_classify_trusting
+# rust src/mood/tests.rs: test_classify_disengaged, test_classify_content
+fn state_classify(): i64 {
+    test_group("mood: test_classify_*");
+    var bad = 0;
+    var es: i64[16];
+    var xs: f32[16];
+    var want: i64[16];
+    es[0] = BHV_EMOTION_JOY;
+    xs[0] = 0.8;
+    want[0] = BHV_MOOD_STATE_EUPHORIC;
+    es[1] = BHV_EMOTION_FRUSTRATION;
+    xs[1] = 0.7;
+    want[1] = BHV_MOOD_STATE_FRUSTRATED;
+    es[2] = BHV_EMOTION_TRUST;
+    xs[2] = -0.6;
+    want[2] = BHV_MOOD_STATE_GUARDED;
+    es[3] = BHV_EMOTION_INTEREST;
+    xs[3] = 0.5;
+    want[3] = BHV_MOOD_STATE_CURIOUS;
+    es[4] = BHV_EMOTION_AROUSAL;
+    xs[4] = 0.6;
+    want[4] = BHV_MOOD_STATE_AGITATED;
+    es[5] = BHV_EMOTION_JOY;
+    xs[5] = -0.5;
+    want[5] = BHV_MOOD_STATE_MELANCHOLY;
+    es[6] = BHV_EMOTION_DOMINANCE;
+    xs[6] = 0.6;
+    want[6] = BHV_MOOD_STATE_ASSERTIVE;
+    es[7] = BHV_EMOTION_DOMINANCE;
+    xs[7] = -0.6;
+    want[7] = BHV_MOOD_STATE_OVERWHELMED;
+    es[8] = BHV_EMOTION_TRUST;
+    xs[8] = 0.5;
+    want[8] = BHV_MOOD_STATE_TRUSTING;
+    es[9] = BHV_EMOTION_INTEREST;
+    xs[9] = -0.5;
+    want[9] = BHV_MOOD_STATE_DISENGAGED;
+    es[10] = BHV_EMOTION_JOY;
+    xs[10] = 0.3;
+    want[10] = BHV_MOOD_STATE_CONTENT;
+    var k = 0;
+    while (k < 11) {
+        var s: BhvEmotionalState;
+        bhv_emotional_state_new(&s);
+        var x: f32 = xs[k];
+        bhv_emotional_state_stimulate(&s, es[k], x);
+        if (bhv_emotional_state_classify(&s) != want[k]) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "each stimulus classifies as Rust's tests say");
+    var c: BhvEmotionalState;
+    bhv_emotional_state_new(&c);
+    assert_eq(bhv_emotional_state_classify(&c), BHV_MOOD_STATE_CALM, "new: Calm");
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_apply_trigger, test_trigger_criticized, test_trigger_surprised, test_trigger_threatened
+# rust src/mood/tests.rs: test_trigger_empty_responses, test_trigger_multiple_same_emotion
+fn state_triggers(): i64 {
+    test_group("mood: test_apply_trigger, the presets on a state, empty and repeated responses");
+    var zero: f32 = f32_from(0.0);
+    var t: BhvMoodTrigger;
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_trigger_praised(&t);
+    bhv_emotional_state_apply_trigger(&s, &t);
+    var ok = _md_lt(zero, _md_es_get(&s, BHV_EMOTION_JOY)) + _md_lt(zero, _md_es_get(&s, BHV_EMOTION_DOMINANCE));
+    assert_eq(ok + _md_lt(zero, _md_es_get(&s, BHV_EMOTION_TRUST)), 3, "praised: joy, dominance, trust up");
+    bhv_mood_trigger_drop(&t);
+    bhv_emotional_state_new(&s);
+    bhv_trigger_criticized(&t);
+    bhv_emotional_state_apply_trigger(&s, &t);
+    ok = _md_lt(_md_es_get(&s, BHV_EMOTION_JOY), zero) + _md_lt(zero, _md_es_get(&s, BHV_EMOTION_FRUSTRATION));
+    assert_eq(ok, 2, "criticized: joy down, frustration up");
+    bhv_mood_trigger_drop(&t);
+    bhv_emotional_state_new(&s);
+    bhv_trigger_surprised(&t);
+    bhv_emotional_state_apply_trigger(&s, &t);
+    ok = _md_lt(zero, _md_es_get(&s, BHV_EMOTION_AROUSAL)) + _md_lt(zero, _md_es_get(&s, BHV_EMOTION_INTEREST));
+    assert_eq(ok, 2, "surprised: arousal and interest up");
+    bhv_mood_trigger_drop(&t);
+    bhv_emotional_state_new(&s);
+    bhv_trigger_threatened(&t);
+    bhv_emotional_state_apply_trigger(&s, &t);
+    ok = _md_lt(_md_es_get(&s, BHV_EMOTION_TRUST), zero) + _md_lt(_md_es_get(&s, BHV_EMOTION_DOMINANCE), zero);
+    assert_eq(ok, 2, "threatened: trust and dominance down");
+    bhv_mood_trigger_drop(&t);
+    bhv_emotional_state_new(&s);
+    bhv_mood_trigger_new(&t, "empty", 5);
+    bhv_emotional_state_apply_trigger(&s, &t);
+    var d: f32 = bhv_emotional_state_deviation(&s);
+    assert_eq(_md_near(d, zero, BHV_CORE_EPSILON), 1, "an empty trigger changes nothing");
+    bhv_mood_trigger_drop(&t);
+    bhv_emotional_state_new(&s);
+    bhv_mood_trigger_new(&t, "double", 6);
+    bhv_mood_trigger_respond(&t, BHV_EMOTION_JOY, f32_from(0.3));
+    bhv_mood_trigger_respond(&t, BHV_EMOTION_JOY, f32_from(0.3));
+    bhv_emotional_state_apply_trigger(&s, &t);
+    var j: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    assert_eq(_md_near(j, f32_from(0.6), f32_from(0.01)), 1, "two responses of 0.3: joy 0.6");
+    bhv_mood_trigger_drop(&t);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_active_cause, test_resolve_cause, audit_active_causes_dedupe_and_cap
+fn state_causes(): i64 {
+    test_group("mood: test_active_cause, test_resolve_cause, audit_active_causes_dedupe_and_cap");
+    var es: i64[8];
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    es[0] = BHV_EMOTION_FRUSTRATION;
+    es[1] = BHV_EMOTION_AROUSAL;
+    bhv_emotional_state_add_active_cause(&s, "threat", 6, &es, 2);
+    var fr = bhv_emotional_state_is_cause_active(&s, BHV_EMOTION_FRUSTRATION);
+    assert_eq(fr - bhv_emotional_state_is_cause_active(&s, BHV_EMOTION_JOY), 1, "Frustration held, Joy not");
+    var r: BhvEmotionalState;
+    bhv_emotional_state_new(&r);
+    bhv_emotional_state_add_active_cause(&r, "threat", 6, &es, 1);
+    assert_eq(bhv_emotional_state_resolve_cause(&r, "threat", 6), 1, "resolve: found");
+    assert_eq(bhv_emotional_state_is_cause_active(&r, BHV_EMOTION_FRUSTRATION), 0, "and released");
+    assert_eq(bhv_emotional_state_resolve_cause(&r, "threat", 6), 0, "a second resolve finds none");
+    var a: BhvEmotionalState;
+    bhv_emotional_state_new(&a);
+    es[0] = BHV_EMOTION_AROUSAL;
+    es[1] = BHV_EMOTION_AROUSAL;
+    var k = 0;
+    while (k < 100) {
+        bhv_emotional_state_add_active_cause(&a, "threat", 6, &es, 2);
+        k = k + 1;
+    }
+    var c0: *BhvActiveCause = bhv_emotional_state_cause(&a, 0);
+    assert_eq(bhv_emotional_state_cause_count(&a), 1, "100 adds of one id: one cause");
+    var one = bhv_active_cause_emotion_count(c0) == 1;
+    assert_eq(one + (bhv_active_cause_emotion(c0, 0) == BHV_EMOTION_AROUSAL), 2, "holding Arousal once");
+    es[0] = BHV_EMOTION_TRUST;
+    bhv_emotional_state_add_active_cause(&a, "threat", 6, &es, 1);
+    c0 = bhv_emotional_state_cause(&a, 0);
+    assert_eq(bhv_active_cause_emotion_count(c0), 2, "a new emotion merges in");
+    es[0] = BHV_EMOTION_JOY;
+    var name: u8[16];
+    var i = 0;
+    while (i < BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES + 10) {
+        store8(&name, 99);
+        store8(&name + 1, 48 + i / 10);
+        store8(&name + 2, 48 + i % 10);
+        bhv_emotional_state_add_active_cause(&a, &name, 3, &es, 1);
+        i = i + 1;
+    }
+    assert_eq(bhv_emotional_state_cause_count(&a), BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES, "capped at 64");
+    var first: *BhvActiveCause = bhv_emotional_state_cause(&a, 0);
+    assert_eq(_md_bytes(first.id, first.id_len, "c10"), 1, "the oldest evicted first: threat, c00 … c09");
+    bhv_emotional_state_drop(&s);
+    bhv_emotional_state_drop(&r);
+    bhv_emotional_state_drop(&a);
+    return 0;
+}
+
+# rust src/mood/tests.rs: test_emotional_state_serde
+# rust tests/integration.rs: test_emotional_state_serde_roundtrip
+fn state_serde(): i64 {
+    test_group("mood: test_emotional_state_serde, the integration round trip");
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_FRUSTRATION, f32_from(-0.3));
+    var es: i64[4];
+    es[0] = BHV_EMOTION_TRUST;
+    bhv_emotional_state_add_active_cause(&s, "c", 1, &es, 1);
+    var sb = _md_sb();
+    var n = bhv_emotional_state_to_json(sb, &s);
+    var r: BhvEmotionalState;
+    var t, v = bhv_emotional_state_from_json(load64(sb), n, &r);
+    assert_eq(is_ok(t), 1, "it reads back");
+    var hundredth: f32 = f32_from(0.01);
+    var sj: f32 = _md_es_get(&s, BHV_EMOTION_JOY);
+    var rj: f32 = _md_es_get(&r, BHV_EMOTION_JOY);
+    var sf: f32 = _md_es_get(&s, BHV_EMOTION_FRUSTRATION);
+    var rf: f32 = _md_es_get(&r, BHV_EMOTION_FRUSTRATION);
+    assert_eq(_md_near(rj, sj, hundredth) + _md_near(rf, sf, hundredth), 2, "joy and frustration");
+    var h1: f64 = s.decay_half_life_secs;
+    var h2: f64 = r.decay_half_life_secs;
+    assert_eq(_bhv64_total_key(h1), _bhv64_total_key(h2), "the half-life");
+    assert_eq(_md_same_state(&s, &r), 1, "Cyrius: the same bits and instant");
+    assert_eq(bhv_emotional_state_is_cause_active(&r, BHV_EMOTION_TRUST), 1, "and the cause");
+    var i: BhvEmotionalState;
+    bhv_emotional_state_new(&i);
+    bhv_emotional_state_stimulate(&i, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_emotional_state_stimulate(&i, BHV_EMOTION_TRUST, f32_from(-0.3));
+    sb = _md_sb();
+    n = bhv_emotional_state_to_json(sb, &i);
+    var ri: BhvEmotionalState;
+    var t2, v2 = bhv_emotional_state_from_json(load64(sb), n, &ri);
+    var it: f32 = _md_es_get(&i, BHV_EMOTION_TRUST);
+    var rt: f32 = _md_es_get(&ri, BHV_EMOTION_TRUST);
+    assert_eq(is_ok(t2) + _md_near(rt, it, hundredth), 2, "integration: trust survives the round trip");
+    bhv_emotional_state_drop(&s);
+    bhv_emotional_state_drop(&r);
+    bhv_emotional_state_drop(&ri);
+    return 0;
+}
+
+# Cyrius: the state's allocations (add_active_cause, clone, from_json) fail cleanly, leaving the state or *out as it was
+# and keeping no block; resolve gives each removed cause back.
+fn state_owned(): i64 {
+    test_group("mood: the state's allocations fail cleanly");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var es: i64[4];
+    es[0] = BHV_EMOTION_JOY;
+    es[1] = BHV_EMOTION_TRUST;
+    var s: BhvEmotionalState;
+    bhv_emotional_state_new(&s);
+    var bad = 0;
+    var oks = 0;
+    var k = 1;
+    while (k <= 5) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_emotional_state_add_active_cause(&s, "c", 1, &es, 2);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            oks = oks + 1;
+            bhv_emotional_state_resolve_cause(&s, "c", 1);
+        } elif (bhv_emotional_state_cause_count(&s) != 0) {
+            bad = bad + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "a failed add leaves no cause");
+    assert_eq(oks, 2, "three blocks (id, emotions, causes), then Ok");
+    bhv_emotional_state_add_active_cause(&s, "c", 1, &es, 1);
+    bhv_emotional_state_add_active_cause(&s, "d", 1, &es, 2);
+    var c: BhvEmotionalState;
+    c.decay_half_life_secs = 7.0;
+    bad = 0;
+    k = 1;
+    while (k <= 6) {
+        _bhv_alloc_fail_at(k, 1);
+        var e2 = bhv_emotional_state_clone(&c, &s);
+        _bhv_alloc_disarm();
+        if (e2 == BHV_ERR_NONE) {
+            bhv_emotional_state_drop(&c);
+            c.decay_half_life_secs = 7.0;
+        } else {
+            var ch: f64 = c.decay_half_life_secs;
+            var sev: f64 = 7.0;
+            if (_bhv64_total_key(ch) != _bhv64_total_key(sev)) { bad = bad + 1; }
+        }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "a failed clone leaves *out untouched");
+    var sb = _md_sb();
+    var n = bhv_emotional_state_to_json(sb, &s);
+    var r: BhvEmotionalState;
+    var other = 0;
+    var kept = 0;
+    k = 1;
+    while (k <= 40) {
+        r.decay_half_life_secs = 7.0;
+        _bhv_alloc_fail_at(k, 1);
+        var tj, vj = bhv_emotional_state_from_json(load64(sb), n, &r);
+        _bhv_alloc_disarm();
+        if (is_ok(tj) == 1) {
+            bhv_emotional_state_drop(&r);
+        } elif (vj != BHV_ERR_OUT_OF_MEMORY) {
+            other = other + 1;
+        } else {
+            var rh: f64 = r.decay_half_life_secs;
+            var se: f64 = 7.0;
+            if (_bhv64_total_key(rh) != _bhv64_total_key(se)) { kept = kept + 1; }
+        }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "from_json under failures: Ok or out of memory");
+    assert_eq(kept, 0, "a failed read leaves *out untouched");
+    bhv_emotional_state_drop(&s);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -527,6 +1169,15 @@ fn main(): i64 {
     mood_edges();
     mood_trigger();
     mood_trigger_owned();
+    state_basics();
+    state_decay();
+    state_clocks();
+    state_wall_clock();
+    state_classify();
+    state_triggers();
+    state_causes();
+    state_serde();
+    state_owned();
     return assert_summary();
 }
 

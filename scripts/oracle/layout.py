@@ -161,7 +161,7 @@ def helpers(lay, names, symbolic):
         for k, (f, t, off, sz, nested) in enumerate(rows):
             if nested:
                 at = expr("p", rows[:k]) if symbolic else (f"p + {off}")
-                lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p: {at}.")
+                lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p.")
                 lines.append("#must_use\n#pure")
                 lines.append(f"fn {field_helper(n, f)}(p): *{t} {{\n    return {at};\n}}")
     return "\n".join(lines)

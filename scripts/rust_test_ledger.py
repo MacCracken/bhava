@@ -39,8 +39,9 @@ rs.set_root(root)
 PORTED = ["error", "types", "curves", "macros", "traits", "mood"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs. M3 part 1 ported mood/tests.rs's tests on Emotion, MoodState and
-# MoodVector, part 2 the triggers' own (_M3_DONE); the rest wait for parts 3 on (EmotionalState, then the history,
-# memory, Plutchik, baselines, contagion, damping and the prompt). Each part adds its tests to _M3_DONE.
+# MoodVector, part 2 the triggers' own, part 3 EmotionalState's (_M3_DONE); the rest wait for parts 4 and 5 (the
+# history, memory and Plutchik; the baselines, contagion, damping and the prompt). Each part adds its tests to
+# _M3_DONE.
 _M3_DONE = {
     "test_neutral_mood", "test_get_set", "test_clamp", "test_nudge", "test_intensity", "test_dominant_emotion",
     "test_decay", "test_blend", "test_emotion_display", "test_mood_serde", "test_emotion_all",
@@ -51,16 +52,26 @@ _M3_DONE = {
     "test_mood_state_serde_all", "audit_set_rejects_nan_and_clamps_inf", "audit_decay_and_blend_nan_are_noops",
     "audit_mood_vector_deserialize_sanitizes", "audit_dominant_emotion_ties_resolve_to_first",
     "test_trigger_builder", "test_trigger_serde",
+    "test_emotional_state_new", "test_stimulate", "test_invalid_decay_rate", "test_emotional_state_default",
+    "test_emotional_state_with_baseline", "test_set_decay_half_life_valid", "test_apply_decay_no_time",
+    "test_apply_decay_toward_baseline", "test_apply_decay_negative_elapsed", "test_deviation_with_baseline",
+    "test_emotional_state_serde", "test_classify_calm", "test_classify_euphoric", "test_classify_frustrated",
+    "test_classify_guarded", "test_classify_curious", "test_classify_agitated", "test_apply_trigger",
+    "test_trigger_criticized", "test_trigger_surprised", "test_trigger_threatened", "test_classify_melancholy",
+    "test_classify_assertive", "test_classify_overwhelmed", "test_classify_trusting", "test_classify_disengaged",
+    "test_classify_content", "test_trigger_empty_responses", "test_trigger_multiple_same_emotion",
+    "test_active_cause", "test_resolve_cause", "audit_decay_half_life_rejects_nan",
+    "audit_apply_decay_ignores_invalid_deserialized_half_life", "audit_apply_decay_sub_millisecond_precision",
+    "audit_stimulate_at_applies_owed_decay_first", "audit_stimulate_at_past_time_does_not_rewind_clock",
+    "audit_apply_trigger_at_uses_supplied_clock", "audit_active_causes_dedupe_and_cap",
 }
-_M3_LATER = "M3 parts 3 on (EmotionalState, then the history and the rest)"
+_M3_LATER = "M3 parts 4–5 (the history, memory, Plutchik; baselines, contagion, damping, the prompt)"
 LATER = {
     **{("src/mood/tests.rs", t["name"]): _M3_LATER
        for t in rs.rust_tests("src/mood/tests.rs") if t["name"] not in _M3_DONE},
-    # integration.rs's tests on mood alone (and mood with traits), which need EmotionalState.
+    # integration.rs's tests on mood alone (and mood with traits) that need the history or the baselines.
     **{("tests/integration.rs", t): _M3_LATER for t in (
-        "test_multiple_stimulations_accumulate", "test_opposing_stimulations_cancel", "test_decay_reduces_deviation",
-        "test_emotional_state_serde_roundtrip", "test_trigger_classify_history_pipeline",
-        "test_mood_influences_trait_expression")},
+        "test_trigger_classify_history_pipeline", "test_mood_influences_trait_expression")},
 }
 # Due tests whose subject the port does not carry: (file, test) -> the ADR 009 row that drops it. Plan §6.2's proposal,
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".

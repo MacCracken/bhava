@@ -35,8 +35,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10 (93690d3) |
 | M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity; M2 done | done 2026-12-10 (469ff92) |
 | M3 part 1: the mood value types (`Emotion`, `MoodState`, `MoodVector`: `mood_shared.cyr`, `mood.cyr`) | done 2026-12-10 |
-| M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10, uncommitted at this writing |
-| M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | — |
+| M3 part 2: field-address helpers (`layout.py`, `layout.cyr`, ADR 015), `MoodTrigger` | done 2026-12-10 |
+| M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10, uncommitted at this writing |
 | M3 parts 4–5: history, memory, Plutchik; baselines, contagion, damping, the mood prompt | — |
 | M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
@@ -705,6 +705,14 @@ sharira's two-model form, which would have needed special cases in bhava's `gen_
 ported, 116 later. Next: part 3, `EmotionalState` (its causes as a record array of `BhvActiveCause`, each owning an
 id and an emotion array; the `_at` clocks, with `stimulate` and `apply_trigger` tested by structure, ADR 014 Time 6;
 `apply_decay`'s f64 island; `classify`; the JSON with RFC 3339 time and `serde(default)` causes).
+
+**M3 part 3 is done (2026-12-10):** `EmotionalState` and `ActiveCause`. 207,371 rows (mood 11,369, P4's secureyeoman
+documents in all three forms among them); 246 Rust tests ported, 74 later; 10 of mood's 23 bench twins
+(`apply_decay` 334 ns against Rust's 50.8, most of it the correctly rounded binary64 pow, P7's floor; `stimulate`
+1.77 µs and `apply_trigger` 1.83 µs read the wall clock, as Rust's 1.85 and 1.45 do). The wall-clock forms have no
+golden rows and are tested by structure (ADR 014 Time 6). Next: part 4, `MoodSnapshot` and `MoodHistory`
+(with `snapshot`), the memory bank and Plutchik's compounds; then part 5, the baselines, contagion, damping and the
+mood prompt, which ends M3.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -154,16 +154,16 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `mood/stimulate` | 1,845 | — | — |
+| `mood/stimulate` | 1,845 | 1,773 | — |
 | `mood/intensity` | 6.15 | 30 | — |
 | `mood/blend` | 7.21 | 33 | — |
 | `mood/decay` | 5.62 | 23 | — |
 | `mood/dominant_emotion` | 3.53 | 17 | — |
 | `mood/nudge` | 1.66 | 16 | — |
-| `mood/deviation` | 2.30 | — | — |
-| `mood/apply_decay` | 50.8 | — | — |
-| `mood/classify` | 8.53 | — | — |
-| `mood/apply_trigger` | 1,446 | — | — |
+| `mood/deviation` | 2.30 | 35 | — |
+| `mood/apply_decay` | 50.8 | 334 | — |
+| `mood/classify` | 8.53 | 55 | — |
+| `mood/apply_trigger` | 1,446 | 1,827 | — |
 | `mood/snapshot` | 16.2 | — | — |
 | `mood/mood_trait_influence` | 3.83 | — | — |
 | `mood/history_record` | 81.7 | — | — |
@@ -177,6 +177,12 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/damped_step` | 8.70 | — | — |
 | `mood/memory_recall` | 58.9 | — | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | — | — |
+
+*M3 part 3 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF, 10^6 calls: `stimulate` and
+`apply_trigger` read the wall clock each call, as Rust's do; `apply_decay` (`now` 5 minutes on, the mood and clock
+restored each call where criterion's `iter_batched` rebuilds its state outside the timing) is mostly the correctly
+rounded binary64 `pow`, about 133 ns by P7's record, which 2.1.0 does with glibc's; `apply_trigger` restores the mood
+each call and decays over the microsecond since the last.*
 
 *M3 part 1 (2026-12-10), `tests/mood.bcyr`: the minimum of three runs, x86_64 ELF, 10^6 calls. `decay` restores the
 two set dimensions before each call, where criterion's `iter_batched` builds its input outside the timing. `blend`

@@ -2728,6 +2728,7 @@ def mood_rows():
             out = [g.NONE]
         m.row("MoodVector::from_json", "A", [g.sb(d)], out, "MoodVectorRaw, then sanitize_dim per field")
     mood_trigger_rows(m, emos)
+    mood_state_rows(m, emos, states)
     return m
 
 
@@ -2833,6 +2834,316 @@ def mood_trigger_rows(m, emos):
         except JsonRefused:
             out = [g.NONE]
         m.row("MoodTrigger::from_json", "A", [g.sb(d)], out)
+
+
+# ── mood: EmotionalState (M3 part 3) ──
+
+ES_FIELDS = ["mood", "baseline", "decay_half_life_secs", "last_updated", "active_causes"]
+# classify's match (mood/types.rs:391–404): (dominant emotion's index, its value > 0.0) -> the state.
+CLASSIFY = {(0, True): "Content", (0, False): "Melancholy", (1, True): "Agitated", (1, False): "Calm",
+            (2, True): "Assertive", (2, False): "Overwhelmed", (3, True): "Trusting", (3, False): "Guarded",
+            (4, True): "Curious", (4, False): "Disengaged", (5, True): "Frustrated", (5, False): "Content"}
+
+
+def es_apply_decay(st, now):
+    """`apply_decay(now)` (mood/types.rs:327): the TimeDelta `now - last_updated` (rfc3339_ref.sub; a BhvTime pair no
+    TimeDelta reaches leaves the state as it is, ADR 009 row 16), its microseconds over 10⁶ as f64 (its milliseconds
+    over 10³ where the microseconds overflow); nothing when that is <= 0 or the half-life is NaN or <= 0. Else
+    `factor = 1.0 - (2.0f64.powf(-elapsed / half_life)) as f32` (pow correctly rounded, ADR 008), the mood blended
+    toward the baseline by it and `set` back per emotion that no cause holds; `last_updated = now`. A state is (mood,
+    baseline, half-life, (secs, nanos), causes as [(id bytes, [emotion indices])])."""
+    mood, base, hl, last, causes = st
+    try:
+        d = rfc3339_ref.sub(now, last)
+    except ValueError:
+        return st
+    us = d.num_microseconds()
+    elapsed = float(us) / 1_000_000.0 if us is not None else float(d.num_milliseconds()) / 1_000.0
+    if elapsed <= 0.0 or hl != hl or hl <= 0.0:
+        return st
+    factor = T32.rnd(1.0 - T32.rnd(T64.pow(2.0, -elapsed / float(hl))))
+    blended = mood_blend(mood, base, factor)
+    out = list(mood)
+    for e in range(6):
+        if not any(e in es for _, es in causes):
+            out = mood_set(out, e, blended[e])
+    return (out, base, hl, now, causes)
+
+
+def es_stimulate_at(st, e, x, now):
+    """`stimulate_at(e, x, now)` (mood/types.rs:362): apply_decay(now), then `mood.nudge(e, x)`."""
+    mood, base, hl, last, causes = es_apply_decay(st, now)
+    return (mood_nudge(mood, e, x), base, hl, last, causes)
+
+
+def es_apply_trigger_at(st, resp, now):
+    """`apply_trigger_at(t, now)` (mood/types.rs:422): apply_decay(now) once, then each response's nudge in order."""
+    mood, base, hl, last, causes = es_apply_decay(st, now)
+    for e, x in resp:
+        mood = mood_nudge(mood, e, x)
+    return (mood, base, hl, last, causes)
+
+
+def es_deviation(mood, base):
+    """`deviation()` (mood/types.rs:369): each dimension's `mood - baseline`, the six squares summed left to right
+    from the first, `sqrt`; binary32."""
+    R = T32.rnd
+    d = [R(a - b) for a, b in zip(mood, base)]
+    s = R(d[0] * d[0])
+    for x in d[1:]:
+        s = R(s + R(x * x))
+    return rsqrt(T32, s)
+
+
+def es_classify(mood):
+    """`classify()` (mood/types.rs:382): Calm below an intensity of 0.15 (f32), else by the dominant emotion and the
+    sign of its value, Joy past 0.6 Euphoric."""
+    intensity = rsqrt(T32, mood_dot(mood, mood))
+    dom = mood_dominant(mood)
+    dv = mood[dom]
+    if intensity < lit32("0.15"):
+        return "Calm"
+    if dom == 0 and dv > 0.0 and dv > lit32("0.6"):
+        return "Euphoric"
+    return CLASSIFY[(dom, dv > 0.0)]
+
+
+def es_json(st, emos):
+    """serde_json's text of an EmotionalState: the two vectors, the half-life (serde_json's f64 text, `null` for a
+    non-finite one), `last_updated` as chrono's Serialize writes it, and the causes, each `{"id":…,"emotions":[…]}`."""
+    mood, base, hl, last, causes = st
+    cs = ",".join('{"id":' + json_ref.serde_string(text_ref.from_utf8_lossy(i)) + ',"emotions":['
+                  + ",".join(f'"{emos[e]}"' for e in es) + "]}" for i, es in causes)
+    return ('{"mood":' + mood_json(mood) + ',"baseline":' + mood_json(base) + ',"decay_half_life_secs":'
+            + json_ref.f64_text(T64.bits(hl)) + ',"last_updated":"' + rfc3339_ref.write(*last)
+            + '","active_causes":[' + cs + "]}")
+
+
+def json_struct_value(v, names, optional_tail=0):
+    """serde's derive reading a struct from a parsed value: by name (unknown skipped, each named field present, the
+    last `optional_tail` fields `#[serde(default)]` and so may be missing) or a sequence of exactly the fields, its
+    defaulted tail may be cut short. [field value or MISSING], or JsonRefused."""
+    if isinstance(v, dict):
+        out = []
+        for k, n in enumerate(names):
+            if n in v:
+                out.append(v[n])
+            elif k >= len(names) - optional_tail:
+                out.append(MISSING)
+            else:
+                raise JsonRefused("a missing field")
+        return out
+    if isinstance(v, list):
+        if not len(names) - optional_tail <= len(v) <= len(names):
+            raise JsonRefused("an array of another length")
+        return list(v) + [MISSING] * (len(names) - len(v))
+    raise JsonRefused("not a struct")
+
+
+MISSING = object()
+
+
+def json_mood_value(v):
+    """A MoodVector from a parsed value: MoodVectorRaw by serde's rules, each number the binary32 nearest it, then
+    sanitize_dim."""
+    vals = json_struct_value(v, MOOD_FIELDS)
+    if not all(isinstance(x, tuple) and x[0] == "num" for x in vals):
+        raise JsonRefused("a field that is no number")
+    return [mood_sanitize(g.from_bits32(nearest_bits(x[1], 32))) for x in vals]
+
+
+def json_cause_value(v, emos):
+    """An ActiveCause from a parsed value: `id` a string, `emotions` an array of unit Emotions."""
+    i, es = json_struct_value(v, ["id", "emotions"])
+    if not isinstance(i, str) or not isinstance(es, list):
+        raise JsonRefused("a field of another type")
+    return i.encode("utf-8"), [json_unit(e, emos) for e in es]
+
+
+def json_es(b, emos):
+    """serde's reading of an EmotionalState (ADR 011 Decision 3): the struct by name or as a sequence, `active_causes`
+    `#[serde(default)]` (missing, or cut from a sequence of four, is empty); the vectors as MoodVector reads them,
+    the half-life a number (the binary64 nearest it; `null` is refused, as serde refuses it for an f64), `last_updated`
+    a string chrono reads (rfc3339_ref.read), the causes an array of ActiveCause. A state, or JsonRefused."""
+    mood, base, hl, last, causes = json_struct_value(json_doc(b), ES_FIELDS, 1)
+    mood, base = json_mood_value(mood), json_mood_value(base)
+    if not (isinstance(hl, tuple) and hl[0] == "num"):
+        raise JsonRefused("a half-life that is no number")
+    hl = g.from_bits(nearest_bits(hl[1], 64))
+    if not isinstance(last, str):
+        raise JsonRefused("a time that is no string")
+    r = rfc3339_ref.read(last)
+    if isinstance(r, rfc3339_ref.ParseError):
+        raise JsonRefused("a time chrono refuses")
+    if causes is MISSING:
+        causes = []
+    elif not isinstance(causes, list):
+        raise JsonRefused("causes that are no array")
+    else:
+        causes = [json_cause_value(c, emos) for c in causes]
+    return (mood, base, hl, r, causes)
+
+
+def es_docs(rng, emos, states):
+    """Documents for EmotionalState's reader: its own text of seeded states, secureyeoman's documents in each form
+    (probe P4's, scripts/probes/p4_json.py), and serde's other forms and refusals."""
+    docs = [es_json(s, emos).encode() for s in states]
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "probes"))
+    import p4_json  # noqa: E402  (P4's documents: secureyeoman's saved EmotionalState in both forms)
+    docs += [text for t, _, _, _, text in p4_json.documents() if t == "EmotionalState"]
+    mv = '{"joy":0.5,"arousal":0,"dominance":0,"trust":0,"interest":0,"frustration":0}'
+    tm = '"2026-12-10T12:00:00Z"'
+    base = [("mood", mv), ("baseline", mv), ("decay_half_life_secs", "300.0"), ("last_updated", tm),
+            ("active_causes", '[{"id":"c","emotions":["Joy"]}]')]
+
+    def obj(pairs):
+        return "{" + ",".join(f'"{k}":{v}' for k, v in pairs) + "}"
+    vals = [v for _, v in base]
+    texts = [obj(base), obj(reversed(base)), obj(base[:4]), "[" + ",".join(vals) + "]", "[" + ",".join(vals[:4]) + "]",
+             "[" + ",".join(vals[:3]) + "]", "[" + ",".join(vals) + ",1]", obj(base[1:]), obj(base[:2] + base[3:]),
+             obj(base + [("x", "[1,{}]")]), obj(base[:4] + [("active_causes", "null")]),
+             obj(base[:4] + [("active_causes", "{}")]), obj(base[:4] + [("active_causes", '[["c",["Trust","Joy"]]]')]),
+             obj(base[:4] + [("active_causes", '[{"id":"c"}]')]), obj(base[:4] + [("active_causes", '[{"emotions":[]}]')]),
+             obj(base[:4] + [("active_causes", '[{"id":1,"emotions":[]}]')]),
+             obj(base[:4] + [("active_causes", '[{"id":"c","emotions":["joy"]}]')]),
+             obj(base[:4] + [("active_causes", '[{"id":"c","emotions":[{"Joy":null},"Joy"]}]')]),
+             obj(base[:2] + [("decay_half_life_secs", "null")] + base[3:]),
+             obj(base[:2] + [("decay_half_life_secs", '"300"')] + base[3:]),
+             obj(base[:2] + [("decay_half_life_secs", "-5")] + base[3:]),
+             obj(base[:2] + [("decay_half_life_secs", "1e400")] + base[3:]),
+             obj(base[:2] + [("decay_half_life_secs", "0")] + base[3:]),
+             obj(base[:3] + [("last_updated", "1775053425")] + base[4:]),
+             obj(base[:3] + [("last_updated", '"2026-02-30T00:00:00Z"')] + base[4:]),
+             obj(base[:3] + [("last_updated", '"2026-12-10 12:00:00.5+01:30"')] + base[4:]),
+             obj(base[:3] + [("last_updated", '"2016-12-31T23:59:60.25Z"')] + base[4:]),
+             obj(base[:3] + [("last_updated", '"1969-07-20T20:17:40Z"')] + base[4:]),
+             obj(base[:3] + [("last_updated", '"\\u0032026-12-10T12:00:00Z"')] + base[4:]),
+             obj([("mood", '{"joy":7.5,"arousal":0,"dominance":0,"trust":0,"interest":0,"frustration":0}')] + base[1:]),
+             obj([("mood", '{"joy":0.5}')] + base[1:]), obj([("mood", "[0.1,0.2,0.3,0.4,0.5,0.6]")] + base[1:]),
+             obj(base + [("mood", mv)]), "{}", "[]", "null", '"x"', "", obj(base) + "x"]
+    docs += [x.encode() for x in texts]
+    seen, out = set(), []
+    for d in docs:
+        if d not in seen and b"\x00" not in d:
+            seen.add(d)
+            out.append(d)
+    return out
+
+
+def es_states(rng, n):
+    """Seeded EmotionalStates: vectors in and past [-1, 1] with binary32's specials, half-lives of every kind (+∞,
+    NaN, 0, negative, subnormal, huge), times before 1970, leap seconds and chrono's range ends, and causes (as an
+    emotion mask, for decay) of every subset size."""
+    R = T32.rnd
+    vs = mood_vectors(rng, n)
+    hls = [300.0, 60.0, 1.0, 1e-3, 1800.0, 86400.0 * 365.0, INF, NAN, 0.0, -0.0, -5.0, 1e300, 5e-324, 2.5]
+    lasts = [(1775053425, 123456789), (0, 0), (-14182940, 0), (1483228799, 1_250_000_000), (1775053487, 500000000),
+             (rfc3339_ref.MIN_SECS + 10, 0), (rfc3339_ref.MAX_SECS - 10 ** 7, 999_999_999)]
+    out = []
+    for k in range(n):
+        mood = vs[k % len(vs)]
+        base = [R(rng.uniform(-0.5, 0.5)) for _ in range(6)] if k % 3 else [0.0] * 6
+        hl = hls[k % len(hls)]
+        last = lasts[k % len(lasts)]
+        mask = [e for e in range(6) if rng.unit() < 0.15]
+        out.append((mood, base, hl, last, [(b"c", mask)] if mask else []))
+    return out
+
+
+def es_nows(last, rng):
+    """`now`s for a state last updated at `last`: the same instant, 999 ns and 1 µs on, half a second, five minutes,
+    an hour, a day, a decade, 300 years, back by a second (no decay), and chrono's whole range (past i64
+    microseconds: the milliseconds' fallback) where it stays inside it."""
+    s, ns = last
+    cands = [(s, ns), (s, ns + 999) if ns + 999 < 2 * 10 ** 9 else (s + 1, 0), (s, ns + 1000) if ns + 1000 < 2 * 10 ** 9
+             else (s + 1, 1000), (s, ns + 500_000_000) if ns < 1_500_000_000 else (s + 1, 0), (s + 300, ns % 10 ** 9),
+             (s + 3600, 0), (s + 86400, 7), (s + 315_569_520, 0), (s + 300 * 31_556_952, 0), (s - 1, ns % 10 ** 9),
+             (s + rng.int(1, 10 ** 6), rng.int(0, 999_999_999)), (rfc3339_ref.MAX_SECS - 10 ** 6, 0)]
+    out = []
+    for t in cands:
+        try:
+            rfc3339_ref.check_time(t)
+            out.append(t)
+        except Exception:
+            pass
+    return out
+
+
+def mood_state_rows(m, emos, states_names):
+    """EmotionalState (mood/types.rs:253–501): `apply_decay`, `stimulate_at` and `apply_trigger_at` over seeded
+    states and `now`s (a state's tokens: mood and baseline `g:`, half-life `f:`, last_updated's secs and nanos `i:`,
+    the causes' emotion mask `i:`, which builds one cause holding them), `deviation`, `classify`,
+    `set_decay_half_life`, and the JSON both ways (ActiveCause's too; a state's causes written out as their count,
+    then each id `s:`, its emotions' count and the emotions)."""
+    rng = Rng(SEED + 1700)
+    sts = es_states(rng, 90)
+
+    def stoks(st):
+        mood, base, hl, last, causes = st
+        mask = sum(1 << e for _, es in causes for e in set(es))
+        return [T32.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.i(mask)]
+
+    def otoks(st):
+        mood, _, _, last, _ = st
+        return [T32.tok(x) for x in mood] + [g.i(last[0]), g.i(last[1])]
+    presets = list(TRIGGER_PRESETS.values())
+    xs = list(T32.specials()) + [T32.rnd(x) for x in (0.5, -0.5, 0.01, 0.8)]
+    for k, st in enumerate(sts):
+        for now in es_nows(st[3], rng):
+            nt = [g.i(now[0]), g.i(now[1])]
+            m.row("EmotionalState::apply_decay", "A", stoks(st) + nt, otoks(es_apply_decay(st, now)))
+            if (k + now[0]) % 3 == 0:
+                e, x = rng.int(0, 5), xs[rng.int(0, len(xs) - 1)]
+                m.row("EmotionalState::stimulate_at", "A", stoks(st) + nt + [g.i(e), T32.tok(x)],
+                      otoks(es_stimulate_at(st, e, x, now)))
+            if (k + now[1]) % 4 == 0:
+                pi = rng.int(0, 3)
+                resp = [(emos.index(e), lit32(x)) for e, x in presets[pi]]
+                m.row("EmotionalState::apply_trigger_at", "A", stoks(st) + nt + [g.i(pi)],
+                      otoks(es_apply_trigger_at(st, resp, now)), f"trigger preset {pi}")
+        m.row("EmotionalState::deviation", "A", [T32.tok(x) for x in st[0] + st[1]],
+              [T32.tok(es_deviation(st[0], st[1]))])
+        m.row("EmotionalState::classify", "A", [T32.tok(x) for x in st[0]], [g.e("MoodState", es_classify(st[0]))])
+    for v in mood_vectors(rng, 60):
+        m.row("EmotionalState::classify", "A", [T32.tok(x) for x in v], [g.e("MoodState", es_classify(v))])
+    for secs in list(T64.specials()) + [300.0, 60.0, 1e-300, -1e-300, 1e300, -1.0, 3.4028236e38, -3.4028236e38]:
+        if secs != secs or secs <= 0.0:
+            rate = float("nan") if secs != secs else T32.rnd(secs)
+            out = [g.err("InvalidDecayRate"), T32.tok(rate)]
+        else:
+            out = [T64.tok(secs)]
+        m.row("EmotionalState::set_decay_half_life", "A", [T64.tok(secs)], out)
+
+    def ctoks(causes):
+        return [g.i(len(causes))] + [t for i, es in causes for t in [g.sb(i), g.i(len(es))] + [g.i(e) for e in es]]
+    ids = [b"threat_active", b"", b"q\"b\\n\x01\x7f", "é \U0001F600".encode(), b"a\xffb"]
+    full = []
+    for k, st in enumerate(sts[:40]):
+        causes = [(ids[(k + j) % len(ids)], [rng.int(0, 5) for _ in range(rng.int(0, 7))]) for j in range(k % 4)]
+        s2 = (st[0], st[1], st[2], st[3], causes)
+        full.append(s2)
+        m.row("EmotionalState::to_json", "A", [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
+              g.i(st[3][1])] + ctoks(causes), [g.s(es_json(s2, emos))])
+    for i, es in [(b"c", []), (b"threat", [0, 5, 0]), (b"q\"\n", [1, 2, 3, 4, 5, 0]), (b"\xff", [3])]:
+        m.row("ActiveCause::to_json", "A", [g.sb(i), g.i(len(es))] + [g.i(e) for e in es],
+              [g.s('{"id":' + json_ref.serde_string(text_ref.from_utf8_lossy(i)) + ',"emotions":['
+                   + ",".join(f'"{emos[e]}"' for e in es) + "]}")])
+    for d in es_docs(rng, emos, [s for s in full if s[2] == s[2] and not math.isinf(s[2])]):
+        try:
+            mood, base, hl, last, causes = json_es(d, emos)
+            out = ([T32.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.v(len(causes))]
+                   + [t for i, es in causes for t in [g.sb(i), g.v(len(es))] + [g.e("Emotion", emos[e]) for e in es]])
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("EmotionalState::from_json", "A", [g.sb(d)], out)
+    for d in ['{"id":"c","emotions":["Joy","Trust"]}', '["c",[]]', '{"emotions":[],"id":"x","y":1}', '{"id":"c"}',
+              '{"id":"c","emotions":[1]}', '{"id":"c","emotions":null}', '["c"]', "[]", "{}", '"c"']:
+        try:
+            i, es = json_cause_value(json_doc(d.encode()), emos)
+            out = [g.sb(i), g.v(len(es))] + [g.e("Emotion", emos[e]) for e in es]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ActiveCause::from_json", "A", [g.s(d)], out)
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

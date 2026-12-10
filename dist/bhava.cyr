@@ -5824,6 +5824,29 @@ fn _bhv_own_free(q): i64 {
     return _bhv_free(q);
 }
 
+# 1 when the n bytes at p, read as `String::from_utf8_lossy` reads them, are the m bytes of UTF-8 at q (an owned text),
+# else 0: Rust's `String == String` of a caller's text and an owned one, without making the copy. Each ill-formed
+# subpart of p compares as U+FFFD's three bytes.
+#must_use
+fn _bhv_own_eq(p, n, q, m): i64 {
+    var cpw[8];
+    var i = 0;
+    var j = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            if (j + 3 > m || load8(q + j) != 239 || load8(q + j + 1) != 191 || load8(q + j + 2) != 189) { return 0; }
+            j = j + 3;
+        } else {
+            if (j + k > m || memeq(p + i, q + j, k) == 0) { return 0; }
+            j = j + k;
+        }
+        i = i + k;
+    }
+    if (j != m) { return 0; }
+    return 1;
+}
+
 # ── the work-table pool (sharira's, after kimiya's ADR 0007) ──
 #
 # The scratch a call needs (the stable sort's merge buffer, below) comes from a pool of 8 grow-only
@@ -9772,8 +9795,9 @@ fn bhv_personality_extremity(p: *BhvPersonalityProfile): i64 {  # f32
 
 # --- mood_shared.cyr ---
 
-# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3 part 1): Emotion and MoodState, their Display
-# and JSON. Shared by both precision tiers, never transformed (ADR 012 Decision 5); MoodVector is src/mood.cyr's.
+# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3): Emotion and MoodState, their Display and
+# JSON (part 1), and ActiveCause (part 3). Shared by both precision tiers, never transformed (ADR 012 Decision 5);
+# MoodVector, MoodTrigger and EmotionalState are src/mood.cyr's.
 #
 # Each enum is its integer members (ADR 009 row 7), numbered in declaration order. Emotion's order is `Emotion::ALL`'s
 # and MoodVector's fields', so an Emotion indexes a vector's dimensions: `Emotion::ALL` is 0 .. BHV_EMOTION_COUNT - 1.
@@ -9909,6 +9933,165 @@ fn bhv_mood_state_to_json(sb, s): i64 {
 # Rust's `serde_json::from_str::<MoodState>(text)`: as bhv_emotion_from_json, over MoodState's names.
 fn bhv_mood_state_from_json(text, len): Result {
     return _bhv_variant_from_json(text, len, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
+}
+
+# ── ActiveCause (mood/types.rs:246; M3 part 3) ──
+#
+# A cause owns its id (an owned String, src/owned.cyr) and its emotions, a record array of members (8 bytes each) in
+# the order they were added; the array's address is _bhv_active_cause_emotions_at's (src/layout_shared_data.cyr).
+# An EmotionalState holds its causes as a record array of these and drops each with it.
+
+# ActiveCause (mood/types.rs:246): `id` (`id_len` bytes of UTF-8) and `emotions`, the emotions whose decay it holds.
+struct BhvActiveCause {
+    id: i64;
+    id_len: i64;
+    emotions: BhvArray;
+}
+
+# A new cause into *out: the id the `len` bytes at `id` read lossily, no emotions. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn _bhv_active_cause_new(out: *BhvActiveCause, id, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(id, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.id = q;
+    out.id_len = load64(&nl);
+    _bhv_arr_init(_bhv_active_cause_emotions_at(out), 8);
+    return BHV_ERR_NONE;
+}
+
+# Gives back the cause's id and emotions. Returns 0.
+fn _bhv_active_cause_drop(c: *BhvActiveCause): i64 {
+    _bhv_own_free(c.id);
+    c.id = &_bhv_empty_text;
+    c.id_len = 0;
+    _bhv_arr_drop(_bhv_active_cause_emotions_at(c));
+    return 0;
+}
+
+# The number of the cause's emotions, Rust's `cause.emotions.len()`.
+#must_use
+fn bhv_active_cause_emotion_count(c: *BhvActiveCause): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    return a.len;
+}
+
+# Emotion i of the cause (0 ≤ i < the count), or -1 for any other i: Rust's `cause.emotions[i]`.
+#must_use
+fn bhv_active_cause_emotion(c: *BhvActiveCause, i): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    if (i < 0 || i >= a.len) { return 0 - 1; }
+    return load64(a.data + i * 8);
+}
+
+# 1 when the cause holds emotion e (Rust's `cause.emotions.contains(&e)`), else 0.
+#must_use
+fn _bhv_active_cause_has(c: *BhvActiveCause, e): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    var k = 0;
+    while (k < a.len) {
+        if (load64(a.data + k * 8) == e) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends emotion e to the cause. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the cause unchanged.
+fn _bhv_active_cause_push(c: *BhvActiveCause, e): i64 {
+    var w[8];
+    store64(&w, e);
+    return _bhv_arr_push(_bhv_active_cause_emotions_at(c), &w);
+}
+
+# A copy of the cause at src into *out (its own id and emotions). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out
+# untouched and nothing kept.
+fn _bhv_active_cause_clone(out: *BhvActiveCause, src: *BhvActiveCause): i64 {
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, src.id, src.id_len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var a: *BhvArray = _bhv_active_cause_emotions_at(src);
+    if (_bhv_arr_reserve(_bhv_active_cause_emotions_at(&c), a.len) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    # Room is reserved, so no push fails.
+    var k = 0;
+    while (k < a.len) {
+        var pe = _bhv_active_cause_push(&c, load64(a.data + k * 8));
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&cause)`: `{"id":…,"emotions":["Joy",…]}`. Appends to builder sb as far as it allows;
+# returns the whole length.
+fn bhv_active_cause_to_json(sb, c: *BhvActiveCause): i64 {
+    var w = _bhv_sb_fit(sb, "{\"id\":", 6);
+    w = w + _bhv_jw_str(sb, c.id, c.id_len);
+    w = w + _bhv_sb_fit(sb, ",\"emotions\":[", 13);
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, load64(a.data + k * 8));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# An ActiveCause node as serde's derive reads it (by name in any order, unknown members skipped, both fields required,
+# or the array `[id, emotions]`): `id` a string, `emotions` an array of unit Emotions. Into *out, a new cause: 1;
+# 0 for a node serde refuses and -1 when a block can't be had, *out untouched either way.
+fn _bhv_jr_active_cause(v, out: *BhvActiveCause): i64 {
+    var slots[16];
+    var ip[8];
+    var ilen[8];
+    var ek[8];
+    if (_bhv_jr_struct(v, "id\0emotions\0", 2, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots), &ip, &ilen) == 0) { return 0; }
+    var es = load64(&slots + 8);
+    if (es == 0 || bayan_json_v_tag(es) != JTAG_ARR) { return 0; }
+    var n = bayan_json_v_arr_len(es);
+    var k = 0;
+    while (k < n) {
+        if (_bhv_jr_unit(bayan_json_v_arr_get(es, k), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) { return 0; }
+        k = k + 1;
+    }
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, load64(&ip), load64(&ilen)) != BHV_ERR_NONE) { return 0 - 1; }
+    if (_bhv_arr_reserve(_bhv_active_cause_emotions_at(&c), n) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return 0 - 1;
+    }
+    k = 0;
+    while (k < n) {
+        var x = _bhv_jr_unit(bayan_json_v_arr_get(es, k), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek);
+        var pe = _bhv_active_cause_push(&c, load64(&ek));
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<ActiveCause>(text)`: as _bhv_jr_active_cause reads its node. Ok(0) with *out a new
+# cause (written whole, never dropped first; give it back with bhv_active_cause_drop); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_active_cause_from_json(text, len, out: *BhvActiveCause): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_active_cause(_bhv_json_root(&doc), out);
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# Gives back a cause read by bhv_active_cause_from_json (its id and emotions). Returns 0.
+fn bhv_active_cause_drop(c: *BhvActiveCause): i64 {
+    return _bhv_active_cause_drop(c);
 }
 
 # --- mood.cyr ---
@@ -10419,6 +10602,543 @@ fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
     return Ok(0);
 }
 
+# ── EmotionalState (mood/types.rs:253–501; M3 part 3) ──
+#
+# A state holds its mood and baseline inline, its half-life (binary64 in both tiers: an f64 island), the time it was
+# last updated and its active causes, a record array of BhvActiveCause (src/mood_shared.cyr). The nested fields'
+# addresses are src/layout.cyr's helpers. bhv_emotional_state_drop gives the causes back; a state with no causes owns
+# no block, and a record copied by value shares its causes, so clone, never copy, a state with causes both copies
+# outlive.
+#
+# Every function that reads the clock has an `_at` twin that takes the time, which carries the golden rows; the
+# wall-clock forms (`new`, `with_baseline`, `default`, `stimulate`, `apply_trigger`) are tested by structure (ADR 014
+# Time 6, ADR 009 row 17).
+
+# EmotionalState (mood/types.rs:267): the mood, its baseline, the decay half-life in seconds, the time of the last
+# update and the active causes.
+struct BhvEmotionalState {
+    mood: BhvMoodVector;
+    baseline: BhvMoodVector;
+    decay_half_life_secs: f64;
+    last_updated: BhvTime;
+    active_causes: BhvArray;
+}
+
+# *out as `new` and `with_baseline` make it, with `last_updated` the time at now: mood and baseline the vector at b,
+# a half-life of 300 s, no causes. Returns 0.
+fn _bhv_emotional_state_init(out: *BhvEmotionalState, b: *BhvMoodVector, now: *BhvTime): i64 {
+    var pb: *f32 = b;
+    var vals: f32[6];
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = pb[k];
+        vals[k] = x;
+        k = k + 1;
+    }
+    var pm: *f32 = _bhv_emotional_state_mood_at(out);
+    var pz: *f32 = _bhv_emotional_state_baseline_at(out);
+    k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var y: f32 = vals[k];
+        pm[k] = y;
+        pz[k] = y;
+        k = k + 1;
+    }
+    var hl: f64 = 300.0;
+    out.decay_half_life_secs = hl;
+    var t: *BhvTime = _bhv_emotional_state_last_updated_at(out);
+    t.secs = now.secs;
+    t.nanos = now.nanos;
+    _bhv_arr_init(_bhv_emotional_state_active_causes_at(out), sizeof(BhvActiveCause));
+    return 0;
+}
+
+# Rust's `EmotionalState::new()` (mood/types.rs:284): neutral mood and baseline, a 300 s half-life, `last_updated` the
+# wall clock's now, no causes, into *out (written whole, never dropped first). Allocates nothing. Returns 0.
+fn bhv_emotional_state_new(out: *BhvEmotionalState): i64 {
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var now: BhvTime;
+    bhv_time_now(&now);
+    return _bhv_emotional_state_init(out, &z, &now);
+}
+
+# Rust's `EmotionalState::default()` (mood/types.rs:496): `new()`. Returns 0.
+fn bhv_emotional_state_default(out: *BhvEmotionalState): i64 {
+    return bhv_emotional_state_new(out);
+}
+
+# Rust's `EmotionalState::with_baseline(baseline)` (mood/types.rs:296): as `new`, with mood and baseline both the
+# vector at b (read before *out is written, so b may lie in it). Returns 0.
+fn bhv_emotional_state_with_baseline(out: *BhvEmotionalState, b: *BhvMoodVector): i64 {
+    var now: BhvTime;
+    bhv_time_now(&now);
+    return _bhv_emotional_state_init(out, b, &now);
+}
+
+# Gives back the state's causes and leaves it with none; its mood, baseline, half-life and time stay. May be dropped
+# again. Returns 0.
+fn bhv_emotional_state_drop(s: *BhvEmotionalState): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var k = 0;
+    while (k < a.len) {
+        _bhv_active_cause_drop(_bhv_active_cause_at(a.data, k));
+        k = k + 1;
+    }
+    _bhv_arr_drop(a);
+    return 0;
+}
+
+# Rust's derived `s.clone()`: *out gets src's values and copies of its causes. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY
+# with *out untouched and nothing kept. out may be src only if src's causes are held elsewhere.
+fn bhv_emotional_state_clone(out: *BhvEmotionalState, src: *BhvEmotionalState): i64 {
+    var c: BhvEmotionalState;
+    var vs = sizeof(BhvMoodVector);
+    _bhv_copy_words(_bhv_emotional_state_mood_at(&c), _bhv_emotional_state_mood_at(src), vs);
+    _bhv_copy_words(_bhv_emotional_state_baseline_at(&c), _bhv_emotional_state_baseline_at(src), vs);
+    var hl: f64 = src.decay_half_life_secs;
+    c.decay_half_life_secs = hl;
+    var lt: *BhvTime = _bhv_emotional_state_last_updated_at(&c);
+    var ls: *BhvTime = _bhv_emotional_state_last_updated_at(src);
+    lt.secs = ls.secs;
+    lt.nanos = ls.nanos;
+    var ca: *BhvArray = _bhv_emotional_state_active_causes_at(&c);
+    _bhv_arr_init(ca, sizeof(BhvActiveCause));
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(src);
+    if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var k = 0;
+    while (k < a.len) {
+        var r: BhvActiveCause;
+        if (_bhv_active_cause_clone(&r, _bhv_active_cause_at(a.data, k)) != BHV_ERR_NONE) {
+            bhv_emotional_state_drop(&c);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        # Room is reserved, so no push fails.
+        var pe = _bhv_arr_push(ca, &r);
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvEmotionalState));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.set_decay_half_life(secs)` (mood/types.rs:312): Ok(0), the half-life set, for a positive secs (+∞
+# included, which disables decay); Err(BHV_ERR_INVALID_DECAY_RATE) for zero, a negative or NaN, the state unchanged,
+# and when err is no null pointer *err is InvalidDecayRate, its rate secs narrowed to this tier's float
+# (`_bhv_narrow`).
+fn bhv_emotional_state_set_decay_half_life(s: *BhvEmotionalState, secs: f64, err: *BhvError): Result {
+    var z: f64 = 0.0;
+    if (_bhv64_is_nan(secs) == 1 || secs <= z) {
+        if (err != 0) {
+            var rate: f32 = _bhv_narrow(secs);
+            bhv_error_invalid_decay_rate(err, rate);
+        }
+        return Err(BHV_ERR_INVALID_DECAY_RATE);
+    }
+    s.decay_half_life_secs = secs;
+    return Ok(0);
+}
+
+# Rust's `s.is_cause_active(emotion)` (mood/types.rs:489): 1 when any cause holds the emotion, else 0.
+#must_use
+fn bhv_emotional_state_is_cause_active(s: *BhvEmotionalState, e): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var k = 0;
+    while (k < a.len) {
+        if (_bhv_active_cause_has(_bhv_active_cause_at(a.data, k), e) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `s.apply_decay(now)` (mood/types.rs:327): the time since `last_updated` in seconds, `now - last_updated`'s
+# microseconds over 10⁶ (its milliseconds over 10³ when the microseconds pass the i64), as binary64; nothing when that
+# is <= 0 (a `now` before `last_updated`, or under a microsecond on) or the half-life is NaN or <= 0. Else the mood is
+# blended toward the baseline by the factor 1.0 minus `2.0f64.powf(-elapsed / half_life)` narrowed (`_bhv_narrow`;
+# pow correctly rounded, ADR 008), and each emotion no cause holds is `set` to its blended value; `last_updated`
+# becomes now. A `now` that no TimeDelta reaches from `last_updated` (only BhvTimes past chrono's range, ADR 009
+# row 16) changes nothing. Returns 0.
+fn bhv_emotional_state_apply_decay(s: *BhvEmotionalState, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_decay", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var d: BhvTimeDelta;
+    var last: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    if (bhv_time_sub(now, last, &d) == 0) { return 0; }
+    var us: i64[1];
+    var elapsed: f64 = 0.0;
+    if (bhv_time_delta_num_microseconds(&d, &us) == 1) {
+        var uf: f64 = _bhv64_of_int(us[0]);
+        elapsed = uf / 1000000.0;
+    } else {
+        var mf: f64 = _bhv64_of_int(bhv_time_delta_num_milliseconds(&d));
+        elapsed = mf / 1000.0;
+    }
+    var hl: f64 = s.decay_half_life_secs;
+    var z: f64 = 0.0;
+    if (elapsed <= z || _bhv64_is_nan(hl) == 1 || hl <= z) { return 0; }
+    var x: f64 = -elapsed / hl;
+    var two: f64 = 2.0;
+    var p: f64 = _bhv64_cr_pow(two, x);
+    var p32: f32 = _bhv_narrow(p);
+    var one: f32 = f32_from(1.0);
+    var factor: f32 = one - p32;
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
+    var b: BhvMoodVector;
+    bhv_mood_vector_blend(&b, mood, _bhv_emotional_state_baseline_at(s), factor);
+    var bf: *f32 = &b;
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        if (bhv_emotional_state_is_cause_active(s, e) == 0) {
+            var v: f32 = bf[e];
+            bhv_mood_vector_set(mood, e, v);
+        }
+        e = e + 1;
+    }
+    last.secs = now.secs;
+    last.nanos = now.nanos;
+    return 0;
+}
+
+# Rust's `s.stimulate_at(emotion, intensity, now)` (mood/types.rs:362): the decay owed at now first, then
+# `mood.nudge(emotion, intensity)` (a NaN intensity ignored). Returns 0.
+fn bhv_emotional_state_stimulate_at(s: *BhvEmotionalState, e, intensity: f32, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("stimulate_at", 12);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    bhv_emotional_state_apply_decay(s, now);
+    return bhv_mood_vector_nudge(_bhv_emotional_state_mood_at(s), e, intensity);
+}
+
+# Rust's `s.stimulate(emotion, intensity)` (mood/types.rs:353): stimulate_at at the wall clock's now (ADR 014 Time 6).
+# Returns 0.
+fn bhv_emotional_state_stimulate(s: *BhvEmotionalState, e, intensity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("stimulate", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var now: BhvTime;
+    bhv_time_now(&now);
+    return bhv_emotional_state_stimulate_at(s, e, intensity, &now);
+}
+
+# Rust's `s.deviation()` (mood/types.rs:369): the Euclidean distance of the mood from the baseline, each dimension's
+# difference squared and summed left to right from the first, then `sqrt`. Returns the bits.
+#must_use
+fn bhv_emotional_state_deviation(s: *BhvEmotionalState): i64 {  # f32
+    var pm: *f32 = _bhv_emotional_state_mood_at(s);
+    var pb: *f32 = _bhv_emotional_state_baseline_at(s);
+    var m0: f32 = pm[0];
+    var b0: f32 = pb[0];
+    var d0: f32 = m0 - b0;
+    var sum: f32 = d0 * d0;
+    var k = 1;
+    while (k < BHV_EMOTION_COUNT) {
+        var m: f32 = pm[k];
+        var b: f32 = pb[k];
+        var d: f32 = m - b;
+        sum = sum + d * d;
+        k = k + 1;
+    }
+    var r: f32 = _bhv_sqrt(sum);
+    return r;
+}
+
+# Rust's `s.classify()` (mood/types.rs:382): Calm below an intensity of 0.15; else by the dominant emotion and whether
+# its value is above 0.0, Joy above 0.6 Euphoric (mood/types.rs:391–404). A member of BhvMoodState.
+#must_use
+fn bhv_emotional_state_classify(s: *BhvEmotionalState): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("classify", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
+    var it: f32 = bhv_mood_vector_intensity(mood);
+    var dom = bhv_mood_vector_dominant_emotion(mood);
+    var dv: f32 = bhv_mood_vector_get(mood, dom);
+    var calm: f32 = f32_from(0.15);
+    if (it < calm) { return BHV_MOOD_STATE_CALM; }
+    var zero: f32 = f32_from(0.0);
+    var pos = 0;
+    if (dv > zero) { pos = 1; }
+    if (dom == BHV_EMOTION_JOY) {
+        var hi: f32 = f32_from(0.6);
+        if (pos == 1 && dv > hi) { return BHV_MOOD_STATE_EUPHORIC; }
+        if (pos == 1) { return BHV_MOOD_STATE_CONTENT; }
+        return BHV_MOOD_STATE_MELANCHOLY;
+    }
+    if (dom == BHV_EMOTION_AROUSAL) {
+        if (pos == 1) { return BHV_MOOD_STATE_AGITATED; }
+        return BHV_MOOD_STATE_CALM;
+    }
+    if (dom == BHV_EMOTION_DOMINANCE) {
+        if (pos == 1) { return BHV_MOOD_STATE_ASSERTIVE; }
+        return BHV_MOOD_STATE_OVERWHELMED;
+    }
+    if (dom == BHV_EMOTION_TRUST) {
+        if (pos == 1) { return BHV_MOOD_STATE_TRUSTING; }
+        return BHV_MOOD_STATE_GUARDED;
+    }
+    if (dom == BHV_EMOTION_INTEREST) {
+        if (pos == 1) { return BHV_MOOD_STATE_CURIOUS; }
+        return BHV_MOOD_STATE_DISENGAGED;
+    }
+    if (pos == 1) { return BHV_MOOD_STATE_FRUSTRATED; }
+    return BHV_MOOD_STATE_CONTENT;
+}
+
+# Rust's `s.apply_trigger_at(trigger, now)` (mood/types.rs:422): the decay owed at now once, then each response's
+# `mood.nudge`, in order. Returns 0.
+fn bhv_emotional_state_apply_trigger_at(s: *BhvEmotionalState, t: *BhvMoodTrigger, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_trigger_at", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    bhv_emotional_state_apply_decay(s, now);
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
+    var a: *BhvArray = _bhv_mood_trigger_responses_at(t);
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvMoodResponse = _bhv_mood_response_at(a.data, k);
+        var x: f32 = r.intensity;
+        bhv_mood_vector_nudge(mood, r.emotion, x);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `s.apply_trigger(trigger)` (mood/types.rs:414): apply_trigger_at at the wall clock's now (ADR 014 Time 6).
+# Returns 0.
+fn bhv_emotional_state_apply_trigger(s: *BhvEmotionalState, t: *BhvMoodTrigger): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_trigger", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var now: BhvTime;
+    bhv_time_now(&now);
+    return bhv_emotional_state_apply_trigger_at(s, t, &now);
+}
+
+# The number of the state's causes, Rust's `s.active_causes.len()`.
+#must_use
+fn bhv_emotional_state_cause_count(s: *BhvEmotionalState): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    return a.len;
+}
+
+# Cause i of the state (0 ≤ i < the count), or 0 for any other i: Rust's `s.active_causes[i]`. Valid until the next
+# call that adds, resolves or drops causes.
+#must_use
+fn bhv_emotional_state_cause(s: *BhvEmotionalState, i): *BhvActiveCause {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_active_cause_at(a.data, i);
+}
+
+# The index of the cause whose id is the `len` bytes at id read lossily, the first if several, or -1.
+#must_use
+fn _bhv_emotional_state_find_cause(s: *BhvEmotionalState, id, len): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var k = 0;
+    while (k < a.len) {
+        var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
+        if (_bhv_own_eq(id, len, c.id, c.id_len) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `s.add_active_cause(cause_id, emotions)` (mood/types.rs:453): the n emotions at es (members only; Rust's
+# type has no other) merged into the cause whose id is the `len` bytes at id read lossily, each one it lacks appended
+# in order; or, when there is none, a new cause holding them once each, in order of first appearance, after evicting
+# the oldest cause when MAX_ACTIVE_CAUSES (64) are held. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state
+# unchanged (nothing evicted).
+fn bhv_emotional_state_add_active_cause(s: *BhvEmotionalState, id, len, es: *i64, n: i64): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var at = _bhv_emotional_state_find_cause(s, id, len);
+    if (at >= 0) {
+        var ex: *BhvActiveCause = _bhv_active_cause_at(a.data, at);
+        var ea: *BhvArray = _bhv_active_cause_emotions_at(ex);
+        if (_bhv_arr_reserve(ea, ea.len + n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+        var k = 0;
+        while (k < n) {
+            var e = es[k];
+            if (e >= 0 && e < BHV_EMOTION_COUNT && _bhv_active_cause_has(ex, e) == 0) {
+                var pe = _bhv_active_cause_push(ex, e);
+            }
+            k = k + 1;
+        }
+        return BHV_ERR_NONE;
+    }
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, id, len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (_bhv_arr_reserve(_bhv_active_cause_emotions_at(&c), BHV_EMOTION_COUNT) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    var j = 0;
+    while (j < n) {
+        var f = es[j];
+        if (f >= 0 && f < BHV_EMOTION_COUNT && _bhv_active_cause_has(&c, f) == 0) {
+            var pf = _bhv_active_cause_push(&c, f);
+        }
+        j = j + 1;
+    }
+    if (a.len < BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES && _bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    if (a.len >= BHV_MOOD_TYPES_MAX_ACTIVE_CAUSES) {
+        # `active_causes.remove(0)`: the oldest out, the rest moved down one, in order.
+        _bhv_active_cause_drop(_bhv_active_cause_at(a.data, 0));
+        var i = 1;
+        while (i < a.len) {
+            var cs = sizeof(BhvActiveCause);
+            _bhv_copy_words(_bhv_active_cause_at(a.data, i - 1), _bhv_active_cause_at(a.data, i), cs);
+            i = i + 1;
+        }
+        a.len = a.len - 1;
+    }
+    # Room is held, so the push does not fail.
+    var pc = _bhv_arr_push(a, &c);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.resolve_cause(cause_id)` (mood/types.rs:481): every cause whose id is the `len` bytes at id read lossily
+# removed (`retain`, the rest in order) and given back. 1 when any was, else 0.
+fn bhv_emotional_state_resolve_cause(s: *BhvEmotionalState, id, len): i64 {
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var w = 0;
+    var k = 0;
+    while (k < a.len) {
+        var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
+        if (_bhv_own_eq(id, len, c.id, c.id_len) == 1) {
+            _bhv_active_cause_drop(c);
+        } else {
+            if (w != k) { _bhv_copy_words(_bhv_active_cause_at(a.data, w), c, sizeof(BhvActiveCause)); }
+            w = w + 1;
+        }
+        k = k + 1;
+    }
+    var removed = 0;
+    if (w < a.len) { removed = 1; }
+    a.len = w;
+    return removed;
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"mood":…,"baseline":…,"decay_half_life_secs":…,"last_updated":"…",
+# "active_causes":[…]}`, the vectors as MoodVector writes them, the half-life serde_json's f64 text (`null` for a
+# non-finite one, which the reader refuses), the time chrono's RFC 3339 text and each cause as ActiveCause writes it.
+# Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_emotional_state_to_json(sb, s: *BhvEmotionalState): i64 {
+    var w = _bhv_sb_fit(sb, "{\"mood\":", 8);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_emotional_state_mood_at(s));
+    w = w + _bhv_sb_fit(sb, ",\"baseline\":", 12);
+    w = w + bhv_mood_vector_to_json(sb, _bhv_emotional_state_baseline_at(s));
+    w = w + _bhv_sb_fit(sb, ",\"decay_half_life_secs\":", 24);
+    var hl: f64 = s.decay_half_life_secs;
+    w = w + _bhv64_jw_num(sb, hl);
+    w = w + _bhv_sb_fit(sb, ",\"last_updated\":\"", 17);
+    w = w + bhv_time_write(sb, _bhv_emotional_state_last_updated_at(s));
+    w = w + _bhv_sb_fit(sb, "\",\"active_causes\":[", 19);
+    var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_active_cause_to_json(sb, _bhv_active_cause_at(a.data, k));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# A MoodVector node read into the six f32 at p, then each sanitized (MoodVectorRaw, then `From`). 1, or 0 with p
+# untouched.
+fn _bhv_jr_mood_vector(doc, v, p: *f32): i64 {
+    var raw: f32[6];
+    if (_bhv_jr_fields(doc, v, &raw, BHV_EMOTION_COUNT, _bhv_mood_vector_names()) == 0) { return 0; }
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = raw[k];
+        var y: f32 = _bhv_mood_sanitize_dim(x);
+        p[k] = y;
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<EmotionalState>(text)`: the struct as serde's derive reads it (by name in any order,
+# unknown members skipped; or as an array), `active_causes` `#[serde(default)]`, so it may be left out of the map or
+# cut from the end of the array (four elements); the vectors as MoodVector reads them, the half-life a number (the
+# binary64 nearest it; not checked, as 2.1.0 does not, apply_decay guarding it), `last_updated` a string chrono reads
+# (bhv_time_read) and the causes an array of ActiveCause nodes. Ok(0) with *out a new state (written whole, never
+# dropped first); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_emotional_state_from_json(text, len, out: *BhvEmotionalState): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[40];
+    var tp[8];
+    var tn[8];
+    var hb: f64[1];
+    var st: BhvEmotionalState;
+    _bhv_arr_init(_bhv_emotional_state_active_causes_at(&st), sizeof(BhvActiveCause));
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var root = _bhv_json_root(&doc);
+        var names = "mood\0baseline\0decay_half_life_secs\0last_updated\0active_causes\0";
+        var ok = 0;
+        if (root != 0 && bayan_json_v_tag(root) == JTAG_ARR && bayan_json_v_arr_len(root) == 4) {
+            ok = _bhv_jr_struct(root, names, 4, &slots);
+            store64(&slots + 32, 0);
+        } else {
+            ok = _bhv_jr_struct_opt(root, names, 5, &slots, 16);
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_mood_vector(&doc, load64(&slots), _bhv_emotional_state_mood_at(&st)) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_mood_vector(&doc, load64(&slots + 8), _bhv_emotional_state_baseline_at(&st)) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv64_jr_num(&doc, load64(&slots + 16), &hb) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_str(load64(&slots + 24), &tp, &tn) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (bhv_time_read(load64(&tp), load64(&tn), _bhv_emotional_state_last_updated_at(&st)) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        }
+    }
+    if (e == BHV_ERR_NONE) {
+        var hl: f64 = hb[0];
+        st.decay_half_life_secs = hl;
+        var cv = load64(&slots + 32);
+        if (cv != 0) {
+            if (bayan_json_v_tag(cv) != JTAG_ARR) {
+                e = BHV_ERR_DESERIALIZE;
+            } else {
+                var n = bayan_json_v_arr_len(cv);
+                var ca: *BhvArray = _bhv_emotional_state_active_causes_at(&st);
+                if (_bhv_arr_reserve(ca, n) != BHV_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
+                var k = 0;
+                while (e == BHV_ERR_NONE && k < n) {
+                    var c: BhvActiveCause;
+                    var r = _bhv_jr_active_cause(bayan_json_v_arr_get(cv, k), &c);
+                    if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+                    if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+                    if (r == 1) { var pc = _bhv_arr_push(ca, &c); }
+                    k = k + 1;
+                }
+            }
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_emotional_state_drop(&st);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &st, sizeof(BhvEmotionalState));
+    return Ok(0);
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -10494,6 +11214,22 @@ fn _bhv_trait_value_at(base, i): *BhvTraitValue {
 #pure
 fn _bhv_personality_profile_at(base, i): *BhvPersonalityProfile {
     return base + i * sizeof(BhvPersonalityProfile);
+}
+
+# BhvActiveCause: 48 bytes.
+
+# The address of record i of a strided BhvActiveCause array at base.
+#must_use
+#pure
+fn _bhv_active_cause_at(base, i): *BhvActiveCause {
+    return base + i * sizeof(BhvActiveCause);
+}
+
+# The address of `emotions` (BhvArray) in the BhvActiveCause at p.
+#must_use
+#pure
+fn _bhv_active_cause_emotions_at(p): *BhvArray {
+    return p + 16;
 }
 
 # --- layout.cyr ---
@@ -10574,9 +11310,46 @@ fn _bhv_mood_trigger_at(base, i): *BhvMoodTrigger {
     return base + i * sizeof(BhvMoodTrigger);
 }
 
-# The address of `responses` (BhvArray) in the BhvMoodTrigger at p: p + 16.
+# The address of `responses` (BhvArray) in the BhvMoodTrigger at p.
 #must_use
 #pure
 fn _bhv_mood_trigger_responses_at(p): *BhvArray {
     return p + 16;
+}
+
+# BhvEmotionalState: 104 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEmotionalState array at base.
+#must_use
+#pure
+fn _bhv_emotional_state_at(base, i): *BhvEmotionalState {
+    return base + i * sizeof(BhvEmotionalState);
+}
+
+# The address of `mood` (BhvMoodVector) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_mood_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `baseline` (BhvMoodVector) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_baseline_at(p): *BhvMoodVector {
+    return p + sizeof(BhvMoodVector);
+}
+
+# The address of `last_updated` (BhvTime) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_last_updated_at(p): *BhvTime {
+    return p + 8 + 2 * sizeof(BhvMoodVector);
+}
+
+# The address of `active_causes` (BhvArray) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_active_causes_at(p): *BhvArray {
+    return p + 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvTime);
 }

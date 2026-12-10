@@ -117,16 +117,7 @@ MAPPED = {
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
-_M3_STATE = "M3 part 3 (EmotionalState)"
 LATER = {
-    **{f"struct {s}": _M3_STATE for s in ("BhvActiveCause", "BhvEmotionalState")},
-    **{f"fn bhv_{n}": _M3_STATE for n in (
-        "active_cause_to_json", "active_cause_from_json", "emotional_state_to_json", "emotional_state_from_json",
-        "emotional_state_new", "emotional_state_with_baseline", "emotional_state_set_decay_half_life",
-        "emotional_state_apply_decay", "emotional_state_stimulate", "emotional_state_stimulate_at",
-        "emotional_state_deviation", "emotional_state_classify", "emotional_state_apply_trigger",
-        "emotional_state_apply_trigger_at", "emotional_state_add_active_cause", "emotional_state_resolve_cause",
-        "emotional_state_is_cause_active", "emotional_state_default")},
     "fn bhv_emotional_state_snapshot": "M3 part 4 (MoodSnapshot, with the history)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.

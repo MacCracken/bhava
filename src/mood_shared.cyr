@@ -1,5 +1,6 @@
-# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3 part 1): Emotion and MoodState, their Display
-# and JSON. Shared by both precision tiers, never transformed (ADR 012 Decision 5); MoodVector is src/mood.cyr's.
+# mood_shared.cyr — the precision-free part of 2.1.0's mood/types.rs (M3): Emotion and MoodState, their Display and
+# JSON (part 1), and ActiveCause (part 3). Shared by both precision tiers, never transformed (ADR 012 Decision 5);
+# MoodVector, MoodTrigger and EmotionalState are src/mood.cyr's.
 #
 # Each enum is its integer members (ADR 009 row 7), numbered in declaration order. Emotion's order is `Emotion::ALL`'s
 # and MoodVector's fields', so an Emotion indexes a vector's dimensions: `Emotion::ALL` is 0 .. BHV_EMOTION_COUNT - 1.
@@ -135,4 +136,163 @@ fn bhv_mood_state_to_json(sb, s): i64 {
 # Rust's `serde_json::from_str::<MoodState>(text)`: as bhv_emotion_from_json, over MoodState's names.
 fn bhv_mood_state_from_json(text, len): Result {
     return _bhv_variant_from_json(text, len, _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
+}
+
+# ── ActiveCause (mood/types.rs:246; M3 part 3) ──
+#
+# A cause owns its id (an owned String, src/owned.cyr) and its emotions, a record array of members (8 bytes each) in
+# the order they were added; the array's address is _bhv_active_cause_emotions_at's (src/layout_shared_data.cyr).
+# An EmotionalState holds its causes as a record array of these and drops each with it.
+
+# ActiveCause (mood/types.rs:246): `id` (`id_len` bytes of UTF-8) and `emotions`, the emotions whose decay it holds.
+struct BhvActiveCause {
+    id: i64;
+    id_len: i64;
+    emotions: BhvArray;
+}
+
+# A new cause into *out: the id the `len` bytes at `id` read lossily, no emotions. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn _bhv_active_cause_new(out: *BhvActiveCause, id, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(id, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.id = q;
+    out.id_len = load64(&nl);
+    _bhv_arr_init(_bhv_active_cause_emotions_at(out), 8);
+    return BHV_ERR_NONE;
+}
+
+# Gives back the cause's id and emotions. Returns 0.
+fn _bhv_active_cause_drop(c: *BhvActiveCause): i64 {
+    _bhv_own_free(c.id);
+    c.id = &_bhv_empty_text;
+    c.id_len = 0;
+    _bhv_arr_drop(_bhv_active_cause_emotions_at(c));
+    return 0;
+}
+
+# The number of the cause's emotions, Rust's `cause.emotions.len()`.
+#must_use
+fn bhv_active_cause_emotion_count(c: *BhvActiveCause): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    return a.len;
+}
+
+# Emotion i of the cause (0 ≤ i < the count), or -1 for any other i: Rust's `cause.emotions[i]`.
+#must_use
+fn bhv_active_cause_emotion(c: *BhvActiveCause, i): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    if (i < 0 || i >= a.len) { return 0 - 1; }
+    return load64(a.data + i * 8);
+}
+
+# 1 when the cause holds emotion e (Rust's `cause.emotions.contains(&e)`), else 0.
+#must_use
+fn _bhv_active_cause_has(c: *BhvActiveCause, e): i64 {
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    var k = 0;
+    while (k < a.len) {
+        if (load64(a.data + k * 8) == e) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Appends emotion e to the cause. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the cause unchanged.
+fn _bhv_active_cause_push(c: *BhvActiveCause, e): i64 {
+    var w[8];
+    store64(&w, e);
+    return _bhv_arr_push(_bhv_active_cause_emotions_at(c), &w);
+}
+
+# A copy of the cause at src into *out (its own id and emotions). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out
+# untouched and nothing kept.
+fn _bhv_active_cause_clone(out: *BhvActiveCause, src: *BhvActiveCause): i64 {
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, src.id, src.id_len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var a: *BhvArray = _bhv_active_cause_emotions_at(src);
+    if (_bhv_arr_reserve(_bhv_active_cause_emotions_at(&c), a.len) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    # Room is reserved, so no push fails.
+    var k = 0;
+    while (k < a.len) {
+        var pe = _bhv_active_cause_push(&c, load64(a.data + k * 8));
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&cause)`: `{"id":…,"emotions":["Joy",…]}`. Appends to builder sb as far as it allows;
+# returns the whole length.
+fn bhv_active_cause_to_json(sb, c: *BhvActiveCause): i64 {
+    var w = _bhv_sb_fit(sb, "{\"id\":", 6);
+    w = w + _bhv_jw_str(sb, c.id, c.id_len);
+    w = w + _bhv_sb_fit(sb, ",\"emotions\":[", 13);
+    var a: *BhvArray = _bhv_active_cause_emotions_at(c);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_jw_variant(sb, _bhv_emotion_names(), BHV_EMOTION_COUNT, load64(a.data + k * 8));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# An ActiveCause node as serde's derive reads it (by name in any order, unknown members skipped, both fields required,
+# or the array `[id, emotions]`): `id` a string, `emotions` an array of unit Emotions. Into *out, a new cause: 1;
+# 0 for a node serde refuses and -1 when a block can't be had, *out untouched either way.
+fn _bhv_jr_active_cause(v, out: *BhvActiveCause): i64 {
+    var slots[16];
+    var ip[8];
+    var ilen[8];
+    var ek[8];
+    if (_bhv_jr_struct(v, "id\0emotions\0", 2, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(load64(&slots), &ip, &ilen) == 0) { return 0; }
+    var es = load64(&slots + 8);
+    if (es == 0 || bayan_json_v_tag(es) != JTAG_ARR) { return 0; }
+    var n = bayan_json_v_arr_len(es);
+    var k = 0;
+    while (k < n) {
+        if (_bhv_jr_unit(bayan_json_v_arr_get(es, k), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek) == 0) { return 0; }
+        k = k + 1;
+    }
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, load64(&ip), load64(&ilen)) != BHV_ERR_NONE) { return 0 - 1; }
+    if (_bhv_arr_reserve(_bhv_active_cause_emotions_at(&c), n) != BHV_ERR_NONE) {
+        _bhv_active_cause_drop(&c);
+        return 0 - 1;
+    }
+    k = 0;
+    while (k < n) {
+        var x = _bhv_jr_unit(bayan_json_v_arr_get(es, k), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ek);
+        var pe = _bhv_active_cause_push(&c, load64(&ek));
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<ActiveCause>(text)`: as _bhv_jr_active_cause reads its node. Ok(0) with *out a new
+# cause (written whole, never dropped first; give it back with bhv_active_cause_drop); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_active_cause_from_json(text, len, out: *BhvActiveCause): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_active_cause(_bhv_json_root(&doc), out);
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# Gives back a cause read by bhv_active_cause_from_json (its id and emotions). Returns 0.
+fn bhv_active_cause_drop(c: *BhvActiveCause): i64 {
+    return _bhv_active_cause_drop(c);
 }

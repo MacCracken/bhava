@@ -1,9 +1,10 @@
 # bhava — the mood benchmarks: the twins of 2.1.0's `mood` group (benches/benchmarks.rs:69)
 # Stdlib auto-included via cyrius.cyml
 #
-# Part 1's five: `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`, each over 10^6 calls on 2.1.0's
-# vectors. The inputs are read from memory each call, as black_box hides them from the optimizer;
-# docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
+# Part 1's five, `intensity`, `blend`, `decay`, `dominant_emotion` and `nudge`, and part 3's, `stimulate`,
+# `deviation`, `apply_decay`, `classify` and `apply_trigger`, each over 10^6 calls on 2.1.0's vectors and states. The
+# inputs are read from memory each call, as black_box hides them from the optimizer; docs/benchmarks-rust-v-cyrius.md
+# holds 2.1.0's recorded times beside these.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -65,6 +66,47 @@ fn bench_vector(name, which, a: *BhvMoodVector, b: *BhvMoodVector, n: i64): i64 
     return 0;
 }
 
+# Times n calls of the state method `which` (0 stimulate, 1 deviation, 2 apply_decay, 3 classify, 4 apply_trigger)
+# on s, and reports it as `name`. apply_decay and apply_trigger restore the state's mood and clock before each call,
+# as criterion's iter_batched rebuilds its input outside the timing; apply_decay's `now` is last_updated + 5 minutes.
+fn bench_state(name, which, s: *BhvEmotionalState, t: *BhvMoodTrigger, n: i64): i64 {
+    var m0: BhvMoodVector;
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
+    _bhv_copy_words(&m0, mood, sizeof(BhvMoodVector));
+    var lp: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    var l0: BhvTime;
+    l0.secs = lp.secs;
+    l0.nanos = lp.nanos;
+    var future: BhvTime;
+    future.secs = l0.secs + 300;
+    future.nanos = l0.nanos;
+    var bn = bench_new(name);
+    bench_batch_start(bn);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) {
+            bhv_emotional_state_stimulate(s, BHV_EMOTION_JOY, _mb_t);
+        } elif (which == 1) {
+            var d: f32 = bhv_emotional_state_deviation(s);
+            _mb_sink = d;
+        } elif (which == 2) {
+            _bhv_copy_words(mood, &m0, sizeof(BhvMoodVector));
+            lp.secs = l0.secs;
+            lp.nanos = l0.nanos;
+            bhv_emotional_state_apply_decay(s, &future);
+        } elif (which == 3) {
+            _mb_sink = bhv_emotional_state_classify(s);
+        } else {
+            _bhv_copy_words(mood, &m0, sizeof(BhvMoodVector));
+            bhv_emotional_state_apply_trigger(s, t);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(bn, n);
+    bench_report(bn);
+    return 0;
+}
+
 # Runs the twins on 2.1.0's vectors.
 fn main(): i64 {
     alloc_init();
@@ -93,6 +135,23 @@ fn main(): i64 {
     var u: BhvMoodVector;
     bhv_mood_vector_neutral(&u);
     bench_vector("mood/nudge", 4, &u, &z, n);
+    var st: BhvEmotionalState;
+    var tr: BhvMoodTrigger;
+    bhv_trigger_praised(&tr);
+    bhv_emotional_state_new(&st);
+    bench_state("mood/stimulate", 0, &st, &tr, n);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_stimulate(&st, BHV_EMOTION_JOY, f32_from(0.8));
+    bhv_emotional_state_stimulate(&st, BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    bench_state("mood/deviation", 1, &st, &tr, n);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_stimulate(&st, BHV_EMOTION_JOY, f32_from(0.8));
+    bench_state("mood/apply_decay", 2, &st, &tr, n);
+    bench_state("mood/classify", 3, &st, &tr, n);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_stimulate(&st, BHV_EMOTION_JOY, f32_from(0.2));
+    bench_state("mood/apply_trigger", 4, &st, &tr, n);
+    bhv_mood_trigger_drop(&tr);
     return 0;
 }
 

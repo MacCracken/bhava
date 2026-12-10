@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M3 part 3, EmotionalState** (2026-12-10) — `src/mood.cyr`: `BhvEmotionalState` (mood and baseline inline,
+  the half-life an f64 island, `last_updated` a `BhvTime`, the causes a record array) with `new`, `with_baseline` and
+  `default` (the wall clock), `drop`, `clone`, `set_decay_half_life` (InvalidDecayRate in a caller's record),
+  `apply_decay` (chrono's TimeDelta in microseconds, the milliseconds past i64; `2.0f64.powf` correctly rounded,
+  ADR 008), `stimulate` / `stimulate_at`, `deviation`, `classify`, `apply_trigger` / `apply_trigger_at`, the causes
+  (`add_active_cause` with its merge, dedupe and 64-cause eviction, `resolve_cause`, `is_cause_active`, accessors) and
+  the JSON both ways (`active_causes` `serde(default)`, in the map and cut from the array). `src/mood_shared.cyr`:
+  `BhvActiveCause` and its JSON; `src/owned.cyr`: `_bhv_own_eq`, a lossy compare without a copy. 2,169 rows, P4's
+  secureyeoman documents among them (207,371 in all); 37 more mood tests and 4 integration tests (246 ported); the
+  wall-clock forms tested by structure (ADR 014 Time 6), at finite, infinite, NaN, zero and negative half-lives;
+  out-of-memory checks; the fuzz harness reads states and causes; 5 more bench twins (10 of mood's 23).
 - **port: M3 part 2, field-address helpers and MoodTrigger** (2026-12-10) — `scripts/oracle/layout.py`, sharira's
   generator with one change of form (ADR 015, proposed): it writes the f32 tier's helpers as a tier module,
   `src/layout.cyr`, each nested field's offset a sum of `sizeof(f32)`, a nested struct's `sizeof` and 8-byte fields, so

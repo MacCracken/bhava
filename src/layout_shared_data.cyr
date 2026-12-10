@@ -72,3 +72,19 @@ fn _bhv_trait_value_at(base, i): *BhvTraitValue {
 fn _bhv_personality_profile_at(base, i): *BhvPersonalityProfile {
     return base + i * sizeof(BhvPersonalityProfile);
 }
+
+# BhvActiveCause: 48 bytes.
+
+# The address of record i of a strided BhvActiveCause array at base.
+#must_use
+#pure
+fn _bhv_active_cause_at(base, i): *BhvActiveCause {
+    return base + i * sizeof(BhvActiveCause);
+}
+
+# The address of `emotions` (BhvArray) in the BhvActiveCause at p.
+#must_use
+#pure
+fn _bhv_active_cause_emotions_at(p): *BhvArray {
+    return p + 16;
+}

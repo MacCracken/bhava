@@ -1381,6 +1381,41 @@ fn _par_mood_doc(fp, fl): i64 {
         var t2, v2 = bhv_mood_state_from_json(text, n);
         return _par_unit_read(t2, v2, "MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT);
     }
+    if (_par_eq(fp, fl, "EmotionalState::from_json") == 1) {
+        var es: BhvEmotionalState;
+        var t5, v5 = bhv_emotional_state_from_json(text, n, &es);
+        var r5 = _par_json_verdict(t5, v5);
+        if (r5 == 1) {
+            _par_got_mood(_bhv_emotional_state_mood_at(&es));
+            _par_got_mood(_bhv_emotional_state_baseline_at(&es));
+            var hl: f64 = es.decay_half_life_secs;
+            _par_got_f(hl);
+            var lt: *BhvTime = _bhv_emotional_state_last_updated_at(&es);
+            _par_got_i(lt.secs);
+            _par_got_i(lt.nanos);
+            var nc = bhv_emotional_state_cause_count(&es);
+            _par_got_seq(nc);
+            var k = 0;
+            while (k < nc) {
+                _par_got_cause(bhv_emotional_state_cause(&es, k));
+                k = k + 1;
+            }
+            bhv_emotional_state_drop(&es);
+        }
+        if (r5 < 0) { return r5; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ActiveCause::from_json") == 1) {
+        var ac: BhvActiveCause;
+        var t6, v6 = bhv_active_cause_from_json(text, n, &ac);
+        var r6 = _par_json_verdict(t6, v6);
+        if (r6 == 1) {
+            _par_got_cause(&ac);
+            bhv_active_cause_drop(&ac);
+        }
+        if (r6 < 0) { return r6; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "MoodTrigger::from_json") == 1) {
         var tr: BhvMoodTrigger;
         var t4, v4 = bhv_mood_trigger_from_json(text, n, &tr);
@@ -1537,8 +1572,197 @@ fn _par_mood_preset(fp, fl): i64 {
     return 1;
 }
 
+# Reads a state's first 15 tokens from k (mood and baseline `g:`, the half-life `f:`, last_updated's secs and nanos
+# `i:`) into *s, with no causes. 1; -1 for a malformed row.
+fn _par_es_in(k, s: *BhvEmotionalState): i64 {
+    var z: BhvMoodVector;
+    var t: BhvTime;
+    if (k + 15 > _par_in_n || load64(_par_in_k + (k + 12) * 8) != 102) { return 0 - 1; }
+    t.secs = _par_in(k + 13);
+    t.nanos = _par_in(k + 14);
+    bhv_mood_vector_neutral(&z);
+    _bhv_emotional_state_init(s, &z, &t);
+    if (_par_mood_in(k, _bhv_emotional_state_mood_at(s)) < 0) { return 0 - 1; }
+    if (_par_mood_in(k + 6, _bhv_emotional_state_baseline_at(s)) < 0) { return 0 - 1; }
+    var hl: f64 = _par_in(k + 12);
+    s.decay_half_life_secs = hl;
+    return 1;
+}
+
+# Appends a state's mood (`g:`) and last_updated (secs, nanos `i:`). 1.
+fn _par_got_es(s: *BhvEmotionalState): i64 {
+    _par_got_mood(_bhv_emotional_state_mood_at(s));
+    var t: *BhvTime = _bhv_emotional_state_last_updated_at(s);
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# Appends a cause: its id (`s:`), its emotions' count (`v:`) and the emotions (`e:`). 1.
+fn _par_got_cause(c: *BhvActiveCause): i64 {
+    _par_got_text(c.id, c.id_len);
+    var n = bhv_active_cause_emotion_count(c);
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        _par_got_variant("Emotion", _bhv_emotion_names(), BHV_EMOTION_COUNT, bhv_active_cause_emotion(c, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads causes from token k into the state (their count, then each id `s:`, its emotions' count and the emotions,
+# `i:`). The next token's index, or -1.
+fn _par_causes_in(k, s: *BhvEmotionalState): i64 {
+    var es: i64[16];
+    if (k >= _par_in_n) { return 0 - 1; }
+    var nc = _par_in(k);
+    k = k + 1;
+    var c = 0;
+    while (c < nc) {
+        var id = _par_in_cstr(k);
+        if (id == 0 || k + 1 >= _par_in_n) { return 0 - 1; }
+        var ne = _par_in(k + 1);
+        if (ne > 16) { return 0 - 1; }
+        var j = 0;
+        while (j < ne) {
+            es[j] = _par_in(k + 2 + j);
+            j = j + 1;
+        }
+        # A cause written by a row: pushed as it is (its emotions may repeat), as a deserialized state holds it.
+        var r: BhvActiveCause;
+        if (_bhv_active_cause_new(&r, id, strlen(id)) != BHV_ERR_NONE) { return 0 - 1; }
+        j = 0;
+        while (j < ne) {
+            if (_bhv_active_cause_push(&r, es[j]) != BHV_ERR_NONE) { return 0 - 1; }
+            j = j + 1;
+        }
+        if (_bhv_arr_push(_bhv_emotional_state_active_causes_at(s), &r) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 2 + ne;
+        c = c + 1;
+    }
+    return k;
+}
+
+# EmotionalState rows (M3 part 3).
+fn _par_es(fp, fl): i64 {
+    if (_par_eq(fp, fl, "EmotionalState::set_decay_half_life") == 1) {
+        var z: BhvMoodVector;
+        var t0: BhvTime;
+        var s0: BhvEmotionalState;
+        bhv_mood_vector_neutral(&z);
+        t0.secs = 0;
+        t0.nanos = 0;
+        _bhv_emotional_state_init(&s0, &z, &t0);
+        var secs: f64 = _par_in(0);
+        var er: BhvError;
+        var t1, v1 = bhv_emotional_state_set_decay_half_life(&s0, secs, &er);
+        if (is_ok(t1) == 1) {
+            var hl: f64 = s0.decay_half_life_secs;
+            _par_got_f(hl);
+            return 1;
+        }
+        _par_got_err(v1);
+        var rate: f32 = _bhv_narrow(er.value);
+        _par_got_g(rate);
+        return 1;
+    }
+    var s: BhvEmotionalState;
+    if (_par_eq(fp, fl, "EmotionalState::deviation") == 1 || _par_eq(fp, fl, "EmotionalState::classify") == 1) {
+        var z2: BhvMoodVector;
+        var t2: BhvTime;
+        bhv_mood_vector_neutral(&z2);
+        t2.secs = 0;
+        t2.nanos = 0;
+        _bhv_emotional_state_init(&s, &z2, &t2);
+        if (_par_mood_in(0, _bhv_emotional_state_mood_at(&s)) < 0) { return 0 - 1; }
+        if (_par_in_n == 12) {
+            if (_par_mood_in(6, _bhv_emotional_state_baseline_at(&s)) < 0) { return 0 - 1; }
+            var dv: f32 = bhv_emotional_state_deviation(&s);
+            _par_got_g(dv);
+            return 1;
+        }
+        var cl = bhv_emotional_state_classify(&s);
+        return _par_got_variant("MoodState", _bhv_mood_state_names(), BHV_MOOD_STATE_COUNT, cl);
+    }
+    if (_par_es_in(0, &s) < 0) { return 0 - 1; }
+    var r = 1;
+    if (_par_eq(fp, fl, "EmotionalState::to_json") == 1) {
+        if (_par_causes_in(15, &s) != _par_in_n) {
+            r = 0 - 1;
+        } else {
+            var sb = _par_tx();
+            r = _par_got_sb(sb, bhv_emotional_state_to_json(sb, &s));
+        }
+        bhv_emotional_state_drop(&s);
+        return r;
+    }
+    var mask = _par_in(15);
+    var es: i64[8];
+    var n = 0;
+    var e = 0;
+    while (e < 6) {
+        if (((mask >> e) & 1) == 1) {
+            es[n] = e;
+            n = n + 1;
+        }
+        e = e + 1;
+    }
+    if (n > 0 && bhv_emotional_state_add_active_cause(&s, "c", 1, &es, n) != BHV_ERR_NONE) { return 0 - 1; }
+    var now: BhvTime;
+    now.secs = _par_in(16);
+    now.nanos = _par_in(17);
+    if (_par_in_n == 18 && _par_eq(fp, fl, "EmotionalState::apply_decay") == 1) {
+        bhv_emotional_state_apply_decay(&s, &now);
+        r = _par_got_es(&s);
+    } elif (_par_in_n == 20 && _par_eq(fp, fl, "EmotionalState::stimulate_at") == 1) {
+        var x: f32 = _par_in(19);
+        bhv_emotional_state_stimulate_at(&s, _par_in(18), x, &now);
+        r = _par_got_es(&s);
+    } elif (_par_in_n == 19 && _par_eq(fp, fl, "EmotionalState::apply_trigger_at") == 1) {
+        var tr: BhvMoodTrigger;
+        var pi = _par_in(18);
+        var te = 0 - 1;
+        if (pi == 0) { te = bhv_trigger_praised(&tr); }
+        if (pi == 1) { te = bhv_trigger_criticized(&tr); }
+        if (pi == 2) { te = bhv_trigger_surprised(&tr); }
+        if (pi == 3) { te = bhv_trigger_threatened(&tr); }
+        if (te != BHV_ERR_NONE) {
+            r = 0 - 1;
+        } else {
+            bhv_emotional_state_apply_trigger_at(&s, &tr, &now);
+            bhv_mood_trigger_drop(&tr);
+            r = _par_got_es(&s);
+        }
+    } else {
+        r = 0;
+    }
+    bhv_emotional_state_drop(&s);
+    return r;
+}
+
+# ActiveCause::to_json rows: the id (`s:`), the emotions' count and the emotions (`i:`).
+fn _par_cause_to_json(): i64 {
+    var id = _par_in_cstr(0);
+    if (id == 0 || _par_in_n < 2 || _par_in(1) + 2 != _par_in_n) { return 0 - 1; }
+    var c: BhvActiveCause;
+    if (_bhv_active_cause_new(&c, id, strlen(id)) != BHV_ERR_NONE) { return 0 - 1; }
+    var k = 2;
+    while (k < _par_in_n) {
+        if (_bhv_active_cause_push(&c, _par_in(k)) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 1;
+    }
+    var sb = _par_tx();
+    var r = _par_got_sb(sb, bhv_active_cause_to_json(sb, &c));
+    bhv_active_cause_drop(&c);
+    return r;
+}
+
 # `mood` rows: src/mood_shared.cyr and src/mood.cyr (M3).
 fn _par_mood(fp, fl): i64 {
+    var doc = _par_sig("s");
+    if (_par_starts(fp, fl, "EmotionalState::") == 1 && doc == 0) { return _par_es(fp, fl); }
+    if (_par_eq(fp, fl, "ActiveCause::to_json") == 1) { return _par_cause_to_json(); }
     if (_par_starts(fp, fl, "trigger_") == 1) { return _par_mood_preset(fp, fl); }
     if (_par_starts(fp, fl, "MoodTrigger::") == 1 && _par_eq(fp, fl, "MoodTrigger::from_json") == 0) {
         return _par_mood_trigger(fp, fl);

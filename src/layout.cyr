@@ -74,9 +74,46 @@ fn _bhv_mood_trigger_at(base, i): *BhvMoodTrigger {
     return base + i * sizeof(BhvMoodTrigger);
 }
 
-# The address of `responses` (BhvArray) in the BhvMoodTrigger at p: p + 16.
+# The address of `responses` (BhvArray) in the BhvMoodTrigger at p.
 #must_use
 #pure
 fn _bhv_mood_trigger_responses_at(p): *BhvArray {
     return p + 16;
+}
+
+# BhvEmotionalState: 104 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEmotionalState array at base.
+#must_use
+#pure
+fn _bhv_emotional_state_at(base, i): *BhvEmotionalState {
+    return base + i * sizeof(BhvEmotionalState);
+}
+
+# The address of `mood` (BhvMoodVector) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_mood_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `baseline` (BhvMoodVector) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_baseline_at(p): *BhvMoodVector {
+    return p + sizeof(BhvMoodVector);
+}
+
+# The address of `last_updated` (BhvTime) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_last_updated_at(p): *BhvTime {
+    return p + 8 + 2 * sizeof(BhvMoodVector);
+}
+
+# The address of `active_causes` (BhvArray) in the BhvEmotionalState at p.
+#must_use
+#pure
+fn _bhv_emotional_state_active_causes_at(p): *BhvArray {
+    return p + 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvTime);
 }
