@@ -1,0 +1,60 @@
+# bhava — src/logging.cyr's benchmarks: what a `-D BHV_TRACING` build pays per instrumented call (D12)
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no logging bench. These time the span pair every instrumented fn runs under BHV_TRACING: filtered (the
+# level above INFO, the pair's whole cost when spans are off) and sakshi's own pair at the same level, which tests no
+# level and writes each span; sakshi writes into its ring buffer here, never stderr. D12 records the second's cost
+# (+170–210 ns a span at M0) as the reason for _bhv_span_enter.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+
+# Times n calls of the filtered pair: _bhv_span_enter at WARN, then _bhv_span_exit.
+fn bench_span_filtered(n): i64 {
+    var b = bench_new("logging/span_filtered");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var sp = _bhv_span_enter("stimulate", 9);
+        _bhv_span_exit(sp);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Times n calls of sakshi's own pair, which tests no level, at the same level.
+fn bench_span_sakshi(n): i64 {
+    var b = bench_new("logging/span_sakshi_ungated");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        sakshi_span_enter("stimulate", 9);
+        sakshi_span_exit();
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs both at WARN, with sakshi writing into its ring buffer.
+fn main(): i64 {
+    alloc_init();
+    sakshi_output_buffer();
+    bhv_log_set_level(LOG_WARN);
+    bench_span_filtered(1000000);
+    bench_span_sakshi(100000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

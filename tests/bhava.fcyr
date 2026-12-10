@@ -1,15 +1,146 @@
 # bhava fuzz harness
+#
+# `cyrius fuzz --poison=ab --bounds` runs it (port plan §7: every reader of untrusted input) over 50,000 seeded inputs:
+# a quarter random bytes, the rest mutations of seeds (sharira's harness, mastishk's before it: xorshift64*, byte edits,
+# insertions, deletions, truncations, case flips). M1a part 2: BHAVA_LOG, which comes from the environment, and the
+# text writers that copy a caller's bytes (src/error.cyr's Display into a builder too small, src/text.cyr's). The JSON
+# readers join at M1b, Markdown at M2, sentiment text at M4 and the store at M9.
 
-# The fuzz entry point: one input of len bytes at data. Readers of untrusted input join it as they land.
-fn fuzz_main(data, len) {
-    if (len == 0) { return 0; }
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+
+var _fz_state = 0x2545F4914F6CDD1D;
+var _fz_bad = 0;
+var _fz_hdr[3];
+var _fz_out: u8[96];
+var _fz_in: u8[320];
+var _fz_seeds = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0bhava::mood=info\0,,\0info,warn,error\0bhava=\0";
+
+# xorshift64*: the next pseudo-random word.
+fn fz_next(): i64 {
+    var x = _fz_state;
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    _fz_state = x;
+    return x * 0x2545F4914F6CDD1D;
+}
+
+# A pseudo-random integer in 0 .. n - 1 (n > 0).
+fn fz_below(n): i64 {
+    return (fz_next() >> 1) % n;
+}
+
+# Records a broken invariant: prints its name (the first 10) and counts it.
+fn fz_fail(what): i64 {
+    if (_fz_bad < 10) {
+        println(what);
+    }
+    _fz_bad = _fz_bad + 1;
     return 0;
 }
 
-# Runs fuzz_main once on a fixed input.
-fn main() {
+# 1 when lv is a level bhava applies: LOG_TRACE … LOG_ERROR or BHV_LOG_OFF.
+fn fz_is_level(lv): i64 {
+    if (lv >= LOG_TRACE && lv <= LOG_ERROR) { return 1; }
+    return lv == BHV_LOG_OFF;
+}
+
+# The fuzz entry point: one input of len bytes at data. BHAVA_LOG's reader must return a level or -1 and agree with
+# bhv_log_level_of; each writer must stay inside its builder (the 16 guard bytes after a 64-byte capacity untouched)
+# and return the whole text's length.
+fn fuzz_main(data, len): i64 {
+    var lv = bhv_log_parse(data, len);
+    if (lv != 0 - 1 && fz_is_level(lv) == 0) { fz_fail("bhv_log_parse gave no level"); }
+    var ap = bhv_log_level_of(data, len);
+    if (fz_is_level(ap) == 0) { fz_fail("bhv_log_level_of gave no level"); }
+    if (lv >= 0 && ap != lv) { fz_fail("bhv_log_level_of disagrees with bhv_log_parse"); }
+    if (lv < 0 && ap != LOG_WARN) { fz_fail("a refused BHAVA_LOG is not WARN"); }
+    memset(&_fz_out, 0xA5, 96);
+    var sb = bhv_sb_on(&_fz_hdr, &_fz_out, 64);
+    var e: BhvError;
+    bhv_error_unknown_trait_level(&e, data, len, data, len / 2);
+    var w = bhv_error_display(sb, &e);
+    if (w != 35 + len + len / 2) { fz_fail("bhv_error_display miscounted"); }
+    if (bhv_sb_len(sb) > 64) { fz_fail("a writer passed its capacity"); }
+    var k = 64;
+    while (k < 96) {
+        if (load8(&_fz_out + k) != 0xA5) { fz_fail("a writer wrote past its capacity"); }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Copies seed k (of the NUL-separated list) into _fz_in; returns its length.
+fn fz_seed(k): i64 {
+    var p = _fz_seeds;
+    var i = 0;
+    while (i < k) {
+        p = p + strlen(p) + 1;
+        i = i + 1;
+    }
+    var n = strlen(p);
+    memcpy(&_fz_in, p, n);
+    return n;
+}
+
+# Runs fuzz_main over 50,000 inputs: random bytes, and seeds mutated a few times each.
+fn main(): i64 {
     alloc_init();
-    fuzz_main("test", 4);
+    var round = 0;
+    while (round < 50000) {
+        var n = 0;
+        if (fz_below(4) == 0) {
+            n = fz_below(300);
+            var i = 0;
+            while (i < n) {
+                store8(&_fz_in + i, fz_below(256));
+                i = i + 1;
+            }
+        } else {
+            n = fz_seed(fz_below(10));
+            var edits = 1 + fz_below(4);
+            while (edits > 0) {
+                var op = fz_below(5);
+                var at = 0;
+                if (n > 0) { at = fz_below(n); }
+                if (op == 0 && n > 0) { store8(&_fz_in + at, fz_below(256)); }
+                if (op == 1 && n < 300) {
+                    var j = n;
+                    while (j > at) {
+                        store8(&_fz_in + j, load8(&_fz_in + j - 1));
+                        j = j - 1;
+                    }
+                    store8(&_fz_in + at, load8(",=+bB9 " + fz_below(7)));
+                    n = n + 1;
+                }
+                if (op == 2 && n > 0) {
+                    var q = at;
+                    while (q + 1 < n) {
+                        store8(&_fz_in + q, load8(&_fz_in + q + 1));
+                        q = q + 1;
+                    }
+                    n = n - 1;
+                }
+                if (op == 3) { n = at; }
+                if (op == 4 && n > 0) { store8(&_fz_in + at, load8(&_fz_in + at) ^ 32); }
+                edits = edits - 1;
+            }
+        }
+        fuzz_main(&_fz_in, n);
+        round = round + 1;
+    }
+    if (_fz_bad > 0) {
+        println("fuzz: FAILED: broken invariants");
+        return 1;
+    }
     println("fuzz: ok");
     return 0;
 }

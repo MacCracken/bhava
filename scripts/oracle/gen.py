@@ -1401,8 +1401,91 @@ def error_rows():
     return m
 
 
+# ── logging: BHAVA_LOG's grammar (M1a; ADR 009 row 10, D12) ──
+
+# lib/log.cyr's levels, and src/logging.cyr's BHV_LOG_OFF; the rows name them.
+LOG_NAMES = {0: "TRACE", 1: "DEBUG", 2: "INFO", 3: "WARN", 4: "ERROR", 6: "OFF"}
+LOG_TRACE, LOG_DEBUG, LOG_INFO, LOG_WARN, LOG_ERROR, LOG_OFF = 0, 1, 2, 3, 4, 6
+
+
+def log_word(b, plus):
+    """The level a level word (bytes) names, or None: a decimal 0–5 (`+` first only when plus), leading zeros allowed,
+    or a level name in any ASCII case (tracing's `LevelFilter::from_str`)."""
+    digits = b[1:] if plus and b[:1] == b"+" else b
+    if digits and all(0x30 <= c <= 0x39 for c in digits):
+        return {0: LOG_OFF, 1: LOG_ERROR, 2: LOG_WARN, 3: LOG_INFO, 4: LOG_DEBUG, 5: LOG_TRACE}.get(int(digits))
+    lower = bytes(c + 32 if 0x41 <= c <= 0x5A else c for c in b)
+    return {b"trace": LOG_TRACE, b"debug": LOG_DEBUG, b"info": LOG_INFO, b"warn": LOG_WARN, b"error": LOG_ERROR,
+            b"off": LOG_OFF}.get(lower)
+
+
+def bhava_log_parse(b):
+    """BHAVA_LOG's level for the value b (bytes), or None when the port refuses it (src/logging.cyr's header): a comma
+    list of items, each empty, a level word, or `bhava`, `bhava=` or `bhava=<word>` (`+` allowed there); the last
+    `bhava` item's level, else the last level word's, else WARN (no item, as unset: PE reads an empty value as
+    unset)."""
+    glob = target = None
+    for item in b.split(b","):
+        if not item:
+            continue
+        if item[:5] == b"bhava":
+            if len(item) == 5 or item == b"bhava=":
+                target = LOG_TRACE
+            elif item[5:6] != b"=":
+                return None
+            else:
+                target = log_word(item[6:], True)
+                if target is None:
+                    return None
+        else:
+            glob = log_word(item, False)
+            if glob is None:
+                return None
+    return target if target is not None else glob if glob is not None else LOG_WARN
+
+
+def log_forms():
+    """The BHAVA_LOG values the rows read: every level word in three cases, the decimals with and without `+` and
+    leading zeros, the `bhava` items, lists, and refusals (blanks, other targets, per-module and span directives,
+    misspellings, non-ASCII and ill-formed UTF-8)."""
+    names = ["trace", "debug", "info", "warn", "error", "off"]
+    forms = [b"", b",", b",,", b",,,"]
+    for n in names:
+        forms += [n.encode(), n.upper().encode(), (n[0].upper() + n[1:]).encode(), ("bhava=" + n).encode(),
+                  ("bhava=" + n.upper()).encode(), (n + ",").encode(), ("," + n).encode()]
+    for d in ("0", "1", "2", "3", "4", "5", "6", "9", "00", "05", "005", "0000000000000000000005", "10",
+              "99999999999999999999999"):
+        forms += [d.encode(), ("+" + d).encode(), ("bhava=" + d).encode(), ("bhava=+" + d).encode()]
+    forms += [b"bhava", b"bhava=", b"bhava==", b"bhava=+", b"bhava=++3", b"bhava=-1", b"bhava= warn", b"bhava=warn ",
+              b"BHAVA", b"Bhava=warn", b"bhav", b"bhavax", b"bhava_x=info", b"bhava::mood=debug", b"bhava::mood",
+              b"bhava[span]=debug", b"bhava[{x=1}]=info", b"bhava=warn=x", b"bhava=info,bhava=warn",
+              b"bhava,error", b"error,bhava", b"bhava=error,trace", b"trace,bhava=error", b"info,warn", b"trace,off",
+              b"off,trace", b"warn,,info", b"warn,bogus", b"other=debug", b"bhava=debug,other=info", b"info,bhava",
+              b" warn", b"warn ", b"\twarn", b"warn\n", b"warning", b"inf", b"tracee", b"of", b"off2", b"+warn",
+              b"+", b"-", b"=", b"=warn", b"debug=", b"w\xc3\xa4rn", b"\xc3\xa9", b"\xff", b"warn\x00", b"0x3",
+              b"3.0", b"\xe2\x80\x8bwarn", b"WARN,BHAVA=INFO", b"warn," * 40 + b"bhava=trace", b"x" * 300]
+    seen, out = set(), []
+    for f in forms:
+        if f not in seen and b"\x00" not in f:
+            seen.add(f)
+            out.append(f)
+    return out
+
+
+def logging_rows():
+    """tests/golden/logging.tsv, class A: `BHAVA_LOG::parse` (the level, or n: when refused) and `BHAVA_LOG::level`
+    (the level applied: WARN when unset, n: input, or refused) over log_forms(), from bhava_log_parse."""
+    m = g.Module("logging")
+    m.row("BHAVA_LOG::level", "A", [g.NONE], [g.e("LogLevel", "WARN")])
+    for f in log_forms():
+        lv = bhava_log_parse(f)
+        m.row("BHAVA_LOG::parse", "A", [g.sb(f)], [g.NONE if lv is None else g.e("LogLevel", LOG_NAMES[lv])])
+        m.row("BHAVA_LOG::level", "A", [g.sb(f)], [g.e("LogLevel", LOG_NAMES[LOG_WARN if lv is None else lv])])
+    return m
+
+
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
-           ("error", error_rows)]
+           ("error", error_rows), ("logging", logging_rows)]
 
 
 # ── src/main.cyr's include block ──

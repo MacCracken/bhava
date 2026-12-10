@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1a part 2, logging** (2026-12-10) — `src/logging.cyr` (D12; ADR 009 row 10, closed): `BHAVA_LOG` takes
+  sharira's `SHARIRA_LOG` grammar with `bhava` as the target, except that an empty value or a list with no item gives
+  WARN, as unset does, since PE reads an empty variable as unset (P8-02); `bhv_log_init`, `bhv_log_set_level`,
+  `bhv_log_parse`, `bhv_log_level_of`. Spans go through `_bhv_span_enter` / `_bhv_span_exit`, gated at INFO
+  (`UPSTREAM(L6)`), and events through `_bhv_event`. gen.py's `logging` module (315 rows) passes; `tests/logging.tcyr`
+  reads back what sakshi records; `tests/bhava.fcyr` fuzzes `BHAVA_LOG` and the text writers (50,000 inputs);
+  `sakshi` and `log` join the stdlib list. ADR 009 rows 5 and 10 gain their As-built notes.
 - **port: M1a part 1, errors** (2026-12-10) — `src/error.cyr`: the `BHV_ERR_*` codes (D7: `BhavaError`'s variants in
   order with `Network` not carried, then `ValidationError`'s, then `OUT_OF_MEMORY`, `DESERIALIZE`,
   `BUFFER_TOO_SMALL`), the `BhvError` record with `bhv_`/`bhv64_` constructor pairs for the two float payloads, and
@@ -21,6 +28,10 @@
   security channel. `docs/development/issues/README.md` records each filing and every candidate not filed, with its
   reason; plan §10 gains rows L19–L33. `scripts/upstream_ledger.py` (`--check`, `--self-test`) holds the ledger to
   the code and the target repositories, and `scripts/gates.sh` runs both.
+
+### Performance
+- `logging/span_filtered` (a span pair with spans off): 8 ns, against 148 ns for sakshi's ungated pair
+  (`tests/logging.bcyr`, x86_64, quiet host).
 
 The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier), under the
 [port plan](docs/development/bhava-port-plan.md) and [ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md).

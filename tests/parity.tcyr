@@ -34,7 +34,8 @@
 # - `text` rows: Rust's `{}` of a float at both widths, class A, through src/text.cyr's `_bhv_text_float` /
 #   `_bhv64_text_float` (the vendored src/fmtf.cyr), against text_ref.py's model;
 # - `error` rows: each code's variant name (src/error.cyr's bhv_error_name), and every variant's Display text through
-#   bhv_error_display, class A, the float at its tier's width.
+#   bhv_error_display, class A, the float at its tier's width;
+# - `logging` rows: BHAVA_LOG's level for every form gen.py's model reads (src/logging.cyr), class A.
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -46,6 +47,7 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
+include "src/logging.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -356,6 +358,40 @@ fn _par_error(fp, fl): i64 {
     return 0;
 }
 
+# ── logging rows (M1a) ────────────────────────────────────────────────────────────────
+
+# Appends a BHAVA_LOG level as its golden enum token (`e:LogLevel.WARN`); -1 for a value that is no level.
+fn _par_got_level(lv): i64 {
+    if (lv == LOG_TRACE) { _par_got_e("LogLevel.TRACE"); return 1; }
+    if (lv == LOG_DEBUG) { _par_got_e("LogLevel.DEBUG"); return 1; }
+    if (lv == LOG_INFO) { _par_got_e("LogLevel.INFO"); return 1; }
+    if (lv == LOG_WARN) { _par_got_e("LogLevel.WARN"); return 1; }
+    if (lv == LOG_ERROR) { _par_got_e("LogLevel.ERROR"); return 1; }
+    if (lv == BHV_LOG_OFF) { _par_got_e("LogLevel.OFF"); return 1; }
+    return 0 - 1;
+}
+
+# `logging` rows: BHAVA_LOG's level through src/logging.cyr (n: input: the variable unset).
+fn _par_logging(fp, fl): i64 {
+    if (_par_eq(fp, fl, "BHAVA_LOG::level") == 1 && _par_sig("n") == 1) {
+        return _par_got_level(bhv_log_level_of(0, 0));
+    }
+    if (_par_sig("s") == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "BHAVA_LOG::parse") == 1) {
+        var lv = bhv_log_parse(text, n);
+        if (lv == 0 - 1) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_level(lv);
+    }
+    if (_par_eq(fp, fl, "BHAVA_LOG::level") == 1) { return _par_got_level(bhv_log_level_of(text, n)); }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -373,6 +409,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "midpoints") == 1) { return _par_math32(fp, fl); }
     if (_par_eq(mp, ml, "text") == 1) { return _par_text(fp, fl); }
     if (_par_eq(mp, ml, "error") == 1) { return _par_error(fp, fl); }
+    if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
     return 0;
 }
 

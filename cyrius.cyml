@@ -17,9 +17,10 @@ dce = true
 # (bayan 1.11.1, sakshi 2.5.10, patra 1.16.6, ganita 1.2.15); a newer upstream release reaches bhava only through a
 # toolchain pin move. The list grows as modules land (port plan §5 step 3): math, result / tagged, freelist and atomic
 # (owned record arrays, D14), bayan (JSON, D6), sakshi + log (D12). chrono gives `clock_epoch_ns()` only (ADR 014,
-# Time 5); it joined at M0 part 3b, ahead of time.cyr, for probe P8.
+# Time 5); it joined at M0 part 3b, ahead of time.cyr, for probe P8. result joined at M1a part 1 (the errors' Result),
+# sakshi and log at part 2 (src/logging.cyr; about 13 KB in every binary, which DCE does not remove at the pin).
 [deps]
-stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono", "result"]
+stdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", "chrono", "result", "sakshi", "log"]
 
 # The bridge siblings (port plan D5, M10), each optional under its Rust feature name, never the dependency's own
 # name (I/2026-12-03: a feature named like its dependency never activates it). `cyrius deps --features <name>`
@@ -98,7 +99,7 @@ stdlib = ["assert", "bench", "overflow"]
 # primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
 # binary32 narrowing and the f64 wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). Each module
 # joins it as it lands (port plan §7): at M1a the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py),
-# the text writers (src/text.cyr) and the errors (src/error.cyr).
+# the text writers (src/text.cyr), the errors (src/error.cyr) and the logging (src/logging.cyr).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -109,4 +110,5 @@ modules = [
     "src/fmtf.cyr",
     "src/text.cyr",
     "src/error.cyr",
+    "src/logging.cyr",
 ]

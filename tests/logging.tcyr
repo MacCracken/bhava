@@ -1,0 +1,151 @@
+# bhava — src/logging.cyr: BHAVA_LOG, the level, the span helpers and the event helper
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no logging module and no logging test: its `tracing` feature only emits, and the consumer's subscriber
+# filters (ADR 009 row 10). tests/golden/logging.tsv pins BHAVA_LOG's level for every form gen.py's model reads; this
+# suite checks what the rows cannot: that a level reaches sakshi, that a span opens and closes only as its level allows,
+# and the text an event writes. sakshi writes into its ring buffer here, never stderr, so the suite's output holds no
+# event line, and each check reads back the bytes sakshi recorded (a 12-byte header: time, level, category, length;
+# then the text).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+
+var _lg_raw: u8[4096];
+
+# The level BHAVA_LOG's value, a C string, gives.
+fn _lg(text): i64 {
+    return bhv_log_level_of(text, strlen(text));
+}
+
+# The first event sakshi recorded in its ring since the last clear: its level byte, or -1 when there is none; its text's
+# length at *lenp and the text at _lg_raw + 12.
+fn _lg_first(lenp): i64 {
+    var n = sakshi_ring_read_raw(&_lg_raw, 4096);
+    if (n < 12) { return 0 - 1; }
+    var len = load16(&_lg_raw + 10);
+    if (12 + len > n) { return 0 - 1; }
+    store64(lenp, len);
+    return load8(&_lg_raw + 8);
+}
+
+# BHAVA_LOG's grammar on a few forms of each kind (the golden rows hold the rest).
+fn logging_parse(): i64 {
+    test_group("logging: BHAVA_LOG");
+    assert_eq(bhv_log_level_of(0, 0), LOG_WARN, "unset: WARN");
+    assert_eq(_lg(""), LOG_WARN, "empty: WARN, as unset (PE reads it as unset)");
+    assert_eq(_lg(",,"), LOG_WARN, "no item: WARN");
+    assert_eq(_lg("debug"), LOG_DEBUG, "a level name");
+    assert_eq(_lg("TrAcE"), LOG_TRACE, "in any ASCII case");
+    assert_eq(_lg("0"), BHV_LOG_OFF, "0 is off");
+    assert_eq(_lg("005"), LOG_TRACE, "leading zeros");
+    assert_eq(_lg("bhava"), LOG_TRACE, "the target alone enables every level");
+    assert_eq(_lg("bhava=+2"), LOG_WARN, "a `+` after `bhava=`");
+    assert_eq(_lg("error,bhava=info"), LOG_INFO, "the target's item wins");
+    assert_eq(_lg("bhava=info,trace"), LOG_INFO, "wherever it is");
+    assert_eq(_lg("trace,off"), BHV_LOG_OFF, "else the last level word");
+    assert_eq(bhv_log_parse("bhava::mood=debug", 17), 0 - 1, "a per-module directive is refused");
+    assert_eq(_lg("bhava::mood=debug"), LOG_WARN, "and WARN applies");
+    assert_eq(bhv_log_parse("+3", 2), 0 - 1, "`+` only after `bhava=`");
+    assert_eq(bhv_log_parse(" warn", 5), 0 - 1, "a blank is refused");
+    assert_eq(bhv_log_parse("6", 1), 0 - 1, "6 is no level");
+    return 0;
+}
+
+# bhv_log_set_level reaches lib/log.cyr and sakshi; bhv_log_init applies what BHAVA_LOG gives in this process.
+fn logging_levels(): i64 {
+    test_group("logging: the level");
+    assert_eq(bhv_log_set_level(LOG_DEBUG), LOG_DEBUG, "DEBUG set");
+    assert_eq(sakshi_get_level(), SK_DEBUG, "sakshi at DEBUG");
+    assert_eq(log_level(), LOG_DEBUG, "log.cyr at DEBUG");
+    assert_eq(bhv_log_set_level(BHV_LOG_OFF), BHV_LOG_OFF, "OFF set");
+    assert_lt(sakshi_get_level(), SK_FATAL, "sakshi below FATAL: nothing passes");
+    assert_eq(bhv_log_set_level(LOG_FATAL), BHV_LOG_OFF, "above ERROR is OFF");
+    assert_eq(bhv_log_set_level(0 - 3), LOG_TRACE, "below TRACE is TRACE");
+    assert_eq(sakshi_get_level(), SK_TRACE, "sakshi at TRACE");
+    var env = getenv("BHAVA_LOG");
+    var n = 0;
+    if (env != 0) { n = strlen(env); }
+    var want = bhv_log_level_of(env, n);
+    sakshi_output_buffer();
+    assert_eq(bhv_log_init(), want, "bhv_log_init applies BHAVA_LOG's level");
+    if (want == BHV_LOG_OFF) {
+        assert_lt(sakshi_get_level(), SK_FATAL, "OFF reached sakshi");
+    } else {
+        assert_eq(log_level(), want, "the level reached log.cyr");
+    }
+    return 0;
+}
+
+# A span opens only when INFO events pass, and _bhv_span_exit closes exactly the spans that opened.
+fn logging_spans(): i64 {
+    test_group("logging: spans");
+    sakshi_output_buffer();
+    var d0 = sakshi_span_depth();
+    bhv_log_set_level(LOG_WARN);
+    var s1 = _bhv_span_enter("stimulate", 9);
+    assert_eq(s1, 0, "WARN: the span stays shut");
+    assert_eq(sakshi_span_depth(), d0, "no span on the stack");
+    _bhv_span_exit(s1);
+    assert_eq(sakshi_span_depth(), d0, "nothing closed");
+    bhv_log_set_level(LOG_INFO);
+    sakshi_ring_clear();
+    var s2 = _bhv_span_enter("stimulate", 9);
+    assert_eq(s2, 1, "INFO: the span opens");
+    assert_eq(sakshi_span_depth(), d0 + 1, "one span on the stack");
+    var lenw[8];
+    assert_eq(_lg_first(&lenw), SK_SPAN_ENTER, "sakshi recorded its entry");
+    assert_eq(load64(&lenw), 9, "under its name");
+    assert_eq(memeq(&_lg_raw + 12, "stimulate", 9), 1, "`stimulate`, as tracing names an instrumented fn");
+    bhv_log_set_level(BHV_LOG_OFF);
+    _bhv_span_exit(s2);
+    assert_eq(sakshi_span_depth(), d0, "closed although the level changed in between");
+    return 0;
+}
+
+# An event's text is `<target>: <message>`, recorded at its level, and only when its level passes.
+fn logging_events(): i64 {
+    test_group("logging: events");
+    sakshi_output_buffer();
+    bhv_log_set_level(LOG_WARN);
+    assert_eq(_bhv_warn_on(), 1, "WARN passes at WARN");
+    assert_eq(_bhv_debug_on(), 0, "DEBUG does not");
+    sakshi_ring_clear();
+    var w = _bhv_event(SK_WARN, "bhava::preference", "ignoring non-finite preference outcome");
+    var want = "bhava::preference: ignoring non-finite preference outcome";
+    assert_eq(w, strlen(want), "the text's length");
+    var lenw[8];
+    assert_eq(_lg_first(&lenw), SK_WARN, "recorded at WARN");
+    assert_eq(load64(&lenw), strlen(want), "its whole text");
+    assert_eq(memeq(&_lg_raw + 12, want, strlen(want)), 1, "tracing's fmt text after the level");
+    sakshi_ring_clear();
+    assert_eq(_bhv_event(SK_DEBUG, "bhava::monitor", "x"), 0, "a DEBUG event at WARN: not built");
+    assert_eq(sakshi_ring_event_count(), 0, "nothing recorded");
+    bhv_log_set_level(LOG_ERROR);
+    assert_eq(_bhv_event(SK_WARN, "bhava::aesthetic", "y"), 0, "a WARN event at ERROR: not built");
+    assert_eq(_bhv_event(SK_INFO, "bhava::x", "z"), 0, "a level bhava emits no event at");
+    assert_eq(sakshi_ring_event_count(), 0, "nothing recorded");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    logging_parse();
+    logging_levels();
+    logging_spans();
+    logging_events();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

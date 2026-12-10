@@ -4,8 +4,11 @@
 # Do not edit -- rebuild with: cyrius distlib
 
 # Requires (compile-verified; the leaves of dist/bhava.deps):
+include "lib/log.cyr"
+include "lib/sakshi.cyr"
 include "lib/str.cyr"
 include "lib/string.cyr"
+include "lib/io.cyr"
 
 # --- constants.cyr ---
 
@@ -3967,4 +3970,240 @@ fn bhv_error_display(sb, p: *BhvError): i64 {
     if (c == BHV_ERR_BUFFER_TOO_SMALL) { return _bhv_sb_cstr(sb, "the result buffer is too small"); }
     if (c == BHV_ERR_NONE) { return _bhv_sb_cstr(sb, "no error"); }
     return _bhv_sb_cstr(sb, "unknown error");
+}
+
+# --- logging.cyr ---
+
+# logging.cyr — bhava's logging (D12; ADR 009 row 10): the BHAVA_LOG level, the level-gated span helpers its 268
+# `#[instrument]` spans port through, and the event helper for its 5 events, on lib/log.cyr and sakshi. Shared by both
+# precision tiers, never transformed (ADR 012 Decision 5). sharira's src/logging.cyr (mastishk's and rasayan 2.0.1's
+# before it), with bhava's names and the parts 2.1.0 has.
+#
+# 2.1.0 installs no subscriber and reads no filter (its `tracing` feature only emits): the consumer's subscriber decides
+# what is recorded. The port has no subscriber to defer to, so bhava's level comes from BHAVA_LOG through bhv_log_init,
+# or from the consumer through bhv_log_set_level. Either sets sakshi's level, which every library on sakshi shares, as a
+# Rust subscriber is the process's. A consumer that calls neither keeps sakshi's own default (INFO at the pin).
+#
+# ── BHAVA_LOG ──
+# The family's grammar (sharira's SHARIRA_LOG, which follows tracing-subscriber's EnvFilter for one target), with one
+# change for PE. A value is a comma-separated list of items, each empty, a level word, or `bhava` / `bhava=` /
+# `bhava=<level word>`. A level word is a level name in any ASCII case (`trace` `debug` `info` `warn` `error` `off`)
+# or a decimal 0–5 (`0` off … `5` trace, leading zeros allowed; after `bhava=` a leading `+` too, as Rust's `usize`
+# parse takes it). `bhava` and `bhava=` enable every level, as tracing reads a target with no level. The level is the
+# last `bhava` item's when there is one, else the last level word's.
+# - The change: a value with no item (`""`, `","`) gives the default, WARN, as an unset variable does, where sharira's
+#   gives OFF. PE's getenv reads an empty value as unset (probe P8-02.05, ledger L27), so only this reading is the same
+#   on every target.
+# - Anything else (blanks, another target, a per-module one such as `bhava::mood=debug`, a prefix of `bhava`, span and
+#   field directives, misspelled levels) is refused: WARN applies, with one warning.
+# - The variable's name is matched in any case on PE (P8-02.04), as Windows' environment is; on Linux only
+#   `BHAVA_LOG` is read.
+# tests/golden/logging.tsv pins the level of every form gen.py's model knows; tests/bhava.fcyr fuzzes the reader.
+#
+# ── spans and events ──
+# Every call site sits under `#ifdef BHV_TRACING`, so a build without `-D BHV_TRACING` compiles none of it (D5). Each of
+# 2.1.0's `#[instrument(skip_all)]` fns opens a span named as tracing names it (the fn's name), at tracing's default
+# INFO level. sakshi 2.5.10's `sakshi_span_enter` tests no level, so the span goes through _bhv_span_enter, which tests
+# it first and reports whether it entered, and _bhv_span_exit, which closes only a span that was entered:
+#
+#     #ifdef BHV_TRACING
+#     var sp = _bhv_span_enter("stimulate", 9);
+#     defer { _bhv_span_exit(sp); }
+#     #endif
+#
+# UPSTREAM(L6): sakshi 2.6.0's `sakshi_span_enter_at(level, …)` tests the level itself; the pair calls it once the pin
+#   moves past 2.5.10; parity: tests/logging.tcyr unchanged.
+# An event (`tracing::warn!`, `debug!`) is _bhv_event: its text is what tracing's fmt layer prints after the level,
+# `<target>: <message>` (`bhava::preference: ignoring non-finite preference outcome`), built only when its level passes,
+# in a stack buffer, so an event allocates nothing. The events that carry fields (storage's, the sentiment monitor's)
+# add their field writers with their modules (M4, M9).
+#
+# Levels are lib/log.cyr's LOG_TRACE (0) … LOG_ERROR (4), and BHV_LOG_OFF for off.
+
+# The level that lets no event through: lib/log.cyr's LOG_FATAL + 1 (Rust's LevelFilter::OFF).
+const BHV_LOG_OFF = 6;
+
+# The bytes of one event's text: every event's text fits, and a longer one is cut.
+const _BHV_EV_CAP = 512;
+
+# ── BHAVA_LOG ──
+
+# The level a level word [p, p + n) names: a level name in any ASCII case or a decimal 0–5, with a leading `+` only
+# when `plus` is 1 (Rust's `LevelFilter::from_str`). The LOG_* level (BHV_LOG_OFF for `off` and 0), or -1.
+#must_use
+fn _bhv_log_word(p, n, plus): i64 {
+    if (n <= 0) { return 0 - 1; }
+    var k = 0;
+    if (plus == 1 && load8(p) == 43) { k = 1; }
+    if (k < n) {
+        var digits = 1;
+        var v = 0;
+        var j = k;
+        while (j < n) {
+            var c = load8(p + j);
+            if (c < 48 || c > 57) {
+                digits = 0;
+                break;
+            }
+            if (v <= 5) { v = v * 10 + (c - 48); }
+            j = j + 1;
+        }
+        if (digits == 1) {
+            if (v == 0) { return BHV_LOG_OFF; }
+            if (v == 1) { return LOG_ERROR; }
+            if (v == 2) { return LOG_WARN; }
+            if (v == 3) { return LOG_INFO; }
+            if (v == 4) { return LOG_DEBUG; }
+            if (v == 5) { return LOG_TRACE; }
+            return 0 - 1;
+        }
+    }
+    if (n < 3 || n > 5) { return 0 - 1; }
+    var buf[8];
+    var i = 0;
+    while (i < n) {
+        var ch = load8(p + i);
+        if (ch >= 65 && ch <= 90) { ch = ch + 32; }
+        store8(&buf + i, ch);
+        i = i + 1;
+    }
+    if (n == 5 && memeq(&buf, "trace", 5) == 1) { return LOG_TRACE; }
+    if (n == 5 && memeq(&buf, "debug", 5) == 1) { return LOG_DEBUG; }
+    if (n == 4 && memeq(&buf, "info", 4) == 1) { return LOG_INFO; }
+    if (n == 4 && memeq(&buf, "warn", 4) == 1) { return LOG_WARN; }
+    if (n == 5 && memeq(&buf, "error", 5) == 1) { return LOG_ERROR; }
+    if (n == 3 && memeq(&buf, "off", 3) == 1) { return BHV_LOG_OFF; }
+    return 0 - 1;
+}
+
+# The level a BHAVA_LOG value [p, p + n) names: LOG_TRACE … LOG_ERROR or BHV_LOG_OFF, LOG_WARN for a value with no item
+# (`""`, `","`), or -1 when the port refuses it (the header's rules). Changes nothing.
+#must_use
+fn bhv_log_parse(p, n): i64 {
+    var global = 0 - 1;
+    var target = 0 - 1;
+    var at = 0;
+    while (at <= n) {
+        var end = at;
+        while (end < n && load8(p + end) != 44) { end = end + 1; }
+        var len = end - at;
+        if (len > 0) {
+            var q = p + at;
+            if (len >= 5 && memeq(q, "bhava", 5) == 1) {
+                # `bhava` and `bhava=` enable every level; `bhava=<level word>` sets one; any other text after `bhava`
+                # is another target (`bhavaX`, `bhava::mood`, `bhava[span]`), refused.
+                if (len == 5) {
+                    target = LOG_TRACE;
+                } elif (load8(q + 5) != 61) {
+                    return 0 - 1;
+                } elif (len == 6) {
+                    target = LOG_TRACE;
+                } else {
+                    var lv = _bhv_log_word(q + 6, len - 6, 1);
+                    if (lv < 0) { return 0 - 1; }
+                    target = lv;
+                }
+            } else {
+                var gl = _bhv_log_word(q, len, 0);
+                if (gl < 0) { return 0 - 1; }
+                global = gl;
+            }
+        }
+        at = end + 1;
+    }
+    if (target >= 0) { return target; }
+    if (global >= 0) { return global; }
+    return LOG_WARN;
+}
+
+# The level bhava applies for a BHAVA_LOG value [env, env + env_len) (env 0: the variable is unset): the value's when
+# the port reads it, else WARN. Changes nothing.
+#must_use
+fn bhv_log_level_of(env, env_len): i64 {
+    if (env != 0) {
+        var lv = bhv_log_parse(env, env_len);
+        if (lv >= 0) { return lv; }
+    }
+    return LOG_WARN;
+}
+
+# Sets bhava's level, which is sakshi's (shared by every library on sakshi): LOG_TRACE … LOG_ERROR, or BHV_LOG_OFF (or
+# any value above LOG_ERROR), which lets no event through. A value below LOG_TRACE is LOG_TRACE. Returns the level set.
+fn bhv_log_set_level(level): i64 {
+    if (level > LOG_ERROR) {
+        log_set_level(BHV_LOG_OFF);
+        sakshi_set_level(SK_FATAL - 1);
+        return BHV_LOG_OFF;
+    }
+    if (level < LOG_TRACE) { level = LOG_TRACE; }
+    log_init(level);
+    return level;
+}
+
+# Sets bhava's level from BHAVA_LOG (bhv_log_level_of), then, for a value the port refuses, emits one warning (after the
+# level is set, so OFF or ERROR hides it). Returns the level set. It may be called again: each call reads the variable
+# anew. Call it before any other thread logs: sakshi's level is a plain global.
+fn bhv_log_init(): i64 {
+    var env = getenv("BHAVA_LOG");
+    var n = 0;
+    if (env != 0) { n = strlen(env); }
+    var lv = bhv_log_set_level(bhv_log_level_of(env, n));
+    if (env != 0 && bhv_log_parse(env, n) < 0) {
+        log_warn("bhava: BHAVA_LOG refused (not a list of levels or bhava=<level>): warn used");
+    }
+    return lv;
+}
+
+# ── spans ──
+
+# Opens the span `name` (`len` bytes; a static text, which sakshi keeps a pointer to until the span closes) when INFO
+# events pass, tracing's level for `#[instrument]`. Returns 1 when it opened the span, 0 when the level kept it shut:
+# hand the result to _bhv_span_exit.
+fn _bhv_span_enter(name, len): i64 {
+    if (sakshi_get_level() < SK_INFO) { return 0; }
+    sakshi_span_enter(name, len);
+    return 1;
+}
+
+# Closes the span _bhv_span_enter opened when `entered` is 1; does nothing otherwise, so a span is closed exactly
+# when it was opened, whatever the level did in between. Returns 0.
+fn _bhv_span_exit(entered): i64 {
+    if (entered == 1) { sakshi_span_exit(); }
+    return 0;
+}
+
+# ── events ──
+
+# 1 when WARN events pass: the gate a `warn!` site tests before it builds anything.
+#must_use
+fn _bhv_warn_on(): i64 {
+    return sakshi_get_level() >= SK_WARN;
+}
+
+# 1 when DEBUG events pass.
+#must_use
+fn _bhv_debug_on(): i64 {
+    return sakshi_get_level() >= SK_DEBUG;
+}
+
+# Emits the event `<target>: <msg>` (C strings) at sakshi's level `sk_level` (SK_WARN or SK_DEBUG; any other is not an
+# event bhava emits) when that level passes, its text built in a stack buffer of _BHV_EV_CAP bytes and cut there.
+# Returns the text's whole length when it was emitted, else 0. Rust: `tracing::warn!("…")` in module `target`.
+fn _bhv_event(sk_level, target, msg): i64 {
+    if (sakshi_get_level() < sk_level) { return 0; }
+    var hdr[24];
+    var buf[512];
+    var sb = bhv_sb_on(&hdr, &buf, _BHV_EV_CAP);
+    var w = _bhv_sb_cstr(sb, target);
+    w = w + _bhv_sb_fit(sb, ": ", 2);
+    w = w + _bhv_sb_cstr(sb, msg);
+    if (sk_level == SK_WARN) {
+        sakshi_warn(&buf, bhv_sb_len(sb));
+        return w;
+    }
+    if (sk_level == SK_DEBUG) {
+        sakshi_debug(&buf, bhv_sb_len(sb));
+        return w;
+    }
+    return 0;
 }
