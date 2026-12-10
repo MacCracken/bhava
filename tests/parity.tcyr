@@ -872,6 +872,23 @@ fn _par_traits_doc(fp, fl): i64 {
         var t3, v3 = bhv_trait_level_from_json(text, n);
         return _par_unit_read(t3, v3, "TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT);
     }
+    if (_par_eq(fp, fl, "PersonalityProfile::from_json") == 1) {
+        var pp: BhvPersonalityProfile;
+        var t5, v5 = bhv_personality_profile_from_json(text, n, &pp);
+        var r5 = _par_json_verdict(t5, v5);
+        if (r5 == 1) {
+            _par_got_text(pp.name, pp.name_len);
+            if (pp.description == 0) {
+                _par_got_none();
+            } else {
+                _par_got_text(pp.description, pp.description_len);
+            }
+            _par_got_levels(&pp);
+            bhv_personality_profile_drop(&pp);
+        }
+        if (r5 < 0) { return r5; }
+        return 1;
+    }
     if (_par_eq(fp, fl, "TraitValue::from_json") == 1) {
         var tv: BhvTraitValue;
         var t4, v4 = bhv_trait_value_from_json(text, n, &tv);
@@ -977,8 +994,182 @@ fn _par_traits_one(fp, fl): i64 {
     return 0;
 }
 
+# ── PersonalityProfile rows (M2 part 2) ─────────────────────────────────────────────────────
+
+# A row's active traits (TraitValue records, room for 15) and behavioral instructions (room for 15).
+var _par_tvs: i64[32];
+var _par_ins: i64[16];
+
+# 1 when the n-byte name at fp starts with the C string pre.
+#must_use
+fn _par_starts(fp, fl, pre): i64 {
+    var n = strlen(pre);
+    if (fl < n) { return 0; }
+    return memeq(fp, pre, n);
+}
+
+# Sets the 15 levels of *p from the `i:` input tokens at k .. k + 14. 1; -1 when one is no `i:` token.
+fn _par_levels_in(k, p: *BhvPersonalityProfile): i64 {
+    if (k + 15 > _par_in_n) { return 0 - 1; }
+    var j = 0;
+    while (j < 15) {
+        if (load64(_par_in_k + (k + j) * 8) != 105) { return 0 - 1; }
+        bhv_personality_profile_set_trait(p, j, _par_in(k + j));
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Reads the profile whose tokens start at input token k (its name `s:`, then 15 `i:` levels) into *p, a new profile.
+# The next token's index, or -1 for a malformed row (*p then holds nothing to drop).
+fn _par_profile_in(k, p: *BhvPersonalityProfile): i64 {
+    var nm = _par_in_cstr(k);
+    if (nm == 0) { return 0 - 1; }
+    if (bhv_personality_profile_new(p, nm, strlen(nm)) != BHV_ERR_NONE) { return 0 - 1; }
+    if (_par_levels_in(k + 1, p) < 0) {
+        bhv_personality_profile_drop(p);
+        return 0 - 1;
+    }
+    return k + 16;
+}
+
+# Appends the 15 levels of *p as `e:TraitLevel.<Name>` results. 1.
+fn _par_got_levels(p: *BhvPersonalityProfile): i64 {
+    var k = 0;
+    while (k < 15) {
+        var lv = bhv_personality_profile_get_trait(p, k);
+        _par_got_variant("TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, lv);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# PersonalityProfile::to_json rows: the name (`s:`), the description (`s:` or `n:`), then 15 levels.
+fn _par_profile_to_json(): i64 {
+    if (_par_in_n != 17) { return 0 - 1; }
+    var nm = _par_in_cstr(0);
+    if (nm == 0) { return 0 - 1; }
+    var p: BhvPersonalityProfile;
+    if (bhv_personality_profile_new(&p, nm, strlen(nm)) != BHV_ERR_NONE) { return 0 - 1; }
+    var r = 1;
+    if (load64(_par_in_k + 8) == 115) {
+        var ds = _par_in_cstr(1);
+        if (ds == 0 || bhv_personality_profile_set_description(&p, ds, strlen(ds)) != BHV_ERR_NONE) { r = 0 - 1; }
+    } elif (load64(_par_in_k + 8) != 110) {
+        r = 0 - 1;
+    }
+    if (r == 1 && _par_levels_in(2, &p) < 0) { r = 0 - 1; }
+    if (r == 1) {
+        var sb = _par_tx();
+        r = _par_got_sb(sb, bhv_personality_profile_to_json(sb, &p));
+    }
+    bhv_personality_profile_drop(&p);
+    return r;
+}
+
+# PersonalityProfile rows on one profile (16 tokens) and what follows it.
+fn _par_profile_one(fp, fl, pa: *BhvPersonalityProfile): i64 {
+    if (_par_eq(fp, fl, "PersonalityProfile::group_average") == 1 && _par_in_n == 17) {
+        var ga: f32 = bhv_personality_profile_group_average(pa, _par_in(16));
+        _par_got_g(ga);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PersonalityProfile::set_group") == 1 && _par_in_n == 18) {
+        bhv_personality_profile_set_group(pa, _par_in(16), _par_in(17));
+        return _par_got_levels(pa);
+    }
+    if (_par_in_n != 16) { return 0; }
+    if (_par_eq(fp, fl, "PersonalityProfile::active_traits") == 1) {
+        var n = bhv_personality_profile_active_traits(pa, &_par_tvs);
+        _par_got_seq(n);
+        var k = 0;
+        while (k < n) {
+            var kn = _bhv_trait_kind_names();
+            _par_got_variant("TraitKind", kn, BHV_TRAITS_KIND_TRAIT_KIND_COUNT, _par_tvs[2 * k]);
+            _par_got_variant("TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, _par_tvs[2 * k + 1]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PersonalityProfile::behavioral_instructions") == 1) {
+        var m = bhv_personality_profile_behavioral_instructions(pa, &_par_ins);
+        _par_got_seq(m);
+        var j = 0;
+        while (j < m) {
+            _par_got_text(_par_ins[j], strlen(_par_ins[j]));
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PersonalityProfile::compose_prompt") == 1) {
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_personality_profile_compose_prompt(sb, pa));
+    }
+    return 0;
+}
+
+# PersonalityProfile rows on two profiles (32 tokens) and what follows them.
+fn _par_profile_two(fp, fl, pa: *BhvPersonalityProfile, pb: *BhvPersonalityProfile): i64 {
+    if (_par_in_n == 32 && _par_eq(fp, fl, "PersonalityProfile::distance") == 1) {
+        var d: f32 = bhv_personality_profile_distance(pa, pb);
+        _par_got_g(d);
+        return 1;
+    }
+    if (_par_in_n == 32 && _par_eq(fp, fl, "PersonalityProfile::compatibility") == 1) {
+        var c: f32 = bhv_personality_profile_compatibility(pa, pb);
+        _par_got_g(c);
+        return 1;
+    }
+    if (_par_in_n != 33) { return 0; }
+    if (_par_eq(fp, fl, "PersonalityProfile::group_compatibility") == 1) {
+        var gc: f32 = bhv_personality_profile_group_compatibility(pa, pb, _par_in(32));
+        _par_got_g(gc);
+        return 1;
+    }
+    if (load64(_par_in_k + 32 * 8) != 103) { return 0 - 1; }
+    var t: f32 = _par_in(32);
+    if (_par_eq(fp, fl, "PersonalityProfile::blend") == 1) {
+        var pc: BhvPersonalityProfile;
+        if (bhv_personality_profile_blend(&pc, pa, pb, t) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_text(pc.name, pc.name_len);
+        _par_got_levels(&pc);
+        bhv_personality_profile_drop(&pc);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PersonalityProfile::mutate_toward") == 1) {
+        _par_got_i(bhv_personality_profile_mutate_toward(pa, pb, t));
+        return _par_got_levels(pa);
+    }
+    return 0;
+}
+
+# PersonalityProfile rows (M2 part 2): each profile is built from its tokens, used and dropped.
+fn _par_profile(fp, fl): i64 {
+    if (_par_eq(fp, fl, "PersonalityProfile::to_json") == 1) { return _par_profile_to_json(); }
+    var pa: BhvPersonalityProfile;
+    var k = _par_profile_in(0, &pa);
+    if (k < 0) { return 0 - 1; }
+    var r = 0;
+    if (_par_in_n < 32 || load64(_par_in_k + 16 * 8) != 115) {
+        r = _par_profile_one(fp, fl, &pa);
+    } else {
+        var pb: BhvPersonalityProfile;
+        if (_par_profile_in(16, &pb) < 0) {
+            r = 0 - 1;
+        } else {
+            r = _par_profile_two(fp, fl, &pa, &pb);
+            bhv_personality_profile_drop(&pb);
+        }
+    }
+    bhv_personality_profile_drop(&pa);
+    return r;
+}
+
 # `traits` rows: src/traits_shared.cyr and src/traits.cyr (M2).
 fn _par_traits(fp, fl): i64 {
+    if (_par_starts(fp, fl, "PersonalityProfile::") == 1 && _par_eq(fp, fl, "PersonalityProfile::from_json") == 0) {
+        return _par_profile(fp, fl);
+    }
     if (_par_sig("g") == 1) {
         if (_par_eq(fp, fl, "TraitLevel::from_normalized") == 0) { return 0; }
         var x: f32 = _par_in(0);

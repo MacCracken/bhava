@@ -230,6 +230,68 @@ fn _bhv_arena_drop(ar: *BhvArena) {
     return 0;
 }
 
+# ── owned Strings ──
+#
+# A record that owns a String or two (a profile's name and description) holds each as a freelist block and its length:
+# the text as `String::from_utf8_lossy` reads the caller's bytes (ADR 009 row 15), so what it owns is UTF-8 and every
+# writer copies it as it is. An empty text is the shared _bhv_empty_text, never a block.
+
+# The length of the n bytes at p read as `String::from_utf8_lossy` reads them: each ill-formed subpart three bytes
+# (U+FFFD), everything else as it is.
+#must_use
+fn _bhv_lossy_len(p, n): i64 {
+    var cpw[8];
+    var m = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            m = m + 3;
+        } else {
+            m = m + k;
+        }
+        i = i + k;
+    }
+    return m;
+}
+
+# A block holding the n bytes at p as `String::from_utf8_lossy` reads them, its length into *lenp: the shared empty text
+# for no bytes; 0 when the block can't be had, *lenp untouched. _bhv_own_free gives it back.
+#must_use
+fn _bhv_own_text(p, n, lenp): i64 {
+    if (p == 0 || n <= 0) {
+        store64(lenp, 0);
+        return &_bhv_empty_text;
+    }
+    var m = _bhv_lossy_len(p, n);
+    var q = _bhv_alloc(m);
+    if (q == 0) { return 0; }
+    var cpw[8];
+    var j = 0;
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        if (load64(&cpw) < 0) {
+            store8(q + j, 239);
+            store8(q + j + 1, 191);
+            store8(q + j + 2, 189);
+            j = j + 3;
+        } else {
+            memcpy(q + j, p + i, k);
+            j = j + k;
+        }
+        i = i + k;
+    }
+    store64(lenp, m);
+    return q;
+}
+
+# Gives back a text _bhv_own_text made; 0 and the shared empty text are ignored. Returns 0.
+fn _bhv_own_free(q): i64 {
+    if (q == 0 || q == &_bhv_empty_text) { return 0; }
+    return _bhv_free(q);
+}
+
 # ── the work-table pool (sharira's, after kimiya's ADR 0007) ──
 #
 # The scratch a call needs (the stable sort's merge buffer, below) comes from a pool of 8 grow-only

@@ -25,3 +25,250 @@ fn bhv_trait_level_from_normalized(v: f32): i64 {
     if (n > 2) { n = 2; }
     return _bhv_trait_level_of(n);
 }
+
+# ── PersonalityProfile's float methods (traits/profile.rs; M2 part 2) ──
+
+# The five levels' `normalized()`, by member, filled once before the program's first statement runs from
+# bhv_trait_level_normalized itself (so the bits are its), never written again: the profile's loops read a level's
+# value with one load (`personality/distance` 554 → see docs/benchmarks-rust-v-cyrius.md).
+var _bhv_trait_norms: f32[5];
+
+# Fills _bhv_trait_norms. Returns 1.
+fn _bhv_trait_fill_norms(): i64 {
+    var k = 0;
+    while (k < BHV_TRAIT_LEVEL_COUNT) {
+        var x: f32 = bhv_trait_level_normalized(k);
+        _bhv_trait_norms[k] = x;
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_trait_norms_ready = _bhv_trait_fill_norms();
+
+# traits/profile.rs:38's `cosine_similarity` over the n values at a and b: the dot product and both squared magnitudes
+# summed from 0.0 in order; 1.0 when both magnitudes are below f32::EPSILON (two zero vectors), 0.5 when one is; else
+# `(dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0)` mapped to `(cos + 1.0) / 2.0`. Returns the bits.
+#must_use
+fn _bhv_cosine_similarity(a: *f32, b: *f32, n: i64): i64 {  # f32
+    var dot: f32 = 0.0;
+    var mag_a: f32 = 0.0;
+    var mag_b: f32 = 0.0;
+    var k = 0;
+    while (k < n) {
+        var va: f32 = a[k];
+        var vb: f32 = b[k];
+        dot = dot + va * vb;
+        mag_a = mag_a + va * va;
+        mag_b = mag_b + vb * vb;
+        k = k + 1;
+    }
+    var eps: f32 = BHV_CORE_EPSILON;
+    var zero_a = 0;
+    var zero_b = 0;
+    if (mag_a < eps) { zero_a = 1; }
+    if (mag_b < eps) { zero_b = 1; }
+    if (zero_a == 1 && zero_b == 1) { return f32_from(1.0); }
+    if (zero_a == 1 || zero_b == 1) { return f32_from(0.5); }
+    var sa: f32 = _bhv_sqrt(mag_a);
+    var sb: f32 = _bhv_sqrt(mag_b);
+    var q: f32 = dot / (sa * sb);
+    var cos: f32 = _bhv_clamp(q, f32_from(-1.0), f32_from(1.0));
+    var r: f32 = (cos + f32_from(1.0)) / f32_from(2.0);
+    return r;
+}
+
+# The normalized levels of the n kinds at ks (`*i64`), in that order, of profile p, into out.
+fn _bhv_profile_norms(p: *BhvPersonalityProfile, ks: *i64, n: i64, out: *f32): i64 {
+    var w = p.traits;
+    var k = 0;
+    while (k < n) {
+        var x: f32 = _bhv_trait_norms[_bhv_profile_level(w, ks[k])];
+        out[k] = x;
+        k = k + 1;
+    }
+    return n;
+}
+
+# Every kind, in TraitKind::ALL order, into ks (room for 15). Returns their number.
+fn _bhv_profile_all_kinds(ks: *i64): i64 {
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        ks[k] = k;
+        k = k + 1;
+    }
+    return BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
+}
+
+# Rust's `a.distance(&b)` (traits/profile.rs:152): the Euclidean distance of the normalized levels, `(a - b) * (a - b)`
+# summed as Rust's `sum()` sums (a fold from −0.0) over TraitKind::ALL, then `sqrt`. Returns the bits.
+#must_use
+fn bhv_personality_profile_distance(a: *BhvPersonalityProfile, b: *BhvPersonalityProfile): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("distance", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var wa = a.traits;
+    var wb = b.traits;
+    var sum: f32 = -f32_from(0.0);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = _bhv_trait_norms[_bhv_profile_level(wa, k)];
+        var y: f32 = _bhv_trait_norms[_bhv_profile_level(wb, k)];
+        var d: f32 = x - y;
+        sum = sum + d * d;
+        k = k + 1;
+    }
+    var r: f32 = _bhv_sqrt(sum);
+    return r;
+}
+
+# Rust's `p.group_average(group)` (traits/profile.rs:178): the group's normalized levels summed as `sum()` sums (from
+# −0.0), over the group's size; -1.0 (all Lowest) to 1.0 (all Highest). A group that is no member has no kinds: 0.0.
+# Returns the bits.
+#must_use
+fn bhv_personality_profile_group_average(p: *BhvPersonalityProfile, group): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("group_average", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[8];
+    var n = bhv_trait_group_traits(group, &ks);
+    if (n == 0) { return f32_from(0.0); }
+    var w = p.traits;
+    var sum: f32 = -f32_from(0.0);
+    var k = 0;
+    while (k < n) {
+        var x: f32 = _bhv_trait_norms[_bhv_profile_level(w, ks[k])];
+        sum = sum + x;
+        k = k + 1;
+    }
+    var len: f32 = _bhv_of_int(n);
+    var r: f32 = sum / len;
+    return r;
+}
+
+# Rust's `a.compatibility(&b)` (traits/profile.rs:197): the cosine similarity of the two profiles' normalized levels
+# over TraitKind::ALL, 0.0 (opposite) to 1.0 (the same pattern); 1.0 for two all-Balanced profiles, 0.5 when one is.
+# Returns the bits.
+#must_use
+fn bhv_personality_profile_compatibility(a: *BhvPersonalityProfile, b: *BhvPersonalityProfile): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compatibility", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[16];
+    var va: f32[16];
+    var vb: f32[16];
+    var n = _bhv_profile_all_kinds(&ks);
+    _bhv_profile_norms(a, &ks, n, &va);
+    _bhv_profile_norms(b, &ks, n, &vb);
+    var r: f32 = _bhv_cosine_similarity(&va, &vb, n);
+    return r;
+}
+
+# Rust's `a.group_compatibility(&b, group)` (traits/profile.rs:211): the cosine similarity over group g's kinds, in
+# `traits()` order. A group that is no member has no kinds: 1.0, as two zero vectors. Returns the bits.
+#must_use
+fn bhv_personality_profile_group_compatibility(a: *BhvPersonalityProfile, b: *BhvPersonalityProfile, g): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("group_compatibility", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[8];
+    var va: f32[8];
+    var vb: f32[8];
+    var n = bhv_trait_group_traits(g, &ks);
+    _bhv_profile_norms(a, &ks, n, &va);
+    _bhv_profile_norms(b, &ks, n, &vb);
+    var r: f32 = _bhv_cosine_similarity(&va, &vb, n);
+    return r;
+}
+
+# Rust's `a.blend(&b, t)` (traits/profile.rs:227): a new profile named `<a>+<b>` whose every kind is
+# `a + (b - a) * t` of the two normalized levels, snapped by `from_normalized`; t NaN is 0.0, else clamped to
+# [0.0, 1.0]. *out is written whole once a and b are read (it may be either; its texts are new blocks, never dropped
+# first). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_personality_profile_blend(out: *BhvPersonalityProfile, a: *BhvPersonalityProfile,
+  b: *BhvPersonalityProfile, t: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("blend", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var u: f32 = f32_from(0.0);
+    if (_bhv_is_nan(t) == 0) { u = _bhv_clamp(t, f32_from(0.0), f32_from(1.0)); }
+    var wa = a.traits;
+    var wb = b.traits;
+    var w = _BHV_PROFILE_ALL_BALANCED;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = _bhv_trait_norms[_bhv_profile_level(wa, k)];
+        var y: f32 = _bhv_trait_norms[_bhv_profile_level(wb, k)];
+        var blended: f32 = x + (y - x) * u;
+        w = _bhv_profile_with(w, k, bhv_trait_level_from_normalized(blended));
+        k = k + 1;
+    }
+    var nl[8];
+    var q = _bhv_profile_joined_name(a, b, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.name = q;
+    out.name_len = load64(&nl);
+    out.description = 0;
+    out.description_len = 0;
+    out.traits = w;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `p.mutate_toward(&target, rate)` (traits/profile.rs:248): each kind that differs from the target moves toward
+# it by the level difference times rate, rounded half away from zero (Rust's `round`, then `as i8`), clamped to ±4,
+# to ±1 when rate < 0.5, and at least one level; rate NaN is 0.0, else clamped to [0.0, 1.0], and below
+# f32::EPSILON nothing moves. Returns the number of kinds that changed.
+fn bhv_personality_profile_mutate_toward(p: *BhvPersonalityProfile, target: *BhvPersonalityProfile, rate: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("mutate_toward", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var r: f32 = f32_from(0.0);
+    if (_bhv_is_nan(rate) == 0) { r = _bhv_clamp(rate, f32_from(0.0), f32_from(1.0)); }
+    var eps: f32 = BHV_CORE_EPSILON;
+    if (r < eps) { return 0; }
+    var half: f32 = f32_from(0.5);
+    var low = 0;
+    if (r < half) { low = 1; }
+    var w = p.traits;
+    var wt = target.traits;
+    var changed = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var cur = bhv_trait_level_numeric(_bhv_profile_level(w, k));
+        var goal = bhv_trait_level_numeric(_bhv_profile_level(wt, k));
+        if (cur != goal) {
+            var diff = goal - cur;
+            var df: f32 = _bhv_of_int(diff);
+            var scaled: f32 = df * r;
+            var rounded: f32 = _bhv_round(scaled);
+            var steps = _bhv_to_i8(rounded);
+            if (steps < 0 - 4) { steps = 0 - 4; }
+            if (steps > 4) { steps = 4; }
+            if (low == 1) {
+                if (steps < 0 - 1) { steps = 0 - 1; }
+                if (steps > 1) { steps = 1; }
+            }
+            if (steps == 0) {
+                if (diff > 0) {
+                    steps = 1;
+                } else {
+                    steps = 0 - 1;
+                }
+            }
+            var nv = cur + steps;
+            if (nv < 0 - 2) { nv = 0 - 2; }
+            if (nv > 2) { nv = 2; }
+            w = _bhv_profile_with(w, k, _bhv_trait_level_of(nv));
+            changed = changed + 1;
+        }
+        k = k + 1;
+    }
+    p.traits = w;
+    return changed;
+}

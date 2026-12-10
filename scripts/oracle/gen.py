@@ -1994,7 +1994,239 @@ def traits_rows():
         except JsonRefused:
             out = [g.NONE]
         m.row("TraitValue::from_json", "A", [g.s(d)], out)
+    traits_profile_rows(m, kinds, groups, levels, behs)
     return m
+
+
+# ── traits: PersonalityProfile (M2 part 2) ──
+
+F32_EPSILON = 2.0 ** -23
+
+
+def rsum32(vals):
+    """Rust 1.100's `Iterator::sum` of f32s (core/src/iter/traits/accum.rs, `float_sum_product!`): a fold from −0.0,
+    each addition one binary32 rounding, in the iterator's order."""
+    acc = -0.0
+    for v in vals:
+        acc = T32.rnd(acc + v)
+    return acc
+
+
+def level_norm(k):
+    """`TraitLevel::normalized()` of the level at index k: `numeric() as f32 / 2.0`, exact."""
+    return T32.rnd(float(k - 2) / 2.0)
+
+
+def cosine_similarity32(a, b):
+    """traits/profile.rs:38's `cosine_similarity`: dot and both squared magnitudes accumulated from 0.0 in order (each
+    product and sum one binary32 rounding); 1.0 when both magnitudes are below f32::EPSILON, 0.5 when one is; else
+    `(dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0)`, then `(cos + 1.0) / 2.0`."""
+    R = T32.rnd
+    dot = ma = mb = 0.0
+    for va, vb in zip(a, b):
+        dot = R(dot + R(va * vb))
+        ma = R(ma + R(va * va))
+        mb = R(mb + R(vb * vb))
+    za, zb = ma < F32_EPSILON, mb < F32_EPSILON
+    if za and zb:
+        return 1.0
+    if za or zb:
+        return 0.5
+    cos = rclamp(R(dot / R(rsqrt(T32, ma) * rsqrt(T32, mb))), -1.0, 1.0)
+    return R(R(cos + 1.0) / 2.0)
+
+
+def profile_distance(p, q):
+    """`distance` (traits/profile.rs:152): `sum((a - b) * (a - b)).sqrt()` over TraitKind::ALL, binary32."""
+    R = T32.rnd
+    terms = []
+    for a, b in zip(p, q):
+        d = R(level_norm(a) - level_norm(b))
+        terms.append(R(d * d))
+    return rsqrt(T32, rsum32(terms))
+
+
+def profile_group_average(p, ks):
+    """`group_average` (traits/profile.rs:178): the sum of the group's normalized levels over its length."""
+    return T32.rnd(rsum32([level_norm(p[k]) for k in ks]) / float(len(ks)))
+
+
+def profile_blend(p, q, t):
+    """`blend` (traits/profile.rs:227)'s levels: t NaN → 0.0, else clamped to [0, 1] (−0 kept); each kind's
+    `a + (b - a) * t` in binary32, then `from_normalized`."""
+    R = T32.rnd
+    t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
+    out = []
+    for x, y in zip(p, q):
+        a, b = level_norm(x), level_norm(y)
+        out.append(trait_level_from_normalized(R(a + R(R(b - a) * t))))
+    return out
+
+
+def profile_mutate(p, q, rate):
+    """`mutate_toward` (traits/profile.rs:248): the levels after one step and the count that changed."""
+    rate = 0.0 if rate != rate else rclamp(rate, 0.0, 1.0)
+    out = list(p)
+    if rate < F32_EPSILON:
+        return out, 0
+    changed = 0
+    for k in range(len(p)):
+        cur, goal = p[k] - 2, q[k] - 2
+        if cur == goal:
+            continue
+        diff = goal - cur
+        steps = max(-4, min(4, as_int(rround(T32.rnd(float(diff) * rate)), -128, 127)))
+        if rate < 0.5:
+            steps = max(-1, min(1, steps))
+        if steps == 0:
+            steps = 1 if diff > 0 else -1
+        out[k] = max(-2, min(2, cur + steps)) + 2
+        changed += 1
+    return out, changed
+
+
+def profile_json(name, desc, lv, kinds, levels):
+    """serde_json's text of a PersonalityProfile: `name`, `description` (null for None) and the trait map in
+    TraitKind::ALL order (ADR 011), the strings as String::from_utf8_lossy reads their bytes."""
+    lossy = text_ref.from_utf8_lossy
+    d = "null" if desc is None else json_ref.serde_string(lossy(desc))
+    tm = ",".join(f'"{k}":"{levels[x]}"' for k, x in zip(kinds, lv))
+    return '{"name":' + json_ref.serde_string(lossy(name)) + ',"description":' + d + ',"traits":{' + tm + "}}"
+
+
+def json_profile(b, kinds, levels):
+    """serde's reading of a PersonalityProfile (ADR 011 Decision 3): the struct by name (unknown members skipped,
+    `name` and `traits` required, a missing `description` None) or the array of its three fields; `name` a string,
+    `description` a string or null, `traits` a map whose keys are TraitKind names and whose values are TraitLevel unit
+    variants, a kind left out Balanced. (name, description, levels), or JsonRefused."""
+    v = json_doc(b)
+    if isinstance(v, dict):
+        if "name" not in v or "traits" not in v:
+            raise JsonRefused("a missing field")
+        name, desc, tm = v["name"], v.get("description"), v["traits"]
+    elif isinstance(v, list):
+        if len(v) != 3:
+            raise JsonRefused("an array of another length")
+        name, desc, tm = v
+    else:
+        raise JsonRefused("not a struct")
+    if not isinstance(name, str) or not (desc is None or isinstance(desc, str)) or not isinstance(tm, dict):
+        raise JsonRefused("a field of another type")
+    lv = [2] * len(kinds)
+    for key, x in tm.items():
+        if key not in kinds:
+            raise JsonRefused("an unknown TraitKind")
+        lv[kinds.index(key)] = json_unit(x, levels)
+    return name, desc, lv
+
+
+def traits_profile_rows(m, kinds, groups, levels, behs):
+    """The profile's rows: `distance`, `compatibility`, `group_compatibility`, `group_average`, `blend`,
+    `mutate_toward`, `set_group`, `active_traits`, `behavioral_instructions`, `compose_prompt` and the JSON both ways,
+    over seeded profiles (uniform, sparse, one-hot, group-filled, the all-one-level ones). A profile's tokens are its
+    name (`s:`) and its 15 levels (`i:`, declaration order)."""
+    rng = Rng(SEED + 1200)
+    R, n = T32.rnd, len(kinds)
+    gidx = {gr: [kinds.index(k) for k in TRAIT_GROUP_TRAITS[gr]] for gr in groups}
+    profs = [[lv] * n for lv in range(5)]
+    for k in range(n):
+        for lv in (0, 4, 3):
+            p = [2] * n
+            p[k] = lv
+            profs.append(p)
+    for gr in groups:
+        for lv in (0, 1, 3, 4):
+            p = [2] * n
+            for k in gidx[gr]:
+                p[k] = lv
+            profs.append(p)
+    for _ in range(60):
+        profs.append([rng.int(0, 4) for _ in range(n)])
+    for _ in range(40):
+        profs.append([rng.int(0, 4) if rng.unit() < 0.2 else 2 for _ in range(n)])
+
+    def ptok(name, p):
+        return [g.s(name)] + [g.i(x) for x in p]
+
+    def lvtoks(p):
+        return [g.e("TraitLevel", levels[x]) for x in p]
+    pairs = [(i, j) for i in range(len(profs)) for j in range(len(profs))]
+    picked = pairs[:: max(1, len(pairs) // 1500)]
+    for i, j in picked:
+        p, q = profs[i], profs[j]
+        ins = ptok("a", p) + ptok("b", q)
+        m.row("PersonalityProfile::distance", "A", ins, [T32.tok(profile_distance(p, q))])
+        va = [level_norm(x) for x in p]
+        vb = [level_norm(x) for x in q]
+        m.row("PersonalityProfile::compatibility", "A", ins, [T32.tok(cosine_similarity32(va, vb))])
+    for i, j in picked[::3]:
+        p, q = profs[i], profs[j]
+        for gi, gr in enumerate(groups):
+            c = cosine_similarity32([level_norm(p[k]) for k in gidx[gr]], [level_norm(q[k]) for k in gidx[gr]])
+            m.row("PersonalityProfile::group_compatibility", "A", ptok("a", p) + ptok("b", q) + [g.i(gi)],
+                  [T32.tok(c)], f"TraitGroup::{gr}")
+    for p in profs:
+        for gi, gr in enumerate(groups):
+            m.row("PersonalityProfile::group_average", "A", ptok("p", p) + [g.i(gi)],
+                  [T32.tok(profile_group_average(p, gidx[gr]))], f"TraitGroup::{gr}")
+            for lv in (0, 2, 4):
+                q = list(p)
+                for k in gidx[gr]:
+                    q[k] = lv
+                m.row("PersonalityProfile::set_group", "A", ptok("p", p) + [g.i(gi), g.i(lv)], lvtoks(q),
+                      f"TraitGroup::{gr}, TraitLevel::{levels[lv]}")
+        act = [(k, x) for k, x in enumerate(p) if x != 2]
+        m.row("PersonalityProfile::active_traits", "A", ptok("p", p),
+              [g.v(len(act))] + [t for k, x in act for t in (g.e("TraitKind", kinds[k]), g.e("TraitLevel", levels[x]))])
+        ins = [behs[(kinds[k], levels[x])] for k, x in act]
+        m.row("PersonalityProfile::behavioral_instructions", "A", ptok("p", p), [g.v(len(ins))] + [g.s(b) for b in ins])
+        prompt = "" if not ins else "## Personality\n\n" + "".join(f"- {b}\n" for b in ins)
+        m.row("PersonalityProfile::compose_prompt", "A", ptok("p", p), [g.s(prompt)])
+    ts = list(T32.specials()) + [R(x) for x in (0.25, 0.75, 0.1, 0.3, 0.9, 0.4, 0.6, 1.5, -0.5, 5.0, 0.49999997,
+                                                  0.50000006, 0.125, 0.375, 0.625, 0.875)]
+    ts += [R(rng.uniform(0.0, 1.0)) for _ in range(14)]
+    for i, j in picked[::25]:
+        p, q = profs[i], profs[j]
+        for t in ts:
+            m.row("PersonalityProfile::blend", "A", ptok("alpha", p) + ptok("beta", q) + [T32.tok(t)],
+                  [g.s("alpha+beta")] + lvtoks(profile_blend(p, q, t)))
+            out, ch = profile_mutate(p, q, t)
+            m.row("PersonalityProfile::mutate_toward", "A", ptok("a", p) + ptok("t", q) + [T32.tok(t)],
+                  [g.i(ch)] + lvtoks(out))
+    names = [b"test", b"", b"full", "\u00e9\u65e5\U0001F600".encode(), b'q"b\\s\n\t\x01\x7f', b"a\xffb",
+             b"\xc0\xaf", b"\xed\xa0\x80x", "\u2028".encode()]
+    descs = [None, b"", b"detailed", b"A test profile", b"two\nlines", b"\xf0\x9f\x98", "caf\u00e9".encode()]
+    for k, p in enumerate(profs[::4]):
+        nm, ds = names[k % len(names)], descs[k % len(descs)]
+        m.row("PersonalityProfile::to_json", "A", [g.sb(nm), g.NONE if ds is None else g.sb(ds)] + [g.i(x) for x in p],
+              [g.s(profile_json(nm, ds, p, kinds, levels))])
+    docs = []
+    for k, p in enumerate(profs[::6]):
+        nm, ds = names[k % len(names)], descs[k % len(descs)]
+        docs.append(profile_json(nm, ds, p, kinds, levels).encode("utf-8"))
+    tm = '{"Warmth":"High","Humor":{"Highest":null},"Precision":"Lowest"}'
+    docs += [s_.encode("utf-8") for s_ in [
+        '{"name":"n","traits":{}}', '{"name":"n","description":null,"traits":{}}', '{"traits":' + tm + ',"name":"r"}',
+        '{"name":"n","description":"d","traits":' + tm + ',"extra":[1,{"x":null}]}', '["n",null,' + tm + "]",
+        '["n","d",{}]', '["n",{}]', '["n",null,{},1]', '{"name":"n"}', '{"description":"d","traits":{}}',
+        '{"name":null,"traits":{}}', '{"name":1,"traits":{}}', '{"name":"n","description":2,"traits":{}}',
+        '{"name":"n","traits":[]}', '{"name":"n","traits":null}', '{"name":"n","traits":{"Wit":"High"}}',
+        '{"name":"n","traits":{"warmth":"High"}}', '{"name":"n","traits":{"Warmth":"high"}}',
+        '{"name":"n","traits":{"Warmth":2}}', '{"name":"n","traits":{"Warmth":"High","Warmth":"Low"}}',
+        '{"name":"n","name":"m","traits":{}}', '{"name":"n","traits":{},"traits":{}}', '{"name":"\\u00e9","traits":{}}',
+        '{"name":"n\\"q","description":"\\ud83d\\ude00","traits":{}}', '{"name":"\\ud800","traits":{}}',
+        ' {"name" : "n" , "traits" : { "Warmth" : "High" } } ', '{"name":"n","traits":{}}x', "null", "[]", "{}",
+        '"n"', "", '{"name":"n","traits":{"Warmth":{"High":null,"Low":null}}}',
+        '{"name":"n","traits":{"Warmth":{"High":1}}}', '{"name":"n","traits":{"x":{"y":1,"y":2}}}']]
+    docs += [b'{"name":"\xff","traits":{}}', b'{"name":"n","description":"\xc0\xaf","traits":{}}',
+             b'{"name":"n","traits":{},"x":"\xff"}']
+    for d in docs:
+        try:
+            nm, ds, lv = json_profile(d, kinds, levels)
+            out = [g.s(nm), g.NONE if ds is None else g.s(ds)] + lvtoks(lv)
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("PersonalityProfile::from_json", "A", [g.sb(d)], out)
 
 
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──

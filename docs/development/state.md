@@ -31,9 +31,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10 (2f571e7) |
 | M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10 (d495d42) |
 | M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10 (50d239a) |
-| M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, Markdown and JSON) | — |
-| M2 part 3: OCEAN, entropy and extremity | — |
+| M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10 (5bc3fac) |
+| M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, `compose_prompt`, JSON) | done 2026-12-10, uncommitted at this writing |
+| M2 part 3: the profile's Markdown both ways; OCEAN, entropy and extremity | — |
 | M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -665,8 +665,15 @@ sweep the gate skips.
 **M2 part 1 is done (2026-12-10):** the traits enums as `BHV_TRAIT_*` members, their methods, Display and JSON,
 `TraitValue`, `normalized` / `from_normalized`, and the descriptions table generated from the new recorded fact
 `rustsrc.trait_descriptions`. 13 modules and 179,354 rows; 44 of traits' 105 tests and 3 of its 17 benches (6 ns
-each). Next: part 2, `PersonalityProfile` (its fixed array, ADR 001; cosine compatibility, blend, `mutate_toward`,
-`compose_prompt`, Markdown both ways, its JSON with the trait map of ADR 011), then part 3, OCEAN.
+each).
+
+**M2 part 2 is done (2026-12-10):** `PersonalityProfile` (its levels packed in one word, ADR 001's Cyrius form; its
+texts owned as lossy UTF-8, ADR 009 row 3), its float methods, `compose_prompt` and its JSON both ways. 193,922 rows;
+151 Rust tests ported; 14 of traits' bench twins. Text writers now copy a word at a time (`_bhv_copy_bytes`). Open:
+the JSON layer's open costs 11.4 µs for a profile's 380-byte document (`serde/personality_deserialize` 14.1 µs against
+Rust's 1.28), the bayan parse and the pre-pass; a json.cyr review for later. Next: part 3, the profile's Markdown both
+ways (`to_markdown`, `from_markdown` with Rust's `lines`, `trim` and `split('|')`) and OCEAN, which completes M2 and
+agnosai's surface.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

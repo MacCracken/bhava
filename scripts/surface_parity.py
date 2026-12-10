@@ -38,7 +38,7 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
-PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions"]
+PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -52,6 +52,7 @@ TYPES = {
     "TraitKind": ("BhvTraitKind", "trait_kind"),
     "TraitGroup": ("BhvTraitGroup", "trait_group"),
     "TraitLevel": ("BhvTraitLevel", "trait_level"),
+    "PersonalityProfile": ("BhvPersonalityProfile", "personality_profile"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -81,10 +82,22 @@ MAPPED = {
     # is gen.py's constant, TraitGroup's is traits_shared.cyr's.
     ("traits/kind", "ALL"): ["const BHV_TRAITS_KIND_TRAIT_KIND_COUNT", "const BHV_TRAIT_GROUP_COUNT"],
     ("traits/kind", "COUNT"): ["const BHV_TRAITS_KIND_TRAIT_KIND_COUNT"],
+    # `trait_array_serde` (traits/profile.rs:7, a private module whose two fns serde's `with` calls) is the profile's
+    # JSON codec for its traits: the writer's map and _bhv_jr_trait_map (ADR 011).
+    ("traits/profile", "trait_array_serde"): ["fn bhv_personality_profile_to_json", "fn _bhv_jr_trait_map"],
+    ("traits/profile", "serialize"): ["fn bhv_personality_profile_to_json"],
+    ("traits/profile", "deserialize"): ["fn _bhv_jr_trait_map"],
+    # pub(super) helpers of from_markdown, read by traits/mod.rs's tests.
+    ("traits/profile", "parse_trait_kind"): ["fn _bhv_parse_trait_kind"],
+    ("traits/profile", "parse_trait_level"): ["fn _bhv_parse_trait_level"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
 LATER = {
+    "fn bhv_personality_profile_to_markdown": "M2 part 3 (Markdown both ways)",
+    "fn bhv_personality_profile_from_markdown": "M2 part 3 (Markdown both ways)",
+    "fn _bhv_parse_trait_kind": "M2 part 3 (Markdown both ways)",
+    "fn _bhv_parse_trait_level": "M2 part 3 (Markdown both ways)",
 }
 # (module, Rust item) -> the ADR 009 row (or decision) that drops it.
 NOT_CARRIED = {

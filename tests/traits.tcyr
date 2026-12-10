@@ -23,7 +23,9 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 
 var _tr_hdr[3];
-var _tr_buf: u8[256];
+var _tr_buf: u8[1024];
+var _tr_hdr2[3];
+var _tr_buf2: u8[1024];
 var _tr_ehdr[3];
 var _tr_ebuf: u8[128];
 var _tr_v: i64[8];
@@ -37,7 +39,7 @@ fn _tr_is(a: f32, b: f32): i64 {
 
 # An empty builder on the suite's buffer.
 fn _tr_sb(): i64 {
-    return bhv_sb_on(&_tr_hdr, &_tr_buf, 256);
+    return bhv_sb_on(&_tr_hdr, &_tr_buf, 1024);
 }
 
 # 1 when the text the writer left in builder sb is the C string `want`.
@@ -554,6 +556,595 @@ fn level_group_serde(): i64 {
     return 0;
 }
 
+# ── PersonalityProfile ──
+
+var _tr_tvs: i64[32];
+var _tr_ins: i64[16];
+
+# A new profile named by the C string name, into *p.
+fn _tr_new(p: *BhvPersonalityProfile, name): i64 {
+    return bhv_personality_profile_new(p, name, strlen(name));
+}
+
+# 1 when the n bytes at p are the C string want.
+fn _tr_bytes(p, n, want): i64 {
+    if (n != strlen(want)) { return 0; }
+    return memeq(p, want, n);
+}
+
+# The number of lines of the text in builder sb that start with "- " (Rust's `lines().filter(starts_with("- "))`).
+fn _tr_bullets(sb): i64 {
+    var p = load64(sb);
+    var n = bhv_sb_len(sb);
+    var c = 0;
+    var i = 0;
+    var start = 1;
+    while (i < n) {
+        if (start == 1 && i + 1 < n && load8(p + i) == 45 && load8(p + i + 1) == 32) { c = c + 1; }
+        start = 0;
+        if (load8(p + i) == 10) { start = 1; }
+        i = i + 1;
+    }
+    return c;
+}
+
+# rust src/traits/mod.rs: test_personality_profile_new, test_personality_set_get
+fn profile_new_set_get(): i64 {
+    test_group("traits: test_personality_profile_new, test_personality_set_get");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    assert_eq(_tr_bytes(p.name, p.name_len, "test"), 1, "p.name == \"test\"");
+    assert_eq(bhv_personality_profile_trait_count(&p), 15, "trait_count() == 15");
+    assert_eq(bhv_personality_profile_active_traits(&p, &_tr_tvs), 0, "active_traits() is empty");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    var h = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_HUMOR);
+    assert_eq(h, BHV_TRAIT_LEVEL_HIGHEST, "get(Humor) == Highest");
+    var w = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_WARMTH);
+    assert_eq(w, BHV_TRAIT_LEVEL_BALANCED, "get(Warmth) == Balanced");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_active_traits, test_active_traits_returns_correct_values, test_behavioral_instructions
+fn profile_active(): i64 {
+    test_group("traits: test_active_traits, _returns_correct_values, test_behavioral_instructions");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    assert_eq(bhv_personality_profile_active_traits(&p, &_tr_tvs), 2, "two active");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOW);
+    var n = bhv_personality_profile_active_traits(&p, &_tr_tvs);
+    assert_eq(n, 2, "still two");
+    var humor = 0;
+    var warmth = 0;
+    var k = 0;
+    while (k < n) {
+        var kd = _tr_tvs[2 * k];
+        var lv = _tr_tvs[2 * k + 1];
+        if (kd == BHV_TRAIT_KIND_HUMOR && lv == BHV_TRAIT_LEVEL_HIGHEST) { humor = 1; }
+        if (kd == BHV_TRAIT_KIND_WARMTH && lv == BHV_TRAIT_LEVEL_LOW) { warmth = 1; }
+        k = k + 1;
+    }
+    assert_eq(humor, 1, "any Humor/Highest");
+    assert_eq(warmth, 1, "any Warmth/Low");
+    var q: BhvPersonalityProfile;
+    _tr_new(&q, "test");
+    bhv_personality_profile_set_trait(&q, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&q, BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_HIGHEST);
+    assert_eq(bhv_personality_profile_behavioral_instructions(&q, &_tr_ins), 2, "two instructions");
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&q);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_compose_prompt_empty, test_compose_prompt_with_traits, test_compose_prompt_bullet_count
+fn profile_prompt(): i64 {
+    test_group("traits: test_compose_prompt_empty, _with_traits, _bullet_count");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "neutral");
+    var sb = _tr_sb();
+    assert_eq(bhv_personality_profile_compose_prompt(sb, &p), 0, "an all-Balanced prompt is empty");
+    assert_eq(bhv_sb_len(sb), 0, "nothing written");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    sb = _tr_sb();
+    bhv_personality_profile_compose_prompt(sb, &p);
+    store8(load64(sb) + bhv_sb_len(sb), 0);
+    assert_eq(_tr_contains(load64(sb), "## Personality"), 1, "contains ## Personality");
+    assert_eq(_tr_contains(load64(sb), "funny"), 1, "contains funny");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_LOWEST);
+    sb = _tr_sb();
+    var w = bhv_personality_profile_compose_prompt(sb, &p);
+    assert_eq(w, bhv_sb_len(sb), "its length is what it wrote");
+    assert_eq(_tr_bullets(sb), 3, "three bullet lines");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_distance_same, test_distance_different, test_distance_max_extremes
+fn profile_distance(): i64 {
+    test_group("traits: test_distance_same, test_distance_different, test_distance_max_extremes");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    var d0: f32 = bhv_personality_profile_distance(&a, &a);
+    assert_eq(_tr_is(d0, f32_from(0.0)), 1, "distance(p, p) == +0.0");
+    bhv_personality_profile_set_trait(&a, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&b, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    var d1: f32 = bhv_personality_profile_distance(&a, &b);
+    var zero: f32 = f32_from(0.0);
+    var pos = 0;
+    if (d1 > zero) { pos = 1; }
+    assert_eq(pos, 1, "distance > 0");
+    var k = 0;
+    while (k < 15) {
+        bhv_personality_profile_set_trait(&a, k, BHV_TRAIT_LEVEL_LOWEST);
+        bhv_personality_profile_set_trait(&b, k, BHV_TRAIT_LEVEL_HIGHEST);
+        k = k + 1;
+    }
+    var d2: f32 = bhv_personality_profile_distance(&a, &b);
+    var want: f32 = _bhv_sqrt(f32_from(60.0));
+    assert_eq(_tr_is(d2, want), 1, "all extremes: sqrt(60.0) (Rust: within 0.01)");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_personality_profile_description
+fn profile_description(): i64 {
+    test_group("traits: test_personality_profile_description");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    assert_eq(p.description, 0, "description is None");
+    bhv_personality_profile_set_description(&p, "A test personality", 18);
+    assert_eq(_tr_bytes(p.description, p.description_len, "A test personality"), 1, "Some(\"A test personality\")");
+    bhv_personality_profile_set_description(&p, 0, 0);
+    assert_eq(p.description, 0, "back to None");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_set_group, test_set_professional_group
+fn profile_set_group(): i64 {
+    test_group("traits: test_set_group, test_set_professional_group");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    bhv_personality_profile_set_group(&p, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_HIGHEST);
+    var hi = BHV_TRAIT_LEVEL_HIGHEST;
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_WARMTH), hi, "Warmth");
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_EMPATHY), hi, "Empathy");
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_HUMOR), hi, "Humor");
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_PATIENCE), hi, "Patience");
+    var cu = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_CURIOSITY);
+    assert_eq(cu, BHV_TRAIT_LEVEL_BALANCED, "Curiosity stays Balanced");
+    bhv_personality_profile_set_group(&p, BHV_TRAIT_GROUP_PROFESSIONAL, hi);
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_AUTONOMY), hi, "Autonomy");
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_PEDAGOGY), hi, "Pedagogy");
+    assert_eq(bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_PRECISION), hi, "Precision");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_group_average_balanced, test_group_average_extreme
+fn profile_group_average(): i64 {
+    test_group("traits: test_group_average_balanced, test_group_average_extreme");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    var bad = 0;
+    var gr = 0;
+    while (gr < BHV_TRAIT_GROUP_COUNT) {
+        var a: f32 = bhv_personality_profile_group_average(&p, gr);
+        if (_tr_is(a, f32_from(0.0)) == 0) { bad = bad + 1; }
+        gr = gr + 1;
+    }
+    assert_eq(bad, 0, "every group's average is 0.0");
+    bhv_personality_profile_set_group(&p, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_HIGHEST);
+    var s: f32 = bhv_personality_profile_group_average(&p, BHV_TRAIT_GROUP_SOCIAL);
+    assert_eq(_tr_is(s, f32_from(1.0)), 1, "Social all Highest: 1.0");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_compatibility_identical, test_compatibility_opposite, test_compatibility_symmetric
+# rust src/traits/mod.rs: test_compatibility_range, audit_compat_one_balanced_profile_is_neutral
+fn profile_compatibility(): i64 {
+    test_group("traits: test_compatibility_identical, _opposite, _symmetric, _range, audit_compat_one_balanced...");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    var c0: f32 = bhv_personality_profile_compatibility(&a, &a);
+    assert_eq(_tr_is(c0, f32_from(1.0)), 1, "an all-Balanced profile with itself: 1.0");
+    var k = 0;
+    while (k < 15) {
+        bhv_personality_profile_set_trait(&a, k, BHV_TRAIT_LEVEL_LOWEST);
+        bhv_personality_profile_set_trait(&b, k, BHV_TRAIT_LEVEL_HIGHEST);
+        k = k + 1;
+    }
+    var c1: f32 = bhv_personality_profile_compatibility(&a, &b);
+    var small: f32 = f32_from(0.01);
+    var lt = 0;
+    if (c1 < small) { lt = 1; }
+    assert_eq(lt, 1, "opposite profiles: < 0.01");
+    var x: BhvPersonalityProfile;
+    var y: BhvPersonalityProfile;
+    _tr_new(&x, "a");
+    _tr_new(&y, "b");
+    bhv_personality_profile_set_trait(&x, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&y, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_LOW);
+    var xy: f32 = bhv_personality_profile_compatibility(&x, &y);
+    var yx: f32 = bhv_personality_profile_compatibility(&y, &x);
+    assert_eq(_tr_is(xy, yx), 1, "compatibility is symmetric");
+    bhv_personality_profile_set_trait(&x, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_BALANCED);
+    bhv_personality_profile_set_trait(&y, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_BALANCED);
+    bhv_personality_profile_set_trait(&x, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&y, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOW);
+    var c2: f32 = bhv_personality_profile_compatibility(&x, &y);
+    var lo: f32 = f32_from(0.0);
+    var hi: f32 = f32_from(1.0);
+    var inr = 0;
+    if (c2 >= lo && c2 <= hi) { inr = 1; }
+    assert_eq(inr, 1, "in 0.0 ..= 1.0");
+    var flat: BhvPersonalityProfile;
+    var other: BhvPersonalityProfile;
+    _tr_new(&flat, "flat");
+    _tr_new(&other, "o");
+    bhv_personality_profile_set_trait(&other, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    var c3: f32 = bhv_personality_profile_compatibility(&flat, &other);
+    assert_eq(_tr_is(c3, f32_from(0.5)), 1, "one all-Balanced profile: 0.5");
+    var c4: f32 = bhv_personality_profile_compatibility(&flat, &flat);
+    assert_eq(_tr_is(c4, f32_from(1.0)), 1, "two all-Balanced profiles: 1.0");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    bhv_personality_profile_drop(&x);
+    bhv_personality_profile_drop(&y);
+    bhv_personality_profile_drop(&flat);
+    bhv_personality_profile_drop(&other);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_cosine_same_direction_different_magnitude, test_cosine_orthogonal_traits
+fn profile_cosine(): i64 {
+    test_group("traits: test_cosine_same_direction_different_magnitude, test_cosine_orthogonal_traits");
+    var mild: BhvPersonalityProfile;
+    var ext: BhvPersonalityProfile;
+    _tr_new(&mild, "mild");
+    _tr_new(&ext, "extreme");
+    bhv_personality_profile_set_trait(&mild, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&mild, BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&mild, BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&ext, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&ext, BHV_TRAIT_KIND_CREATIVITY, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&ext, BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGHEST);
+    var c: f32 = bhv_personality_profile_compatibility(&mild, &ext);
+    var nine: f32 = f32_from(0.9);
+    var gt = 0;
+    if (c > nine) { gt = 1; }
+    assert_eq(gt, 1, "same direction: > 0.9");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    bhv_personality_profile_set_trait(&a, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&b, BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_HIGHEST);
+    var o: f32 = bhv_personality_profile_compatibility(&a, &b);
+    assert_eq(_tr_is(o, f32_from(0.5)), 1, "orthogonal: 0.5 (Rust: within 0.1)");
+    bhv_personality_profile_drop(&mild);
+    bhv_personality_profile_drop(&ext);
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_group_compatibility_identical, test_group_compatibility_partial_match
+fn profile_group_compatibility(): i64 {
+    test_group("traits: test_group_compatibility_identical, test_group_compatibility_partial_match");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "a");
+    var bad = 0;
+    var gr = 0;
+    while (gr < BHV_TRAIT_GROUP_COUNT) {
+        var c: f32 = bhv_personality_profile_group_compatibility(&p, &p, gr);
+        if (_tr_is(c, f32_from(1.0)) == 0) { bad = bad + 1; }
+        gr = gr + 1;
+    }
+    assert_eq(bad, 0, "every group with itself: 1.0");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    bhv_personality_profile_set_group(&a, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_group(&b, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_group(&a, BHV_TRAIT_GROUP_COGNITIVE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_group(&b, BHV_TRAIT_GROUP_COGNITIVE, BHV_TRAIT_LEVEL_LOWEST);
+    var s: f32 = bhv_personality_profile_group_compatibility(&a, &b, BHV_TRAIT_GROUP_SOCIAL);
+    assert_eq(_tr_is(s, f32_from(1.0)), 1, "Social matches: 1.0");
+    var cg: f32 = bhv_personality_profile_group_compatibility(&a, &b, BHV_TRAIT_GROUP_COGNITIVE);
+    var tenth: f32 = f32_from(0.1);
+    var lt = 0;
+    if (cg < tenth) { lt = 1; }
+    assert_eq(lt, 1, "Cognitive opposite: < 0.1");
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_blend_zero, test_blend_one, test_blend_midpoint, test_blend_name, test_blend_clamps_t
+# rust src/traits/mod.rs: audit_blend_nan_keeps_self
+fn profile_blend(): i64 {
+    test_group("traits: test_blend_zero, _one, _midpoint, _name, _clamps_t, audit_blend_nan_keeps_self");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    var c: BhvPersonalityProfile;
+    var hu = BHV_TRAIT_KIND_HUMOR;
+    var hi = BHV_TRAIT_LEVEL_HIGHEST;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    bhv_personality_profile_set_trait(&a, hu, hi);
+    bhv_personality_profile_blend(&c, &a, &b, f32_from(0.0));
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), hi, "t = 0.0 keeps a");
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_BALANCED);
+    bhv_personality_profile_set_trait(&b, hu, hi);
+    bhv_personality_profile_blend(&c, &a, &b, f32_from(1.0));
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), hi, "t = 1.0 takes b");
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_blend(&c, &a, &b, f32_from(5.0));
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), hi, "t = 5.0 clamps to 1.0");
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_blend(&c, &a, &b, f32_from(0.5));
+    var mid = bhv_personality_profile_get_trait(&c, hu);
+    assert_eq(mid, BHV_TRAIT_LEVEL_BALANCED, "Lowest and Highest at 0.5: Balanced");
+    bhv_personality_profile_drop(&c);
+    var al: BhvPersonalityProfile;
+    var be: BhvPersonalityProfile;
+    _tr_new(&al, "alpha");
+    _tr_new(&be, "beta");
+    bhv_personality_profile_blend(&c, &al, &be, f32_from(0.5));
+    assert_eq(_tr_bytes(c.name, c.name_len, "alpha+beta"), 1, "the name is \"alpha+beta\"");
+    bhv_personality_profile_drop(&c);
+    var x: BhvPersonalityProfile;
+    _tr_new(&x, "a");
+    bhv_personality_profile_set_trait(&x, BHV_TRAIT_KIND_WARMTH, hi);
+    var nan: f32 = _bhv_nan();
+    bhv_personality_profile_blend(&c, &x, &be, nan);
+    assert_eq(bhv_personality_profile_get_trait(&c, BHV_TRAIT_KIND_WARMTH), hi, "t = NaN keeps self");
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    bhv_personality_profile_drop(&al);
+    bhv_personality_profile_drop(&be);
+    bhv_personality_profile_drop(&x);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_mutate_toward_no_change_when_equal, test_mutate_toward_gradual
+# rust src/traits/mod.rs: test_mutate_toward_full_rate, test_mutate_toward_downward
+# rust src/traits/mod.rs: test_mutate_toward_zero_rate_is_noop
+fn profile_mutate(): i64 {
+    test_group("traits: test_mutate_toward_no_change_when_equal, _gradual, _full_rate, _downward, _zero_rate_is_noop");
+    var a: BhvPersonalityProfile;
+    var t: BhvPersonalityProfile;
+    var hu = BHV_TRAIT_KIND_HUMOR;
+    _tr_new(&a, "a");
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_clone(&t, &a);
+    assert_eq(bhv_personality_profile_mutate_toward(&a, &t, f32_from(0.5)), 0, "a clone: nothing changes");
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&t, hu, BHV_TRAIT_LEVEL_HIGHEST);
+    var ch = bhv_personality_profile_mutate_toward(&a, &t, f32_from(0.1));
+    var pos = 0;
+    if (ch > 0) { pos = 1; }
+    assert_eq(pos, 1, "rate 0.1 changes something");
+    assert_eq(bhv_personality_profile_get_trait(&a, hu), BHV_TRAIT_LEVEL_LOW, "one level: Low");
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_mutate_toward(&a, &t, f32_from(1.0));
+    assert_eq(bhv_personality_profile_get_trait(&a, hu), BHV_TRAIT_LEVEL_HIGHEST, "rate 1.0 jumps to Highest");
+    bhv_personality_profile_set_trait(&t, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_mutate_toward(&a, &t, f32_from(0.1));
+    assert_eq(bhv_personality_profile_get_trait(&a, hu), BHV_TRAIT_LEVEL_HIGH, "downward: High");
+    bhv_personality_profile_set_trait(&a, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&t, hu, BHV_TRAIT_LEVEL_HIGHEST);
+    assert_eq(bhv_personality_profile_mutate_toward(&a, &t, f32_from(0.0)), 0, "rate 0.0: no change");
+    assert_eq(bhv_personality_profile_get_trait(&a, hu), BHV_TRAIT_LEVEL_LOWEST, "still Lowest");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&t);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_mutate_toward_multiple_traits, test_mutate_toward_converges
+# rust src/traits/mod.rs: audit_mutate_toward_low_rate_moves_one_level
+fn profile_mutate_more(): i64 {
+    test_group("traits: test_mutate_toward_multiple_traits, _converges, audit_mutate_toward_low_rate_moves_one_level");
+    var a: BhvPersonalityProfile;
+    var t: BhvPersonalityProfile;
+    var hu = BHV_TRAIT_KIND_HUMOR;
+    _tr_new(&a, "a");
+    _tr_new(&t, "target");
+    bhv_personality_profile_set_group(&a, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_group(&t, BHV_TRAIT_GROUP_SOCIAL, BHV_TRAIT_LEVEL_HIGHEST);
+    assert_eq(bhv_personality_profile_mutate_toward(&a, &t, f32_from(0.1)), 4, "all 4 social traits move");
+    var c: BhvPersonalityProfile;
+    var g: BhvPersonalityProfile;
+    _tr_new(&c, "a");
+    _tr_new(&g, "target");
+    bhv_personality_profile_set_trait(&c, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&g, hu, BHV_TRAIT_LEVEL_HIGHEST);
+    var i = 0;
+    while (i < 10) {
+        bhv_personality_profile_mutate_toward(&c, &g, f32_from(0.3));
+        i = i + 1;
+    }
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), BHV_TRAIT_LEVEL_HIGHEST, "ten steps at 0.3 converge");
+    bhv_personality_profile_set_trait(&c, hu, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_mutate_toward(&c, &g, f32_from(0.4));
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), BHV_TRAIT_LEVEL_LOW, "rate 0.4 moves one level");
+    bhv_personality_profile_set_trait(&c, hu, BHV_TRAIT_LEVEL_LOWEST);
+    var nan: f32 = _bhv_nan();
+    assert_eq(bhv_personality_profile_mutate_toward(&c, &g, nan), 0, "rate NaN changes nothing");
+    assert_eq(bhv_personality_profile_get_trait(&c, hu), BHV_TRAIT_LEVEL_LOWEST, "still Lowest");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&t);
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_drop(&g);
+    return 0;
+}
+
+# rust src/traits/mod.rs: test_serde_roundtrip, test_serde_roundtrip_with_description
+# rust src/traits/mod.rs: audit_profile_serialization_is_byte_stable
+# rust tests/integration.rs: test_personality_profile_serde_with_description
+fn profile_serde(): i64 {
+    test_group("traits: test_serde_roundtrip, _with_description, audit_profile_serialization_is_byte_stable");
+    var p: BhvPersonalityProfile;
+    _tr_new(&p, "test");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    var sb = _tr_sb();
+    var n = bhv_personality_profile_to_json(sb, &p);
+    var q: BhvPersonalityProfile;
+    var t, v = bhv_personality_profile_from_json(load64(sb), n, &q);
+    assert_eq(is_ok(t), 1, "it reads back");
+    var wq = bhv_personality_profile_get_trait(&q, BHV_TRAIT_KIND_WARMTH);
+    assert_eq(wq, BHV_TRAIT_LEVEL_HIGH, "Warmth High");
+    var c: BhvPersonalityProfile;
+    bhv_personality_profile_clone(&c, &p);
+    var sb2 = bhv_sb_on(&_tr_hdr2, &_tr_buf2, 1024);
+    sb = _tr_sb();
+    var n1 = bhv_personality_profile_to_json(sb, &p);
+    var n2 = bhv_personality_profile_to_json(sb2, &c);
+    assert_eq(n1, n2, "a clone writes the same length");
+    assert_eq(memeq(load64(sb), load64(sb2), n1), 1, "and the same bytes");
+    var f: BhvPersonalityProfile;
+    _tr_new(&f, "full");
+    bhv_personality_profile_set_description(&f, "detailed", 8);
+    bhv_personality_profile_set_trait(&f, BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGHEST);
+    sb = _tr_sb();
+    var nf = bhv_personality_profile_to_json(sb, &f);
+    var r: BhvPersonalityProfile;
+    var t2, v2 = bhv_personality_profile_from_json(load64(sb), nf, &r);
+    assert_eq(is_ok(t2), 1, "with a description: it reads back");
+    assert_eq(_tr_bytes(r.description, r.description_len, "detailed"), 1, "Some(\"detailed\")");
+    var cr = bhv_personality_profile_get_trait(&r, BHV_TRAIT_KIND_CURIOSITY);
+    assert_eq(cr, BHV_TRAIT_LEVEL_HIGHEST, "Curiosity Highest");
+    var i: BhvPersonalityProfile;
+    _tr_new(&i, "test");
+    bhv_personality_profile_set_description(&i, "A test profile", 14);
+    bhv_personality_profile_set_trait(&i, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&i, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_LOW);
+    sb = _tr_sb();
+    var ni = bhv_personality_profile_to_json(sb, &i);
+    var ri: BhvPersonalityProfile;
+    var t3, v3 = bhv_personality_profile_from_json(load64(sb), ni, &ri);
+    assert_eq(is_ok(t3), 1, "integration: it reads back");
+    assert_eq(_tr_bytes(ri.name, ri.name_len, "test"), 1, "name \"test\"");
+    assert_eq(_tr_bytes(ri.description, ri.description_len, "A test profile"), 1, "description");
+    var hu = bhv_personality_profile_get_trait(&ri, BHV_TRAIT_KIND_HUMOR);
+    assert_eq(hu, BHV_TRAIT_LEVEL_HIGHEST, "Humor Highest");
+    var co = bhv_personality_profile_get_trait(&ri, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq(co, BHV_TRAIT_LEVEL_LOW, "Confidence Low");
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&q);
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_drop(&f);
+    bhv_personality_profile_drop(&r);
+    bhv_personality_profile_drop(&i);
+    bhv_personality_profile_drop(&ri);
+    return 0;
+}
+
+# Cyrius: every allocating call under a failing allocator returns BHV_ERR_OUT_OF_MEMORY, leaves its output as it was
+# and keeps no block; the same calls with the allocator back keep none either once dropped.
+fn profile_oom(): i64 {
+    test_group("traits: the profile's allocations fail cleanly");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var p: BhvPersonalityProfile;
+    p.name = 7;
+    p.traits = 9;
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(_tr_new(&p, "named"), BHV_ERR_OUT_OF_MEMORY, "new: out of memory");
+    _bhv_alloc_disarm();
+    assert_eq(p.name + p.traits, 16, "new left *out untouched");
+    _tr_new(&p, "named");
+    bhv_personality_profile_set_description(&p, "described", 9);
+    var c: BhvPersonalityProfile;
+    c.name = 7;
+    var k = 1;
+    var bad = 0;
+    while (k <= 2) {
+        _bhv_alloc_fail_at(k, 1);
+        if (bhv_personality_profile_clone(&c, &p) != BHV_ERR_OUT_OF_MEMORY || c.name != 7) { bad = bad + 1; }
+        _bhv_alloc_disarm();
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "clone fails at either block, *out untouched");
+    _bhv_alloc_fail_at(1, 1);
+    assert_eq(bhv_personality_profile_set_name(&p, "renamed", 7), BHV_ERR_OUT_OF_MEMORY, "set_name fails");
+    assert_eq(bhv_personality_profile_set_description(&p, "x", 1), BHV_ERR_OUT_OF_MEMORY, "set_description fails");
+    var bl = bhv_personality_profile_blend(&c, &p, &p, f32_from(0.5));
+    assert_eq(bl, BHV_ERR_OUT_OF_MEMORY, "blend fails");
+    _bhv_alloc_disarm();
+    assert_eq(_tr_bytes(p.name, p.name_len, "named"), 1, "the name is kept");
+    assert_eq(_tr_bytes(p.description, p.description_len, "described"), 1, "the description is kept");
+    assert_eq(c.name, 7, "blend left *out untouched");
+    var sb = _tr_sb();
+    var n = bhv_personality_profile_to_json(sb, &p);
+    var r: BhvPersonalityProfile;
+    var other = 0;
+    var kept = 0;
+    k = 1;
+    while (k <= 40) {
+        r.name = 7;
+        _bhv_alloc_fail_at(k, 1);
+        var t, v = bhv_personality_profile_from_json(load64(sb), n, &r);
+        _bhv_alloc_disarm();
+        if (is_ok(t) == 1) {
+            bhv_personality_profile_drop(&r);
+        } elif (v != BHV_ERR_OUT_OF_MEMORY) {
+            other = other + 1;
+        } elif (r.name != 7) {
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(other, 0, "from_json under failures: Ok or out of memory");
+    assert_eq(kept, 0, "a failed read leaves *out untouched");
+    bhv_personality_profile_drop(&p);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Cyrius: a name's ill-formed bytes are read as String::from_utf8_lossy reads them (ADR 009 row 15), and a kind or
+# level that is no member leaves the profile as it was.
+fn profile_edges(): i64 {
+    test_group("traits: lossy names and values that are no member");
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "a\xffb", 3);
+    assert_eq(_tr_bytes(p.name, p.name_len, "a\xef\xbf\xbdb"), 1, "\\xff reads as U+FFFD");
+    var w = p.traits;
+    bhv_personality_profile_set_trait(&p, 15, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, 5);
+    assert_eq(p.traits, w, "no member: unchanged");
+    assert_eq(bhv_personality_profile_get_trait(&p, 0 - 1), 0 - 1, "get(-1) is -1");
+    var e: BhvPersonalityProfile;
+    bhv_personality_profile_new(&e, "", 0);
+    assert_eq(e.name_len, 0, "an empty name");
+    var c: BhvPersonalityProfile;
+    bhv_personality_profile_blend(&c, &e, &e, f32_from(0.5));
+    assert_eq(_tr_bytes(c.name, c.name_len, "+"), 1, "two empty names blend to \"+\"");
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&e);
+    bhv_personality_profile_drop(&c);
+    bhv_personality_profile_drop(&c);
+    assert_eq(c.name_len, 0, "a dropped profile drops again");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -579,6 +1170,22 @@ fn main(): i64 {
     trait_value();
     trait_kind_serde();
     level_group_serde();
+    profile_oom();
+    profile_new_set_get();
+    profile_active();
+    profile_prompt();
+    profile_distance();
+    profile_description();
+    profile_set_group();
+    profile_group_average();
+    profile_compatibility();
+    profile_cosine();
+    profile_group_compatibility();
+    profile_blend();
+    profile_mutate();
+    profile_mutate_more();
+    profile_serde();
+    profile_edges();
     return assert_summary();
 }
 

@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M2 part 2, PersonalityProfile** (2026-12-10) — `BhvPersonalityProfile` (`src/traits_shared.cyr`): its 15
+  levels packed in one word (ADR 001's Cyrius form), its name and description owned as lossy UTF-8 blocks
+  (`_bhv_own_text`, `src/owned.cyr`; ADR 009 row 3), `new`, `drop`, `clone`, the setters, `set_trait` / `get_trait`,
+  `active_traits`, `behavioral_instructions`, `compose_prompt`, `set_group` and the JSON both ways (the trait map of
+  ADR 011); `src/traits.cyr`: `distance`, `group_average`, `compatibility`, `group_compatibility` (cosine similarity,
+  binary32 in the source's order, Rust's `sum()` from −0.0), `blend` and `mutate_toward`. 14,568 profile rows pass
+  (193,922 in all); `tests/traits.tcyr` ports 42 more of traits/mod.rs's tests and integration.rs's profile serde test
+  (151 ported in all), with out-of-memory checks on every allocating call; the fuzz harness reads profiles; 11 more
+  bench twins. The tracing spans of the instrumented methods build under `-D BHV_TRACING`. Markdown moves to part 3,
+  with OCEAN.
 - **port: M2 part 1, the traits enums and descriptions** (2026-12-10) — `src/traits_shared.cyr`: `TraitKind`,
   `TraitGroup` and `TraitLevel` as `BHV_TRAIT_*` members in `ALL` order, their methods (`index`, `group`, `levels`,
   `traits`, `numeric`, `from_numeric` with its InvalidConfig text in a caller builder, `cmp`), Display and JSON both
@@ -92,6 +102,13 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- Text writers copy eight bytes at a time (`_bhv_copy_bytes` in `_bhv_sb_fit`; the pinned stdlib's `memcpy` moves one,
+  cyrius I/2026-11-02): `personality/compose_prompt` 504 → 208 ns (Rust 2.1.0: 123), with the behavior texts' lengths
+  kept in a table (691 → 504 first). The profile's float methods read a level's `normalized()` from a five-entry table:
+  `personality/distance` 554 → 90 ns, `compatibility` 589 → 211, `blend` 922 → 530, `group_average` 79 → 27,
+  `group_compatibility` 183 → 86 (Rust: 12.4, 16.8, 107, 9.27, 9.36). The profile's JSON writer reads the names from
+  tables: `serde/personality_serialize` 5.1 → 1.11 µs (Rust: 481 ns); its reader matches keys by length first:
+  `serde/personality_deserialize` 17.3 → 14.1 µs (Rust: 1.28 µs), of which 11.4 µs is the JSON layer's open.
 - traits/behavior_lookup 10 → 6 ns and traits/level_name 13 → 6 ns (Rust 2.1.0: 2.16 and 3.82): the descriptions
   are read from tables filled once instead of a 75-arm `match`, which compiles to a compare chain;
   traits/level_from_numeric 10 → 6 ns (Rust: 11.2), the Ok path one addition. Minimum of three runs, x86_64 ELF.

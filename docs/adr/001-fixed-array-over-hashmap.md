@@ -19,3 +19,13 @@ Custom serde (via `trait_array_serde` module) converts to/from HashMap format in
 - **Memory**: ~200+ bytes heap → 15 bytes stack
 - **Determinism**: Iteration follows `TraitKind::ALL` order, not hash order
 - **Trade-off**: `personality_serialize` is ~1.7x slower due to array→HashMap conversion, but serialization is a cold path
+
+## The Cyrius form (3.0, M2 part 2, 2026-12-10)
+
+The port keeps the decision and packs the array further: a `BhvPersonalityProfile`'s 15 levels are one word,
+`TraitKind` k's level in bits 4k .. 4k + 3 (`_bhv_profile_level`, `_bhv_profile_with` in `src/traits_shared.cyr`).
+Cyrius struct fields cannot be arrays, and a field's address cannot be taken (`&p.f` is refused), so a word of nibbles
+is the form with no address arithmetic: a get or set is a shift and a mask, a profile copies its levels in one store,
+and the profile owns no array. Iteration stays `TraitKind::ALL`'s order, and the JSON is still the map of every kind
+(ADR 011). The float methods read a level's `normalized()` from a five-entry table filled once from
+`bhv_trait_level_normalized` itself, so the bits are the same.

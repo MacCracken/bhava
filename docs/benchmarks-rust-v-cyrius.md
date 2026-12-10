@@ -134,15 +134,21 @@ which criterion's inlined closure does not pay.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `personality/compose_prompt` | 123 | — | — |
-| `personality/behavioral_instructions` | 58.9 | — | — |
-| `personality/active_traits` | 23.0 | — | — |
-| `personality/distance` | 12.4 | — | — |
-| `personality/compatibility` | 16.8 | — | — |
-| `personality/blend` | 107 | — | — |
-| `personality/group_average` | 9.27 | — | — |
-| `personality/mutate_toward` | 90.5 | — | — |
-| `personality/group_compatibility` | 9.36 | — | — |
+| `personality/compose_prompt` | 123 | 208 | — |
+| `personality/behavioral_instructions` | 58.9 | 46 | — |
+| `personality/active_traits` | 23.0 | 36 | — |
+| `personality/distance` | 12.4 | 90 | — |
+| `personality/compatibility` | 16.8 | 211 | — |
+| `personality/blend` | 107 | 530 | — |
+| `personality/group_average` | 9.27 | 27 | — |
+| `personality/mutate_toward` | 90.5 | 247 | — |
+| `personality/group_compatibility` | 9.36 | 86 | — |
+
+*M2 part 2 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF, loop floor 2 ns. A level's
+`normalized()` comes from a five-entry table (`distance` 554 ns through `numeric()` and the integer conversion); text
+copies are eight bytes at a time (`compose_prompt` 504 ns through the stdlib's byte-loop `memcpy`, 691 before the
+length table). `mutate_toward` resets the profile's levels word each call where criterion clones the profile outside
+the timing. The rest of the gap is Cyrius's call cost on short bodies, which criterion's inlined closures do not pay.*
 
 ## mood (23)
 
@@ -262,12 +268,17 @@ which criterion's inlined closure does not pay.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `serde/personality_serialize` | 481 | — | — |
-| `serde/personality_deserialize` | 1,278 | — | — |
+| `serde/personality_serialize` | 481 | 1,106 | — |
+| `serde/personality_deserialize` | 1,278 | 14,074 | — |
 | `serde/mood_serialize` | 123 | — | — |
 | `serde/mood_deserialize` | 180 | — | — |
 | `serde/emotional_state_serialize` | 585 | — | — |
 | `serde/emotional_state_deserialize` | 628 | — | — |
+
+*M2 part 2 (2026-12-10), `tests/traits.bcyr`, 10^5 calls, x86_64 ELF. The writer reads the names from tables (5.1 µs
+through the NUL-separated lists). Of the reader's 14.1 µs, 11.4 are the JSON layer's open and close of the 380-byte
+document (src/json.cyr: the UTF-8 check, the number pre-pass, bayan's tree), which every reader pays; a probe of a
+7-byte document's open and close took 616 ns.*
 
 ## rhythm (4)
 

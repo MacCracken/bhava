@@ -29,6 +29,23 @@ fn bhv_sb_len(sb): i64 {
     return load64(sb + 8);
 }
 
+# Copies the n bytes at src to dst, which do not overlap, eight at a time and then one at a time: the stdlib's memcpy
+# moves a byte at a time (cyrius's open issue I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which every
+# text writer pays (`personality/compose_prompt` 504 → 208 ns; docs/benchmarks-rust-v-cyrius.md). The same bytes
+# either way; the 8-byte loads and stores need no alignment on x86_64 or aarch64. Returns 0.
+fn _bhv_copy_bytes(dst, src, n): i64 {
+    var k = 0;
+    while (k + 8 <= n) {
+        store64(dst + k, load64(src + k));
+        k = k + 8;
+    }
+    while (k < n) {
+        store8(dst + k, load8(src + k));
+        k = k + 1;
+    }
+    return 0;
+}
+
 # Appends the n bytes at p to builder sb as far as its capacity allows, never growing it. Returns n.
 fn _bhv_sb_fit(sb, p, n): i64 {
     if (n <= 0) { return 0; }
@@ -36,7 +53,7 @@ fn _bhv_sb_fit(sb, p, n): i64 {
     var m = load64(sb + 16) - len;
     if (n < m) { m = n; }
     if (m > 0) {
-        memcpy(load64(sb) + len, p, m);
+        _bhv_copy_bytes(load64(sb) + len, p, m);
         store64(sb + 8, len + m);
     }
     return n;

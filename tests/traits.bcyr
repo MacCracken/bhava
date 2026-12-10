@@ -1,4 +1,4 @@
-# bhava — src/traits_shared.cyr's benchmarks: the twins of 2.1.0's `traits` group (benches/benchmarks.rs:5)
+# bhava — the traits benchmarks: the twins of 2.1.0's `traits`, `personality` and `serde/personality_*` benches
 # Stdlib auto-included via cyrius.cyml
 #
 # Each twin times what Rust's closure times, over 10^6 calls: `trait_behavior(black_box(Humor), black_box(Highest))`,
@@ -70,13 +70,125 @@ fn bench_level_from_numeric(n: i64): i64 {
     return 0;
 }
 
-# Runs the three twins.
+# ── personality and serde (benches/benchmarks.rs:20, :514) ──
+#
+# The profiles of 2.1.0's `personality` group: p is "test" with Humor Highest, Warmth High and Directness Highest; q is
+# "other" with Humor Lowest and Warmth Low. The serde twins use 2.1.0's "bench" profile (Humor Highest, Warmth High).
+# Each call's output goes to a buffer reset before it, as Rust's closure drops each result.
+
+var _tb_hdr[3];
+var _tb_buf: u8[1024];
+var _tb_ins: i64[16];
+var _tb_tvs: i64[32];
+var _tb_group = 0;
+var _tb_t: f32 = 0.5;
+var _tb_rate: f32 = 0.3;
+
+# Times `iters` calls of the profile method `which` (0 … 8 below) on p and q, and reports it as `name`.
+fn bench_profile(name, which, p: *BhvPersonalityProfile, q: *BhvPersonalityProfile, n: i64): i64 {
+    var sb = bhv_sb_on(&_tb_hdr, &_tb_buf, 1024);
+    var w0 = p.traits;
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) {
+            store64(sb + 8, 0);
+            _tb_sink = bhv_personality_profile_compose_prompt(sb, p);
+        } elif (which == 1) {
+            _tb_sink = bhv_personality_profile_behavioral_instructions(p, &_tb_ins);
+        } elif (which == 2) {
+            _tb_sink = bhv_personality_profile_active_traits(p, &_tb_tvs);
+        } elif (which == 3) {
+            var d: f32 = bhv_personality_profile_distance(p, q);
+            _tb_sink = d;
+        } elif (which == 4) {
+            var c: f32 = bhv_personality_profile_compatibility(p, q);
+            _tb_sink = c;
+        } elif (which == 5) {
+            var r: BhvPersonalityProfile;
+            bhv_personality_profile_blend(&r, p, q, _tb_t);
+            bhv_personality_profile_drop(&r);
+        } elif (which == 6) {
+            var ga: f32 = bhv_personality_profile_group_average(p, _tb_group);
+            _tb_sink = ga;
+        } elif (which == 7) {
+            p.traits = w0;
+            _tb_sink = bhv_personality_profile_mutate_toward(p, q, _tb_rate);
+        } else {
+            var gc: f32 = bhv_personality_profile_group_compatibility(p, q, _tb_group);
+            _tb_sink = gc;
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    p.traits = w0;
+    return 0;
+}
+
+# serde/personality_serialize and _deserialize: `serde_json::to_string(&profile)` and `from_str` of its text.
+fn bench_profile_serde(p: *BhvPersonalityProfile, n: i64): i64 {
+    var sb = bhv_sb_on(&_tb_hdr, &_tb_buf, 1024);
+    var b = bench_new("serde/personality_serialize");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _tb_sink = bhv_personality_profile_to_json(sb, p);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var len = bhv_sb_len(sb);
+    var d = bench_new("serde/personality_deserialize");
+    bench_batch_start(d);
+    i = 0;
+    while (i < n) {
+        var r: BhvPersonalityProfile;
+        var t, v = bhv_personality_profile_from_json(&_tb_buf, len, &r);
+        bhv_personality_profile_drop(&r);
+        _tb_sink = v;
+        i = i + 1;
+    }
+    bench_batch_stop(d, n);
+    bench_report(d);
+    return 0;
+}
+
+# Runs the twins.
 fn main(): i64 {
     alloc_init();
     var n = 1000000;
     bench_behavior_lookup(n);
     bench_level_name(n);
     bench_level_from_numeric(n);
+    var p: BhvPersonalityProfile;
+    var q: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_DIRECTNESS, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_new(&q, "other", 5);
+    bhv_personality_profile_set_trait(&q, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_personality_profile_set_trait(&q, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOW);
+    bench_profile("personality/compose_prompt", 0, &p, &q, n);
+    bench_profile("personality/behavioral_instructions", 1, &p, &q, n);
+    bench_profile("personality/active_traits", 2, &p, &q, n);
+    bench_profile("personality/distance", 3, &p, &q, n);
+    bench_profile("personality/compatibility", 4, &p, &q, n);
+    bench_profile("personality/blend", 5, &p, &q, n);
+    bench_profile("personality/group_average", 6, &p, &q, n);
+    bench_profile("personality/mutate_toward", 7, &p, &q, n);
+    bench_profile("personality/group_compatibility", 8, &p, &q, n);
+    var s: BhvPersonalityProfile;
+    bhv_personality_profile_new(&s, "bench", 5);
+    bhv_personality_profile_set_trait(&s, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&s, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bench_profile_serde(&s, 100000);
+    bhv_personality_profile_drop(&p);
+    bhv_personality_profile_drop(&q);
+    bhv_personality_profile_drop(&s);
     return 0;
 }
 

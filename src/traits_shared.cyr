@@ -347,13 +347,38 @@ fn bhv_trait_level_from_json(text, len): Result {
 # statement runs, by _bhv_traits_tables_ready's initializer; never written again.
 var _bhv_traits_name_tab: i64[_BHV_TRAITS_PAIRS];
 var _bhv_traits_behavior_tab: i64[_BHV_TRAITS_PAIRS];
+# Each behavior text's length (0 for none), so the prompt writer copies it without measuring it.
+var _bhv_traits_behavior_len: i64[_BHV_TRAITS_PAIRS];
 
-# Fills the two tables from src/traits_data.cyr. Returns 1.
+# The variants' Rust names (their JSON) as C strings and lengths, by member, for the profile's JSON writer.
+var _bhv_trait_kind_name_p: i64[16];
+var _bhv_trait_kind_name_n: i64[16];
+var _bhv_trait_level_name_p: i64[8];
+var _bhv_trait_level_name_n: i64[8];
+
+# Fills the three description tables from src/traits_data.cyr and the four name tables. Returns 1.
 fn _bhv_traits_fill_tables(): i64 {
+    var j = 0;
+    while (j < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var kn = _bhv_name_at(_bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, j);
+        _bhv_trait_kind_name_p[j] = kn;
+        _bhv_trait_kind_name_n[j] = strlen(kn);
+        j = j + 1;
+    }
+    j = 0;
+    while (j < BHV_TRAIT_LEVEL_COUNT) {
+        var ln = _bhv_name_at(_bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, j);
+        _bhv_trait_level_name_p[j] = ln;
+        _bhv_trait_level_name_n[j] = strlen(ln);
+        j = j + 1;
+    }
     var k = 0;
     while (k < _BHV_TRAITS_PAIRS) {
         _bhv_traits_name_tab[k] = _bhv_traits_level_name_at(k);
-        _bhv_traits_behavior_tab[k] = _bhv_traits_behavior_at(k);
+        var b = _bhv_traits_behavior_at(k);
+        _bhv_traits_behavior_tab[k] = b;
+        _bhv_traits_behavior_len[k] = 0;
+        if (b != 0) { _bhv_traits_behavior_len[k] = strlen(b); }
         k = k + 1;
     }
     return 1;
@@ -422,5 +447,374 @@ fn bhv_trait_value_from_json(text, len, out: *BhvTraitValue): Result {
     if (e != BHV_ERR_NONE) { return Err(e); }
     out.trait_name = load64(&kind);
     out.level = load64(&level);
+    return Ok(0);
+}
+
+# ── PersonalityProfile (traits/profile.rs; M2 part 2) ──
+#
+# A profile's 15 levels are ADR 001's fixed array packed into one word: TraitKind k's level in bits 4k .. 4k + 3, so a
+# get or set is a shift and a mask, and a profile owns no array. Its name and description are owned Strings
+# (src/owned.cyr: freelist blocks of UTF-8, read from the caller's bytes as `String::from_utf8_lossy` reads them).
+# bhv_personality_profile_drop gives them back; a record copied by value shares them, so clone, never copy, a profile
+# both copies outlive. The float methods (distance, compatibility, blend, mutate_toward) are src/traits.cyr's.
+
+# Every level Balanced: 2 in each of the 15 nibbles.
+const _BHV_PROFILE_ALL_BALANCED = 0x222222222222222;
+
+# PersonalityProfile (traits/profile.rs:68): `name` (`name_len` bytes), `description` (`description_len` bytes, or 0
+# for None) and the packed levels. The fields are read directly; the setters below write them.
+struct BhvPersonalityProfile {
+    name: i64;
+    name_len: i64;
+    description: i64;
+    description_len: i64;
+    traits: i64;
+}
+
+# The level of kind k in the packed word w.
+#must_use
+#inline
+fn _bhv_profile_level(w, k): i64 {
+    return (w >> (k * 4)) & 15;
+}
+
+# The packed word w with kind k's level set to level.
+#must_use
+fn _bhv_profile_with(w, k, level): i64 {
+    var sh = k * 4;
+    return (w & (~(15 << sh))) | (level << sh);
+}
+
+# Rust's `PersonalityProfile::new(name)` (traits/profile.rs:78): every trait Balanced, no description, the name the
+# `len` bytes at `name` read as `String::from_utf8_lossy` reads them. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out
+# untouched. *out is written whole, never dropped first.
+fn bhv_personality_profile_new(out: *BhvPersonalityProfile, name, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(name, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.name = q;
+    out.name_len = load64(&nl);
+    out.description = 0;
+    out.description_len = 0;
+    out.traits = _BHV_PROFILE_ALL_BALANCED;
+    return BHV_ERR_NONE;
+}
+
+# Gives back the profile's name and description and leaves it an empty-named, all-Balanced profile with no description,
+# which may be dropped again. Returns 0.
+fn bhv_personality_profile_drop(p: *BhvPersonalityProfile): i64 {
+    _bhv_own_free(p.name);
+    _bhv_own_free(p.description);
+    p.name = &_bhv_empty_text;
+    p.name_len = 0;
+    p.description = 0;
+    p.description_len = 0;
+    p.traits = _BHV_PROFILE_ALL_BALANCED;
+    return 0;
+}
+
+# Rust's derived `p.clone()`: *out gets copies of src's name and description and its levels. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept. out may be src only if src's texts are held elsewhere.
+fn bhv_personality_profile_clone(out: *BhvPersonalityProfile, src: *BhvPersonalityProfile): i64 {
+    var nl[8];
+    var dl[8];
+    var q = _bhv_own_text(src.name, src.name_len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var d = 0;
+    store64(&dl, 0);
+    if (src.description != 0) {
+        d = _bhv_own_text(src.description, src.description_len, &dl);
+        if (d == 0) {
+            _bhv_own_free(q);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+    }
+    var w = src.traits;
+    out.name = q;
+    out.name_len = load64(&nl);
+    out.description = d;
+    out.description_len = load64(&dl);
+    out.traits = w;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `p.name = name.into()`: the `len` bytes at `name`, read lossily, replace the name. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the profile unchanged.
+fn bhv_personality_profile_set_name(p: *BhvPersonalityProfile, name, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(name, len, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_own_free(p.name);
+    p.name = q;
+    p.name_len = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `p.description = Some(text.into())`, or `= None` for a null text: the `len` bytes at `text`, read lossily.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the profile unchanged.
+fn bhv_personality_profile_set_description(p: *BhvPersonalityProfile, text, len): i64 {
+    var dl[8];
+    var d = 0;
+    store64(&dl, 0);
+    if (text != 0) {
+        d = _bhv_own_text(text, len, &dl);
+        if (d == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_own_free(p.description);
+    p.description = d;
+    p.description_len = load64(&dl);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `p.set_trait(kind, level)` (traits/profile.rs:88). A kind or level that is no member leaves the profile as it
+# was. Returns 0.
+fn bhv_personality_profile_set_trait(p: *BhvPersonalityProfile, kind, level): i64 {
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return 0; }
+    if (level < BHV_TRAIT_LEVEL_LOWEST || level > BHV_TRAIT_LEVEL_HIGHEST) { return 0; }
+    p.traits = _bhv_profile_with(p.traits, kind, level);
+    return 0;
+}
+
+# Rust's `p.get_trait(kind)` (traits/profile.rs:95): the kind's level; -1 for a kind that is no member.
+#must_use
+fn bhv_personality_profile_get_trait(p: *BhvPersonalityProfile, kind): i64 {
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return 0 - 1; }
+    return _bhv_profile_level(p.traits, kind);
+}
+
+# Rust's `p.trait_count()` (traits/profile.rs:145): always TraitKind::COUNT.
+#must_use
+fn bhv_personality_profile_trait_count(p: *BhvPersonalityProfile): i64 {
+    return BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
+}
+
+# Rust's `p.active_traits()` (traits/profile.rs:102): every kind whose level is not Balanced, in TraitKind::ALL order,
+# as TraitValue records written to out (room for 15). Returns their number.
+fn bhv_personality_profile_active_traits(p: *BhvPersonalityProfile, out: *BhvTraitValue): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("active_traits", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = p.traits;
+    var n = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var lv = _bhv_profile_level(w, k);
+        if (lv != BHV_TRAIT_LEVEL_BALANCED) {
+            var r: *BhvTraitValue = out + n;
+            r.trait_name = k;
+            r.level = lv;
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+# behavioral_instructions' body: the instructions' C strings into out and, when lens is no null pointer, their
+# lengths into lens (room for 15 each). Returns their number.
+fn _bhv_profile_instructions(p: *BhvPersonalityProfile, out: *i64, lens: *i64): i64 {
+    var w = p.traits;
+    var n = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var at = k * BHV_TRAIT_LEVEL_COUNT + _bhv_profile_level(w, k);
+        var b = _bhv_traits_behavior_tab[at];
+        if (b != 0) {
+            out[n] = b;
+            if (lens != 0) { lens[n] = _bhv_traits_behavior_len[at]; }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `p.behavioral_instructions()` (traits/profile.rs:118): `trait_behavior` of each kind at its level, the ones
+# that are Some, in TraitKind::ALL order, as C strings written to out (room for 15). Returns their number.
+fn bhv_personality_profile_behavioral_instructions(p: *BhvPersonalityProfile, out: *i64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("behavioral_instructions", 23);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_profile_instructions(p, out, 0);
+}
+
+# Rust's `p.compose_prompt()` (traits/profile.rs:128): nothing when no trait has an instruction, else `## Personality`,
+# a blank line and one `- <instruction>` line per instruction. Appends to builder sb as far as it allows; returns the
+# whole length.
+fn bhv_personality_profile_compose_prompt(sb, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_prompt", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ins: i64[16];
+    var lens: i64[16];
+    # Rust's compose_prompt calls behavioral_instructions, whose span nests in its own.
+    #ifdef BHV_TRACING
+    var sp2 = _bhv_span_enter("behavioral_instructions", 23);
+    #endif
+    var n = _bhv_profile_instructions(p, &ins, &lens);
+    #ifdef BHV_TRACING
+    _bhv_span_exit(sp2);
+    #endif
+    if (n == 0) { return 0; }
+    var w = _bhv_sb_fit(sb, "## Personality\n\n", 16);
+    var k = 0;
+    while (k < n) {
+        w = w + _bhv_sb_fit(sb, "- ", 2);
+        w = w + _bhv_sb_fit(sb, ins[k], lens[k]);
+        w = w + _bhv_sb_byte(sb, 10);
+        k = k + 1;
+    }
+    return w;
+}
+
+# Rust's `p.set_group(group, level)` (traits/profile.rs:167): every kind of the group set to level. Returns 0.
+fn bhv_personality_profile_set_group(p: *BhvPersonalityProfile, group, level): i64 {
+    var ks: i64[8];
+    var n = bhv_trait_group_traits(group, &ks);
+    var k = 0;
+    while (k < n) {
+        bhv_personality_profile_set_trait(p, ks[k], level);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The name `<a>+<b>` that `blend` gives its result (traits/profile.rs:229, `format!("{}+{}", …)`), as a block of
+# *lenp bytes, or 0 when it can't be had.
+#must_use
+fn _bhv_profile_joined_name(a: *BhvPersonalityProfile, b: *BhvPersonalityProfile, lenp): i64 {
+    var m = a.name_len + 1 + b.name_len;
+    var q = _bhv_alloc(m);
+    if (q == 0) { return 0; }
+    memcpy(q, a.name, a.name_len);
+    store8(q + a.name_len, 43);
+    memcpy(q + a.name_len + 1, b.name, b.name_len);
+    store64(lenp, m);
+    return q;
+}
+
+# Rust's `serde_json::to_string(&p)`: `{"name":…,"description":…,"traits":{…}}`, the description `null` for None and
+# the traits a map of every kind's name to its level's, in TraitKind::ALL order (`trait_array_serde`,
+# traits/profile.rs:14; ADR 011). Appends to builder sb as far as it allows; returns the whole length.
+fn bhv_personality_profile_to_json(sb, p: *BhvPersonalityProfile): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, p.name, p.name_len);
+    w = w + _bhv_sb_fit(sb, ",\"description\":", 15);
+    if (p.description == 0) {
+        w = w + _bhv_sb_fit(sb, "null", 4);
+    } else {
+        w = w + _bhv_jw_str(sb, p.description, p.description_len);
+    }
+    w = w + _bhv_sb_fit(sb, ",\"traits\":{\"", 12);
+    var tw = p.traits;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        # `"<Kind>":"<Level>"`, a comma before every pair but the first (the first's quote is above).
+        if (k > 0) { w = w + _bhv_sb_fit(sb, ",\"", 2); }
+        var lv = _bhv_profile_level(tw, k);
+        w = w + _bhv_sb_fit(sb, _bhv_trait_kind_name_p[k], _bhv_trait_kind_name_n[k]);
+        w = w + _bhv_sb_fit(sb, "\":\"", 3);
+        w = w + _bhv_sb_fit(sb, _bhv_trait_level_name_p[lv], _bhv_trait_level_name_n[lv]);
+        w = w + _bhv_sb_byte(sb, 34);
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "}}", 2);
+}
+
+# The TraitKind whose Rust name is the n bytes at p, or -1.
+#must_use
+fn _bhv_trait_kind_of_name(p, n): i64 {
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (_bhv_trait_kind_name_n[k] == n && memeq(_bhv_trait_kind_name_p[k], p, n) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# The trait map node v as `trait_array_serde` reads it (traits/profile.rs:21): a JSON object whose keys are TraitKind
+# names and whose values are TraitLevel unit variants, every kind it leaves out Balanced; into *wp as a packed word.
+# A repeated key is bayan's refusal before this runs (ADR 009 row 19). 1, or 0.
+#must_use
+fn _bhv_jr_trait_map(v, wp): i64 {
+    if (v == 0 || bayan_json_v_tag(v) != JTAG_OBJ) { return 0; }
+    var lw[8];
+    var w = _BHV_PROFILE_ALL_BALANCED;
+    var m = bayan_json_v_obj_len(v);
+    var i = 0;
+    while (i < m) {
+        # A key is UTF-8 already: _bhv_json_open refused the document otherwise, and an escape decodes to UTF-8.
+        var key = bayan_json_v_obj_key(v, i);
+        if (key == 0) { return 0; }
+        var k = _bhv_trait_kind_of_name(str_data(key), str_len(key));
+        if (k < 0) { return 0; }
+        var lnames = _bhv_trait_level_names();
+        if (_bhv_jr_unit(bayan_json_v_obj_val(v, i), lnames, BHV_TRAIT_LEVEL_COUNT, &lw) == 0) { return 0; }
+        w = _bhv_profile_with(w, k, load64(&lw));
+        i = i + 1;
+    }
+    store64(wp, w);
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<PersonalityProfile>(text)`: the struct as serde's derive reads it (by name in any
+# order, unknown members skipped, `name` and `traits` required, a missing or null `description` None; or the array
+# `[name, description, traits]`), `name` a string, `description` a string or null, `traits` as _bhv_jr_trait_map reads
+# it. Ok(0) with *out filled (written whole, never dropped first: its texts are new blocks); Err(BHV_ERR_DESERIALIZE)
+# or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_personality_profile_from_json(text, len, out: *BhvPersonalityProfile): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[24];
+    var np[8];
+    var nn[8];
+    var dp[8];
+    var dn[8];
+    var tw[8];
+    var nl[8];
+    var dl[8];
+    var q = 0;
+    var d = 0;
+    store64(&dl, 0);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var has_desc = 0;
+        if (_bhv_jr_struct_opt(_bhv_json_root(&doc), "name\0description\0traits\0", 3, &slots, 2) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_str(load64(&slots), &np, &nn) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } else {
+            var dv = load64(&slots + 8);
+            if (dv != 0 && bayan_json_v_tag(dv) != JTAG_NULL) {
+                if (_bhv_jr_str(dv, &dp, &dn) == 0) {
+                    e = BHV_ERR_DESERIALIZE;
+                } else {
+                    has_desc = 1;
+                }
+            }
+            if (e == BHV_ERR_NONE && _bhv_jr_trait_map(load64(&slots + 16), &tw) == 0) { e = BHV_ERR_DESERIALIZE; }
+        }
+        # The texts live in the document until it closes: copy them first.
+        if (e == BHV_ERR_NONE) {
+            q = _bhv_own_text(load64(&np), load64(&nn), &nl);
+            if (q == 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+        }
+        if (e == BHV_ERR_NONE && has_desc == 1) {
+            d = _bhv_own_text(load64(&dp), load64(&dn), &dl);
+            if (d == 0) {
+                _bhv_own_free(q);
+                e = BHV_ERR_OUT_OF_MEMORY;
+            }
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    out.name = q;
+    out.name_len = load64(&nl);
+    out.description = d;
+    out.description_len = load64(&dl);
+    out.traits = load64(&tw);
     return Ok(0);
 }

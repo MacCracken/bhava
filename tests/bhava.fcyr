@@ -7,8 +7,9 @@
 # UTF-8 decoder and `str::to_lowercase` over arbitrary bytes; M1b part 2: the RFC 3339 reader, whose every accepted
 # input must be an instant chrono can hold that writes and reads back to itself; M1b part 3: the JSON readers (a
 # struct, a transparent newtype, the i32 reader), which must answer Ok or Err(BHV_ERR_DESERIALIZE), leave *out as it
-# was on an Err and keep no block. M2 part 1: the unit-variant and TraitValue readers, under the same rules. Markdown
-# joins at M2, sentiment text at M4 and the store at M9.
+# was on an Err and keep no block. M2 part 1: the unit-variant and TraitValue readers, under the same rules; part 2:
+# the PersonalityProfile reader, whose accepted profile must hold UTF-8 texts and 15 members, and which keeps no block
+# once dropped. Markdown joins at M2 part 3, sentiment text at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -37,6 +38,7 @@ var _fz_in: u8[320];
 var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\02015-06-30T23:59:60.5+01:30\0";
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
+var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -155,15 +157,38 @@ fn fuzz_main(data, len): i64 {
     var t5, v5 = bhv_trait_kind_from_json(data, len);
     if (is_ok(t5) == 0 && v5 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     if (is_ok(t5) == 1 && bhv_trait_kind_str(v5) == 0) { fz_fail("an accepted TraitKind is no member"); }
+    var pp: BhvPersonalityProfile;
+    pp.name = 7;
+    var t6, v6 = bhv_personality_profile_from_json(data, len, &pp);
+    if (is_ok(t6) == 0) {
+        if (v6 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (pp.name != 7) { fz_fail("a refused read changed *out"); }
+    } else {
+        if (_bhv_utf8_ok(pp.name, pp.name_len) == 0) { fz_fail("an accepted profile's name is not UTF-8"); }
+        if (pp.description != 0 && _bhv_utf8_ok(pp.description, pp.description_len) == 0) {
+            fz_fail("an accepted profile's description is not UTF-8");
+        }
+        var k = 0;
+        while (k < 15) {
+            if (bhv_trait_level_str(bhv_personality_profile_get_trait(&pp, k)) == 0) {
+                fz_fail("an accepted profile holds no member");
+            }
+            k = k + 1;
+        }
+        bhv_personality_profile_drop(&pp);
+    }
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     return 0;
 }
 
-# Copies seed k (of the three NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, then 2 in _fz_seeds3) into
-# _fz_in; returns its length.
+# Copies seed k (of the four NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, then 1 in
+# _fz_seeds4) into _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 13) {
+    if (k >= 15) {
+        p = _fz_seeds4;
+        k = k - 15;
+    } elif (k >= 13) {
         p = _fz_seeds3;
         k = k - 13;
     } elif (k >= 4) {
@@ -195,7 +220,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(15));
+            n = fz_seed(fz_below(16));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);
