@@ -405,3 +405,161 @@ fn _bhv_lower(sb, p, n): i64 {
     }
     return w;
 }
+
+# ── Rust's `{:.N}` of a float (ADR 014 Text 4) ──
+#
+# UPSTREAM(L4): cyrius:docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md
+#   the stdlib's fmt_float_buf scales the fraction in binary64 and rounds half away from zero; the pair calls the
+#   stdlib's printer once it gives the exact digits; parity: every `fixed` row unchanged.
+#
+# Rust's `{:.N}` (core::fmt's exact mode, flt2dec's format_exact) writes the exact value of the float rounded to N
+# decimals, half to even, with `-` before every negative value (−0 and a value that rounds to zero included), and
+# `NaN`, `inf`, `-inf`. These print it with src/fmtf.cyr's bignum (32-bit limbs, word 0 the count): the value times
+# 10^N rounded to an integer, then its decimal digits with a point before the last N. sharira's printers
+# (`sharira/src/logging.cyr`, `_shar_text_fixed`), with bhava's prefix. 2.1.0 writes `{:.0}`, `{:.1}` and `{:.2}`.
+
+# a := ⌊a / 2^k⌋, for k >= 0 (a bignum).
+fn _bhv_fx_bn_shr(a, k): i64 {
+    var n = load64(a);
+    var q = k / 32;
+    var b = k % 32;
+    if (q >= n) {
+        store64(a, 0);
+        return 0;
+    }
+    var i = 0;
+    while (i < n - q) {
+        var v = load64(a + 8 + (i + q) * 8) >> b;
+        if (b != 0 && i + q + 1 < n) { v = v | ((load64(a + 8 + (i + q + 1) * 8) << (32 - b)) & 0xFFFFFFFF); }
+        store64(a + 8 + i * 8, v);
+        i = i + 1;
+    }
+    n = n - q;
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return 0;
+}
+
+# a := a + 1 (a bignum).
+fn _bhv_fx_bn_inc(a): i64 {
+    var n = load64(a);
+    var i = 0;
+    while (i < n) {
+        var t = load64(a + 8 + i * 8) + 1;
+        if (t < 0x100000000) {
+            store64(a + 8 + i * 8, t);
+            return 0;
+        }
+        store64(a + 8 + i * 8, 0);
+        i = i + 1;
+    }
+    store64(a + 8 + n * 8, 1);
+    store64(a, n + 1);
+    return 0;
+}
+
+# a := ⌊a / d⌋, for 0 < d < 2^31 (a bignum). Returns the remainder.
+fn _bhv_fx_bn_divmod_small(a, d): i64 {
+    var n = load64(a);
+    var r = 0;
+    var i = n - 1;
+    while (i >= 0) {
+        var t = (r << 32) | load64(a + 8 + i * 8);
+        store64(a + 8 + i * 8, t / d);
+        r = t % d;
+        i = i - 1;
+    }
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return r;
+}
+
+# Appends Rust's `{:.prec}` of the finite value (−1)^neg × m × 2^e (0 <= m < 2^53): the exact value rounded to prec
+# decimals (0 … 30: the most the 40-limb bignum holds at the largest f64; a larger prec reads as 30, a negative one as
+# 0), half to even. Returns its length.
+fn _bhv_text_fixed_parts(sb, neg, m, e, prec): i64 {
+    var p = prec;
+    if (p < 0) { p = 0; }
+    if (p > 30) { p = 30; }
+    var a[328];
+    _bhv_ff_bn_set(&a, m);
+    _bhv_ff_bn_mul_pow10(&a, p);
+    if (e >= 0) {
+        _bhv_ff_bn_shl(&a, e);
+    } else {
+        # a = q × 2^k + rest: q rounds up when rest passes half of 2^k, or equals it with q odd.
+        var k = 0 - e;
+        var q[328];
+        var t[328];
+        var h[328];
+        _bhv_ff_bn_copy(&q, &a);
+        _bhv_fx_bn_shr(&q, k);
+        _bhv_ff_bn_copy(&t, &q);
+        _bhv_ff_bn_shl(&t, k);
+        _bhv_ff_bn_sub(&a, &t);
+        _bhv_ff_bn_set(&h, 1);
+        _bhv_ff_bn_shl(&h, k - 1);
+        var c = _bhv_ff_bn_cmp(&a, &h);
+        var odd = 0;
+        if (load64(&q) > 0) { odd = load64(&q + 8) & 1; }
+        if (c > 0 || (c == 0 && odd == 1)) { _bhv_fx_bn_inc(&q); }
+        _bhv_ff_bn_copy(&a, &q);
+    }
+    # The decimal digits, least significant first, nine at a time.
+    var dg[400];
+    var nd = 0;
+    while (load64(&a) > 0) {
+        var r = _bhv_fx_bn_divmod_small(&a, 1000000000);
+        var j = 0;
+        while (j < 9) {
+            store8(&dg + nd, 48 + r % 10);
+            r = r / 10;
+            nd = nd + 1;
+            j = j + 1;
+        }
+    }
+    while (nd > 0 && load8(&dg + nd - 1) == 48) { nd = nd - 1; }
+    while (nd < p + 1) {
+        store8(&dg + nd, 48);
+        nd = nd + 1;
+    }
+    var w = 0;
+    if (neg != 0) { w = w + _bhv_sb_byte(sb, 45); }
+    var i = nd - 1;
+    while (i >= 0) {
+        if (i == p - 1) { w = w + _bhv_sb_byte(sb, 46); }
+        w = w + _bhv_sb_byte(sb, load8(&dg + i));
+        i = i - 1;
+    }
+    return w;
+}
+
+# Appends `NaN` (nan nonzero), `inf` or `-inf`. Returns its length.
+fn _bhv_text_nonfinite(sb, neg, nan): i64 {
+    if (nan != 0) { return _bhv_sb_cstr(sb, "NaN"); }
+    if (neg != 0) { return _bhv_sb_cstr(sb, "-inf"); }
+    return _bhv_sb_cstr(sb, "inf");
+}
+
+# Appends Rust's `{:.prec}` of the binary32 x (`format!("{:.1}", r.intensity)`): its exact value rounded to prec
+# decimals, half to even; `-0.0` for −0 at prec 1. Returns its length. The f64 tier's is _bhv64_text_fixed.
+fn _bhv_text_fixed(sb, x: f32, prec): i64 {
+    var b = _bhv_ff_f32_bits(x);
+    var neg = (b >> 31) & 1;
+    var ex = (b >> 23) & 255;
+    var fr = b & 0x7FFFFF;
+    if (ex == 255) { return _bhv_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _bhv_text_fixed_parts(sb, neg, fr, 0 - 149, prec); }
+    return _bhv_text_fixed_parts(sb, neg, fr | 0x800000, ex - 150, prec);
+}
+
+# Appends Rust's `{:.prec}` of the binary64 x, as _bhv_text_fixed writes a binary32's. Returns its length.
+fn _bhv64_text_fixed(sb, x: f64, prec): i64 {
+    var b = _bhv_ff_f64_bits(x);
+    var neg = (b >> 63) & 1;
+    var ex = (b >> 52) & 2047;
+    var fr = b & 0xFFFFFFFFFFFFF;
+    if (ex == 2047) { return _bhv_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _bhv_text_fixed_parts(sb, neg, fr, 0 - 1074, prec); }
+    return _bhv_text_fixed_parts(sb, neg, fr | 0x10000000000000, ex - 1075, prec);
+}

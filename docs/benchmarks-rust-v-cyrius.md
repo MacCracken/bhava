@@ -479,6 +479,9 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | `text/char_lowercase` | 215 | one char's lowercase from `src/ucd.cyr`'s runs (U+0410); P7-06.04, `unicode_to_lower`, is 420.2 |
 | `text/to_lowercase_64` | 3,306 | `str::to_lowercase` of 64 bytes of Latin, Cyrillic and Latin-1 capitals, no Σ (M1b part 1) |
 | `text/to_lowercase_64_sigma` | 8,582 | the same with Greek and its Σ, so Final_Sigma's context is read for every char |
+| `time/write` | 253 | chrono's RFC 3339 text of an instant with nanoseconds (M1b part 2) |
+| `time/read` | 418 | the same text read back |
+| `time/sub_micros` | 34 | `(now - then).num_microseconds()`, `apply_decay`'s step |
 
 *M1b part 1 (2026-12-10): reading Final_Sigma's context only in a text that holds a Σ took `text/to_lowercase_64` from
 8,540 to 3,306 ns (−61%), interleaved A/B over three rounds; the Σ text stayed at 8,564 → 8,582 ns.*

@@ -41,9 +41,11 @@
 # - `curves` rows: src/curves.cyr, an f64 island (one set of rows for both tiers): `ExponentialDecay::new` class B,
 #   `decay_factor` and `LogisticCurve::evaluate` class C at 0 ulp (exp correctly rounded, ADR 010).
 # At M1b:
-# - `text` rows gain the decoder (`utf8_next`) and `str::to_lowercase` (src/text.cyr, from text_ref.py);
+# - `text` rows gain the decoder (`utf8_next`) and `str::to_lowercase` (src/text.cyr, from text_ref.py), and `{:.N}`
+#   at both widths (`f32::fixed`, `f64::fixed`: _bhv_text_fixed / _bhv64_text_fixed, M1b part 2);
 # - `ucd` rows: every scalar value through text.cyr's six predicates and _bhv_char_lower, against text_ref.py (probe
-#   P5's M1b half).
+#   P5's M1b half);
+# - `time` rows: src/time.cyr's RFC 3339 writer and reader, fields and differences, against rfc3339_ref.py.
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -55,6 +57,7 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/ucd.cyr"
 include "src/text.cyr"
+include "src/time.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
 include "src/types.cyr"
@@ -297,6 +300,14 @@ fn _par_text(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::to_string") == 1 && _par_sig("f") == 1) {
         var d: f64 = _par_in(0);
         return _par_got_sb(sb, _bhv64_text_float(sb, d));
+    }
+    if (_par_eq(fp, fl, "f32::fixed") == 1 && _par_sig("gi") == 1) {
+        var xf: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_text_fixed(sb, xf, _par_in(1)));
+    }
+    if (_par_eq(fp, fl, "f64::fixed") == 1 && _par_sig("fi") == 1) {
+        var df: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_text_fixed(sb, df, _par_in(1)));
     }
     if (_par_eq(fp, fl, "utf8_next") == 1 && _par_sig("si") == 1) {
         var bytes = _par_in_cstr(0);
@@ -589,6 +600,68 @@ fn _par_ucd(fp, fl): i64 {
     return 0;
 }
 
+# ── time rows (M1b) ───────────────────────────────────────────────────────────────────
+
+# Appends a read's result: the instant's secs and nanos, or n: for a refusal.
+fn _par_got_read(ok, t: *BhvTime): i64 {
+    if (ok == 0) {
+        _par_got_none();
+        return 1;
+    }
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# `time` rows: src/time.cyr's writer, reader, fields and differences.
+fn _par_time(fp, fl): i64 {
+    var t: BhvTime;
+    if (_par_eq(fp, fl, "DateTime::write_read") == 1 && _par_sig("ii") == 1) {
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        var sb = _par_tx();
+        var w = bhv_time_write(sb, &t);
+        if (w != bhv_sb_len(sb)) { return 0 - 1; }
+        _par_got_text(load64(sb), w);
+        var back: BhvTime;
+        return _par_got_read(bhv_time_read(load64(sb), w, &back), &back);
+    }
+    if (_par_eq(fp, fl, "DateTime::read") == 1 && _par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        return _par_got_read(bhv_time_read(text, strlen(text), &t), &t);
+    }
+    if (_par_eq(fp, fl, "DateTime::fields") == 1 && _par_sig("ii") == 1) {
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        _par_got_i(bhv_time_hour(&t));
+        _par_got_i(bhv_time_minute(&t));
+        _par_got_i(bhv_time_second(&t));
+        _par_got_i(bhv_time_ordinal0(&t));
+        _par_got_i(bhv_time_timestamp(&t));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DateTime::sub") == 1 && _par_sig("iiii") == 1) {
+        var b: BhvTime;
+        var d: BhvTimeDelta;
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        bhv_time_new(&b, _par_in(2), _par_in(3));
+        if (bhv_time_sub(&t, &b, &d) == 0) {
+            _par_got_none();
+            return 1;
+        }
+        _par_got_i(d.secs);
+        _par_got_i(d.nanos);
+        _par_got_i(bhv_time_delta_num_milliseconds(&d));
+        var usw[8];
+        if (bhv_time_delta_num_microseconds(&d, &usw) == 1) {
+            _par_got_i(load64(&usw));
+        } else {
+            _par_got_none();
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -610,6 +683,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "types") == 1) { return _par_types(fp, fl); }
     if (_par_eq(mp, ml, "curves") == 1) { return _par_curves(fp, fl); }
     if (_par_eq(mp, ml, "ucd") == 1) { return _par_ucd(fp, fl); }
+    if (_par_eq(mp, ml, "time") == 1) { return _par_time(fp, fl); }
     return 0;
 }
 

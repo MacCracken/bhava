@@ -131,6 +131,11 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
      carries chrono's `ParseError` Display, `time.cyr` also needs chrono's kinds and the order it checks them in,
      which `rfc3339_ref.py` models.
 
+   *(As built, M1b part 2: `src/time.cyr` with both changes. The reader returns 1 or 0 and carries no error kind:
+   a refused time is `BHV_ERR_DESERIALIZE` to its JSON reader, with no chrono text (ADR 011). `tests/golden/time.tsv`
+   holds 10⁵ instants written and read back, the reader's hand cases and mutations, the fields and the differences;
+   all equal `rfc3339_ref.py`.)*
+
    The parts:
    - **writer:** chrono's `Serialize`, `write_rfc3339(…, SecondsFormat::AutoSi, true)` (`datetime/serde.rs:45`):
      `YYYY-MM-DDTHH:MM:SS`, the shortest of 0, 3, 6 or 9 fraction digits, then `Z`; a year outside 0–9999 carries
@@ -206,7 +211,9 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
 
    `gen_ucd.py` refuses an extract whose counts (ranges and code points, or rows) are not the recorded ones, as
    jantu's `rustsrc.py` does. Python's `unicodedata` is never read: it is 16.0.0 on this host, and it varies by host.
-2. **`scripts/oracle/gen_ucd.py`** (plan §5 step 5) writes `src/ucd.cyr`. Its GENERATED header names the files, the
+2. **`scripts/oracle/gen_ucd.py`** (plan §5 step 5) writes `src/ucd.cyr`. *(As built, M1b part 1: `gen.py` writes it
+   from `gen_ucd.py`'s verified tables, so `gen.py --check` keeps it current with the golden corpus; hex text in
+   string literals in bijli's layout, 25 KB; P9 measures no advisory on any core build.)* Its GENERATED header names the files, the
    version and the command, and `--check` in the gates catches a drift. The tables:
 
    | Table | Source file | Read by |

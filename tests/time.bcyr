@@ -1,0 +1,87 @@
+# bhava — src/time.cyr's benchmarks: the RFC 3339 writer and reader and a difference
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no time bench of its own: its times cost inside the mood and storage benches (M3, M9). These time
+# time.cyr's paths for docs/benchmarks-rust-v-cyrius.md: writing and reading one instant with nanoseconds, as a stored
+# EmotionalState's `last_updated` is, and `now - then` with its num_microseconds, apply_decay's step.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+
+var _tb_hdr[3];
+var _tb_buf: u8[64];
+var _tb_sink = 0;
+
+# time/write: `2026-12-11T21:30:45.123456789Z`.
+fn bench_write(n: i64): i64 {
+    var t: BhvTime;
+    bhv_time_new(&t, 1797024645, 123456789);
+    var b = bench_new("time/write");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var sb = bhv_sb_on(&_tb_hdr, &_tb_buf, 64);
+        _tb_sink = bhv_time_write(sb, &t);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# time/read: the same text read back.
+fn bench_read(n: i64): i64 {
+    var text = "2026-12-11T21:30:45.123456789Z";
+    var len = strlen(text);
+    var t: BhvTime;
+    var b = bench_new("time/read");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _tb_sink = bhv_time_read(text, len, &t);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# time/sub_micros: `(now - then).num_microseconds()`, a minute and a half apart.
+fn bench_sub(n: i64): i64 {
+    var a: BhvTime;
+    var c: BhvTime;
+    var d: BhvTimeDelta;
+    var us[8];
+    bhv_time_new(&a, 1797024645, 123456789);
+    bhv_time_new(&c, 1797024555, 987654321);
+    var b = bench_new("time/sub_micros");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        bhv_time_sub(&a, &c, &d);
+        _tb_sink = bhv_time_delta_num_microseconds(&d, &us);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the three.
+fn main(): i64 {
+    alloc_init();
+    bench_write(1000000);
+    bench_read(1000000);
+    bench_sub(1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

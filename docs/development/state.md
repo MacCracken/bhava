@@ -27,8 +27,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1a part 2: `logging.cyr` (`BHAVA_LOG`, `_bhv_span_enter`, events) | done 2026-12-10 (c4fd5f5) |
 | M1a part 3: `types.cyr` (the newtypes, the classifier, `evict_min`) | done 2026-12-10 (a6d8552) |
 | M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10 (a4c2b6e) |
-| M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10, uncommitted at this writing |
-| M1b parts 2–5: `{:.N}`, `time.cyr`, `json.cyr` (with M1a's JSON items), `owned.cyr` | — |
+| M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10 (2330d11) |
+| M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10, uncommitted at this writing |
+| M1b parts 3–4: `json.cyr` (with M1a's JSON items), `owned.cyr` | — |
 | M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -632,10 +633,14 @@ range-edge sweep the gate still skips (each M1a grid already holds its bounds an
 **M1b part 1 is done (2026-12-10):** `src/ucd.cyr` (gen.py's, hex text in string literals; about 23 KB in every
 binary) and `text.cyr`'s decoder, properties and lowercase (ADR 009 row 15 closed: lossy). The corpus has 9 modules
 and 40,462 rows; `ucd.tsv` sweeps every scalar value (P5's M1b half: all equal to `text_ref.py`), about 21 s under
-qemu aarch64. Next, in order: part 2, `{:.N}` (`_bhv_text_fixed` / `_bhv64_text_fixed`, L4, from sharira) and
-`time.cyr` (`BhvTime`, RFC 3339, `TimeDelta`; ADR 014 Time; the leap-second question for the maintainer); part 3,
-`json.cyr` with M1a's codecs and serde tests and P4's exhaustive round trip; part 4, `owned.cyr` (ADR 009 row 14);
-then M2, traits.
+qemu aarch64.
+
+**M1b part 2 is done (2026-12-10):** `{:.N}` in `text.cyr` and `src/time.cyr` (ADR 009 row 16 closed). The corpus
+has 10 modules and 151,794 rows (`time.tsv` alone 107,864, 20 MB, generated, never committed); gen.py takes about
+7 s. **Open for the maintainer:** whether a leap second after a second other than :59, which chrono's type can hold
+(`with_nanosecond`) and `BhvTime` cannot, gets an ADR 009 row (ADR 014 Time 1; 2.1.0 never makes one). Next: part 3,
+`json.cyr` (bayan, the pre-pass, the f32 midpoint reader, form 2's big integers; ADR 011) with M1a's JSON codecs and
+6 serde tests and P4's exhaustive binary32 round trip; part 4, `owned.cyr` (ADR 009 row 14); then M2, traits.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

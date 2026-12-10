@@ -1,0 +1,140 @@
+# bhava — src/time.cyr: the clock, by structure, and the RFC 3339 text, fields and differences by name
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no time module and no time test: its times are chrono's. tests/golden/time.tsv holds the writer and reader
+# over 10⁵ instants, the reader's hand cases, the fields and the differences, against scripts/oracle/rfc3339_ref.py.
+# This suite holds what rows cannot: bhv_time_now between two clock reads (ADR 014 Time 6), and a few cases by name.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+
+var _tm_hdr[3];
+var _tm_buf: u8[96];
+
+# The RFC 3339 text of (secs, nanos) in a fresh builder.
+fn _tm_text(secs, nanos): i64 {
+    var t: BhvTime;
+    bhv_time_new(&t, secs, nanos);
+    var sb = bhv_sb_on(&_tm_hdr, &_tm_buf, 96);
+    bhv_time_write(sb, &t);
+    return sb;
+}
+
+# 1 when the text in builder sb is the C string `want`.
+fn _tm_is(sb, want): i64 {
+    var n = strlen(want);
+    if (bhv_sb_len(sb) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# 1 when the C string s reads as (secs, nanos).
+fn _tm_reads(s, secs, nanos): i64 {
+    var t: BhvTime;
+    if (bhv_time_read(s, strlen(s), &t) == 0) { return 0; }
+    if (t.secs == secs && t.nanos == nanos) { return 1; }
+    return 0;
+}
+
+# bhv_time_now lies between two clock reads, with nanos in [0, 10⁹) (ADR 014 Time 5–6).
+fn time_now(): i64 {
+    test_group("time: bhv_time_now between two clock reads");
+    var t0 = clock_epoch_ns();
+    var t: BhvTime;
+    bhv_time_now(&t);
+    var t1 = clock_epoch_ns();
+    var ns = t.secs * 1000000000 + t.nanos;
+    assert_eq(ns >= t0 && ns <= t1, 1, "t0 <= now <= t1");
+    assert_eq(t.nanos >= 0 && t.nanos < 1000000000, 1, "nanos in [0, 10^9)");
+    return 0;
+}
+
+# The writer by name: chrono's serde text.
+fn time_write(): i64 {
+    test_group("time: the writer");
+    assert_eq(_tm_is(_tm_text(0, 0), "1970-01-01T00:00:00Z"), 1, "the epoch");
+    assert_eq(_tm_is(_tm_text(0 - 1, 500000000), "1969-12-31T23:59:59.500Z"), 1, "before 1970, milliseconds");
+    assert_eq(_tm_is(_tm_text(1, 1000), "1970-01-01T00:00:01.000001Z"), 1, "microseconds");
+    assert_eq(_tm_is(_tm_text(1, 1), "1970-01-01T00:00:01.000000001Z"), 1, "nanoseconds");
+    assert_eq(_tm_is(_tm_text(59, 1000000000), "1970-01-01T00:00:60Z"), 1, "a leap second prints as 60");
+    assert_eq(_tm_is(_tm_text(253402300800, 0), "+10000-01-01T00:00:00Z"), 1, "year 10000 carries its sign");
+    assert_eq(_tm_is(_tm_text(0 - 62167219201, 0), "-0001-12-31T23:59:59Z"), 1, "a year before 0");
+    return 0;
+}
+
+# The reader by name: chrono's relaxed reader.
+fn time_read(): i64 {
+    test_group("time: the reader");
+    assert_eq(_tm_reads("2015-01-01T00:00:00Z", 1420070400, 0), 1, "Z");
+    assert_eq(_tm_reads("2015-01-01 00:00:00+01:00", 1420066800, 0), 1, "a space and an offset");
+    assert_eq(_tm_reads("2015-01-01T00:00:00−01:00", 1420074000, 0), 1, "U+2212 as the minus");
+    assert_eq(_tm_reads("　2015-01-01T00:00:00 utc ", 1420070400, 0), 1, "Unicode whitespace and `utc`");
+    assert_eq(_tm_reads("2015-06-30T23:59:60.5Z", 1435708799, 1500000000), 1, "second 60 is a leap second");
+    assert_eq(_tm_reads("2015-01-01T00:00:00.1234567891Z", 1420070400, 123456789), 1, "nine digits count");
+    var t: BhvTime;
+    assert_eq(bhv_time_read("2015-02-29T00:00:00Z", 20, &t), 0, "no such date");
+    assert_eq(bhv_time_read("+262142-12-31T23:59:59-00:01", 28, &t), 0, "past chrono's range after the offset");
+    assert_eq(bhv_time_read("2015-01-01T00:00:00", 19, &t), 0, "no offset");
+    return 0;
+}
+
+# The fields and a difference by name.
+fn time_fields_and_sub(): i64 {
+    test_group("time: fields and differences");
+    var t: BhvTime;
+    bhv_time_new(&t, 0 - 1, 0);
+    assert_eq(bhv_time_hour(&t), 23, "1969-12-31T23:59:59: hour 23");
+    assert_eq(bhv_time_minute(&t), 59, "minute 59");
+    assert_eq(bhv_time_second(&t), 59, "second 59");
+    assert_eq(bhv_time_ordinal0(&t), 364, "the 365th day, from 0");
+    assert_eq(bhv_time_timestamp(&t), 0 - 1, "timestamp -1");
+    var a: BhvTime;
+    var b: BhvTime;
+    var d: BhvTimeDelta;
+    bhv_time_new(&a, 0, 0);
+    bhv_time_new(&b, 1, 500000000);
+    assert_eq(bhv_time_sub(&a, &b, &d), 1, "a TimeDelta");
+    assert_eq(d.secs, 0 - 2, "-1.5 s is { -2 s,");
+    assert_eq(d.nanos, 500000000, "500,000,000 ns }");
+    assert_eq(bhv_time_delta_num_milliseconds(&d), 0 - 1500, "num_milliseconds -1500, toward zero");
+    var us[8];
+    assert_eq(bhv_time_delta_num_microseconds(&d, &us), 1, "num_microseconds is Some");
+    assert_eq(load64(&us), 0 - 1500000, "-1,500,000 µs");
+    return 0;
+}
+
+# The writer appends as far as the builder allows and returns the whole length.
+fn time_small_buffer(): i64 {
+    test_group("time: a builder too small");
+    var hdr[24];
+    var buf: u8[16];
+    var sb = bhv_sb_on(&hdr, &buf, 10);
+    var t: BhvTime;
+    bhv_time_new(&t, 0, 0);
+    assert_eq(bhv_time_write(sb, &t), 20, "the whole length");
+    assert_eq(bhv_sb_len(sb), 10, "cut at the capacity");
+    assert_eq(memeq(&buf, "1970-01-01", 10), 1, "its first 10 bytes");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    time_now();
+    time_write();
+    time_read();
+    time_fields_and_sub();
+    time_small_buffer();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

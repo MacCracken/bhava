@@ -98,9 +98,10 @@ stdlib = ["assert", "bench", "overflow"]
 # part 2a it holds the generated constants and the math layer both tiers share: the vendored correctly rounded binary64
 # primitives (src/crmath_data.cyr before src/crmath.cyr, which reads its tables; scripts/vendor_crmath.py), the
 # binary32 narrowing and the f64 wrappers (src/crf32.cyr), and the Rust-semantics helpers (src/mathx.cyr). Each module
-# joins it as it lands (port plan §7): at M1a the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py),
-# the Unicode tables gen.py writes (src/ucd.cyr, M1b) and the text layer (src/text.cyr), the errors (src/error.cyr) and the logging (src/logging.cyr); then the tier modules,
-# src/types.cyr and src/curves.cyr (whose f64 twins gen_f64.py writes at M12).
+# joins it as it lands (port plan §7): the vendored shortest-digit printer (src/fmtf.cyr, scripts/vendor_fmtf.py), the
+# Unicode tables gen.py writes (src/ucd.cyr), the text layer (src/text.cyr), time (src/time.cyr), the errors
+# (src/error.cyr) and the logging (src/logging.cyr); then the tier modules, src/types.cyr and src/curves.cyr (whose
+# f64 twins gen_f64.py writes at M12).
 [lib]
 modules = [
     "src/constants.cyr",
@@ -111,6 +112,7 @@ modules = [
     "src/fmtf.cyr",
     "src/ucd.cyr",
     "src/text.cyr",
+    "src/time.cyr",
     "src/error.cyr",
     "src/logging.cyr",
     "src/types.cyr",

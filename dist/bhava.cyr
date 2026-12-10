@@ -8,6 +8,7 @@ include "lib/log.cyr"
 include "lib/sakshi.cyr"
 include "lib/str.cyr"
 include "lib/string.cyr"
+include "lib/chrono.cyr"
 include "lib/io.cyr"
 
 # --- constants.cyr ---
@@ -4244,6 +4245,657 @@ fn _bhv_lower(sb, p, n): i64 {
         i = i + k;
     }
     return w;
+}
+
+# ── Rust's `{:.N}` of a float (ADR 014 Text 4) ──
+#
+# UPSTREAM(L4): cyrius:docs/development/issues/2026-12-03-fmt-float-buf-is-not-rusts-fixed-precision.md
+#   the stdlib's fmt_float_buf scales the fraction in binary64 and rounds half away from zero; the pair calls the
+#   stdlib's printer once it gives the exact digits; parity: every `fixed` row unchanged.
+#
+# Rust's `{:.N}` (core::fmt's exact mode, flt2dec's format_exact) writes the exact value of the float rounded to N
+# decimals, half to even, with `-` before every negative value (−0 and a value that rounds to zero included), and
+# `NaN`, `inf`, `-inf`. These print it with src/fmtf.cyr's bignum (32-bit limbs, word 0 the count): the value times
+# 10^N rounded to an integer, then its decimal digits with a point before the last N. sharira's printers
+# (`sharira/src/logging.cyr`, `_shar_text_fixed`), with bhava's prefix. 2.1.0 writes `{:.0}`, `{:.1}` and `{:.2}`.
+
+# a := ⌊a / 2^k⌋, for k >= 0 (a bignum).
+fn _bhv_fx_bn_shr(a, k): i64 {
+    var n = load64(a);
+    var q = k / 32;
+    var b = k % 32;
+    if (q >= n) {
+        store64(a, 0);
+        return 0;
+    }
+    var i = 0;
+    while (i < n - q) {
+        var v = load64(a + 8 + (i + q) * 8) >> b;
+        if (b != 0 && i + q + 1 < n) { v = v | ((load64(a + 8 + (i + q + 1) * 8) << (32 - b)) & 0xFFFFFFFF); }
+        store64(a + 8 + i * 8, v);
+        i = i + 1;
+    }
+    n = n - q;
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return 0;
+}
+
+# a := a + 1 (a bignum).
+fn _bhv_fx_bn_inc(a): i64 {
+    var n = load64(a);
+    var i = 0;
+    while (i < n) {
+        var t = load64(a + 8 + i * 8) + 1;
+        if (t < 0x100000000) {
+            store64(a + 8 + i * 8, t);
+            return 0;
+        }
+        store64(a + 8 + i * 8, 0);
+        i = i + 1;
+    }
+    store64(a + 8 + n * 8, 1);
+    store64(a, n + 1);
+    return 0;
+}
+
+# a := ⌊a / d⌋, for 0 < d < 2^31 (a bignum). Returns the remainder.
+fn _bhv_fx_bn_divmod_small(a, d): i64 {
+    var n = load64(a);
+    var r = 0;
+    var i = n - 1;
+    while (i >= 0) {
+        var t = (r << 32) | load64(a + 8 + i * 8);
+        store64(a + 8 + i * 8, t / d);
+        r = t % d;
+        i = i - 1;
+    }
+    while (n > 0 && load64(a + n * 8) == 0) { n = n - 1; }
+    store64(a, n);
+    return r;
+}
+
+# Appends Rust's `{:.prec}` of the finite value (−1)^neg × m × 2^e (0 <= m < 2^53): the exact value rounded to prec
+# decimals (0 … 30: the most the 40-limb bignum holds at the largest f64; a larger prec reads as 30, a negative one as
+# 0), half to even. Returns its length.
+fn _bhv_text_fixed_parts(sb, neg, m, e, prec): i64 {
+    var p = prec;
+    if (p < 0) { p = 0; }
+    if (p > 30) { p = 30; }
+    var a[328];
+    _bhv_ff_bn_set(&a, m);
+    _bhv_ff_bn_mul_pow10(&a, p);
+    if (e >= 0) {
+        _bhv_ff_bn_shl(&a, e);
+    } else {
+        # a = q × 2^k + rest: q rounds up when rest passes half of 2^k, or equals it with q odd.
+        var k = 0 - e;
+        var q[328];
+        var t[328];
+        var h[328];
+        _bhv_ff_bn_copy(&q, &a);
+        _bhv_fx_bn_shr(&q, k);
+        _bhv_ff_bn_copy(&t, &q);
+        _bhv_ff_bn_shl(&t, k);
+        _bhv_ff_bn_sub(&a, &t);
+        _bhv_ff_bn_set(&h, 1);
+        _bhv_ff_bn_shl(&h, k - 1);
+        var c = _bhv_ff_bn_cmp(&a, &h);
+        var odd = 0;
+        if (load64(&q) > 0) { odd = load64(&q + 8) & 1; }
+        if (c > 0 || (c == 0 && odd == 1)) { _bhv_fx_bn_inc(&q); }
+        _bhv_ff_bn_copy(&a, &q);
+    }
+    # The decimal digits, least significant first, nine at a time.
+    var dg[400];
+    var nd = 0;
+    while (load64(&a) > 0) {
+        var r = _bhv_fx_bn_divmod_small(&a, 1000000000);
+        var j = 0;
+        while (j < 9) {
+            store8(&dg + nd, 48 + r % 10);
+            r = r / 10;
+            nd = nd + 1;
+            j = j + 1;
+        }
+    }
+    while (nd > 0 && load8(&dg + nd - 1) == 48) { nd = nd - 1; }
+    while (nd < p + 1) {
+        store8(&dg + nd, 48);
+        nd = nd + 1;
+    }
+    var w = 0;
+    if (neg != 0) { w = w + _bhv_sb_byte(sb, 45); }
+    var i = nd - 1;
+    while (i >= 0) {
+        if (i == p - 1) { w = w + _bhv_sb_byte(sb, 46); }
+        w = w + _bhv_sb_byte(sb, load8(&dg + i));
+        i = i - 1;
+    }
+    return w;
+}
+
+# Appends `NaN` (nan nonzero), `inf` or `-inf`. Returns its length.
+fn _bhv_text_nonfinite(sb, neg, nan): i64 {
+    if (nan != 0) { return _bhv_sb_cstr(sb, "NaN"); }
+    if (neg != 0) { return _bhv_sb_cstr(sb, "-inf"); }
+    return _bhv_sb_cstr(sb, "inf");
+}
+
+# Appends Rust's `{:.prec}` of the binary32 x (`format!("{:.1}", r.intensity)`): its exact value rounded to prec
+# decimals, half to even; `-0.0` for −0 at prec 1. Returns its length. The f64 tier's is _bhv64_text_fixed.
+fn _bhv_text_fixed(sb, x: f32, prec): i64 {
+    var b = _bhv_ff_f32_bits(x);
+    var neg = (b >> 31) & 1;
+    var ex = (b >> 23) & 255;
+    var fr = b & 0x7FFFFF;
+    if (ex == 255) { return _bhv_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _bhv_text_fixed_parts(sb, neg, fr, 0 - 149, prec); }
+    return _bhv_text_fixed_parts(sb, neg, fr | 0x800000, ex - 150, prec);
+}
+
+# Appends Rust's `{:.prec}` of the binary64 x, as _bhv_text_fixed writes a binary32's. Returns its length.
+fn _bhv64_text_fixed(sb, x: f64, prec): i64 {
+    var b = _bhv_ff_f64_bits(x);
+    var neg = (b >> 63) & 1;
+    var ex = (b >> 52) & 2047;
+    var fr = b & 0xFFFFFFFFFFFFF;
+    if (ex == 2047) { return _bhv_text_nonfinite(sb, neg, fr); }
+    if (ex == 0) { return _bhv_text_fixed_parts(sb, neg, fr, 0 - 1074, prec); }
+    return _bhv_text_fixed_parts(sb, neg, fr | 0x10000000000000, ex - 1075, prec);
+}
+
+# --- time.cyr ---
+
+# time.cyr — bhava's time: BhvTime, the wall clock, chrono 0.4.45's RFC 3339 text, its fields and differences (D9;
+# ADR 014 Time 1–6). Shared by both precision tiers, never transformed (ADR 012 Decision 5): it holds no float.
+#
+# A BhvTime is chrono's `DateTime<Utc>` as Unix seconds and nanoseconds (selah's `history.cyr` layout): `nanos` is
+# below 2·10⁹, and 10⁹ or more only at a second 59, chrono's leap second, which prints as second 60
+# (`naive/time/mod.rs:478–483`). Every function that takes a time carries golden rows; bhv_time_now reads the clock
+# and carries none (ADR 014 Time 6).
+#
+# The RFC 3339 writer and reader transcribe selah's `src/rfc3339.cyr` (selah 1.0.0–1.0.2, pinned against chrono 0.4.45
+# by its 1,169 recorded rows), with bhava's names and ADR 014 Time 2's two changes: the reader asks src/text.cyr's
+# `_bhv_is_ws` of each decoded char, where selah hard-codes the 25 White_Space code points, and it refuses an instant
+# outside chrono's range after the offset is applied (`+262142-12-31T23:59:59-00:01`), as chrono does (`Impossible`).
+# Civil dates are Hinnant's `days_from_civil` / `civil_from_days`, valid for every year, before 1970 included.
+# UPSTREAM(L2): cyrius:docs/development/issues/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md and
+#   2026-11-09-chrono-dates-before-1970-silently-wrong.md: replace the writer and reader with lib/chrono's once it
+#   writes and reads chrono's RFC 3339 for every instant; parity: every time row unchanged.
+
+# chrono's DateTime<Utc>: Unix seconds, and nanoseconds in [0, 2·10⁹), at or past 10⁹ only during a leap second at
+# second 59.
+struct BhvTime {
+    secs: i64;
+    nanos: i64;
+}
+
+# chrono's TimeDelta (time_delta.rs:55–60): seconds, and nanoseconds in [0, 10⁹) added to them, so −1.5 s is
+# { secs: −2, nanos: 500,000,000 }. Its bounds are ±i64::MAX milliseconds.
+struct BhvTimeDelta {
+    secs: i64;
+    nanos: i64;
+}
+
+# The first and last instants chrono can hold: -262143-01-01T00:00:00 and 262142-12-31T23:59:59 (MIN_YEAR, MAX_YEAR,
+# `naive/date/mod.rs:2446–2451`), as Unix seconds.
+const _BHV_TIME_MIN_SECS = 0 - 8334601228800;
+const _BHV_TIME_MAX_SECS = 8210266876799;
+
+# TimeDelta's bounds (time_delta.rs:69–79): MAX is { 9223372036854775 s, 807,000,000 ns } and MIN
+# { −9223372036854776 s, 193,000,000 ns }, ±i64::MAX milliseconds.
+const _BHV_TD_MAX_SECS = 9223372036854775;
+const _BHV_TD_MAX_NANOS = 807000000;
+const _BHV_TD_MIN_SECS = 0 - 9223372036854776;
+const _BHV_TD_MIN_NANOS = 193000000;
+
+# ── the clock and the record ──
+
+# Fills *out with secs and nanos. Returns 0.
+fn bhv_time_new(out: *BhvTime, secs, nanos): i64 {
+    out.secs = secs;
+    out.nanos = nanos;
+    return 0;
+}
+
+# Rust's `Utc::now()` (offset/utc.rs:95–99): fills *out with the realtime clock, the stdlib's `clock_epoch_ns()`
+# split by Euclidean division, so a clock before 1970 keeps nanos in [0, 10⁹) where Rust panics (ADR 009 row 18).
+# Returns 0. No golden rows: it reads the clock (ADR 014 Time 6).
+fn bhv_time_now(out: *BhvTime): i64 {
+    var ns = clock_epoch_ns();
+    var s = ns / 1000000000;
+    var r = ns % 1000000000;
+    if (r < 0) {
+        r = r + 1000000000;
+        s = s - 1;
+    }
+    out.secs = s;
+    out.nanos = r;
+    return 0;
+}
+
+# 1 when a and b are the same instant: the same secs and nanos. Rust: the derived `==` of DateTime<Utc>.
+#must_use
+fn bhv_time_eq(a: *BhvTime, b: *BhvTime): i64 {
+    if (a.secs == b.secs && a.nanos == b.nanos) { return 1; }
+    return 0;
+}
+
+# ── civil dates ──
+
+# Days since 1970-01-01 of the proleptic Gregorian date (y, m, d) (Howard Hinnant's days_from_civil; any year).
+#must_use
+fn _bhv_days_from_civil(y, m, d): i64 {
+    var yy = y;
+    if (m <= 2) { yy = yy - 1; }
+    var era = yy / 400;
+    if (yy < 0 && yy % 400 != 0) { era = era - 1; }
+    var yoe = yy - era * 400;
+    var mp = (m + 9) % 12;
+    var doy = (153 * mp + 2) / 5 + d - 1;
+    var doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+# The civil date (y, m, d) of a day count since 1970-01-01 (civil_from_days).
+fn _bhv_civil_from_days(z0): (i64, i64, i64) {
+    var z = z0 + 719468;
+    var era = z / 146097;
+    if (z < 0 && z % 146097 != 0) { era = era - 1; }
+    var doe = z - era * 146097;
+    var yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    var y = yoe + era * 400;
+    var doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    var mp = (5 * doy + 2) / 153;
+    var d = doy - (153 * mp + 2) / 5 + 1;
+    var m = mp + 3;
+    if (m > 12) { m = m - 12; }
+    if (m <= 2) { y = y + 1; }
+    return (y, m, d);
+}
+
+# secs div_euclid 86,400: the day of an instant.
+#must_use
+fn _bhv_time_day(secs): i64 {
+    var d = secs / 86400;
+    if (secs % 86400 < 0) { d = d - 1; }
+    return d;
+}
+
+# secs rem_euclid 86,400: the second of its day.
+#must_use
+fn _bhv_time_sod(secs): i64 {
+    var r = secs % 86400;
+    if (r < 0) { r = r + 86400; }
+    return r;
+}
+
+# ── the fields (ADR 014 Time 3) ──
+
+# Rust's `t.hour()` (datetime/mod.rs:1383): the hour of the instant's second of the day.
+#must_use
+fn bhv_time_hour(t: *BhvTime): i64 {
+    return _bhv_time_sod(t.secs) / 3600;
+}
+
+# Rust's `t.minute()` (datetime/mod.rs:1387).
+#must_use
+fn bhv_time_minute(t: *BhvTime): i64 {
+    return (_bhv_time_sod(t.secs) / 60) % 60;
+}
+
+# Rust's `t.second()` (datetime/mod.rs:1391): 59 during a leap second.
+#must_use
+fn bhv_time_second(t: *BhvTime): i64 {
+    return _bhv_time_sod(t.secs) % 60;
+}
+
+# Rust's `t.ordinal0()` (datetime/mod.rs:1250): the day of the year, from 0.
+#must_use
+fn bhv_time_ordinal0(t: *BhvTime): i64 {
+    var days = _bhv_time_day(t.secs);
+    var y, m, d = _bhv_civil_from_days(days);
+    return days - _bhv_days_from_civil(y, 1, 1);
+}
+
+# Rust's `t.timestamp()` (datetime/mod.rs:200): the Unix seconds.
+#must_use
+fn bhv_time_timestamp(t: *BhvTime): i64 {
+    return t.secs;
+}
+
+# ── differences (ADR 014 Time 4) ──
+
+# Rust's `a - b`, `a.signed_duration_since(b)` (datetime/mod.rs:553–558; naive/datetime/mod.rs:818–825): the days'
+# difference as `TimeDelta::try_days`, `checked_add` the times' difference with chrono's leap-second rule
+# (naive/time/mod.rs:741–766). Fills *out and returns 1; returns 0, *out untouched, where chrono's construction fails
+# (the days' part past TimeDelta's bounds, or the sum past them), which no two times chrono can hold reach and two
+# BhvTimes near the i64 limits can (ADR 009 row 16).
+fn bhv_time_sub(a: *BhvTime, b: *BhvTime, out: *BhvTimeDelta): i64 {
+    var da = _bhv_time_day(a.secs);
+    var db = _bhv_time_day(b.secs);
+    var ta = _bhv_time_sod(a.secs);
+    var tb = _bhv_time_sod(b.secs);
+    var na = a.nanos;
+    var nb = b.nanos;
+    # try_days: days × 86,400 must lie in (TD_MIN.secs, TD_MAX.secs], so |days| at most 106,751,991,167. Each day
+    # count is at most about 1.07·10¹⁴ in magnitude (an i64 of seconds over 86,400), so the difference cannot overflow.
+    var dd = da - db;
+    if (dd > 106751991167 || dd < 0 - 106751991167) { return 0; }
+    var secs = ta - tb;
+    var frac = na - nb;
+    if (ta > tb && nb >= 1000000000) {
+        secs = secs + 1;
+    } elif (ta < tb && na >= 1000000000) {
+        secs = secs - 1;
+    }
+    var sf = frac / 1000000000;
+    var rf = frac % 1000000000;
+    if (rf < 0) {
+        rf = rf + 1000000000;
+        sf = sf - 1;
+    }
+    var total = dd * 86400 + secs + sf;
+    if (total > _BHV_TD_MAX_SECS || total < _BHV_TD_MIN_SECS) { return 0; }
+    if (total == _BHV_TD_MAX_SECS && rf > _BHV_TD_MAX_NANOS) { return 0; }
+    if (total == _BHV_TD_MIN_SECS && rf < _BHV_TD_MIN_NANOS) { return 0; }
+    out.secs = total;
+    out.nanos = rf;
+    return 1;
+}
+
+# TimeDelta's `num_seconds` (time_delta.rs:311–314): the whole seconds, toward zero.
+#must_use
+fn _bhv_td_num_seconds(d: *BhvTimeDelta): i64 {
+    if (d.secs < 0 && d.nanos > 0) { return d.secs + 1; }
+    return d.secs;
+}
+
+# TimeDelta's `subsec_nanos` (time_delta.rs:375–377): negative for a negative delta.
+#must_use
+fn _bhv_td_subsec_nanos(d: *BhvTimeDelta): i64 {
+    if (d.secs < 0 && d.nanos > 0) { return d.nanos - 1000000000; }
+    return d.nanos;
+}
+
+# Rust's `d.num_milliseconds()` (time_delta.rs:327–334): num_seconds × 1,000 plus the sub-second nanoseconds over
+# 10⁶, both toward zero. Never overflows inside TimeDelta's bounds.
+#must_use
+fn bhv_time_delta_num_milliseconds(d: *BhvTimeDelta): i64 {
+    return _bhv_td_num_seconds(d) * 1000 + _bhv_td_subsec_nanos(d) / 1000000;
+}
+
+# Rust's `d.num_microseconds()` (time_delta.rs:347–351): num_seconds × 10⁶ plus the sub-second nanoseconds over 1,000,
+# toward zero, into *out, returning 1; 0 (Rust's None), *out untouched, when either step leaves the i64 (about
+# ±292,277 years).
+fn bhv_time_delta_num_microseconds(d: *BhvTimeDelta, out: *i64): i64 {
+    var s = _bhv_td_num_seconds(d);
+    if (s > 9223372036854 || s < 0 - 9223372036854) { return 0; }
+    var part = s * 1000000;
+    var sub = _bhv_td_subsec_nanos(d) / 1000;
+    if (sub > 0 && part > 9223372036854775807 - sub) { return 0; }
+    if (sub < 0 && part < (0 - 9223372036854775807 - 1) - sub) { return 0; }
+    out[0] = part + sub;
+    return 1;
+}
+
+# ── the writer (chrono's Serialize, ADR 014 Time 2) ──
+
+# Appends v as exactly `width` decimal digits (0 <= v < 10^width). Returns width.
+fn _bhv_sb_digits(sb, v, width): i64 {
+    var buf[24];
+    var i = width - 1;
+    var x = v;
+    while (i >= 0) {
+        store8(&buf + i, 48 + x % 10);
+        x = x / 10;
+        i = i - 1;
+    }
+    return _bhv_sb_fit(sb, &buf, width);
+}
+
+# Appends the instant as chrono's serde writes a DateTime<Utc> (`write_rfc3339(…, SecondsFormat::AutoSi, true)`,
+# datetime/serde.rs:45), without quotes: `YYYY-MM-DDTHH:MM:SS`, the shortest of 0, 3, 6 or 9 fraction digits, then
+# `Z`; a year outside 0–9999 carries its sign and at least four digits; a leap second prints as second 60. A year
+# chrono cannot hold keeps the layout (ADR 014, Neutral). Appends to sb as far as it allows; returns the whole length.
+fn bhv_time_write(sb, t: *BhvTime): i64 {
+    var days = _bhv_time_day(t.secs);
+    var sod = _bhv_time_sod(t.secs);
+    var y, mo, d = _bhv_civil_from_days(days);
+    var w = 0;
+    if (y >= 0 && y <= 9999) {
+        w = w + _bhv_sb_digits(sb, y, 4);
+    } else {
+        var ay = y;
+        if (y < 0) {
+            w = w + _bhv_sb_byte(sb, 45);
+            ay = 0 - y;
+        } else {
+            w = w + _bhv_sb_byte(sb, 43);
+        }
+        if (ay < 10000) {
+            w = w + _bhv_sb_digits(sb, ay, 4);
+        } else {
+            w = w + _bhv_sb_uint(sb, ay);
+        }
+    }
+    w = w + _bhv_sb_byte(sb, 45);
+    w = w + _bhv_sb_digits(sb, mo, 2);
+    w = w + _bhv_sb_byte(sb, 45);
+    w = w + _bhv_sb_digits(sb, d, 2);
+    w = w + _bhv_sb_byte(sb, 84);
+    var sec = sod % 60;
+    var ns = t.nanos;
+    if (ns >= 1000000000) {
+        sec = sec + 1;
+        ns = ns - 1000000000;
+    }
+    w = w + _bhv_sb_digits(sb, sod / 3600, 2);
+    w = w + _bhv_sb_byte(sb, 58);
+    w = w + _bhv_sb_digits(sb, (sod / 60) % 60, 2);
+    w = w + _bhv_sb_byte(sb, 58);
+    w = w + _bhv_sb_digits(sb, sec, 2);
+    if (ns != 0) {
+        w = w + _bhv_sb_byte(sb, 46);
+        if (ns % 1000000 == 0) {
+            w = w + _bhv_sb_digits(sb, ns / 1000000, 3);
+        } elif (ns % 1000 == 0) {
+            w = w + _bhv_sb_digits(sb, ns / 1000, 6);
+        } else {
+            w = w + _bhv_sb_digits(sb, ns, 9);
+        }
+    }
+    return w + _bhv_sb_byte(sb, 90);
+}
+
+# ── the reader (chrono's Deserialize, parse_rfc3339_relaxed) ──
+
+# The length of the whitespace char (Rust's `char::is_whitespace`, src/text.cyr) at p[i..n), or 0 (an ill-formed
+# sequence is no whitespace).
+#must_use
+fn _bhv_time_ws_len(p, i, n): i64 {
+    if (i >= n) { return 0; }
+    var cpw[8];
+    var k = _bhv_utf8_next(p, n, i, &cpw);
+    var c = load64(&cpw);
+    if (c < 0) { return 0; }
+    if (_bhv_is_ws(c) == 1) { return k; }
+    return 0;
+}
+
+# The index after any whitespace from i.
+#must_use
+fn _bhv_time_skip_ws(p, i, n): i64 {
+    var j = i;
+    var w = _bhv_time_ws_len(p, j, n);
+    while (w > 0) {
+        j = j + w;
+        w = _bhv_time_ws_len(p, j, n);
+    }
+    return j;
+}
+
+# chrono's scan::number: between `lo` and `hi` ASCII digits from i. Returns (value, next index), or (-1, -1) for too
+# few digits or a value past the i64.
+fn _bhv_time_scan_number(p, i, n, lo, hi): (i64, i64) {
+    var v = 0;
+    var k = 0;
+    while (k < hi && i + k < n) {
+        var c = load8(p + i + k);
+        if (c < 48 || c > 57) { break; }
+        if (v > 922337203685477580) { return (0 - 1, 0 - 1); }
+        if (v == 922337203685477580 && c > 55) { return (0 - 1, 0 - 1); }
+        v = v * 10 + (c - 48);
+        k = k + 1;
+    }
+    if (k < lo) { return (0 - 1, 0 - 1); }
+    return (v, i + k);
+}
+
+# A numeric item: whitespace, then at most `width` digits, or, when `signed` is 1 and a sign comes first, a sign and
+# any number of them. Returns (value, next index), the index -2 on failure (the value may be -1).
+fn _bhv_time_num(p, i, n, width, signed): (i64, i64) {
+    var j = _bhv_time_skip_ws(p, i, n);
+    if (signed == 1 && j < n && (load8(p + j) == 45 || load8(p + j) == 43)) {
+        var neg = load8(p + j) == 45;
+        var v, k = _bhv_time_scan_number(p, j + 1, n, 1, 4611686018427387903);
+        if (k < 0) { return (0 - 1, 0 - 2); }
+        if (neg) { return (0 - v, k); }
+        return (v, k);
+    }
+    var v2, k2 = _bhv_time_scan_number(p, j, n, 1, width);
+    if (k2 < 0) { return (0 - 1, 0 - 2); }
+    return (v2, k2);
+}
+
+# A literal byte after optional whitespace (chrono's `Space("")`, then `Literal`). The next index, or -1.
+#must_use
+fn _bhv_time_lit(p, i, n, ch): i64 {
+    var j = _bhv_time_skip_ws(p, i, n);
+    if (j >= n || load8(p + j) != ch) { return 0 - 1; }
+    return j + 1;
+}
+
+# 1 when (y, m, d) is a real date.
+#must_use
+fn _bhv_valid_date(y, m, d): i64 {
+    if (m < 1 || m > 12 || d < 1) { return 0; }
+    var dim = 31;
+    if (m == 4 || m == 6 || m == 9 || m == 11) { dim = 30; }
+    if (m == 2) {
+        dim = 28;
+        if ((y % 4 == 0 && y % 100 != 0) || y % 400 == 0) { dim = 29; }
+    }
+    if (d > dim) { return 0; }
+    return 1;
+}
+
+# Reads the n bytes at p as chrono reads a DateTime<Utc> (`DateTime<FixedOffset>::from_str`, format/parse.rs:585–596,
+# then `with_timezone(&Utc)`): every numeric item first skips whitespace; the year is 1–4 digits, or a sign and any
+# digits; month, day, hour, minute and second 1–2 digits; whitespace may surround each `-` and `:`; `T`, `t` or one
+# space between the date and the time; an optional `.` and at least one digit (the first nine count, the rest are
+# skipped); then optional whitespace and `UTC` (any case), `Z`, `z`, or a sign (`+`, `-`, U+2212) with two hour
+# digits, any run of `:` and whitespace, and two minute digits; trailing whitespace. Second 60 is a leap second.
+# Refused: a year outside −262,143…262,142, a field past its range, an offset of a day or more, a date that does not
+# exist, and an instant outside chrono's range once the offset is applied. Fills *out and returns 1, or returns 0 with
+# *out untouched.
+fn bhv_time_read(p, n, out: *BhvTime): i64 {
+    var y, i = _bhv_time_num(p, 0, n, 4, 1);
+    if (i < 0) { return 0; }
+    i = _bhv_time_lit(p, i, n, 45);
+    if (i < 0) { return 0; }
+    var mo, i2 = _bhv_time_num(p, i, n, 2, 0);
+    if (i2 < 0) { return 0; }
+    i = _bhv_time_lit(p, i2, n, 45);
+    if (i < 0) { return 0; }
+    var d, i3 = _bhv_time_num(p, i, n, 2, 0);
+    if (i3 < 0) { return 0; }
+    i = i3;
+    if (i >= n) { return 0; }
+    var sep = load8(p + i);
+    if (sep != 84 && sep != 116 && sep != 32) { return 0; }
+    i = i + 1;
+    var hh, i4 = _bhv_time_num(p, i, n, 2, 0);
+    if (i4 < 0) { return 0; }
+    i = _bhv_time_lit(p, i4, n, 58);
+    if (i < 0) { return 0; }
+    var mi, i5 = _bhv_time_num(p, i, n, 2, 0);
+    if (i5 < 0) { return 0; }
+    i = _bhv_time_lit(p, i5, n, 58);
+    if (i < 0) { return 0; }
+    var ss, i6 = _bhv_time_num(p, i, n, 2, 0);
+    if (i6 < 0) { return 0; }
+    i = i6;
+    var ns = 0;
+    if (i < n && load8(p + i) == 46) {
+        var v, k = _bhv_time_scan_number(p, i + 1, n, 1, 9);
+        if (k < 0) { return 0; }
+        var digits = k - (i + 1);
+        var scale = 1;
+        var z = digits;
+        while (z < 9) {
+            scale = scale * 10;
+            z = z + 1;
+        }
+        ns = v * scale;
+        i = k;
+        while (i < n && load8(p + i) >= 48 && load8(p + i) <= 57) { i = i + 1; }
+    }
+    i = _bhv_time_skip_ws(p, i, n);
+    var off = 0;
+    if (i + 3 <= n && (load8(p + i) | 32) == 117 && (load8(p + i + 1) | 32) == 116 && (load8(p + i + 2) | 32) == 99) {
+        i = i + 3;
+    } elif (i < n && (load8(p + i) == 90 || load8(p + i) == 122)) {
+        i = i + 1;
+    } else {
+        var neg = 0;
+        if (i < n && load8(p + i) == 43) {
+            i = i + 1;
+        } elif (i < n && load8(p + i) == 45) {
+            neg = 1;
+            i = i + 1;
+        } elif (i + 3 <= n && load8(p + i) == 226 && load8(p + i + 1) == 136 && load8(p + i + 2) == 146) {
+            neg = 1;
+            i = i + 3;
+        } else {
+            return 0;
+        }
+        if (i + 2 > n) { return 0; }
+        var h1 = load8(p + i) - 48;
+        var h2 = load8(p + i + 1) - 48;
+        if (h1 < 0 || h1 > 9 || h2 < 0 || h2 > 9) { return 0; }
+        i = i + 2;
+        while (i < n && (load8(p + i) == 58 || _bhv_time_ws_len(p, i, n) > 0)) {
+            if (load8(p + i) == 58) {
+                i = i + 1;
+            } else {
+                i = i + _bhv_time_ws_len(p, i, n);
+            }
+        }
+        if (i + 2 > n) { return 0; }
+        var m1 = load8(p + i) - 48;
+        var m2 = load8(p + i + 1) - 48;
+        if (m1 < 0 || m1 > 5 || m2 < 0 || m2 > 9) { return 0; }
+        i = i + 2;
+        off = (h1 * 10 + h2) * 3600 + (m1 * 10 + m2) * 60;
+        if (neg == 1) { off = 0 - off; }
+    }
+    if (_bhv_time_skip_ws(p, i, n) != n) { return 0; }
+    # chrono's range checks: Parsed's setters, the date, the offset, then the UTC instant (ADR 014 Time 2).
+    if (y < 0 - 262143 || y > 262142) { return 0; }
+    if (hh > 23 || mi > 59 || ss > 60) { return 0; }
+    if (off <= 0 - 86400 || off >= 86400) { return 0; }
+    if (_bhv_valid_date(y, mo, d) == 0) { return 0; }
+    if (ss == 60) {
+        ss = 59;
+        ns = ns + 1000000000;
+    }
+    var secs = _bhv_days_from_civil(y, mo, d) * 86400 + hh * 3600 + mi * 60 + ss - off;
+    if (secs < _BHV_TIME_MIN_SECS || secs > _BHV_TIME_MAX_SECS) { return 0; }
+    out.secs = secs;
+    out.nanos = ns;
+    return 1;
 }
 
 # --- error.cyr ---

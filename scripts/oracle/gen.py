@@ -66,6 +66,7 @@ import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
 import text_ref  # noqa: E402  (Rust's `{}` of a float, the `text` and `error` rows; ADR 014 Text 5)
 import gen_ucd  # noqa: E402  (the verified Unicode 18.0.0 tables src/ucd.cyr holds; ADR 014 Text 2)
+import rfc3339_ref  # noqa: E402  (chrono 0.4.45's RFC 3339 text, fields and differences; ADR 014 Time 2–4)
 
 MPFR = mpfr_ref.VERSION                # named in digests.txt's comment and the self-check line, never in a golden file
 REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
@@ -1334,6 +1335,17 @@ def text_rows():
         rng = Rng(SEED + 100 + t.width)
         for x in display_values(t, rng):
             m.row(f"{t.ty}::to_string", "A", [t.tok(x)], [g.s(display_text(t, x))])
+    for t in TIERS:
+        rng = Rng(SEED + 600 + t.width)
+        R = t.rnd
+        vals = list(t.specials()) + [R(v) for v in (0.05, 0.15, 0.25, 0.35, 0.45, 0.5, 1.5, 2.5, 0.125, 0.375, 1.005,
+                                                      2.675, 99.95, 0.0049999, 1e-9, 123456.789, 1e20, 0.55, 0.65)]
+        vals += [-v for v in vals[20:30]] + [R(rng.uniform(-200.0, 200.0)) for _ in range(120)]
+        vals += [R(rng.uniform(-1.0, 1.0)) for _ in range(120)]
+        for x in vals:
+            for prec in (0, 1, 2, 3, 6) if t.width == 32 else (0, 1, 2, 3, 6, 17, 30):
+                text = "NaN" if x != x else text_ref.fixed(float(x), prec, t.width)
+                m.row(f"{t.ty}::fixed", "A", [t.tok(x), g.i(prec)], [g.s(text)], f"format!(\"{{:.{prec}}}\", x)")
     rng = Rng(SEED + 500)
     for b, i in utf8_cases(rng):
         cp, n = text_ref.utf8_next(b, i)
@@ -1387,6 +1399,138 @@ def lower_cases(rng):
         cs = [rng.pick(chars) if rng.unit() < 0.7 else rng.int(0x80, 0x2FFFF) for _ in range(rng.int(1, 12))]
         out.append("".join(chr(c) for c in cs if not 0xD800 <= c <= 0xDFFF).encode("utf-8"))
     return [b for b in out if b"\x00" not in b]
+
+
+# ── time: BhvTime's RFC 3339 text, fields and differences (M1b part 2; ADR 014 Time) ──
+
+def time_instant(rng, lo, hi):
+    """A seeded instant (secs, nanos) with secs in [lo, hi]: nanos 0, whole milliseconds, whole microseconds, any, or
+    a leap second (10⁹ more, only at a second 59)."""
+    secs = rng.int(lo, hi)
+    kind = rng.int(0, 5)
+    nanos = (0, rng.int(1, 999) * 1_000_000, rng.int(1, 999_999) * 1000, rng.int(1, 999_999_999), 0, 0)[kind]
+    if kind >= 4 and secs % 60 == 59:
+        nanos = 1_000_000_000 + (0 if kind == 4 else rng.int(0, 999_999_999))
+    return secs, nanos
+
+
+def time_edges():
+    """Instants at chrono's and the writer's edges: the epoch and its neighbours, every century and year 0, 1, 9999 and
+    10000's first and last second, the leap-second forms, and chrono's first and last instants."""
+    out = [(0, 0), (-1, 0), (-1, 999_999_999), (59, 1_000_000_000), (-1, 1_999_999_999), (1, 1),
+           (rfc3339_ref.MIN_SECS, 0), (rfc3339_ref.MAX_SECS, 999_999_999), (rfc3339_ref.MAX_SECS, 1_999_999_999)]
+    for y in (-262143, -10000, -9999, -1, 0, 1, 1582, 1600, 1900, 1969, 1970, 2000, 2026, 2100, 9999, 10000, 262142):
+        first = rfc3339_ref.days_from_civil(y, 1, 1) * 86400
+        last = rfc3339_ref.days_from_civil(y, 12, 31) * 86400 + 86399
+        out += [(first, 0), (first, 500_000_000), (last, 0), (last, 1_000_000_000), (last, 999_999_999)]
+    return [t for t in out if rfc3339_ref.MIN_SECS <= t[0] <= rfc3339_ref.MAX_SECS]
+
+
+def time_texts(rng):
+    """Texts for the reader: rfc3339_ref's hand cases (each derived from chrono's text), every White_Space char in each
+    whitespace position, the offset forms, fraction lengths 1–12, years of 1–7 digits and signed, the range edges, and
+    seeded mutations of valid texts. As UTF-8 bytes, no NUL."""
+    out = [t for t, *_ in rfc3339_ref.HAND_ERRORS] + [t for t, _ in rfc3339_ref.HAND_READS]
+    base = "2015-01-01T12:34:56.789Z"
+    ws = sorted(rfc3339_ref.white_space())
+    for c in ws:
+        w = chr(c)
+        out += [w + base, base + w, "2015" + w + "-01-01T12:34:56Z", "2015-01-01T12:34:56" + w + "+01:00",
+                "2015-01-01T12:34:56+01" + w + "00", "2015-01-01 " + w + "12:34:56Z"]
+    for off in ("Z", "z", "UTC", "utc", "UtC", "+00:00", "-00:00", "+01:00", "-01:30", "\u221201:00", "+0100",
+                "+01::00", "+01: :00", "+1:00", "+01:0", "+24:00", "+23:59", "-23:59", "+01:60", "+01:59", "GMT", "",
+                "+", "Z ", " Z", "ZZ", "+01:00Z"):
+        out.append("2015-06-30T23:59:60" + off)
+        out.append("2015-01-01T00:00:00" + off)
+    for k in range(1, 13):
+        out.append("2015-01-01T00:00:00." + "123456789123"[:k] + "Z")
+    out += ["2015-01-01T00:00:00.Z", "2015-01-01T00:00:00.5.5Z", "2015-01-01t00:00:00Z", "2015-01-01x00:00:00Z",
+            "2015-1-1T0:0:0Z", "15-01-01T00:00:00Z", "+2015-01-01T00:00:00Z", "-0001-01-01T00:00:00Z",
+            "+262142-12-31T23:59:59Z", "+262143-01-01T00:00:00Z", "-262143-01-01T00:00:00Z",
+            "-262144-12-31T23:59:59Z", "+262142-12-31T23:59:59-00:01", "-262143-01-01T00:00:00+00:01",
+            "+262142-12-31T23:59:59+00:01", "2015-02-29T00:00:00Z", "2016-02-29T00:00:00Z", "1900-02-29T00:00:00Z",
+            "2000-02-29T00:00:00Z", "2015-04-31T00:00:00Z", "2015-01-01T24:00:00Z", "2015-01-01T23:60:00Z",
+            "2015-01-01T23:59:61Z", "99999999999999999999-01-01T00:00:00Z", "+99999999999999999999-01-01T00:00:00Z",
+            "2015-01-01T00:00:00+99:99", "", "Z", "T", "2015", "2015-01-01", "2015-01-01T", "2015-01-01T00:00"]
+    valid = [rfc3339_ref.write(*time_instant(rng, -2208988800, 4102444800)) for _ in range(60)]
+    alphabet = "0123456789-:.TtZz+ \u2212\u3000\u00a0UTCx"
+    for _ in range(1500):
+        t = list(rng.pick(valid))
+        for _ in range(rng.int(1, 3)):
+            op, at = rng.int(0, 2), rng.int(0, len(t))
+            if op == 0 and t:
+                t[min(at, len(t) - 1)] = rng.pick(alphabet)
+            elif op == 1:
+                t.insert(at, rng.pick(alphabet))
+            elif t:
+                del t[min(at, len(t) - 1)]
+        out.append("".join(t))
+    seen, res = set(), []
+    for t in out:
+        b = t.encode("utf-8")
+        if b not in seen and b"\x00" not in b:
+            seen.add(b)
+            res.append(b)
+    return res
+
+
+def time_rows():
+    """tests/golden/time.tsv, class A, from rfc3339_ref.py (chrono 0.4.45, read as text; ADR 014 Time 2–4):
+    `DateTime::write_read` over 10⁵ instants, before 1970 and leap seconds included (the writer's text, then what the
+    reader makes of that text); `DateTime::read` over the hand cases, whitespace, offsets, fractions, range edges and
+    seeded mutations (the instant, or n: when chrono refuses); `DateTime::fields` (hour, minute, second, ordinal0,
+    timestamp); and `DateTime::sub` (the TimeDelta, num_milliseconds and num_microseconds, n: where chrono has none),
+    over pairs within chrono's range and at the i64 limits BhvTime can reach (n: where chrono's construction fails)."""
+    m = g.Module("time")
+    rng = Rng(SEED + 700)
+    lo, hi = rfc3339_ref.MIN_SECS, rfc3339_ref.MAX_SECS
+    insts = time_edges() + [time_instant(rng, lo, hi) for _ in range(40_000)]
+    insts += [time_instant(rng, -2208988800, 4102444800) for _ in range(40_000)]
+    insts += [time_instant(rng, -400 * 86400, 400 * 86400) for _ in range(100_000 - len(insts))]
+    for secs, nanos in insts:
+        text = rfc3339_ref.write(secs, nanos)
+        back = rfc3339_ref.read(text)
+        outs = [g.s(text)] + ([g.NONE] if isinstance(back, rfc3339_ref.ParseError) else [g.i(back[0]), g.i(back[1])])
+        m.row("DateTime::write_read", "A", [g.i(secs), g.i(nanos)], outs)
+    for b in time_texts(rng):
+        r = rfc3339_ref.read(b.decode("utf-8"))
+        outs = [g.NONE] if isinstance(r, rfc3339_ref.ParseError) else [g.i(r[0]), g.i(r[1])]
+        m.row("DateTime::read", "A", [g.sb(b)], outs, "chrono's Deserialize: the instant, or None for its refusal")
+    for secs, nanos in time_edges() + [time_instant(rng, lo, hi) for _ in range(3000)]:
+        t = (secs, nanos)
+        m.row("DateTime::fields", "A", [g.i(secs), g.i(nanos)],
+              [g.i(f(t)) for f in (rfc3339_ref.hour, rfc3339_ref.minute, rfc3339_ref.second, rfc3339_ref.ordinal0,
+                                    rfc3339_ref.timestamp)], "(hour, minute, second, ordinal0, timestamp)")
+    I64_MIN, I64_MAX = -(1 << 63), (1 << 63) - 1
+    pairs = []
+    for _ in range(3000):
+        a = time_instant(rng, lo, hi)
+        b = time_instant(rng, a[0] - rng.int(0, 10 ** rng.int(0, 13)), a[0] + rng.int(0, 10 ** rng.int(0, 13)))
+        if lo <= b[0] <= hi:
+            pairs.append((a, b))
+    pairs += [((59, 1_000_000_000), (59, 0)), ((60, 0), (59, 1_500_000_000)), ((59, 1_500_000_000), (60, 0)),
+              ((119, 1_000_000_000), (59, 1_000_000_000)), ((0, 500_000_000), (-1, 1_500_000_000)),
+              ((hi, 999_999_999), (lo, 0)), ((lo, 0), (hi, 999_999_999)), ((0, 0), (0, 0)), ((-1, 1), (0, 0)),
+              ((I64_MAX // 60 * 60 - 1, 0), (I64_MIN, 0)), ((I64_MIN, 0), (I64_MAX // 60 * 60 - 1, 0)),
+              ((106751991167 * 86400, 0), (0, 0)), ((106751991168 * 86400, 0), (0, 0)),
+              ((-106751991167 * 86400, 0), (0, 0)), ((-106751991168 * 86400, 0), (0, 0)),
+              ((106751991167 * 86400 + 86399, 1_999_999_999 if (106751991167 * 86400 + 86399) % 60 == 59 else 0),
+               (0, 0)), ((9223372036854 * 1000, 0), (0, 0)), ((9223372036855 * 1000, 0), (0, 0)),
+              ((-9223372036854 * 1000, 0), (0, 0)), ((-9223372036855 * 1000, 0), (0, 0)),
+              ((9223372036854, 775807000), (0, 0)), ((9223372036854, 775808000), (0, 0)),
+              ((-9223372036855, 224192000), (0, 0)), ((-9223372036855, 224191000), (0, 0))]
+    for a, b in pairs:
+        try:
+            d = rfc3339_ref.sub(a, b)
+        except ValueError:
+            m.row("DateTime::sub", "A", [g.i(a[0]), g.i(a[1]), g.i(b[0]), g.i(b[1])], [g.NONE],
+                  "beyond TimeDelta's bounds: no TimeDelta (ADR 009 row 16)")
+            continue
+        us = d.num_microseconds()
+        m.row("DateTime::sub", "A", [g.i(a[0]), g.i(a[1]), g.i(b[0]), g.i(b[1])],
+              [g.i(d.secs), g.i(d.nanos), g.i(d.num_milliseconds()), g.NONE if us is None else g.i(us)],
+              "(secs, nanos, num_milliseconds, num_microseconds)")
+    return m
 
 
 # ── ucd: every scalar value through text.cyr (M1b; probe P5's M1b half) ──
@@ -1746,7 +1890,7 @@ def logging_rows():
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
-           ("ucd", ucd_rows)]
+           ("ucd", ucd_rows), ("time", time_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

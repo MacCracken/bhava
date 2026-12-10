@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1b part 2, `{:.N}` and time** (2026-12-10) — `src/text.cyr` gains `_bhv_text_fixed` /
+  `_bhv64_text_fixed`, Rust's `{:.N}` (exact value, half to even; sharira's printer on `fmtf.cyr`'s bignum, L4):
+  3,468 `fixed` rows from `text_ref.py`. `src/time.cyr`: `BhvTime`, `BhvTimeDelta`, `bhv_time_now`, chrono 0.4.45's
+  RFC 3339 writer and relaxed reader (selah's, with ADR 014's two changes: whitespace through `_bhv_is_ws`, and the
+  UTC range check after the offset), the fields (`hour`, `minute`, `second`, `ordinal0`, `timestamp`), `sub` with the
+  leap-second rule, `num_milliseconds` and `num_microseconds` (L2). gen.py's `time` module: 10⁵ instants written and
+  read back, 1,823 reader inputs, 3,094 field rows and 2,947 differences, all equal to `rfc3339_ref.py` (ADR 009 row
+  16, closed: no TimeDelta where chrono's construction fails). `tests/time.tcyr` tests the clock by structure; the
+  fuzz harness reads arbitrary bytes as RFC 3339; `tests/time.bcyr` adds three benches.
 - **port: M1b part 1, text** (2026-12-10) — `src/ucd.cyr`, written by gen.py from `gen_ucd.py`'s verified Unicode
   18.0.0 tables as hex text in string literals (not static data; ADR 014): 5 range tables (1,564 ranges) and the
   lowercase map as 194 delta runs. `src/text.cyr` gains `_bhv_utf8_next`, the six char properties with Rust's fast

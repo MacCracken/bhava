@@ -4,8 +4,9 @@
 # a quarter random bytes, the rest mutations of seeds (sharira's harness, mastishk's before it: xorshift64*, byte edits,
 # insertions, deletions, truncations, case flips). M1a part 2: BHAVA_LOG, which comes from the environment, and the
 # text writers that copy a caller's bytes (src/error.cyr's Display into a builder too small, src/text.cyr's). M1b: the
-# UTF-8 decoder and `str::to_lowercase` over arbitrary bytes. The JSON readers join with json.cyr, Markdown at M2,
-# sentiment text at M4 and the store at M9.
+# UTF-8 decoder and `str::to_lowercase` over arbitrary bytes; M1b part 2: the RFC 3339 reader, whose every accepted
+# input must be an instant chrono can hold that writes and reads back to itself. The JSON readers join with json.cyr,
+# Markdown at M2, sentiment text at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -15,6 +16,7 @@ include "src/mathx.cyr"
 include "src/fmtf.cyr"
 include "src/ucd.cyr"
 include "src/text.cyr"
+include "src/time.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
 
@@ -23,7 +25,7 @@ var _fz_bad = 0;
 var _fz_hdr[3];
 var _fz_out: u8[96];
 var _fz_in: u8[320];
-var _fz_seeds = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0bhava::mood=info\0,,\0ΟΔΥΣΣΕΥΣ\0İ\xce\xa3\xff\0";
+var _fz_seeds = "2015-06-30T23:59:60.5+01:30\0warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -97,6 +99,21 @@ fn fuzz_main(data, len): i64 {
     while (k < 96) {
         if (load8(&_fz_out + k) != 0xA5) { fz_fail("_bhv_lower wrote past its capacity"); }
         k = k + 1;
+    }
+    # The RFC 3339 reader: an accepted text is a valid instant in chrono's range that round-trips.
+    var t: BhvTime;
+    if (bhv_time_read(data, len, &t) == 1) {
+        if (t.nanos < 0 || t.nanos >= 2000000000) { fz_fail("bhv_time_read gave nanos out of range"); }
+        if (t.nanos >= 1000000000 && _bhv_time_sod(t.secs) % 60 != 59) { fz_fail("a leap second off second 59"); }
+        if (t.secs < _BHV_TIME_MIN_SECS || t.secs > _BHV_TIME_MAX_SECS) { fz_fail("an instant past chrono's range"); }
+        var th[24];
+        var tb[64];
+        var tsb = bhv_sb_on(&th, &tb, 64);
+        var tw = bhv_time_write(tsb, &t);
+        var back: BhvTime;
+        if (tw > 64 || bhv_time_read(&tb, tw, &back) == 0 || bhv_time_eq(&t, &back) == 0) {
+            fz_fail("an accepted time does not round-trip");
+        }
     }
     return 0;
 }
