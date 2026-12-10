@@ -5446,13 +5446,13 @@ fn _bhv_event(sk_level, target, msg): i64 {
 
 # --- owned.cyr ---
 
-# owned.cyr — the storage under bhava's owned collections (D14; plan §8): the allocation hook every freelist block goes
-# through, and, from M1b part 4, growable record arrays, name arenas and the stable sort. Shared by both precision
-# tiers (scripts/gen_f64.py never transforms it): nothing here touches a float. sharira's src/owned.cyr, with bhava's
-# names. Nothing here aborts: an allocation the freelist refuses returns 0, and its caller reports
-# BHV_ERR_OUT_OF_MEMORY with nothing changed. Nothing touches the global heap, which never frees.
+# owned.cyr — the storage under bhava's owned collections (D14; plan §8): the allocation hook every freelist block
+# goes through, growable record arrays, name arenas, the scratch pool and the stable sort (M1b parts 3–4). Shared by
+# both precision tiers (scripts/gen_f64.py never transforms it): no float but the sort's binary64 keys. sharira's
+# src/owned.cyr, with bhava's names. Nothing here aborts: an allocation the freelist refuses returns 0, and its caller
+# reports BHV_ERR_OUT_OF_MEMORY with nothing changed. Nothing touches the global heap, which never frees.
 
-# ── the allocation hook (P(-1) part 4b) ──
+# ── the allocation hook (sharira's, from its P(-1) part 4b) ──
 #
 # Every block bhava takes from the freelist goes through _bhv_alloc, and back through _bhv_free, so that a suite can
 # fail an allocation on demand and count the blocks still held: the out-of-memory paths' promises (out untouched,
@@ -5527,6 +5527,321 @@ fn _bhv_free(p): i64 {
     if (_bhv_alloc_hooked != 0) { atomic_fetch_add(&_bhv_alloc_live, 0 - 1); }
     fl_free(p);
     return 0;
+}
+
+# A growable array of `len` records of `stride` bytes at `data`, with room for `cap`. `data` is 0 until the first
+# growth. A record's address (_bhv_arr_at) is valid until the next call that grows or drops the array.
+struct BhvArray { data; len; cap; stride; }
+
+# The most bytes one array may hold: a request past it is refused as out of memory before any multiplication can
+# overflow.
+const _BHV_ARR_MAX_BYTES = 1099511627776;
+
+# Sets *a to an empty array of `stride`-byte records. Allocates nothing.
+fn _bhv_arr_init(a: *BhvArray, stride) {
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    a.stride = stride;
+    return 0;
+}
+
+# Makes room for at least n records: BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *a unchanged. The capacity starts
+# at 8 and doubles; the records move to the new block, so every record address taken before is stale.
+#must_use
+fn _bhv_arr_reserve(a: *BhvArray, n): i64 {
+    if (n <= a.cap) { return BHV_ERR_NONE; }
+    var stride = a.stride;
+    if (stride <= 0 || n > _BHV_ARR_MAX_BYTES / stride) { return BHV_ERR_OUT_OF_MEMORY; }
+    var cap = a.cap;
+    if (cap < 8) { cap = 8; }
+    while (cap < n) { cap = cap * 2; }
+    if (cap > _BHV_ARR_MAX_BYTES / stride) { cap = n; }
+    var p = _bhv_alloc(cap * stride);
+    if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (a.len > 0) { memcpy(p, a.data, a.len * stride); }
+    _bhv_free(a.data);
+    a.data = p;
+    a.cap = cap;
+    return BHV_ERR_NONE;
+}
+
+# Appends a copy of the `stride` bytes at rec (which may not lie inside the array): BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *a unchanged.
+#must_use
+fn _bhv_arr_push(a: *BhvArray, rec): i64 {
+    var e = _bhv_arr_reserve(a, a.len + 1);
+    if (e != BHV_ERR_NONE) { return e; }
+    memcpy(a.data + a.len * a.stride, rec, a.stride);
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# The address of record i (0 ≤ i < len; not checked).
+#must_use
+fn _bhv_arr_at(a: *BhvArray, i): i64 {
+    return a.data + i * a.stride;
+}
+
+# Copies the n bytes at src to dst (n a multiple of 8) a word at a time: the stdlib's memcpy moves a byte at a time
+# (cyrius's open issue I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which a hot path's short record
+# copy notices (sharira measured it). The same bytes either way.
+fn _bhv_copy_words(dst, src, n) {
+    var k = 0;
+    while (k < n) {
+        store64(dst + k, load64(src + k));
+        k = k + 8;
+    }
+    return 0;
+}
+
+# Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.
+fn _bhv_arr_drop(a: *BhvArray) {
+    _bhv_free(a.data);
+    a.data = 0;
+    a.len = 0;
+    a.cap = 0;
+    return 0;
+}
+
+# An owner's name storage: chunks from the freelist, linked through their first word (the newest at `head`), each
+# filled from the front; `used` of the head chunk's `size` bytes are taken. A name's bytes never move once copied, so a
+# record holds a plain pointer to them.
+struct BhvArena { head; used; size; }
+
+# The bytes of a chunk, its 8-byte link included; a longer name gets a chunk of its own size, linked behind the open
+# chunk so that chunk's free tail stays in use.
+const _BHV_ARENA_CHUNK = 1024;
+
+# Where every empty name points: a name of no bytes takes no room, and its pointer is never 0 (0 is the copy's
+# refusal).
+var _bhv_empty_text = 0;
+
+# Sets *ar to an empty arena. Allocates nothing.
+fn _bhv_arena_init(ar: *BhvArena) {
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}
+
+# Takes room for n bytes in the arena, for the caller to fill (a name composed from parts): their address, stable
+# until the arena is dropped; or 0 when a new chunk can't be had, *ar unchanged.
+# n = 0 needs no room.
+#must_use
+fn _bhv_arena_take(ar: *BhvArena, n): i64 {
+    if (n <= 0) { return &_bhv_empty_text; }
+    if (n > _BHV_ARR_MAX_BYTES) { return 0; }
+    if (ar.head != 0 && ar.used + n > ar.size && n + 8 > _BHV_ARENA_CHUNK) {
+        # A name longer than a chunk: a chunk of its own, behind the open one, which keeps taking the short names.
+        var own = _bhv_alloc(n + 8);
+        if (own == 0) { return 0; }
+        store64(own, load64(ar.head));
+        store64(ar.head, own);
+        return own + 8;
+    }
+    if (ar.head == 0 || ar.used + n > ar.size) {
+        var size = _BHV_ARENA_CHUNK;
+        if (n + 8 > size) { size = n + 8; }
+        var c = _bhv_alloc(size);
+        if (c == 0) { return 0; }
+        store64(c, ar.head);
+        ar.head = c;
+        ar.used = 8;
+        ar.size = size;
+    }
+    var q = ar.head + ar.used;
+    ar.used = ar.used + n;
+    return q;
+}
+
+# Copies the n bytes at p into the arena: the copy's address, stable until the arena is dropped; or 0 when a new
+# chunk can't be had, *ar unchanged. n = 0 needs no room.
+#must_use
+fn _bhv_arena_copy(ar: *BhvArena, p, n): i64 {
+    var q = _bhv_arena_take(ar, n);
+    if (q != 0 && n > 0) { memcpy(q, p, n); }
+    return q;
+}
+
+# Frees every chunk and leaves *ar empty: it can be used or dropped again.
+fn _bhv_arena_drop(ar: *BhvArena) {
+    var c = ar.head;
+    while (c != 0) {
+        var next = load64(c);
+        _bhv_free(c);
+        c = next;
+    }
+    ar.head = 0;
+    ar.used = 0;
+    ar.size = 0;
+    return 0;
+}
+
+# ── the work-table pool (sharira's, after kimiya's ADR 0007) ──
+#
+# The scratch a call needs (the stable sort's merge buffer, below) comes from a pool of 8 grow-only
+# freelist buffers that every module shares, as kimiya's work-table pool does: a call claims a free slot with an atomic
+# compare-and-swap (so neither two threads nor a re-entrant call ever share one), grows its buffer when it is too small
+# (to at least twice its size, or just the size asked when twice can't be had; the old one freed), and gives the slot
+# back before it returns, on every path. After the first call at a size a call allocates nothing. With every slot
+# claimed, the call takes a block of its own from the freelist and frees it when it gives it back. The memory is not
+# zeroed: each caller writes what it reads.
+
+const _BHV_SCR_SLOTS = 8;
+var _bhv_scr_busy: i64[_BHV_SCR_SLOTS];
+var _bhv_scr_ptr: i64[_BHV_SCR_SLOTS];
+var _bhv_scr_cap: i64[_BHV_SCR_SLOTS];
+
+# Claims scratch of at least `bytes` bytes: (buffer, slot), the slot in 0 … 7, or −1 for a block of its own when every
+# slot is claimed; (0, −1) when the memory can't be had or bytes is not positive (nothing then to give back). A slot
+# already big enough is preferred. The caller gives it back with _bhv_scratch_give(buffer, slot) before it returns.
+#must_use
+fn _bhv_scratch_take(bytes): (i64, i64) {
+    if (bytes <= 0 || bytes > _BHV_ARR_MAX_BYTES) { return (0, 0 - 1); }
+    var i = 0;
+    while (i < _BHV_SCR_SLOTS) {
+        if (load64(&_bhv_scr_busy + 8 * i) == 0 && load64(&_bhv_scr_cap + 8 * i) >= bytes) {
+            if (atomic_cas(&_bhv_scr_busy + 8 * i, 0, 1) == 1) { return (load64(&_bhv_scr_ptr + 8 * i), i); }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < _BHV_SCR_SLOTS) {
+        if (load64(&_bhv_scr_busy + 8 * i) == 0) {
+            if (atomic_cas(&_bhv_scr_busy + 8 * i, 0, 1) == 1) {
+                var cap = load64(&_bhv_scr_cap + 8 * i);
+                var p = load64(&_bhv_scr_ptr + 8 * i);
+                if (cap < bytes) {
+                    var want = 2 * cap;
+                    if (want < bytes || want > _BHV_ARR_MAX_BYTES) { want = bytes; }
+                    var q = _bhv_alloc(want);
+                    if (q == 0 && want > bytes) {
+                        # Twice the old size can't be had: the size asked for may still be.
+                        want = bytes;
+                        q = _bhv_alloc(want);
+                    }
+                    if (q == 0) {
+                        _bhv_scratch_give(0, i);
+                        return (0, 0 - 1);
+                    }
+                    _bhv_free(p);
+                    store64(&_bhv_scr_ptr + 8 * i, q);
+                    store64(&_bhv_scr_cap + 8 * i, want);
+                    p = q;
+                }
+                return (p, i);
+            }
+        }
+        i = i + 1;
+    }
+    return (_bhv_alloc(bytes), 0 - 1);
+}
+
+# Gives back scratch claimed by _bhv_scratch_take: the slot is released (its buffer kept for the next call), or a block
+# of its own (slot −1) is freed. Returns 0.
+fn _bhv_scratch_give(p, slot): i64 {
+    if (slot < 0) {
+        _bhv_free(p);
+        return 0;
+    }
+    atomic_fence();
+    atomic_store(&_bhv_scr_busy + 8 * slot, 0);
+    return 0;
+}
+
+# The number of pool slots claimed now: 0 between calls (the suites and the parity harness check that every call gave
+# its scratch back).
+#must_use
+fn _bhv_scratch_claimed(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < _BHV_SCR_SLOTS) {
+        n = n + load64(&_bhv_scr_busy + 8 * i);
+        i = i + 1;
+    }
+    return n;
+}
+
+# ── the stable sort (D14; ADR 009 row 14) ──
+#
+# UPSTREAM(L5): cyrius:docs/development/issues/2026-11-11-no-stable-sort.md
+#   the stdlib's sort is unstable; replace with its stable sort once it ships one whose order stays defined (and never
+#   goes out of bounds) for a comparator that is no total order; parity: every sort row unchanged.
+#
+# 2.1.0 sorts nine times, each a stable `sort_by` on one float key with `partial_cmp(…).unwrap_or(Equal)`: eight
+# descending (actr.rs:239, belief.rs:416, intuition.rs:445 and :493, preference.rs:241, reasoning.rs:102,
+# salience.rs:170, zodiac.rs:1433) and one ascending (preference.rs:256). Without a NaN key that comparator is a total
+# preorder and a stable sort has one answer, so _bhv_sort_stable gives 2.1.0's order. A NaN key compares Equal to
+# everything there, which is no order at all, and Rust leaves the result unspecified (since 1.81 it may panic). The port
+# puts every NaN key after every other key, in either direction, the NaN keys in their original order (ADR 009 row 14),
+# one rule for every site. The keys are binary64: an f32 key widens exactly, so its order is kept, and the sort is one
+# function for both tiers.
+
+# 1 when key x sorts strictly before key y: a NaN never does, and every other key sorts before a NaN; otherwise x < y
+# (ascending) or x > y (descending), so equal keys, −0 and +0 among them, keep their order.
+#must_use
+fn _bhv_sort_before(x: f64, y: f64, descending): i64 {
+    if (x != x) { return 0; }
+    if (y != y) { return 1; }
+    if (descending == 1) {
+        if (x > y) { return 1; }
+        return 0;
+    }
+    if (x < y) { return 1; }
+    return 0;
+}
+
+# Sorts the n record indices at idx by their keys, `keys[idx[k]]`, stably: ascending, or descending when `descending`
+# is 1, NaN keys last in their original order (the header's rule). A bottom-up merge sort, its merge buffer of n words
+# from the scratch pool. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with idx untouched when the buffer cannot be had
+# (n > 1 only; a call at a size the pool has seen allocates nothing).
+#must_use
+fn _bhv_sort_stable(idx: *i64, n, keys: *f64, descending): i64 {
+    if (n <= 1) { return BHV_ERR_NONE; }
+    var buf, slot = _bhv_scratch_take(n * 8);
+    if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var src = idx;
+    var dst = buf;
+    var width = 1;
+    while (width < n) {
+        var lo = 0;
+        while (lo < n) {
+            var mid = lo + width;
+            if (mid > n) { mid = n; }
+            var hi = lo + 2 * width;
+            if (hi > n) { hi = n; }
+            var i = lo;
+            var j = mid;
+            var k = lo;
+            while (k < hi) {
+                var take_right = 0;
+                if (i >= mid) {
+                    take_right = 1;
+                } elif (j < hi) {
+                    var kr: f64 = keys[load64(src + 8 * j)];
+                    var kl: f64 = keys[load64(src + 8 * i)];
+                    if (_bhv_sort_before(kr, kl, descending) == 1) { take_right = 1; }
+                }
+                if (take_right == 1) {
+                    store64(dst + 8 * k, load64(src + 8 * j));
+                    j = j + 1;
+                } else {
+                    store64(dst + 8 * k, load64(src + 8 * i));
+                    i = i + 1;
+                }
+                k = k + 1;
+            }
+            lo = hi;
+        }
+        var t = src;
+        src = dst;
+        dst = t;
+        width = width * 2;
+    }
+    if (src != idx) { memcpy(idx, src, n * 8); }
+    _bhv_scratch_give(buf, slot);
+    return BHV_ERR_NONE;
 }
 
 # --- json.cyr ---

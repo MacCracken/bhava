@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1b part 4, owned collections** (2026-12-10) — `src/owned.cyr` gains sharira's record arrays
+  (`BhvArray`), name arenas (`BhvArena`) and scratch pool, and `_bhv_sort_stable`: a stable merge sort of record
+  indices by binary64 keys for 2.1.0's nine `sort_by` sites, with NaN keys after every other key in either direction
+  (ADR 009 row 14, closed; `UPSTREAM(L5)`). gen.py's `owned` module (340 sort rows, NaN at every position) passes;
+  `tests/owned.tcyr` checks failed growth, arenas, the pool and the sort's out-of-memory path; `tests/owned.bcyr` adds
+  two benches. The JSON writer rows reach 9,200 values at each precision (plan §7). M1b is done.
 - **port: M1b part 3, JSON** (2026-12-10) — `src/json.cyr`, sharira's JSON layer on bayan 1.11.1 with bhava's names
   and ADR 011's changes: the `i32` reader judges a negative integer by its original text (the document keeps it),
   the whole document is checked as UTF-8 first (ADR 009 row 15), and the float helpers take typed pointers.

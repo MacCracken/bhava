@@ -1,0 +1,80 @@
+# bhava — src/owned.cyr's benchmarks: the stable sort and a record array's growth
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no bench of its own for these: its sorts and Vec pushes cost inside reasoning's, intuition's and the
+# zodiac's benches (M5–M8). These time owned.cyr's paths for docs/benchmarks-rust-v-cyrius.md: one descending sort of 64
+# keys with ties and a NaN (reasoning.rs's shape), its merge buffer from the warm scratch pool; and 1,000 pushes of a
+# 16-byte record into an array dropped after.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+
+var _ob_keys: f64[64];
+var _ob_idx: i64[64];
+var _ob_sink = 0;
+
+# owned/sort_64: `_bhv_sort_stable` of 64 keys, descending, the indices reset each time.
+fn bench_sort(n: i64): i64 {
+    var k = 0;
+    while (k < 64) {
+        _ob_keys[k] = f64_from((k * 37) % 23);
+        k = k + 1;
+    }
+    _ob_keys[17] = BHV64_CORE_NAN;
+    var b = bench_new("owned/sort_64");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var j = 0;
+        while (j < 64) {
+            _ob_idx[j] = j;
+            j = j + 1;
+        }
+        _ob_sink = _bhv_sort_stable(&_ob_idx, 64, &_ob_keys, 1);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# owned/push_1000: 1,000 pushes of a 16-byte record, then the drop.
+fn bench_push(n: i64): i64 {
+    var rec[16];
+    var a: BhvArray;
+    var b = bench_new("owned/push_1000");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _bhv_arr_init(&a, 16);
+        var j = 0;
+        while (j < 1000) {
+            _ob_sink = _bhv_arr_push(&a, &rec);
+            j = j + 1;
+        }
+        _bhv_arr_drop(&a);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs both.
+fn main(): i64 {
+    alloc_init();
+    bench_sort(100000);
+    bench_push(10000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

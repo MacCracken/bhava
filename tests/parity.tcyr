@@ -47,7 +47,8 @@
 #   P5's M1b half);
 # - `time` rows: src/time.cyr's RFC 3339 writer and reader, fields and differences, against rfc3339_ref.py;
 # - `json` rows: src/json.cyr's writers and readers and M1a's codecs, against json_ref.py and gen.py's models of the
-#   nearest-value reading and serde's struct rules at bayan 1.11.1 (ADR 011).
+#   nearest-value reading and serde's struct rules at bayan 1.11.1 (ADR 011);
+# - `owned` rows: _bhv_sort_stable's order (stable, NaN keys last: ADR 009 row 14), against gen.py's model.
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -781,6 +782,32 @@ fn _par_json(fp, fl): i64 {
     return 0;
 }
 
+# ── owned rows (M1b) ──────────────────────────────────────────────────────────────────
+
+var _par_keys: f64[128];
+var _par_idx: i64[128];
+
+# `owned` rows: _bhv_sort_stable's order over the row's keys.
+fn _par_owned(fp, fl): i64 {
+    if (_par_eq(fp, fl, "sort_stable") == 0 || _par_in_n < 2) { return 0; }
+    var n = _par_in(0);
+    if (n < 0 || n > 128 || _par_in_n != n + 2) { return 0 - 1; }
+    _par_in_f64s(0, &_par_keys);
+    var k = 0;
+    while (k < n) {
+        _par_idx[k] = k;
+        k = k + 1;
+    }
+    if (_bhv_sort_stable(&_par_idx, n, &_par_keys, _par_in(n + 1)) != BHV_ERR_NONE) { return 0 - 1; }
+    _par_got_seq(n);
+    k = 0;
+    while (k < n) {
+        _par_got_i(_par_idx[k]);
+        k = k + 1;
+    }
+    return 1;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -804,6 +831,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "ucd") == 1) { return _par_ucd(fp, fl); }
     if (_par_eq(mp, ml, "time") == 1) { return _par_time(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
+    if (_par_eq(mp, ml, "owned") == 1) { return _par_owned(fp, fl); }
     return 0;
 }
 

@@ -29,8 +29,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10 (a4c2b6e) |
 | M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10 (2330d11) |
 | M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10 (2f571e7) |
-| M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10, uncommitted at this writing |
-| M1b part 4: `owned.cyr`'s record arrays, arenas and stable sort | — |
+| M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10 (d495d42) |
+| M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10, uncommitted at this writing |
 | M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -650,8 +650,15 @@ accounted for (64 ported, 1 attributed). The corpus has 11 modules and 162,816 r
 open literal-retention issue), so every binary linking bhava grows from about 103 KB to 484 KB. **P4's exhaustive
 round trip** (by hand, measured, not pinned; x86_64 ELF, 8 range slices, about 8 min): every positive finite nonzero
 binary32 (2,139,095,039) written by `_bhv_jw_num` and read back by `_bhv_num_from_json` gives its own bits, 0
-misreads, 0x15AE43FD included (ADR 011 Decision 3's expectation; `port-parity.md` §14.11). Next: part 4, `owned.cyr`'s
-record arrays, arenas and stable sort (ADR 009 row 14: where NaN keys go); then M2, traits.
+misreads, 0x15AE43FD included (ADR 011 Decision 3's expectation; `port-parity.md` §14.11).
+
+**M1b part 4 is done (2026-12-10), and with it M1b:** `owned.cyr`'s arrays, arenas, scratch pool and
+`_bhv_sort_stable` (ADR 009 row 14 closed: NaN keys last in either direction). The corpus has 12 modules and 177,480
+rows. Of M1b's exit grid (plan §7) all is in but P7's text rows on `ucd.cyr` and `text.cyr`, which P7's by-hand
+record takes (`p7_cost.py --record`, on this host and the pi); `tests/text.bcyr` measures the same paths meanwhile.
+Still open from M1a and M1b's ends: the by-hand sweeps (`-D P5_ALL`, `p6_drift.py --check --all`) and the range-edge
+sweep the gate skips. Next: M2, traits (`traits/{kind, profile, ocean, descriptions, mod}.rs`; 105 tests, 17
+benches), which unblocks agnosai.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

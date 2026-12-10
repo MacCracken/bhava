@@ -1749,14 +1749,23 @@ def struct_docs(names):
 
 
 def json_rows():
-    """tests/golden/json.tsv, class A (ADR 011 Decision 8): the writers against json_ref.py (serde_json 1.0.154's
-    float and string text), the f32 and f64 readers against nearest_bits (the binary32 or binary64 nearest a
-    number's text; ADR 009 row 31) over number_texts, the i32 reader, and M1a's codecs (Normalized01, Balanced11,
-    ExponentialDecay, LogisticCurve) over struct_docs and their writers. n: is a refusal (BHV_ERR_DESERIALIZE)."""
+    """tests/golden/json.tsv, class A (ADR 011 Decision 8): the writers against json_ref.py (serde_json 1.0.154's float
+    text over 9,200 values at each precision, plan §7's 9k+, and the string text), the f32 and f64 readers against
+    nearest_bits (the binary32 or binary64 nearest a number's text; ADR 009 row 31) over number_texts, the i32 reader,
+    and M1a's codecs (Normalized01, Balanced11, ExponentialDecay, LogisticCurve) over struct_docs and their writers. n:
+    is a refusal (BHV_ERR_DESERIALIZE)."""
     m = g.Module("json")
     rng = Rng(SEED + 900)
     for t in TIERS:
-        for x in display_values(t, Rng(SEED + 100 + t.width)):
+        wr = Rng(SEED + 960 + t.width)
+        xs = display_values(t, Rng(SEED + 100 + t.width))
+        mask, exp_all = (1 << t.width) - 1, (0xFF << 23 if t.width == 32 else 0x7FF << 52)
+        while len(xs) < 9200:
+            b = wr.next() & mask
+            if b & exp_all != exp_all:
+                xs.append(t.from_bits(b))
+            xs.append(t.rnd(wr.uniform(-1.5, 1.5)))
+        for x in xs:
             text = json_ref.f32_text(t.bits(x)) if t.width == 32 else json_ref.f64_text(t.bits(x))
             m.row(f"{t.ty}::to_json", "A", [t.tok(x)], [g.s(text)])
     for b in lower_cases(rng)[:120] + [bytes([c]) for c in range(1, 128)] + [b"a\"b\\c\x7f\xe2\x80\xa8\xff"]:
@@ -1808,6 +1817,47 @@ def json_rows():
             m.row("LogisticCurve::to_json", "A", [T64.tok(a), T64.tok(b)],
                   [g.s('{"midpoint":' + json_ref.f64_text(T64.bits(a)) + ',"steepness":' +
                        json_ref.f64_text(T64.bits(b)) + "}")])
+    return m
+
+
+# ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
+
+def sort_stable(keys, descending):
+    """The order `_bhv_sort_stable` gives (ADR 009 row 14): the indices of `keys` sorted stably, ascending or
+    descending, every NaN key after every other key in its original order; −0 and +0 equal. Python's sorted is stable;
+    the key puts NaN last and negates for descending, −(−0) equal to +0 again."""
+    def k(i):
+        x = keys[i]
+        if x != x:
+            return (1, 0.0)
+        return (0, -x if descending else x)
+    return sorted(range(len(keys)), key=k)
+
+
+def owned_rows():
+    """tests/golden/owned.tsv, class A: `sort_stable` (v:n binary64 keys, i:descending → v:n indices) over empty and
+    single vectors, every position of one NaN and of NaNs of every kind among finite keys, ±0, ±∞ and ties, duplicates,
+    and seeded vectors up to 64 keys, both directions. Without a NaN the comparator is 2.1.0's and the order is its;
+    with one, the port's specified order (ADR 009 row 14)."""
+    m = g.Module("owned")
+    rng = Rng(SEED + 1000)
+    T = T64
+    cases = [[], [1.0], [NAN], [2.0, 1.0], [1.0, 1.0], [0.0, -0.0], [-0.0, 0.0], [INF, -INF, 0.0],
+             [3.0, NAN, 1.0, NAN, 2.0], [NAN, NAN, NAN], [T.qnan_neg, 1.0, T.snan, -1.0], [5.0] * 7]
+    base = [4.0, 1.0, 3.0, 1.0, 5.0, 2.0, 2.0]
+    for k in range(len(base) + 1):
+        cases.append(base[:k] + [NAN] + base[k:])
+    pool = [0.0, -0.0, 1.0, -1.0, 0.5, INF, -INF, NAN, T.snan, T.qnan_neg, 1e-300, 2.0, 2.0]
+    for _ in range(150):
+        n = rng.int(2, 64)
+        cases.append([rng.pick(pool) if rng.unit() < 0.35 else float(rng.int(-5, 5)) if rng.unit() < 0.5
+                      else rng.uniform(-10.0, 10.0) for _ in range(n)])
+    for keys in cases:
+        for desc in (1, 0):
+            order = sort_stable(keys, desc == 1)
+            m.row("sort_stable", "A", [g.v(len(keys))] + [T.tok(x) for x in keys] + [g.i(desc)],
+                  [g.v(len(order))] + [g.i(i) for i in order],
+                  "stable, NaN keys last (ADR 009 row 14)" + (", descending" if desc else ", ascending"))
     return m
 
 
@@ -2168,7 +2218,7 @@ def logging_rows():
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
-           ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows)]
+           ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

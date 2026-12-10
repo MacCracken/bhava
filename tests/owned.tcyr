@@ -1,0 +1,162 @@
+# bhava — src/owned.cyr: record arrays, name arenas, the scratch pool and the stable sort
+# Stdlib auto-included via cyrius.cyml
+#
+# tests/golden/owned.tsv holds the sort's order over its grid (NaN keys at every position, both directions). This suite
+# holds the storage's promises, through the allocation hook: growth that fails leaves the array as it was, an arena and
+# the pool give every block back, and the sort's out-of-memory path leaves the indices untouched.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+
+# A record array grows, keeps its records through growth, refuses a growth the freelist refuses with *a unchanged, and
+# frees everything at drop.
+fn owned_array(): i64 {
+    test_group("owned: record arrays");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var a: BhvArray;
+    _bhv_arr_init(&a, 16);
+    var rec[16];
+    var k = 0;
+    var bad = 0;
+    while (k < 100) {
+        store64(&rec, k);
+        store64(&rec + 8, 0 - k);
+        if (_bhv_arr_push(&a, &rec) != BHV_ERR_NONE) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "100 pushes");
+    assert_eq(a.len, 100, "100 records");
+    assert_eq(load64(_bhv_arr_at(&a, 63) + 8), 0 - 63, "a record kept through growth");
+    var cap = a.cap;
+    var data = a.data;
+    _bhv_alloc_fail_at(1, 1);
+    var e = _bhv_arr_reserve(&a, cap + 1);
+    _bhv_alloc_disarm();
+    assert_eq(e, BHV_ERR_OUT_OF_MEMORY, "a refused growth");
+    assert_eq(a.cap == cap && a.data == data && a.len == 100, 1, "*a unchanged");
+    _bhv_arr_drop(&a);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# An arena copies names that never move, gives a long name a chunk of its own, and frees every chunk at drop.
+fn owned_arena(): i64 {
+    test_group("owned: name arenas");
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var ar: BhvArena;
+    _bhv_arena_init(&ar);
+    var p = _bhv_arena_copy(&ar, "joy", 3);
+    var q = _bhv_arena_copy(&ar, "trust", 5);
+    assert_eq(memeq(p, "joy", 3) == 1 && memeq(q, "trust", 5) == 1, 1, "two names");
+    var big = fl_alloc(5000);
+    memset(big, 65, 5000);
+    var r = _bhv_arena_copy(&ar, big, 5000);
+    assert_eq(r != 0 && load8(r + 4999) == 65, 1, "a name past a chunk");
+    assert_eq(memeq(p, "joy", 3), 1, "the first name did not move");
+    assert_eq(_bhv_arena_copy(&ar, "x", 0) != 0, 1, "an empty name has an address");
+    _bhv_arena_drop(&ar);
+    fl_free(big);
+    assert_eq(_bhv_alloc_live, before, "every chunk given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# The stable sort by name: 2.1.0's descending sites, an ascending one, ±0 ties and NaN keys last.
+fn owned_sort(): i64 {
+    test_group("owned: the stable sort");
+    var keys: f64[6];
+    var idx: i64[6];
+    keys[0] = 0.5;
+    keys[1] = BHV64_CORE_NAN;
+    keys[2] = 0.9;
+    keys[3] = 0.5;
+    keys[4] = -0.0;
+    keys[5] = 0.0;
+    var k = 0;
+    while (k < 6) {
+        idx[k] = k;
+        k = k + 1;
+    }
+    assert_eq(_bhv_sort_stable(&idx, 6, &keys, 1), BHV_ERR_NONE, "descending");
+    var want_desc = "\x02\x00\x03\x04\x05\x01";
+    var bad = 0;
+    k = 0;
+    while (k < 6) {
+        if (idx[k] != load8(want_desc + k)) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "0.9, 0.5, 0.5, -0, +0 (ties in order), NaN last");
+    k = 0;
+    while (k < 6) {
+        idx[k] = k;
+        k = k + 1;
+    }
+    assert_eq(_bhv_sort_stable(&idx, 6, &keys, 0), BHV_ERR_NONE, "ascending");
+    var want_asc = "\x04\x05\x00\x03\x02\x01";
+    bad = 0;
+    k = 0;
+    while (k < 6) {
+        if (idx[k] != load8(want_asc + k)) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "-0, +0, 0.5, 0.5, 0.9, NaN last again");
+    assert_eq(_bhv_scratch_claimed(), 0, "the merge buffer given back");
+    return 0;
+}
+
+# The sort's out-of-memory path: a merge buffer that cannot be had leaves the indices as they were.
+fn owned_sort_oom(): i64 {
+    test_group("owned: the sort out of memory");
+    var keys: f64[40];
+    var idx: i64[40];
+    var k = 0;
+    while (k < 40) {
+        keys[k] = f64_from(40 - k);
+        idx[k] = k;
+        k = k + 1;
+    }
+    _bhv_alloc_fail_at(1, 1);
+    var e = _bhv_sort_stable(&idx, 40, &keys, 0);
+    var fired = _bhv_alloc_disarm();
+    _bhv_alloc_track(0);
+    if (fired == 1) {
+        assert_eq(e, BHV_ERR_OUT_OF_MEMORY, "BHV_ERR_OUT_OF_MEMORY");
+        var same = 1;
+        k = 0;
+        while (k < 40) {
+            if (idx[k] != k) { same = 0; }
+            k = k + 1;
+        }
+        assert_eq(same, 1, "idx untouched");
+    } else {
+        assert_eq(e, BHV_ERR_NONE, "a pool slot already big enough needs no allocation");
+    }
+    assert_eq(_bhv_scratch_claimed(), 0, "no slot left claimed");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    owned_array();
+    owned_arena();
+    owned_sort_oom();
+    owned_sort();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

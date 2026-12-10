@@ -482,6 +482,8 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | `time/write` | 253 | chrono's RFC 3339 text of an instant with nanoseconds (M1b part 2) |
 | `time/read` | 418 | the same text read back |
 | `time/sub_micros` | 34 | `(now - then).num_microseconds()`, `apply_decay`'s step |
+| `owned/sort_64` | 4,035 | `_bhv_sort_stable` of 64 keys with ties and a NaN, descending (M1b part 4) |
+| `owned/push_1000` | 77,219 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
 
 *M1b part 1 (2026-12-10): reading Final_Sigma's context only in a text that holds a Σ took `text/to_lowercase_64` from
 8,540 to 3,306 ns (−61%), interleaved A/B over three rounds; the Σ text stayed at 8,564 → 8,582 ns.*
