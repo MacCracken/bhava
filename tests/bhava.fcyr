@@ -7,7 +7,8 @@
 # UTF-8 decoder and `str::to_lowercase` over arbitrary bytes; M1b part 2: the RFC 3339 reader, whose every accepted
 # input must be an instant chrono can hold that writes and reads back to itself; M1b part 3: the JSON readers (a
 # struct, a transparent newtype, the i32 reader), which must answer Ok or Err(BHV_ERR_DESERIALIZE), leave *out as it
-# was on an Err and keep no block. Markdown joins at M2, sentiment text at M4 and the store at M9.
+# was on an Err and keep no block. M2 part 1: the unit-variant and TraitValue readers, under the same rules. Markdown
+# joins at M2, sentiment text at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -24,6 +25,9 @@ include "src/owned.cyr"
 include "src/json.cyr"
 include "src/types.cyr"
 include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
@@ -32,6 +36,7 @@ var _fz_out: u8[96];
 var _fz_in: u8[320];
 var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\02015-06-30T23:59:60.5+01:30\0";
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
+var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -137,14 +142,31 @@ fn fuzz_main(data, len): i64 {
     var iw[8];
     var t3, v3 = _bhv_i32_from_json(data, len, &iw);
     if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var tv: BhvTraitValue;
+    tv.trait_name = 99;
+    tv.level = 98;
+    var t4, v4 = bhv_trait_value_from_json(data, len, &tv);
+    if (is_ok(t4) == 0) {
+        if (v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (tv.trait_name != 99 || tv.level != 98) { fz_fail("a refused read changed *out"); }
+    } elif (bhv_trait_kind_str(tv.trait_name) == 0 || bhv_trait_level_str(tv.level) == 0) {
+        fz_fail("an accepted TraitValue holds no member");
+    }
+    var t5, v5 = bhv_trait_kind_from_json(data, len);
+    if (is_ok(t5) == 0 && v5 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t5) == 1 && bhv_trait_kind_str(v5) == 0) { fz_fail("an accepted TraitKind is no member"); }
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     return 0;
 }
 
-# Copies seed k (of the two NUL-separated lists: 4 in _fz_seeds, then 9 in _fz_seeds2) into _fz_in; returns its length.
+# Copies seed k (of the three NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, then 2 in _fz_seeds3) into
+# _fz_in; returns its length.
 fn fz_seed(k): i64 {
     var p = _fz_seeds;
-    if (k >= 4) {
+    if (k >= 13) {
+        p = _fz_seeds3;
+        k = k - 13;
+    } elif (k >= 4) {
         p = _fz_seeds2;
         k = k - 4;
     }
@@ -173,7 +195,7 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(13));
+            n = fz_seed(fz_below(15));
             var edits = 1 + fz_below(4);
             while (edits > 0) {
                 var op = fz_below(5);

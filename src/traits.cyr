@@ -1,0 +1,27 @@
+# traits.cyr — 2.1.0's traits (M2): TraitLevel's float methods (part 1). The f32 tier, written by hand; its f64 twin is
+# scripts/gen_f64.py's (M12). The enums, their codecs and integer methods, TraitValue and the descriptions are the
+# shared src/traits_shared.cyr, on src/traits_data.cyr's generated tables.
+
+# ── TraitLevel ──
+
+# Rust's `level.normalized()` (traits/kind.rs:230): its `numeric()`, converted exactly, halved: -1.0, -0.5, 0.0, 0.5
+# or 1.0 (0.0 for a value that is no member). Returns the bits.
+#must_use
+fn bhv_trait_level_normalized(level): i64 {  # f32
+    var n: f32 = _bhv_of_int(bhv_trait_level_numeric(level));
+    var r: f32 = n / f32_from(2.0);
+    return r;
+}
+
+# Rust's `TraitLevel::from_normalized(v)` (traits/kind.rs:236): `(v * 2.0).round() as i8`, clamped to -2 ..= 2, as
+# its level. So the nearest level, a tie (±0.25, ±0.75) going away from Balanced; every v past ±1.25 and ±∞ the end
+# level (`as i8` saturates); NaN Balanced (`as i8` gives 0).
+#must_use
+fn bhv_trait_level_from_normalized(v: f32): i64 {
+    var d: f32 = v * f32_from(2.0);
+    var r: f32 = _bhv_round(d);
+    var n = _bhv_to_i8(r);
+    if (n < 0 - 2) { n = 0 - 2; }
+    if (n > 2) { n = 2; }
+    return _bhv_trait_level_of(n);
+}

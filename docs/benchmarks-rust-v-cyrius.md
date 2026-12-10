@@ -121,9 +121,14 @@ glibc's `exp`, which is not correctly rounded (ADR 010).*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `traits/behavior_lookup` | 2.16 | — | — |
-| `traits/level_name` | 3.82 | — | — |
-| `traits/level_from_numeric` | 11.2 | — | — |
+| `traits/behavior_lookup` | 2.16 | 6 | — |
+| `traits/level_name` | 3.82 | 6 | — |
+| `traits/level_from_numeric` | 11.2 | 6 | — |
+
+*M2 part 1 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF, loop floor 2 ns. The two lookups
+read tables of C strings filled once at start (10 and 13 ns through the generated 75-arm `match`, a compare chain);
+`from_numeric`'s Ok path is one addition (10 ns through a second call). The rest of Rust's gap is the call itself,
+which criterion's inlined closure does not pay.*
 
 ## personality (9)
 

@@ -83,6 +83,14 @@ fn _bhv_sb_uint(sb, n): i64 {
     return w;
 }
 
+# Appends Rust's `{}` of a signed integer (an i8 … i64; core/src/fmt/num.rs): `-` before a negative one's magnitude,
+# then its decimal digits. i64::MIN's magnitude, 2^63, is read unsigned. Returns the text's length.
+fn _bhv_sb_int(sb, n): i64 {
+    if (n >= 0) { return _bhv_sb_uint(sb, n); }
+    var w = _bhv_sb_byte(sb, 45);
+    return w + _bhv_sb_uint(sb, 0 - n);
+}
+
 # Appends Rust's `{}` of a String: the `len` bytes at p as they are (a null p or a negative len is the empty text).
 # A Rust String is UTF-8 by type; how ill-formed bytes are read is ADR 009 row 15's, decided at M1b. Returns the
 # text's length.

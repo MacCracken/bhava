@@ -1,0 +1,426 @@
+# traits_shared.cyr — the precision-free part of 2.1.0's traits/kind.rs (M2 part 1): TraitKind, TraitGroup and
+# TraitLevel, their Display and JSON, their integer methods, and TraitValue. Shared by both precision tiers, never
+# transformed (ADR 012 Decision 5); TraitLevel's two float methods are src/traits.cyr's. traits/descriptions.rs's
+# tables are src/traits_data.cyr, generated.
+#
+# Each enum is its integer members (ADR 009 row 7), numbered in declaration order, which is each `ALL` slice's order:
+# TraitKind's `index()` is its member, so `TraitKind::ALL` is 0 .. BHV_TRAITS_KIND_TRAIT_KIND_COUNT - 1 and
+# `TraitGroup::ALL` is 0 .. BHV_TRAIT_GROUP_COUNT - 1. TraitLevel's member is its `numeric()` + 2, so its order is
+# Rust's derived `Ord`. A method given a value that is no member answers as its doc says, never aborting.
+#
+# A unit variant's JSON is its Rust name in quotes, read as `"Name"` or `{"Name":null}` (ADR 011 Decision 3).
+
+enum BhvTraitKind {
+    # Communication
+    BHV_TRAIT_KIND_FORMALITY = 0;
+    BHV_TRAIT_KIND_HUMOR = 1;
+    BHV_TRAIT_KIND_VERBOSITY = 2;
+    BHV_TRAIT_KIND_DIRECTNESS = 3;
+    # Emotional
+    BHV_TRAIT_KIND_WARMTH = 4;
+    BHV_TRAIT_KIND_EMPATHY = 5;
+    BHV_TRAIT_KIND_PATIENCE = 6;
+    # Cognitive
+    BHV_TRAIT_KIND_CONFIDENCE = 7;
+    BHV_TRAIT_KIND_CREATIVITY = 8;
+    BHV_TRAIT_KIND_RISK_TOLERANCE = 9;
+    BHV_TRAIT_KIND_CURIOSITY = 10;
+    BHV_TRAIT_KIND_SKEPTICISM = 11;
+    # Professional
+    BHV_TRAIT_KIND_AUTONOMY = 12;
+    BHV_TRAIT_KIND_PEDAGOGY = 13;
+    BHV_TRAIT_KIND_PRECISION = 14;
+}
+
+enum BhvTraitGroup {
+    BHV_TRAIT_GROUP_SOCIAL = 0;
+    BHV_TRAIT_GROUP_COGNITIVE = 1;
+    BHV_TRAIT_GROUP_BEHAVIORAL = 2;
+    BHV_TRAIT_GROUP_PROFESSIONAL = 3;
+}
+
+enum BhvTraitLevel {
+    BHV_TRAIT_LEVEL_LOWEST = 0;
+    BHV_TRAIT_LEVEL_LOW = 1;
+    BHV_TRAIT_LEVEL_BALANCED = 2;
+    BHV_TRAIT_LEVEL_HIGH = 3;
+    BHV_TRAIT_LEVEL_HIGHEST = 4;
+}
+
+# The number of TraitGroup members, `TraitGroup::ALL.len()`.
+const BHV_TRAIT_GROUP_COUNT = 4;
+# The number of TraitLevel members, `kind.levels().len()`.
+const BHV_TRAIT_LEVEL_COUNT = 5;
+
+# TraitValue (traits/kind.rs:7): a trait and its level, both members.
+struct BhvTraitValue {
+    trait_name: i64;
+    level: i64;
+}
+
+# The variants' Rust names, NUL-separated in declaration order: their JSON (serde's derive writes the name). The
+# list is one literal past 120 columns, so lint passes over its line (`#skip-lint`): a Cyrius literal cannot be split,
+# since a backslash before the newline keeps the newline (probed at 6.7.18).
+const _BHV_TRAIT_KIND_NAMES = "Formality\0Humor\0Verbosity\0Directness\0Warmth\0Empathy\0Patience\0Confidence\0Creativity\0RiskTolerance\0Curiosity\0Skepticism\0Autonomy\0Pedagogy\0Precision\0";  #skip-lint
+
+#must_use
+fn _bhv_trait_kind_names(): i64 {
+    return _BHV_TRAIT_KIND_NAMES;
+}
+
+#must_use
+fn _bhv_trait_group_names(): i64 {
+    return "Social\0Cognitive\0Behavioral\0Professional\0";
+}
+
+#must_use
+fn _bhv_trait_level_names(): i64 {
+    return "Lowest\0Low\0Balanced\0High\0Highest\0";
+}
+
+# ── TraitKind ──
+
+# Rust's `kind.index()` (traits/kind.rs:63): its position in `TraitKind::ALL`, which is its member.
+#must_use
+fn bhv_trait_kind_index(kind): i64 {
+    return kind;
+}
+
+# Rust's `kind.default_level()` (traits/kind.rs:85): Balanced, for every kind.
+#must_use
+fn bhv_trait_kind_default_level(kind): i64 {
+    return BHV_TRAIT_LEVEL_BALANCED;
+}
+
+# Rust's `kind.levels()` (traits/kind.rs:91): the five levels, Lowest to Highest, the same for every kind, written to
+# out (room for BHV_TRAIT_LEVEL_COUNT words). Returns their number.
+fn bhv_trait_kind_levels(kind, out: *i64): i64 {
+    var k = 0;
+    while (k < BHV_TRAIT_LEVEL_COUNT) {
+        out[k] = BHV_TRAIT_LEVEL_LOWEST + k;
+        k = k + 1;
+    }
+    return BHV_TRAIT_LEVEL_COUNT;
+}
+
+# Rust's `kind.group()` (traits/kind.rs:104): the group the kind belongs to; -1 for a value that is no member.
+#must_use
+fn bhv_trait_kind_group(kind): i64 {
+    match kind {
+        BHV_TRAIT_KIND_WARMTH => { return BHV_TRAIT_GROUP_SOCIAL; }
+        BHV_TRAIT_KIND_EMPATHY => { return BHV_TRAIT_GROUP_SOCIAL; }
+        BHV_TRAIT_KIND_HUMOR => { return BHV_TRAIT_GROUP_SOCIAL; }
+        BHV_TRAIT_KIND_PATIENCE => { return BHV_TRAIT_GROUP_SOCIAL; }
+        BHV_TRAIT_KIND_CURIOSITY => { return BHV_TRAIT_GROUP_COGNITIVE; }
+        BHV_TRAIT_KIND_CREATIVITY => { return BHV_TRAIT_GROUP_COGNITIVE; }
+        BHV_TRAIT_KIND_CONFIDENCE => { return BHV_TRAIT_GROUP_COGNITIVE; }
+        BHV_TRAIT_KIND_SKEPTICISM => { return BHV_TRAIT_GROUP_COGNITIVE; }
+        BHV_TRAIT_KIND_FORMALITY => { return BHV_TRAIT_GROUP_BEHAVIORAL; }
+        BHV_TRAIT_KIND_VERBOSITY => { return BHV_TRAIT_GROUP_BEHAVIORAL; }
+        BHV_TRAIT_KIND_DIRECTNESS => { return BHV_TRAIT_GROUP_BEHAVIORAL; }
+        BHV_TRAIT_KIND_RISK_TOLERANCE => { return BHV_TRAIT_GROUP_BEHAVIORAL; }
+        BHV_TRAIT_KIND_AUTONOMY => { return BHV_TRAIT_GROUP_PROFESSIONAL; }
+        BHV_TRAIT_KIND_PEDAGOGY => { return BHV_TRAIT_GROUP_PROFESSIONAL; }
+        BHV_TRAIT_KIND_PRECISION => { return BHV_TRAIT_GROUP_PROFESSIONAL; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# Rust's Display of a TraitKind (traits/kind.rs:185, `kind.to_string()`): its snake-case name, as a C string; 0 for a
+# value that is no member.
+#must_use
+fn bhv_trait_kind_str(kind): i64 {
+    match kind {
+        BHV_TRAIT_KIND_FORMALITY => { return "formality"; }
+        BHV_TRAIT_KIND_HUMOR => { return "humor"; }
+        BHV_TRAIT_KIND_VERBOSITY => { return "verbosity"; }
+        BHV_TRAIT_KIND_DIRECTNESS => { return "directness"; }
+        BHV_TRAIT_KIND_WARMTH => { return "warmth"; }
+        BHV_TRAIT_KIND_EMPATHY => { return "empathy"; }
+        BHV_TRAIT_KIND_PATIENCE => { return "patience"; }
+        BHV_TRAIT_KIND_CONFIDENCE => { return "confidence"; }
+        BHV_TRAIT_KIND_CREATIVITY => { return "creativity"; }
+        BHV_TRAIT_KIND_RISK_TOLERANCE => { return "risk_tolerance"; }
+        BHV_TRAIT_KIND_CURIOSITY => { return "curiosity"; }
+        BHV_TRAIT_KIND_SKEPTICISM => { return "skepticism"; }
+        BHV_TRAIT_KIND_AUTONOMY => { return "autonomy"; }
+        BHV_TRAIT_KIND_PEDAGOGY => { return "pedagogy"; }
+        BHV_TRAIT_KIND_PRECISION => { return "precision"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a TraitKind to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_trait_kind_display(sb, kind): i64 {
+    var s = bhv_trait_kind_str(kind);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_trait_kind_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&kind)`: `"Name"`. Appends to builder sb; returns the length, or -1, writing nothing,
+# for no member.
+fn bhv_trait_kind_to_json(sb, kind): i64 {
+    return _bhv_jw_variant(sb, _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, kind);
+}
+
+# Rust's `serde_json::from_str::<TraitKind>(text)`: Ok(the member) for `"Name"` or `{"Name":null}`;
+# Err(BHV_ERR_DESERIALIZE) for anything else, Err(BHV_ERR_OUT_OF_MEMORY) when the tree can't be had.
+fn bhv_trait_kind_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+}
+
+# ── TraitGroup ──
+
+# Rust's `group.traits()` (traits/kind.rs:149): the group's kinds in the source's order, written to out (room for 4
+# words). Returns their number: 4, 3 for Professional, 0 for a value that is no member.
+fn bhv_trait_group_traits(group, out: *i64): i64 {
+    match group {
+        BHV_TRAIT_GROUP_SOCIAL => {
+            out[0] = BHV_TRAIT_KIND_WARMTH;
+            out[1] = BHV_TRAIT_KIND_EMPATHY;
+            out[2] = BHV_TRAIT_KIND_HUMOR;
+            out[3] = BHV_TRAIT_KIND_PATIENCE;
+            return 4;
+        }
+        BHV_TRAIT_GROUP_COGNITIVE => {
+            out[0] = BHV_TRAIT_KIND_CURIOSITY;
+            out[1] = BHV_TRAIT_KIND_CREATIVITY;
+            out[2] = BHV_TRAIT_KIND_CONFIDENCE;
+            out[3] = BHV_TRAIT_KIND_SKEPTICISM;
+            return 4;
+        }
+        BHV_TRAIT_GROUP_BEHAVIORAL => {
+            out[0] = BHV_TRAIT_KIND_FORMALITY;
+            out[1] = BHV_TRAIT_KIND_VERBOSITY;
+            out[2] = BHV_TRAIT_KIND_DIRECTNESS;
+            out[3] = BHV_TRAIT_KIND_RISK_TOLERANCE;
+            return 4;
+        }
+        BHV_TRAIT_GROUP_PROFESSIONAL => {
+            out[0] = BHV_TRAIT_KIND_AUTONOMY;
+            out[1] = BHV_TRAIT_KIND_PEDAGOGY;
+            out[2] = BHV_TRAIT_KIND_PRECISION;
+            return 3;
+        }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Rust's Display of a TraitGroup (traits/kind.rs:178) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_trait_group_str(group): i64 {
+    match group {
+        BHV_TRAIT_GROUP_SOCIAL => { return "social"; }
+        BHV_TRAIT_GROUP_COGNITIVE => { return "cognitive"; }
+        BHV_TRAIT_GROUP_BEHAVIORAL => { return "behavioral"; }
+        BHV_TRAIT_GROUP_PROFESSIONAL => { return "professional"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a TraitGroup to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_trait_group_display(sb, group): i64 {
+    var s = bhv_trait_group_str(group);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_trait_group_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&group)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_trait_group_to_json(sb, group): i64 {
+    return _bhv_jw_variant(sb, _bhv_trait_group_names(), BHV_TRAIT_GROUP_COUNT, group);
+}
+
+# Rust's `serde_json::from_str::<TraitGroup>(text)`: as bhv_trait_kind_from_json, over the group's names.
+fn bhv_trait_group_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_trait_group_names(), BHV_TRAIT_GROUP_COUNT);
+}
+
+# ── TraitLevel ──
+
+# Rust's `level.numeric()` (traits/kind.rs:217): -2 (Lowest) to 2 (Highest); 0 for a value that is no member.
+#must_use
+fn bhv_trait_level_numeric(level): i64 {
+    if (level < BHV_TRAIT_LEVEL_LOWEST || level > BHV_TRAIT_LEVEL_HIGHEST) { return 0; }
+    return level - BHV_TRAIT_LEVEL_BALANCED;
+}
+
+# The match of `from_normalized` (traits/kind.rs:238): n's level for n in -2 ..= 2, Highest for any other n (its `_`
+# arm, which the clamp before it leaves only 2).
+#must_use
+fn _bhv_trait_level_of(n): i64 {
+    if (n == 0 - 2) { return BHV_TRAIT_LEVEL_LOWEST; }
+    if (n == 0 - 1) { return BHV_TRAIT_LEVEL_LOW; }
+    if (n == 0) { return BHV_TRAIT_LEVEL_BALANCED; }
+    if (n == 1) { return BHV_TRAIT_LEVEL_HIGH; }
+    return BHV_TRAIT_LEVEL_HIGHEST;
+}
+
+# Rust's `TraitLevel::from_numeric(n)` (traits/kind.rs:251): Ok(n's level) for n in -2 ..= 2. Any other n is
+# Err(BHV_ERR_INVALID_CONFIG), and when err is no null pointer *err is filled with InvalidConfig, its reason
+# `trait level must be -2..=2, got {n}` appended to builder sb as far as it fits (the record borrows those bytes: sb's
+# buffer must outlive it; a null sb leaves the reason empty). n is Rust's i8; a wider integer is refused the same way,
+# printed as it is.
+fn bhv_trait_level_from_numeric(n, err: *BhvError, sb): Result {
+    # A level's member is its numeric() + 2.
+    if (n >= 0 - 2 && n <= 2) { return Ok(n + BHV_TRAIT_LEVEL_BALANCED); }
+    if (err != 0) {
+        if (sb == 0) {
+            bhv_error_text(err, BHV_ERR_INVALID_CONFIG, 0, 0);
+        } else {
+            var at = bhv_sb_len(sb);
+            _bhv_sb_cstr(sb, "trait level must be -2..=2, got ");
+            _bhv_sb_int(sb, n);
+            bhv_error_text(err, BHV_ERR_INVALID_CONFIG, load64(sb) + at, bhv_sb_len(sb) - at);
+        }
+    }
+    return Err(BHV_ERR_INVALID_CONFIG);
+}
+
+# Rust's Display of a TraitLevel (traits/kind.rs:265) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_trait_level_str(level): i64 {
+    match level {
+        BHV_TRAIT_LEVEL_LOWEST => { return "lowest"; }
+        BHV_TRAIT_LEVEL_LOW => { return "low"; }
+        BHV_TRAIT_LEVEL_BALANCED => { return "balanced"; }
+        BHV_TRAIT_LEVEL_HIGH => { return "high"; }
+        BHV_TRAIT_LEVEL_HIGHEST => { return "highest"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a TraitLevel to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_trait_level_display(sb, level): i64 {
+    var s = bhv_trait_level_str(level);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_trait_level_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's derived `a.cmp(&b)` (`Ord`, declaration order: Lowest < … < Highest): -1, 0 or 1.
+#must_use
+fn bhv_trait_level_cmp(a, b): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&level)`: `"Name"`. Returns the length, or -1, writing nothing, for no member.
+fn bhv_trait_level_to_json(sb, level): i64 {
+    return _bhv_jw_variant(sb, _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, level);
+}
+
+# Rust's `serde_json::from_str::<TraitLevel>(text)`: as bhv_trait_kind_from_json, over the level's names.
+fn bhv_trait_level_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT);
+}
+
+# ── descriptions (traits/descriptions.rs, on src/traits_data.cyr's tables) ──
+
+# The two tables as arrays of C strings, indexed by kind × 5 + level, so a lookup is one load: src/traits_data.cyr's
+# matches compile to a compare chain (13 ns for Warmth/Highest, 2.1.0's 3.82). Filled once, before the program's first
+# statement runs, by _bhv_traits_tables_ready's initializer; never written again.
+var _bhv_traits_name_tab: i64[_BHV_TRAITS_PAIRS];
+var _bhv_traits_behavior_tab: i64[_BHV_TRAITS_PAIRS];
+
+# Fills the two tables from src/traits_data.cyr. Returns 1.
+fn _bhv_traits_fill_tables(): i64 {
+    var k = 0;
+    while (k < _BHV_TRAITS_PAIRS) {
+        _bhv_traits_name_tab[k] = _bhv_traits_level_name_at(k);
+        _bhv_traits_behavior_tab[k] = _bhv_traits_behavior_at(k);
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_traits_tables_ready = _bhv_traits_fill_tables();
+
+# Rust's `trait_level_name(kind, level)` (traits/descriptions.rs:5): the level's name on the kind's spectrum
+# ("deadpan" … "comedic" for Humor), as a C string; the empty text for a pair that is no member's.
+#must_use
+fn bhv_trait_level_name(kind, level): i64 {
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return ""; }
+    if (level < BHV_TRAIT_LEVEL_LOWEST || level > BHV_TRAIT_LEVEL_HIGHEST) { return ""; }
+    return _bhv_traits_name_tab[kind * BHV_TRAIT_LEVEL_COUNT + level];
+}
+
+# Rust's `trait_behavior(kind, level)` (traits/descriptions.rs:103): the behavioral instruction for the kind at the
+# level, as a C string, or 0 (Rust's None) for Balanced, which needs none, and for a pair that is no member's.
+#must_use
+fn bhv_trait_behavior(kind, level): i64 {
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return 0; }
+    if (level < BHV_TRAIT_LEVEL_LOWEST || level > BHV_TRAIT_LEVEL_HIGHEST) { return 0; }
+    return _bhv_traits_behavior_tab[kind * BHV_TRAIT_LEVEL_COUNT + level];
+}
+
+# ── TraitValue ──
+
+# Rust's derived `a == b`: both fields equal. 1 or 0.
+#must_use
+fn bhv_trait_value_eq(a: *BhvTraitValue, b: *BhvTraitValue): i64 {
+    if (a.trait_name == b.trait_name && a.level == b.level) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&v)`: `{"trait_name":"Warmth","level":"High"}`. Appends to builder sb as far as it
+# allows; returns the whole length, or -1, writing nothing, when a field is no member.
+fn bhv_trait_value_to_json(sb, p: *BhvTraitValue): i64 {
+    if (bhv_trait_kind_str(p.trait_name) == 0 || bhv_trait_level_str(p.level) == 0) { return 0 - 1; }
+    var w = _bhv_sb_byte(sb, 123);
+    w = w + _bhv_jw_key(sb, "trait_name", 1);
+    w = w + bhv_trait_kind_to_json(sb, p.trait_name);
+    w = w + _bhv_jw_key(sb, "level", 0);
+    w = w + bhv_trait_level_to_json(sb, p.level);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<TraitValue>(text)`: the struct as serde's derive reads it (by name in any order,
+# unknown fields skipped, both required and none repeated, or the array `[trait_name, level]`), each field a unit
+# variant. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY), *out untouched.
+fn bhv_trait_value_from_json(text, len, out: *BhvTraitValue): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var kind[8];
+    var level[8];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "trait_name\0level\0", 2, &slots) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_unit(load64(&slots), _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, &kind) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } elif (_bhv_jr_unit(load64(&slots + 8), _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, &level) == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    out.trait_name = load64(&kind);
+    out.level = load64(&level);
+    return Ok(0);
+}

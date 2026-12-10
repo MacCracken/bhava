@@ -1,0 +1,84 @@
+# bhava — src/traits_shared.cyr's benchmarks: the twins of 2.1.0's `traits` group (benches/benchmarks.rs:5)
+# Stdlib auto-included via cyrius.cyml
+#
+# Each twin times what Rust's closure times, over 10^6 calls: `trait_behavior(black_box(Humor), black_box(Highest))`,
+# `trait_level_name(black_box(Warmth), black_box(Highest))` and `TraitLevel::from_numeric(black_box(1))`. The inputs
+# are read from globals each call, as black_box hides them from the optimizer; docs/benchmarks-rust-v-cyrius.md holds
+# 2.1.0's recorded times beside these.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/error.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+
+var _tb_kind = 1;
+var _tb_kind2 = 4;
+var _tb_level = 4;
+var _tb_num = 1;
+var _tb_sink = 0;
+
+# traits/behavior_lookup: `trait_behavior(black_box(TraitKind::Humor), black_box(TraitLevel::Highest))`.
+fn bench_behavior_lookup(n: i64): i64 {
+    var b = bench_new("traits/behavior_lookup");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _tb_sink = bhv_trait_behavior(_tb_kind, _tb_level);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# traits/level_name: `trait_level_name(black_box(TraitKind::Warmth), black_box(TraitLevel::Highest))`.
+fn bench_level_name(n: i64): i64 {
+    var b = bench_new("traits/level_name");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _tb_sink = bhv_trait_level_name(_tb_kind2, _tb_level);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# traits/level_from_numeric: `TraitLevel::from_numeric(black_box(1))` (Ok(High): no error record).
+fn bench_level_from_numeric(n: i64): i64 {
+    var b = bench_new("traits/level_from_numeric");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        var t, v = bhv_trait_level_from_numeric(_tb_num, 0, 0);
+        _tb_sink = v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the three twins.
+fn main(): i64 {
+    alloc_init();
+    var n = 1000000;
+    bench_behavior_lookup(n);
+    bench_level_name(n);
+    bench_level_from_numeric(n);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

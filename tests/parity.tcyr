@@ -49,6 +49,10 @@
 # - `json` rows: src/json.cyr's writers and readers and M1a's codecs, against json_ref.py and gen.py's models of the
 #   nearest-value reading and serde's struct rules at bayan 1.11.1 (ADR 011);
 # - `owned` rows: _bhv_sort_stable's order (stable, NaN keys last: ADR 009 row 14), against gen.py's model.
+# At M2:
+# - `traits` rows: src/traits_shared.cyr's enums (members, Display, JSON both ways), TraitValue's codecs and the
+#   descriptions (src/traits_data.cyr), and src/traits.cyr's `normalized` / `from_normalized`, class A, against
+#   gen.py's model on the spec's recorded facts.
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -67,6 +71,9 @@ include "src/owned.cyr"
 include "src/json.cyr"
 include "src/types.cyr"
 include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
 include "tests/parity_core.cyr"
 include "tests/parity_const.cyr"
 
@@ -808,6 +815,182 @@ fn _par_owned(fp, fl): i64 {
     return 1;
 }
 
+# ── traits rows (M2) ─────────────────────────────────────────────────────────────────
+
+# A row's kinds or levels (TraitKind::levels, TraitGroup::traits).
+var _par_tr: i64[8];
+
+# Appends an enum result `e:<prefix>.<Name>` to the got list, Name the k-th of the n NUL-separated names. 1; -1 when k
+# is no index.
+fn _par_got_variant(prefix, names, n, k): i64 {
+    var name = _bhv_name_at(names, n, k);
+    if (name == 0) { return 0 - 1; }
+    var pl = strlen(prefix);
+    var nl = strlen(name);
+    var out = alloc(pl + nl + 2);
+    memcpy(out, prefix, pl);
+    store8(out + pl, 46);
+    memcpy(out + pl + 1, name, nl);
+    store8(out + pl + nl + 1, 0);
+    _par_got_e(out);
+    return 1;
+}
+
+# Appends the n members at _par_tr as a `v:n` sequence of `e:<prefix>.<Name>` results. 1; -1 when one is no member.
+fn _par_got_variants(prefix, names, count, n): i64 {
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        if (_par_got_variant(prefix, names, count, _par_tr[k]) < 0) { return 0 - 1; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# A unit enum's from_json row: the variant, or n: for a refusal.
+fn _par_unit_read(t, v, prefix, names, count): i64 {
+    var r = _par_json_verdict(t, v);
+    if (r == 1) { return _par_got_variant(prefix, names, count, v); }
+    if (r < 0) { return r; }
+    return 1;
+}
+
+# `traits` rows with one document: the readers.
+fn _par_traits_doc(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "TraitKind::from_json") == 1) {
+        var t1, v1 = bhv_trait_kind_from_json(text, n);
+        return _par_unit_read(t1, v1, "TraitKind", _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    }
+    if (_par_eq(fp, fl, "TraitGroup::from_json") == 1) {
+        var t2, v2 = bhv_trait_group_from_json(text, n);
+        return _par_unit_read(t2, v2, "TraitGroup", _bhv_trait_group_names(), BHV_TRAIT_GROUP_COUNT);
+    }
+    if (_par_eq(fp, fl, "TraitLevel::from_json") == 1) {
+        var t3, v3 = bhv_trait_level_from_json(text, n);
+        return _par_unit_read(t3, v3, "TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT);
+    }
+    if (_par_eq(fp, fl, "TraitValue::from_json") == 1) {
+        var tv: BhvTraitValue;
+        var t4, v4 = bhv_trait_value_from_json(text, n, &tv);
+        var r4 = _par_json_verdict(t4, v4);
+        if (r4 == 1) {
+            _par_got_variant("TraitKind", _bhv_trait_kind_names(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, tv.trait_name);
+            return _par_got_variant("TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, tv.level);
+        }
+        if (r4 < 0) { return r4; }
+        return 1;
+    }
+    return 0;
+}
+
+# `traits` rows with a (kind, level) or (level, level) pair.
+fn _par_traits_pair(fp, fl): i64 {
+    var a = _par_in(0);
+    var b = _par_in(1);
+    if (_par_eq(fp, fl, "trait_level_name") == 1) {
+        var nm = bhv_trait_level_name(a, b);
+        _par_got_text(nm, strlen(nm));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "trait_behavior") == 1) {
+        var bh = bhv_trait_behavior(a, b);
+        if (bh == 0) {
+            _par_got_none();
+        } else {
+            _par_got_text(bh, strlen(bh));
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitLevel::cmp") == 1) {
+        _par_got_i(bhv_trait_level_cmp(a, b));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitValue::to_json") == 1) {
+        var tv: BhvTraitValue;
+        tv.trait_name = a;
+        tv.level = b;
+        var sb = _par_tx();
+        return _par_got_sb(sb, bhv_trait_value_to_json(sb, &tv));
+    }
+    return 0;
+}
+
+# `traits` rows on one member: kinds, groups and levels.
+fn _par_traits_one(fp, fl): i64 {
+    var k = _par_in(0);
+    var sb = _par_tx();
+    var kn = _bhv_trait_kind_names();
+    var gn = _bhv_trait_group_names();
+    var ln = _bhv_trait_level_names();
+    var kc = BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
+    if (_par_eq(fp, fl, "TraitKind::index") == 1) {
+        _par_got_i(bhv_trait_kind_index(k));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitKind::group") == 1) {
+        return _par_got_variant("TraitGroup", gn, BHV_TRAIT_GROUP_COUNT, bhv_trait_kind_group(k));
+    }
+    if (_par_eq(fp, fl, "TraitKind::default_level") == 1) {
+        return _par_got_variant("TraitLevel", ln, BHV_TRAIT_LEVEL_COUNT, bhv_trait_kind_default_level(k));
+    }
+    if (_par_eq(fp, fl, "TraitKind::levels") == 1) {
+        var nl = bhv_trait_kind_levels(k, &_par_tr);
+        return _par_got_variants("TraitLevel", ln, BHV_TRAIT_LEVEL_COUNT, nl);
+    }
+    if (_par_eq(fp, fl, "TraitKind::to_string") == 1) { return _par_got_sb(sb, bhv_trait_kind_display(sb, k)); }
+    if (_par_eq(fp, fl, "TraitKind::to_json") == 1) { return _par_got_sb(sb, bhv_trait_kind_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "TraitGroup::traits") == 1) {
+        var nk = bhv_trait_group_traits(k, &_par_tr);
+        return _par_got_variants("TraitKind", kn, kc, nk);
+    }
+    if (_par_eq(fp, fl, "TraitGroup::to_string") == 1) { return _par_got_sb(sb, bhv_trait_group_display(sb, k)); }
+    if (_par_eq(fp, fl, "TraitGroup::to_json") == 1) { return _par_got_sb(sb, bhv_trait_group_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "TraitLevel::numeric") == 1) {
+        _par_got_i(bhv_trait_level_numeric(k));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitLevel::normalized") == 1) {
+        var x: f32 = bhv_trait_level_normalized(k);
+        _par_got_g(x);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitLevel::to_string") == 1) { return _par_got_sb(sb, bhv_trait_level_display(sb, k)); }
+    if (_par_eq(fp, fl, "TraitLevel::to_json") == 1) { return _par_got_sb(sb, bhv_trait_level_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "TraitLevel::from_numeric") == 1) {
+        var t, v = bhv_trait_level_from_numeric(k, 0, 0);
+        if (is_ok(t) == 1) { return _par_got_variant("TraitLevel", ln, BHV_TRAIT_LEVEL_COUNT, v); }
+        _par_got_err(v);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "TraitLevel::from_numeric::to_string") == 1) {
+        var e: BhvError;
+        var rhdr[24];
+        var rbuf[128];
+        var rsb = bhv_sb_on(&rhdr, &rbuf, 128);
+        var t2, v2 = bhv_trait_level_from_numeric(k, &e, rsb);
+        if (is_ok(t2) == 1) { return 0 - 1; }
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    return 0;
+}
+
+# `traits` rows: src/traits_shared.cyr and src/traits.cyr (M2).
+fn _par_traits(fp, fl): i64 {
+    if (_par_sig("g") == 1) {
+        if (_par_eq(fp, fl, "TraitLevel::from_normalized") == 0) { return 0; }
+        var x: f32 = _par_in(0);
+        var lv = bhv_trait_level_from_normalized(x);
+        return _par_got_variant("TraitLevel", _bhv_trait_level_names(), BHV_TRAIT_LEVEL_COUNT, lv);
+    }
+    if (_par_sig("s") == 1) { return _par_traits_doc(fp, fl); }
+    if (_par_sig("ii") == 1) { return _par_traits_pair(fp, fl); }
+    if (_par_sig("i") == 1) { return _par_traits_one(fp, fl); }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -832,6 +1015,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "time") == 1) { return _par_time(fp, fl); }
     if (_par_eq(mp, ml, "json") == 1) { return _par_json(fp, fl); }
     if (_par_eq(mp, ml, "owned") == 1) { return _par_owned(fp, fl); }
+    if (_par_eq(mp, ml, "traits") == 1) { return _par_traits(fp, fl); }
     return 0;
 }
 

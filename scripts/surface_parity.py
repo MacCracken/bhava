@@ -38,7 +38,7 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7).
-PORTED = ["error", "types", "curves", "macros"]
+PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -48,10 +48,17 @@ TYPES = {
     "ThresholdClassifier": ("BhvThresholdClassifier", "threshold_classifier"),
     "ExponentialDecay": ("BhvExponentialDecay", "exponential_decay"),
     "LogisticCurve": ("BhvLogisticCurve", "logistic_curve"),
+    "TraitValue": ("BhvTraitValue", "trait_value"),
+    "TraitKind": ("BhvTraitKind", "trait_kind"),
+    "TraitGroup": ("BhvTraitGroup", "trait_group"),
+    "TraitLevel": ("BhvTraitLevel", "trait_level"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
     "BhavaError": "BHV_ERR_",
+    "TraitKind": "BHV_TRAIT_KIND_",
+    "TraitGroup": "BHV_TRAIT_GROUP_",
+    "TraitLevel": "BHV_TRAIT_LEVEL_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -70,6 +77,10 @@ MAPPED = {
     # ExponentialDecay's function.
     ("curves", "DecayCurve"): ["fn bhv_exponential_decay_decay_factor"],
     ("curves", "decay_factor"): ["fn bhv_exponential_decay_decay_factor"],
+    # Each enum is its members numbered in `ALL` order (ADR 009 row 7), so `ALL` is 0 .. COUNT - 1: TraitKind's count
+    # is gen.py's constant, TraitGroup's is traits_shared.cyr's.
+    ("traits/kind", "ALL"): ["const BHV_TRAITS_KIND_TRAIT_KIND_COUNT", "const BHV_TRAIT_GROUP_COUNT"],
+    ("traits/kind", "COUNT"): ["const BHV_TRAITS_KIND_TRAIT_KIND_COUNT"],
 }
 # Cyrius names a later part of the item's milestone delivers, with that part: listed, never passed silently, and STALE
 # once defined.
@@ -82,7 +93,7 @@ NOT_CARRIED = {
                                  "Display; each enum's text ports with that enum (M2 on)"),
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
-                   "Eq": "with PartialEq", "Hash": "plan §4.4"}
+                   "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}
 
 
 def snake(name):

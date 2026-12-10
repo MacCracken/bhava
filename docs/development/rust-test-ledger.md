@@ -8,12 +8,12 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 64 ported, 1 attributed, 0 due in a later part, 1422 not yet due. Ported modules: error, types, curves, macros.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 108 ported, 1 attributed, 62 due in a later part, 1316 not yet due. Ported modules: error, types, curves, macros, traits.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
 | M1a | 65 | 64 | 1 |
-| M2 | 105 | 0 | 0 |
+| M2 | 105 | 44 | 0 |
 | M3 | 144 | 0 | 0 |
 | M4 | 170 | 0 | 0 |
 | M5 | 233 | 0 | 0 |
@@ -57,6 +57,111 @@
 | `src/error.rs` | `test_result_alias_err` | M1a | ported: `tests/error.tcyr:158` |
 | `src/error.rs` | `test_error_is_send_sync` | M1a | not carried: ADR 009 row 30 (Rust's auto traits; plan §4.4) |
 | `src/error.rs` | `test_storage_error` | M1a | ported: `tests/error.tcyr:167` |
+| `src/traits/mod.rs` | `test_trait_kind_all` | M2 | ported: `tests/traits.tcyr:88` |
+| `src/traits/mod.rs` | `test_trait_kind_index` | M2 | ported: `tests/traits.tcyr:88` |
+| `src/traits/mod.rs` | `test_trait_kind_index_unique` | M2 | ported: `tests/traits.tcyr:88` |
+| `src/traits/mod.rs` | `test_trait_kind_display` | M2 | ported: `tests/traits.tcyr:113` |
+| `src/traits/mod.rs` | `test_trait_level_numeric` | M2 | ported: `tests/traits.tcyr:172` |
+| `src/traits/mod.rs` | `test_trait_level_normalized` | M2 | ported: `tests/traits.tcyr:183` |
+| `src/traits/mod.rs` | `test_trait_level_from_numeric` | M2 | ported: `tests/traits.tcyr:199` |
+| `src/traits/mod.rs` | `test_trait_level_ordering` | M2 | ported: `tests/traits.tcyr:241` |
+| `src/traits/mod.rs` | `test_trait_level_name` | M2 | ported: `tests/traits.tcyr:300` |
+| `src/traits/mod.rs` | `test_trait_behavior_balanced_returns_none` | M2 | ported: `tests/traits.tcyr:344` |
+| `src/traits/mod.rs` | `test_trait_behavior_non_balanced` | M2 | ported: `tests/traits.tcyr:344` |
+| `src/traits/mod.rs` | `test_personality_profile_new` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_personality_set_get` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_active_traits` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_behavioral_instructions` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compose_prompt_empty` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compose_prompt_with_traits` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_distance_same` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_distance_different` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_serde_roundtrip` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_trait_kind_default_level` | M2 | ported: `tests/traits.tcyr:155` |
+| `src/traits/mod.rs` | `test_trait_kind_levels` | M2 | ported: `tests/traits.tcyr:155` |
+| `src/traits/mod.rs` | `test_trait_kind_display_all` | M2 | ported: `tests/traits.tcyr:113` |
+| `src/traits/mod.rs` | `test_trait_level_display` | M2 | ported: `tests/traits.tcyr:251` |
+| `src/traits/mod.rs` | `test_trait_level_numeric_all` | M2 | ported: `tests/traits.tcyr:172` |
+| `src/traits/mod.rs` | `test_trait_level_normalized_all` | M2 | ported: `tests/traits.tcyr:183` |
+| `src/traits/mod.rs` | `test_trait_level_from_numeric_all_valid` | M2 | ported: `tests/traits.tcyr:199` |
+| `src/traits/mod.rs` | `test_trait_level_from_numeric_invalid` | M2 | ported: `tests/traits.tcyr:200` |
+| `src/traits/mod.rs` | `test_trait_level_name_all_kinds` | M2 | ported: `tests/traits.tcyr:323` |
+| `src/traits/mod.rs` | `test_trait_level_name_balanced_always_balanced` | M2 | ported: `tests/traits.tcyr:323` |
+| `src/traits/mod.rs` | `test_trait_behavior_all_non_balanced_return_some` | M2 | ported: `tests/traits.tcyr:367` |
+| `src/traits/mod.rs` | `test_trait_behavior_text_nonempty` | M2 | ported: `tests/traits.tcyr:367` |
+| `src/traits/mod.rs` | `test_trait_value_struct` | M2 | ported: `tests/traits.tcyr:482` |
+| `src/traits/mod.rs` | `test_trait_value_serde` | M2 | ported: `tests/traits.tcyr:482` |
+| `src/traits/mod.rs` | `test_personality_profile_description` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_active_traits_returns_correct_values` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compose_prompt_bullet_count` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_distance_max_extremes` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_serde_roundtrip_with_description` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_trait_kind_serde` | M2 | ported: `tests/traits.tcyr:507` |
+| `src/traits/mod.rs` | `test_trait_level_serde` | M2 | ported: `tests/traits.tcyr:526` |
+| `src/traits/mod.rs` | `test_trait_group_all` | M2 | ported: `tests/traits.tcyr:411` |
+| `src/traits/mod.rs` | `test_trait_group_covers_all_traits` | M2 | ported: `tests/traits.tcyr:411` |
+| `src/traits/mod.rs` | `test_trait_group_no_overlap` | M2 | ported: `tests/traits.tcyr:411` |
+| `src/traits/mod.rs` | `test_trait_kind_group_roundtrip` | M2 | ported: `tests/traits.tcyr:444` |
+| `src/traits/mod.rs` | `test_trait_group_display` | M2 | ported: `tests/traits.tcyr:468` |
+| `src/traits/mod.rs` | `test_trait_group_serde` | M2 | ported: `tests/traits.tcyr:526` |
+| `src/traits/mod.rs` | `test_set_group` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_group_average_balanced` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_group_average_extreme` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compatibility_identical` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compatibility_opposite` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compatibility_symmetric` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_compatibility_range` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_cosine_same_direction_different_magnitude` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_cosine_orthogonal_traits` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_group_compatibility_identical` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_group_compatibility_partial_match` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_blend_zero` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_blend_one` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_blend_midpoint` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_blend_name` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_blend_clamps_t` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_from_normalized` | M2 | ported: `tests/traits.tcyr:264` |
+| `src/traits/mod.rs` | `test_from_normalized_snaps` | M2 | ported: `tests/traits.tcyr:264` |
+| `src/traits/mod.rs` | `test_from_normalized_clamps` | M2 | ported: `tests/traits.tcyr:264` |
+| `src/traits/mod.rs` | `test_mutate_toward_no_change_when_equal` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_gradual` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_full_rate` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_multiple_traits` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_converges` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_downward` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_mutate_toward_zero_rate_is_noop` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_new_trait_level_names` | M2 | ported: `tests/traits.tcyr:300` |
+| `src/traits/mod.rs` | `test_new_trait_behaviors` | M2 | ported: `tests/traits.tcyr:345` |
+| `src/traits/mod.rs` | `test_new_traits_in_groups` | M2 | ported: `tests/traits.tcyr:444` |
+| `src/traits/mod.rs` | `test_professional_group` | M2 | ported: `tests/traits.tcyr:444` |
+| `src/traits/mod.rs` | `test_professional_group_display` | M2 | ported: `tests/traits.tcyr:468` |
+| `src/traits/mod.rs` | `test_set_professional_group` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_new_trait_display` | M2 | ported: `tests/traits.tcyr:113` |
+| `src/traits/mod.rs` | `test_new_trait_serde` | M2 | ported: `tests/traits.tcyr:507` |
+| `src/traits/mod.rs` | `test_professional_group_serde` | M2 | ported: `tests/traits.tcyr:526` |
+| `src/traits/mod.rs` | `test_to_markdown` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_from_markdown_roundtrip` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_from_markdown_missing_name` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_from_markdown_no_description` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_markdown_all_presets_roundtrip` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_parse_trait_kind_all` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_parse_trait_level_all` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_parse_unknown` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `test_to_ocean_balanced` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_to_ocean_warm_creative` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_to_ocean_skeptical_impatient` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_profile_from_ocean_roundtrip_direction` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_ocean_serde` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_entropy_all_balanced` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_entropy_mixed` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_extremity_all_balanced` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_extremity_all_highest` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `test_extremity_range` | M2 | later: M2 part 3 (OCEAN) |
+| `src/traits/mod.rs` | `audit_compat_one_balanced_profile_is_neutral` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `audit_mutate_toward_low_rate_moves_one_level` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `audit_blend_nan_keeps_self` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `audit_markdown_description_rows_are_not_traits` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
+| `src/traits/mod.rs` | `audit_profile_serialization_is_byte_stable` | M2 | later: M2 part 2 (PersonalityProfile, its Markdown and JSON) |
 | `src/types.rs` | `normalized01_clamps_high` | M1a | ported: `tests/types.tcyr:62` |
 | `src/types.rs` | `normalized01_clamps_low` | M1a | ported: `tests/types.tcyr:62` |
 | `src/types.rs` | `normalized01_passthrough` | M1a | ported: `tests/types.tcyr:62` |
@@ -93,3 +198,4 @@
 | `src/types.rs` | `doc Balanced11` | M1a | ported: `tests/types.tcyr:309` |
 | `src/types.rs` | `doc ThresholdClassifier` | M1a | ported: `tests/types.tcyr:327` |
 | `src/types.rs` | `doc evict_min` | M1a | ported: `tests/types.tcyr:327` |
+| `tests/integration.rs` | `test_personality_profile_serde_with_description` | M11 | later: M2 part 2 (PersonalityProfile's JSON) |

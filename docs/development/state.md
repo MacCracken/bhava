@@ -30,7 +30,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10 (2330d11) |
 | M1b part 2: `{:.N}` (`_bhv_text_fixed`), `time.cyr` | done 2026-12-10 (2f571e7) |
 | M1b part 3: `json.cyr` with M1a's JSON codecs and serde tests; `owned.cyr`'s allocator | done 2026-12-10 (d495d42) |
-| M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10, uncommitted at this writing |
+| M1b part 4: `owned.cyr`'s record arrays, arenas, scratch pool and stable sort; M1b done | done 2026-12-10 (50d239a) |
+| M2 part 1: the traits enums, their codecs and the descriptions (`traits_shared.cyr`, `traits_data.cyr`, `traits.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M2 part 2: `PersonalityProfile` (compatibility, blend, `mutate_toward`, Markdown and JSON) | — |
+| M2 part 3: OCEAN, entropy and extremity | — |
 | M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
@@ -657,8 +660,13 @@ misreads, 0x15AE43FD included (ADR 011 Decision 3's expectation; `port-parity.md
 rows. Of M1b's exit grid (plan §7) all is in but P7's text rows on `ucd.cyr` and `text.cyr`, which P7's by-hand
 record takes (`p7_cost.py --record`, on this host and the pi); `tests/text.bcyr` measures the same paths meanwhile.
 Still open from M1a and M1b's ends: the by-hand sweeps (`-D P5_ALL`, `p6_drift.py --check --all`) and the range-edge
-sweep the gate skips. Next: M2, traits (`traits/{kind, profile, ocean, descriptions, mod}.rs`; 105 tests, 17
-benches), which unblocks agnosai.
+sweep the gate skips.
+
+**M2 part 1 is done (2026-12-10):** the traits enums as `BHV_TRAIT_*` members, their methods, Display and JSON,
+`TraitValue`, `normalized` / `from_normalized`, and the descriptions table generated from the new recorded fact
+`rustsrc.trait_descriptions`. 13 modules and 179,354 rows; 44 of traits' 105 tests and 3 of its 17 benches (6 ns
+each). Next: part 2, `PersonalityProfile` (its fixed array, ADR 001; cosine compatibility, blend, `mutate_toward`,
+`compose_prompt`, Markdown both ways, its JSON with the trait map of ADR 011), then part 3, OCEAN.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

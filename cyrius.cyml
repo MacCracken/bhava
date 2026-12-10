@@ -121,4 +121,7 @@ modules = [
     "src/json.cyr",
     "src/types.cyr",
     "src/curves.cyr",
+    "src/traits_data.cyr",
+    "src/traits_shared.cyr",
+    "src/traits.cyr",
 ]

@@ -1820,6 +1820,183 @@ def json_rows():
     return m
 
 
+# ── traits: kind.rs and descriptions.rs (M2 part 1) ──
+
+# `TraitKind::group()` (traits/kind.rs:104) and `TraitGroup::traits()` (traits/kind.rs:149), transcribed.
+TRAIT_GROUP_TRAITS = {
+    "Social": ["Warmth", "Empathy", "Humor", "Patience"],
+    "Cognitive": ["Curiosity", "Creativity", "Confidence", "Skepticism"],
+    "Behavioral": ["Formality", "Verbosity", "Directness", "RiskTolerance"],
+    "Professional": ["Autonomy", "Pedagogy", "Precision"],
+}
+
+
+def trait_kind_group(kind):
+    """`kind.group()`: the group whose arm names the kind (traits/kind.rs:104)."""
+    return next(gr for gr, ks in TRAIT_GROUP_TRAITS.items() if kind in ks)
+
+
+def trait_level_numeric(k):
+    """`level.numeric()` (traits/kind.rs:217) of the level at index k in declaration order: -2 … 2."""
+    return k - 2
+
+
+def trait_level_from_normalized(v):
+    """`TraitLevel::from_normalized(v)` (traits/kind.rs:236): `(v * 2.0).round() as i8` (the product one binary32
+    rounding, round half away from zero, the saturating `as i8`), clamped to -2 ..= 2. The level's index."""
+    if v != v:
+        n = 0
+    else:
+        n = as_int(rround(T32.rnd(v * 2.0)), -128, 127)
+    return max(-2, min(2, n)) + 2
+
+
+def json_unit(v, names):
+    """serde's derive reading a unit variant from a parsed value (ADR 011 Decision 3): `"Name"` or `{"Name":null}`,
+    Name among `names`. Its index, or JsonRefused."""
+    if isinstance(v, str):
+        key = v
+    elif isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None:
+        key = next(iter(v))
+    else:
+        raise JsonRefused("not a unit variant")
+    if key not in names:
+        raise JsonRefused("an unknown variant")
+    return names.index(key)
+
+
+def json_struct_units(b, fields, enums):
+    """serde's derive reading a struct whose fields are unit enums (`fields[i]` of the enum whose names are
+    `enums[i]`): by name in any order, unknown members skipped, each present once; or the array of the fields in
+    order. The indices, or JsonRefused."""
+    v = json_doc(b)
+    if isinstance(v, dict):
+        vals = []
+        for f in fields:
+            if f not in v:
+                raise JsonRefused("a missing field")
+            vals.append(v[f])
+    elif isinstance(v, list):
+        if len(v) != len(fields):
+            raise JsonRefused("an array of another length")
+        vals = v
+    else:
+        raise JsonRefused("not a struct")
+    return [json_unit(x, names) for x, names in zip(vals, enums)]
+
+
+def unit_docs(names):
+    """Documents for a unit enum's reader: each name as a string and as `{"Name":null}`, with whitespace and an
+    escaped letter, and the refusals: a name in another case, its Display text, an unknown name, a payload, two
+    members, other roots, trailing text, invalid UTF-8."""
+    docs = []
+    for n in names:
+        docs += [f'"{n}"', f'{{"{n}":null}}', f' \t"{n}"\r\n', f'{{ "{n}" : null }}', f'"{n.lower()}"',
+                 f'"{n.upper()}"', f'{{"{n}":1}}', f'{{"{n}":{{}}}}', f'{{"{n}":[]}}', f'["{n}"]', f'"{n}"x',
+                 f'"{n} "', f'{{"{n}":null,"{n}":null}}']
+        docs.append('"\\u%04x' % ord(n[0]) + n[1:] + '"')
+    docs += ['""', "null", "1", "{}", "[]", "true", f'{{"{names[0]}":null,"{names[-1]}":null}}', '"Unknown"',
+             '"risk_tolerance"', '"Risk_Tolerance"', '{"x":null}', '"\\ud800"']
+    return [d.encode("utf-8") for d in docs] + [b'"\xff"', b'"' + names[0].encode() + b'\xc0"', b""]
+
+
+def traits_rows():
+    """tests/golden/traits.tsv, class A: traits/kind.rs and traits/descriptions.rs at M2 part 1, every member of
+    TraitKind, TraitGroup and TraitLevel and every (kind, level) pair: index, group, levels, default_level, Display,
+    the JSON writers; TraitLevel's numeric, normalized, Ord, from_numeric over the whole i8 range (with the error's
+    Display) and from_normalized over binary32's specials, every tie and its neighbours, and draws; trait_level_name
+    and trait_behavior (the descriptions table, a recorded fact); the unit and TraitValue readers over documents
+    (ADR 011 Decision 3). The names and texts come from the spec's recorded facts; n: is a refusal."""
+    m = g.Module("traits")
+    rng = Rng(SEED + 1100)
+    kinds = enum_variants("traits/kind", "TraitKind")
+    groups = enum_variants("traits/kind", "TraitGroup")
+    levels = enum_variants("traits/kind", "TraitLevel")
+    kd, gd, ld = (display_table("traits/kind", n) for n in ("TraitKind", "TraitGroup", "TraitLevel"))
+    if sorted(TRAIT_GROUP_TRAITS) != sorted(groups) or sorted(sum(TRAIT_GROUP_TRAITS.values(), [])) != sorted(kinds):
+        raise SystemExit("gen: TRAIT_GROUP_TRAITS does not match the spec's enums")
+    desc = rs.trait_descriptions()
+    names = {(k, lv): t for k, lv, t in desc["trait_level_name"]}
+    behs = {(k, lv): t for k, lv, t in desc["trait_behavior"]}
+    for i, k in enumerate(kinds):
+        m.row("TraitKind::index", "A", [g.i(i)], [g.i(i)], f"TraitKind::{k}")
+        m.row("TraitKind::group", "A", [g.i(i)], [g.e("TraitGroup", trait_kind_group(k))], f"TraitKind::{k}")
+        m.row("TraitKind::default_level", "A", [g.i(i)], [g.e("TraitLevel", "Balanced")], f"TraitKind::{k}")
+        m.row("TraitKind::levels", "A", [g.i(i)], [g.v(len(levels))] + [g.e("TraitLevel", lv) for lv in levels],
+              f"TraitKind::{k}")
+        m.row("TraitKind::to_string", "A", [g.i(i)], [g.s(kd[k])], f"TraitKind::{k}")
+        m.row("TraitKind::to_json", "A", [g.i(i)], [g.s(f'"{k}"')], f"TraitKind::{k}")
+    for i, gr in enumerate(groups):
+        ks = TRAIT_GROUP_TRAITS[gr]
+        m.row("TraitGroup::traits", "A", [g.i(i)], [g.v(len(ks))] + [g.e("TraitKind", k) for k in ks],
+              f"TraitGroup::{gr}")
+        m.row("TraitGroup::to_string", "A", [g.i(i)], [g.s(gd[gr])], f"TraitGroup::{gr}")
+        m.row("TraitGroup::to_json", "A", [g.i(i)], [g.s(f'"{gr}"')], f"TraitGroup::{gr}")
+    for i, lv in enumerate(levels):
+        m.row("TraitLevel::numeric", "A", [g.i(i)], [g.i(trait_level_numeric(i))], f"TraitLevel::{lv}")
+        m.row("TraitLevel::normalized", "A", [g.i(i)], [T32.tok(T32.rnd(trait_level_numeric(i) / 2.0))],
+              f"TraitLevel::{lv}")
+        m.row("TraitLevel::to_string", "A", [g.i(i)], [g.s(ld[lv])], f"TraitLevel::{lv}")
+        m.row("TraitLevel::to_json", "A", [g.i(i)], [g.s(f'"{lv}"')], f"TraitLevel::{lv}")
+        for j, lw in enumerate(levels):
+            m.row("TraitLevel::cmp", "A", [g.i(i), g.i(j)], [g.i((i > j) - (i < j))], f"{lv} vs {lw}")
+    for n in range(-128, 128):
+        if -2 <= n <= 2:
+            m.row("TraitLevel::from_numeric", "A", [g.i(n)], [g.e("TraitLevel", levels[n + 2])])
+        else:
+            m.row("TraitLevel::from_numeric", "A", [g.i(n)], [g.err("InvalidConfig")])
+            m.row("TraitLevel::from_numeric::to_string", "A", [g.i(n)],
+                  [g.s(f"invalid personality config: trait level must be -2..=2, got {n}")],
+                  "TraitLevel::from_numeric(n).unwrap_err().to_string()")
+    t, R = T32, T32.rnd
+    xs = list(t.specials())
+    for b in (0.25, 0.75, 1.25, 1.0, 0.5, 0.0):
+        for sgn in (1.0, -1.0):
+            x = R(sgn * b)
+            xs += [x, t.next_up(x), t.next_down(x)]
+    xs += [R(rng.uniform(-2.0, 2.0)) for _ in range(300)] + [R(rng.uniform(-1.0, 1.0)) for _ in range(100)]
+    xs += [R(rng.log_uniform(-40, 38)) for _ in range(40)] + [-R(rng.log_uniform(-40, 38)) for _ in range(40)]
+    xs += [R(R(0.8) * R(0.5)), R(R(0.4) * R(0.7) - R(0.4) * R(0.2)), R(63.5), R(64.0), R(127.5), R(-64.25)]
+    for x in xs:
+        lv = levels[trait_level_from_normalized(x)]
+        m.row("TraitLevel::from_normalized", "A", [t.tok(x)], [g.e("TraitLevel", lv)])
+    for i, k in enumerate(kinds):
+        for j, lv in enumerate(levels):
+            m.row("trait_level_name", "A", [g.i(i), g.i(j)], [g.s(names[(k, lv)])], f"({k}, {lv})")
+            b = behs.get((k, lv))
+            m.row("trait_behavior", "A", [g.i(i), g.i(j)], [g.NONE if b is None else g.s(b)], f"({k}, {lv})")
+            m.row("TraitValue::to_json", "A", [g.i(i), g.i(j)],
+                  [g.s('{"trait_name":"' + k + '","level":"' + lv + '"}')], f"({k}, {lv})")
+    for ename, nm in (("TraitKind", kinds), ("TraitGroup", groups), ("TraitLevel", levels)):
+        for d in unit_docs(nm):
+            try:
+                out = [g.e(ename, nm[json_unit(json_doc(d), nm)])]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{ename}::from_json", "A", [g.sb(d)], out)
+    fields = ["trait_name", "level"]
+    vdocs = []
+    for k, lv in [("Warmth", "High"), ("Precision", "Lowest"), ("Formality", "Balanced")]:
+        a, b = f'"trait_name":"{k}"', f'"level":"{lv}"'
+        vdocs += ["{" + a + "," + b + "}", "{" + b + "," + a + "}", f'["{k}","{lv}"]', f'[{{"{k}":null}},"{lv}"]',
+                  "{" + a + ',"level":{"' + lv + '":null}}', "{" + a + "," + b + ',"x":[1,{"y":null}]}',
+                  '{"x":"\\u0041",' + a + "," + b + "}", "{" + a + "}", "{" + b + "}",
+                  "{" + a + "," + a + "," + b + "}",
+                  "{" + a + "," + b + "," + b + "}", f'["{k}"]', f'["{k}","{lv}",null]', f'["{lv}","{k}"]',
+                  '{"trait_name":"' + k.lower() + '",' + b + "}", "{" + a + ',"level":"' + lv.lower() + '"}',
+                  "{" + a + ',"level":null}', "{" + a + ',"level":2}', '{"trait_name":null,' + b + "}",
+                  '{"Trait_name":"' + k + '",' + b + "}", " {" + a + " , " + b + "} ", "{" + a + "," + b + "}x"]
+    vdocs += ["null", "{}", "[]", '"Warmth"', "1", ""]
+    for d in vdocs:
+        try:
+            ki, li = json_struct_units(d.encode("utf-8"), fields, [kinds, levels])
+            out = [g.e("TraitKind", kinds[ki]), g.e("TraitLevel", levels[li])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("TraitValue::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -2218,7 +2395,8 @@ def logging_rows():
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
-           ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows)]
+           ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
+           ("traits", traits_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -2291,6 +2469,70 @@ def ucd_data(root):
     for line in text.split("\n"):
         if len(line) > 120:
             raise SystemExit(f"gen: ucd.cyr line over 120 columns: {line[:60]}")
+    return text
+
+
+# ── src/traits_data.cyr: the descriptions tables (M2 part 1; plan §4.1) ──
+
+def enum_variants(module, name):
+    """The variants of the public enum `name` in `module`, in declaration order (rustsrc.public_items, a fact)."""
+    out = [it["name"] for it in rs.public_items(module) if it["kind"] == "variant" and it.get("owner") == name]
+    if not out:
+        raise SystemExit(f"gen: {module}: no enum {name}")
+    return out
+
+
+def display_table(module, name):
+    """{variant: Display text} of `impl_display!` for enum `name` (rustsrc.public_items' impl table, a fact)."""
+    for it in rs.public_items(module):
+        if it["kind"] == "impl" and it["name"] == "Display" and it.get("owner") == name:
+            return {v: t.strip('"') for v, t in it["display"]}
+    raise SystemExit(f"gen: {module}: no Display table for {name}")
+
+
+def traits_data():
+    """src/traits_data.cyr: traits/descriptions.rs's two tables (rustsrc.trait_descriptions, a fact), indexed by
+    kind × 5 + level in TraitKind's and TraitLevel's declaration order: every level's name, and every behavior text
+    (none for Balanced)."""
+    kinds = enum_variants("traits/kind", "TraitKind")
+    levels = enum_variants("traits/kind", "TraitLevel")
+    d = rs.trait_descriptions()
+    names = {(k, lv): t for k, lv, t in d["trait_level_name"]}
+    behs = {(k, lv): t for k, lv, t in d["trait_behavior"]}
+    if set(names) != {(k, lv) for k in kinds for lv in levels}:
+        raise SystemExit("gen: trait_level_name does not cover every (kind, level)")
+    if set(behs) != {(k, lv) for k in kinds for lv in levels if lv != "Balanced"}:
+        raise SystemExit("gen: trait_behavior does not cover every (kind, level) but Balanced")
+    out = ["# traits_data.cyr — traits/descriptions.rs's tables: each trait level's name and behavioral instruction",
+           "# (M2).", "#",
+           "# GENERATED by scripts/oracle/gen.py from the spec's recorded fact rustsrc.trait_descriptions",
+           "# (rust-old/src/traits/descriptions.rs, read as text; D17). Do not edit.", "# Regenerate: " + REGENERATE,
+           "#"]
+    out += wrap("#", f"Indexed by kind × 5 + level, with TraitKind's {len(kinds)} kinds and TraitLevel's {len(levels)} "
+                "levels in declaration order (src/traits_shared.cyr's BHV_TRAIT_KIND_* and BHV_TRAIT_LEVEL_*). "
+                "Shared by both precision tiers: no float.")
+    out += ["", "# The number of (kind, level) pairs: each table's length.",
+            f"const _BHV_TRAITS_PAIRS = {len(kinds) * len(levels)};"]
+    out += ["", "# trait_level_name's text for index k, or the empty text past the table.", "#must_use",
+            "fn _bhv_traits_level_name_at(k): i64 {", "    match k {"]
+    for i, (k, lv) in enumerate((k, lv) for k in kinds for lv in levels):
+        out.append(f'        {i} => {{ return "{names[(k, lv)]}"; }}')
+    out += ['        _ => { return ""; }', "    }", '    return "";', "}", "",
+            "# trait_behavior's text for index k, or 0 for a Balanced level (Rust's None) and past the table.",
+            "#must_use", "fn _bhv_traits_behavior_at(k): i64 {", "    match k {"]
+    for i, (k, lv) in enumerate((k, lv) for k in kinds for lv in levels):
+        if lv == "Balanced":
+            continue
+        # cyrlint reads "follow-up" in a line as an untracked deferral; in a description it is the text itself.
+        mark = "  #skip-lint" if "follow-up" in behs[(k, lv)].lower() else ""
+        out += [f"        {i} => {{", f'            return "{behs[(k, lv)]}";{mark}', "        }"]
+    out += ["        _ => { return 0; }", "    }", "    return 0;", "}"]
+    text = "\n".join(out) + "\n"
+    for line in text.split("\n"):
+        if len(line.encode("utf-8")) > 120:
+            raise SystemExit(f"gen: traits_data.cyr line over 120 bytes: {line[:60]}")
+        if '\\' in line or line.count('"') % 2:
+            raise SystemExit(f"gen: traits_data.cyr: a text needs escaping: {line[:60]}")
     return text
 
 
@@ -2381,6 +2623,7 @@ def outputs(root):
         + "".join(f"{name}\n" for name, _ in MODULES))
     out["src/constants.cyr"] = constants_data()
     out["src/ucd.cyr"] = ucd_data(root)
+    out["src/traits_data.cyr"] = traits_data()
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

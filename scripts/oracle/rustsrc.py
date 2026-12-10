@@ -1805,6 +1805,37 @@ def format_spec_sites():
     return _sites_per_module(lambda mod: _format_sites(module_src(mod), module_code(mod)))
 
 
+_DESC_FNS = ("trait_level_name", "trait_behavior")
+_DESC_ARM = re.compile(r'\(TraitKind::(\w+),\s*TraitLevel::(\w+)\)\s*=>\s*\{?\s*"([^"\\]*)"\s*,?\s*\}?')
+
+
+@fact("rustsrc.trait_descriptions")
+def trait_descriptions():
+    """{fn: [(kind, level, text)]} of traits/descriptions.rs's two tables, each in source order (M2; the generated
+    src/traits_data.cyr): `trait_level_name`'s `(TraitKind::K, TraitLevel::L) => "text"` arms, and `trait_behavior`'s,
+    whose `(_, TraitLevel::Balanced) => return None` arm and early `if level == TraitLevel::Balanced { return None; }`
+    are checked here and recorded as no arm. Each text is one plain literal with no escape (ValueError otherwise), and
+    every arm of each match is read: the body's `=>` count must equal the arms read (plus the Balanced arm)."""
+    src = module_src("traits/descriptions")
+    out = {}
+    for i, fn in enumerate(_DESC_FNS):
+        a = src.index(f"pub fn {fn}(")
+        b = src.index(f"pub fn {_DESC_FNS[i + 1]}(") if i + 1 < len(_DESC_FNS) else len(src)
+        body = src[a:b]
+        arms = [(m.group(1), m.group(2), m.group(3)) for m in _DESC_ARM.finditer(body)]
+        extra = 0
+        if fn == "trait_behavior":
+            if "if level == TraitLevel::Balanced {" not in body or "(_, TraitLevel::Balanced) => return None" not in body:
+                raise ValueError("trait_behavior: its Balanced return None is not where the reader expects it")
+            extra = 1
+        if body.count("=>") != len(arms) + extra:
+            raise ValueError(f"{fn}: {body.count('=>')} arms, {len(arms)} read")
+        if len(set((k, lv) for k, lv, _ in arms)) != len(arms):
+            raise ValueError(f"{fn}: a (kind, level) pair twice")
+        out[fn] = arms
+    return out
+
+
 @fact("rustsrc.format_placeholders")
 def format_placeholders():
     """[(spec, arg, module, line)] of every placeholder in the library code's format strings (format_spec_sites'

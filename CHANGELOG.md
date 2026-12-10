@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M2 part 1, the traits enums and descriptions** (2026-12-10) — `src/traits_shared.cyr`: `TraitKind`,
+  `TraitGroup` and `TraitLevel` as `BHV_TRAIT_*` members in `ALL` order, their methods (`index`, `group`, `levels`,
+  `traits`, `numeric`, `from_numeric` with its InvalidConfig text in a caller builder, `cmp`), Display and JSON both
+  ways, and `TraitValue` with its codecs; `src/traits.cyr`: `normalized` and `from_normalized`, the f32 tier;
+  `src/traits_data.cyr`, generated from the new recorded fact `rustsrc.trait_descriptions` (75 names, 60 behaviors).
+  1,874 `traits` rows pass (from_numeric over the whole i8 range, from_normalized over binary32's ties and specials, the
+  readers over 453 documents); `tests/traits.tcyr` ports 44 of traits/mod.rs's 105 tests; the fuzz harness takes the
+  TraitValue and TraitKind readers. `text.cyr` gains `_bhv_sb_int` (Rust's `{}` of a signed integer).
 - **port: M1b part 4, owned collections** (2026-12-10) — `src/owned.cyr` gains sharira's record arrays
   (`BhvArray`), name arenas (`BhvArena`) and scratch pool, and `_bhv_sort_stable`: a stable merge sort of record
   indices by binary64 keys for 2.1.0's nine `sort_by` sites, with NaN keys after every other key in either direction
@@ -84,6 +92,9 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- traits/behavior_lookup 10 → 6 ns and traits/level_name 13 → 6 ns (Rust 2.1.0: 2.16 and 3.82): the descriptions
+  are read from tables filled once instead of a 75-arm `match`, which compiles to a compare chain;
+  traits/level_from_numeric 10 → 6 ns (Rust: 11.2), the Ok path one addition. Minimum of three runs, x86_64 ELF.
 - `text/to_lowercase_64`: 8,540 → 3,306 ns (−61%) by reading Final_Sigma's context only in a text that holds a Σ
   (interleaved A/B, three rounds); with a Σ, 8,564 → 8,582 ns.
 - `curves/exponential_decay` 46 ns, `curves/logistic_evaluate` 52 ns (Rust 2.1.0: 9.40, 10.6 with glibc's `exp`):

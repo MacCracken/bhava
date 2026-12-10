@@ -36,9 +36,38 @@ import rustsrc as rs  # noqa: E402
 rs.set_root(root)
 
 # The modules whose part has landed (plan §7): each module's tests are due when it joins.
-PORTED = ["error", "types", "curves", "macros"]
+PORTED = ["error", "types", "curves", "macros", "traits"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
+# M2 part 1 ported traits/mod.rs's tests on the enums and the descriptions; the profile's, the Markdown parser's
+# and OCEAN's wait for their parts.
+_M2_PART2 = [
+    "test_personality_profile_new", "test_personality_set_get", "test_active_traits",
+    "test_behavioral_instructions", "test_compose_prompt_empty", "test_compose_prompt_with_traits",
+    "test_distance_same", "test_distance_different", "test_serde_roundtrip", "test_personality_profile_description",
+    "test_active_traits_returns_correct_values", "test_compose_prompt_bullet_count", "test_distance_max_extremes",
+    "test_serde_roundtrip_with_description", "test_set_group", "test_group_average_balanced",
+    "test_group_average_extreme", "test_compatibility_identical", "test_compatibility_opposite",
+    "test_compatibility_symmetric", "test_compatibility_range", "test_cosine_same_direction_different_magnitude",
+    "test_cosine_orthogonal_traits", "test_group_compatibility_identical", "test_group_compatibility_partial_match",
+    "test_blend_zero", "test_blend_one", "test_blend_midpoint", "test_blend_name", "test_blend_clamps_t",
+    "test_mutate_toward_no_change_when_equal", "test_mutate_toward_gradual", "test_mutate_toward_full_rate",
+    "test_mutate_toward_multiple_traits", "test_mutate_toward_converges", "test_mutate_toward_downward",
+    "test_mutate_toward_zero_rate_is_noop", "test_set_professional_group", "test_to_markdown",
+    "test_from_markdown_roundtrip", "test_from_markdown_missing_name", "test_from_markdown_no_description",
+    "test_markdown_all_presets_roundtrip", "test_parse_trait_kind_all", "test_parse_trait_level_all",
+    "test_parse_unknown", "audit_compat_one_balanced_profile_is_neutral",
+    "audit_mutate_toward_low_rate_moves_one_level", "audit_blend_nan_keeps_self",
+    "audit_markdown_description_rows_are_not_traits", "audit_profile_serialization_is_byte_stable",
+]
+_M2_PART3 = [
+    "test_to_ocean_balanced", "test_to_ocean_warm_creative", "test_to_ocean_skeptical_impatient",
+    "test_profile_from_ocean_roundtrip_direction", "test_ocean_serde", "test_entropy_all_balanced",
+    "test_entropy_mixed", "test_extremity_all_balanced", "test_extremity_all_highest", "test_extremity_range",
+]
 LATER = {
+    **{("src/traits/mod.rs", t): "M2 part 2 (PersonalityProfile, its Markdown and JSON)" for t in _M2_PART2},
+    **{("src/traits/mod.rs", t): "M2 part 3 (OCEAN)" for t in _M2_PART3},
+    ("tests/integration.rs", "test_personality_profile_serde_with_description"): "M2 part 2 (PersonalityProfile's JSON)",
 }
 # Due tests whose subject the port does not carry: (file, test) -> the ADR 009 row that drops it. Plan §6.2's proposal,
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".
