@@ -4239,6 +4239,292 @@ def mood_baseline_rows(m, emos, states, sd):
         m.row("AdaptiveBaseline::from_json", "A", [g.s(d)], out)
 
 
+# ── archetype (M4 part 1) ──
+
+LAYERS = ["Soul", "Spirit", "Brain", "Body", "Heart"]
+IC_FIELDS = [x.lower() for x in LAYERS]
+
+
+def arche_layer_text(k):
+    """Layer k's Display and description (archetype.rs:56, :67)."""
+    return LAYERS[k], dict(rs.archetype_tables()["description"])[LAYERS[k]]
+
+
+def arche_preamble():
+    """`compose_preamble()` (archetype.rs:219): its pieces in order, the loop's line once per layer of `ALL`. The whole
+    text is constant."""
+    out = ""
+    for kind, text in rs.archetype_tables()["preamble"]:
+        text = text.replace("\\n", "\n")
+        if kind == "text":
+            out += text
+        else:
+            for k in range(len(LAYERS)):
+                a, b = text.split("{}", 1)
+                c, d = b.split("{}", 1)
+                name, desc = arche_layer_text(k)
+                out += a + name + c + desc + d + "\n"
+    return out
+
+
+def arche_identity_prompt(c):
+    """`compose_identity_prompt(content)` (archetype.rs:237): the preamble, a newline, then `### {}\n\n{}\n\n` for each
+    layer that has content."""
+    return arche_preamble() + "\n" + "".join(f"### {LAYERS[k]}\n\n{x}\n\n" for k, x in enumerate(c) if x is not None)
+
+
+def arche_crew_prompt(members):
+    """`compose_crew_prompt(members)` (archetype.rs:476)."""
+    out = arche_preamble() + f"\n## Crew ({len(members)} members)\n\n"
+    for name, c in members:
+        out += f"### {name}\n\n" + "".join(f"**{LAYERS[k]}**: {x}\n\n" for k, x in enumerate(c) if x is not None)
+    return out
+
+
+def arche_validate(c, req, mx, mn):
+    """`validate(rules)` (archetype.rs:142): a MissingRequired for each required layer without content, in the rules'
+    order (a repeated layer repeats it); then, over `ALL`, a TooLong for each content of more chars than max; then a
+    TooShort for each of fewer than min. [(variant, Display text)]; a limit is a usize or None."""
+    out = [("MissingRequired", f"required layer missing: {LAYERS[k]}") for k in req if c[k] is None]
+    if mx is not None:
+        out += [("TooLong", f"{LAYERS[k]} too long: {len(x)} chars (max {mx})") for k, x in enumerate(c)
+                if x is not None and len(x) > mx]
+    if mn is not None:
+        out += [("TooShort", f"{LAYERS[k]} too short: {len(x)} chars (min {mn})") for k, x in enumerate(c)
+                if x is not None and len(x) < mn]
+    return out
+
+
+def arche_merge(a, b, sep):
+    """`merge(other, separator)` (archetype.rs:197), layer by layer."""
+    return [y if x is None else x if y is None else x + sep + y for x, y in zip(a, b)]
+
+
+def json_opt(v, f):
+    return "null" if v is None else f(v)
+
+
+def ic_json(c):
+    return "{" + ",".join(f'"{n}":' + json_opt(x, json_ref.serde_string) for n, x in zip(IC_FIELDS, c)) + "}"
+
+
+def rules_json(req, mx, mn):
+    return ('{"required_layers":[' + ",".join(f'"{LAYERS[k]}"' for k in req) + '],"max_layer_length":'
+            + json_opt(mx, str) + ',"min_layer_length":' + json_opt(mn, str) + "}")
+
+
+def json_option_struct(v, names, optional):
+    """serde's derive reading a struct some of whose fields (`optional`) are `Option<T>`: a missing one is None in the
+    map form; a sequence still holds every field. [value or None], or JsonRefused."""
+    if isinstance(v, dict):
+        for n in names:
+            if n not in v and n not in optional:
+                raise JsonRefused("a missing field")
+        return [v.get(n) for n in names]
+    return json_struct_value(v, names)
+
+
+def json_ic_value(v):
+    """An IdentityContent from a parsed value: five `Option<String>` fields, `null` or missing None."""
+    c = json_option_struct(v, IC_FIELDS, IC_FIELDS)
+    if not all(x is None or isinstance(x, str) for x in c):
+        raise JsonRefused("a layer that is no string")
+    return c
+
+
+def json_rules(b):
+    """serde's reading of a ValidationRules: `required_layers` an array of unit IdentityLayers; each limit an
+    `Option<usize>`."""
+    req, mx, mn = json_option_struct(json_doc(b), ["required_layers", "max_layer_length", "min_layer_length"],
+                                     ["max_layer_length", "min_layer_length"])
+    if not isinstance(req, list):
+        raise JsonRefused("required_layers that are no array")
+    req = [json_unit(x, LAYERS) for x in req]
+    lim = []
+    for x in (mx, mn):
+        if x is None:
+            lim.append(None)
+            continue
+        if not (isinstance(x, tuple) and x[0] == "num" and re.fullmatch(r"(0|[1-9][0-9]*)", x[1])) or int(x[1]) >= U64:
+            raise JsonRefused("a limit that is no usize")
+        lim.append(int(x[1]))
+    return req, lim[0], lim[1]
+
+
+def arche_templates():
+    """[(fn, name, description, [(layer index, text)])] in source order, the list and the lookup checked against it."""
+    d = rs.archetype_tables()
+    if d["list"] != [n for _, n, _, _ in d["templates"]] or d["get"] != [(n, f) for f, n, _, _ in d["templates"]]:
+        raise SystemExit("gen: list_templates, get_template and the template fns disagree")
+    return [(f, n, a, [(LAYERS.index(k), x) for k, x in ls]) for f, n, a, ls in d["templates"]]
+
+
+def template_apply(ls):
+    """`apply()` (archetype.rs:333): each pair `set` in order."""
+    c = [None] * 5
+    for k, x in ls:
+        c[k] = x
+    return c
+
+
+def template_json(name, about, ls):
+    return ('{"name":' + json_ref.serde_string(name) + ',"description":' + json_ref.serde_string(about) + ',"layers":['
+            + ",".join(f'["{LAYERS[k]}",' + json_ref.serde_string(x) + "]" for k, x in ls) + "]}")
+
+
+def archetype_rows():
+    """tests/golden/archetype.tsv, class A: CosmicArchetype and IdentityLayer (Display, description, JSON both ways,
+    `==`); IdentityContent's `set`, `clear`, `get`, `populated_count`, `merge`, `validate`, `is_valid` and JSON both
+    ways over contents with multibyte, empty, long and ill-formed texts (read as `from_utf8_lossy` reads them: ADR 009
+    row 15); ValidationRules' `default`, `strict` and JSON (its limits over the whole usize range); the templates, their
+    `apply`, JSON, list and lookup; CrewMember's JSON; and every prompt. A content's tokens are its five layers, `s:`
+    or, for None, `n:`; a rules' its limits (`i:`, the usize's i64 word, or `n:`), then its required layers (`i:`); a
+    validation error's its variant `E:`, then its Display text."""
+    m = g.Module("archetype")
+    rng = Rng(SEED + 2100)
+    cosmic, layers = enum_variants("archetype", "CosmicArchetype"), enum_variants("archetype", "IdentityLayer")
+    if layers != LAYERS:
+        raise SystemExit("gen: IdentityLayer's variants moved")
+    for ename, nm in (("CosmicArchetype", cosmic), ("IdentityLayer", layers)):
+        disp = display_table("archetype", ename)
+        for i, v in enumerate(nm):
+            m.row(f"{ename}::to_string", "A", [g.i(i)], [g.s(disp[v])], f"{ename}::{v}")
+            m.row(f"{ename}::to_json", "A", [g.i(i)], [g.s(f'"{v}"')], f"{ename}::{v}")
+            for j in range(len(nm)):
+                m.row(f"{ename}::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+        for d in unit_docs(nm):
+            try:
+                out = [g.e(ename, nm[json_unit(json_doc(d), nm)])]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{ename}::from_json", "A", [g.sb(d)], out)
+    for k in range(5):
+        m.row("IdentityLayer::description", "A", [g.i(k)], [g.s(arche_layer_text(k)[1])])
+
+    texts = [b"", b"a", b"You are a helpful assistant.", "こんにちは".encode(), "é — ß".encode(), b"line\nbreak\ttab",
+             b'"quoted" \\ back', b"x\xffy", b"\xe3\x81", b"\xf0\x90\x80z", b"exactly 10", b"nine char", b"0123456789A",
+             "\U0001f600\U0001f600".encode(), b"\x01\x1f", b"x" * 100, "ü".encode() * 33 + b"tail", b"\xc0\xafover",
+             b"eight by" * 4, "seven bé".encode() * 3]
+
+    def low(b):
+        return None if b is None else text_ref.from_utf8_lossy(b)
+
+    def raw(c):
+        return [g.NONE if x is None else g.sb(x) for x in c]
+
+    def txt(c):
+        return [g.NONE if x is None else g.s(x) for x in c]
+    conts = [[None] * 5, [b"soul", None, None, None, None], [b""] * 5]
+    conts += [[texts[(k + 3 * j) % len(texts)] for j in range(5)] for k in range(len(texts))]
+    conts += [[texts[rng.int(0, len(texts) - 1)] if rng.unit() < 0.6 else None for _ in range(5)] for _ in range(60)]
+    for n, c in enumerate(conts):
+        lc = [low(x) for x in c]
+        m.row("IdentityContent::populated_count", "A", raw(c), [g.i(sum(x is not None for x in c))])
+        for k in ((n, n + 2) if n > 2 else range(5)):
+            k %= 5
+            x = texts[(n * 7 + k) % len(texts)]
+            m.row("IdentityContent::set", "A", raw(c) + [g.i(k), g.sb(x)], txt(lc[:k] + [low(x)] + lc[k + 1:]))
+            m.row("IdentityContent::clear", "A", raw(c) + [g.i(k)], txt(lc[:k] + [None] + lc[k + 1:]))
+        m.row("IdentityContent::to_json", "A", raw(c), [g.s(ic_json(lc))])
+        m.row("compose_identity_prompt", "A", raw(c), [g.s(arche_identity_prompt(lc))])
+        o = conts[(n * 5 + 3) % len(conts)]
+        sep = [b"\n", b" | ", b"", b"\n\n", "→".encode(), b"\xff"][n % 6]
+        m.row("IdentityContent::merge", "A", raw(c) + raw(o) + [g.sb(sep)],
+              txt(arche_merge(lc, [low(x) for x in o], low(sep))))
+    lims = [None, 0, 1, 2, 5, 10, 28, 99, 100, 2000, U64 - 1, 1 << 63, (1 << 63) - 1]
+
+    def lt(x):
+        return g.NONE if x is None else g.i(word(x))
+    for n, c in enumerate(conts):
+        lc = [low(x) for x in c]
+        for j in range(6):
+            mx, mn = lims[(n + 5 * j) % len(lims)], lims[(n * 3 + 7 * j) % len(lims)]
+            req = [[], [0], [0, 1], [4, 2, 0], [0, 0, 3], [1, 2, 3, 4, 0]][(n + j) % 6]
+            if j == 0:
+                mx, mn, req = 2000, 10, [0, 1]
+            if j == 1:
+                mx, mn, req = None, None, [0]
+            errs = arche_validate(lc, req, mx, mn)
+            ins = raw(c) + [lt(mx), lt(mn)] + [g.i(k) for k in req]
+            m.row("IdentityContent::validate", "A", ins,
+                  [g.v(len(errs))] + [x for v, d in errs for x in (g.err(v), g.s(d))])
+            m.row("IdentityContent::is_valid", "A", ins, [g.b(not errs)])
+
+    def rt(req, mx, mn):
+        return [lt(mx), lt(mn), g.v(len(req))] + [g.e("IdentityLayer", LAYERS[k]) for k in req]
+    m.row("ValidationRules::default", "A", [], rt([0], None, None))
+    m.row("ValidationRules::strict", "A", [], rt([0, 1], 2000, 10))
+    docs = []
+    for n in range(26):
+        req, mx, mn = [[], [0], [0, 1], [4, 2, 0, 0]][n % 4], lims[n % len(lims)], lims[(n * 5 + 1) % len(lims)]
+        m.row("ValidationRules::to_json", "A", [lt(mx), lt(mn)] + [g.i(k) for k in req], [g.s(rules_json(req, mx, mn))])
+        docs.append(rules_json(req, mx, mn))
+    docs += ['{"required_layers":[]}', '{"min_layer_length":3,"x":[1],"required_layers":["Heart",{"Body":null}]}',
+             '[["Soul"],5,null]', '[["Soul"],5]', '[["Soul"]]', '{"required_layers":null}', '{"max_layer_length":5}',
+             '{"required_layers":["soul"]}', '{"required_layers":[],"max_layer_length":-1}',
+             '{"required_layers":[],"max_layer_length":1.0}', '{"required_layers":[],"max_layer_length":1e2}',
+             '{"required_layers":[],"max_layer_length":18446744073709551616}',
+             '{"required_layers":[],"max_layer_length":"5"}', '{"required_layers":"Soul"}', "{}", "[]", "null", ""]
+    for d in docs:
+        try:
+            out = rt(*json_rules(d.encode()))
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ValidationRules::from_json", "A", [g.s(d)], out)
+    docs = [ic_json([low(x) for x in c]).encode() for c in conts[:30] if b"\x01\x1f" not in c]
+    docs += [x.encode() for x in (
+        "{}", '{"soul":null}', '{"heart":"h","soul":"s"}', '{"soul":"a","x":{"soul":1}}', '["a",null,"b",null,""]',
+        '["a"]', "[]", '[null,null,null,null,null,null]', '{"soul":1}', '{"soul":["a"]}', '{"soul":"a","soul":"b"}',
+        '{"Soul":"a"}', '{"soul":"\\u00e9\\ud83d\\ude00\\n"}', '{"soul":"\\ud800"}', "null", "", '"soul"')]
+    docs += [b'{"soul":"\xff"}']
+    for d in docs:
+        try:
+            out = txt(json_ic_value(json_doc(d)))
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("IdentityContent::from_json", "A", [g.sb(d)], out if len(out) == 5 else [g.err("Deserialize")])
+
+    temps = arche_templates()
+    m.row("list_templates", "A", [], [g.v(len(temps))] + [g.s(n) for _, n, _, _ in temps])
+
+    def tt(n, a, ls):
+        return [g.s(n), g.s(a), g.v(len(ls))] + [x for k, y in ls for x in (g.e("IdentityLayer", LAYERS[k]), g.s(y))]
+    for f, n, a, ls in temps:
+        m.row(f, "A", [], tt(n, a, ls))
+        m.row("get_template", "A", [g.s(n)], tt(n, a, ls))
+        m.row("ArchetypeTemplate::apply", "A", [g.s(n)], txt(template_apply(ls)))
+        m.row("ArchetypeTemplate::to_json", "A", [g.s(n)], [g.s(template_json(n, a, ls))])
+    for q in (b"nonexistent", b"", b"Expert", b"expert ", b"exper", b"expert\xff"):
+        m.row("get_template", "A", [g.sb(q)], [g.NONE])
+
+    m.row("compose_preamble", "A", [], [g.s(arche_preamble())])
+    names = [b"Alice", b"", "Zoë".encode(), b"a\"b", b"x\xffy", b"Guard"]
+    for n in range(40):
+        mem = [(names[(n + 2 * j) % len(names)], conts[(n * 7 + 3 * j) % len(conts)]) for j in range(n % 4)]
+        out = arche_crew_prompt([(low(a), [low(x) for x in c]) for a, c in mem])
+        if len(out.encode()) > 4096:
+            raise SystemExit("gen: a crew prompt row outgrows the harness's buffer")
+        m.row("compose_crew_prompt", "A", [g.i(len(mem))] + [x for a, c in mem for x in [g.sb(a)] + raw(c)], [g.s(out)])
+    docs = []
+    for n, c in enumerate(conts[:24]):
+        a = names[n % len(names)]
+        d = '{"name":' + json_ref.serde_string(low(a)) + ',"identity":' + ic_json([low(x) for x in c]) + "}"
+        m.row("CrewMember::to_json", "A", [g.sb(a)] + raw(c), [g.s(d)])
+        docs.append(d)
+    docs += ['{"identity":{},"name":"n"}', '["n",{}]', '["n",["a",null,null,null,null]]', '{"name":"n"}',
+             '{"name":null,"identity":{}}', '{"name":"n","identity":null}', '{"name":"n","identity":{"soul":1}}', "{}"]
+    for d in docs:
+        try:
+            a, c = json_struct_value(json_doc(d.encode()), ["name", "identity"])
+            if not isinstance(a, str):
+                raise JsonRefused("a name that is no string")
+            out = [g.s(a)] + txt(json_ic_value(c))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("CrewMember::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -4638,7 +4924,7 @@ def logging_rows():
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
            ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
            ("ucd", ucd_rows), ("time", time_rows), ("json", json_rows), ("owned", owned_rows),
-           ("traits", traits_rows), ("mood", mood_rows)]
+           ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -4778,6 +5064,63 @@ def traits_data():
     return text
 
 
+# ── src/archetype_data.cyr (M4 part 1) ──
+
+def cyr_literal(text):
+    """A Cyrius string literal of `text`: `\n` the only escape written; a quote, a backslash or another control byte is
+    refused."""
+    if '"' in text or "\\" in text or any(ord(c) < 32 and c != "\n" for c in text):
+        raise SystemExit(f"gen: a generated text needs escaping: {text[:60]!r}")
+    return '"' + text.replace("\n", "\\n") + '"'
+
+
+def text_return(indent, text):
+    """`return "text";`, marked for cyrlint when the line passes 120 bytes (a Cyrius literal can't be split)."""
+    line = f"{indent}return {cyr_literal(text)};"
+    return line + ("  #skip-lint" if len(line.encode("utf-8")) > 120 else "")
+
+
+def match_fn(comment, name, arms, other):
+    """A generated lookup fn: `name(k)` returns arms[k], a text, an integer or None (0), and `other` past them."""
+    out = wrap("#", comment) + ["#must_use", f"fn {name}(k): i64 {{", "    match k {"]
+    for i, x in enumerate(arms):
+        if isinstance(x, int):
+            out.append(f"        {i} => {{ return {x}; }}")
+        else:
+            out += [f"        {i} => {{", text_return("            ", x), "        }"]
+    return out + [f"        _ => {{ return {other}; }}", "    }", f"    return {other};", "}", ""]
+
+
+def archetype_data():
+    """src/archetype_data.cyr: archetype.rs's static text (rustsrc.archetype_tables, a fact): each layer's description,
+    the whole preamble, and the templates' names, descriptions and (layer, text) pairs."""
+    temps = arche_templates()
+    pairs = [p for _, _, _, ls in temps for p in ls]
+    first = [sum(len(ls) for _, _, _, ls in temps[:i]) for i in range(len(temps))]
+    pre = arche_preamble()
+    out = ["# archetype_data.cyr — archetype.rs's static text: the layers' descriptions, the preamble and the templates",
+           "# (M4).", "#", "# GENERATED by scripts/oracle/gen.py from the spec's recorded fact rustsrc.archetype_tables",
+           "# (rust-old/src/archetype.rs, read as text; D17). Do not edit.", "# Regenerate: " + REGENERATE, "#"]
+    out += wrap("#", "A layer is src/archetype_shared.cyr's BHV_IDENTITY_LAYER_* member, a template its index in "
+                "`list_templates`' order. Shared by both precision tiers: no float.")
+    out += ["", "# The number of templates, `list_templates().len()`.", f"const BHV_TEMPLATE_COUNT = {len(temps)};",
+            "# The templates' (layer, text) pairs, all told.", f"const _BHV_TEMPLATE_PAIRS = {len(pairs)};",
+            "# The preamble's length in bytes.", f"const _BHV_PREAMBLE_LEN = {len(pre.encode('utf-8'))};", ""]
+    out += match_fn("`IdentityLayer::description` of layer k as a C string; 0 for no member.",
+                    "_bhv_identity_layer_description_at", [arche_layer_text(k)[1] for k in range(len(LAYERS))], 0)
+    out += wrap("#", "`compose_preamble()` (archetype.rs:219), whose every byte is constant: the opening, a line for each "
+                "layer and the close, _BHV_PREAMBLE_LEN bytes.")
+    out += ["#must_use", "fn _bhv_preamble_text(): i64 {", text_return("    ", pre), "}", ""]
+    out += match_fn("Template k's name; 0 past the last.", "_bhv_template_name_at", [n for _, n, _, _ in temps], 0)
+    out += match_fn("Template k's description; 0 past the last.", "_bhv_template_about_at",
+                    [a for _, _, a, _ in temps], 0)
+    out += match_fn("The index of template k's first pair; past the last, the number of pairs.",
+                    "_bhv_template_first_at", first, "_BHV_TEMPLATE_PAIRS")
+    out += match_fn("Pair k's layer; -1 past the last.", "_bhv_template_pair_layer", [k for k, _ in pairs], "0 - 1")
+    out += match_fn("Pair k's text; 0 past the last.", "_bhv_template_pair_text", [x for _, x in pairs], 0)
+    return "\n".join(out[:-1]) + "\n"
+
+
 # ── src/main.cyr's include block ──
 
 MAIN_BEGIN = "# ── GENERATED by scripts/oracle/gen.py: [lib]'s list, in order. Do not edit between these lines. ──"
@@ -4866,6 +5209,7 @@ def outputs(root):
     out["src/constants.cyr"] = constants_data()
     out["src/ucd.cyr"] = ucd_data(root)
     out["src/traits_data.cyr"] = traits_data()
+    out["src/archetype_data.cyr"] = archetype_data()
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

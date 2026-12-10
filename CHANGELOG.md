@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M4 part 1, archetype** (2026-12-10) — `src/archetype_shared.cyr`: all of archetype.rs, which holds no float, so
+  one shared file serves both tiers: `BHV_COSMIC_ARCHETYPE_*`, `BHV_IDENTITY_LAYER_*`; `BhvIdentityContent` (`get`,
+  `set`, `clear`, `populated_count`, `validate`, `is_valid`, `merge`, `clone`, `drop`, JSON both ways);
+  `BhvValidationRules` (`default`, `strict`, and `_new` / `_require` for Rust's struct literal; each `Option<usize>`
+  limit a flag and its word, since every word is a usize); `BhvArchetypeTemplate`, its four templates, list and lookup;
+  `BhvCrewMember`; the preamble, identity and crew prompts. `validate` allocates nothing: it fills the caller's
+  `BhvError` records up to a cap and returns the whole count; `bhv_validation_error_layer` gives an error's layer.
+  `src/archetype_data.cyr` is generated from a new recorded fact, `rustsrc.archetype_tables`; the preamble is one
+  816-byte constant. `src/text.cyr`: `_bhv_char_count`. 2,109 rows (222,304 in all); 43 unit tests and 2 integration
+  tests (365 ported); 7 bench twins.
 - **port: M3 part 6, the baselines and the mood prompt; M3 done** (2026-12-10) — `src/mood.cyr`:
   `bhv_emotion_amplifier`, `bhv_mood_trait_influence`, `bhv_derive_mood_baseline` (trait_mood_modifier's 60 arms as two
   binary32 tables, the compound effects in the source's order); `BhvAdaptiveBaseline` (`new`, `adapt`, `current`,
@@ -175,6 +185,9 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `archetype/template_apply` 7.33 µs → 835 ns (Rust 2.1.0: 108): an owned copy of a text that is UTF-8 already is one
+  validity scan, ASCII eight bytes at a time, and a straight copy, where it was decoded twice. `mood/memory_recall`
+  561 → 508 ns with it. `archetype/compose_identity_5_layers` 888 → 726 ns: a layer's name is one lookup.
 - `mood/memory_recall` 2.29 µs → 561 ns (Rust 2.1.0: 58.9): a query that is UTF-8 is compared by its raw bytes,
   eight at a time (`_bhv_own_match`), where every tag went through the lossy decoder a call per byte; the cause
   lookups take the same path.
@@ -634,6 +647,11 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   — for the Cyrius workflow.
 
 ### Fixed
+- **fuzz**: the readers of M3 parts 2 to 6 (the trigger, the state and its causes, the history, the memory bank,
+  contagion, damping, the adaptive baseline, the action tendency) ran only on an input the MoodVector reader had
+  accepted: 14 of 50,000, and they accepted none, so the entries above that say the harness reads them overstated it.
+  They run on every input now, each has a seed, one seed in five goes in unedited, and the harness fails when any of
+  its 27 readers accepts nothing. Every reader now accepts some input (19 to 5,913 of 50,000); no reader had a bug.
 
 - **scripts/gen_f64.py `--self-test`** exited 2 and dropped its failures when the sample was refused on its scratch
   tree. A failed write step is now reported, the tree's later steps are skipped, and the exit is 1 (M0 part 3b, bite 2).

@@ -668,20 +668,6 @@ fn _bhv_json_root(doc): i64 {
 
 # ── 4. readers ──────────────────────────────────────────────────────────────────────────────────
 
-# 1 when the n bytes at p are UTF-8 (Rust's `str::from_utf8`: no overlong form, no surrogate, nothing past U+10FFFF),
-# else 0.
-#must_use
-fn _bhv_utf8_ok(p, n): i64 {
-    var cpw[8];
-    var i = 0;
-    while (i < n) {
-        var k = _bhv_utf8_next(p, n, i, &cpw);
-        if (load64(&cpw) < 0) { return 0; }
-        i = i + k;
-    }
-    return 1;
-}
-
 # The index of the Str key among the nf NUL-separated names at names (`"drive\0priority\0"`), or -1.
 #must_use
 fn _bhv_jr_name_index(key, names, nf): i64 {

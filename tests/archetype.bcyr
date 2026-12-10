@@ -1,0 +1,187 @@
+# bhava — the archetype benchmarks: the twins of 2.1.0's `archetype` group (benches/benchmarks.rs:384)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its seven, each over 10^6 calls on 2.1.0's contents. A prompt is written into a rewound caller builder, where Rust
+# allocates a String a call; `template_apply` and `merge` allocate their texts and give them back inside the timing, as
+# criterion's `iter` drops each result there. docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside
+# these.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ab_sink = 0;
+var _ab_hdr[3];
+var _ab_buf: u8[4096];
+var _ab_errs: i64[144];
+
+# Sets layer k of *c to the C string s.
+fn _ab_set(c: *BhvIdentityContent, k, s): i64 {
+    return bhv_identity_content_set(c, k, s, strlen(s));
+}
+
+# Times n calls of the prompt `which` (0 the preamble, 1 the identity's) and reports it as `name`.
+fn bench_prompt(name, which, c: *BhvIdentityContent, n: i64): i64 {
+    var sb = bhv_sb_on(&_ab_hdr, &_ab_buf, 4096);
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        if (which == 0) {
+            _ab_sink = bhv_compose_preamble(sb);
+        } else {
+            _ab_sink = bhv_compose_identity_prompt(sb, c);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# archetype/validate: two layers against `ValidationRules::strict()`.
+fn bench_validate(n: i64): i64 {
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    _ab_set(&c, BHV_IDENTITY_LAYER_SOUL, "I am an agent with purpose.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "Driven by curiosity.");
+    var r: BhvValidationRules;
+    bhv_validation_rules_strict(&r);
+    var b = bench_new("archetype/validate");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _ab_sink = bhv_identity_content_validate(&c, &r, &_ab_errs, 16);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_validation_rules_drop(&r);
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# archetype/template_apply: `template_guardian().apply()`, the template made once.
+fn bench_apply(n: i64): i64 {
+    var t: BhvArchetypeTemplate;
+    bhv_template_guardian(&t);
+    var c: BhvIdentityContent;
+    var b = bench_new("archetype/template_apply");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _ab_sink = bhv_archetype_template_apply(&c, &t);
+        bhv_identity_content_drop(&c);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# archetype/merge: the expert's content with the guardian's, separated by a blank line.
+fn bench_merge(n: i64): i64 {
+    var t: BhvArchetypeTemplate;
+    var a: BhvIdentityContent;
+    var g: BhvIdentityContent;
+    var m: BhvIdentityContent;
+    bhv_template_expert(&t);
+    bhv_archetype_template_apply(&a, &t);
+    bhv_template_guardian(&t);
+    bhv_archetype_template_apply(&g, &t);
+    var b = bench_new("archetype/merge");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _ab_sink = bhv_identity_content_merge(&m, &a, &g, "\n\n", 2);
+        bhv_identity_content_drop(&m);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_identity_content_drop(&a);
+    bhv_identity_content_drop(&g);
+    return 0;
+}
+
+# archetype/crew_prompt_3: an expert, a guardian and an assistant.
+fn bench_crew(n: i64): i64 {
+    var ms: i64[36];
+    var t: BhvArchetypeTemplate;
+    var c: BhvIdentityContent;
+    bhv_template_expert(&t);
+    bhv_archetype_template_apply(&c, &t);
+    bhv_crew_member_new(_bhv_crew_member_at(&ms, 0), "Lead", 4, &c);
+    bhv_template_guardian(&t);
+    bhv_archetype_template_apply(&c, &t);
+    bhv_crew_member_new(_bhv_crew_member_at(&ms, 1), "Guard", 5, &c);
+    bhv_template_assistant(&t);
+    bhv_archetype_template_apply(&c, &t);
+    bhv_crew_member_new(_bhv_crew_member_at(&ms, 2), "Helper", 6, &c);
+    var sb = bhv_sb_on(&_ab_hdr, &_ab_buf, 4096);
+    var b = bench_new("archetype/crew_prompt_3");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _ab_sink = bhv_compose_crew_prompt(sb, &ms, 3);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    i = 0;
+    while (i < 3) {
+        bhv_crew_member_drop(_bhv_crew_member_at(&ms, i));
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Runs the twins on 2.1.0's contents.
+fn main(): i64 {
+    alloc_init();
+    var n = 1000000;
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    bench_prompt("archetype/compose_preamble", 0, &c, n);
+    _ab_set(&c, BHV_IDENTITY_LAYER_SOUL, "You are a helpful assistant.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "You are driven by curiosity.");
+    bench_prompt("archetype/compose_identity_2_layers", 1, &c, n);
+    _ab_set(&c, BHV_IDENTITY_LAYER_SOUL, "The core identity.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "The driving force.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_BRAIN, "Knowledge and memory.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_BODY, "Capabilities and tools.");
+    _ab_set(&c, BHV_IDENTITY_LAYER_HEART, "Vital rhythms.");
+    bench_prompt("archetype/compose_identity_5_layers", 1, &c, n);
+    bhv_identity_content_drop(&c);
+    bench_validate(n);
+    bench_apply(n);
+    bench_crew(n);
+    bench_merge(n);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

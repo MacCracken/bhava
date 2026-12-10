@@ -40,7 +40,7 @@ rs.set_root(root)
 # The modules whose part has landed (plan §7).
 PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descriptions", "traits/profile", "traits/ocean",
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
-          "mood/damping", "mood/baseline", "mood/prompt", "mood"]
+          "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -73,6 +73,13 @@ TYPES = {
     # A data enum is a kind-plus-fields record (ADR 009 row 6): its MAPPED entry names the record and the kinds' enum.
     "ActionTendency": (None, "action_tendency"),
     "TraitMoodModifier": (None, "trait_mood_modifier"),
+    "CosmicArchetype": ("BhvCosmicArchetype", "cosmic_archetype"),
+    "IdentityLayer": ("BhvIdentityLayer", "identity_layer"),
+    "IdentityContent": ("BhvIdentityContent", "identity_content"),
+    "ValidationRules": ("BhvValidationRules", "validation_rules"),
+    "ValidationError": (None, "error"),
+    "ArchetypeTemplate": ("BhvArchetypeTemplate", "archetype_template"),
+    "CrewMember": ("BhvCrewMember", "crew_member"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -84,6 +91,9 @@ VARIANT = {
     "MoodState": "BHV_MOOD_STATE_",
     "CompoundEmotion": "BHV_COMPOUND_EMOTION_",
     "ActionTendency": "BHV_ACTION_TENDENCY_",
+    "CosmicArchetype": "BHV_COSMIC_ARCHETYPE_",
+    "IdentityLayer": "BHV_IDENTITY_LAYER_",
+    "ValidationError": "BHV_ERR_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -123,6 +133,10 @@ MAPPED = {
         "struct BhvOceanScores", "fn bhv_personality_entropy", "fn bhv_personality_extremity",
         "fn bhv_profile_from_ocean"],
     ("traits", "profile::PersonalityProfile"): ["struct BhvPersonalityProfile"],
+    # IdentityLayer's `ALL` is 0 .. COUNT - 1. A ValidationError is the BhvError record, with one accessor for the layer
+    # its variants carry.
+    ("archetype", "ALL"): ["const BHV_IDENTITY_LAYER_COUNT"],
+    ("archetype", "ValidationError"): ["struct BhvError", "enum BhvErrorCode", "fn bhv_validation_error_layer"],
     # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
     ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
     ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [
@@ -184,6 +198,10 @@ NOT_CARRIED = {
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}
+# (module, type, derive) -> the row that drops that one derive.
+NOT_DERIVED = {
+    ("archetype", "ArchetypeTemplate", "Deserialize"): "ADR 009 row 12 (D15): readable only from 'static text",
+}
 
 
 def snake(name):
@@ -220,6 +238,8 @@ def wanted(module, it):
         for attr in it.get("attrs", []):
             m = re.match(r"derive\((.*)\)$", attr)
             for d in (x.strip() for x in m.group(1).split(",")) if m else ():
+                if (module, it["name"], d) in NOT_DERIVED:
+                    continue
                 if d == "PartialEq":
                     need.append(f"fn bhv_{t}_eq")
                 elif d == "Serialize":
@@ -291,6 +311,10 @@ def main():
     for key in list(MAPPED) + list(NOT_CARRIED):
         if key[0] in PORTED and key not in seen:
             errors.append(f"STALE: {key[0]}: {key[1]} names no public item of the spec")
+    for module, name, d in NOT_DERIVED:
+        if module in PORTED and not any(it["name"] == name and re.search(rf"derive\(.*\b{d}\b", a)
+                                        for it in rs.public_items(module) for a in it.get("attrs") or ()):
+            errors.append(f"STALE: {module}: {name} derives no {d} in the spec")
     errors += [f"STALE: LATER names {n}, which src/ defines now: drop it from LATER" for n in LATER if n in have]
     scheduled = {}
     for module in rs.modules():

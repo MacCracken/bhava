@@ -1,0 +1,899 @@
+# archetype_shared.cyr — 2.1.0's archetype.rs (M4 part 1): the cosmic archetypes, the five identity layers, an
+# identity's content with its validation and merge, the archetype templates, and the preamble, identity and crew
+# prompts. The module holds no float, so all of it is shared by both precision tiers and never transformed (ADR 012
+# Decision 5); its static text is src/archetype_data.cyr's.
+#
+# An IdentityContent owns its texts, each a freelist block (src/owned.cyr): the caller's bytes as
+# `String::from_utf8_lossy` reads them (ADR 009 row 15), so every writer copies them as they are. Rust's None is a 0
+# pointer; `Some("")` is the shared empty text, never 0. A new content, rules or member is written whole into *out,
+# which is never dropped first; give it back with its `_drop`.
+#
+# Rust's ValidationError is the BhvError record of src/error.cyr (ADR 009 row 6): its code the variant, its text `a`
+# the layer's Display text, its Display bhv_error_display and its `==` bhv_error_eq.
+
+enum BhvCosmicArchetype {
+    BHV_COSMIC_ARCHETYPE_NO_THING_NESS = 0;
+    BHV_COSMIC_ARCHETYPE_THE_ONE = 1;
+    BHV_COSMIC_ARCHETYPE_THE_PLURALITY = 2;
+}
+
+# In `IdentityLayer::ALL`'s order, Soul the highest: ALL is 0 .. BHV_IDENTITY_LAYER_COUNT - 1.
+enum BhvIdentityLayer {
+    BHV_IDENTITY_LAYER_SOUL = 0;
+    BHV_IDENTITY_LAYER_SPIRIT = 1;
+    BHV_IDENTITY_LAYER_BRAIN = 2;
+    BHV_IDENTITY_LAYER_BODY = 3;
+    BHV_IDENTITY_LAYER_HEART = 4;
+}
+
+# The number of CosmicArchetype's variants.
+const BHV_COSMIC_ARCHETYPE_COUNT = 3;
+# The number of IdentityLayer's variants, `IdentityLayer::ALL.len()`.
+const BHV_IDENTITY_LAYER_COUNT = 5;
+
+# Rust's IdentityContent (archetype.rs:77): each layer's text and its length in bytes, the pointer 0 for None. Layer
+# k's pair is words 2k and 2k + 1.
+struct BhvIdentityContent {
+    soul;
+    soul_len;
+    spirit;
+    spirit_len;
+    brain;
+    brain_len;
+    body;
+    body_len;
+    heart;
+    heart_len;
+}
+
+# Rust's ValidationRules (archetype.rs:253): the layers that must have content (a record array of members, 8 bytes
+# each, in order; one may repeat), and the limits in chars, each `Option<usize>` as a flag (1 for Some) and a usize's
+# i64 word, read unsigned (ADR 009 row 39: every usize is a limit, so no word can stand for None).
+struct BhvValidationRules {
+    required_layers: BhvArray;
+    has_max;
+    max_layer_length;
+    has_min;
+    min_layer_length;
+}
+
+# One (layer, text) pair of a template: a BHV_IDENTITY_LAYER_* member and a C string.
+struct BhvTemplateLayer { layer; text; }
+
+# Rust's ArchetypeTemplate (archetype.rs:321), library data: `name` and `description` C strings, `layers` the address of
+# `layer_count` consecutive BhvTemplateLayer records. It owns nothing, so a struct copy is its clone. A pair whose layer
+# is no member is skipped by every reader.
+struct BhvArchetypeTemplate { name; description; layers; layer_count; }
+
+# Rust's CrewMember (archetype.rs:464): an owned name of `name_len` bytes and the member's identity.
+struct BhvCrewMember {
+    name;
+    name_len;
+    identity: BhvIdentityContent;
+}
+
+# ── CosmicArchetype ──
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_cosmic_archetype_names(): i64 {
+    return "NoThingNess\0TheOne\0ThePlurality\0";
+}
+
+# Rust's Display of a CosmicArchetype (archetype.rs:23) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_cosmic_archetype_str(a): i64 {
+    match a {
+        BHV_COSMIC_ARCHETYPE_NO_THING_NESS => { return "No-Thing-Ness (The Void)"; }
+        BHV_COSMIC_ARCHETYPE_THE_ONE => { return "The One (The Monad)"; }
+        BHV_COSMIC_ARCHETYPE_THE_PLURALITY => { return "The Plurality (The Many)"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a CosmicArchetype to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_cosmic_archetype_display(sb, a): i64 {
+    var s = bhv_cosmic_archetype_str(a);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_cosmic_archetype_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_cosmic_archetype_to_json(sb, a): i64 {
+    return _bhv_jw_variant(sb, _bhv_cosmic_archetype_names(), BHV_COSMIC_ARCHETYPE_COUNT, a);
+}
+
+# Rust's `serde_json::from_str::<CosmicArchetype>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_cosmic_archetype_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_cosmic_archetype_names(), BHV_COSMIC_ARCHETYPE_COUNT);
+}
+
+# ── IdentityLayer ──
+
+# The variants' Rust names, NUL-separated in declaration order: their JSON.
+#must_use
+fn _bhv_identity_layer_names(): i64 {
+    return "Soul\0Spirit\0Brain\0Body\0Heart\0";
+}
+
+# Rust's Display of an IdentityLayer (archetype.rs:67) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_identity_layer_str(k): i64 {
+    match k {
+        BHV_IDENTITY_LAYER_SOUL => { return "Soul"; }
+        BHV_IDENTITY_LAYER_SPIRIT => { return "Spirit"; }
+        BHV_IDENTITY_LAYER_BRAIN => { return "Brain"; }
+        BHV_IDENTITY_LAYER_BODY => { return "Body"; }
+        BHV_IDENTITY_LAYER_HEART => { return "Heart"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Rust's `layer.description()` (archetype.rs:56) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_identity_layer_description(k): i64 {
+    return _bhv_identity_layer_description_at(k);
+}
+
+# Appends Rust's `{}` of an IdentityLayer to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_identity_layer_display(sb, k): i64 {
+    var s = bhv_identity_layer_str(k);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_identity_layer_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_identity_layer_to_json(sb, k): i64 {
+    return _bhv_jw_variant(sb, _bhv_identity_layer_names(), BHV_IDENTITY_LAYER_COUNT, k);
+}
+
+# Rust's `serde_json::from_str::<IdentityLayer>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_identity_layer_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_identity_layer_names(), BHV_IDENTITY_LAYER_COUNT);
+}
+
+# 1 when k is an IdentityLayer, else 0.
+#must_use
+fn _bhv_is_layer(k): i64 {
+    if (k < 0 || k >= BHV_IDENTITY_LAYER_COUNT) { return 0; }
+    return 1;
+}
+
+# ── IdentityContent ──
+
+# Rust's `IdentityContent::default()`: no layer has content. Into *out; allocates nothing. Returns 0.
+fn bhv_identity_content_default(out: *BhvIdentityContent): i64 {
+    var w: *i64 = out;
+    var k = 0;
+    while (k < 2 * BHV_IDENTITY_LAYER_COUNT) {
+        w[k] = 0;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Gives back every layer's text and leaves *c empty: it can be used or dropped again. Returns 0.
+fn bhv_identity_content_drop(c: *BhvIdentityContent): i64 {
+    var w: *i64 = c;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        _bhv_own_free(w[2 * k]);
+        k = k + 1;
+    }
+    return bhv_identity_content_default(c);
+}
+
+# Rust's `content.get(layer)` (archetype.rs:93): the layer's text (borrowed: valid until the layer is set, cleared or
+# dropped) with its length into *lenp; 0, *lenp 0, for a layer without content and for a value that is no layer.
+#must_use
+fn bhv_identity_content_get(c: *BhvIdentityContent, layer, lenp): i64 {
+    store64(lenp, 0);
+    if (_bhv_is_layer(layer) == 0) { return 0; }
+    var w: *i64 = c;
+    var p = w[2 * layer];
+    if (p != 0) { store64(lenp, w[2 * layer + 1]); }
+    return p;
+}
+
+# Rust's `content.set(layer, text)` (archetype.rs:104): the layer's content becomes a copy of the n bytes at p (which
+# may be the layer's own text), the old one given back. A value that is no layer changes nothing. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *c unchanged.
+fn bhv_identity_content_set(c: *BhvIdentityContent, layer, p, n): i64 {
+    if (_bhv_is_layer(layer) == 0) { return BHV_ERR_NONE; }
+    var nl[8];
+    var q = _bhv_own_text(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var w: *i64 = c;
+    _bhv_own_free(w[2 * layer]);
+    w[2 * layer] = q;
+    w[2 * layer + 1] = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `content.clear(layer)` (archetype.rs:125): the layer has no content, its text given back. Returns 0.
+fn bhv_identity_content_clear(c: *BhvIdentityContent, layer): i64 {
+    if (_bhv_is_layer(layer) == 0) { return 0; }
+    var w: *i64 = c;
+    _bhv_own_free(w[2 * layer]);
+    w[2 * layer] = 0;
+    w[2 * layer + 1] = 0;
+    return 0;
+}
+
+# Rust's `content.populated_count()` (archetype.rs:117): how many layers have content.
+#must_use
+fn bhv_identity_content_populated_count(c: *BhvIdentityContent): i64 {
+    var w: *i64 = c;
+    var n = 0;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        if (w[2 * k] != 0) { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `content.clone()`: a copy of *c, its own texts, into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out
+# untouched and nothing kept.
+fn bhv_identity_content_clone(out: *BhvIdentityContent, c: *BhvIdentityContent): i64 {
+    return _bhv_identity_content_join(out, c, 0, 0, 0);
+}
+
+# A new text of the la bytes at a, the ls at s and the lb at b, each UTF-8 already: its address, or 0 when it can't be
+# had.
+#must_use
+fn _bhv_own_join(a, la, s, ls, b, lb): i64 {
+    var n = la + ls + lb;
+    if (n == 0) { return &_bhv_empty_text; }
+    var q = _bhv_alloc(n);
+    if (q == 0) { return 0; }
+    _bhv_copy_bytes(q, a, la);
+    _bhv_copy_bytes(q + la, s, ls);
+    _bhv_copy_bytes(q + la + ls, b, lb);
+    return q;
+}
+
+# Rust's `a.merge(&b, separator)` (archetype.rs:197) into *out: a layer both have is a's text, the ls bytes of the
+# separator at s and b's text; one only a or only b has is that one's; the rest have none. *out may not be *a or *b.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_identity_content_merge(out: *BhvIdentityContent, a: *BhvIdentityContent, b: *BhvIdentityContent, s, ls): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("merge", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_identity_content_join(out, a, b, s, ls);
+}
+
+# bhv_identity_content_merge without its span: a null b has no content, which makes it bhv_identity_content_clone too.
+fn _bhv_identity_content_join(out: *BhvIdentityContent, a: *BhvIdentityContent, b: *BhvIdentityContent, s, ls): i64 {
+    var none: BhvIdentityContent;
+    bhv_identity_content_default(&none);
+    var x: *i64 = a;
+    var y: *i64 = &none;
+    if (b != 0) { y = b; }
+    var sl[8];
+    var sep = _bhv_own_text(s, ls, &sl);
+    if (sep == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var r: BhvIdentityContent;
+    bhv_identity_content_default(&r);
+    var w: *i64 = &r;
+    var e = BHV_ERR_NONE;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        var p = x[2 * k];
+        var q = y[2 * k];
+        if (p != 0 || q != 0) {
+            var gap = 0;
+            if (p != 0 && q != 0) { gap = load64(&sl); }
+            var j = _bhv_own_join(p, x[2 * k + 1], sep, gap, q, y[2 * k + 1]);
+            if (j == 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+            w[2 * k] = j;
+            w[2 * k + 1] = x[2 * k + 1] + gap + y[2 * k + 1];
+        }
+        k = k + 1;
+    }
+    _bhv_own_free(sep);
+    if (e != BHV_ERR_NONE) {
+        bhv_identity_content_drop(&r);
+        return e;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&content)`: the five layers in order, `null` for None. Appends to builder sb as far as
+# it allows; returns the whole length.
+fn bhv_identity_content_to_json(sb, c: *BhvIdentityContent): i64 {
+    var x: *i64 = c;
+    var name = _bhv_identity_content_fields();
+    var w = _bhv_sb_byte(sb, 123);
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _bhv_jw_key(sb, name, first);
+        if (x[2 * k] == 0) {
+            w = w + _bhv_sb_fit(sb, "null", 4);
+        } else {
+            w = w + _bhv_jw_str(sb, x[2 * k], x[2 * k + 1]);
+        }
+        name = name + strlen(name) + 1;
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# IdentityContent's field names, NUL-separated in declaration order.
+#must_use
+fn _bhv_identity_content_fields(): i64 {
+    return "soul\0spirit\0brain\0body\0heart\0";
+}
+
+# An IdentityContent node as serde's derive reads it: each field an `Option<String>`, so `null` or (in the map form) a
+# missing one is None. Into *out, a new content: 1; 0 for a node serde refuses and -1 when a text can't be had, *out
+# untouched either way.
+fn _bhv_jr_identity_content(v, out: *BhvIdentityContent): i64 {
+    var slots[40];
+    var ps: i64[5];
+    var ns: i64[5];
+    if (_bhv_jr_struct_opt(v, _bhv_identity_content_fields(), 5, &slots, 31) == 0) { return 0; }
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        var x = load64(&slots + 8 * k);
+        ps[k] = 0;
+        ns[k] = 0;
+        if (x != 0 && bayan_json_v_tag(x) != JTAG_NULL) {
+            var tp[8];
+            var tn[8];
+            if (_bhv_jr_str(x, &tp, &tn) == 0) { return 0; }
+            ps[k] = load64(&tp);
+            ns[k] = load64(&tn);
+            # An empty string may have no bytes to point at, and 0 is None's.
+            if (ps[k] == 0) { ps[k] = &_bhv_empty_text; }
+        }
+        k = k + 1;
+    }
+    var r: BhvIdentityContent;
+    bhv_identity_content_default(&r);
+    k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        if (ps[k] != 0 && bhv_identity_content_set(&r, k, ps[k], ns[k]) != BHV_ERR_NONE) {
+            bhv_identity_content_drop(&r);
+            return 0 - 1;
+        }
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<IdentityContent>(text)`. Ok(0) with *out a new content; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_identity_content_from_json(text, len, out: *BhvIdentityContent): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_identity_content(_bhv_json_root(&doc), out);
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── ValidationRules ──
+
+# Rules that ask nothing (Rust's struct literal with `vec![]` and two Nones), to build others on:
+# bhv_validation_rules_require adds a layer, and a limit is set by its two fields. Allocates nothing. Returns 0.
+fn bhv_validation_rules_new(out: *BhvValidationRules): i64 {
+    _bhv_arr_init(_bhv_validation_rules_required_layers_at(out), 8);
+    out.has_max = 0;
+    out.max_layer_length = 0;
+    out.has_min = 0;
+    out.min_layer_length = 0;
+    return 0;
+}
+
+# Adds a layer to the required ones (Rust's `rules.required_layers.push(layer)`); a value that is no layer changes
+# nothing. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *r unchanged.
+fn bhv_validation_rules_require(r: *BhvValidationRules, layer): i64 {
+    if (_bhv_is_layer(layer) == 0) { return BHV_ERR_NONE; }
+    var w[8];
+    store64(&w, layer);
+    return _bhv_arr_push(_bhv_validation_rules_required_layers_at(r), &w);
+}
+
+# Rust's `ValidationRules::default()` (archetype.rs:262): Soul required, no limits. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out rules that ask nothing.
+fn bhv_validation_rules_default(out: *BhvValidationRules): i64 {
+    bhv_validation_rules_new(out);
+    return bhv_validation_rules_require(out, BHV_IDENTITY_LAYER_SOUL);
+}
+
+# Rust's `ValidationRules::strict()` (archetype.rs:275): Soul and Spirit required, 10 to 2000 chars a layer.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out rules that ask nothing.
+fn bhv_validation_rules_strict(out: *BhvValidationRules): i64 {
+    bhv_validation_rules_new(out);
+    # The first push makes room for eight layers, so the second can't fail.
+    var e = bhv_validation_rules_require(out, BHV_IDENTITY_LAYER_SOUL);
+    if (e == BHV_ERR_NONE) { e = bhv_validation_rules_require(out, BHV_IDENTITY_LAYER_SPIRIT); }
+    if (e != BHV_ERR_NONE) { return e; }
+    out.has_max = 1;
+    out.max_layer_length = 2000;
+    out.has_min = 1;
+    out.min_layer_length = 10;
+    return BHV_ERR_NONE;
+}
+
+# Gives back the required layers and leaves *r rules that ask nothing. Returns 0.
+fn bhv_validation_rules_drop(r: *BhvValidationRules): i64 {
+    _bhv_arr_drop(_bhv_validation_rules_required_layers_at(r));
+    return bhv_validation_rules_new(r);
+}
+
+# Rust's `rules.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_validation_rules_clone(out: *BhvValidationRules, r: *BhvValidationRules): i64 {
+    var c: BhvValidationRules;
+    _bhv_copy_words(&c, r, sizeof(BhvValidationRules));
+    var a: *BhvArray = _bhv_validation_rules_required_layers_at(r);
+    var d: *BhvArray = _bhv_validation_rules_required_layers_at(&c);
+    _bhv_arr_init(d, 8);
+    if (_bhv_arr_reserve(d, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_copy_words(d.data, a.data, a.len * 8);
+    d.len = a.len;
+    _bhv_copy_words(out, &c, sizeof(BhvValidationRules));
+    return BHV_ERR_NONE;
+}
+
+# Appends an `Option<usize>` as serde_json writes it: `null` unless has is 1, else the usize. Returns its length.
+fn _bhv_jw_limit(sb, has, n): i64 {
+    if (has != 1) { return _bhv_sb_fit(sb, "null", 4); }
+    return _bhv_jw_u64(sb, n);
+}
+
+# Rust's `serde_json::to_string(&rules)`:
+# `{"required_layers":["Soul"],"max_layer_length":null,"min_layer_length":10}`. Returns the whole length.
+fn bhv_validation_rules_to_json(sb, r: *BhvValidationRules): i64 {
+    var a: *BhvArray = _bhv_validation_rules_required_layers_at(r);
+    var w = _bhv_sb_fit(sb, "{\"required_layers\":[", 20);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_identity_layer_to_json(sb, load64(a.data + 8 * k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"max_layer_length\":", 21);
+    w = w + _bhv_jw_limit(sb, r.has_max, r.max_layer_length);
+    w = w + _bhv_sb_fit(sb, ",\"min_layer_length\":", 20);
+    w = w + _bhv_jw_limit(sb, r.has_min, r.min_layer_length);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An `Option<usize>` field's node x: 0 (left out) or JSON null is None, has 0; else a JSON integer in 0 … 2^64 − 1, has
+# 1 and its word. Into *hasp and *np: 1, or 0.
+#must_use
+fn _bhv_jr_limit(x, hasp, np): i64 {
+    store64(hasp, 0);
+    store64(np, 0);
+    if (x == 0 || bayan_json_v_tag(x) == JTAG_NULL) { return 1; }
+    store64(hasp, 1);
+    return _bhv_jr_uint(x, 0 - 1, np);
+}
+
+# Rust's `serde_json::from_str::<ValidationRules>(text)`: `required_layers` an array of IdentityLayers, required; each
+# limit an `Option<usize>`, None when `null` or (in the map form) missing. Ok(0) with *out new rules;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_validation_rules_from_json(text, len, out: *BhvValidationRules): Result {
+    var doc[_BHV_JSON_DOC];
+    var r: BhvValidationRules;
+    bhv_validation_rules_new(&r);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_validation_rules(_bhv_json_root(&doc), &r); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_validation_rules_drop(&r);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvValidationRules));
+    return Ok(0);
+}
+
+# A ValidationRules node into *r, rules that ask nothing until now: BHV_ERR_NONE, or an error's code with *r part
+# filled, the caller's to drop.
+#must_use
+fn _bhv_jr_validation_rules(v, r: *BhvValidationRules): i64 {
+    var slots[24];
+    var kw[8];
+    var h[8];
+    var n[8];
+    if (_bhv_jr_struct_opt(v, "required_layers\0max_layer_length\0min_layer_length\0", 3, &slots, 6) == 0) {
+        return BHV_ERR_DESERIALIZE;
+    }
+    if (_bhv_jr_limit(load64(&slots + 8), &h, &n) == 0) { return BHV_ERR_DESERIALIZE; }
+    r.has_max = load64(&h);
+    r.max_layer_length = load64(&n);
+    if (_bhv_jr_limit(load64(&slots + 16), &h, &n) == 0) { return BHV_ERR_DESERIALIZE; }
+    r.has_min = load64(&h);
+    r.min_layer_length = load64(&n);
+    var a = load64(&slots);
+    if (bayan_json_v_tag(a) != JTAG_ARR) { return BHV_ERR_DESERIALIZE; }
+    var m = bayan_json_v_arr_len(a);
+    var k = 0;
+    while (k < m) {
+        if (_bhv_jr_unit(bayan_json_v_arr_get(a, k), _bhv_identity_layer_names(), BHV_IDENTITY_LAYER_COUNT, &kw) == 0) {
+            return BHV_ERR_DESERIALIZE;
+        }
+        var e = bhv_validation_rules_require(r, load64(&kw));
+        if (e != BHV_ERR_NONE) { return e; }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# ── validation ──
+
+# Rust's `content.validate(&rules)` (archetype.rs:142): a MissingRequired for each required layer without content, in
+# the rules' order; then, layer by layer, a TooLong for each content of more chars than the maximum; then a TooShort for
+# each of fewer than the minimum. Lengths are in chars, not bytes. Writes the first `cap` errors into the BhvError
+# records at `out` (their texts static) and returns how many there are, 0 for valid content: at most the number of
+# required layers and 2 * BHV_IDENTITY_LAYER_COUNT. Allocates nothing.
+#must_use
+fn bhv_identity_content_validate(c: *BhvIdentityContent, r: *BhvValidationRules, out, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("validate", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w: *i64 = c;
+    var req: *BhvArray = _bhv_validation_rules_required_layers_at(r);
+    var n = 0;
+    var k = 0;
+    while (k < req.len) {
+        var layer = load64(req.data + 8 * k);
+        if (w[2 * layer] == 0) {
+            if (n < cap) {
+                var nm = bhv_identity_layer_str(layer);
+                bhv_error_text(_bhv_error_at(out, n), BHV_ERR_MISSING_REQUIRED, nm, strlen(nm));
+            }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    if (r.has_max != 1 && r.has_min != 1) { return n; }
+    var lens: i64[5];
+    k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        lens[k] = _bhv_char_count(w[2 * k], w[2 * k + 1]);
+        k = k + 1;
+    }
+    if (r.has_max == 1) {
+        var mx = r.max_layer_length;
+        k = 0;
+        while (k < BHV_IDENTITY_LAYER_COUNT) {
+            # `len > max` unsigned: a negative word is a maximum no length reaches.
+            if (w[2 * k] != 0 && mx >= 0 && lens[k] > mx) {
+                if (n < cap) { _bhv_layer_error(_bhv_error_at(out, n), BHV_ERR_TOO_LONG, k, lens[k], mx); }
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+    }
+    if (r.has_min == 1) {
+        var mn = r.min_layer_length;
+        k = 0;
+        while (k < BHV_IDENTITY_LAYER_COUNT) {
+            if (w[2 * k] != 0 && (mn < 0 || lens[k] < mn)) {
+                if (n < cap) { _bhv_layer_error(_bhv_error_at(out, n), BHV_ERR_TOO_SHORT, k, lens[k], mn); }
+                n = n + 1;
+            }
+            k = k + 1;
+        }
+    }
+    return n;
+}
+
+# A TooLong or TooShort for the layer into *e. Returns 0.
+fn _bhv_layer_error(e: *BhvError, code, layer, length, limit): i64 {
+    var nm = bhv_identity_layer_str(layer);
+    return bhv_error_length(e, code, nm, strlen(nm), length, limit);
+}
+
+# Rust's `content.is_valid(&rules)` (archetype.rs:185). 1 or 0.
+#must_use
+fn bhv_identity_content_is_valid(c: *BhvIdentityContent, r: *BhvValidationRules): i64 {
+    if (bhv_identity_content_validate(c, r, 0, 0) == 0) { return 1; }
+    return 0;
+}
+
+# The IdentityLayer a validation error names (Rust's `layer` field): the member whose Display text is the error's text
+# `a`; -1 for an error that names none.
+#must_use
+fn bhv_validation_error_layer(e: *BhvError): i64 {
+    if (e.code < BHV_ERR_MISSING_REQUIRED || e.code > BHV_ERR_TOO_SHORT) { return 0 - 1; }
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        var nm = bhv_identity_layer_str(k);
+        if (strlen(nm) == e.alen && memeq(nm, e.a, e.alen) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# ── templates ──
+
+# Every template's (layer, text) pairs, consecutive, as BhvTemplateLayer records; filled once from archetype_data.cyr
+# before the program's first statement, never written again.
+var _bhv_template_layers: i64[28];
+
+# Fills _bhv_template_layers. Returns 1.
+fn _bhv_template_fill(): i64 {
+    var k = 0;
+    while (k < _BHV_TEMPLATE_PAIRS) {
+        _bhv_template_layers[2 * k] = _bhv_template_pair_layer(k);
+        _bhv_template_layers[2 * k + 1] = _bhv_template_pair_text(k);
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_template_ready = _bhv_template_fill();
+
+# Template k of `list_templates`' order (0 ≤ k < BHV_TEMPLATE_COUNT) into *out. Returns 0.
+fn _bhv_template_get(out: *BhvArchetypeTemplate, k): i64 {
+    var i = _bhv_template_first_at(k);
+    out.name = _bhv_template_name_at(k);
+    out.description = _bhv_template_about_at(k);
+    out.layers = &_bhv_template_layers + i * sizeof(BhvTemplateLayer);
+    out.layer_count = _bhv_template_first_at(k + 1) - i;
+    return 0;
+}
+
+# Rust's `template_assistant()` (archetype.rs:344): a helpful assistant, Soul and Spirit. Into *out; returns 0.
+fn bhv_template_assistant(out: *BhvArchetypeTemplate): i64 {
+    return _bhv_template_get(out, 0);
+}
+
+# Rust's `template_expert()` (archetype.rs:363): a domain expert, Soul to Brain. Into *out; returns 0.
+fn bhv_template_expert(out: *BhvArchetypeTemplate): i64 {
+    return _bhv_template_get(out, 1);
+}
+
+# Rust's `template_creative()` (archetype.rs:386): a creative collaborator, Soul to Body. Into *out; returns 0.
+fn bhv_template_creative(out: *BhvArchetypeTemplate): i64 {
+    return _bhv_template_get(out, 2);
+}
+
+# Rust's `template_guardian()` (archetype.rs:413): a security agent, all five layers. Into *out; returns 0.
+fn bhv_template_guardian(out: *BhvArchetypeTemplate): i64 {
+    return _bhv_template_get(out, 3);
+}
+
+# Rust's `list_templates()` (archetype.rs:444): the template names, C strings, into out (room for BHV_TEMPLATE_COUNT
+# words). Returns their number.
+fn bhv_list_templates(out: *i64): i64 {
+    var k = 0;
+    while (k < BHV_TEMPLATE_COUNT) {
+        out[k] = _bhv_template_name_at(k);
+        k = k + 1;
+    }
+    return BHV_TEMPLATE_COUNT;
+}
+
+# Rust's `get_template(name)` (archetype.rs:450), the name the n bytes at p: 1 with *out the template; 0 (None), *out
+# untouched, for any other name.
+#must_use
+fn bhv_get_template(p, n, out: *BhvArchetypeTemplate): i64 {
+    var k = 0;
+    while (k < BHV_TEMPLATE_COUNT) {
+        var nm = _bhv_template_name_at(k);
+        if (strlen(nm) == n && memeq(nm, p, n) == 1) {
+            _bhv_template_get(out, k);
+            return 1;
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `template.apply()` (archetype.rs:333): a new content with each pair's text set in order (a repeated layer keeps
+# the last) into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_archetype_template_apply(out: *BhvIdentityContent, t: *BhvArchetypeTemplate): i64 {
+    var r: BhvIdentityContent;
+    bhv_identity_content_default(&r);
+    var k = 0;
+    while (k < t.layer_count) {
+        var p: *BhvTemplateLayer = _bhv_template_layer_at(t.layers, k);
+        if (bhv_identity_content_set(&r, p.layer, p.text, strlen(p.text)) != BHV_ERR_NONE) {
+            bhv_identity_content_drop(&r);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&template)`: `{"name":…,"description":…,"layers":[["Soul",…],…]}`. 2.1.0 can read one
+# only from `'static` text; the port has no reader (ADR 009 row 12). Returns the whole length.
+fn bhv_archetype_template_to_json(sb, t: *BhvArchetypeTemplate): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, t.name, strlen(t.name));
+    w = w + _bhv_sb_fit(sb, ",\"description\":", 15);
+    w = w + _bhv_jw_str(sb, t.description, strlen(t.description));
+    w = w + _bhv_sb_fit(sb, ",\"layers\":[", 11);
+    var first = 1;
+    var k = 0;
+    while (k < t.layer_count) {
+        var p: *BhvTemplateLayer = _bhv_template_layer_at(t.layers, k);
+        if (_bhv_is_layer(p.layer) == 1) {
+            if (first == 0) { w = w + _bhv_sb_byte(sb, 44); }
+            first = 0;
+            w = w + _bhv_sb_byte(sb, 91);
+            w = w + bhv_identity_layer_to_json(sb, p.layer);
+            w = w + _bhv_sb_byte(sb, 44);
+            w = w + _bhv_jw_str(sb, p.text, strlen(p.text));
+            w = w + _bhv_sb_byte(sb, 93);
+        }
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# ── CrewMember ──
+
+# A crew member of the n bytes of name at p and the identity at `identity`, which it takes over (Rust moves it):
+# *identity is left empty. Into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out and *identity untouched.
+fn bhv_crew_member_new(out: *BhvCrewMember, p, n, identity: *BhvIdentityContent): i64 {
+    var nl[8];
+    var q = _bhv_own_text(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.name = q;
+    out.name_len = load64(&nl);
+    _bhv_copy_words(_bhv_crew_member_identity_at(out), identity, sizeof(BhvIdentityContent));
+    bhv_identity_content_default(identity);
+    return BHV_ERR_NONE;
+}
+
+# Gives back the member's name and identity; it can be dropped again. Returns 0.
+fn bhv_crew_member_drop(m: *BhvCrewMember): i64 {
+    _bhv_own_free(m.name);
+    m.name = &_bhv_empty_text;
+    m.name_len = 0;
+    return bhv_identity_content_drop(_bhv_crew_member_identity_at(m));
+}
+
+# Rust's `member.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_crew_member_clone(out: *BhvCrewMember, m: *BhvCrewMember): i64 {
+    var c: BhvIdentityContent;
+    if (bhv_identity_content_clone(&c, _bhv_crew_member_identity_at(m)) != BHV_ERR_NONE) {
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    var e = bhv_crew_member_new(out, m.name, m.name_len, &c);
+    # Taken over on success, and then empty.
+    bhv_identity_content_drop(&c);
+    return e;
+}
+
+# Rust's `serde_json::to_string(&member)`: `{"name":…,"identity":{…}}`. Returns the whole length.
+fn bhv_crew_member_to_json(sb, m: *BhvCrewMember): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, m.name, m.name_len);
+    w = w + _bhv_sb_fit(sb, ",\"identity\":", 12);
+    w = w + bhv_identity_content_to_json(sb, _bhv_crew_member_identity_at(m));
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<CrewMember>(text)`: both fields required, `name` a string, `identity` as
+# IdentityContent reads it. Ok(0) with *out a new member; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with
+# *out untouched and nothing kept.
+fn bhv_crew_member_from_json(text, len, out: *BhvCrewMember): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[16];
+    var tp[8];
+    var tn[8];
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var r = _bhv_jr_struct(_bhv_json_root(&doc), "name\0identity\0", 2, &slots);
+        if (r == 1) { r = _bhv_jr_str(load64(&slots), &tp, &tn); }
+        if (r == 1) { r = _bhv_jr_identity_content(load64(&slots + 8), &c); }
+        if (r == 0) { e = BHV_ERR_DESERIALIZE; }
+        if (r < 0) { e = BHV_ERR_OUT_OF_MEMORY; }
+    }
+    # The name's bytes live in the document until it is closed.
+    if (e == BHV_ERR_NONE) { e = bhv_crew_member_new(out, load64(&tp), load64(&tn), &c); }
+    _bhv_json_close(&doc);
+    bhv_identity_content_drop(&c);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── prompts ──
+
+# Rust's `compose_preamble()` (archetype.rs:219), the "In Our Image" opening, appended to builder sb as far as its
+# capacity allows. Returns its length, _BHV_PREAMBLE_LEN.
+fn bhv_compose_preamble(sb): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_preamble", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_sb_fit(sb, _bhv_preamble_text(), _BHV_PREAMBLE_LEN);
+}
+
+# Rust's `compose_identity_prompt(&content)` (archetype.rs:237): the preamble, a newline, and
+# `### {layer}\n\n{text}\n\n` for each layer with content. Appends to builder sb; returns the whole length.
+fn bhv_compose_identity_prompt(sb, c: *BhvIdentityContent): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_identity_prompt", 23);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = bhv_compose_preamble(sb);
+    w = w + _bhv_sb_byte(sb, 10);
+    var x: *i64 = c;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        if (x[2 * k] != 0) {
+            w = w + _bhv_sb_fit(sb, "### ", 4);
+            w = w + bhv_identity_layer_display(sb, k);
+            w = w + _bhv_sb_fit(sb, "\n\n", 2);
+            w = w + _bhv_sb_fit(sb, x[2 * k], x[2 * k + 1]);
+            w = w + _bhv_sb_fit(sb, "\n\n", 2);
+        }
+        k = k + 1;
+    }
+    return w;
+}
+
+# Rust's `compose_crew_prompt(&members)` (archetype.rs:476), the members the n consecutive BhvCrewMember records at
+# `members`: the preamble, `## Crew ({n} members)`, then each member's name and its layers. Appends to builder sb;
+# returns the whole length.
+fn bhv_compose_crew_prompt(sb, members, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_crew_prompt", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = bhv_compose_preamble(sb);
+    w = w + _bhv_sb_fit(sb, "\n## Crew (", 10);
+    w = w + _bhv_sb_uint(sb, n);
+    w = w + _bhv_sb_fit(sb, " members)\n\n", 11);
+    var j = 0;
+    while (j < n) {
+        var m: *BhvCrewMember = _bhv_crew_member_at(members, j);
+        w = w + _bhv_sb_fit(sb, "### ", 4);
+        w = w + _bhv_sb_fit(sb, m.name, m.name_len);
+        w = w + _bhv_sb_fit(sb, "\n\n", 2);
+        var x: *i64 = _bhv_crew_member_identity_at(m);
+        var k = 0;
+        while (k < BHV_IDENTITY_LAYER_COUNT) {
+            if (x[2 * k] != 0) {
+                w = w + _bhv_sb_fit(sb, "**", 2);
+                w = w + bhv_identity_layer_display(sb, k);
+                w = w + _bhv_sb_fit(sb, "**: ", 4);
+                w = w + _bhv_sb_fit(sb, x[2 * k], x[2 * k + 1]);
+                w = w + _bhv_sb_fit(sb, "\n\n", 2);
+            }
+            k = k + 1;
+        }
+        j = j + 1;
+    }
+    return w;
+}

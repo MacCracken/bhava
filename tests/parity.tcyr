@@ -76,6 +76,8 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -2411,6 +2413,360 @@ fn _par_mood(fp, fl): i64 {
     return _par_mood_one(fp, fl, &m);
 }
 
+# ── archetype rows (M4) ────────────────────────────────────────────────────────────────────────────────
+
+# The number of the row's inputs of the kind letter k at token i: 1 when token i is an `n:` (None), else 0.
+#must_use
+fn _par_in_none(i): i64 {
+    if (load64(_par_in_k + i * 8) == 110) { return 1; }
+    return 0;
+}
+
+# Reads an IdentityContent's five tokens (`s:` or `n:`) from input token k into *c, a new content. 1; -1 for a
+# malformed row.
+fn _par_ic_in(k, c: *BhvIdentityContent): i64 {
+    bhv_identity_content_default(c);
+    if (k + 5 > _par_in_n) { return 0 - 1; }
+    var j = 0;
+    while (j < 5) {
+        if (_par_in_none(k + j) == 0) {
+            var p = _par_in_cstr(k + j);
+            if (p == 0 || bhv_identity_content_set(c, j, p, strlen(p)) != BHV_ERR_NONE) { return 0 - 1; }
+        }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Appends *c as its five tokens, `s:` or `n:`, and drops it. 1.
+fn _par_got_ic(c: *BhvIdentityContent): i64 {
+    var ln[8];
+    var j = 0;
+    while (j < 5) {
+        var p = bhv_identity_content_get(c, j, &ln);
+        if (p == 0) {
+            _par_got_none();
+        } else {
+            _par_got_text(p, load64(&ln));
+        }
+        j = j + 1;
+    }
+    bhv_identity_content_drop(c);
+    return 1;
+}
+
+# Reads a ValidationRules' tokens (two limits, `i:` or `n:`, then every input left a required layer) from input token k
+# into *r, new rules. 1; -1 for a malformed row.
+fn _par_rules_in(k, r: *BhvValidationRules): i64 {
+    bhv_validation_rules_new(r);
+    if (k + 2 > _par_in_n) { return 0 - 1; }
+    if (_par_in_none(k) == 0) {
+        r.has_max = 1;
+        r.max_layer_length = _par_in(k);
+    }
+    if (_par_in_none(k + 1) == 0) {
+        r.has_min = 1;
+        r.min_layer_length = _par_in(k + 1);
+    }
+    var j = k + 2;
+    while (j < _par_in_n) {
+        if (bhv_validation_rules_require(r, _par_in(j)) != BHV_ERR_NONE) { return 0 - 1; }
+        j = j + 1;
+    }
+    return 1;
+}
+
+# Appends a layer as `e:IdentityLayer.<Name>`.
+fn _par_got_layer(k): i64 {
+    return _par_got_variant("IdentityLayer", _bhv_identity_layer_names(), BHV_IDENTITY_LAYER_COUNT, k);
+}
+
+# Appends *r as its limits, then `v:n` and its required layers, and drops it. 1; -1 when one is no member.
+fn _par_got_rules(r: *BhvValidationRules): i64 {
+    if (r.has_max == 1) {
+        _par_got_i(r.max_layer_length);
+    } else {
+        _par_got_none();
+    }
+    if (r.has_min == 1) {
+        _par_got_i(r.min_layer_length);
+    } else {
+        _par_got_none();
+    }
+    var a: *BhvArray = _bhv_validation_rules_required_layers_at(r);
+    _par_got_seq(a.len);
+    var k = 0;
+    while (k < a.len) {
+        if (_par_got_layer(load64(a.data + 8 * k)) < 0) { return 0 - 1; }
+        k = k + 1;
+    }
+    bhv_validation_rules_drop(r);
+    return 1;
+}
+
+# Appends a template as its name, its description, `v:n` and its (layer, text) pairs. 1; -1 when a layer is no member.
+fn _par_got_template(t: *BhvArchetypeTemplate): i64 {
+    _par_got_text(t.name, strlen(t.name));
+    _par_got_text(t.description, strlen(t.description));
+    _par_got_seq(t.layer_count);
+    var k = 0;
+    while (k < t.layer_count) {
+        var p: *BhvTemplateLayer = _bhv_template_layer_at(t.layers, k);
+        if (_par_got_layer(p.layer) < 0) { return 0 - 1; }
+        _par_got_text(p.text, strlen(p.text));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The two unit enums' rows: one member (`i:`) or two.
+fn _par_arche_enum(fp, fl): i64 {
+    var sb = _par_tx();
+    var a = _par_in(0);
+    if (_par_sig("ii") == 1) {
+        if (_par_eq(fp, fl, "CosmicArchetype::eq") == 1) {
+            _par_got_i(bhv_cosmic_archetype_eq(a, _par_in(1)));
+            return 1;
+        }
+        if (_par_eq(fp, fl, "IdentityLayer::eq") == 1) {
+            _par_got_i(bhv_identity_layer_eq(a, _par_in(1)));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_eq(fp, fl, "CosmicArchetype::to_string") == 1) {
+        return _par_got_sb(sb, bhv_cosmic_archetype_display(sb, a));
+    }
+    if (_par_eq(fp, fl, "CosmicArchetype::to_json") == 1) {
+        return _par_got_sb(sb, bhv_cosmic_archetype_to_json(sb, a));
+    }
+    if (_par_eq(fp, fl, "IdentityLayer::to_string") == 1) { return _par_got_sb(sb, bhv_identity_layer_display(sb, a)); }
+    if (_par_eq(fp, fl, "IdentityLayer::to_json") == 1) { return _par_got_sb(sb, bhv_identity_layer_to_json(sb, a)); }
+    if (_par_eq(fp, fl, "IdentityLayer::description") == 1) {
+        return _par_got_sb(sb, _bhv_sb_cstr(sb, bhv_identity_layer_description(a)));
+    }
+    return 0;
+}
+
+# The readers' rows: one document. A refused content or member is `E:Deserialize` (an accepted one may be all `n:`).
+fn _par_arche_doc(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "CosmicArchetype::from_json") == 1) {
+        var t1, v1 = bhv_cosmic_archetype_from_json(text, n);
+        return _par_unit_read(t1, v1, "CosmicArchetype", _bhv_cosmic_archetype_names(), BHV_COSMIC_ARCHETYPE_COUNT);
+    }
+    if (_par_eq(fp, fl, "IdentityLayer::from_json") == 1) {
+        var t2, v2 = bhv_identity_layer_from_json(text, n);
+        return _par_unit_read(t2, v2, "IdentityLayer", _bhv_identity_layer_names(), BHV_IDENTITY_LAYER_COUNT);
+    }
+    if (_par_eq(fp, fl, "ValidationRules::from_json") == 1) {
+        var r: BhvValidationRules;
+        var t3, v3 = bhv_validation_rules_from_json(text, n, &r);
+        var j = _par_json_verdict(t3, v3);
+        if (j == 1) { return _par_got_rules(&r); }
+        if (j < 0) { return j; }
+        return 1;
+    }
+    var c: BhvIdentityContent;
+    if (_par_eq(fp, fl, "IdentityContent::from_json") == 1) {
+        var t4, v4 = bhv_identity_content_from_json(text, n, &c);
+        if (is_ok(t4) == 1) { return _par_got_ic(&c); }
+        _par_got_err(v4);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "CrewMember::from_json") == 1) {
+        var m: BhvCrewMember;
+        var t5, v5 = bhv_crew_member_from_json(text, n, &m);
+        if (is_ok(t5) == 0) {
+            _par_got_err(v5);
+            return 1;
+        }
+        _par_got_text(m.name, m.name_len);
+        _par_got_ic(_bhv_crew_member_identity_at(&m));
+        bhv_crew_member_drop(&m);
+        return 1;
+    }
+    return 0;
+}
+
+# The templates' rows, by name; get_template's answer for an unknown one is n:.
+fn _par_arche_template(fp, fl): i64 {
+    var sb = _par_tx();
+    var t: BhvArchetypeTemplate;
+    if (_par_in_n == 0) {
+        if (_par_eq(fp, fl, "list_templates") == 1) {
+            var names: i64[8];
+            var nn = bhv_list_templates(&names);
+            _par_got_seq(nn);
+            var k = 0;
+            while (k < nn) {
+                _par_got_text(names[k], strlen(names[k]));
+                k = k + 1;
+            }
+            return 1;
+        }
+        if (_par_eq(fp, fl, "template_assistant") == 1) {
+            bhv_template_assistant(&t);
+        } elif (_par_eq(fp, fl, "template_expert") == 1) {
+            bhv_template_expert(&t);
+        } elif (_par_eq(fp, fl, "template_creative") == 1) {
+            bhv_template_creative(&t);
+        } elif (_par_eq(fp, fl, "template_guardian") == 1) {
+            bhv_template_guardian(&t);
+        } else {
+            return 0;
+        }
+        return _par_got_template(&t);
+    }
+    var q = _par_in_cstr(0);
+    if (q == 0) { return 0 - 1; }
+    if (bhv_get_template(q, strlen(q), &t) == 0) {
+        _par_got_none();
+        return 1;
+    }
+    if (_par_eq(fp, fl, "get_template") == 1) { return _par_got_template(&t); }
+    if (_par_eq(fp, fl, "ArchetypeTemplate::to_json") == 1) {
+        return _par_got_sb(sb, bhv_archetype_template_to_json(sb, &t));
+    }
+    if (_par_eq(fp, fl, "ArchetypeTemplate::apply") == 1) {
+        var c: BhvIdentityContent;
+        if (bhv_archetype_template_apply(&c, &t) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_ic(&c);
+    }
+    return 0;
+}
+
+# The rows over one content (its five tokens first).
+fn _par_arche_content(fp, fl, c: *BhvIdentityContent): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "IdentityContent::populated_count") == 1) {
+        _par_got_i(bhv_identity_content_populated_count(c));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "IdentityContent::to_json") == 1) {
+        return _par_got_sb(sb, bhv_identity_content_to_json(sb, c));
+    }
+    if (_par_eq(fp, fl, "compose_identity_prompt") == 1) {
+        return _par_got_sb(sb, bhv_compose_identity_prompt(sb, c));
+    }
+    if (_par_eq(fp, fl, "IdentityContent::set") == 1) {
+        var p = _par_in_cstr(6);
+        if (p == 0 || bhv_identity_content_set(c, _par_in(5), p, strlen(p)) != BHV_ERR_NONE) { return 0 - 1; }
+        var cp: BhvIdentityContent;
+        if (bhv_identity_content_clone(&cp, c) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_ic(&cp);
+    }
+    if (_par_eq(fp, fl, "IdentityContent::clear") == 1) {
+        bhv_identity_content_clear(c, _par_in(5));
+        var cq: BhvIdentityContent;
+        if (bhv_identity_content_clone(&cq, c) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_ic(&cq);
+    }
+    if (_par_eq(fp, fl, "IdentityContent::merge") == 1) {
+        var o: BhvIdentityContent;
+        var sep = _par_in_cstr(10);
+        if (sep == 0 || _par_ic_in(5, &o) < 0) { return 0 - 1; }
+        var mg: BhvIdentityContent;
+        if (bhv_identity_content_merge(&mg, c, &o, sep, strlen(sep)) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_identity_content_drop(&o);
+        return _par_got_ic(&mg);
+    }
+    var r: BhvValidationRules;
+    if (_par_rules_in(5, &r) < 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "IdentityContent::is_valid") == 1) {
+        _par_got_i(bhv_identity_content_is_valid(c, &r));
+        bhv_validation_rules_drop(&r);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "IdentityContent::validate") == 1) {
+        var es: i64[144];
+        var n = bhv_identity_content_validate(c, &r, &es, 16);
+        bhv_validation_rules_drop(&r);
+        if (n > 16) { return 0 - 1; }
+        _par_got_seq(n);
+        var k = 0;
+        while (k < n) {
+            var e: *BhvError = _bhv_error_at(&es, k);
+            _par_got_err(e.code);
+            sb = _par_tx();
+            if (_par_got_sb(sb, bhv_error_display(sb, e)) < 0) { return 0 - 1; }
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# The crew's rows: compose_crew_prompt's `i:` member count, then each member's name and five layers; to_json's one.
+fn _par_arche_crew(fp, fl): i64 {
+    var sb = _par_tx();
+    var ms: i64[48];
+    var at = 0;
+    var n = 1;
+    if (_par_eq(fp, fl, "compose_crew_prompt") == 1) {
+        n = _par_in(0);
+        at = 1;
+    }
+    if (n > 4 || _par_in_n != at + 6 * n) { return 0 - 1; }
+    var k = 0;
+    while (k < n) {
+        var c: BhvIdentityContent;
+        var nm = _par_in_cstr(at + 6 * k);
+        if (nm == 0 || _par_ic_in(at + 6 * k + 1, &c) < 0) { return 0 - 1; }
+        if (bhv_crew_member_new(_bhv_crew_member_at(&ms, k), nm, strlen(nm), &c) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 1;
+    }
+    var w = 0;
+    if (at == 1) {
+        w = bhv_compose_crew_prompt(sb, &ms, n);
+    } else {
+        w = bhv_crew_member_to_json(sb, _bhv_crew_member_at(&ms, 0));
+    }
+    k = 0;
+    while (k < n) {
+        bhv_crew_member_drop(_bhv_crew_member_at(&ms, k));
+        k = k + 1;
+    }
+    return _par_got_sb(sb, w);
+}
+
+# `archetype` rows: src/archetype_shared.cyr (M4 part 1).
+fn _par_archetype(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "compose_preamble") == 1) { return _par_got_sb(sb, bhv_compose_preamble(sb)); }
+    if (_par_eq(fp, fl, "compose_crew_prompt") == 1 || _par_eq(fp, fl, "CrewMember::to_json") == 1) {
+        return _par_arche_crew(fp, fl);
+    }
+    var tmpl = _par_starts(fp, fl, "template_") + _par_starts(fp, fl, "ArchetypeTemplate::");
+    if (tmpl + _par_eq(fp, fl, "list_templates") + _par_eq(fp, fl, "get_template") == 1) {
+        return _par_arche_template(fp, fl);
+    }
+    var r: BhvValidationRules;
+    if (_par_eq(fp, fl, "ValidationRules::default") == 1) {
+        if (bhv_validation_rules_default(&r) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_rules(&r);
+    }
+    if (_par_eq(fp, fl, "ValidationRules::strict") == 1) {
+        if (bhv_validation_rules_strict(&r) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_rules(&r);
+    }
+    if (_par_eq(fp, fl, "ValidationRules::to_json") == 1) {
+        if (_par_rules_in(0, &r) < 0) { return 0 - 1; }
+        var w = bhv_validation_rules_to_json(sb, &r);
+        bhv_validation_rules_drop(&r);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_sig("s") == 1) { return _par_arche_doc(fp, fl); }
+    if (_par_sig("i") == 1 || _par_sig("ii") == 1) { return _par_arche_enum(fp, fl); }
+    var c: BhvIdentityContent;
+    if (_par_ic_in(0, &c) < 0) { return 0 - 1; }
+    var res = _par_arche_content(fp, fl, &c);
+    bhv_identity_content_drop(&c);
+    return res;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -2437,6 +2793,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "owned") == 1) { return _par_owned(fp, fl); }
     if (_par_eq(mp, ml, "traits") == 1) { return _par_traits(fp, fl); }
     if (_par_eq(mp, ml, "mood") == 1) { return _par_mood(fp, fl); }
+    if (_par_eq(mp, ml, "archetype") == 1) { return _par_archetype(fp, fl); }
     return 0;
 }
 

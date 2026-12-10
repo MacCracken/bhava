@@ -270,6 +270,14 @@ fn _bhv_own_text(p, n, lenp): i64 {
         store64(lenp, 0);
         return &_bhv_empty_text;
     }
+    if (_bhv_utf8_ok(p, n) == 1) {
+        # UTF-8 is its own lossy reading.
+        var same = _bhv_alloc(n);
+        if (same == 0) { return 0; }
+        _bhv_copy_bytes(same, p, n);
+        store64(lenp, n);
+        return same;
+    }
     var m = _bhv_lossy_len(p, n);
     var q = _bhv_alloc(m);
     if (q == 0) { return 0; }

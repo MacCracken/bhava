@@ -1,0 +1,637 @@
+# bhava — src/archetype_shared.cyr: Rust 2.1.0's archetype tests, ported (M4 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# archetype.rs's unit tests, and integration.rs's on the templates alone. tests/golden/archetype.tsv holds every
+# prompt, reader and writer over multibyte, empty, long and ill-formed texts; here each Rust assertion runs as it is
+# written, and the last groups check what only the port has: failed allocations, aliased texts, the error buffer's cap.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _at_hdr[3];
+var _at_buf: u8[4096];
+
+# An empty builder on the suite's buffer.
+fn _at_sb(): i64 {
+    return bhv_sb_on(&_at_hdr, &_at_buf, 4096);
+}
+
+# 1 when the text in builder sb holds the C string `want` (Rust's `str::contains`).
+fn _at_has(sb, want): i64 {
+    var n = strlen(want);
+    var h = load64(sb);
+    var len = bhv_sb_len(sb);
+    var i = 0;
+    while (i + n <= len) {
+        if (memeq(h + i, want, n) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# 1 when the C string `hay` holds the C string `want`.
+fn _at_in(hay, want): i64 {
+    var sb = _at_sb();
+    _bhv_sb_cstr(sb, hay);
+    return _at_has(sb, want);
+}
+
+# 1 when the text the writer left in builder sb is the C string `want`.
+fn _at_text(sb, want): i64 {
+    var n = strlen(want);
+    if (bhv_sb_len(sb) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# Sets layer k of *c to the C string s.
+fn _at_set(c: *BhvIdentityContent, k, s): i64 {
+    return bhv_identity_content_set(c, k, s, strlen(s));
+}
+
+# 1 when layer k of *c is Some(the C string want).
+fn _at_is(c: *BhvIdentityContent, k, want): i64 {
+    var ln[8];
+    var p = bhv_identity_content_get(c, k, &ln);
+    if (p == 0 || load64(&ln) != strlen(want)) { return 0; }
+    return memeq(p, want, load64(&ln));
+}
+
+# 1 when layer k of *c is None.
+fn _at_none(c: *BhvIdentityContent, k): i64 {
+    var ln[8];
+    if (bhv_identity_content_get(c, k, &ln) == 0) { return 1; }
+    return 0;
+}
+
+# rust src/archetype.rs: test_cosmic_archetypes, test_cosmic_archetype_serde
+fn cosmic(): i64 {
+    test_group("archetype: test_cosmic_archetypes, test_cosmic_archetype_serde");
+    assert_eq(_at_in(bhv_cosmic_archetype_str(BHV_COSMIC_ARCHETYPE_NO_THING_NESS), "Void"), 1, "the Void");
+    assert_eq(_at_in(bhv_cosmic_archetype_str(BHV_COSMIC_ARCHETYPE_THE_ONE), "Monad"), 1, "the Monad");
+    assert_eq(_at_in(bhv_cosmic_archetype_str(BHV_COSMIC_ARCHETYPE_THE_PLURALITY), "Many"), 1, "the Many");
+    var back = 0;
+    var k = 0;
+    while (k < BHV_COSMIC_ARCHETYPE_COUNT) {
+        var sb = _at_sb();
+        var n = bhv_cosmic_archetype_to_json(sb, k);
+        var t, v = bhv_cosmic_archetype_from_json(load64(sb), n);
+        if (is_ok(t) == 1) { back = back + bhv_cosmic_archetype_eq(v, k); }
+        k = k + 1;
+    }
+    assert_eq(back, 3, "serde: each archetype back");
+    return 0;
+}
+
+# rust src/archetype.rs: test_identity_layers_all, test_identity_layer_display, test_identity_layer_description
+# rust src/archetype.rs: test_identity_layer_description_all, test_identity_layer_description_content
+# rust src/archetype.rs: test_identity_layer_display_all, test_identity_layer_serde
+fn layers(): i64 {
+    test_group("archetype: test_identity_layer*");
+    assert_eq(BHV_IDENTITY_LAYER_COUNT, 5, "five layers");
+    assert_eq(BHV_IDENTITY_LAYER_SOUL * 10 + BHV_IDENTITY_LAYER_HEART, 4, "Soul first, Heart last");
+    assert_streq(bhv_identity_layer_str(BHV_IDENTITY_LAYER_SOUL), "Soul", "Soul");
+    assert_streq(bhv_identity_layer_str(BHV_IDENTITY_LAYER_SPIRIT), "Spirit", "Spirit");
+    assert_streq(bhv_identity_layer_str(BHV_IDENTITY_LAYER_BRAIN), "Brain", "Brain");
+    assert_streq(bhv_identity_layer_str(BHV_IDENTITY_LAYER_BODY), "Body", "Body");
+    assert_streq(bhv_identity_layer_str(BHV_IDENTITY_LAYER_HEART), "Heart", "Heart");
+    var d = bhv_identity_layer_description(BHV_IDENTITY_LAYER_SOUL);
+    assert_eq(_at_in(d, "identity") + _at_in(d, "unchanging"), 2, "Soul's description");
+    assert_eq(_at_in(bhv_identity_layer_description(BHV_IDENTITY_LAYER_SPIRIT), "drive"), 1, "Spirit: drive");
+    assert_eq(_at_in(bhv_identity_layer_description(BHV_IDENTITY_LAYER_BRAIN), "mind"), 1, "Brain: mind");
+    assert_eq(_at_in(bhv_identity_layer_description(BHV_IDENTITY_LAYER_BODY), "form"), 1, "Body: form");
+    assert_eq(_at_in(bhv_identity_layer_description(BHV_IDENTITY_LAYER_HEART), "pulse"), 1, "Heart: pulse");
+    var full = 0;
+    var back = 0;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        if (strlen(bhv_identity_layer_description(k)) > 0) { full = full + 1; }
+        var sb = _at_sb();
+        var n = bhv_identity_layer_to_json(sb, k);
+        var t, v = bhv_identity_layer_from_json(load64(sb), n);
+        if (is_ok(t) == 1) { back = back + bhv_identity_layer_eq(v, k); }
+        k = k + 1;
+    }
+    assert_eq(full, 5, "every layer has a description");
+    assert_eq(back, 5, "serde: each layer back");
+    return 0;
+}
+
+# rust src/archetype.rs: test_identity_content_default, test_identity_content_set_get, test_identity_content_all_layers
+# rust src/archetype.rs: test_identity_content_overwrite, test_clear_layer
+fn contents(): i64 {
+    test_group("archetype: test_identity_content_*, test_clear_layer");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    assert_eq(bhv_identity_content_populated_count(&c), 0, "default: no layer");
+    assert_eq(_at_none(&c, BHV_IDENTITY_LAYER_SOUL), 1, "Soul: None");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "I am a helpful assistant.");
+    _at_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "I am driven by curiosity.");
+    assert_eq(_at_is(&c, BHV_IDENTITY_LAYER_SOUL, "I am a helpful assistant."), 1, "Soul as set");
+    assert_eq(bhv_identity_content_populated_count(&c), 2, "two layers");
+    bhv_identity_content_drop(&c);
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "soul content");
+    _at_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "spirit content");
+    _at_set(&c, BHV_IDENTITY_LAYER_BRAIN, "brain content");
+    _at_set(&c, BHV_IDENTITY_LAYER_BODY, "body content");
+    _at_set(&c, BHV_IDENTITY_LAYER_HEART, "heart content");
+    assert_eq(bhv_identity_content_populated_count(&c), 5, "all five");
+    assert_eq(_at_is(&c, BHV_IDENTITY_LAYER_BRAIN, "brain content"), 1, "Brain");
+    assert_eq(_at_is(&c, BHV_IDENTITY_LAYER_BODY, "body content"), 1, "Body");
+    assert_eq(_at_is(&c, BHV_IDENTITY_LAYER_HEART, "heart content"), 1, "Heart");
+    bhv_identity_content_drop(&c);
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "first");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "second");
+    assert_eq(_at_is(&c, BHV_IDENTITY_LAYER_SOUL, "second"), 1, "overwritten");
+    assert_eq(bhv_identity_content_populated_count(&c), 1, "one layer still");
+    bhv_identity_content_clear(&c, BHV_IDENTITY_LAYER_SOUL);
+    assert_eq(_at_none(&c, BHV_IDENTITY_LAYER_SOUL), 1, "cleared: None");
+    assert_eq(bhv_identity_content_populated_count(&c), 0, "and no layer");
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# rust src/archetype.rs: test_serde_roundtrip, test_identity_content_serde_all_layers
+fn content_serde(): i64 {
+    test_group("archetype: test_serde_roundtrip, test_identity_content_serde_all_layers");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "test soul");
+    var sb = _at_sb();
+    var n = bhv_identity_content_to_json(sb, &c);
+    var d: BhvIdentityContent;
+    var t, v = bhv_identity_content_from_json(load64(sb), n, &d);
+    assert_eq(is_ok(t) + _at_is(&d, BHV_IDENTITY_LAYER_SOUL, "test soul"), 2, "the soul back");
+    bhv_identity_content_drop(&d);
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "s");
+    _at_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "sp");
+    _at_set(&c, BHV_IDENTITY_LAYER_BRAIN, "b");
+    _at_set(&c, BHV_IDENTITY_LAYER_BODY, "bo");
+    _at_set(&c, BHV_IDENTITY_LAYER_HEART, "h");
+    sb = _at_sb();
+    n = bhv_identity_content_to_json(sb, &c);
+    var t2, v2 = bhv_identity_content_from_json(load64(sb), n, &d);
+    var same = _at_is(&d, 0, "s") + _at_is(&d, 1, "sp") + _at_is(&d, 2, "b") + _at_is(&d, 3, "bo") + _at_is(&d, 4, "h");
+    assert_eq(is_ok(t2) + same, 6, "all five back");
+    bhv_identity_content_drop(&c);
+    bhv_identity_content_drop(&d);
+    return 0;
+}
+
+# rust src/archetype.rs: test_compose_preamble, test_compose_preamble_contains_all_layers, test_compose_identity_prompt
+# rust src/archetype.rs: test_compose_identity_prompt_empty_content, test_compose_identity_prompt_all_layers
+fn prompts(): i64 {
+    test_group("archetype: test_compose_*");
+    var sb = _at_sb();
+    bhv_compose_preamble(sb);
+    assert_eq(_at_has(sb, "In Our Image") + _at_has(sb, "No-Thing-Ness"), 2, "the opening");
+    var all = 0;
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        all = all + _at_has(sb, bhv_identity_layer_str(k));
+        k = k + 1;
+    }
+    assert_eq(all, 5, "the preamble names every layer");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    sb = _at_sb();
+    bhv_compose_identity_prompt(sb, &c);
+    assert_eq(_at_has(sb, "In Our Image"), 1, "no content: the preamble");
+    assert_eq(_at_has(sb, "### Soul"), 0, "and no section");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "You are Guy, an eternally optimistic NPC.");
+    _at_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "You believe everyone deserves kindness.");
+    sb = _at_sb();
+    bhv_compose_identity_prompt(sb, &c);
+    assert_eq(_at_has(sb, "In Our Image"), 1, "the preamble");
+    assert_eq(_at_has(sb, "### Soul") + _at_has(sb, "Guy"), 2, "Soul's section");
+    assert_eq(_at_has(sb, "### Spirit") + _at_has(sb, "kindness"), 2, "Spirit's section");
+    assert_eq(_at_has(sb, "### Brain"), 0, "no Brain section");
+    k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        sb = _at_sb();
+        bhv_identity_layer_display(sb, k);
+        _bhv_sb_cstr(sb, " content here");
+        bhv_identity_content_set(&c, k, load64(sb), bhv_sb_len(sb));
+        k = k + 1;
+    }
+    sb = _at_sb();
+    bhv_compose_identity_prompt(sb, &c);
+    all = _at_has(sb, "### Soul") + _at_has(sb, "### Spirit") + _at_has(sb, "### Brain");
+    assert_eq(all + _at_has(sb, "### Body") + _at_has(sb, "### Heart"), 5, "all five sections");
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# The address of error record i in the group's buffer.
+var _at_errs: i64[144];
+fn _at_err(i): *BhvError {
+    return _bhv_error_at(&_at_errs, i);
+}
+
+# rust src/archetype.rs: test_validate_default_rules_pass, test_validate_missing_required, test_validate_strict_rules
+# rust src/archetype.rs: test_validate_too_long, test_validate_passes_strict, test_validation_error_display
+# rust src/archetype.rs: audit_validate_counts_characters_not_bytes
+fn validation(): i64 {
+    test_group("archetype: test_validate_*, test_validation_error_display, audit_validate_counts_characters_not_bytes");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    var df: BhvValidationRules;
+    bhv_validation_rules_default(&df);
+    var st: BhvValidationRules;
+    bhv_validation_rules_strict(&st);
+    assert_eq(bhv_identity_content_validate(&c, &df, &_at_errs, 16), 1, "no Soul: one error");
+    var e: *BhvError = _at_err(0);
+    var hit = (e.code == BHV_ERR_MISSING_REQUIRED) + (bhv_validation_error_layer(e) == BHV_IDENTITY_LAYER_SOUL);
+    assert_eq(hit, 2, "MissingRequired(Soul)");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "I am an agent.");
+    assert_eq(bhv_identity_content_is_valid(&c, &df), 1, "a Soul passes the default rules");
+    assert_eq(bhv_identity_content_validate(&c, &df, &_at_errs, 16), 0, "with no error");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "Short.");
+    var n = bhv_identity_content_validate(&c, &st, &_at_errs, 16);
+    var missing = 0;
+    var short = 0;
+    var k = 0;
+    while (k < n) {
+        e = _at_err(k);
+        var ly = bhv_validation_error_layer(e);
+        if (e.code == BHV_ERR_MISSING_REQUIRED && ly == BHV_IDENTITY_LAYER_SPIRIT) { missing = 1; }
+        if (e.code == BHV_ERR_TOO_SHORT && ly == BHV_IDENTITY_LAYER_SOUL) { short = 1; }
+        k = k + 1;
+    }
+    assert_eq(missing + short, 2, "strict: Spirit missing, Soul too short");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "I am an agent with purpose and direction.");
+    _at_set(&c, BHV_IDENTITY_LAYER_SPIRIT, "Driven by curiosity and commitment.");
+    assert_eq(bhv_identity_content_is_valid(&c, &st), 1, "both long enough: strict passes");
+    bhv_identity_content_drop(&c);
+    var x100: u8[100];
+    k = 0;
+    while (k < 100) {
+        store8(&x100 + k, 120);
+        k = k + 1;
+    }
+    bhv_identity_content_set(&c, BHV_IDENTITY_LAYER_SOUL, &x100, 100);
+    var r: BhvValidationRules;
+    bhv_validation_rules_new(&r);
+    r.has_max = 1;
+    r.max_layer_length = 50;
+    assert_eq(bhv_identity_content_validate(&c, &r, &_at_errs, 16), 1, "100 chars, at most 50: one error");
+    e = _at_err(0);
+    hit = (e.code == BHV_ERR_TOO_LONG) + (bhv_validation_error_layer(e) == 0) + (e.n1 == 100) + (e.n2 == 50);
+    assert_eq(hit, 4, "TooLong { Soul, 100, 50 }");
+    var sb = _at_sb();
+    bhv_error_display(sb, e);
+    assert_eq(_at_text(sb, "Soul too long: 100 chars (max 50)"), 1, "its Display");
+    var d: BhvError;
+    bhv_error_text(&d, BHV_ERR_MISSING_REQUIRED, "Soul", 4);
+    sb = _at_sb();
+    bhv_error_display(sb, &d);
+    assert_eq(_at_has(sb, "Soul"), 1, "MissingRequired(Soul) names Soul");
+    bhv_error_length(&d, BHV_ERR_TOO_LONG, "Brain", 5, 500, 200);
+    sb = _at_sb();
+    bhv_error_display(sb, &d);
+    assert_eq(_at_has(sb, "500"), 1, "TooLong { Brain, 500, 200 } names 500");
+    _at_set(&c, BHV_IDENTITY_LAYER_SOUL, "こんにちは");
+    r.has_max = 0;
+    r.has_min = 1;
+    r.min_layer_length = 10;
+    n = bhv_identity_content_validate(&c, &r, &_at_errs, 16);
+    e = _at_err(0);
+    assert_eq(n * 100 + (e.code == BHV_ERR_TOO_SHORT) * 10 + e.n1, 115, "5 chars of 15 bytes: TooShort, length 5");
+    bhv_identity_content_drop(&c);
+    bhv_validation_rules_drop(&df);
+    bhv_validation_rules_drop(&st);
+    bhv_validation_rules_drop(&r);
+    return 0;
+}
+
+# rust src/archetype.rs: test_merge_no_overlap, test_merge_overlap, test_merge_empty
+fn merges(): i64 {
+    test_group("archetype: test_merge_*");
+    var a: BhvIdentityContent;
+    var b: BhvIdentityContent;
+    var m: BhvIdentityContent;
+    bhv_identity_content_default(&a);
+    bhv_identity_content_default(&b);
+    bhv_identity_content_merge(&m, &a, &b, "\n", 1);
+    assert_eq(bhv_identity_content_populated_count(&m), 0, "nothing and nothing");
+    bhv_identity_content_drop(&m);
+    _at_set(&a, BHV_IDENTITY_LAYER_SOUL, "Alpha soul");
+    _at_set(&b, BHV_IDENTITY_LAYER_SPIRIT, "Beta spirit");
+    bhv_identity_content_merge(&m, &a, &b, "\n", 1);
+    assert_eq(_at_is(&m, BHV_IDENTITY_LAYER_SOUL, "Alpha soul"), 1, "a's Soul");
+    assert_eq(_at_is(&m, BHV_IDENTITY_LAYER_SPIRIT, "Beta spirit"), 1, "b's Spirit");
+    bhv_identity_content_drop(&m);
+    bhv_identity_content_drop(&b);
+    _at_set(&a, BHV_IDENTITY_LAYER_SOUL, "Alpha");
+    _at_set(&b, BHV_IDENTITY_LAYER_SOUL, "Beta");
+    bhv_identity_content_merge(&m, &a, &b, " | ", 3);
+    assert_eq(_at_is(&m, BHV_IDENTITY_LAYER_SOUL, "Alpha | Beta"), 1, "both, joined");
+    bhv_identity_content_drop(&m);
+    bhv_identity_content_drop(&a);
+    bhv_identity_content_drop(&b);
+    return 0;
+}
+
+# The number of layers template t's content has.
+fn _at_count(t: *BhvArchetypeTemplate): i64 {
+    var c: BhvIdentityContent;
+    bhv_archetype_template_apply(&c, t);
+    var n = bhv_identity_content_populated_count(&c);
+    bhv_identity_content_drop(&c);
+    return n;
+}
+
+# rust src/archetype.rs: test_template_assistant, test_template_expert, test_template_creative, test_template_guardian
+# rust src/archetype.rs: test_all_templates_valid, test_get_template_not_found, test_list_templates
+# rust src/archetype.rs: test_template_serializes
+# rust tests/integration.rs: test_all_templates_pass_default_validation, test_guardian_template_passes_strict_validation
+fn templates(): i64 {
+    test_group("archetype: test_template_*, test_list_templates, the templates' validation");
+    var t: BhvArchetypeTemplate;
+    bhv_template_assistant(&t);
+    var c: BhvIdentityContent;
+    bhv_archetype_template_apply(&c, &t);
+    assert_eq(_at_none(&c, BHV_IDENTITY_LAYER_SOUL) + _at_none(&c, BHV_IDENTITY_LAYER_SPIRIT), 0, "Soul and Spirit");
+    bhv_identity_content_drop(&c);
+    assert_eq(_at_count(&t), 2, "assistant: two layers");
+    var sb = _at_sb();
+    bhv_archetype_template_to_json(sb, &t);
+    assert_eq(_at_has(sb, "assistant") + _at_has(sb, "Soul"), 2, "the template serializes");
+    bhv_template_expert(&t);
+    assert_eq(_at_count(&t), 3, "expert: three");
+    bhv_template_creative(&t);
+    assert_eq(_at_count(&t), 4, "creative: four");
+    bhv_template_guardian(&t);
+    assert_eq(_at_count(&t), 5, "guardian: five");
+    var names: i64[4];
+    var n = bhv_list_templates(&names);
+    assert_eq(n, 4, "four templates");
+    assert_streq(names[0], "assistant", "assistant is listed");
+    assert_streq(names[3], "guardian", "guardian is listed");
+    var df: BhvValidationRules;
+    bhv_validation_rules_default(&df);
+    var ok = 0;
+    var k = 0;
+    while (k < n) {
+        if (bhv_get_template(names[k], strlen(names[k]), &t) == 1) {
+            bhv_archetype_template_apply(&c, &t);
+            ok = ok + bhv_identity_content_is_valid(&c, &df);
+            bhv_identity_content_drop(&c);
+        }
+        k = k + 1;
+    }
+    assert_eq(ok, 4, "every template passes the default rules");
+    var st: BhvValidationRules;
+    bhv_validation_rules_strict(&st);
+    var g = bhv_get_template("guardian", 8, &t);
+    bhv_archetype_template_apply(&c, &t);
+    assert_eq(g + bhv_identity_content_is_valid(&c, &st), 2, "guardian passes the strict rules");
+    bhv_identity_content_drop(&c);
+    assert_eq(bhv_get_template("nonexistent", 11, &t), 0, "an unknown name: None");
+    bhv_validation_rules_drop(&df);
+    bhv_validation_rules_drop(&st);
+    return 0;
+}
+
+# Member i of the group's crew, made from a name and a template.
+var _at_crew: i64[24];
+fn _at_member(i, name, t: *BhvArchetypeTemplate): i64 {
+    var c: BhvIdentityContent;
+    bhv_archetype_template_apply(&c, t);
+    return bhv_crew_member_new(_bhv_crew_member_at(&_at_crew, i), name, strlen(name), &c);
+}
+
+# rust src/archetype.rs: test_crew_prompt_single, test_crew_prompt_multiple, test_crew_prompt_empty
+# rust src/archetype.rs: test_crew_member_serde
+fn crews(): i64 {
+    test_group("archetype: test_crew_*");
+    var t: BhvArchetypeTemplate;
+    bhv_template_assistant(&t);
+    _at_member(0, "Alice", &t);
+    var sb = _at_sb();
+    bhv_compose_crew_prompt(sb, &_at_crew, 1);
+    assert_eq(_at_has(sb, "In Our Image") + _at_has(sb, "Crew (1 members)") + _at_has(sb, "### Alice"), 3, "Alice");
+    bhv_crew_member_drop(_bhv_crew_member_at(&_at_crew, 0));
+    bhv_template_expert(&t);
+    _at_member(0, "Lead", &t);
+    bhv_template_guardian(&t);
+    _at_member(1, "Guard", &t);
+    sb = _at_sb();
+    bhv_compose_crew_prompt(sb, &_at_crew, 2);
+    assert_eq(_at_has(sb, "Crew (2 members)") + _at_has(sb, "### Lead") + _at_has(sb, "### Guard"), 3, "Lead, Guard");
+    bhv_crew_member_drop(_bhv_crew_member_at(&_at_crew, 0));
+    bhv_crew_member_drop(_bhv_crew_member_at(&_at_crew, 1));
+    sb = _at_sb();
+    bhv_compose_crew_prompt(sb, &_at_crew, 0);
+    assert_eq(_at_has(sb, "Crew (0 members)"), 1, "no members");
+    bhv_template_assistant(&t);
+    _at_member(0, "Bot", &t);
+    sb = _at_sb();
+    var n = bhv_crew_member_to_json(sb, _bhv_crew_member_at(&_at_crew, 0));
+    var m: BhvCrewMember;
+    var tr, vr = bhv_crew_member_from_json(load64(sb), n, &m);
+    assert_eq(is_ok(tr) + (m.name_len == 3) + memeq(m.name, "Bot", 3), 3, "serde: the name back");
+    bhv_crew_member_drop(&m);
+    bhv_crew_member_drop(_bhv_crew_member_at(&_at_crew, 0));
+    return 0;
+}
+
+# Cyrius: a layer set from its own text; a value that is no layer; limits at usize::MAX; the error buffer's cap; a
+# template with a repeated layer and one that is no member.
+fn edges(): i64 {
+    test_group("archetype: aliased texts, no member, usize::MAX limits, the error cap");
+    var c: BhvIdentityContent;
+    bhv_identity_content_default(&c);
+    var ln[8];
+    _at_set(&c, 0, "itself, again");
+    var p = bhv_identity_content_get(&c, 0, &ln);
+    bhv_identity_content_set(&c, 0, p + 8, 5);
+    assert_eq(_at_is(&c, 0, "again"), 1, "set from the layer's own text");
+    _at_set(&c, 5, "nowhere");
+    bhv_identity_content_clear(&c, 0 - 1);
+    assert_eq(bhv_identity_content_populated_count(&c) + _at_none(&c, 5), 2, "no layer 5 or -1: nothing changes");
+    _at_set(&c, 4, "");
+    assert_eq(_at_is(&c, 4, "") + bhv_identity_content_populated_count(&c), 3, "an empty text is Some");
+    var r: BhvValidationRules;
+    bhv_validation_rules_new(&r);
+    bhv_validation_rules_require(&r, 9);
+    r.has_max = 1;
+    r.max_layer_length = 0 - 1;
+    assert_eq(bhv_identity_content_is_valid(&c, &r), 1, "a maximum of usize::MAX: never too long");
+    r.has_min = 1;
+    r.min_layer_length = 0 - 1;
+    bhv_validation_rules_require(&r, 1);
+    store64(&_at_errs + 2 * sizeof(BhvError), 77);
+    assert_eq(bhv_identity_content_validate(&c, &r, &_at_errs, 2), 3, "Spirit missing, two under usize::MAX: three");
+    assert_eq(load64(&_at_errs + 2 * sizeof(BhvError)), 77, "two records written, no more");
+    var sb = _at_sb();
+    bhv_error_display(sb, _at_err(1));
+    assert_eq(_at_text(sb, "Soul too short: 5 chars (min 18446744073709551615)"), 1, "the limit prints unsigned");
+    var d: BhvValidationRules;
+    bhv_validation_rules_clone(&d, &r);
+    sb = _at_sb();
+    bhv_validation_rules_to_json(sb, &d);
+    var want = "{\"required_layers\":[\"Spirit\"],\"max_layer_length\":18446744073709551615,\"min_layer_length\":18446744073709551615}";  #skip-lint
+    assert_eq(_at_text(sb, want), 1, "and in JSON, from a clone");
+    bhv_validation_rules_drop(&d);
+    bhv_validation_rules_drop(&r);
+    var e: BhvError;
+    bhv_error_new(&e, BHV_ERR_STORAGE);
+    assert_eq(bhv_validation_error_layer(&e), 0 - 1, "another error names no layer");
+    var ls: i64[6];
+    ls[0] = 0;
+    ls[1] = "one";
+    ls[2] = 7;
+    ls[3] = "no layer";
+    ls[4] = 0;
+    ls[5] = "two";
+    var t: BhvArchetypeTemplate;
+    t.name = "mine";
+    t.description = "my own";
+    t.layers = &ls;
+    t.layer_count = 3;
+    var m: BhvIdentityContent;
+    bhv_archetype_template_apply(&m, &t);
+    assert_eq(_at_is(&m, 0, "two") + bhv_identity_content_populated_count(&m), 2, "the last of a repeated layer");
+    sb = _at_sb();
+    bhv_archetype_template_to_json(sb, &t);
+    want = "{\"name\":\"mine\",\"description\":\"my own\",\"layers\":[[\"Soul\",\"one\"],[\"Soul\",\"two\"]]}";
+    assert_eq(_at_text(sb, want), 1, "a template of the caller's own");
+    bhv_identity_content_drop(&m);
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
+# Cyrius: every allocation that can fail, failing: an error code, nothing leaked, the outputs untouched.
+fn failures(): i64 {
+    test_group("archetype: failed allocations");
+    var t: BhvArchetypeTemplate;
+    bhv_template_guardian(&t);
+    _bhv_alloc_track(1);
+    var before = _bhv_alloc_live;
+    var g: BhvIdentityContent;
+    bhv_archetype_template_apply(&g, &t);
+    var doc = "{\"name\":\"n\",\"identity\":{\"soul\":\"a\",\"heart\":\"b\"}}";
+    var rdoc = "{\"required_layers\":[\"Soul\",\"Body\"]}";
+    var oom = 0;
+    var kept = 0;
+    var k = 1;
+    while (k <= 24) {
+        var c: BhvIdentityContent;
+        bhv_identity_content_default(&c);
+        c.soul_len = 99;
+        _bhv_alloc_fail_at(k, 1);
+        var e1 = bhv_archetype_template_apply(&c, &t);
+        _bhv_alloc_disarm();
+        if (e1 == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+        if (e1 == BHV_ERR_NONE) {
+            bhv_identity_content_drop(&c);
+        } elif (c.soul_len != 99) {
+            kept = kept + 1;
+        }
+        bhv_identity_content_default(&c);
+        c.soul_len = 99;
+        _bhv_alloc_fail_at(k, 1);
+        var e2 = bhv_identity_content_merge(&c, &g, &g, "--", 2);
+        _bhv_alloc_disarm();
+        if (e2 == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+        if (e2 == BHV_ERR_NONE) {
+            bhv_identity_content_drop(&c);
+        } elif (c.soul_len != 99) {
+            kept = kept + 1;
+        }
+        var m: BhvCrewMember;
+        m.name_len = 99;
+        _bhv_alloc_fail_at(k, 1);
+        var tm, vm = bhv_crew_member_from_json(doc, strlen(doc), &m);
+        _bhv_alloc_disarm();
+        if (is_ok(tm) == 1) {
+            var m2: BhvCrewMember;
+            _bhv_alloc_fail_at(k, 1);
+            var e3 = bhv_crew_member_clone(&m2, &m);
+            _bhv_alloc_disarm();
+            if (e3 == BHV_ERR_NONE) { bhv_crew_member_drop(&m2); }
+            bhv_crew_member_drop(&m);
+        } elif (m.name_len != 99) {
+            kept = kept + 1;
+        }
+        var r: BhvValidationRules;
+        r.has_max = 99;
+        _bhv_alloc_fail_at(k, 1);
+        var tr, vr = bhv_validation_rules_from_json(rdoc, strlen(rdoc), &r);
+        _bhv_alloc_disarm();
+        if (is_ok(tr) == 1) {
+            bhv_validation_rules_drop(&r);
+        } elif (r.has_max != 99) {
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(oom, 11, "apply's five texts and merge's separator and five, each failing once");
+    assert_eq(kept, 0, "a failure leaves *out as it was");
+    var s: BhvIdentityContent;
+    bhv_identity_content_default(&s);
+    _at_set(&s, 2, "held");
+    _bhv_alloc_fail_at(1, 1);
+    var e4 = _at_set(&s, 2, "refused");
+    var nm: BhvCrewMember;
+    var e5 = bhv_crew_member_new(&nm, "x", 1, &s);
+    var rs: BhvValidationRules;
+    var e6 = bhv_validation_rules_strict(&rs);
+    var rq: *BhvArray = _bhv_validation_rules_required_layers_at(&rs);
+    var bare = rq.len + rs.has_max + rs.has_min;
+    var cl: BhvIdentityContent;
+    var e7 = bhv_identity_content_clone(&cl, &s);
+    _bhv_alloc_disarm();
+    var refused = (e4 == e5) + (e5 == e6) + (e6 == e7) + (e7 == BHV_ERR_OUT_OF_MEMORY);
+    assert_eq(refused, 4, "set, new, strict, clone: refused");
+    assert_eq(_at_is(&s, 2, "held") + (bare == 0), 2, "the layer kept, the identity not taken, the rules bare");
+    bhv_identity_content_drop(&s);
+    bhv_identity_content_drop(&g);
+    assert_eq(_bhv_alloc_live, before, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    cosmic();
+    layers();
+    contents();
+    content_serde();
+    prompts();
+    validation();
+    merges();
+    templates();
+    crews();
+    edges();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

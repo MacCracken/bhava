@@ -88,3 +88,62 @@ fn _bhv_active_cause_at(base, i): *BhvActiveCause {
 fn _bhv_active_cause_emotions_at(p): *BhvArray {
     return p + 16;
 }
+
+# BhvIdentityContent: 80 bytes.
+
+# The address of record i of a strided BhvIdentityContent array at base.
+#must_use
+#pure
+fn _bhv_identity_content_at(base, i): *BhvIdentityContent {
+    return base + i * sizeof(BhvIdentityContent);
+}
+
+# BhvValidationRules: 64 bytes.
+
+# The address of record i of a strided BhvValidationRules array at base.
+#must_use
+#pure
+fn _bhv_validation_rules_at(base, i): *BhvValidationRules {
+    return base + i * sizeof(BhvValidationRules);
+}
+
+# The address of `required_layers` (BhvArray) in the BhvValidationRules at p.
+#must_use
+#pure
+fn _bhv_validation_rules_required_layers_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvTemplateLayer: 16 bytes.
+
+# The address of record i of a strided BhvTemplateLayer array at base.
+#must_use
+#pure
+fn _bhv_template_layer_at(base, i): *BhvTemplateLayer {
+    return base + i * sizeof(BhvTemplateLayer);
+}
+
+# BhvArchetypeTemplate: 32 bytes.
+
+# The address of record i of a strided BhvArchetypeTemplate array at base.
+#must_use
+#pure
+fn _bhv_archetype_template_at(base, i): *BhvArchetypeTemplate {
+    return base + i * sizeof(BhvArchetypeTemplate);
+}
+
+# BhvCrewMember: 96 bytes.
+
+# The address of record i of a strided BhvCrewMember array at base.
+#must_use
+#pure
+fn _bhv_crew_member_at(base, i): *BhvCrewMember {
+    return base + i * sizeof(BhvCrewMember);
+}
+
+# The address of `identity` (BhvIdentityContent) in the BhvCrewMember at p.
+#must_use
+#pure
+fn _bhv_crew_member_identity_at(p): *BhvIdentityContent {
+    return p + 16;
+}

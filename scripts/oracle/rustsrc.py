@@ -1836,6 +1836,53 @@ def trait_descriptions():
     return out
 
 
+_PREAMBLE_PIECE = re.compile(r's\.push_str\("((?:[^"\\]|\\n)*)"\);'
+                             r'|writeln!\(s, "([^"\\]*)", layer, layer\.description\(\)\);')
+_TEMPLATE_LAYER = re.compile(r'\(\s*IdentityLayer::(\w+),\s*"([^"\\]*)",?\s*\)')
+
+
+@fact("rustsrc.archetype_tables")
+def archetype_tables():
+    """archetype.rs's static text (M4 part 1; the generated src/archetype_data.cyr), each text a plain literal as the
+    source writes it (its `\\n` escapes kept): 'description', [(layer, text)] of `IdentityLayer::description`;
+    'preamble', the ordered pieces of `compose_preamble`, ('text', literal) for a `push_str` and ('layers', format)
+    for the loop's `writeln!` over `IdentityLayer::ALL` with the layer and its description; 'templates', [(fn, name,
+    description, [(layer, text)])] of the `template_*` fns in source order; 'list', `list_templates`' names; 'get',
+    [(name, fn)] of `get_template`'s arms. Every arm, piece and pair is read: each body's own count of them must equal
+    what was read (ValueError otherwise)."""
+    src = module_src("archetype")
+
+    def body(head):
+        at = src.index(head)
+        o = src.index("{", at)
+        return src[o + 1:matching(src, o)]
+    desc = re.findall(r'Self::(\w+) => "([^"\\]*)",', body("pub fn description(self)"))
+    if body("pub fn description(self)").count("=>") != len(desc):
+        raise ValueError("IdentityLayer::description: an arm was not read")
+    pre, b = [], body("pub fn compose_preamble()")
+    for m in _PREAMBLE_PIECE.finditer(b):
+        pre.append(("text", m.group(1)) if m.group(1) is not None else ("layers", m.group(2)))
+    if b.count("push_str(") + b.count("writeln!(") + b.count("write!(") != len(pre):
+        raise ValueError("compose_preamble: a piece was not read")
+    if [k for k, _ in pre].count("layers") != 1 or "for &layer in IdentityLayer::ALL {" not in b:
+        raise ValueError("compose_preamble: its loop over the layers is not where the reader expects it")
+    temps = []
+    for m in re.finditer(r"pub fn (template_\w+)\(\) -> ArchetypeTemplate \{", src):
+        tb = body(m.group(0)[:-1])
+        n = re.search(r'name: "([^"\\]*)",', tb)
+        d = re.search(r'description: "([^"\\]*)",', tb)
+        pairs = [(x.group(1), x.group(2)) for x in _TEMPLATE_LAYER.finditer(tb)]
+        if not n or not d or not pairs or tb.count("IdentityLayer::") != len(pairs):
+            raise ValueError(f"{m.group(1)}: a field or a layer was not read")
+        temps.append((m.group(1), n.group(1), d.group(1), pairs))
+    names = re.findall(r'"([^"\\]*)"', body("pub fn list_templates()"))
+    gb = body("pub fn get_template(")
+    arms = re.findall(r'"([^"\\]*)" => Some\((template_\w+)\(\)\),', gb)
+    if gb.count("=>") != len(arms) + 1 or "_ => None," not in gb:
+        raise ValueError("get_template: an arm was not read")
+    return {"description": desc, "preamble": pre, "templates": temps, "list": names, "get": arms}
+
+
 @fact("rustsrc.format_placeholders")
 def format_placeholders():
     """[(spec, arg, module, line)] of every placeholder in the library code's format strings (format_spec_sites'

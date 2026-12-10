@@ -39,8 +39,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M3 part 3: `EmotionalState` (causes, `_at` clocks, decay, classify, JSON) | done 2026-12-10 |
 | M3 part 4: `MoodSnapshot`, `MoodHistory`, Plutchik's compounds; ADR 009 row 39 (usize) | done 2026-12-10 |
 | M3 part 5: the memory bank, contagion, damping | done 2026-12-10 |
-| M3 part 6: the baselines, the mood prompt; M3 done | done 2026-12-10, uncommitted at this writing |
-| M4–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M3 part 6: the baselines, the mood prompt; M3 done | done 2026-12-10 |
+| M4 part 1: `archetype` (`archetype_shared.cyr`, `archetype_data.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M4 part 2: `spirit`, `presets`; then `sentiment`, `monitor`, `ai` | — |
+| M5–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -730,11 +732,18 @@ note). Next: part 6, the baselines (`AdaptiveBaseline`, `derive_mood_baseline`, 
 `mood_trait_influence`) and the mood prompt (`compose_mood_prompt`, `mood_tone_guide`, `action_tendency`), which ends
 M3.
 
-**M3 is done (2026-12-10; part 6 uncommitted at this writing):** the baselines, `AdaptiveBaseline`, the mood prompt
+**M3 is done (2026-12-10):** the baselines, `AdaptiveBaseline`, the mood prompt
 and `ActionTendency`, the first data enum (a kind and its intensity, ADR 009 row 6; serde's externally tagged JSON).
 220,195 rows (mood 24,193); 320 Rust tests ported, none waiting; all 23 of mood's bench twins. **Still open for the
 maintainer:** ADR 009 row 39 (a `usize` read as its unsigned i64 word) and ADR 015 (the generated field-address
 helpers). Next: M4, identity and language (`archetype`, `spirit`, `presets`, `sentiment`, `monitor`, `ai`; plan §7).
+
+**M4 part 1 is done (2026-12-10):** `archetype`, wholly precision-free and so one shared file. 222,304 rows
+(archetype 2,109); 365 Rust tests ported, none waiting; 7 of M4's 27 bench twins. A module that adds a struct needs its
+file in every suite, bench and harness that includes `src/layout_shared_data.cyr`. **The fuzz harness had a hole since
+M3 part 2:** the later mood readers ran only on inputs the MoodVector reader accepted (14 of 50,000, none accepted by
+them). It is closed, with a check that every reader accepts something; no bug was behind it. Next: part 2, `spirit` and
+`presets`, then `sentiment` (its keyword tables generated), `monitor` and `ai`.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

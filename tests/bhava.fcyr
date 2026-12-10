@@ -14,8 +14,8 @@
 # M3 part 1: the Emotion, MoodState and MoodVector readers, every accepted vector in [-1, 1] with no NaN; part 2: the
 # MoodTrigger reader, whose accepted trigger must read back from its own text; part 3: the EmotionalState and
 # ActiveCause readers; part 4: the MoodHistory, MoodSnapshot and CompoundEmotion readers; part 5: the memory bank's,
-# a memory's, ContagionParams' and DampedResponse's; part 6: AdaptiveBaseline's and ActionTendency's. Sentiment text
-# joins at M4 and the store at M9.
+# a memory's, ContagionParams' and DampedResponse's; part 6: AdaptiveBaseline's and ActionTendency's. M4 part 1: the
+# archetype readers, the owned copy of a text and its char count. Sentiment text joins later in M4, the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -37,11 +37,25 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
 var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
+# How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
+# invariants on an accepted value then never ran.
+var _fz_seen: i64[27];
+const _FZ_READERS = 27;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0";  #skip-lint
+
+# Counts reader k's answer t when it accepted the input. Returns 0.
+fn fz_saw(k, t): i64 {
+    if (is_ok(t) == 1) { _fz_seen[k] = _fz_seen[k] + 1; }
+    return 0;
+}
+
 var _fz_hdr[3];
 var _fz_out: u8[96];
 var _fz_in: u8[320];
@@ -49,6 +63,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds11 = "\"Warmth\"\0\"Joy\"\0\"Calm\"\0\"Love\"\0{\"id\":\"c\",\"emotions\":[\"Joy\",{\"Trust\":null}]}\0{\"mood\":[0.5,0,0,0,0,0],\"state\":\"Content\",\"deviation\":0.5,\"timestamp\":\"2026-12-10T12:00:00Z\"}\0{\"tag\":\"t\",\"mood\":[0.5,0,0,0,0,0],\"intensity\":0.5}\0{\"expressiveness\":0.5,\"susceptibility\":0.25}\0[0.5,0.5,0.25,0.75,0.1]\0{\"soul\":\"s \\u00e9\",\"spirit\":null,\"heart\":\"\"}\0{\"required_layers\":[\"Soul\",{\"Heart\":null}],\"max_layer_length\":20,\"min_layer_length\":null}\0{\"name\":\"n\",\"identity\":{\"brain\":\"b\",\"body\":\"c\"}}\0\"Heart\"\0{\"TheOne\":null}\0";  #skip-lint
 var _fz_seeds10 = "{\"core\":[0,0,0,0,0,0],\"adapted\":[0.5,0,0,0,0,0],\"adaptation_rate\":0.01,\"recovery_rate\":0.05}\0{\"Approach\":{\"intensity\":0.5}}\0";  #skip-lint
 var _fz_seeds9 = "{\"memories\":[{\"tag\":\"a\",\"mood\":[0.5,0,0,0,0,0],\"intensity\":0.75}],\"capacity\":3}\0{\"position\":0.5,\"velocity\":-1,\"zeta\":0.7,\"omega\":2}\0";  #skip-lint
 var _fz_seeds8 = "{\"snapshots\":[{\"mood\":[0.5,0,0,0,0,0],\"state\":\"Content\",\"deviation\":0.5,\"timestamp\":\"2026-12-10T12:00:00Z\"}],\"capacity\":2}\0";  #skip-lint
@@ -151,6 +166,7 @@ fn fuzz_main(data, len): i64 {
     var c: BhvLogisticCurve;
     bhv_logistic_curve_new(&c, 7.0, 8.0);
     var t1, v1 = bhv_logistic_curve_from_json(data, len, &c);
+    fz_saw(0, t1);
     if (is_ok(t1) == 0) {
         if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         var m: f64 = c.midpoint;
@@ -158,14 +174,17 @@ fn fuzz_main(data, len): i64 {
     }
     var nw: f32[1];
     var t2, v2 = bhv_normalized01_from_json(data, len, &nw);
+    fz_saw(1, t2);
     if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     var iw[8];
     var t3, v3 = _bhv_i32_from_json(data, len, &iw);
+    fz_saw(2, t3);
     if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     var tv: BhvTraitValue;
     tv.trait_name = 99;
     tv.level = 98;
     var t4, v4 = bhv_trait_value_from_json(data, len, &tv);
+    fz_saw(3, t4);
     if (is_ok(t4) == 0) {
         if (v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (tv.trait_name != 99 || tv.level != 98) { fz_fail("a refused read changed *out"); }
@@ -173,11 +192,13 @@ fn fuzz_main(data, len): i64 {
         fz_fail("an accepted TraitValue holds no member");
     }
     var t5, v5 = bhv_trait_kind_from_json(data, len);
+    fz_saw(4, t5);
     if (is_ok(t5) == 0 && v5 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     if (is_ok(t5) == 1 && bhv_trait_kind_str(v5) == 0) { fz_fail("an accepted TraitKind is no member"); }
     var pp: BhvPersonalityProfile;
     pp.name = 7;
     var t6, v6 = bhv_personality_profile_from_json(data, len, &pp);
+    fz_saw(5, t6);
     if (is_ok(t6) == 0) {
         if (v6 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (pp.name != 7) { fz_fail("a refused read changed *out"); }
@@ -198,11 +219,14 @@ fn fuzz_main(data, len): i64 {
     var oc: BhvOceanScores;
     oc.openness = 0.25;
     var t7, v7 = bhv_ocean_scores_from_json(data, len, &oc);
+    fz_saw(6, t7);
     if (is_ok(t7) == 0) {
         if (v7 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         var o0: f32 = oc.openness;
         if (_bhv_total_key(o0) != _bhv_total_key(f32_from(0.25))) { fz_fail("a refused read changed *out"); }
     }
+    fz_own(data, len);
+    fz_archetype(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -218,6 +242,7 @@ fn fz_state(data, len): i64 {
     var c: BhvActiveCause;
     c.id = 7;
     var t1, v1 = bhv_active_cause_from_json(data, len, &c);
+    fz_saw(7, t1);
     if (is_ok(t1) == 0) {
         if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (c.id != 7) { fz_fail("a refused read changed *out"); }
@@ -228,6 +253,7 @@ fn fz_state(data, len): i64 {
     var mark: f64 = 7.0;
     s.decay_half_life_secs = mark;
     var t2, v2 = bhv_emotional_state_from_json(data, len, &s);
+    fz_saw(8, t2);
     if (is_ok(t2) == 0) {
         if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         var h: f64 = s.decay_half_life_secs;
@@ -294,11 +320,13 @@ fn fz_state(data, len): i64 {
 # snapshot with a non-finite deviation excepted: serde_json writes it as `null`).
 fn fz_history(data, len): i64 {
     var t1, v1 = bhv_compound_emotion_from_json(data, len);
+    fz_saw(9, t1);
     if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     if (is_ok(t1) == 1 && bhv_compound_emotion_str(v1) == 0) { fz_fail("an accepted CompoundEmotion is no member"); }
     var sn: BhvMoodSnapshot;
     sn.state = 77;
     var t2, v2 = bhv_mood_snapshot_from_json(data, len, &sn);
+    fz_saw(10, t2);
     if (is_ok(t2) == 0) {
         if (v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (sn.state != 77) { fz_fail("a refused read changed *out"); }
@@ -308,6 +336,7 @@ fn fz_history(data, len): i64 {
     var h: BhvMoodHistory;
     h.capacity = 77;
     var t3, v3 = bhv_mood_history_from_json(data, len, &h);
+    fz_saw(11, t3);
     if (is_ok(t3) == 0) {
         if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (h.capacity != 77) { fz_fail("a refused read changed *out"); }
@@ -350,6 +379,7 @@ fn fz_memory(data, len): i64 {
     var em: BhvEmotionalMemory;
     em.tag = 7;
     var t1, v1 = bhv_emotional_memory_from_json(data, len, &em);
+    fz_saw(12, t1);
     if (is_ok(t1) == 0) {
         if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (em.tag != 7) { fz_fail("a refused read changed *out"); }
@@ -358,13 +388,16 @@ fn fz_memory(data, len): i64 {
     }
     var cp: BhvContagionParams;
     var t2, v2 = bhv_contagion_params_from_json(data, len, &cp);
+    fz_saw(13, t2);
     if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     var dr: BhvDampedResponse;
     var t3, v3 = bhv_damped_response_from_json(data, len, &dr);
+    fz_saw(14, t3);
     if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     var b: BhvEmotionalMemoryBank;
     b.capacity = 77;
     var t4, v4 = bhv_emotional_memory_bank_from_json(data, len, &b);
+    fz_saw(15, t4);
     if (is_ok(t4) == 0) {
         if (v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (b.capacity != 77) { fz_fail("a refused read changed *out"); }
@@ -417,6 +450,7 @@ fn fz_baseline(data, len): i64 {
     ab.recovery_rate = 7.0;
     var sev: f32 = f32_from(7.0);
     var t1, v1 = bhv_adaptive_baseline_from_json(data, len, &ab);
+    fz_saw(16, t1);
     if (is_ok(t1) == 0) {
         if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         var kept: f32 = ab.recovery_rate;
@@ -454,6 +488,7 @@ fn fz_baseline(data, len): i64 {
     var at: BhvActionTendency;
     at.kind = 77;
     var t3, v3 = bhv_action_tendency_from_json(data, len, &at);
+    fz_saw(17, t3);
     if (is_ok(t3) == 0) {
         if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (at.kind != 77) { fz_fail("a refused read changed *out"); }
@@ -471,12 +506,139 @@ fn fz_baseline(data, len): i64 {
     return 0;
 }
 
+# An owned copy of the input: UTF-8, equal to the input read lossily, the input itself when that is UTF-8, and
+# _bhv_char_count's chars the ones the decoder steps through.
+fn fz_own(data, len): i64 {
+    var nl[8];
+    var q = _bhv_own_text(data, len, &nl);
+    var n = load64(&nl);
+    if (_bhv_utf8_ok(q, n) == 0) { fz_fail("an owned text is not UTF-8"); }
+    if (_bhv_own_eq(data, len, q, n) == 0) { fz_fail("an owned text is not its source's lossy reading"); }
+    if (n != _bhv_lossy_len(data, len)) { fz_fail("an owned text's length is not its lossy reading's"); }
+    var cpw[8];
+    var well = 1;
+    var i = 0;
+    while (i < len) {
+        i = i + _bhv_utf8_next(data, len, i, &cpw);
+        if (load64(&cpw) < 0) { well = 0; }
+    }
+    if (_bhv_utf8_ok(data, len) != well) { fz_fail("_bhv_utf8_ok disagrees with the decoder"); }
+    if (well == 1 && (n != len || _bhv_bytes_eq(q, data, len) == 0)) { fz_fail("an owned UTF-8 text changed"); }
+    var chars = 0;
+    i = 0;
+    while (i < n) {
+        i = i + _bhv_utf8_next(q, n, i, &cpw);
+        chars = chars + 1;
+    }
+    if (_bhv_char_count(q, n) != chars) { fz_fail("_bhv_char_count miscounted"); }
+    _bhv_own_free(q);
+    return 0;
+}
+
+# 1 when the two contents hold the same layers.
+fn fz_same_content(a: *BhvIdentityContent, b: *BhvIdentityContent): i64 {
+    var la[8];
+    var lb[8];
+    var k = 0;
+    while (k < BHV_IDENTITY_LAYER_COUNT) {
+        var p = bhv_identity_content_get(a, k, &la);
+        var q = bhv_identity_content_get(b, k, &lb);
+        if ((p == 0) != (q == 0) || load64(&la) != load64(&lb)) { return 0; }
+        if (p != 0 && _bhv_bytes_eq(p, q, load64(&la)) == 0) { return 0; }
+        if (p != 0 && _bhv_utf8_ok(p, load64(&la)) == 0) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The archetype readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted member is a
+# member, and an accepted content, crew member or rules reads back the same from its own text.
+fn fz_archetype(data, len): i64 {
+    var t1, v1 = bhv_identity_layer_from_json(data, len);
+    fz_saw(25, t1);
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t1) == 1 && bhv_identity_layer_str(v1) == 0) { fz_fail("an accepted IdentityLayer is no member"); }
+    var t2, v2 = bhv_cosmic_archetype_from_json(data, len);
+    fz_saw(26, t2);
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t2) == 1 && bhv_cosmic_archetype_str(v2) == 0) { fz_fail("an accepted CosmicArchetype is no member"); }
+    var c: BhvIdentityContent;
+    c.soul_len = 77;
+    var t3, v3 = bhv_identity_content_from_json(data, len, &c);
+    fz_saw(22, t3);
+    if (is_ok(t3) == 0) {
+        if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (c.soul_len != 77) { fz_fail("a refused read changed *out"); }
+    } else {
+        var sb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+        var w = bhv_identity_content_to_json(sb, &c);
+        var d: BhvIdentityContent;
+        var t4, v4 = bhv_identity_content_from_json(&_fz_md, w, &d);
+        if (is_ok(t4) == 0) {
+            fz_fail("a content's own text does not read back");
+        } else {
+            if (fz_same_content(&c, &d) == 0) { fz_fail("a content reads back changed"); }
+            bhv_identity_content_drop(&d);
+        }
+        bhv_identity_content_drop(&c);
+    }
+    var m: BhvCrewMember;
+    m.name_len = 77;
+    var t5, v5 = bhv_crew_member_from_json(data, len, &m);
+    fz_saw(24, t5);
+    if (is_ok(t5) == 0) {
+        if (v5 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (m.name_len != 77) { fz_fail("a refused read changed *out"); }
+    } else {
+        var mb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+        var mw = bhv_crew_member_to_json(mb, &m);
+        var m2: BhvCrewMember;
+        var t6, v6 = bhv_crew_member_from_json(&_fz_md, mw, &m2);
+        if (is_ok(t6) == 0) {
+            fz_fail("a crew member's own text does not read back");
+        } else {
+            if (_bhv_own_eq(m.name, m.name_len, m2.name, m2.name_len) == 0) { fz_fail("a crew member's name changed"); }
+            if (fz_same_content(_bhv_crew_member_identity_at(&m), _bhv_crew_member_identity_at(&m2)) == 0) {
+                fz_fail("a crew member's identity changed");
+            }
+            bhv_crew_member_drop(&m2);
+        }
+        bhv_crew_member_drop(&m);
+    }
+    var r: BhvValidationRules;
+    r.has_max = 77;
+    var t7, v7 = bhv_validation_rules_from_json(data, len, &r);
+    fz_saw(23, t7);
+    if (is_ok(t7) == 0) {
+        if (v7 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+        if (r.has_max != 77) { fz_fail("a refused read changed *out"); }
+        return 0;
+    }
+    var rb = bhv_sb_on(&_fz_md_hdr, &_fz_md, 4096);
+    var rw = bhv_validation_rules_to_json(rb, &r);
+    var r2: BhvValidationRules;
+    var t8, v8 = bhv_validation_rules_from_json(&_fz_md, rw, &r2);
+    if (is_ok(t8) == 0) {
+        fz_fail("the rules' own text does not read back");
+    } else {
+        var a: *BhvArray = _bhv_validation_rules_required_layers_at(&r);
+        var b: *BhvArray = _bhv_validation_rules_required_layers_at(&r2);
+        var same = (a.len == b.len) + (r.has_max == r2.has_max) + (r.has_min == r2.has_min);
+        same = same + (r.max_layer_length == r2.max_layer_length) + (r.min_layer_length == r2.min_layer_length);
+        if (same != 5 || _bhv_bytes_eq(a.data, b.data, a.len * 8) == 0) { fz_fail("the rules read back changed"); }
+        bhv_validation_rules_drop(&r2);
+    }
+    bhv_validation_rules_drop(&r);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
     var t: BhvMoodTrigger;
     t.name = 7;
     var t1, v1 = bhv_mood_trigger_from_json(data, len, &t);
+    fz_saw(18, t1);
     if (is_ok(t1) == 0) {
         if (v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         if (t.name != 7) { fz_fail("a refused read changed *out"); }
@@ -515,27 +677,31 @@ fn fz_trigger(data, len): i64 {
 # The mood readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err, every accepted member a
 # member and every accepted vector's dimension in [-1, 1] (no NaN: the reader sanitizes).
 fn fz_mood(data, len): i64 {
+    # Each on every input, before this reader's own refusal returns.
+    fz_trigger(data, len);
+    fz_state(data, len);
+    fz_history(data, len);
+    fz_memory(data, len);
+    fz_baseline(data, len);
     var t1, v1 = bhv_emotion_from_json(data, len);
+    fz_saw(19, t1);
     if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     if (is_ok(t1) == 1 && bhv_emotion_str(v1) == 0) { fz_fail("an accepted Emotion is no member"); }
     var t2, v2 = bhv_mood_state_from_json(data, len);
+    fz_saw(20, t2);
     if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
     if (is_ok(t2) == 1 && bhv_mood_state_str(v2) == 0) { fz_fail("an accepted MoodState is no member"); }
     var m: BhvMoodVector;
     var mark: f32 = f32_from(0.375);
     m.joy = mark;
     var t3, v3 = bhv_mood_vector_from_json(data, len, &m);
+    fz_saw(21, t3);
     if (is_ok(t3) == 0) {
         if (v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
         var j: f32 = m.joy;
         if (_bhv_total_key(j) != _bhv_total_key(mark)) { fz_fail("a refused read changed *out"); }
         return 0;
     }
-    fz_trigger(data, len);
-    fz_state(data, len);
-    fz_history(data, len);
-    fz_memory(data, len);
-    fz_baseline(data, len);
     var lo: f32 = f32_from(-1.0);
     var hi: f32 = f32_from(1.0);
     var f: *f32 = &m;
@@ -611,53 +777,62 @@ fn fz_markdown(data, len): i64 {
     return 0;
 }
 
-# Copies seed k (of the six NUL-separated lists: 4 in _fz_seeds, 9 in _fz_seeds2, 2 in _fz_seeds3, 1 in _fz_seeds4,
-# 2 in _fz_seeds5, 2 in _fz_seeds6, 1 in _fz_seeds7, 1 in _fz_seeds8, 2 in _fz_seeds9, then 2 in _fz_seeds10) into
-# _fz_in; returns its length.
+# Seed list j, its seeds NUL-separated and ended by an empty one; 0 past the last list.
+fn fz_seed_list(j): i64 {
+    match j {
+        0 => { return _fz_seeds; }
+        1 => { return _fz_seeds2; }
+        2 => { return _fz_seeds3; }
+        3 => { return _fz_seeds4; }
+        4 => { return _fz_seeds5; }
+        5 => { return _fz_seeds6; }
+        6 => { return _fz_seeds7; }
+        7 => { return _fz_seeds8; }
+        8 => { return _fz_seeds9; }
+        9 => { return _fz_seeds10; }
+        10 => { return _fz_seeds11; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# The address of seed k, counted through the lists in order; 0 past the last.
+fn fz_seed_at(k): i64 {
+    var j = 0;
+    var p = fz_seed_list(0);
+    while (p != 0) {
+        while (load8(p) != 0) {
+            if (k == 0) { return p; }
+            k = k - 1;
+            p = p + strlen(p) + 1;
+        }
+        j = j + 1;
+        p = fz_seed_list(j);
+    }
+    return 0;
+}
+
+# The number of seeds.
+fn fz_seed_count(): i64 {
+    var n = 0;
+    while (fz_seed_at(n) != 0) { n = n + 1; }
+    return n;
+}
+
+# Copies seed k into _fz_in; returns its length.
 fn fz_seed(k): i64 {
-    var p = _fz_seeds;
-    if (k >= 24) {
-        p = _fz_seeds10;
-        k = k - 24;
-    } elif (k >= 22) {
-        p = _fz_seeds9;
-        k = k - 22;
-    } elif (k >= 21) {
-        p = _fz_seeds8;
-        k = k - 21;
-    } elif (k >= 20) {
-        p = _fz_seeds7;
-        k = k - 20;
-    } elif (k >= 18) {
-        p = _fz_seeds6;
-        k = k - 18;
-    } elif (k >= 16) {
-        p = _fz_seeds5;
-        k = k - 16;
-    } elif (k >= 15) {
-        p = _fz_seeds4;
-        k = k - 15;
-    } elif (k >= 13) {
-        p = _fz_seeds3;
-        k = k - 13;
-    } elif (k >= 4) {
-        p = _fz_seeds2;
-        k = k - 4;
-    }
-    var i = 0;
-    while (i < k) {
-        p = p + strlen(p) + 1;
-        i = i + 1;
-    }
+    var p = fz_seed_at(k);
     var n = strlen(p);
     memcpy(&_fz_in, p, n);
     return n;
 }
 
-# Runs fuzz_main over 50,000 inputs: random bytes, and seeds mutated a few times each.
+# Runs fuzz_main over 50,000 inputs: random bytes, and seeds, one in five of them as it is and the rest edited one to
+# four times. Every JSON reader must accept some input.
 fn main(): i64 {
     alloc_init();
     _bhv_alloc_track(1);
+    var seeds = fz_seed_count();
     var round = 0;
     while (round < 50000) {
         var n = 0;
@@ -669,8 +844,8 @@ fn main(): i64 {
                 i = i + 1;
             }
         } else {
-            n = fz_seed(fz_below(26));
-            var edits = 1 + fz_below(4);
+            n = fz_seed(fz_below(seeds));
+            var edits = fz_below(5);
             while (edits > 0) {
                 var op = fz_below(5);
                 var at = 0;
@@ -700,6 +875,16 @@ fn main(): i64 {
         }
         fuzz_main(&_fz_in, n);
         round = round + 1;
+    }
+    var r = 0;
+    while (r < _FZ_READERS) {
+        if (_fz_seen[r] == 0) {
+            fz_fail("a JSON reader accepted no input: it needs a seed");
+            var rn = _bhv_name_at(_fz_readers, _FZ_READERS, r);
+            print(rn, strlen(rn));
+            println("");
+        }
+        r = r + 1;
     }
     if (_fz_bad > 0) {
         println("fuzz: FAILED: broken invariants");

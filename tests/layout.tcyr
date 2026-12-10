@@ -25,6 +25,8 @@ include "src/traits_shared.cyr"
 include "src/traits.cyr"
 include "src/mood_shared.cyr"
 include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -112,379 +114,459 @@ fn main(): i64 {
     assert_eq(q8_emotions.cap, 95, "BhvActiveCause.emotions.cap through the helper");
     assert_eq(q8_emotions.stride, 96, "BhvActiveCause.emotions.stride through the helper");
     assert_eq(_bhv_active_cause_at(m8, 3), m8 + 3 * sizeof(BhvActiveCause), "BhvActiveCause record 3");
+    # BhvIdentityContent
+    assert_eq(sizeof(BhvIdentityContent), 80, "sizeof(BhvIdentityContent)");
+    var m9 = alloc(sizeof(BhvIdentityContent) + 8);
+    var p9: *BhvIdentityContent = _bhv_identity_content_at(m9, 0);
+    p9.soul = 91;
+    p9.soul_len = 92;
+    p9.spirit = 93;
+    p9.spirit_len = 94;
+    p9.brain = 95;
+    p9.brain_len = 96;
+    p9.body = 97;
+    p9.body_len = 98;
+    p9.heart = 99;
+    p9.heart_len = 100;
+    assert_eq(_bhv_identity_content_at(m9, 3), m9 + 3 * sizeof(BhvIdentityContent),
+      "BhvIdentityContent record 3");
+    # BhvValidationRules
+    assert_eq(sizeof(BhvValidationRules), 64, "sizeof(BhvValidationRules)");
+    var m10 = alloc(sizeof(BhvValidationRules) + 8);
+    var p10: *BhvValidationRules = _bhv_validation_rules_at(m10, 0);
+    p10.required_layers.data = 91;
+    p10.required_layers.len = 92;
+    p10.required_layers.cap = 93;
+    p10.required_layers.stride = 94;
+    p10.has_max = 95;
+    p10.max_layer_length = 96;
+    p10.has_min = 97;
+    p10.min_layer_length = 98;
+    var q10_required_layers: *BhvArray = _bhv_validation_rules_required_layers_at(m10);
+    assert_eq(q10_required_layers.data, 91, "BhvValidationRules.required_layers.data through the helper");
+    assert_eq(q10_required_layers.len, 92, "BhvValidationRules.required_layers.len through the helper");
+    assert_eq(q10_required_layers.cap, 93, "BhvValidationRules.required_layers.cap through the helper");
+    assert_eq(q10_required_layers.stride, 94, "BhvValidationRules.required_layers.stride through the helper");
+    assert_eq(_bhv_validation_rules_at(m10, 3), m10 + 3 * sizeof(BhvValidationRules),
+      "BhvValidationRules record 3");
+    # BhvTemplateLayer
+    assert_eq(sizeof(BhvTemplateLayer), 16, "sizeof(BhvTemplateLayer)");
+    var m11 = alloc(sizeof(BhvTemplateLayer) + 8);
+    var p11: *BhvTemplateLayer = _bhv_template_layer_at(m11, 0);
+    p11.layer = 91;
+    p11.text = 92;
+    assert_eq(_bhv_template_layer_at(m11, 3), m11 + 3 * sizeof(BhvTemplateLayer), "BhvTemplateLayer record 3");
+    # BhvArchetypeTemplate
+    assert_eq(sizeof(BhvArchetypeTemplate), 32, "sizeof(BhvArchetypeTemplate)");
+    var m12 = alloc(sizeof(BhvArchetypeTemplate) + 8);
+    var p12: *BhvArchetypeTemplate = _bhv_archetype_template_at(m12, 0);
+    p12.name = 91;
+    p12.description = 92;
+    p12.layers = 93;
+    p12.layer_count = 94;
+    assert_eq(_bhv_archetype_template_at(m12, 3), m12 + 3 * sizeof(BhvArchetypeTemplate),
+      "BhvArchetypeTemplate record 3");
+    # BhvCrewMember
+    assert_eq(sizeof(BhvCrewMember), 96, "sizeof(BhvCrewMember)");
+    var m13 = alloc(sizeof(BhvCrewMember) + 8);
+    var p13: *BhvCrewMember = _bhv_crew_member_at(m13, 0);
+    p13.name = 91;
+    p13.name_len = 92;
+    p13.identity.soul = 93;
+    p13.identity.soul_len = 94;
+    p13.identity.spirit = 95;
+    p13.identity.spirit_len = 96;
+    p13.identity.brain = 97;
+    p13.identity.brain_len = 98;
+    p13.identity.body = 99;
+    p13.identity.body_len = 100;
+    p13.identity.heart = 101;
+    p13.identity.heart_len = 102;
+    var q13_identity: *BhvIdentityContent = _bhv_crew_member_identity_at(m13);
+    assert_eq(q13_identity.soul, 93, "BhvCrewMember.identity.soul through the helper");
+    assert_eq(q13_identity.soul_len, 94, "BhvCrewMember.identity.soul_len through the helper");
+    assert_eq(q13_identity.spirit, 95, "BhvCrewMember.identity.spirit through the helper");
+    assert_eq(q13_identity.spirit_len, 96, "BhvCrewMember.identity.spirit_len through the helper");
+    assert_eq(q13_identity.brain, 97, "BhvCrewMember.identity.brain through the helper");
+    assert_eq(q13_identity.brain_len, 98, "BhvCrewMember.identity.brain_len through the helper");
+    assert_eq(q13_identity.body, 99, "BhvCrewMember.identity.body through the helper");
+    assert_eq(q13_identity.body_len, 100, "BhvCrewMember.identity.body_len through the helper");
+    assert_eq(q13_identity.heart, 101, "BhvCrewMember.identity.heart through the helper");
+    assert_eq(q13_identity.heart_len, 102, "BhvCrewMember.identity.heart_len through the helper");
+    assert_eq(_bhv_crew_member_at(m13, 3), m13 + 3 * sizeof(BhvCrewMember), "BhvCrewMember record 3");
     # BhvThresholdClassifier
     assert_eq(sizeof(BhvThresholdClassifier), 32, "sizeof(BhvThresholdClassifier)");
-    var m9 = alloc(sizeof(BhvThresholdClassifier) + 8);
-    var p9: *BhvThresholdClassifier = _bhv_threshold_classifier_at(m9, 0);
-    p9.n = 93;
-    p9.fallback = 94;
-    assert_eq(_bhv_threshold_classifier_at(m9, 3), m9 + 3 * sizeof(BhvThresholdClassifier),
+    var m14 = alloc(sizeof(BhvThresholdClassifier) + 8);
+    var p14: *BhvThresholdClassifier = _bhv_threshold_classifier_at(m14, 0);
+    p14.n = 93;
+    p14.fallback = 94;
+    assert_eq(_bhv_threshold_classifier_at(m14, 3), m14 + 3 * sizeof(BhvThresholdClassifier),
       "BhvThresholdClassifier record 3");
     # BhvExponentialDecay
     assert_eq(sizeof(BhvExponentialDecay), 16, "sizeof(BhvExponentialDecay)");
-    var m10 = alloc(sizeof(BhvExponentialDecay) + 8);
-    var p10: *BhvExponentialDecay = _bhv_exponential_decay_at(m10, 0);
-    var v10_1: f64 = 1.5;
-    p10.half_life = v10_1;
-    var v10_2: f64 = 2.5;
-    p10.lambda = v10_2;
-    assert_eq(_bhv_exponential_decay_at(m10, 3), m10 + 3 * sizeof(BhvExponentialDecay),
+    var m15 = alloc(sizeof(BhvExponentialDecay) + 8);
+    var p15: *BhvExponentialDecay = _bhv_exponential_decay_at(m15, 0);
+    var v15_1: f64 = 1.5;
+    p15.half_life = v15_1;
+    var v15_2: f64 = 2.5;
+    p15.lambda = v15_2;
+    assert_eq(_bhv_exponential_decay_at(m15, 3), m15 + 3 * sizeof(BhvExponentialDecay),
       "BhvExponentialDecay record 3");
     # BhvLogisticCurve
     assert_eq(sizeof(BhvLogisticCurve), 16, "sizeof(BhvLogisticCurve)");
-    var m11 = alloc(sizeof(BhvLogisticCurve) + 8);
-    var p11: *BhvLogisticCurve = _bhv_logistic_curve_at(m11, 0);
-    var v11_1: f64 = 1.5;
-    p11.midpoint = v11_1;
-    var v11_2: f64 = 2.5;
-    p11.steepness = v11_2;
-    assert_eq(_bhv_logistic_curve_at(m11, 3), m11 + 3 * sizeof(BhvLogisticCurve), "BhvLogisticCurve record 3");
+    var m16 = alloc(sizeof(BhvLogisticCurve) + 8);
+    var p16: *BhvLogisticCurve = _bhv_logistic_curve_at(m16, 0);
+    var v16_1: f64 = 1.5;
+    p16.midpoint = v16_1;
+    var v16_2: f64 = 2.5;
+    p16.steepness = v16_2;
+    assert_eq(_bhv_logistic_curve_at(m16, 3), m16 + 3 * sizeof(BhvLogisticCurve), "BhvLogisticCurve record 3");
     # BhvOceanScores
     assert_eq(sizeof(BhvOceanScores), 5 * sizeof(f32), "sizeof(BhvOceanScores)");
-    var m12 = alloc(sizeof(BhvOceanScores) + 8);
-    var p12: *BhvOceanScores = _bhv_ocean_scores_at(m12, 0);
-    var v12_1: f32 = f32_from(1.5);
-    p12.openness = v12_1;
-    var v12_2: f32 = f32_from(2.5);
-    p12.conscientiousness = v12_2;
-    var v12_3: f32 = f32_from(3.5);
-    p12.extraversion = v12_3;
-    var v12_4: f32 = f32_from(4.5);
-    p12.agreeableness = v12_4;
-    var v12_5: f32 = f32_from(5.5);
-    p12.neuroticism = v12_5;
-    assert_eq(_bhv_ocean_scores_at(m12, 3), m12 + 3 * sizeof(BhvOceanScores), "BhvOceanScores record 3");
+    var m17 = alloc(sizeof(BhvOceanScores) + 8);
+    var p17: *BhvOceanScores = _bhv_ocean_scores_at(m17, 0);
+    var v17_1: f32 = f32_from(1.5);
+    p17.openness = v17_1;
+    var v17_2: f32 = f32_from(2.5);
+    p17.conscientiousness = v17_2;
+    var v17_3: f32 = f32_from(3.5);
+    p17.extraversion = v17_3;
+    var v17_4: f32 = f32_from(4.5);
+    p17.agreeableness = v17_4;
+    var v17_5: f32 = f32_from(5.5);
+    p17.neuroticism = v17_5;
+    assert_eq(_bhv_ocean_scores_at(m17, 3), m17 + 3 * sizeof(BhvOceanScores), "BhvOceanScores record 3");
     # BhvMoodVector
     assert_eq(sizeof(BhvMoodVector), 6 * sizeof(f32), "sizeof(BhvMoodVector)");
-    var m13 = alloc(sizeof(BhvMoodVector) + 8);
-    var p13: *BhvMoodVector = _bhv_mood_vector_at(m13, 0);
-    var v13_1: f32 = f32_from(1.5);
-    p13.joy = v13_1;
-    var v13_2: f32 = f32_from(2.5);
-    p13.arousal = v13_2;
-    var v13_3: f32 = f32_from(3.5);
-    p13.dominance = v13_3;
-    var v13_4: f32 = f32_from(4.5);
-    p13.trust = v13_4;
-    var v13_5: f32 = f32_from(5.5);
-    p13.interest = v13_5;
-    var v13_6: f32 = f32_from(6.5);
-    p13.frustration = v13_6;
-    assert_eq(_bhv_mood_vector_at(m13, 3), m13 + 3 * sizeof(BhvMoodVector), "BhvMoodVector record 3");
+    var m18 = alloc(sizeof(BhvMoodVector) + 8);
+    var p18: *BhvMoodVector = _bhv_mood_vector_at(m18, 0);
+    var v18_1: f32 = f32_from(1.5);
+    p18.joy = v18_1;
+    var v18_2: f32 = f32_from(2.5);
+    p18.arousal = v18_2;
+    var v18_3: f32 = f32_from(3.5);
+    p18.dominance = v18_3;
+    var v18_4: f32 = f32_from(4.5);
+    p18.trust = v18_4;
+    var v18_5: f32 = f32_from(5.5);
+    p18.interest = v18_5;
+    var v18_6: f32 = f32_from(6.5);
+    p18.frustration = v18_6;
+    assert_eq(_bhv_mood_vector_at(m18, 3), m18 + 3 * sizeof(BhvMoodVector), "BhvMoodVector record 3");
     # BhvMoodResponse
     assert_eq(sizeof(BhvMoodResponse), 8 + sizeof(f32), "sizeof(BhvMoodResponse)");
-    var m14 = alloc(sizeof(BhvMoodResponse) + 8);
-    var p14: *BhvMoodResponse = _bhv_mood_response_at(m14, 0);
-    p14.emotion = 91;
-    var v14_2: f32 = f32_from(2.5);
-    p14.intensity = v14_2;
-    assert_eq(_bhv_mood_response_at(m14, 3), m14 + 3 * sizeof(BhvMoodResponse), "BhvMoodResponse record 3");
+    var m19 = alloc(sizeof(BhvMoodResponse) + 8);
+    var p19: *BhvMoodResponse = _bhv_mood_response_at(m19, 0);
+    p19.emotion = 91;
+    var v19_2: f32 = f32_from(2.5);
+    p19.intensity = v19_2;
+    assert_eq(_bhv_mood_response_at(m19, 3), m19 + 3 * sizeof(BhvMoodResponse), "BhvMoodResponse record 3");
     # BhvMoodTrigger
     assert_eq(sizeof(BhvMoodTrigger), 16 + sizeof(BhvArray), "sizeof(BhvMoodTrigger)");
-    var m15 = alloc(sizeof(BhvMoodTrigger) + 8);
-    var p15: *BhvMoodTrigger = _bhv_mood_trigger_at(m15, 0);
-    p15.name = 91;
-    p15.name_len = 92;
-    p15.responses.data = 93;
-    p15.responses.len = 94;
-    p15.responses.cap = 95;
-    p15.responses.stride = 96;
-    var q15_responses: *BhvArray = _bhv_mood_trigger_responses_at(m15);
-    assert_eq(q15_responses.data, 93, "BhvMoodTrigger.responses.data through the helper");
-    assert_eq(q15_responses.len, 94, "BhvMoodTrigger.responses.len through the helper");
-    assert_eq(q15_responses.cap, 95, "BhvMoodTrigger.responses.cap through the helper");
-    assert_eq(q15_responses.stride, 96, "BhvMoodTrigger.responses.stride through the helper");
-    assert_eq(_bhv_mood_trigger_at(m15, 3), m15 + 3 * sizeof(BhvMoodTrigger), "BhvMoodTrigger record 3");
+    var m20 = alloc(sizeof(BhvMoodTrigger) + 8);
+    var p20: *BhvMoodTrigger = _bhv_mood_trigger_at(m20, 0);
+    p20.name = 91;
+    p20.name_len = 92;
+    p20.responses.data = 93;
+    p20.responses.len = 94;
+    p20.responses.cap = 95;
+    p20.responses.stride = 96;
+    var q20_responses: *BhvArray = _bhv_mood_trigger_responses_at(m20);
+    assert_eq(q20_responses.data, 93, "BhvMoodTrigger.responses.data through the helper");
+    assert_eq(q20_responses.len, 94, "BhvMoodTrigger.responses.len through the helper");
+    assert_eq(q20_responses.cap, 95, "BhvMoodTrigger.responses.cap through the helper");
+    assert_eq(q20_responses.stride, 96, "BhvMoodTrigger.responses.stride through the helper");
+    assert_eq(_bhv_mood_trigger_at(m20, 3), m20 + 3 * sizeof(BhvMoodTrigger), "BhvMoodTrigger record 3");
     # BhvEmotionalState
     assert_eq(sizeof(BhvEmotionalState), 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvTime) + sizeof(BhvArray),
       "sizeof(BhvEmotionalState)");
-    var m16 = alloc(sizeof(BhvEmotionalState) + 8);
-    var p16: *BhvEmotionalState = _bhv_emotional_state_at(m16, 0);
-    var v16_1: f32 = f32_from(1.5);
-    p16.mood.joy = v16_1;
-    var v16_2: f32 = f32_from(2.5);
-    p16.mood.arousal = v16_2;
-    var v16_3: f32 = f32_from(3.5);
-    p16.mood.dominance = v16_3;
-    var v16_4: f32 = f32_from(4.5);
-    p16.mood.trust = v16_4;
-    var v16_5: f32 = f32_from(5.5);
-    p16.mood.interest = v16_5;
-    var v16_6: f32 = f32_from(6.5);
-    p16.mood.frustration = v16_6;
-    var v16_7: f32 = f32_from(7.5);
-    p16.baseline.joy = v16_7;
-    var v16_8: f32 = f32_from(8.5);
-    p16.baseline.arousal = v16_8;
-    var v16_9: f32 = f32_from(9.5);
-    p16.baseline.dominance = v16_9;
-    var v16_10: f32 = f32_from(10.5);
-    p16.baseline.trust = v16_10;
-    var v16_11: f32 = f32_from(11.5);
-    p16.baseline.interest = v16_11;
-    var v16_12: f32 = f32_from(12.5);
-    p16.baseline.frustration = v16_12;
-    var v16_13: f64 = 13.5;
-    p16.decay_half_life_secs = v16_13;
-    p16.last_updated.secs = 104;
-    p16.last_updated.nanos = 105;
-    p16.active_causes.data = 106;
-    p16.active_causes.len = 107;
-    p16.active_causes.cap = 108;
-    p16.active_causes.stride = 109;
-    var q16_mood: *BhvMoodVector = _bhv_emotional_state_mood_at(m16);
-    var r16_1: f32 = q16_mood.joy;
-    assert_eq(_bhv_total_key(r16_1), _bhv_total_key(v16_1), "BhvEmotionalState.mood.joy through the helper");
-    var r16_2: f32 = q16_mood.arousal;
-    assert_eq(_bhv_total_key(r16_2), _bhv_total_key(v16_2), "BhvEmotionalState.mood.arousal through the helper");
-    var r16_3: f32 = q16_mood.dominance;
-    assert_eq(_bhv_total_key(r16_3), _bhv_total_key(v16_3),
+    var m21 = alloc(sizeof(BhvEmotionalState) + 8);
+    var p21: *BhvEmotionalState = _bhv_emotional_state_at(m21, 0);
+    var v21_1: f32 = f32_from(1.5);
+    p21.mood.joy = v21_1;
+    var v21_2: f32 = f32_from(2.5);
+    p21.mood.arousal = v21_2;
+    var v21_3: f32 = f32_from(3.5);
+    p21.mood.dominance = v21_3;
+    var v21_4: f32 = f32_from(4.5);
+    p21.mood.trust = v21_4;
+    var v21_5: f32 = f32_from(5.5);
+    p21.mood.interest = v21_5;
+    var v21_6: f32 = f32_from(6.5);
+    p21.mood.frustration = v21_6;
+    var v21_7: f32 = f32_from(7.5);
+    p21.baseline.joy = v21_7;
+    var v21_8: f32 = f32_from(8.5);
+    p21.baseline.arousal = v21_8;
+    var v21_9: f32 = f32_from(9.5);
+    p21.baseline.dominance = v21_9;
+    var v21_10: f32 = f32_from(10.5);
+    p21.baseline.trust = v21_10;
+    var v21_11: f32 = f32_from(11.5);
+    p21.baseline.interest = v21_11;
+    var v21_12: f32 = f32_from(12.5);
+    p21.baseline.frustration = v21_12;
+    var v21_13: f64 = 13.5;
+    p21.decay_half_life_secs = v21_13;
+    p21.last_updated.secs = 104;
+    p21.last_updated.nanos = 105;
+    p21.active_causes.data = 106;
+    p21.active_causes.len = 107;
+    p21.active_causes.cap = 108;
+    p21.active_causes.stride = 109;
+    var q21_mood: *BhvMoodVector = _bhv_emotional_state_mood_at(m21);
+    var r21_1: f32 = q21_mood.joy;
+    assert_eq(_bhv_total_key(r21_1), _bhv_total_key(v21_1), "BhvEmotionalState.mood.joy through the helper");
+    var r21_2: f32 = q21_mood.arousal;
+    assert_eq(_bhv_total_key(r21_2), _bhv_total_key(v21_2), "BhvEmotionalState.mood.arousal through the helper");
+    var r21_3: f32 = q21_mood.dominance;
+    assert_eq(_bhv_total_key(r21_3), _bhv_total_key(v21_3),
       "BhvEmotionalState.mood.dominance through the helper");
-    var r16_4: f32 = q16_mood.trust;
-    assert_eq(_bhv_total_key(r16_4), _bhv_total_key(v16_4), "BhvEmotionalState.mood.trust through the helper");
-    var r16_5: f32 = q16_mood.interest;
-    assert_eq(_bhv_total_key(r16_5), _bhv_total_key(v16_5), "BhvEmotionalState.mood.interest through the helper");
-    var r16_6: f32 = q16_mood.frustration;
-    assert_eq(_bhv_total_key(r16_6), _bhv_total_key(v16_6),
+    var r21_4: f32 = q21_mood.trust;
+    assert_eq(_bhv_total_key(r21_4), _bhv_total_key(v21_4), "BhvEmotionalState.mood.trust through the helper");
+    var r21_5: f32 = q21_mood.interest;
+    assert_eq(_bhv_total_key(r21_5), _bhv_total_key(v21_5), "BhvEmotionalState.mood.interest through the helper");
+    var r21_6: f32 = q21_mood.frustration;
+    assert_eq(_bhv_total_key(r21_6), _bhv_total_key(v21_6),
       "BhvEmotionalState.mood.frustration through the helper");
-    var q16_baseline: *BhvMoodVector = _bhv_emotional_state_baseline_at(m16);
-    var r16_7: f32 = q16_baseline.joy;
-    assert_eq(_bhv_total_key(r16_7), _bhv_total_key(v16_7), "BhvEmotionalState.baseline.joy through the helper");
-    var r16_8: f32 = q16_baseline.arousal;
-    assert_eq(_bhv_total_key(r16_8), _bhv_total_key(v16_8),
+    var q21_baseline: *BhvMoodVector = _bhv_emotional_state_baseline_at(m21);
+    var r21_7: f32 = q21_baseline.joy;
+    assert_eq(_bhv_total_key(r21_7), _bhv_total_key(v21_7), "BhvEmotionalState.baseline.joy through the helper");
+    var r21_8: f32 = q21_baseline.arousal;
+    assert_eq(_bhv_total_key(r21_8), _bhv_total_key(v21_8),
       "BhvEmotionalState.baseline.arousal through the helper");
-    var r16_9: f32 = q16_baseline.dominance;
-    assert_eq(_bhv_total_key(r16_9), _bhv_total_key(v16_9),
+    var r21_9: f32 = q21_baseline.dominance;
+    assert_eq(_bhv_total_key(r21_9), _bhv_total_key(v21_9),
       "BhvEmotionalState.baseline.dominance through the helper");
-    var r16_10: f32 = q16_baseline.trust;
-    assert_eq(_bhv_total_key(r16_10), _bhv_total_key(v16_10),
+    var r21_10: f32 = q21_baseline.trust;
+    assert_eq(_bhv_total_key(r21_10), _bhv_total_key(v21_10),
       "BhvEmotionalState.baseline.trust through the helper");
-    var r16_11: f32 = q16_baseline.interest;
-    assert_eq(_bhv_total_key(r16_11), _bhv_total_key(v16_11),
+    var r21_11: f32 = q21_baseline.interest;
+    assert_eq(_bhv_total_key(r21_11), _bhv_total_key(v21_11),
       "BhvEmotionalState.baseline.interest through the helper");
-    var r16_12: f32 = q16_baseline.frustration;
-    assert_eq(_bhv_total_key(r16_12), _bhv_total_key(v16_12),
+    var r21_12: f32 = q21_baseline.frustration;
+    assert_eq(_bhv_total_key(r21_12), _bhv_total_key(v21_12),
       "BhvEmotionalState.baseline.frustration through the helper");
-    var q16_last_updated: *BhvTime = _bhv_emotional_state_last_updated_at(m16);
-    assert_eq(q16_last_updated.secs, 104, "BhvEmotionalState.last_updated.secs through the helper");
-    assert_eq(q16_last_updated.nanos, 105, "BhvEmotionalState.last_updated.nanos through the helper");
-    var q16_active_causes: *BhvArray = _bhv_emotional_state_active_causes_at(m16);
-    assert_eq(q16_active_causes.data, 106, "BhvEmotionalState.active_causes.data through the helper");
-    assert_eq(q16_active_causes.len, 107, "BhvEmotionalState.active_causes.len through the helper");
-    assert_eq(q16_active_causes.cap, 108, "BhvEmotionalState.active_causes.cap through the helper");
-    assert_eq(q16_active_causes.stride, 109, "BhvEmotionalState.active_causes.stride through the helper");
-    assert_eq(_bhv_emotional_state_at(m16, 3), m16 + 3 * sizeof(BhvEmotionalState), "BhvEmotionalState record 3");
+    var q21_last_updated: *BhvTime = _bhv_emotional_state_last_updated_at(m21);
+    assert_eq(q21_last_updated.secs, 104, "BhvEmotionalState.last_updated.secs through the helper");
+    assert_eq(q21_last_updated.nanos, 105, "BhvEmotionalState.last_updated.nanos through the helper");
+    var q21_active_causes: *BhvArray = _bhv_emotional_state_active_causes_at(m21);
+    assert_eq(q21_active_causes.data, 106, "BhvEmotionalState.active_causes.data through the helper");
+    assert_eq(q21_active_causes.len, 107, "BhvEmotionalState.active_causes.len through the helper");
+    assert_eq(q21_active_causes.cap, 108, "BhvEmotionalState.active_causes.cap through the helper");
+    assert_eq(q21_active_causes.stride, 109, "BhvEmotionalState.active_causes.stride through the helper");
+    assert_eq(_bhv_emotional_state_at(m21, 3), m21 + 3 * sizeof(BhvEmotionalState), "BhvEmotionalState record 3");
     # BhvMoodSnapshot
     assert_eq(sizeof(BhvMoodSnapshot), 8 + sizeof(BhvMoodVector) + sizeof(f32) + sizeof(BhvTime),
       "sizeof(BhvMoodSnapshot)");
-    var m17 = alloc(sizeof(BhvMoodSnapshot) + 8);
-    var p17: *BhvMoodSnapshot = _bhv_mood_snapshot_at(m17, 0);
-    var v17_1: f32 = f32_from(1.5);
-    p17.mood.joy = v17_1;
-    var v17_2: f32 = f32_from(2.5);
-    p17.mood.arousal = v17_2;
-    var v17_3: f32 = f32_from(3.5);
-    p17.mood.dominance = v17_3;
-    var v17_4: f32 = f32_from(4.5);
-    p17.mood.trust = v17_4;
-    var v17_5: f32 = f32_from(5.5);
-    p17.mood.interest = v17_5;
-    var v17_6: f32 = f32_from(6.5);
-    p17.mood.frustration = v17_6;
-    p17.state = 97;
-    var v17_8: f32 = f32_from(8.5);
-    p17.deviation = v17_8;
-    p17.timestamp.secs = 99;
-    p17.timestamp.nanos = 100;
-    var q17_mood: *BhvMoodVector = _bhv_mood_snapshot_mood_at(m17);
-    var r17_1: f32 = q17_mood.joy;
-    assert_eq(_bhv_total_key(r17_1), _bhv_total_key(v17_1), "BhvMoodSnapshot.mood.joy through the helper");
-    var r17_2: f32 = q17_mood.arousal;
-    assert_eq(_bhv_total_key(r17_2), _bhv_total_key(v17_2), "BhvMoodSnapshot.mood.arousal through the helper");
-    var r17_3: f32 = q17_mood.dominance;
-    assert_eq(_bhv_total_key(r17_3), _bhv_total_key(v17_3), "BhvMoodSnapshot.mood.dominance through the helper");
-    var r17_4: f32 = q17_mood.trust;
-    assert_eq(_bhv_total_key(r17_4), _bhv_total_key(v17_4), "BhvMoodSnapshot.mood.trust through the helper");
-    var r17_5: f32 = q17_mood.interest;
-    assert_eq(_bhv_total_key(r17_5), _bhv_total_key(v17_5), "BhvMoodSnapshot.mood.interest through the helper");
-    var r17_6: f32 = q17_mood.frustration;
-    assert_eq(_bhv_total_key(r17_6), _bhv_total_key(v17_6),
+    var m22 = alloc(sizeof(BhvMoodSnapshot) + 8);
+    var p22: *BhvMoodSnapshot = _bhv_mood_snapshot_at(m22, 0);
+    var v22_1: f32 = f32_from(1.5);
+    p22.mood.joy = v22_1;
+    var v22_2: f32 = f32_from(2.5);
+    p22.mood.arousal = v22_2;
+    var v22_3: f32 = f32_from(3.5);
+    p22.mood.dominance = v22_3;
+    var v22_4: f32 = f32_from(4.5);
+    p22.mood.trust = v22_4;
+    var v22_5: f32 = f32_from(5.5);
+    p22.mood.interest = v22_5;
+    var v22_6: f32 = f32_from(6.5);
+    p22.mood.frustration = v22_6;
+    p22.state = 97;
+    var v22_8: f32 = f32_from(8.5);
+    p22.deviation = v22_8;
+    p22.timestamp.secs = 99;
+    p22.timestamp.nanos = 100;
+    var q22_mood: *BhvMoodVector = _bhv_mood_snapshot_mood_at(m22);
+    var r22_1: f32 = q22_mood.joy;
+    assert_eq(_bhv_total_key(r22_1), _bhv_total_key(v22_1), "BhvMoodSnapshot.mood.joy through the helper");
+    var r22_2: f32 = q22_mood.arousal;
+    assert_eq(_bhv_total_key(r22_2), _bhv_total_key(v22_2), "BhvMoodSnapshot.mood.arousal through the helper");
+    var r22_3: f32 = q22_mood.dominance;
+    assert_eq(_bhv_total_key(r22_3), _bhv_total_key(v22_3), "BhvMoodSnapshot.mood.dominance through the helper");
+    var r22_4: f32 = q22_mood.trust;
+    assert_eq(_bhv_total_key(r22_4), _bhv_total_key(v22_4), "BhvMoodSnapshot.mood.trust through the helper");
+    var r22_5: f32 = q22_mood.interest;
+    assert_eq(_bhv_total_key(r22_5), _bhv_total_key(v22_5), "BhvMoodSnapshot.mood.interest through the helper");
+    var r22_6: f32 = q22_mood.frustration;
+    assert_eq(_bhv_total_key(r22_6), _bhv_total_key(v22_6),
       "BhvMoodSnapshot.mood.frustration through the helper");
-    var q17_timestamp: *BhvTime = _bhv_mood_snapshot_timestamp_at(m17);
-    assert_eq(q17_timestamp.secs, 99, "BhvMoodSnapshot.timestamp.secs through the helper");
-    assert_eq(q17_timestamp.nanos, 100, "BhvMoodSnapshot.timestamp.nanos through the helper");
-    assert_eq(_bhv_mood_snapshot_at(m17, 3), m17 + 3 * sizeof(BhvMoodSnapshot), "BhvMoodSnapshot record 3");
+    var q22_timestamp: *BhvTime = _bhv_mood_snapshot_timestamp_at(m22);
+    assert_eq(q22_timestamp.secs, 99, "BhvMoodSnapshot.timestamp.secs through the helper");
+    assert_eq(q22_timestamp.nanos, 100, "BhvMoodSnapshot.timestamp.nanos through the helper");
+    assert_eq(_bhv_mood_snapshot_at(m22, 3), m22 + 3 * sizeof(BhvMoodSnapshot), "BhvMoodSnapshot record 3");
     # BhvMoodHistory
     assert_eq(sizeof(BhvMoodHistory), 16 + sizeof(BhvArray), "sizeof(BhvMoodHistory)");
-    var m18 = alloc(sizeof(BhvMoodHistory) + 8);
-    var p18: *BhvMoodHistory = _bhv_mood_history_at(m18, 0);
-    p18.snapshots.data = 91;
-    p18.snapshots.len = 92;
-    p18.snapshots.cap = 93;
-    p18.snapshots.stride = 94;
-    p18.head = 95;
-    p18.capacity = 96;
-    var q18_snapshots: *BhvArray = _bhv_mood_history_snapshots_at(m18);
-    assert_eq(q18_snapshots.data, 91, "BhvMoodHistory.snapshots.data through the helper");
-    assert_eq(q18_snapshots.len, 92, "BhvMoodHistory.snapshots.len through the helper");
-    assert_eq(q18_snapshots.cap, 93, "BhvMoodHistory.snapshots.cap through the helper");
-    assert_eq(q18_snapshots.stride, 94, "BhvMoodHistory.snapshots.stride through the helper");
-    assert_eq(_bhv_mood_history_at(m18, 3), m18 + 3 * sizeof(BhvMoodHistory), "BhvMoodHistory record 3");
+    var m23 = alloc(sizeof(BhvMoodHistory) + 8);
+    var p23: *BhvMoodHistory = _bhv_mood_history_at(m23, 0);
+    p23.snapshots.data = 91;
+    p23.snapshots.len = 92;
+    p23.snapshots.cap = 93;
+    p23.snapshots.stride = 94;
+    p23.head = 95;
+    p23.capacity = 96;
+    var q23_snapshots: *BhvArray = _bhv_mood_history_snapshots_at(m23);
+    assert_eq(q23_snapshots.data, 91, "BhvMoodHistory.snapshots.data through the helper");
+    assert_eq(q23_snapshots.len, 92, "BhvMoodHistory.snapshots.len through the helper");
+    assert_eq(q23_snapshots.cap, 93, "BhvMoodHistory.snapshots.cap through the helper");
+    assert_eq(q23_snapshots.stride, 94, "BhvMoodHistory.snapshots.stride through the helper");
+    assert_eq(_bhv_mood_history_at(m23, 3), m23 + 3 * sizeof(BhvMoodHistory), "BhvMoodHistory record 3");
     # BhvEmotionalMemory
     assert_eq(sizeof(BhvEmotionalMemory), 16 + sizeof(BhvMoodVector) + sizeof(f32), "sizeof(BhvEmotionalMemory)");
-    var m19 = alloc(sizeof(BhvEmotionalMemory) + 8);
-    var p19: *BhvEmotionalMemory = _bhv_emotional_memory_at(m19, 0);
-    p19.tag = 91;
-    p19.tag_len = 92;
-    var v19_3: f32 = f32_from(3.5);
-    p19.mood.joy = v19_3;
-    var v19_4: f32 = f32_from(4.5);
-    p19.mood.arousal = v19_4;
-    var v19_5: f32 = f32_from(5.5);
-    p19.mood.dominance = v19_5;
-    var v19_6: f32 = f32_from(6.5);
-    p19.mood.trust = v19_6;
-    var v19_7: f32 = f32_from(7.5);
-    p19.mood.interest = v19_7;
-    var v19_8: f32 = f32_from(8.5);
-    p19.mood.frustration = v19_8;
-    var v19_9: f32 = f32_from(9.5);
-    p19.intensity = v19_9;
-    var q19_mood: *BhvMoodVector = _bhv_emotional_memory_mood_at(m19);
-    var r19_3: f32 = q19_mood.joy;
-    assert_eq(_bhv_total_key(r19_3), _bhv_total_key(v19_3), "BhvEmotionalMemory.mood.joy through the helper");
-    var r19_4: f32 = q19_mood.arousal;
-    assert_eq(_bhv_total_key(r19_4), _bhv_total_key(v19_4), "BhvEmotionalMemory.mood.arousal through the helper");
-    var r19_5: f32 = q19_mood.dominance;
-    assert_eq(_bhv_total_key(r19_5), _bhv_total_key(v19_5),
+    var m24 = alloc(sizeof(BhvEmotionalMemory) + 8);
+    var p24: *BhvEmotionalMemory = _bhv_emotional_memory_at(m24, 0);
+    p24.tag = 91;
+    p24.tag_len = 92;
+    var v24_3: f32 = f32_from(3.5);
+    p24.mood.joy = v24_3;
+    var v24_4: f32 = f32_from(4.5);
+    p24.mood.arousal = v24_4;
+    var v24_5: f32 = f32_from(5.5);
+    p24.mood.dominance = v24_5;
+    var v24_6: f32 = f32_from(6.5);
+    p24.mood.trust = v24_6;
+    var v24_7: f32 = f32_from(7.5);
+    p24.mood.interest = v24_7;
+    var v24_8: f32 = f32_from(8.5);
+    p24.mood.frustration = v24_8;
+    var v24_9: f32 = f32_from(9.5);
+    p24.intensity = v24_9;
+    var q24_mood: *BhvMoodVector = _bhv_emotional_memory_mood_at(m24);
+    var r24_3: f32 = q24_mood.joy;
+    assert_eq(_bhv_total_key(r24_3), _bhv_total_key(v24_3), "BhvEmotionalMemory.mood.joy through the helper");
+    var r24_4: f32 = q24_mood.arousal;
+    assert_eq(_bhv_total_key(r24_4), _bhv_total_key(v24_4), "BhvEmotionalMemory.mood.arousal through the helper");
+    var r24_5: f32 = q24_mood.dominance;
+    assert_eq(_bhv_total_key(r24_5), _bhv_total_key(v24_5),
       "BhvEmotionalMemory.mood.dominance through the helper");
-    var r19_6: f32 = q19_mood.trust;
-    assert_eq(_bhv_total_key(r19_6), _bhv_total_key(v19_6), "BhvEmotionalMemory.mood.trust through the helper");
-    var r19_7: f32 = q19_mood.interest;
-    assert_eq(_bhv_total_key(r19_7), _bhv_total_key(v19_7),
+    var r24_6: f32 = q24_mood.trust;
+    assert_eq(_bhv_total_key(r24_6), _bhv_total_key(v24_6), "BhvEmotionalMemory.mood.trust through the helper");
+    var r24_7: f32 = q24_mood.interest;
+    assert_eq(_bhv_total_key(r24_7), _bhv_total_key(v24_7),
       "BhvEmotionalMemory.mood.interest through the helper");
-    var r19_8: f32 = q19_mood.frustration;
-    assert_eq(_bhv_total_key(r19_8), _bhv_total_key(v19_8),
+    var r24_8: f32 = q24_mood.frustration;
+    assert_eq(_bhv_total_key(r24_8), _bhv_total_key(v24_8),
       "BhvEmotionalMemory.mood.frustration through the helper");
-    assert_eq(_bhv_emotional_memory_at(m19, 3), m19 + 3 * sizeof(BhvEmotionalMemory),
+    assert_eq(_bhv_emotional_memory_at(m24, 3), m24 + 3 * sizeof(BhvEmotionalMemory),
       "BhvEmotionalMemory record 3");
     # BhvEmotionalMemoryBank
     assert_eq(sizeof(BhvEmotionalMemoryBank), 8 + sizeof(BhvArray), "sizeof(BhvEmotionalMemoryBank)");
-    var m20 = alloc(sizeof(BhvEmotionalMemoryBank) + 8);
-    var p20: *BhvEmotionalMemoryBank = _bhv_emotional_memory_bank_at(m20, 0);
-    p20.memories.data = 91;
-    p20.memories.len = 92;
-    p20.memories.cap = 93;
-    p20.memories.stride = 94;
-    p20.capacity = 95;
-    var q20_memories: *BhvArray = _bhv_emotional_memory_bank_memories_at(m20);
-    assert_eq(q20_memories.data, 91, "BhvEmotionalMemoryBank.memories.data through the helper");
-    assert_eq(q20_memories.len, 92, "BhvEmotionalMemoryBank.memories.len through the helper");
-    assert_eq(q20_memories.cap, 93, "BhvEmotionalMemoryBank.memories.cap through the helper");
-    assert_eq(q20_memories.stride, 94, "BhvEmotionalMemoryBank.memories.stride through the helper");
-    assert_eq(_bhv_emotional_memory_bank_at(m20, 3), m20 + 3 * sizeof(BhvEmotionalMemoryBank),
+    var m25 = alloc(sizeof(BhvEmotionalMemoryBank) + 8);
+    var p25: *BhvEmotionalMemoryBank = _bhv_emotional_memory_bank_at(m25, 0);
+    p25.memories.data = 91;
+    p25.memories.len = 92;
+    p25.memories.cap = 93;
+    p25.memories.stride = 94;
+    p25.capacity = 95;
+    var q25_memories: *BhvArray = _bhv_emotional_memory_bank_memories_at(m25);
+    assert_eq(q25_memories.data, 91, "BhvEmotionalMemoryBank.memories.data through the helper");
+    assert_eq(q25_memories.len, 92, "BhvEmotionalMemoryBank.memories.len through the helper");
+    assert_eq(q25_memories.cap, 93, "BhvEmotionalMemoryBank.memories.cap through the helper");
+    assert_eq(q25_memories.stride, 94, "BhvEmotionalMemoryBank.memories.stride through the helper");
+    assert_eq(_bhv_emotional_memory_bank_at(m25, 3), m25 + 3 * sizeof(BhvEmotionalMemoryBank),
       "BhvEmotionalMemoryBank record 3");
     # BhvContagionParams
     assert_eq(sizeof(BhvContagionParams), 2 * sizeof(f32), "sizeof(BhvContagionParams)");
-    var m21 = alloc(sizeof(BhvContagionParams) + 8);
-    var p21: *BhvContagionParams = _bhv_contagion_params_at(m21, 0);
-    var v21_1: f32 = f32_from(1.5);
-    p21.expressiveness = v21_1;
-    var v21_2: f32 = f32_from(2.5);
-    p21.susceptibility = v21_2;
-    assert_eq(_bhv_contagion_params_at(m21, 3), m21 + 3 * sizeof(BhvContagionParams),
+    var m26 = alloc(sizeof(BhvContagionParams) + 8);
+    var p26: *BhvContagionParams = _bhv_contagion_params_at(m26, 0);
+    var v26_1: f32 = f32_from(1.5);
+    p26.expressiveness = v26_1;
+    var v26_2: f32 = f32_from(2.5);
+    p26.susceptibility = v26_2;
+    assert_eq(_bhv_contagion_params_at(m26, 3), m26 + 3 * sizeof(BhvContagionParams),
       "BhvContagionParams record 3");
     # BhvDampedResponse
     assert_eq(sizeof(BhvDampedResponse), 4 * sizeof(f32), "sizeof(BhvDampedResponse)");
-    var m22 = alloc(sizeof(BhvDampedResponse) + 8);
-    var p22: *BhvDampedResponse = _bhv_damped_response_at(m22, 0);
-    var v22_1: f32 = f32_from(1.5);
-    p22.position = v22_1;
-    var v22_2: f32 = f32_from(2.5);
-    p22.velocity = v22_2;
-    var v22_3: f32 = f32_from(3.5);
-    p22.zeta = v22_3;
-    var v22_4: f32 = f32_from(4.5);
-    p22.omega = v22_4;
-    assert_eq(_bhv_damped_response_at(m22, 3), m22 + 3 * sizeof(BhvDampedResponse), "BhvDampedResponse record 3");
+    var m27 = alloc(sizeof(BhvDampedResponse) + 8);
+    var p27: *BhvDampedResponse = _bhv_damped_response_at(m27, 0);
+    var v27_1: f32 = f32_from(1.5);
+    p27.position = v27_1;
+    var v27_2: f32 = f32_from(2.5);
+    p27.velocity = v27_2;
+    var v27_3: f32 = f32_from(3.5);
+    p27.zeta = v27_3;
+    var v27_4: f32 = f32_from(4.5);
+    p27.omega = v27_4;
+    assert_eq(_bhv_damped_response_at(m27, 3), m27 + 3 * sizeof(BhvDampedResponse), "BhvDampedResponse record 3");
     # BhvAdaptiveBaseline
     assert_eq(sizeof(BhvAdaptiveBaseline), 2 * sizeof(BhvMoodVector) + 2 * sizeof(f32),
       "sizeof(BhvAdaptiveBaseline)");
-    var m23 = alloc(sizeof(BhvAdaptiveBaseline) + 8);
-    var p23: *BhvAdaptiveBaseline = _bhv_adaptive_baseline_at(m23, 0);
-    var v23_1: f32 = f32_from(1.5);
-    p23.core.joy = v23_1;
-    var v23_2: f32 = f32_from(2.5);
-    p23.core.arousal = v23_2;
-    var v23_3: f32 = f32_from(3.5);
-    p23.core.dominance = v23_3;
-    var v23_4: f32 = f32_from(4.5);
-    p23.core.trust = v23_4;
-    var v23_5: f32 = f32_from(5.5);
-    p23.core.interest = v23_5;
-    var v23_6: f32 = f32_from(6.5);
-    p23.core.frustration = v23_6;
-    var v23_7: f32 = f32_from(7.5);
-    p23.adapted.joy = v23_7;
-    var v23_8: f32 = f32_from(8.5);
-    p23.adapted.arousal = v23_8;
-    var v23_9: f32 = f32_from(9.5);
-    p23.adapted.dominance = v23_9;
-    var v23_10: f32 = f32_from(10.5);
-    p23.adapted.trust = v23_10;
-    var v23_11: f32 = f32_from(11.5);
-    p23.adapted.interest = v23_11;
-    var v23_12: f32 = f32_from(12.5);
-    p23.adapted.frustration = v23_12;
-    var v23_13: f32 = f32_from(13.5);
-    p23.adaptation_rate = v23_13;
-    var v23_14: f32 = f32_from(14.5);
-    p23.recovery_rate = v23_14;
-    var q23_core: *BhvMoodVector = _bhv_adaptive_baseline_core_at(m23);
-    var r23_1: f32 = q23_core.joy;
-    assert_eq(_bhv_total_key(r23_1), _bhv_total_key(v23_1), "BhvAdaptiveBaseline.core.joy through the helper");
-    var r23_2: f32 = q23_core.arousal;
-    assert_eq(_bhv_total_key(r23_2), _bhv_total_key(v23_2),
+    var m28 = alloc(sizeof(BhvAdaptiveBaseline) + 8);
+    var p28: *BhvAdaptiveBaseline = _bhv_adaptive_baseline_at(m28, 0);
+    var v28_1: f32 = f32_from(1.5);
+    p28.core.joy = v28_1;
+    var v28_2: f32 = f32_from(2.5);
+    p28.core.arousal = v28_2;
+    var v28_3: f32 = f32_from(3.5);
+    p28.core.dominance = v28_3;
+    var v28_4: f32 = f32_from(4.5);
+    p28.core.trust = v28_4;
+    var v28_5: f32 = f32_from(5.5);
+    p28.core.interest = v28_5;
+    var v28_6: f32 = f32_from(6.5);
+    p28.core.frustration = v28_6;
+    var v28_7: f32 = f32_from(7.5);
+    p28.adapted.joy = v28_7;
+    var v28_8: f32 = f32_from(8.5);
+    p28.adapted.arousal = v28_8;
+    var v28_9: f32 = f32_from(9.5);
+    p28.adapted.dominance = v28_9;
+    var v28_10: f32 = f32_from(10.5);
+    p28.adapted.trust = v28_10;
+    var v28_11: f32 = f32_from(11.5);
+    p28.adapted.interest = v28_11;
+    var v28_12: f32 = f32_from(12.5);
+    p28.adapted.frustration = v28_12;
+    var v28_13: f32 = f32_from(13.5);
+    p28.adaptation_rate = v28_13;
+    var v28_14: f32 = f32_from(14.5);
+    p28.recovery_rate = v28_14;
+    var q28_core: *BhvMoodVector = _bhv_adaptive_baseline_core_at(m28);
+    var r28_1: f32 = q28_core.joy;
+    assert_eq(_bhv_total_key(r28_1), _bhv_total_key(v28_1), "BhvAdaptiveBaseline.core.joy through the helper");
+    var r28_2: f32 = q28_core.arousal;
+    assert_eq(_bhv_total_key(r28_2), _bhv_total_key(v28_2),
       "BhvAdaptiveBaseline.core.arousal through the helper");
-    var r23_3: f32 = q23_core.dominance;
-    assert_eq(_bhv_total_key(r23_3), _bhv_total_key(v23_3),
+    var r28_3: f32 = q28_core.dominance;
+    assert_eq(_bhv_total_key(r28_3), _bhv_total_key(v28_3),
       "BhvAdaptiveBaseline.core.dominance through the helper");
-    var r23_4: f32 = q23_core.trust;
-    assert_eq(_bhv_total_key(r23_4), _bhv_total_key(v23_4), "BhvAdaptiveBaseline.core.trust through the helper");
-    var r23_5: f32 = q23_core.interest;
-    assert_eq(_bhv_total_key(r23_5), _bhv_total_key(v23_5),
+    var r28_4: f32 = q28_core.trust;
+    assert_eq(_bhv_total_key(r28_4), _bhv_total_key(v28_4), "BhvAdaptiveBaseline.core.trust through the helper");
+    var r28_5: f32 = q28_core.interest;
+    assert_eq(_bhv_total_key(r28_5), _bhv_total_key(v28_5),
       "BhvAdaptiveBaseline.core.interest through the helper");
-    var r23_6: f32 = q23_core.frustration;
-    assert_eq(_bhv_total_key(r23_6), _bhv_total_key(v23_6),
+    var r28_6: f32 = q28_core.frustration;
+    assert_eq(_bhv_total_key(r28_6), _bhv_total_key(v28_6),
       "BhvAdaptiveBaseline.core.frustration through the helper");
-    var q23_adapted: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(m23);
-    var r23_7: f32 = q23_adapted.joy;
-    assert_eq(_bhv_total_key(r23_7), _bhv_total_key(v23_7), "BhvAdaptiveBaseline.adapted.joy through the helper");
-    var r23_8: f32 = q23_adapted.arousal;
-    assert_eq(_bhv_total_key(r23_8), _bhv_total_key(v23_8),
+    var q28_adapted: *BhvMoodVector = _bhv_adaptive_baseline_adapted_at(m28);
+    var r28_7: f32 = q28_adapted.joy;
+    assert_eq(_bhv_total_key(r28_7), _bhv_total_key(v28_7), "BhvAdaptiveBaseline.adapted.joy through the helper");
+    var r28_8: f32 = q28_adapted.arousal;
+    assert_eq(_bhv_total_key(r28_8), _bhv_total_key(v28_8),
       "BhvAdaptiveBaseline.adapted.arousal through the helper");
-    var r23_9: f32 = q23_adapted.dominance;
-    assert_eq(_bhv_total_key(r23_9), _bhv_total_key(v23_9),
+    var r28_9: f32 = q28_adapted.dominance;
+    assert_eq(_bhv_total_key(r28_9), _bhv_total_key(v28_9),
       "BhvAdaptiveBaseline.adapted.dominance through the helper");
-    var r23_10: f32 = q23_adapted.trust;
-    assert_eq(_bhv_total_key(r23_10), _bhv_total_key(v23_10),
+    var r28_10: f32 = q28_adapted.trust;
+    assert_eq(_bhv_total_key(r28_10), _bhv_total_key(v28_10),
       "BhvAdaptiveBaseline.adapted.trust through the helper");
-    var r23_11: f32 = q23_adapted.interest;
-    assert_eq(_bhv_total_key(r23_11), _bhv_total_key(v23_11),
+    var r28_11: f32 = q28_adapted.interest;
+    assert_eq(_bhv_total_key(r28_11), _bhv_total_key(v28_11),
       "BhvAdaptiveBaseline.adapted.interest through the helper");
-    var r23_12: f32 = q23_adapted.frustration;
-    assert_eq(_bhv_total_key(r23_12), _bhv_total_key(v23_12),
+    var r28_12: f32 = q28_adapted.frustration;
+    assert_eq(_bhv_total_key(r28_12), _bhv_total_key(v28_12),
       "BhvAdaptiveBaseline.adapted.frustration through the helper");
-    assert_eq(_bhv_adaptive_baseline_at(m23, 3), m23 + 3 * sizeof(BhvAdaptiveBaseline),
+    assert_eq(_bhv_adaptive_baseline_at(m28, 3), m28 + 3 * sizeof(BhvAdaptiveBaseline),
       "BhvAdaptiveBaseline record 3");
     # BhvActionTendency
     assert_eq(sizeof(BhvActionTendency), 8 + sizeof(f32), "sizeof(BhvActionTendency)");
-    var m24 = alloc(sizeof(BhvActionTendency) + 8);
-    var p24: *BhvActionTendency = _bhv_action_tendency_at(m24, 0);
-    p24.kind = 91;
-    var v24_2: f32 = f32_from(2.5);
-    p24.intensity = v24_2;
-    assert_eq(_bhv_action_tendency_at(m24, 3), m24 + 3 * sizeof(BhvActionTendency), "BhvActionTendency record 3");
+    var m29 = alloc(sizeof(BhvActionTendency) + 8);
+    var p29: *BhvActionTendency = _bhv_action_tendency_at(m29, 0);
+    p29.kind = 91;
+    var v29_2: f32 = f32_from(2.5);
+    p29.intensity = v29_2;
+    assert_eq(_bhv_action_tendency_at(m29, 3), m29 + 3 * sizeof(BhvActionTendency), "BhvActionTendency record 3");
     return assert_summary();
 }
 

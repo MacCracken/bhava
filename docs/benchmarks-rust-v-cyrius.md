@@ -175,7 +175,7 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/contagion` | 11.0 | 145 | — |
 | `mood/compound_emotions` | 26.6 | 24 | — |
 | `mood/damped_step` | 8.70 | 48 | — |
-| `mood/memory_recall` | 58.9 | 561 | — |
+| `mood/memory_recall` | 58.9 | 508 | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | 88 | — |
 
 *M3 part 6 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: every mood twin is in.
@@ -222,13 +222,18 @@ dimension read through a typed pointer.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `archetype/compose_preamble` | 261 | — | — |
-| `archetype/compose_identity_2_layers` | 370 | — | — |
-| `archetype/compose_identity_5_layers` | 428 | — | — |
-| `archetype/validate` | 44.6 | — | — |
-| `archetype/template_apply` | 108 | — | — |
-| `archetype/crew_prompt_3` | 652 | — | — |
-| `archetype/merge` | 289 | — | — |
+| `archetype/compose_preamble` | 261 | 191 | — |
+| `archetype/compose_identity_2_layers` | 370 | 418 | — |
+| `archetype/compose_identity_5_layers` | 428 | 726 | — |
+| `archetype/validate` | 44.6 | 102 | — |
+| `archetype/template_apply` | 108 | 835 | — |
+| `archetype/crew_prompt_3` | 652 | 1,622 | — |
+| `archetype/merge` | 289 | 592 | — |
+
+*M4 part 1 (2026-12-10), `tests/archetype.bcyr`, the minimum of three runs, x86_64 ELF: the preamble is one copied
+constant; each prompt writes into a rewound caller builder where 2.1.0 allocates a String; `template_apply` and `merge`
+allocate their five texts and give them back inside the timing, as criterion drops each result there.
+`template_apply` was 7.33 µs while each text was decoded twice to copy it.*
 
 ## presets (3)
 
