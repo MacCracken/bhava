@@ -3,8 +3,9 @@
 # `cyrius fuzz --poison=ab --bounds` runs it (port plan §7: every reader of untrusted input) over 50,000 seeded inputs:
 # a quarter random bytes, the rest mutations of seeds (sharira's harness, mastishk's before it: xorshift64*, byte edits,
 # insertions, deletions, truncations, case flips). M1a part 2: BHAVA_LOG, which comes from the environment, and the
-# text writers that copy a caller's bytes (src/error.cyr's Display into a builder too small, src/text.cyr's). The JSON
-# readers join at M1b, Markdown at M2, sentiment text at M4 and the store at M9.
+# text writers that copy a caller's bytes (src/error.cyr's Display into a builder too small, src/text.cyr's). M1b: the
+# UTF-8 decoder and `str::to_lowercase` over arbitrary bytes. The JSON readers join with json.cyr, Markdown at M2,
+# sentiment text at M4 and the store at M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -12,6 +13,7 @@ include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/fmtf.cyr"
+include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
@@ -21,7 +23,7 @@ var _fz_bad = 0;
 var _fz_hdr[3];
 var _fz_out: u8[96];
 var _fz_in: u8[320];
-var _fz_seeds = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0bhava::mood=info\0,,\0info,warn,error\0bhava=\0";
+var _fz_seeds = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0bhava::mood=info\0,,\0ΟΔΥΣΣΕΥΣ\0İ\xce\xa3\xff\0";
 
 # xorshift64*: the next pseudo-random word.
 fn fz_next(): i64 {
@@ -73,6 +75,27 @@ fn fuzz_main(data, len): i64 {
     var k = 64;
     while (k < 96) {
         if (load8(&_fz_out + k) != 0xA5) { fz_fail("a writer wrote past its capacity"); }
+        k = k + 1;
+    }
+    # The decoder: each step at least 1 byte and at most 4, never past the text, a code point -1 or a scalar value.
+    var cpw[8];
+    var i = 0;
+    while (i < len) {
+        var step = _bhv_utf8_next(data, len, i, &cpw);
+        var c = load64(&cpw);
+        if (step < 1 || step > 4 || i + step > len) { fz_fail("_bhv_utf8_next stepped out of the text"); }
+        if (c < 0 - 1 || c > 1114111 || (c >= 55296 && c <= 57343)) { fz_fail("_bhv_utf8_next gave no scalar"); }
+        if (step < 1) { step = 1; }
+        i = i + step;
+    }
+    # Lowercase: inside its builder, its length counted whole.
+    memset(&_fz_out, 0xA5, 96);
+    var lb = bhv_sb_on(&_fz_hdr, &_fz_out, 64);
+    var lw = _bhv_lower(lb, data, len);
+    if (bhv_sb_len(lb) > 64 || (lw <= 64 && bhv_sb_len(lb) != lw)) { fz_fail("_bhv_lower miscounted"); }
+    k = 64;
+    while (k < 96) {
+        if (load8(&_fz_out + k) != 0xA5) { fz_fail("_bhv_lower wrote past its capacity"); }
         k = k + 1;
     }
     return 0;

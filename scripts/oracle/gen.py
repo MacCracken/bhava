@@ -65,6 +65,7 @@ import golden as g  # noqa: E402
 import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
 import text_ref  # noqa: E402  (Rust's `{}` of a float, the `text` and `error` rows; ADR 014 Text 5)
+import gen_ucd  # noqa: E402  (the verified Unicode 18.0.0 tables src/ucd.cyr holds; ADR 014 Text 2)
 
 MPFR = mpfr_ref.VERSION                # named in digests.txt's comment and the self-check line, never in a golden file
 REGENERATE = "python3 -I -B scripts/oracle/gen.py --write ."
@@ -1333,6 +1334,101 @@ def text_rows():
         rng = Rng(SEED + 100 + t.width)
         for x in display_values(t, rng):
             m.row(f"{t.ty}::to_string", "A", [t.tok(x)], [g.s(display_text(t, x))])
+    rng = Rng(SEED + 500)
+    for b, i in utf8_cases(rng):
+        cp, n = text_ref.utf8_next(b, i)
+        m.row("utf8_next", "A", [g.sb(b), g.i(i)], [g.i(cp), g.i(n)], "(code point or -1, length)")
+    for b in lower_cases(rng):
+        m.row("str::to_lowercase", "A", [g.sb(b)], [g.s(text_ref.str_to_lowercase(text_ref.from_utf8_lossy(b)))],
+              "of the bytes as String::from_utf8_lossy reads them (ADR 009 row 15)")
+    return m
+
+
+def utf8_cases(rng):
+    """(bytes, index) pairs for the decoder: every lead byte with each kind of second byte, each width's first and
+    last scalars and their neighbours past the edges (overlongs, surrogates, past U+10FFFF), every truncation, stray
+    continuations, and seeded byte strings decoded at each boundary. No NUL byte (the harness's texts are C strings)."""
+    out = []
+    for b0 in range(1, 256):
+        for b1 in (0x41, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0):
+            out.append((bytes([b0, b1, 0x80, 0x80]), 0))
+            out.append((bytes([b0, b1]), 0))
+            out.append((bytes([b0]), 0))
+    for cp in (0x7F, 0x80, 0x7FF, 0x800, 0xD7FF, 0xE000, 0xFFFD, 0xFFFF, 0x10000, 0x10FFFF, 0x3A3, 0x130):
+        enc = chr(cp).encode("utf-8")
+        out += [(b"a" + enc + b"z", 1), (enc, 0)] + [(enc[:k], 0) for k in range(1, len(enc))]
+    pool = [0x41, 0x7A, 0x80, 0xBF, 0xC2, 0xDF, 0xE0, 0xED, 0xEF, 0xF0, 0xF4, 0xF5, 0xFF, 0xC0, 0xA0, 0x9F]
+    for _ in range(200):
+        b = bytes(rng.pick(pool) if rng.unit() < 0.6 else rng.int(1, 255) for _ in range(rng.int(1, 9)))
+        i = 0
+        while i < len(b):
+            out.append((b, i))
+            i += text_ref.utf8_next(b, i)[1]
+    return out
+
+
+def lower_cases(rng):
+    """Byte strings for `str::to_lowercase`: Final_Sigma at a word's end, alone, between letters, with
+    case-ignorable chars around it, at the text's ends and beside ill-formed bytes; U+0130 and the other special
+    mappings; every script's capitals; the ASCII fast path past 16 bytes; and seeded mixes. No NUL byte."""
+    sig = "\u03a3"
+    texts = ["", "A", "ABC", "HELLO WORLD", "Ünïcödé ÀÉÎÕÜ ×Þß", "\u0130stanbul", "\u212a\u2126\u1e9e",
+             sig, "A" + sig, sig + "A", "A" + sig + "A", "A" + sig + " B", "A" + sig + ".", "A." + sig, "A'" + sig,
+             "\u0391\u03a3", "\u039f\u0394\u03a5\u03a3\u03a3\u0395\u03a5\u03a3", "\u0391\u0301" + sig,
+             "A" + sig + "\u0301", "A" + sig + "\u0301B", "1" + sig, "A" + sig + sig, sig + sig + sig,
+             "\u02b0" + sig, "A\u02b0" + sig, "ПРИВЕТ МИР", "ԱԲԳ", "ႠႡ", "ᎠᎡ", "𐐀𐐁", "𞤀𞤁", "ⰀⰁ", "ꙀꙂ",
+             "MIXED case Text 123 !?", "A" * 40, "aB" * 20 + "\u03a3", "\u1f88\u1fbc\u1f08"]
+    out = [t.encode("utf-8") for t in texts]
+    out += [b"A\xce\xa3\xff", b"\xffA\xce\xa3", b"A\xce", b"\xce\xa3\xce", b"AB\xc0\xafCD", b"\xed\xa0\x80X",
+            b"\xf4\x90\x80\x80", b"A\xe2\x82", b"\x80\x80", b"A\xce\xa3\xe2\x80\x8b"]
+    chars = [0x41, 0x5A, 0x61, 0x3A3, 0x391, 0x3C3, 0x27, 0x2E, 0x301, 0x130, 0x212A, 0x10400, 0x1E900, 0xC0, 0xD7,
+             0x20, 0x2B0, 0x1F88, 0x10C7, 0xA7C0, 0x16E40]
+    for _ in range(150):
+        cs = [rng.pick(chars) if rng.unit() < 0.7 else rng.int(0x80, 0x2FFFF) for _ in range(rng.int(1, 12))]
+        out.append("".join(chr(c) for c in cs if not 0xD800 <= c <= 0xDFFF).encode("utf-8"))
+    return [b for b in out if b"\x00" not in b]
+
+
+# ── ucd: every scalar value through text.cyr (M1b; probe P5's M1b half) ──
+
+# Rust's char predicates the sweep checks, by their golden names, with text_ref's model of each.
+UCD_PREDICATES = (("char::is_whitespace", "_is_whitespace"), ("char::is_alphabetic", "_is_alphabetic"),
+                  ("char::is_numeric", "_is_numeric"), ("char::is_alphanumeric", "_is_alphanumeric"),
+                  ("char::is_cased", "_is_cased"), ("char::is_case_ignorable", "_is_case_ignorable"))
+
+
+def scalar_values():
+    """Every Unicode scalar value, ascending: 0 to U+10FFFF without the surrogates."""
+    return [c for c in range(0x110000) if not 0xD800 <= c <= 0xDFFF]
+
+
+def ucd_rows():
+    """tests/golden/ucd.tsv, class A: each predicate over every scalar value, as the ranges of the scalars it is true
+    for (`<predicate>::ranges`: v:n, then each range's first and last), and `char::to_lowercase` over every scalar
+    value, as the scalars it changes (`char::to_lowercase::changed`: v:n, then each as cp, its first lowercase code
+    point and its second or -1), all from text_ref.py, independent of gen_ucd.py's encoding (ADR 014 Text 5)."""
+    m = g.Module("ucd")
+    cps = scalar_values()
+    for name, fn in UCD_PREDICATES:
+        f = getattr(text_ref, fn)
+        ranges = []
+        for c in cps:
+            if f(c):
+                if ranges and ranges[-1][1] == c - 1:
+                    ranges[-1][1] = c
+                else:
+                    ranges.append([c, c])
+        toks = [g.v(len(ranges))] + [g.i(x) for lo, hi in ranges for x in (lo, hi)]
+        m.row(f"{name}::ranges", "A", [], toks, f"{len(ranges)} ranges, {sum(h - l + 1 for l, h in ranges):,} chars")
+    changed = []
+    for c in cps:
+        low = text_ref._to_lower(c)
+        if low != (c,):
+            if len(low) > 2:
+                raise SystemExit(f"gen: U+{c:04X} lowercases to {len(low)} code points: the sweep's row has room for 2")
+            changed.append((c, low[0], low[1] if len(low) > 1 else -1))
+    m.row("char::to_lowercase::changed", "A", [], [g.v(len(changed))] + [g.i(x) for t3 in changed for x in t3],
+          f"{len(changed):,} scalar values")
     return m
 
 
@@ -1649,7 +1745,81 @@ def logging_rows():
 
 
 MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint_rows), ("text", text_rows),
-           ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows)]
+           ("error", error_rows), ("logging", logging_rows), ("types", types_rows), ("curves", curves_rows),
+           ("ucd", ucd_rows)]
+
+
+# ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
+
+# (gen_ucd's property, the table's name in src/ucd.cyr, Rust's predicate that reads it).
+UCD_TABLES = (("White_Space", "WS", "is_whitespace"), ("Alphabetic", "ALPHA", "is_alphabetic, is_alphanumeric"),
+              ("N", "N", "is_numeric, is_alphanumeric (Nd, Nl and No merged)"), ("Cased", "CASED", "is_cased"),
+              ("Case_Ignorable", "CI", "is_case_ignorable"))
+UCD_RANGE_HEX, UCD_RANGES_PER_LINE = 12, 9
+UCD_RUN_HEX, UCD_RUNS_PER_LINE = 19, 5
+UCD_DELTA_BIAS = 0x800000
+
+
+def _hex_literal(records, per_line):
+    """bijli's string-literal layout (src/touchstone_data.cyr's _bj_ts_esc): a newline, then the records, `per_line`
+    to a line, the lines joined by newlines. Record r starts at byte 1 + (len * per_line + 1) * (r / per_line) +
+    len * (r % per_line)."""
+    lines = ["".join(records[k:k + per_line]) for k in range(0, len(records), per_line)]
+    return "\n" + "\n".join(lines)
+
+
+def ucd_data(root):
+    """src/ucd.cyr: gen_ucd.py's verified tables (the extracts under scripts/oracle/ucd/, at the spec's Unicode
+    version) as hex text in string literals, which the compiler does not count as static data (ADR 014,
+    Consequences): each property's ranges, and the lowercase map's runs of one delta (U+0130, the one mapping of two
+    code points, is text.cyr's own case)."""
+    t = gen_ucd.load(root)
+    runs = gen_ucd._runs(t.lower)
+    multi = sorted((cp, low) for cp, low in t.lower.items() if len(low) != 1)
+    if multi != [(0x130, (0x69, 0x307))]:
+        raise SystemExit(f"gen: the lowercase map's multi-code-point entries are {multi}, not U+0130's alone")
+    rl, nl = UCD_RANGE_HEX * UCD_RANGES_PER_LINE + 1, UCD_RUN_HEX * UCD_RUNS_PER_LINE + 1
+    out = [f"# ucd.cyr — Rust {t.rust_version}'s Unicode tables (Unicode {t.version}) for src/text.cyr's properties "
+           "and lowercase.", "#",
+           "# GENERATED by scripts/oracle/gen.py from scripts/oracle/ucd/ (the verified extracts, through gen_ucd.py's",
+           "# tables; ADR 014 Text 1-3, D10). Do not edit. Regenerate: " + REGENERATE, "#"]
+    out += wrap("#", "Each table is hex text in one string literal, which is not static data where i64 arrays of the "
+                "same ranges would be (ADR 014, Consequences), in bijli's layout (bijli src/touchstone_data.cyr): a "
+                f"newline, then the records, a newline after each {UCD_RANGES_PER_LINE} ranges or {UCD_RUNS_PER_LINE} "
+                f"runs. A range is {UCD_RANGE_HEX} uppercase hex digits, its first and last code points, six each, "
+                f"so range r starts at byte 1 + {rl}*(r / {UCD_RANGES_PER_LINE}) + {UCD_RANGE_HEX}*(r % "
+                f"{UCD_RANGES_PER_LINE}). The ranges ascend and do not overlap. A lowercase run is {UCD_RUN_HEX} "
+                f"digits: its first and last code points (six each), its delta (lowercase - code point) plus "
+                f"0x{UCD_DELTA_BIAS:X} (six) and its step (one: 0 for a run of one code point, else 1 or 2, Rust's "
+                f"table generator's strides), so run r starts at byte 1 + {nl}*(r / {UCD_RUNS_PER_LINE}) + "
+                f"{UCD_RUN_HEX}*(r % {UCD_RUNS_PER_LINE}). A code point in a run maps to itself plus the delta when "
+                "its distance from the first is a multiple of the step, else to itself. The runs ascend and do not "
+                "overlap. tests/golden/ucd.tsv sweeps every scalar value through text.cyr against "
+                "scripts/oracle/text_ref.py's independent model (probe P5's M1b half).")
+    out += ["# UPSTREAM(L3): cyrius:docs/development/issues/"
+            "2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md",
+            "#   replace with lib/unicode's tables once it ships them at Rust's Unicode version; parity: every ucd and",
+            "#   text row unchanged", ""]
+    for prop, short, users in UCD_TABLES:
+        ranges = t.ranges[prop]
+        recs = [f"{lo:06X}{hi:06X}" for lo, hi in ranges]
+        out += [f"# {prop} ({users}): {len(ranges)} ranges, {sum(hi - lo + 1 for lo, hi in ranges):,} code points.",
+                f"const _BHV_UCD_{short}_N = {len(ranges)};",
+                f"var _bhv_ucd_{short.lower()} = \"{_hex_literal(recs, UCD_RANGES_PER_LINE)}\";", ""]
+    recs = []
+    for lo, hi, d, step in runs:
+        if not -UCD_DELTA_BIAS < d < UCD_DELTA_BIAS:
+            raise SystemExit(f"gen: a lowercase delta {d} does not fit the 24-bit field")
+        recs.append(f"{lo:06X}{hi:06X}{d + UCD_DELTA_BIAS:06X}{step:X}")
+    out += [f"# The lowercase map (char::to_lowercase's LOWERCASE_LUT and the Latin-1 fast paths' answers): "
+            f"{len(t.lower) - 1:,} single-code-point", f"# mappings in {len(runs)} runs; U+0130 maps to U+0069 U+0307.",
+            f"const _BHV_UCD_LOWER_N = {len(runs)};",
+            f"var _bhv_ucd_lower = \"{_hex_literal(recs, UCD_RUNS_PER_LINE)}\";"]
+    text = "\n".join(out) + "\n"
+    for line in text.split("\n"):
+        if len(line) > 120:
+            raise SystemExit(f"gen: ucd.cyr line over 120 columns: {line[:60]}")
+    return text
 
 
 # ── src/main.cyr's include block ──
@@ -1738,6 +1908,7 @@ def outputs(root):
         "# bhava golden corpus: one module per line; tests/parity.tcyr replays each\n"
         + "".join(f"{name}\n" for name, _ in MODULES))
     out["src/constants.cyr"] = constants_data()
+    out["src/ucd.cyr"] = ucd_data(root)
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

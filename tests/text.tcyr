@@ -1,0 +1,124 @@
+# bhava — src/text.cyr and src/ucd.cyr: the decoder, the properties and lowercase, by name
+# Stdlib auto-included via cyrius.cyml
+#
+# 2.1.0 has no text module and no text test: its text goes through Rust's char and str methods. tests/golden/text.tsv
+# holds the decoder (7,100 rows) and `str::to_lowercase` (197), and tests/golden/ucd.tsv every scalar value through the
+# six properties and the lowercase map, against scripts/oracle/text_ref.py. This suite reads a few of those cases by
+# name, and checks what the rows do not reach: the UTF-8 encoder over each width's edges, and a builder too small.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+
+var _tt_hdr[3];
+var _tt_buf: u8[256];
+
+# An empty builder over the 256-byte buffer.
+fn _tt(): i64 {
+    return bhv_sb_on(&_tt_hdr, &_tt_buf, 256);
+}
+
+# 1 when the text in builder sb is the C string `want`.
+fn _tt_is(sb, want): i64 {
+    var n = strlen(want);
+    if (bhv_sb_len(sb) != n) { return 0; }
+    return memeq(load64(sb), want, n);
+}
+
+# The lowercase of the C string s, in a fresh builder.
+fn _tt_lower(s): i64 {
+    var sb = _tt();
+    _bhv_lower(sb, s, strlen(s));
+    return sb;
+}
+
+# The encoder writes each width's first and last scalar values, and the decoder reads them back.
+fn text_encoder(): i64 {
+    test_group("text: the UTF-8 encoder against the decoder");
+    var cps: i64[10];
+    cps[0] = 0;
+    cps[1] = 127;
+    cps[2] = 128;
+    cps[3] = 2047;
+    cps[4] = 2048;
+    cps[5] = 55295;
+    cps[6] = 57344;
+    cps[7] = 65535;
+    cps[8] = 65536;
+    cps[9] = 1114111;
+    var k = 0;
+    var bad = 0;
+    while (k < 10) {
+        var sb = _tt();
+        var w = _bhv_sb_utf8(sb, cps[k]);
+        var cpw[8];
+        var r = _bhv_utf8_next(load64(sb), bhv_sb_len(sb), 0, &cpw);
+        if (w != bhv_sb_len(sb) || r != w || load64(&cpw) != cps[k]) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "every width's edges round-trip");
+    return 0;
+}
+
+# Final_Sigma and the special mappings, by name (text.tsv holds them among its rows).
+fn text_lowercase(): i64 {
+    test_group("text: str::to_lowercase by name");
+    assert_eq(_tt_is(_tt_lower("HELLO, World"), "hello, world"), 1, "ASCII");
+    assert_eq(_tt_is(_tt_lower("ΟΔΥΣΣΕΥΣ"), "οδυσσευς"), 1, "Σ at a word's end is ς, inside it σ");
+    assert_eq(_tt_is(_tt_lower("Σ"), "σ"), 1, "a Σ alone is σ");
+    assert_eq(_tt_is(_tt_lower("ΑΣ'"), "ας'"), 1, "a case-ignorable char after Σ is skipped");
+    assert_eq(_tt_is(_tt_lower("İ"), "i̇"), 1, "U+0130 is i and U+0307");
+    assert_eq(_tt_is(_tt_lower("K"), "k"), 1, "the Kelvin sign is k");
+    var bad = "A\xff";
+    assert_eq(_tt_is(_tt_lower(bad), "a\xef\xbf\xbd"), 1, "an ill-formed byte reads as U+FFFD");
+    return 0;
+}
+
+# The properties by name (ucd.tsv sweeps every scalar value).
+fn text_properties(): i64 {
+    test_group("text: the properties by name");
+    assert_eq(_bhv_is_ws(12288), 1, "U+3000 is whitespace");
+    assert_eq(_bhv_is_ws(133), 1, "U+0085 is whitespace");
+    assert_eq(_bhv_is_ws(65279), 0, "U+FEFF is not");
+    assert_eq(_bhv_is_alpha(1488), 1, "א is alphabetic");
+    assert_eq(_bhv_is_numeric(1633), 1, "Arabic-Indic one is numeric");
+    assert_eq(_bhv_is_numeric(189), 1, "½ is numeric (No)");
+    assert_eq(_bhv_is_alnum(95), 0, "`_` is not alphanumeric");
+    assert_eq(_bhv_is_cased(170), 1, "ª is cased");
+    assert_eq(_bhv_is_case_ignorable(39), 1, "`'` is case-ignorable");
+    assert_eq(_bhv_is_case_ignorable(837), 1, "U+0345 is case-ignorable (and cased)");
+    assert_eq(_bhv_is_cased(837), 1, "U+0345 is cased");
+    return 0;
+}
+
+# _bhv_lower appends as far as the builder allows, never grows it, and returns the whole length.
+fn text_small_buffer(): i64 {
+    test_group("text: a builder too small");
+    var hdr[24];
+    var buf: u8[8];
+    var sb = bhv_sb_on(&hdr, &buf, 3);
+    assert_eq(_bhv_lower(sb, "ΑΒΓ", 6), 6, "the whole length: three 2-byte letters");
+    assert_eq(bhv_sb_len(sb), 3, "cut at the capacity (mid-character: the caller's buffer was too small)");
+    assert_eq(load64(sb), &buf, "never grown");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    text_encoder();
+    text_lowercase();
+    text_properties();
+    text_small_buffer();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

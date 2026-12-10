@@ -465,3 +465,20 @@ glibc's `exp`, which is not correctly rounded (ADR 010).*
 | `neuroscience/flow_from_brain` | 3.04 | — | — |
 | `neuroscience/apply_brain_state` | 22.5 | — | — |
 | `neuroscience/brain_adjusted` | 46.4 | — | — |
+
+## Cyrius-only (no Rust twin)
+
+2.1.0 has no bench for these: they time the port's own layers, read beside P7's floors (above). The minimum of three
+runs, x86_64 ELF, a quiet host, loop floor 2 ns.
+
+| Bench | Cyrius | Reading |
+|---|---:|---|
+| `logging/span_filtered` | 8 | a span pair with spans off (`-D BHV_TRACING`, the level above INFO), M1a part 2 |
+| `logging/span_sakshi_ungated` | 140 | sakshi 2.5.10's own pair at the same level, which tests no level (L6) |
+| `text/is_alphabetic` | 207 | one property lookup off the fast path (U+05D0); P7-06.03, the stdlib's `unicode_category`, is 771.6 |
+| `text/char_lowercase` | 215 | one char's lowercase from `src/ucd.cyr`'s runs (U+0410); P7-06.04, `unicode_to_lower`, is 420.2 |
+| `text/to_lowercase_64` | 3,306 | `str::to_lowercase` of 64 bytes of Latin, Cyrillic and Latin-1 capitals, no Σ (M1b part 1) |
+| `text/to_lowercase_64_sigma` | 8,582 | the same with Greek and its Σ, so Final_Sigma's context is read for every char |
+
+*M1b part 1 (2026-12-10): reading Final_Sigma's context only in a text that holds a Σ took `text/to_lowercase_64` from
+8,540 to 3,306 ns (−61%), interleaved A/B over three rounds; the Σ text stayed at 8,564 → 8,582 ns.*

@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M1b part 1, text** (2026-12-10) — `src/ucd.cyr`, written by gen.py from `gen_ucd.py`'s verified Unicode
+  18.0.0 tables as hex text in string literals (not static data; ADR 014): 5 range tables (1,564 ranges) and the
+  lowercase map as 194 delta runs. `src/text.cyr` gains `_bhv_utf8_next`, the six char properties with Rust's fast
+  paths (`_bhv_is_ws`, `_is_alpha`, `_is_numeric`, `_is_alnum`, `_is_cased`, `_is_case_ignorable`), `_bhv_char_lower`
+  and `_bhv_lower` (`str::to_lowercase` with Final_Sigma). Ill-formed bytes read as `from_utf8_lossy` reads them (ADR
+  009 row 15, closed). gen.py's new `ucd` module sweeps every scalar value through the properties and the lowercase
+  map against `text_ref.py` (probe P5's M1b half, all equal), and `text` gains 7,100 decoder and 197 lowercase rows;
+  `tests/text.tcyr`, the fuzz harness and `tests/text.bcyr` cover the rest. Every binary grows by about 23 KB of
+  table text.
 - **port: M1a part 4, curves** (2026-12-10) — `src/curves.cyr`, an f64 island in both tiers:
   `BhvExponentialDecay` (`new` keeps a finite positive half-life, else 1.0; `lambda = LN_2 / half_life`;
   `decay_factor`) and `BhvLogisticCurve` (`new`, `evaluate`, 0.5 for NaN), each with `_eq`. `DecayCurve`, with one
@@ -49,6 +58,8 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- `text/to_lowercase_64`: 8,540 → 3,306 ns (−61%) by reading Final_Sigma's context only in a text that holds a Σ
+  (interleaved A/B, three rounds); with a Σ, 8,564 → 8,582 ns.
 - `curves/exponential_decay` 46 ns, `curves/logistic_evaluate` 52 ns (Rust 2.1.0: 9.40, 10.6 with glibc's `exp`):
   one correctly rounded `exp` (P7's 40.7 ns floor) plus the call.
 - `types/normalized01_new` 9 ns, `types/balanced11_new` 8 ns, `types/normalized01_get` 3 ns (Rust 2.1.0: 0.54,

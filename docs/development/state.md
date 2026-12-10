@@ -26,8 +26,10 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M1a part 1: errors (`error.cyr`), the text writers (`text.cyr`) and the vendored printer (`fmtf.cyr`) | done 2026-12-10 (aef3c48) |
 | M1a part 2: `logging.cyr` (`BHAVA_LOG`, `_bhv_span_enter`, events) | done 2026-12-10 (c4fd5f5) |
 | M1a part 3: `types.cyr` (the newtypes, the classifier, `evict_min`) | done 2026-12-10 (a6d8552) |
-| M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M1b–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M1a part 4: `curves.cyr`; M1a's code complete (its JSON items wait for M1b's `json.cyr`) | done 2026-12-10 (a4c2b6e) |
+| M1b part 1: `ucd.cyr`, `text.cyr`'s decoder, properties and lowercase (P5's M1b half) | done 2026-12-10, uncommitted at this writing |
+| M1b parts 2–5: `{:.N}`, `time.cyr`, `json.cyr` (with M1a's JSON items), `owned.cyr` | — |
+| M2–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -625,8 +627,15 @@ the corpus has 8 modules and 33,158 rows, all ok; the ledger counts 58 of 1,487 
 of types.rs and curves.rs, with `json.cyr`), 1 attributed; surface parity carries 55 items of M1a's 4 modules, 8 JSON
 names later. `libm_model.py --report` measures module rows now (`MODULE_MODELS`): glibc's `exp` matches the
 reference on all 2,548 class-C `curves` rows, so 2.1.0's curves already gave these bits. Not yet run for M1a's end: the by-hand milestone sweeps (`-D P5_ALL`, `p6_drift.py --check --all`) and the
-range-edge sweep the gate still skips (each M1a grid already holds its bounds and their neighbours). Next: M1b
-(`fmtf.cyr` is in already; `json.cyr`, `ucd.cyr`, `text.cyr`'s rest, `time.cyr`, `owned.cyr`), then M2, traits.
+range-edge sweep the gate still skips (each M1a grid already holds its bounds and their neighbours).
+
+**M1b part 1 is done (2026-12-10):** `src/ucd.cyr` (gen.py's, hex text in string literals; about 23 KB in every
+binary) and `text.cyr`'s decoder, properties and lowercase (ADR 009 row 15 closed: lossy). The corpus has 9 modules
+and 40,462 rows; `ucd.tsv` sweeps every scalar value (P5's M1b half: all equal to `text_ref.py`), about 21 s under
+qemu aarch64. Next, in order: part 2, `{:.N}` (`_bhv_text_fixed` / `_bhv64_text_fixed`, L4, from sharira) and
+`time.cyr` (`BhvTime`, RFC 3339, `TimeDelta`; ADR 014 Time; the leap-second question for the maintainer); part 3,
+`json.cyr` with M1a's codecs and serde tests and P4's exhaustive round trip; part 4, `owned.cyr` (ADR 009 row 14);
+then M2, traits.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -45,51 +45,51 @@
 | `src/curves.rs` | `audit_logistic_nan_is_midpoint` | M1a | ported: `tests/curves.tcyr:131` |
 | `src/curves.rs` | `doc ExponentialDecay` | M1a | ported: `tests/curves.tcyr:143` |
 | `src/curves.rs` | `doc LogisticCurve` | M1a | ported: `tests/curves.tcyr:157` |
-| `src/error.rs` | `test_unknown_trait` | M1a | ported: `tests/error.tcyr:57` |
-| `src/error.rs` | `test_unknown_level` | M1a | ported: `tests/error.tcyr:68` |
-| `src/error.rs` | `test_mood_out_of_range` | M1a | ported: `tests/error.tcyr:80` |
-| `src/error.rs` | `test_invalid_config` | M1a | ported: `tests/error.tcyr:92` |
-| `src/error.rs` | `test_invalid_decay_rate` | M1a | ported: `tests/error.tcyr:103` |
-| `src/error.rs` | `test_result_alias` | M1a | ported: `tests/error.tcyr:114` |
-| `src/error.rs` | `test_unknown_layer` | M1a | ported: `tests/error.tcyr:123` |
-| `src/error.rs` | `test_unknown_preset` | M1a | ported: `tests/error.tcyr:134` |
-| `src/error.rs` | `test_mood_out_of_range_format` | M1a | ported: `tests/error.tcyr:145` |
-| `src/error.rs` | `test_result_alias_err` | M1a | ported: `tests/error.tcyr:157` |
+| `src/error.rs` | `test_unknown_trait` | M1a | ported: `tests/error.tcyr:58` |
+| `src/error.rs` | `test_unknown_level` | M1a | ported: `tests/error.tcyr:69` |
+| `src/error.rs` | `test_mood_out_of_range` | M1a | ported: `tests/error.tcyr:81` |
+| `src/error.rs` | `test_invalid_config` | M1a | ported: `tests/error.tcyr:93` |
+| `src/error.rs` | `test_invalid_decay_rate` | M1a | ported: `tests/error.tcyr:104` |
+| `src/error.rs` | `test_result_alias` | M1a | ported: `tests/error.tcyr:115` |
+| `src/error.rs` | `test_unknown_layer` | M1a | ported: `tests/error.tcyr:124` |
+| `src/error.rs` | `test_unknown_preset` | M1a | ported: `tests/error.tcyr:135` |
+| `src/error.rs` | `test_mood_out_of_range_format` | M1a | ported: `tests/error.tcyr:146` |
+| `src/error.rs` | `test_result_alias_err` | M1a | ported: `tests/error.tcyr:158` |
 | `src/error.rs` | `test_error_is_send_sync` | M1a | not carried: ADR 009 row 30 (Rust's auto traits; plan §4.4) |
-| `src/error.rs` | `test_storage_error` | M1a | ported: `tests/error.tcyr:166` |
-| `src/types.rs` | `normalized01_clamps_high` | M1a | ported: `tests/types.tcyr:59` |
-| `src/types.rs` | `normalized01_clamps_low` | M1a | ported: `tests/types.tcyr:59` |
-| `src/types.rs` | `normalized01_passthrough` | M1a | ported: `tests/types.tcyr:59` |
-| `src/types.rs` | `normalized01_constants` | M1a | ported: `tests/types.tcyr:72` |
-| `src/types.rs` | `normalized01_default` | M1a | ported: `tests/types.tcyr:72` |
-| `src/types.rs` | `normalized01_from_f32` | M1a | ported: `tests/types.tcyr:83` |
+| `src/error.rs` | `test_storage_error` | M1a | ported: `tests/error.tcyr:167` |
+| `src/types.rs` | `normalized01_clamps_high` | M1a | ported: `tests/types.tcyr:60` |
+| `src/types.rs` | `normalized01_clamps_low` | M1a | ported: `tests/types.tcyr:60` |
+| `src/types.rs` | `normalized01_passthrough` | M1a | ported: `tests/types.tcyr:60` |
+| `src/types.rs` | `normalized01_constants` | M1a | ported: `tests/types.tcyr:73` |
+| `src/types.rs` | `normalized01_default` | M1a | ported: `tests/types.tcyr:73` |
+| `src/types.rs` | `normalized01_from_f32` | M1a | ported: `tests/types.tcyr:84` |
 | `src/types.rs` | `normalized01_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
 | `src/types.rs` | `normalized01_deserialize_clamps` | M1a | later: M1b (src/json.cyr) |
-| `src/types.rs` | `normalized01_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:93` |
-| `src/types.rs` | `normalized01_display` | M1a | ported: `tests/types.tcyr:107` |
-| `src/types.rs` | `normalized01_partial_ord` | M1a | ported: `tests/types.tcyr:117` |
-| `src/types.rs` | `balanced11_clamps_high` | M1a | ported: `tests/types.tcyr:133` |
-| `src/types.rs` | `balanced11_clamps_low` | M1a | ported: `tests/types.tcyr:133` |
-| `src/types.rs` | `balanced11_passthrough` | M1a | ported: `tests/types.tcyr:133` |
-| `src/types.rs` | `balanced11_constants` | M1a | ported: `tests/types.tcyr:146` |
-| `src/types.rs` | `balanced11_default` | M1a | ported: `tests/types.tcyr:146` |
-| `src/types.rs` | `balanced11_from_f32` | M1a | ported: `tests/types.tcyr:157` |
-| `src/types.rs` | `balanced11_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:167` |
+| `src/types.rs` | `normalized01_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:94` |
+| `src/types.rs` | `normalized01_display` | M1a | ported: `tests/types.tcyr:108` |
+| `src/types.rs` | `normalized01_partial_ord` | M1a | ported: `tests/types.tcyr:118` |
+| `src/types.rs` | `balanced11_clamps_high` | M1a | ported: `tests/types.tcyr:134` |
+| `src/types.rs` | `balanced11_clamps_low` | M1a | ported: `tests/types.tcyr:134` |
+| `src/types.rs` | `balanced11_passthrough` | M1a | ported: `tests/types.tcyr:134` |
+| `src/types.rs` | `balanced11_constants` | M1a | ported: `tests/types.tcyr:147` |
+| `src/types.rs` | `balanced11_default` | M1a | ported: `tests/types.tcyr:147` |
+| `src/types.rs` | `balanced11_from_f32` | M1a | ported: `tests/types.tcyr:158` |
+| `src/types.rs` | `balanced11_nan_becomes_zero` | M1a | ported: `tests/types.tcyr:168` |
 | `src/types.rs` | `balanced11_serde_roundtrip` | M1a | later: M1b (src/json.cyr) |
 | `src/types.rs` | `balanced11_deserialize_clamps` | M1a | later: M1b (src/json.cyr) |
-| `src/types.rs` | `balanced11_display` | M1a | ported: `tests/types.tcyr:181` |
-| `src/types.rs` | `balanced11_partial_ord` | M1a | ported: `tests/types.tcyr:191` |
-| `src/types.rs` | `classifier_high` | M1a | ported: `tests/types.tcyr:203` |
-| `src/types.rs` | `classifier_medium` | M1a | ported: `tests/types.tcyr:203` |
-| `src/types.rs` | `classifier_low` | M1a | ported: `tests/types.tcyr:203` |
-| `src/types.rs` | `classifier_boundary` | M1a | ported: `tests/types.tcyr:203` |
-| `src/types.rs` | `evict_min_removes_lowest` | M1a | ported: `tests/types.tcyr:221` |
-| `src/types.rs` | `evict_min_empty` | M1a | ported: `tests/types.tcyr:251` |
-| `src/types.rs` | `evict_min_single` | M1a | ported: `tests/types.tcyr:251` |
-| `src/types.rs` | `evict_min_by_field` | M1a | ported: `tests/types.tcyr:263` |
-| `src/types.rs` | `audit_evict_min_never_prefers_nan` | M1a | ported: `tests/types.tcyr:275` |
-| `src/types.rs` | `audit_clamp_or_maps_nan` | M1a | ported: `tests/types.tcyr:290` |
-| `src/types.rs` | `doc Normalized01` | M1a | ported: `tests/types.tcyr:306` |
-| `src/types.rs` | `doc Balanced11` | M1a | ported: `tests/types.tcyr:306` |
-| `src/types.rs` | `doc ThresholdClassifier` | M1a | ported: `tests/types.tcyr:324` |
-| `src/types.rs` | `doc evict_min` | M1a | ported: `tests/types.tcyr:324` |
+| `src/types.rs` | `balanced11_display` | M1a | ported: `tests/types.tcyr:182` |
+| `src/types.rs` | `balanced11_partial_ord` | M1a | ported: `tests/types.tcyr:192` |
+| `src/types.rs` | `classifier_high` | M1a | ported: `tests/types.tcyr:204` |
+| `src/types.rs` | `classifier_medium` | M1a | ported: `tests/types.tcyr:204` |
+| `src/types.rs` | `classifier_low` | M1a | ported: `tests/types.tcyr:204` |
+| `src/types.rs` | `classifier_boundary` | M1a | ported: `tests/types.tcyr:204` |
+| `src/types.rs` | `evict_min_removes_lowest` | M1a | ported: `tests/types.tcyr:222` |
+| `src/types.rs` | `evict_min_empty` | M1a | ported: `tests/types.tcyr:252` |
+| `src/types.rs` | `evict_min_single` | M1a | ported: `tests/types.tcyr:252` |
+| `src/types.rs` | `evict_min_by_field` | M1a | ported: `tests/types.tcyr:264` |
+| `src/types.rs` | `audit_evict_min_never_prefers_nan` | M1a | ported: `tests/types.tcyr:276` |
+| `src/types.rs` | `audit_clamp_or_maps_nan` | M1a | ported: `tests/types.tcyr:291` |
+| `src/types.rs` | `doc Normalized01` | M1a | ported: `tests/types.tcyr:307` |
+| `src/types.rs` | `doc Balanced11` | M1a | ported: `tests/types.tcyr:307` |
+| `src/types.rs` | `doc ThresholdClassifier` | M1a | ported: `tests/types.tcyr:325` |
+| `src/types.rs` | `doc evict_min` | M1a | ported: `tests/types.tcyr:325` |

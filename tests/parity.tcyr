@@ -40,6 +40,10 @@
 #   the f64 tier's rows come with its twins at M12);
 # - `curves` rows: src/curves.cyr, an f64 island (one set of rows for both tiers): `ExponentialDecay::new` class B,
 #   `decay_factor` and `LogisticCurve::evaluate` class C at 0 ulp (exp correctly rounded, ADR 010).
+# At M1b:
+# - `text` rows gain the decoder (`utf8_next`) and `str::to_lowercase` (src/text.cyr, from text_ref.py);
+# - `ucd` rows: every scalar value through text.cyr's six predicates and _bhv_char_lower, against text_ref.py (probe
+#   P5's M1b half).
 # No shadow lines: the stdlib's f64 builtins differ by target (port-parity), and nothing here gates them.
 
 include "tests/ulp.cyr"
@@ -49,6 +53,7 @@ include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "src/fmtf.cyr"
+include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
@@ -293,6 +298,23 @@ fn _par_text(fp, fl): i64 {
         var d: f64 = _par_in(0);
         return _par_got_sb(sb, _bhv64_text_float(sb, d));
     }
+    if (_par_eq(fp, fl, "utf8_next") == 1 && _par_sig("si") == 1) {
+        var bytes = _par_in_cstr(0);
+        if (bytes == 0) { return 0 - 1; }
+        var n = strlen(bytes);
+        var at = _par_in(1);
+        if (at < 0 || at >= n) { return 0 - 1; }
+        var cpw[8];
+        var len = _bhv_utf8_next(bytes, n, at, &cpw);
+        _par_got_i(load64(&cpw));
+        _par_got_i(len);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "str::to_lowercase") == 1 && _par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        return _par_got_sb(sb, _bhv_lower(sb, text, strlen(text)));
+    }
     return 0;
 }
 
@@ -480,6 +502,93 @@ fn _par_curves(fp, fl): i64 {
     return 0;
 }
 
+# ── ucd rows (M1b): every scalar value through text.cyr ───────────────────────────────
+
+# The sweep's scratch: up to 8,192 words of ranges or lowercase triples (the lowercase map needs 4,524).
+var _par_sweep: i64[8192];
+
+# Predicate `which` (the golden rows' order: whitespace, alphabetic, numeric, alphanumeric, cased, case-ignorable) of
+# code point cp, through text.cyr.
+fn _par_ucd_pred(which, cp): i64 {
+    if (which == 0) { return _bhv_is_ws(cp); }
+    if (which == 1) { return _bhv_is_alpha(cp); }
+    if (which == 2) { return _bhv_is_numeric(cp); }
+    if (which == 3) { return _bhv_is_alnum(cp); }
+    if (which == 4) { return _bhv_is_cased(cp); }
+    return _bhv_is_case_ignorable(cp);
+}
+
+# The predicate's ranges over every scalar value (the surrogates skipped, so no range spans them), appended to the got
+# list as `v:n` and each range's first and last; -1 when they do not fit the scratch.
+fn _par_ucd_ranges(which): i64 {
+    var n = 0;
+    var cp = 0;
+    var last = 0 - 2;
+    while (cp < 1114112) {
+        if (cp == 55296) { cp = 57344; }
+        if (_par_ucd_pred(which, cp) == 1) {
+            if (n > 0 && last == cp - 1) {
+                _par_sweep[2 * n - 1] = cp;
+            } else {
+                if (2 * n + 2 > 8192) { return 0 - 1; }
+                _par_sweep[2 * n] = cp;
+                _par_sweep[2 * n + 1] = cp;
+                n = n + 1;
+            }
+            last = cp;
+        }
+        cp = cp + 1;
+    }
+    _par_got_seq(n);
+    var k = 0;
+    while (k < 2 * n) {
+        _par_got_i(_par_sweep[k]);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `ucd` rows: each predicate's ranges, and every scalar value _bhv_char_lower changes.
+fn _par_ucd(fp, fl): i64 {
+    if (_par_in_n != 0) { return 0; }
+    if (_par_eq(fp, fl, "char::is_whitespace::ranges") == 1) { return _par_ucd_ranges(0); }
+    if (_par_eq(fp, fl, "char::is_alphabetic::ranges") == 1) { return _par_ucd_ranges(1); }
+    if (_par_eq(fp, fl, "char::is_numeric::ranges") == 1) { return _par_ucd_ranges(2); }
+    if (_par_eq(fp, fl, "char::is_alphanumeric::ranges") == 1) { return _par_ucd_ranges(3); }
+    if (_par_eq(fp, fl, "char::is_cased::ranges") == 1) { return _par_ucd_ranges(4); }
+    if (_par_eq(fp, fl, "char::is_case_ignorable::ranges") == 1) { return _par_ucd_ranges(5); }
+    if (_par_eq(fp, fl, "char::to_lowercase::changed") == 1) {
+        var low[16];
+        var n = 0;
+        var cp = 0;
+        while (cp < 1114112) {
+            if (cp == 55296) { cp = 57344; }
+            var m = _bhv_char_lower(cp, &low);
+            var l0 = load64(&low);
+            if (m != 1 || l0 != cp) {
+                if (3 * n + 3 > 8192) { return 0 - 1; }
+                _par_sweep[3 * n] = cp;
+                _par_sweep[3 * n + 1] = l0;
+                if (m == 2) {
+                    _par_sweep[3 * n + 2] = load64(&low + 8);
+                } else {
+                    _par_sweep[3 * n + 2] = 0 - 1;
+                }
+                n = n + 1;
+            }
+            cp = cp + 1;
+        }
+        _par_got_seq(n);
+        var k = 0;
+        while (k < 3 * n) {
+            _par_got_i(_par_sweep[k]);
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -500,6 +609,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "logging") == 1) { return _par_logging(fp, fl); }
     if (_par_eq(mp, ml, "types") == 1) { return _par_types(fp, fl); }
     if (_par_eq(mp, ml, "curves") == 1) { return _par_curves(fp, fl); }
+    if (_par_eq(mp, ml, "ucd") == 1) { return _par_ucd(fp, fl); }
     return 0;
 }
 

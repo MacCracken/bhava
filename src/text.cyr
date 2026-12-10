@@ -7,8 +7,9 @@
 #
 # A float's `{}` is the vendored shortest-digit printer's (src/fmtf.cyr), reached only through the pair below:
 # `_bhv_text_float` takes the f32 tier's binary32 and `_bhv64_text_float` the binary64 of the f64 tier and the f64
-# islands, so a tier module's twin calls its own tier's name. M1b adds the UTF-8 decoder, full lowercase, the
-# properties and `{:.N}` (`_bhv_text_fixed` / `_bhv64_text_fixed`) here.
+# islands, so a tier module's twin calls its own tier's name. M1b part 1 adds the UTF-8 decoder, the six character
+# properties and full lowercase (below, on src/ucd.cyr's tables); `{:.N}` (`_bhv_text_fixed` / `_bhv64_text_fixed`)
+# follows.
 # UPSTREAM(L34): cyrius:docs/development/issues/2026-11-13-derive-debug-and-shortest-float-digits.md
 #   the pair calls the stdlib's printer once it ships; parity: every text and error row unchanged.
 
@@ -119,4 +120,288 @@ fn _bhv64_text_float(sb, x: f64): i64 {
     var t = _bhv_text_scratch(&hdr, &buf);
     _bhv_ff_fmt_f64_display(t, x);
     return _bhv_sb_fit(sb, &buf, load64(t + 8));
+}
+
+# ── UTF-8 ──
+#
+# A Rust &str is UTF-8 by type; a Cyrius text is bytes. Every reader here decodes as `String::from_utf8_lossy` reads
+# (ADR 009 row 15, decided at M1b): each ill-formed sequence's maximal subpart is one U+FFFD.
+# UPSTREAM(L3): cyrius:docs/development/issues/2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md
+#   the decoder, the properties and lowercase call lib/unicode's once it ships them at Rust's Unicode version;
+#   parity: every text and ucd row unchanged.
+
+# Reads the UTF-8 sequence at p + i (of the n bytes at p): stores its code point at cpp and returns its length, or,
+# for an ill-formed sequence, stores -1 and returns the length of its maximal subpart (at least 1), which
+# `String::from_utf8_lossy` replaces with one U+FFFD (Utf8Chunks::next, core/src/str/lossy.rs). Overlongs, surrogates,
+# values past U+10FFFF, a stray continuation and the lead bytes C0, C1, F5–FF are ill-formed (RFC 3629's second-byte
+# ranges). sharira's and mastishk's decoder (ADR 014 Text 3), with bhava's prefix.
+fn _bhv_utf8_next(p, n, i, cpp): i64 {
+    var b0 = load8(p + i);
+    if (b0 < 128) {
+        store64(cpp, b0);
+        return 1;
+    }
+    var need = 0;
+    var lo = 128;
+    var hi = 191;
+    var cp = 0;
+    if (b0 >= 194 && b0 <= 223) { need = 1; cp = b0 & 31; }
+    if (b0 >= 224 && b0 <= 239) { need = 2; cp = b0 & 15; }
+    if (b0 >= 240 && b0 <= 244) { need = 3; cp = b0 & 7; }
+    if (b0 == 224) { lo = 160; }
+    if (b0 == 237) { hi = 159; }
+    if (b0 == 240) { lo = 144; }
+    if (b0 == 244) { hi = 143; }
+    if (need == 0) {
+        store64(cpp, 0 - 1);
+        return 1;
+    }
+    var k = 1;
+    while (k <= need) {
+        if (i + k >= n) {
+            store64(cpp, 0 - 1);
+            return k;
+        }
+        var c = load8(p + i + k);
+        if (c < lo || c > hi) {
+            store64(cpp, 0 - 1);
+            return k;
+        }
+        cp = (cp << 6) | (c & 63);
+        lo = 128;
+        hi = 191;
+        k = k + 1;
+    }
+    store64(cpp, cp);
+    return need + 1;
+}
+
+# Appends the UTF-8 of code point cp (a scalar value) to sb as far as it fits. Returns its length.
+fn _bhv_sb_utf8(sb, cp): i64 {
+    if (cp < 128) { return _bhv_sb_byte(sb, cp); }
+    if (cp < 2048) {
+        _bhv_sb_byte(sb, 192 | (cp >> 6));
+        _bhv_sb_byte(sb, 128 | (cp & 63));
+        return 2;
+    }
+    if (cp < 65536) {
+        _bhv_sb_byte(sb, 224 | (cp >> 12));
+        _bhv_sb_byte(sb, 128 | ((cp >> 6) & 63));
+        _bhv_sb_byte(sb, 128 | (cp & 63));
+        return 3;
+    }
+    _bhv_sb_byte(sb, 240 | (cp >> 18));
+    _bhv_sb_byte(sb, 128 | ((cp >> 12) & 63));
+    _bhv_sb_byte(sb, 128 | ((cp >> 6) & 63));
+    _bhv_sb_byte(sb, 128 | (cp & 63));
+    return 4;
+}
+
+# ── the Unicode properties (src/ucd.cyr's tables, Unicode 18.0.0) ──
+
+# The value of the k uppercase hex digits at p (src/ucd.cyr's records).
+#must_use
+fn _bhv_ucd_hex(p, k): i64 {
+    var v = 0;
+    var j = 0;
+    while (j < k) {
+        var c = load8(p + j);
+        if (c <= 57) {
+            v = v * 16 + (c - 48);
+        } else {
+            v = v * 16 + (c - 55);
+        }
+        j = j + 1;
+    }
+    return v;
+}
+
+# 1 when code point cp lies in one of the n ranges of table t (src/ucd.cyr's layout: range r at byte
+# 1 + 109·(r / 9) + 12·(r % 9), its first and last code points six hex digits each), by binary search; else 0.
+#must_use
+fn _bhv_ucd_in(t, n, cp): i64 {
+    var lo = 0;
+    var hi = n - 1;
+    while (lo <= hi) {
+        var mid = (lo + hi) / 2;
+        var at = t + 1 + 109 * (mid / 9) + 12 * (mid % 9);
+        if (cp < _bhv_ucd_hex(at, 6)) {
+            hi = mid - 1;
+        } elif (cp > _bhv_ucd_hex(at + 6, 6)) {
+            lo = mid + 1;
+        } else {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+# 1 when cp is an ASCII letter.
+#must_use
+fn _bhv_is_ascii_alpha(cp): i64 {
+    if (cp >= 97 && cp <= 122) { return 1; }
+    if (cp >= 65 && cp <= 90) { return 1; }
+    return 0;
+}
+
+# Rust's `char::is_whitespace` (core/src/char/methods.rs:1088): `' '` and U+0009..U+000D, nothing else up to U+0084,
+# else White_Space. 1 or 0.
+#must_use
+fn _bhv_is_ws(cp): i64 {
+    if (cp == 32 || (cp >= 9 && cp <= 13)) { return 1; }
+    if (cp <= 132) { return 0; }
+    return _bhv_ucd_in(_bhv_ucd_ws, _BHV_UCD_WS_N, cp);
+}
+
+# Rust's `char::is_alphabetic` (methods.rs:798): an ASCII letter, nothing else up to U+00A9, else Alphabetic.
+#must_use
+fn _bhv_is_alpha(cp): i64 {
+    if (_bhv_is_ascii_alpha(cp) == 1) { return 1; }
+    if (cp <= 169) { return 0; }
+    return _bhv_ucd_in(_bhv_ucd_alpha, _BHV_UCD_ALPHA_N, cp);
+}
+
+# Rust's `char::is_numeric` (methods.rs:1024): an ASCII digit, nothing else up to U+00B1, else general category N
+# (Nd, Nl, No).
+#must_use
+fn _bhv_is_numeric(cp): i64 {
+    if (cp >= 48 && cp <= 57) { return 1; }
+    if (cp <= 177) { return 0; }
+    return _bhv_ucd_in(_bhv_ucd_n, _BHV_UCD_N_N, cp);
+}
+
+# Rust's `char::is_alphanumeric` (methods.rs:1054): an ASCII letter or digit, nothing else up to U+00A9, else
+# Alphabetic or N.
+#must_use
+fn _bhv_is_alnum(cp): i64 {
+    if (_bhv_is_ascii_alpha(cp) == 1 || (cp >= 48 && cp <= 57)) { return 1; }
+    if (cp <= 169) { return 0; }
+    if (_bhv_ucd_in(_bhv_ucd_alpha, _BHV_UCD_ALPHA_N, cp) == 1) { return 1; }
+    return _bhv_ucd_in(_bhv_ucd_n, _BHV_UCD_N_N, cp);
+}
+
+# Rust's `char::is_cased` (methods.rs:829): an ASCII letter, nothing else up to U+00A9, else Cased (Lowercase,
+# Uppercase or Lt).
+#must_use
+fn _bhv_is_cased(cp): i64 {
+    if (_bhv_is_ascii_alpha(cp) == 1) { return 1; }
+    if (cp <= 169) { return 0; }
+    return _bhv_ucd_in(_bhv_ucd_cased, _BHV_UCD_CASED_N, cp);
+}
+
+# Rust's `char::is_case_ignorable` (methods.rs:1300): in ASCII, `'` `.` `:` `^` and the backtick; else Case_Ignorable.
+#must_use
+fn _bhv_is_case_ignorable(cp): i64 {
+    if (cp < 128) {
+        if (cp == 39 || cp == 46 || cp == 58 || cp == 94 || cp == 96) { return 1; }
+        return 0;
+    }
+    return _bhv_ucd_in(_bhv_ucd_ci, _BHV_UCD_CI_N, cp);
+}
+
+# Rust's `char::to_lowercase` (conversions::to_lower, core/src/unicode/unicode_data.rs:1061) of code point cp: writes
+# its 1 or 2 code points to out (two i64 words) and returns the count. Below U+00C0 ASCII's lowercase; U+00C0..U+00DE
+# but U+00D7 plus 0x20; the rest of Latin-1 itself; U+0130 is U+0069 U+0307; else src/ucd.cyr's runs, or cp itself.
+fn _bhv_char_lower(cp, out: *i64): i64 {
+    out[0] = cp;
+    if (cp < 192) {
+        if (cp >= 65 && cp <= 90) { out[0] = cp + 32; }
+        return 1;
+    }
+    if (cp <= 255) {
+        if (cp <= 222 && cp != 215) { out[0] = cp + 32; }
+        return 1;
+    }
+    if (cp == 304) {
+        out[0] = 105;
+        out[1] = 775;
+        return 2;
+    }
+    var lo = 0;
+    var hi = _BHV_UCD_LOWER_N - 1;
+    while (lo <= hi) {
+        var mid = (lo + hi) / 2;
+        var at = _bhv_ucd_lower + 1 + 96 * (mid / 5) + 19 * (mid % 5);
+        var first = _bhv_ucd_hex(at, 6);
+        if (cp < first) {
+            hi = mid - 1;
+        } elif (cp > _bhv_ucd_hex(at + 6, 6)) {
+            lo = mid + 1;
+        } else {
+            var step = _bhv_ucd_hex(at + 18, 1);
+            if (step == 0 || (cp - first) % step == 0) {
+                out[0] = cp + _bhv_ucd_hex(at + 12, 6) - 8388608;
+            }
+            return 1;
+        }
+    }
+    return 1;
+}
+
+# Final_Sigma's after-context (alloc/src/str.rs:216–221, `case_ignorable_then_cased(from[i + 2..].chars())`): from
+# byte i of the n bytes at p, skip case-ignorable chars, then 1 when the next char is cased, else 0 (an ill-formed
+# subpart reads as U+FFFD, neither).
+#must_use
+fn _bhv_cased_after(p, n, i): i64 {
+    var cpw[8];
+    var j = i;
+    while (j < n) {
+        var k = _bhv_utf8_next(p, n, j, &cpw);
+        var c = load64(&cpw);
+        if (c < 0) { return 0; }
+        if (_bhv_is_case_ignorable(c) == 0) { return _bhv_is_cased(c); }
+        j = j + k;
+    }
+    return 0;
+}
+
+# 1 when the n bytes at p hold Σ's UTF-8 (CE A3), else 0: Final_Sigma's context matters only then.
+#must_use
+fn _bhv_has_sigma(p, n): i64 {
+    var i = 0;
+    while (i + 1 < n) {
+        if (load8(p + i) == 206 && load8(p + i + 1) == 163) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends Rust's `str::to_lowercase` (alloc/src/str.rs:441–473) of the n bytes at p, read as from_utf8_lossy reads
+# them, to sb as far as it fits, and returns the whole text's length. Each char maps by _bhv_char_lower but Σ (U+03A3):
+# ς (U+03C2) at a word's end, where the nearest char before it that is not case-ignorable is cased and the nearest
+# after it is not (Final_Sigma, map_uppercase_sigma, :215–228), else σ (U+03C3). Rust's ASCII fast path
+# (convert_while_ascii) gives the same bytes as this per-char map. The context before each char is tracked only in a
+# text that holds a Σ (_bhv_has_sigma), which is the only char that reads it.
+fn _bhv_lower(sb, p, n): i64 {
+    var cpw[8];
+    var low[16];
+    var w = 0;
+    var before = 0;
+    var sigma = _bhv_has_sigma(p, n);
+    var i = 0;
+    while (i < n) {
+        var k = _bhv_utf8_next(p, n, i, &cpw);
+        var c = load64(&cpw);
+        if (c < 0) {
+            w = w + _bhv_sb_utf8(sb, 65533);
+            before = 0;
+        } elif (c == 931) {
+            if (before == 1 && _bhv_cased_after(p, n, i + 2) == 0) {
+                w = w + _bhv_sb_utf8(sb, 962);
+            } else {
+                w = w + _bhv_sb_utf8(sb, 963);
+            }
+            before = 1;
+        } else {
+            var m = _bhv_char_lower(c, &low);
+            var j = 0;
+            while (j < m) {
+                w = w + _bhv_sb_utf8(sb, load64(&low + j * 8));
+                j = j + 1;
+            }
+            if (sigma == 1 && _bhv_is_case_ignorable(c) == 0) { before = _bhv_is_cased(c); }
+        }
+        i = i + k;
+    }
+    return w;
 }
