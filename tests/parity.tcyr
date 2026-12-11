@@ -95,6 +95,8 @@ include "src/stress_shared.cyr"
 include "src/stress.cyr"
 include "src/regulation_shared.cyr"
 include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -4458,6 +4460,337 @@ fn _par_regulation(fp, fl): i64 {
     return 0;
 }
 
+# ── growth and rhythm rows (M5 part 3) ──
+
+# Sets the 15 levels of *p from tokens k on. Returns k + 15.
+fn _par_growth_levels(k, p: *BhvPersonalityProfile): i64 {
+    var j = 0;
+    while (j < 15) {
+        bhv_personality_profile_set_trait(p, j, _par_in(k + j));
+        j = j + 1;
+    }
+    return k + 15;
+}
+
+# The current row of `growth`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_growth(fp, fl): i64 {
+    var sb = _par_tx();
+    var l: BhvGrowthLedger;
+    var f: *f32 = &l;
+    var p: BhvPersonalityProfile;
+    var k = 0;
+    if (_par_eq(fp, fl, "GrowthLedger::default") == 1) {
+        bhv_growth_ledger_new(&l);
+        return _par_got_floats(f, 17);
+    }
+    if (_par_eq(fp, fl, "GrowthLedger::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t, v = bhv_growth_ledger_from_json(text, strlen(text), &l);
+        if (is_ok(t) == 1) { return _par_got_floats(f, 17); }
+        _par_got_err(v);
+        return 1;
+    }
+    var a: f32 = _par_in(0);
+    if (_par_eq(fp, fl, "GrowthLedger::with_params") == 1) {
+        var b: f32 = _par_in(1);
+        bhv_growth_ledger_with_params(&l, a, b);
+        return _par_got_floats(f, 17);
+    }
+    if (_par_eq(fp, fl, "GrowthLedger::pressure_session") == 1) {
+        var first = 0;
+        bhv_growth_ledger_new(&l);
+        while (k < _par_in(1)) {
+            bhv_growth_ledger_apply_pressure(&l, BHV_TRAIT_KIND_FORMALITY, a);
+            bhv_growth_ledger_decay(&l);
+            var c: BhvGrowthLedger;
+            _bhv_copy_bytes(&c, &l, sizeof(BhvGrowthLedger));
+            if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0 - 1; }
+            if (bhv_growth_ledger_apply_growth(&c, &p) == 1 && first == 0) { first = k + 1; }
+            bhv_personality_profile_drop(&p);
+            k = k + 1;
+        }
+        _par_got_i(first);
+        var end: f32 = bhv_growth_ledger_get_pressure(&l, BHV_TRAIT_KIND_FORMALITY);
+        _par_got_g(end);
+        return 1;
+    }
+    if (_par_in_n < 17) { return 0; }
+    k = _par_floats_in(0, f, 17);
+    if (_par_eq(fp, fl, "GrowthLedger::to_json") == 1) { return _par_got_sb(sb, bhv_growth_ledger_to_json(sb, &l)); }
+    if (_par_eq(fp, fl, "GrowthLedger::session") == 1) {
+        if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0 - 1; }
+        k = _par_growth_levels(k, &p);
+        while (k < _par_in_n) {
+            var op = _par_in(k);
+            if (op < 2) {
+                var x: f32 = _par_in(k + 2);
+                if (op == 0) { bhv_growth_ledger_apply_emotion(&l, _par_in(k + 1), x); }
+                if (op == 1) { bhv_growth_ledger_apply_pressure(&l, _par_in(k + 1), x); }
+                k = k + 3;
+            } else {
+                if (op == 2) { bhv_growth_ledger_decay(&l); }
+                if (op == 3) { _par_got_i(bhv_growth_ledger_apply_growth(&l, &p)); }
+                k = k + 1;
+            }
+        }
+        _par_got_floats(f, 17);
+        k = 0;
+        while (k < 15) {
+            _par_got_i(bhv_personality_profile_get_trait(&p, k));
+            k = k + 1;
+        }
+        var total: f32 = bhv_growth_ledger_total_pressure(&l);
+        _par_got_g(total);
+        return bhv_personality_profile_drop(&p) + 1;
+    }
+    return 0;
+}
+
+# Appends an ultradian rhythm's three tokens. Returns 1.
+fn _par_got_ultradian(r: *BhvUltradianRhythm): i64 {
+    var p: f64 = r.period_secs;
+    var a: f32 = r.amplitude;
+    var o: f64 = r.phase_offset;
+    _par_got_f(p);
+    _par_got_g(a);
+    _par_got_f(o);
+    return 1;
+}
+
+# Reads an ultradian rhythm from token k on. Returns k + 3.
+fn _par_ultradian_in(k, r: *BhvUltradianRhythm): i64 {
+    var p: f64 = _par_in(k);
+    var a: f32 = _par_in(k + 1);
+    var o: f64 = _par_in(k + 2);
+    r.period_secs = p;
+    r.amplitude = a;
+    r.phase_offset = o;
+    return k + 3;
+}
+
+# Appends a seasonal rhythm's three tokens. Returns 1.
+fn _par_got_seasonal(r: *BhvSeasonalRhythm): i64 {
+    var y: f64 = r.year_length_days;
+    var p: f64 = r.peak_day;
+    var s: f32 = r.sensitivity;
+    _par_got_f(y);
+    _par_got_f(p);
+    _par_got_g(s);
+    return 1;
+}
+
+# Reads a seasonal rhythm from token k on. Returns k + 3.
+fn _par_seasonal_in(k, r: *BhvSeasonalRhythm): i64 {
+    var y: f64 = _par_in(k);
+    var p: f64 = _par_in(k + 1);
+    var s: f32 = _par_in(k + 2);
+    r.year_length_days = y;
+    r.peak_day = p;
+    r.sensitivity = s;
+    return k + 3;
+}
+
+# Appends a cycle's three tokens. Returns 1.
+fn _par_got_cycle(c: *BhvBiorhythmCycle): i64 {
+    var p: f64 = c.period_secs;
+    var a: f32 = c.amplitude;
+    _par_got_f(p);
+    _par_got_g(a);
+    _par_got_i(c.target);
+    return 1;
+}
+
+# Reads a cycle from token k on. Returns k + 3.
+fn _par_cycle_in(k, c: *BhvBiorhythmCycle): i64 {
+    var p: f64 = _par_in(k);
+    var a: f32 = _par_in(k + 1);
+    bhv_biorhythm_cycle_new(c, p, a, _par_in(k + 2));
+    return k + 3;
+}
+
+# Reads the cycles from token k to the row's end into *b, a new set that starts at *epoch. 1, or 0.
+fn _par_cycles_in(k, b: *BhvBiorhythmSet, epoch: *BhvTime): i64 {
+    var c: BhvBiorhythmCycle;
+    bhv_biorhythm_set_new(b, epoch);
+    while (k < _par_in_n) {
+        k = _par_cycle_in(k, &c);
+        if (bhv_biorhythm_set_add_cycle(b, &c) != BHV_ERR_NONE) { return 0; }
+    }
+    return 1;
+}
+
+# Appends a set's epoch, how many cycles it has and each, and drops it. Returns 1.
+fn _par_got_bioset(b: *BhvBiorhythmSet): i64 {
+    var e: *BhvTime = _bhv_biorhythm_set_epoch_at(b);
+    _par_got_i(e.secs);
+    _par_got_i(e.nanos);
+    _par_got_seq(bhv_biorhythm_set_cycle_count(b));
+    var k = 0;
+    while (k < bhv_biorhythm_set_cycle_count(b)) {
+        _par_got_cycle(bhv_biorhythm_set_cycle(b, k));
+        k = k + 1;
+    }
+    return bhv_biorhythm_set_drop(b) + 1;
+}
+
+# series::…: the row's rhythm at its default, `n` times from `start` by `step` seconds, the dimensions it sets. 1, or
+# -1.
+fn _par_series(fp, fl): i64 {
+    var u: BhvUltradianRhythm;
+    var s: BhvSeasonalRhythm;
+    var b: BhvBiorhythmSet;
+    var v: BhvMoodVector;
+    var now: BhvTime;
+    var d: *f32 = &v;
+    var which = 0;
+    if (_par_eq(fp, fl, "series::seasonal") == 1) { which = 1; }
+    if (_par_eq(fp, fl, "series::biorhythm") == 1) { which = 2; }
+    now.secs = 1767225600;
+    now.nanos = 0;
+    bhv_ultradian_rhythm_new(&u);
+    bhv_seasonal_rhythm_new(&s);
+    if (bhv_default_biorhythm(&b, &now) != BHV_ERR_NONE) { return 0 - 1; }
+    var k = 0;
+    while (k < _par_in(2)) {
+        now.secs = _par_in(0) + k * _par_in(1);
+        if (which == 0) { bhv_ultradian_rhythm_modulate(&v, &u, &now); }
+        if (which == 1) { bhv_seasonal_rhythm_modulate(&v, &s, &now); }
+        if (which == 2) { bhv_biorhythm_set_modulate(&v, &b, &now); }
+        var j: f32 = d[BHV_EMOTION_JOY];
+        var a: f32 = d[BHV_EMOTION_AROUSAL];
+        var t: f32 = d[BHV_EMOTION_TRUST];
+        var i: f32 = d[BHV_EMOTION_INTEREST];
+        if (which > 0) { _par_got_g(j); }
+        if (which == 2) { _par_got_g(t); }
+        _par_got_g(i);
+        if (which == 0) { _par_got_g(a); }
+        k = k + 1;
+    }
+    return bhv_biorhythm_set_drop(&b) + 1;
+}
+
+# The current row of `rhythm`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_rhythm(fp, fl): i64 {
+    var sb = _par_tx();
+    var u: BhvUltradianRhythm;
+    var s: BhvSeasonalRhythm;
+    var c: BhvBiorhythmCycle;
+    var b: BhvBiorhythmSet;
+    var v: BhvMoodVector;
+    var now: BhvTime;
+    var ep: BhvTime;
+    var k = 0;
+    if (fl > 8 && memeq(fp, "series::", 8) == 1) { return _par_series(fp, fl); }
+    if (_par_eq(fp, fl, "UltradianRhythm::default") == 1) {
+        bhv_ultradian_rhythm_new(&u);
+        return _par_got_ultradian(&u);
+    }
+    if (_par_eq(fp, fl, "SeasonalRhythm::default") == 1) {
+        bhv_seasonal_rhythm_new(&s);
+        return _par_got_seasonal(&s);
+    }
+    if (_par_eq(fp, fl, "UltradianRhythm::with_period") == 1) {
+        var wp: f64 = _par_in(0);
+        bhv_ultradian_rhythm_with_period(&u, wp);
+        return _par_got_ultradian(&u);
+    }
+    if (_par_eq(fp, fl, "SeasonalRhythm::with_sensitivity") == 1) {
+        var ws: f32 = _par_in(0);
+        bhv_seasonal_rhythm_with_sensitivity(&s, ws);
+        return _par_got_seasonal(&s);
+    }
+    if (_par_eq(fp, fl, "UltradianRhythm::modulate") == 1) {
+        k = _par_ultradian_in(0, &u);
+        bhv_time_new(&now, _par_in(k), _par_in(k + 1));
+        bhv_ultradian_rhythm_modulate(&v, &u, &now);
+        return _par_got_mood(&v);
+    }
+    if (_par_eq(fp, fl, "SeasonalRhythm::modulate") == 1) {
+        k = _par_seasonal_in(0, &s);
+        bhv_time_new(&now, _par_in(k), _par_in(k + 1));
+        bhv_seasonal_rhythm_modulate(&v, &s, &now);
+        return _par_got_mood(&v);
+    }
+    if (_par_eq(fp, fl, "UltradianRhythm::to_json") == 1) {
+        _par_ultradian_in(0, &u);
+        return _par_got_sb(sb, bhv_ultradian_rhythm_to_json(sb, &u));
+    }
+    if (_par_eq(fp, fl, "SeasonalRhythm::to_json") == 1) {
+        _par_seasonal_in(0, &s);
+        return _par_got_sb(sb, bhv_seasonal_rhythm_to_json(sb, &s));
+    }
+    if (_par_eq(fp, fl, "BiorhythmCycle::to_json") == 1) {
+        _par_cycle_in(0, &c);
+        return _par_got_sb(sb, bhv_biorhythm_cycle_to_json(sb, &c));
+    }
+    bhv_time_new(&ep, _par_in(0), _par_in(1));
+    if (_par_eq(fp, fl, "default_biorhythm") == 1) {
+        if (bhv_default_biorhythm(&b, &ep) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_bioset(&b);
+    }
+    if (_par_eq(fp, fl, "BiorhythmSet::to_json") == 1) {
+        var b2: BhvBiorhythmSet;
+        if (_par_cycles_in(2, &b, &ep) == 0 || bhv_biorhythm_set_clone(&b2, &b) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_biorhythm_set_drop(&b);
+        var w = bhv_biorhythm_set_to_json(sb, &b2);
+        bhv_biorhythm_set_drop(&b2);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "BiorhythmSet::modulate") == 1) {
+        bhv_time_new(&now, _par_in(2), _par_in(3));
+        if (_par_cycles_in(4, &b, &now) == 0) { return 0 - 1; }
+        bhv_biorhythm_set_modulate(&v, &b, &ep);
+        bhv_biorhythm_set_drop(&b);
+        return _par_got_mood(&v);
+    }
+    if (_par_eq(fp, fl, "apply_rhythms") == 1) {
+        if (_par_mood_in(0, &v) < 0) { return 0 - 1; }
+        bhv_time_new(&now, _par_in(6), _par_in(7));
+        var on = _par_in(8);
+        _par_ultradian_in(9, &u);
+        _par_seasonal_in(12, &s);
+        bhv_time_new(&ep, _par_in(15), _par_in(16));
+        if (bhv_default_biorhythm(&b, &ep) != BHV_ERR_NONE) { return 0 - 1; }
+        var up: *BhvUltradianRhythm = &u;
+        var spp: *BhvSeasonalRhythm = &s;
+        var bp: *BhvBiorhythmSet = &b;
+        if ((on & 1) == 0) { up = 0; }
+        if ((on & 2) == 0) { spp = 0; }
+        if ((on & 4) == 0) { bp = 0; }
+        bhv_apply_rhythms(&v, &now, up, spp, bp);
+        bhv_biorhythm_set_drop(&b);
+        return _par_got_mood(&v);
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    var e = 0;
+    if (_par_eq(fp, fl, "UltradianRhythm::from_json") == 1) {
+        var t1, v1 = bhv_ultradian_rhythm_from_json(text, n, &u);
+        if (is_ok(t1) == 1) { return _par_got_ultradian(&u); }
+        e = v1;
+    }
+    if (_par_eq(fp, fl, "SeasonalRhythm::from_json") == 1) {
+        var t2, v2 = bhv_seasonal_rhythm_from_json(text, n, &s);
+        if (is_ok(t2) == 1) { return _par_got_seasonal(&s); }
+        e = v2;
+    }
+    if (_par_eq(fp, fl, "BiorhythmCycle::from_json") == 1) {
+        var t3, v3 = bhv_biorhythm_cycle_from_json(text, n, &c);
+        if (is_ok(t3) == 1) { return _par_got_cycle(&c); }
+        e = v3;
+    }
+    if (_par_eq(fp, fl, "BiorhythmSet::from_json") == 1) {
+        var t4, v4 = bhv_biorhythm_set_from_json(text, n, &b);
+        if (is_ok(t4) == 1) { return _par_got_bioset(&b); }
+        e = v4;
+    }
+    if (e == 0) { return 0; }
+    _par_got_err(e);
+    return 1;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -4494,6 +4827,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "appraisal") == 1) { return _par_appraisal(fp, fl); }
     if (_par_eq(mp, ml, "stress") == 1) { return _par_stress(fp, fl); }
     if (_par_eq(mp, ml, "regulation") == 1) { return _par_regulation(fp, fl); }
+    if (_par_eq(mp, ml, "growth") == 1) { return _par_growth(fp, fl); }
+    if (_par_eq(mp, ml, "rhythm") == 1) { return _par_rhythm(fp, fl); }
     return 0;
 }
 
@@ -4514,6 +4849,10 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "f64::sin") == 1 || _par_eq(fp, fl, "f64::cos") == 1) { return 0; }
     if (_par_eq(fp, fl, "ExponentialDecay::decay_factor") == 1) { return 0; }
     if (_par_eq(fp, fl, "LogisticCurve::evaluate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "UltradianRhythm::modulate") + _par_eq(fp, fl, "SeasonalRhythm::modulate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "BiorhythmSet::modulate") + _par_eq(fp, fl, "apply_rhythms") == 1) { return 0; }
+    if (_par_eq(fp, fl, "series::ultradian") + _par_eq(fp, fl, "series::seasonal") == 1) { return 0; }
+    if (_par_eq(fp, fl, "series::biorhythm") == 1) { return 0; }
     return 0 - 1;
 }
 

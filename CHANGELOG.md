@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 3, growth and rhythm** (2026-12-10) — `src/growth.cyr`: `BhvGrowthLedger` (`with_params`,
+  `apply_emotion`, `apply_pressure`, `get_pressure`, `decay`, `apply_growth`, `total_pressure`). `src/rhythm.cyr`:
+  `BhvUltradianRhythm`, `BhvSeasonalRhythm`, `BhvBiorhythmCycle` and `BhvBiorhythmSet`, each with its `modulate` at a
+  given time, `bhv_default_biorhythm` and `bhv_apply_rhythms` (0 for a rhythm left out). The clocks are binary64 in
+  both tiers, each wave one correctly rounded sine or cosine (ADR 010, 012). JSON both ways for all five. 3,571 rows
+  (236,594 in all), the drift study's growth and rhythm sessions (P6-06, P6-11) among them; 44 unit tests and 1 doc
+  example (635 ported); the fuzz harness runs each input as a ledger's events and takes every rhythm it reads to a time
+  of the input's, and guards 55 readers; 4 bench twins. `scripts/oracle/libm_model.py` measures the module's rows
+  against glibc's (`MODULE_MODELS`), and takes class-C rows of several outputs; none of the 2,366 differs.
 - **port: M5 part 2, stress and regulation** (2026-12-10) — `src/stress_shared.cyr`: `BHV_STRESS_LEVEL_*`.
   `src/stress.cyr`: `BhvStressState` (`tick`, the thresholds' tests, `level`, `negative_amplifier`,
   `regulation_effectiveness`, JSON both ways, the load read as `Normalized01` reads one) and

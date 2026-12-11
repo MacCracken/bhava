@@ -354,10 +354,14 @@ document (src/json.cyr: the UTF-8 check, the number pre-pass, bayan's tree), whi
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `rhythm/ultradian_modulate` | 15.4 | — | — |
-| `rhythm/seasonal_modulate` | 17.1 | — | — |
-| `rhythm/biorhythm_modulate` | 57.9 | — | — |
-| `rhythm/apply_all_rhythms` | 111 | — | — |
+| `rhythm/ultradian_modulate` | 15.4 | 750 | — |
+| `rhythm/seasonal_modulate` | 17.1 | 188 | — |
+| `rhythm/biorhythm_modulate` | 57.9 | 474 | — |
+| `rhythm/apply_all_rhythms` | 111 | 1,830 | — |
+
+*M5 part 3 (2026-12-10), `tests/rhythm.bcyr`, the minimum of seven runs, x86_64 ELF, at a fixed time: one, one, three
+and five correctly rounded sines and cosines (ADR 010) where 2.1.0 calls glibc's. P7's floors put them at 87%, 42%, 53%
+and 54% of the four: the ultradian sine's argument is a Unix time's phase, whose reduction takes 656 ns (P7-05.03).*
 
 ## energy (3)
 

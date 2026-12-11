@@ -44,6 +44,8 @@ include "src/stress_shared.cyr"
 include "src/stress.cyr"
 include "src/regulation_shared.cyr"
 include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1253,6 +1255,97 @@ fn main(): i64 {
     assert_eq(q53_strategies.cap, 105, "BhvRegulatedMood.strategies.cap through the helper");
     assert_eq(q53_strategies.stride, 106, "BhvRegulatedMood.strategies.stride through the helper");
     assert_eq(_bhv_regulated_mood_at(m53, 3), m53 + 3 * sizeof(BhvRegulatedMood), "BhvRegulatedMood record 3");
+    # BhvGrowthLedger
+    assert_eq(sizeof(BhvGrowthLedger), 17 * sizeof(f32), "sizeof(BhvGrowthLedger)");
+    var m54 = alloc(sizeof(BhvGrowthLedger) + 8);
+    var p54: *BhvGrowthLedger = _bhv_growth_ledger_at(m54, 0);
+    var v54_1: f32 = f32_from(1.5);
+    p54.formality = v54_1;
+    var v54_2: f32 = f32_from(2.5);
+    p54.humor = v54_2;
+    var v54_3: f32 = f32_from(3.5);
+    p54.verbosity = v54_3;
+    var v54_4: f32 = f32_from(4.5);
+    p54.directness = v54_4;
+    var v54_5: f32 = f32_from(5.5);
+    p54.warmth = v54_5;
+    var v54_6: f32 = f32_from(6.5);
+    p54.empathy = v54_6;
+    var v54_7: f32 = f32_from(7.5);
+    p54.patience = v54_7;
+    var v54_8: f32 = f32_from(8.5);
+    p54.confidence = v54_8;
+    var v54_9: f32 = f32_from(9.5);
+    p54.creativity = v54_9;
+    var v54_10: f32 = f32_from(10.5);
+    p54.risk_tolerance = v54_10;
+    var v54_11: f32 = f32_from(11.5);
+    p54.curiosity = v54_11;
+    var v54_12: f32 = f32_from(12.5);
+    p54.skepticism = v54_12;
+    var v54_13: f32 = f32_from(13.5);
+    p54.autonomy = v54_13;
+    var v54_14: f32 = f32_from(14.5);
+    p54.pedagogy = v54_14;
+    var v54_15: f32 = f32_from(15.5);
+    p54.precision = v54_15;
+    var v54_16: f32 = f32_from(16.5);
+    p54.threshold = v54_16;
+    var v54_17: f32 = f32_from(17.5);
+    p54.decay_rate = v54_17;
+    assert_eq(_bhv_growth_ledger_at(m54, 3), m54 + 3 * sizeof(BhvGrowthLedger), "BhvGrowthLedger record 3");
+    # BhvUltradianRhythm
+    assert_eq(sizeof(BhvUltradianRhythm), 16 + sizeof(f32), "sizeof(BhvUltradianRhythm)");
+    var m55 = alloc(sizeof(BhvUltradianRhythm) + 8);
+    var p55: *BhvUltradianRhythm = _bhv_ultradian_rhythm_at(m55, 0);
+    var v55_1: f64 = 1.5;
+    p55.period_secs = v55_1;
+    var v55_2: f32 = f32_from(2.5);
+    p55.amplitude = v55_2;
+    var v55_3: f64 = 3.5;
+    p55.phase_offset = v55_3;
+    assert_eq(_bhv_ultradian_rhythm_at(m55, 3), m55 + 3 * sizeof(BhvUltradianRhythm),
+      "BhvUltradianRhythm record 3");
+    # BhvSeasonalRhythm
+    assert_eq(sizeof(BhvSeasonalRhythm), 16 + sizeof(f32), "sizeof(BhvSeasonalRhythm)");
+    var m56 = alloc(sizeof(BhvSeasonalRhythm) + 8);
+    var p56: *BhvSeasonalRhythm = _bhv_seasonal_rhythm_at(m56, 0);
+    var v56_1: f64 = 1.5;
+    p56.year_length_days = v56_1;
+    var v56_2: f64 = 2.5;
+    p56.peak_day = v56_2;
+    var v56_3: f32 = f32_from(3.5);
+    p56.sensitivity = v56_3;
+    assert_eq(_bhv_seasonal_rhythm_at(m56, 3), m56 + 3 * sizeof(BhvSeasonalRhythm), "BhvSeasonalRhythm record 3");
+    # BhvBiorhythmCycle
+    assert_eq(sizeof(BhvBiorhythmCycle), 16 + sizeof(f32), "sizeof(BhvBiorhythmCycle)");
+    var m57 = alloc(sizeof(BhvBiorhythmCycle) + 8);
+    var p57: *BhvBiorhythmCycle = _bhv_biorhythm_cycle_at(m57, 0);
+    var v57_1: f64 = 1.5;
+    p57.period_secs = v57_1;
+    var v57_2: f32 = f32_from(2.5);
+    p57.amplitude = v57_2;
+    p57.target = 93;
+    assert_eq(_bhv_biorhythm_cycle_at(m57, 3), m57 + 3 * sizeof(BhvBiorhythmCycle), "BhvBiorhythmCycle record 3");
+    # BhvBiorhythmSet
+    assert_eq(sizeof(BhvBiorhythmSet), sizeof(BhvArray) + sizeof(BhvTime), "sizeof(BhvBiorhythmSet)");
+    var m58 = alloc(sizeof(BhvBiorhythmSet) + 8);
+    var p58: *BhvBiorhythmSet = _bhv_biorhythm_set_at(m58, 0);
+    p58.cycles.data = 91;
+    p58.cycles.len = 92;
+    p58.cycles.cap = 93;
+    p58.cycles.stride = 94;
+    p58.epoch.secs = 95;
+    p58.epoch.nanos = 96;
+    var q58_cycles: *BhvArray = _bhv_biorhythm_set_cycles_at(m58);
+    assert_eq(q58_cycles.data, 91, "BhvBiorhythmSet.cycles.data through the helper");
+    assert_eq(q58_cycles.len, 92, "BhvBiorhythmSet.cycles.len through the helper");
+    assert_eq(q58_cycles.cap, 93, "BhvBiorhythmSet.cycles.cap through the helper");
+    assert_eq(q58_cycles.stride, 94, "BhvBiorhythmSet.cycles.stride through the helper");
+    var q58_epoch: *BhvTime = _bhv_biorhythm_set_epoch_at(m58);
+    assert_eq(q58_epoch.secs, 95, "BhvBiorhythmSet.epoch.secs through the helper");
+    assert_eq(q58_epoch.nanos, 96, "BhvBiorhythmSet.epoch.nanos through the helper");
+    assert_eq(_bhv_biorhythm_set_at(m58, 3), m58 + 3 * sizeof(BhvBiorhythmSet), "BhvBiorhythmSet record 3");
     return assert_summary();
 }
 

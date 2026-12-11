@@ -18,8 +18,9 @@
 # archetype readers, the owned copy of a text and its char count; part 2: the spirit readers; part 3:
 # the input as a text for the sentiment analyzers, and their readers; part 4: the input as a stream and as a spirit, and
 # the monitor's and ai's readers. M5 part 1: the input as a run of calls on a relationship graph, and relationship's and
-# appraisal's readers; part 2: the input as strategies and as ticks, and stress's and regulation's readers. The store
-# joins at M9.
+# appraisal's readers; part 2: the input as strategies and as ticks, and stress's and regulation's readers; part 3: the
+# input as a growing personality's events, rhythms at any time, and growth's and rhythm's readers. The store joins at
+# M9.
 
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
@@ -60,6 +61,8 @@ include "src/stress_shared.cyr"
 include "src/stress.cyr"
 include "src/regulation_shared.cyr"
 include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -67,9 +70,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[50];
-const _FZ_READERS = 50;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0";  #skip-lint
+var _fz_seen: i64[55];
+const _FZ_READERS = 55;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -84,6 +87,7 @@ var _fz_seeds = "{\"midpoint\":1.5,\"steepness\":[2]}\0[1e400,-0]\0-2147483648\0
 var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,\0ΟΔΥΣ\0";
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
+var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
 var _fz_seeds16 = "\"Fatigued\"\0{\"load\":0.5,\"recovery_rate\":0.02,\"accumulation_rate\":0.05,\"threshold_fatigue\":0.6,\"threshold_burnout\":0.9}\0{\"Suppress\":{\"target\":\"Joy\",\"strength\":0.5}}\0{\"Distract\":[0.5]}\0{\"felt\":{\"joy\":0.3,\"arousal\":0.1,\"dominance\":0,\"trust\":-0.2,\"interest\":0,\"frustration\":1},\"expressed\":{\"joy\":0.3,\"arousal\":0.1,\"dominance\":0,\"trust\":-0.2,\"interest\":0,\"frustration\":1},\"strategies\":[\"Accept\",{\"Reappraise\":{\"target\":\"Trust\",\"reduction\":0.25}}]}\0Ab! strategies and ticks, byte by byte ~~\0";  #skip-lint
 var _fz_seeds15 = "\"TradePartner\"\0{\"source\":\"a\",\"target\":\"b\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01}\0{\"relationships\":[{\"source\":\"a\",\"target\":\"b\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01},{\"source\":\"b\",\"target\":\"a\",\"rel_type\":\"Ally\",\"affinity\":0.5,\"trust\":0.25,\"interaction_count\":3,\"decay_rate\":0.01}]}\0\"Gratitude\"\0{\"event\":\"e\",\"desirability\":0.5,\"praiseworthiness\":-0.25,\"likelihood\":1.0,\"causal_agent\":\"x\",\"is_self\":true}\0{\"emotions\":[[\"Joy\",0.5]],\"mood_delta\":{\"joy\":0.3,\"arousal\":0.1,\"dominance\":0,\"trust\":-0.2,\"interest\":0,\"frustration\":1}}\0a b a b c a b c\0";  #skip-lint
 var _fz_seeds14 = "{\"buffer\":\"a b\",\"scale\":0.5,\"results\":[[0.5,0.5,[[\"Joy\",0.5]],[\"good\"]]],\"config\":{\"extra_trust\":[\"T\"]}}\0[3,1,1,1,0.25]\0{\"hoosh_endpoint\":\"x\",\"inject_mood\":true,\"sentiment_feedback\":false}\0\"Praised\"\0{\"name\":\"n\",\"active_traits\":[[\"humor\",\"high\"]],\"mood_state\":\"calm\",\"group_averages\":[[\"social\",0.5]]}\0Great! Not bad. So very good? I trust it... but why\0";  #skip-lint
@@ -262,6 +266,8 @@ fn fuzz_main(data, len): i64 {
     fz_appraisal(data, len);
     fz_regulated(data, len);
     fz_stress(data, len);
+    fz_growth(data, len);
+    fz_rhythm(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -1247,6 +1253,93 @@ fn fz_stress(data, len): i64 {
     return 0;
 }
 
+# The input as a run of calls on a growth ledger and a profile, three bytes each: the pressures stay finite, every level
+# a level, and once a round grows every trait that can, the next grows none. Then GrowthLedger's reader on the input, as
+# the others.
+fn fz_growth(data, len): i64 {
+    var g: BhvGrowthLedger;
+    var p: BhvPersonalityProfile;
+    bhv_growth_ledger_new(&g);
+    if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { fz_fail("a profile was refused"); }
+    var i = 0;
+    while (i + 3 <= len && i < 300) {
+        var x: f32 = _bhv_of_int(load8(data + i + 2) - 100);
+        x = x / f32_from(10.0);
+        var b = load8(data + i);
+        var c = load8(data + i + 1);
+        if (b % 4 == 0) { bhv_growth_ledger_apply_emotion(&g, c % 14, x); }
+        if (b % 4 == 1) { bhv_growth_ledger_apply_pressure(&g, c % 17 - 1, x); }
+        if (b % 4 == 2) { bhv_growth_ledger_decay(&g); }
+        if (b % 4 == 3) { bhv_growth_ledger_apply_growth(&g, &p); }
+        i = i + 3;
+    }
+    bhv_growth_ledger_apply_growth(&g, &p);
+    if (bhv_growth_ledger_apply_growth(&g, &p) != 0) { fz_fail("a trait grew twice on one pressure"); }
+    var total: f32 = bhv_growth_ledger_total_pressure(&g);
+    if (_bhv_is_finite(total) == 0) { fz_fail("a pressure is not finite"); }
+    i = 0;
+    while (i < 15) {
+        var l = bhv_personality_profile_get_trait(&p, i);
+        if (l < BHV_TRAIT_LEVEL_LOWEST || l > BHV_TRAIT_LEVEL_HIGHEST) { fz_fail("growth left no level"); }
+        i = i + 1;
+    }
+    bhv_personality_profile_drop(&p);
+    bhv_growth_ledger_new(&g);
+    var t, v = bhv_growth_ledger_from_json(data, len, &g);
+    fz_saw(50, t);
+    total = bhv_growth_ledger_total_pressure(&g);
+    if (is_ok(t) == 0 && (v != BHV_ERR_DESERIALIZE || total != f32_from(0.0))) {
+        fz_fail("a refused GrowthLedger gave another error or changed *out");
+    }
+    return 0;
+}
+
+# Rhythm's readers on the input, as the others; and each rhythm read, whatever its fields, at a time drawn from the
+# input: what it gives a mood stays in [-1, 1].
+fn fz_rhythm(data, len): i64 {
+    var u: BhvUltradianRhythm;
+    var s: BhvSeasonalRhythm;
+    var c: BhvBiorhythmCycle;
+    var b: BhvBiorhythmSet;
+    var m: BhvMoodVector;
+    var now: BhvTime;
+    var up: *BhvUltradianRhythm = 0;
+    var sp: *BhvSeasonalRhythm = 0;
+    var bp: *BhvBiorhythmSet = 0;
+    var secs = 0;
+    var i = 0;
+    while (i < len && i < 5) {
+        secs = secs * 256 + load8(data + i);
+        i = i + 1;
+    }
+    bhv_time_new(&now, secs, 0);
+    var t1, v1 = bhv_ultradian_rhythm_from_json(data, len, &u);
+    fz_saw(51, t1);
+    if (is_ok(t1) == 1) { up = &u; }
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var t2, v2 = bhv_seasonal_rhythm_from_json(data, len, &s);
+    fz_saw(52, t2);
+    if (is_ok(t2) == 1) { sp = &s; }
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    c.target = 77;
+    var t3, v3 = bhv_biorhythm_cycle_from_json(data, len, &c);
+    fz_saw(53, t3);
+    if (is_ok(t3) == 0 && (v3 != BHV_ERR_DESERIALIZE || c.target != 77)) {
+        fz_fail("a refused BiorhythmCycle gave another error or changed *out");
+    }
+    var t4, v4 = bhv_biorhythm_set_from_json(data, len, &b);
+    fz_saw(54, t4);
+    if (is_ok(t4) == 1) { bp = &b; }
+    if (is_ok(t4) == 0 && v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (up != 0 || sp != 0 || bp != 0) {
+        bhv_mood_vector_neutral(&m);
+        bhv_apply_rhythms(&m, &now, up, sp, bp);
+        if (fz_unit_mood(&m) == 0) { fz_fail("a rhythm took a mood out of range"); }
+    }
+    if (bp != 0) { bhv_biorhythm_set_drop(&b); }
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -1411,6 +1504,7 @@ fn fz_seed_list(j): i64 {
         13 => { return _fz_seeds14; }
         14 => { return _fz_seeds15; }
         15 => { return _fz_seeds16; }
+        16 => { return _fz_seeds17; }
         _ => { return 0; }
     }
     return 0;

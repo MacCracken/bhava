@@ -1,0 +1,217 @@
+# bhava — src/growth.cyr: Rust 2.1.0's growth tests, ported (M5 part 3)
+# Stdlib auto-included via cyrius.cyml
+#
+# growth.rs's unit tests. tests/golden/growth.tsv holds runs of every call on a ledger and a profile, and the drift
+# study's sessions (P6-11).
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _gr_hdr[3];
+var _gr_buf: u8[1024];
+
+# 1 when |x| < f32::EPSILON.
+fn _gr_zero(x: f32): i64 {
+    var ax: f32 = _bhv_abs(x);
+    if (ax < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# 1 when the ledger's pressure on kind is x, to f32::EPSILON.
+fn _gr_at(g: *BhvGrowthLedger, kind, x: f32): i64 {
+    var p: f32 = bhv_growth_ledger_get_pressure(g, kind);
+    return _gr_zero(p - x);
+}
+
+# The sign of the ledger's pressure on kind: -1, 0 or 1.
+fn _gr_sign(g: *BhvGrowthLedger, kind): i64 {
+    var p: f32 = bhv_growth_ledger_get_pressure(g, kind);
+    var zero: f32 = f32_from(0.0);
+    if (p > zero) { return 1; }
+    if (p < zero) { return 0 - 1; }
+    return 0;
+}
+
+# rust src/growth.rs: test_new, test_apply_emotion_pride, test_apply_emotion_shame, test_apply_pressure_direct
+# rust src/growth.rs: test_decay, test_threshold_and_decay_clamped_after_serde, test_non_finite_pressure_ignored
+# rust src/growth.rs: test_with_params_nan_decay, test_serde, test_total_pressure
+fn pressures(): i64 {
+    test_group("growth: test_new, test_apply_emotion_*, test_decay, the clamps, serde, test_total_pressure");
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var g: BhvGrowthLedger;
+    bhv_growth_ledger_new(&g);
+    var t: f32 = bhv_growth_ledger_total_pressure(&g);
+    assert_eq(_gr_zero(t), 1, "new: no pressure");
+    bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_PRIDE, one);
+    var both = _gr_sign(&g, BHV_TRAIT_KIND_CONFIDENCE) + _gr_sign(&g, BHV_TRAIT_KIND_AUTONOMY);
+    assert_eq(both, 2, "pride: confidence and autonomy up");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_SHAME, one);
+    assert_eq(_gr_sign(&g, BHV_TRAIT_KIND_CONFIDENCE), 0 - 1, "shame: confidence down");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_RELIEF, one);
+    bhv_growth_ledger_apply_emotion(&g, 12, one);
+    bhv_growth_ledger_apply_pressure(&g, 15, one);
+    t = bhv_growth_ledger_total_pressure(&g);
+    assert_eq(_gr_zero(t), 1, "relief, no emotion and no trait: nothing");
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(0.5));
+    assert_eq(_gr_at(&g, BHV_TRAIT_KIND_WARMTH, f32_from(0.5)), 1, "a pressure of 0.5 on warmth");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_HUMOR, one);
+    bhv_growth_ledger_decay(&g);
+    var p: f32 = bhv_growth_ledger_get_pressure(&g, BHV_TRAIT_KIND_HUMOR);
+    assert_eq(p < one, 1, "decay: less than 1");
+
+    # A document can hold a rate of 2 and a threshold of -1.
+    bhv_growth_ledger_new(&g);
+    g.threshold = f32_from(-1.0);
+    g.decay_rate = f32_from(2.0);
+    var sb = bhv_sb_on(&_gr_hdr, &_gr_buf, 1024);
+    var n = bhv_growth_ledger_to_json(sb, &g);
+    var h: BhvGrowthLedger;
+    var r, v = bhv_growth_ledger_from_json(&_gr_buf, n, &h);
+    bhv_growth_ledger_apply_pressure(&h, BHV_TRAIT_KIND_HUMOR, one);
+    bhv_growth_ledger_decay(&h);
+    assert_eq(is_ok(r) + _gr_at(&h, BHV_TRAIT_KIND_HUMOR, zero), 2, "a rate of 2 read: the pressure gone, not turned");
+    var nan: f32 = _bhv_nan();
+    h.decay_rate = nan;
+    bhv_growth_ledger_apply_pressure(&h, BHV_TRAIT_KIND_HUMOR, one);
+    bhv_growth_ledger_decay(&h);
+    assert_eq(_gr_at(&h, BHV_TRAIT_KIND_HUMOR, one), 1, "a NaN rate: no decay");
+    var inf: f32 = one / zero;
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, nan);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, inf);
+    bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_PRIDE, nan);
+    bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_PRIDE, -inf);
+    t = bhv_growth_ledger_total_pressure(&g);
+    assert_eq(_gr_zero(t) + _bhv_is_finite(t), 2, "NaN and infinite pressures: ignored");
+    bhv_growth_ledger_with_params(&g, nan, nan);
+    var th: f32 = g.threshold;
+    var dr: f32 = g.decay_rate;
+    assert_eq(_gr_zero(th - f32_from(0.1)) + _gr_zero(dr), 2, "NaN parameters: 0.1 and 0");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_HUMOR, f32_from(1.5));
+    sb = bhv_sb_on(&_gr_hdr, &_gr_buf, 1024);
+    n = bhv_growth_ledger_to_json(sb, &g);
+    var r2, v2 = bhv_growth_ledger_from_json(&_gr_buf, n, &h);
+    assert_eq(is_ok(r2) + _gr_at(&h, BHV_TRAIT_KIND_HUMOR, f32_from(1.5)), 2, "serde: the pressure back");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_HUMOR, one);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(-0.5));
+    t = bhv_growth_ledger_total_pressure(&g);
+    assert_eq(_gr_zero(t - f32_from(1.5)), 1, "1 and -0.5: 1.5 in all");
+    return 0;
+}
+
+# rust src/growth.rs: test_apply_growth_below_threshold, test_apply_growth_above_threshold, test_apply_growth_negative
+# rust src/growth.rs: test_accumulated_experiences, test_growth_respects_limits
+# rust src/growth.rs: test_zero_threshold_does_not_shift_unpressured_traits
+fn growth(): i64 {
+    test_group("growth: test_apply_growth_*, test_accumulated_experiences, the limits, a zero threshold");
+    var g: BhvGrowthLedger;
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(1.0));
+    var n = bhv_growth_ledger_apply_growth(&g, &p);
+    var lv = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_WARMTH);
+    assert_eq(n * 10 + lv, BHV_TRAIT_LEVEL_BALANCED, "a pressure of 1: not enough");
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(4.0));
+    n = bhv_growth_ledger_apply_growth(&g, &p);
+    lv = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_WARMTH);
+    assert_eq(n * 10 + lv, 10 + BHV_TRAIT_LEVEL_HIGH, "a pressure of 4: one level up");
+    assert_eq(_gr_at(&g, BHV_TRAIT_KIND_WARMTH, f32_from(0.0)), 1, "and the pressure gone");
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_PATIENCE, f32_from(-4.0));
+    bhv_growth_ledger_apply_growth(&g, &p);
+    lv = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_PATIENCE);
+    assert_eq(lv, BHV_TRAIT_LEVEL_LOW, "a pressure of -4: one level down");
+    bhv_growth_ledger_with_params(&g, f32_from(2.0), f32_from(0.01));
+    var k = 0;
+    while (k < 10) {
+        bhv_growth_ledger_apply_emotion(&g, BHV_APPRAISED_EMOTION_PRIDE, f32_from(0.5));
+        k = k + 1;
+    }
+    n = bhv_growth_ledger_apply_growth(&g, &p);
+    lv = bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq((n > 0) + (lv > BHV_TRAIT_LEVEL_BALANCED), 2, "ten proud moments: more confident");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_growth_ledger_new(&g);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(5.0));
+    n = bhv_growth_ledger_apply_growth(&g, &p);
+    assert_eq(n + _gr_at(&g, BHV_TRAIT_KIND_WARMTH, f32_from(0.0)), 1, "the highest already: no change, pressure gone");
+    bhv_personality_profile_drop(&p);
+
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_growth_ledger_new(&g);
+    g.threshold = f32_from(0.0);
+    n = bhv_growth_ledger_apply_growth(&g, &p);
+    var still = 0;
+    k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        still = still + (bhv_personality_profile_get_trait(&p, k) == BHV_TRAIT_LEVEL_BALANCED);
+        k = k + 1;
+    }
+    assert_eq(n * 100 + still, 15, "a threshold of 0 shifts no trait without pressure");
+    g.threshold = f32_from(-5.0);
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_WARMTH, f32_from(0.05));
+    assert_eq(bhv_growth_ledger_apply_growth(&g, &p), 0, "nor one of -5 a trait pressed less than 0.1");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    pressures();
+    growth();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

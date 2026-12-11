@@ -6320,6 +6320,386 @@ def regulation_rows():
     return m
 
 
+# ── growth (M5 part 3) ──
+
+GROWTH_FIELDS = ["pressure", "threshold", "decay_rate"]
+# apply_emotion's pressures (growth.rs:80-110): what each AppraisedEmotion pushes, in the match's order; Relief and
+# Disappointment push nothing.
+GROWTH_MAP = {
+    "Pride": (("Confidence", "0.5"), ("Autonomy", "0.3")),
+    "Shame": (("Confidence", "-0.5"), ("Directness", "-0.3")),
+    "Gratitude": (("Warmth", "0.4"), ("Empathy", "0.3")),
+    "Anger": (("Directness", "0.4"), ("Patience", "-0.4"), ("Skepticism", "0.2")),
+    "Joy": (("Warmth", "0.3"), ("Humor", "0.2")),
+    "Distress": (("Patience", "-0.2"), ("RiskTolerance", "-0.2")),
+    "Hope": (("RiskTolerance", "0.2"), ("Curiosity", "0.2")),
+    "Fear": (("RiskTolerance", "-0.4"), ("Confidence", "-0.3")),
+    "Admiration": (("Empathy", "0.3"), ("Curiosity", "0.2")),
+    "Reproach": (("Skepticism", "0.3"), ("Warmth", "-0.2")),
+}
+
+
+def growth_default():
+    """`GrowthLedger::default()` (growth.rs:36): (the 15 pressures, the threshold, the decay rate)."""
+    return [0.0] * 15, 3.0, lit32("0.05")
+
+
+def growth_push(pr, k, x):
+    pr = list(pr)
+    pr[k] = T32.rnd(pr[k] + x)
+    return pr
+
+
+def growth_emotion(pr, e, x, kinds):
+    """`apply_emotion(e, x)` (growth.rs:76): nothing for a non-finite x, else each of e's weights times x added."""
+    if math.isfinite(x):
+        for k, w in GROWTH_MAP.get(e, ()):
+            pr = growth_push(pr, kinds.index(k), T32.rnd(lit32(w) * x))
+    return pr
+
+
+def growth_decay(pr, rate):
+    """`decay()` (growth.rs:136): each pressure times `1 - rate`, the rate clamped to [0, 1], a NaN 0.0."""
+    keep = T32.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
+    return [T32.rnd(x * keep) for x in pr]
+
+
+def growth_apply(pr, threshold, levels):
+    """`apply_growth(&mut profile)` (growth.rs:150): (the pressures, the levels as 0 … 4, how many traits changed)."""
+    th = rmax(threshold, lit32("0.1"))
+    pr, levels, n = list(pr), list(levels), 0
+    for k in range(15):
+        x = pr[k]
+        if x == 0.0 or x != x:
+            continue
+        if abs(x) >= th:
+            new = max(0, min(4, levels[k] + (1 if x > 0.0 else -1)))
+            n += new != levels[k]
+            levels[k], pr[k] = new, 0.0
+    return pr, levels, n
+
+
+def growth_total(pr):
+    """`total_pressure()` (growth.rs:179): `sum()`, from -0.0 in order, of the magnitudes."""
+    s = -0.0
+    for x in pr:
+        s = T32.rnd(s + abs(x))
+    return s
+
+
+def growth_rows():
+    """tests/golden/growth.tsv. A ledger's tokens: its 15 pressures in TraitKind's order, its threshold and its decay rate.
+    Class T: `session`, a run of calls on a ledger and a profile (`i:0` apply_emotion, `i:1` apply_pressure, `i:2` decay,
+    `i:3` apply_growth, which gives its count), gives the ledger, the 15 levels and the total; `pressure_session`, P6-11's
+    growth runs: one amount pushed and decayed each tick, the first tick apply_growth would shift the trait at and the
+    pressure at the end. Class A: `with_params` and the JSON both ways."""
+    m = g.Module("growth")
+    rng = Rng(SEED + 3000)
+    R = T32.rnd
+    kinds = enum_variants("traits/kind", "TraitKind")
+    emos = transcribed_variants("appraisal", "AppraisedEmotion", APPRAISED_EMOTIONS)
+    xs = list(T32.specials()) + edge32("0.1", "3.0", "0.05", "1.0")
+
+    def toks(s):
+        return [T32.tok(x) for x in s[0]] + [T32.tok(s[1]), T32.tok(s[2])]
+
+    def some(lo, hi):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.25 else R(rng.uniform(lo, hi))
+    m.row("GrowthLedger::default", "A", [], toks(growth_default()))
+    for n, x in enumerate(xs):
+        y = xs[(n * 7) % len(xs)]
+        for a, b in ((x, lit32("0.05")), (3.0, x), (x, y)):
+            m.row("GrowthLedger::with_params", "A", [T32.tok(a), T32.tok(b)],
+                  toks(([0.0] * 15, rmax(a, lit32("0.1")), rclamp_or(b, 0.0, 1.0, 0.0))))
+    for e in range(len(emos)):
+        for x in (1.0, R(-0.7), INF, NAN, T32.max):
+            pr = growth_emotion([0.0] * 15, emos[e], x, kinds)
+            m.row("GrowthLedger::session", "T", toks(growth_default()) + [g.i(2)] * 15 + [g.i(0), g.i(e), T32.tok(x)],
+                  toks((pr,) + growth_default()[1:]) + [g.i(2)] * 15 + [T32.tok(growth_total(pr))])
+    for n in range(260):
+        pr, th, rate = growth_default()
+        lv = [rng.int(0, 4) if n % 2 else 2 for _ in range(15)]
+        if n % 3 == 1:
+            th, rate = some(0, 3), some(0, 0.5)
+        if n % 5 == 4:
+            pr = [some(-4, 4) if rng.unit() < 0.6 else 0.0 for _ in range(15)]
+        ins, outs = toks((pr, th, rate)) + [g.i(x) for x in lv], []
+        for _ in range(rng.int(1, 30)):
+            u = rng.unit()
+            if u < 0.5:
+                e, x = rng.int(0, len(emos) - 1), some(-1, 2) if n % 2 else R(rng.uniform(0, 3))
+                pr = growth_emotion(pr, emos[e], x, kinds)
+                ins += [g.i(0), g.i(e), T32.tok(x)]
+            elif u < 0.7:
+                k, x = rng.int(0, 14), some(-4, 4)
+                pr = growth_push(pr, k, x) if math.isfinite(x) else pr
+                ins += [g.i(1), g.i(k), T32.tok(x)]
+            elif u < 0.85:
+                pr = growth_decay(pr, rate)
+                ins.append(g.i(2))
+            else:
+                pr, lv, c = growth_apply(pr, th, lv)
+                ins.append(g.i(3))
+                outs.append(g.i(c))
+        m.row("GrowthLedger::session", "T", ins, outs + toks((pr, th, rate)) + [g.i(x) for x in lv]
+              + [T32.tok(growth_total(pr))])
+    for amount, ticks in (("0.16", 400), ("0.158", 2000), ("0.1579", 4000), ("0.15", 600), ("-0.2", 100)):
+        pr, th, rate = growth_default()
+        first, x = 0, lit32(amount)
+        for k in range(ticks):
+            pr = growth_decay(growth_push(pr, 0, x), rate)
+            if not first and growth_apply(pr, th, [2] * 15)[2]:
+                first = k + 1
+        m.row("GrowthLedger::pressure_session", "T", [T32.tok(x), g.i(ticks)], [g.i(first), T32.tok(pr[0])],
+              "P6-11's growth session on the library")
+
+    def doc(s):
+        f = [json_ref.f32_text(T32.bits(x)) for x in s[0]]
+        return ('{"pressure":[' + ",".join(f) + '],"threshold":' + json_ref.f32_text(T32.bits(s[1])) + ',"decay_rate":'
+                + json_ref.f32_text(T32.bits(s[2])) + "}")
+    docs = [doc(growth_default())]
+    for n in range(60):
+        s = ([some(-4, 4) for _ in range(15)], some(0, 3), some(0, 1))
+        m.row("GrowthLedger::to_json", "A", toks(s), [g.s(doc(s))])
+        docs.append(doc(s))
+    d0 = docs[0]
+    docs += [d0.replace("[0.0,", "["), d0.replace("[0.0,", "[0.0,0.0,"), d0.replace("[0.0,", "[null,"), d0.replace("3.0", "-1"),
+             d0.replace("3.0", "1e39"), d0.replace("3.0", "null"), d0.replace(',"decay_rate":0.05', ""),
+             d0.replace("{", '{"x":1,', 1), re.sub(r"\[.*?\]", "{}", d0, count=1), "[" + d0.split(":", 1)[1].split("]")[0] + "],3,0.5]",
+             "[[],3,0.5]", "{}", "null", ""]
+    for d in docs:
+        try:
+            pr, th, rate = json_struct_value(json_doc(d.encode()), GROWTH_FIELDS)
+            if not isinstance(pr, list) or len(pr) != 15:
+                raise JsonRefused("no array of 15")
+            out = toks(([json_f32(x) for x in pr], json_f32(th), json_f32(rate)))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("GrowthLedger::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── rhythm (M5 part 3) ──
+
+RHYTHM_TAU = 6.283185307179586                  # f64::consts::TAU
+
+
+def rhythm_period(p):
+    """`effective_period` (rhythm.rs:25): None for a NaN or p <= 0, else at least 1."""
+    return None if p != p or p <= 0.0 else rmax(p, 1.0)
+
+
+def ultradian_modulate(r, t):
+    """`UltradianRhythm::modulate(now)` (rhythm.rs:86), r = (period, amplitude, phase offset): the phase in binary64, its
+    sine correctly rounded and narrowed once, then binary32."""
+    R, p = T32.rnd, rhythm_period(r[0])
+    if p is None:
+        return [0.0] * 6
+    wave = R(T64.sin(RHYTHM_TAU * float(t[0]) / p + r[2]))
+    x = R(wave * r[1])
+    if not math.isfinite(x):
+        return [0.0] * 6
+    return mood_set(mood_set([0.0] * 6, 4, x), 1, R(x * lit32("0.6")))
+
+
+def seasonal_modulate(r, t):
+    """`SeasonalRhythm::modulate(now)` (rhythm.rs:159), r = (year length, peak day, sensitivity)."""
+    R, y = T32.rnd, rhythm_period(r[0])
+    if y is None:
+        return [0.0] * 6
+    phase = RHYTHM_TAU * (float(rfc3339_ref.ordinal0(t)) - r[1]) / y
+    if not math.isfinite(phase):
+        return [0.0] * 6
+    s = R(R(R(T64.cos(phase)) * rclamp_or(r[2], 0.0, 1.0, 0.0)) * lit32("0.2"))
+    return mood_set(mood_set([0.0] * 6, 0, s), 4, R(s * 0.5))
+
+
+def biorhythm_modulate(cycles, epoch, t):
+    """`BiorhythmSet::modulate(now)` (rhythm.rs:231), each cycle (period, amplitude, target's index): the milliseconds since
+    the epoch over 1000 as f64; each cycle's wave nudged in, one that is not finite skipped. A pair of times no TimeDelta
+    reaches gives nothing (ADR 009 row 16)."""
+    R, v = T32.rnd, [0.0] * 6
+    try:
+        elapsed = float(rfc3339_ref.sub(t, epoch).num_milliseconds()) / 1000.0
+    except ValueError:
+        return v
+    for period, amp, e in cycles:
+        p = rhythm_period(period)
+        if p is None:
+            continue
+        x = R(R(T64.sin(RHYTHM_TAU * elapsed / p)) * amp)
+        if math.isfinite(x):
+            v = mood_nudge(v, e, x)
+    return v
+
+
+BIORHYTHM = ((82800.0, 0), (100800.0, 3), (118800.0, 4))        # default_biorhythm (rhythm.rs:267): 23, 28 and 33 hours
+
+
+def rhythm_rows():
+    """tests/golden/rhythm.tsv. An ultradian rhythm's tokens: its period `f:`, amplitude `g:` and phase offset `f:`; a
+    seasonal one's: its year and peak day `f:` and its sensitivity `g:`; a cycle's: its period `f:`, amplitude `g:` and
+    target `i:`; a time's: its seconds and nanoseconds. Class C (one correctly rounded sine or cosine, then binary32,
+    0 ulp): each `modulate` over periods, offsets, amplitudes and times of every kind; `series`, P6-06's sessions, the two
+    or three dimensions each call sets; `apply_rhythms`, each rhythm given or not. Class A: the constructors, the default
+    cycles and the JSON both ways."""
+    m = g.Module("rhythm")
+    rng = Rng(SEED + 3100)
+    R, f, h = T32.rnd, T64.tok, T32.tok
+    emos = enum_variants("mood/types", "Emotion")
+    ds = list(T64.specials()) + [60.0, 59.99999999999999, 14400.0, 14400.000000000002, 1e-300, 1e308, 5400.0, 365.25, 10.0, 1e5]
+    fs = list(T32.specials()) + edge32("1.0", "0.15") + [5.0, R(1e38)]
+    u0, s0 = (5400.0, lit32("0.15"), 0.0), (365.25, 172.0, lit32("0.3"))
+
+    def ut(r):
+        return [f(r[0]), h(r[1]), f(r[2])]
+
+    def st(r):
+        return [f(r[0]), f(r[1]), h(r[2])]
+
+    def ct(c):
+        return [f(c[0]), h(c[1]), g.i(c[2])]
+
+    def tt(t):
+        return [g.i(t[0]), g.i(t[1])]
+
+    def vt(v):
+        return [h(x) for x in v]
+    m.row("UltradianRhythm::default", "A", [], ut(u0))
+    m.row("SeasonalRhythm::default", "A", [], st(s0))
+    for x in ds:
+        m.row("UltradianRhythm::with_period", "A", [f(x)], ut((rclamp(x, 60.0, 14400.0),) + u0[1:]))
+    for x in fs:
+        m.row("SeasonalRhythm::with_sensitivity", "A", [h(x)], st(s0[:2] + (rclamp(x, 0.0, 1.0),)))
+    noon = 1782043200                                                                   # 2026-06-21T12:00:00Z
+    times = [(noon, 0), (0, 0), (-1, 999_999_999), (noon, 500_000_000), (rfc3339_ref.MIN_SECS, 0), (rfc3339_ref.MAX_SECS, 0)]
+    times += [(noon + 86400 * d, 0) for d in (0, 1, 193, 194, 365, 366, 1000)]
+    times += [time_instant(rng, -10 ** 10, 10 ** 10) for _ in range(40)]
+    times += [time_instant(rng, rfc3339_ref.MIN_SECS, rfc3339_ref.MAX_SECS) for _ in range(10)]
+    ups = [1.0, 0.5, 60.0, 5400.0, 7200.0, 14400.0, 82800.0]
+
+    def dbl(lo, hi):
+        return ds[rng.int(0, len(ds) - 1)] if rng.unit() < 0.2 else rng.uniform(lo, hi)
+
+    def flt(lo, hi):
+        return fs[rng.int(0, len(fs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(lo, hi))
+    for n in range(700):
+        t = times[n % len(times)]
+        r = u0 if n < len(times) else (ups[n % 7] if n % 3 else dbl(0, 2e4), flt(0, 1), dbl(-7, 7) if n % 2 else 0.0)
+        m.row("UltradianRhythm::modulate", "C", ut(r) + tt(t), vt(ultradian_modulate(r, t)))
+        r = s0 if n < len(times) else (365.25 if n % 3 else dbl(0, 800), dbl(0, 366) if n % 2 else 172.0, flt(0, 1))
+        m.row("SeasonalRhythm::modulate", "C", st(r) + tt(t), vt(seasonal_modulate(r, t)))
+        epoch = times[(n * 5) % len(times)] if n % 4 == 0 else (t[0] - rng.int(0, 10 ** rng.int(1, 9)), rng.int(0, 999_999_999))
+        cs = [(p, lit32("0.1"), e) for p, e in BIORHYTHM] if n % 3 == 0 else [
+            (dbl(0, 2e5), flt(-1, 1), rng.int(0, 5)) for _ in range(rng.int(0, 6))]
+        m.row("BiorhythmSet::modulate", "C", tt(t) + tt(epoch) + [x for c in cs for x in ct(c)],
+              vt(biorhythm_modulate(cs, epoch, t)))
+    far = ((1 << 63) // 60 * 60 - 61, 0)
+    for t, e in ((far, (-far[0], 0)), ((-far[0], 0), far)):
+        c = [(82800.0, lit32("0.1"), 0)]
+        m.row("BiorhythmSet::modulate", "C", tt(t) + tt(e) + ct(c[0]), vt(biorhythm_modulate(c, e, t)),
+              "no TimeDelta between them: nothing (ADR 009 row 16)")
+    birth = 1767225600                                                                  # 2026-01-01T00:00:00Z
+    for which, start, step, n in (("ultradian", noon, 60, 360), ("ultradian", 4117262400, 60, 2880),
+                                  ("seasonal", 1830340800, 86400, 366), ("biorhythm", birth, 3600, 2400)):
+        out = []
+        for k in range(n):
+            t = (start + k * step, 0)
+            v = ultradian_modulate(u0, t) if which == "ultradian" else seasonal_modulate(s0, t) if which == "seasonal" \
+                else biorhythm_modulate([(p, lit32("0.1"), e) for p, e in BIORHYTHM], (birth, 0), t)
+            out += vt([v[e] for e in ((4, 1) if which == "ultradian" else (0, 4) if which == "seasonal" else (0, 3, 4))])
+        m.row("series::" + which, "C", [g.i(start), g.i(step), g.i(n)], out, "P6-06's session on the library")
+    m.row("default_biorhythm", "A", tt((noon, 5)), tt((noon, 5)) + [g.v(3)] + [x for p, e in BIORHYTHM
+                                                                              for x in ct((p, lit32("0.1"), e))])
+    moods = mood_vectors(rng, 40)
+    for n in range(260):
+        v, t, on = moods[n % len(moods)], times[(n * 3) % len(times)], n % 8
+        r, s = (u0, s0) if n % 2 else ((dbl(0, 2e4), flt(0, 2), dbl(-7, 7)), (dbl(0, 800), dbl(0, 366), flt(0, 1)))
+        epoch = (t[0] - rng.int(0, 10 ** 6), 0)
+        deltas = ([ultradian_modulate(r, t)] if on & 1 else []) + ([seasonal_modulate(s, t)] if on & 2 else [])
+        deltas += [biorhythm_modulate([(p, lit32("0.1"), e) for p, e in BIORHYTHM], epoch, t)] if on & 4 else []
+        out = v
+        for d in deltas:
+            for e in range(6):
+                out = mood_nudge(out, e, d[e])
+        m.row("apply_rhythms", "C", vt(v) + tt(t) + [g.i(on)] + ut(r) + st(s) + tt(epoch), vt(out))
+
+    def j64(x):
+        return json_ref.f64_text(T64.bits(x))
+
+    def j32(x):
+        return json_ref.f32_text(T32.bits(x))
+
+    def ju(r):
+        return f'{{"period_secs":{j64(r[0])},"amplitude":{j32(r[1])},"phase_offset":{j64(r[2])}}}'
+
+    def js(r):
+        return f'{{"year_length_days":{j64(r[0])},"peak_day":{j64(r[1])},"sensitivity":{j32(r[2])}}}'
+
+    def jc(c):
+        return f'{{"period_secs":{j64(c[0])},"amplitude":{j32(c[1])},"target":"{emos[c[2]]}"}}'
+
+    def jb(cs, e):
+        return '{"cycles":[' + ",".join(jc(c) for c in cs) + '],"epoch":"' + rfc3339_ref.write(*e) + '"}'
+
+    def jf64(x):
+        if not (isinstance(x, tuple) and x[0] == "num"):
+            raise JsonRefused("no number")
+        return T64.from_bits(nearest_bits(x[1], 64))
+
+    def cycle(v):
+        p, a, e = json_struct_value(v, ["period_secs", "amplitude", "target"])
+        return jf64(p), json_f32(a), json_unit(e, emos)
+
+    def bio(v):
+        cs, e = json_struct_value(v, ["cycles", "epoch"])
+        if not isinstance(cs, list) or not isinstance(e, str):
+            raise JsonRefused("a field of another type")
+        cs, t = [cycle(c) for c in cs], rfc3339_ref.read(e)
+        if isinstance(t, rfc3339_ref.ParseError):
+            raise JsonRefused("no time")
+        return tt(t) + [g.v(len(cs))] + [x for c in cs for x in ct(c)]
+
+    def read(fn, d, parse):
+        try:
+            out = parse(json_doc(d.encode()))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+
+    def three(names, kinds):
+        return lambda v: [(f(jf64(x)) if k == "f" else h(json_f32(x))) for k, x in zip(kinds, json_struct_value(v, names))]
+    ru = three(["period_secs", "amplitude", "phase_offset"], "fgf")
+    rse = three(["year_length_days", "peak_day", "sensitivity"], "ffg")
+    for n in range(70):
+        r = u0 if n == 0 else (dbl(0, 2e4), flt(0, 1), dbl(-7, 7))
+        s = s0 if n == 0 else (dbl(0, 800), dbl(0, 366), flt(0, 1))
+        c = (dbl(0, 2e5), flt(-1, 1), n % 6)
+        for fn, toks, d, rd in (("UltradianRhythm", ut(r), ju(r), ru), ("SeasonalRhythm", st(s), js(s), rse),
+                                ("BiorhythmCycle", ct(c), jc(c), lambda v: ct(cycle(v)))):
+            m.row(fn + "::to_json", "A", toks, [g.s(d)])
+            read(fn + "::from_json", d, rd)
+    for fn, d, rd, other in (("UltradianRhythm", ju(u0), ru, '[1,2,3]'), ("SeasonalRhythm", js(s0), rse, '[1,2,3]'),
+                             ("BiorhythmCycle", jc((82800.0, lit32("0.1"), 0)), lambda v: ct(cycle(v)), '[1,2,"Trust"]')):
+        first = d[2:d.index('"', 2)]
+        for x in (other, other.replace("[1,", "["), d.replace("{", '{"x":[0],', 1), d.replace(first, "y"), "{}", "null", "",
+                  re.sub(r":[0-9.]+", ":1e400", d, count=1), re.sub(r":[0-9.]+", ":1e39", d),
+                  re.sub(r":[0-9.]+", ':"1"', d, count=1), re.sub(r":[0-9.]+", ":7", d)):
+            read(fn + "::from_json", x, rd)
+    read("BiorhythmCycle::from_json", jc((1.0, 0.5, 0)).replace("Joy", "joy"), lambda v: ct(cycle(v)))
+    for n in range(40):
+        cs, e = [(dbl(0, 2e5), flt(-1, 1), rng.int(0, 5)) for _ in range(n % 7)], times[n % len(times)]
+        d = jb(cs, e)
+        m.row("BiorhythmSet::to_json", "A", tt(e) + [x for c in cs for x in ct(c)], [g.s(d)])
+        read("BiorhythmSet::from_json", d, bio)
+    b0 = jb([(1.0, 0.5, 0)], (noon, 0))
+    for x in (b0.replace("2026-06-21T12:00:00Z", "2026-06-21 14:00:00.5+02:00"), b0.replace("2026-06-21T12:00:00Z", "noon"),
+              re.sub(r'"epoch":".*?"', '"epoch":1', b0), b0.replace("Joy", "Joyous"), re.sub(r'"cycles":\[.*?\]', '"cycles":null', b0),
+              '[[],"2026-06-21T12:00:00Z"]', '[[]]', '{"cycles":[]}', "{}", "null", ""):
+        read("BiorhythmSet::from_json", x, bio)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -6722,7 +7102,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
            ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows),
            ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
-           ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows)]
+           ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows),
+           ("growth", growth_rows), ("rhythm", rhythm_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

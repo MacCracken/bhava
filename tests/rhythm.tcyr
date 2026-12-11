@@ -1,0 +1,399 @@
+# bhava — src/rhythm.cyr: Rust 2.1.0's rhythm tests, ported (M5 part 3)
+# Stdlib auto-included via cyrius.cyml
+#
+# rhythm.rs's unit tests and its doc example. tests/golden/rhythm.tsv holds each wave over every kind of period, offset,
+# amplitude and time, and the drift study's sessions (P6-06); the last group checks what only the port has.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _rh_hdr[3];
+var _rh_buf: u8[1024];
+
+# Rust's fixed_time(), 2026-06-21T12:00:00Z, and `secs` seconds on.
+fn _rh_time(t: *BhvTime, secs): i64 {
+    return bhv_time_new(t, 1782043200 + secs, 0);
+}
+
+# 1 when |a - b| < tol.
+fn _rh_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when |a - b| < f64::EPSILON, here for f64 fields.
+fn _rh_same(a: f64, b: f64): i64 {
+    var d: f64 = a - b;
+    var ad: f64 = _bhv64_abs(d);
+    if (ad < BHV64_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# How many of the six deltas are finite and in [-1, 1].
+fn _rh_bounded(v: *BhvMoodVector): i64 {
+    var f: *f32 = v;
+    var lo: f32 = f32_from(-1.0);
+    var hi: f32 = f32_from(1.0);
+    var n = 0;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = f[k];
+        if (x >= lo && x <= hi) { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# 1 when the vector's intensity is below f32::EPSILON.
+fn _rh_neutral(v: *BhvMoodVector): i64 {
+    var x: f32 = bhv_mood_vector_intensity(v);
+    if (x < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# rust src/rhythm.rs: test_ultradian_default, test_ultradian_modulate_bounded, test_ultradian_varies_over_time
+# rust src/rhythm.rs: test_ultradian_with_period_clamps, test_ultradian_phase_offset, test_ultradian_zero_period_safe
+# rust src/rhythm.rs: test_ultradian_negative_period_safe, test_ultradian_tiny_period_finite, test_serde_ultradian
+fn ultradian(): i64 {
+    test_group("rhythm: test_ultradian_*, test_serde_ultradian");
+    var r: BhvUltradianRhythm;
+    var q: BhvUltradianRhythm;
+    var v: BhvMoodVector;
+    var w: BhvMoodVector;
+    var t: BhvTime;
+    var u: BhvTime;
+    bhv_ultradian_rhythm_new(&r);
+    var p: f64 = r.period_secs;
+    var a: f32 = r.amplitude;
+    assert_eq(_rh_same(p, 5400.0) + _rh_near(a, f32_from(0.15), BHV_CORE_EPSILON), 2, "new: 90 minutes, 0.15");
+    _rh_time(&t, 0);
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    assert_eq(_rh_bounded(&v), 6, "each delta within 1");
+    bhv_time_new(&t, 1767225600 + 1350, 0);
+    bhv_time_new(&u, 1767225600 + 4050, 0);
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    bhv_ultradian_rhythm_modulate(&w, &r, &u);
+    var x: f32 = v.interest;
+    var y: f32 = w.interest;
+    assert_eq(_rh_near(x, y, f32_from(0.1)), 0, "a quarter and three quarters in: far apart");
+    var ten: f64 = 10.0;
+    var much: f64 = 100000.0;
+    bhv_ultradian_rhythm_with_period(&q, ten);
+    p = q.period_secs;
+    var ok = _rh_same(p, 60.0);
+    bhv_ultradian_rhythm_with_period(&q, much);
+    p = q.period_secs;
+    assert_eq(ok + _rh_same(p, 14400.0), 2, "periods clamped to a minute and four hours");
+    bhv_ultradian_rhythm_new(&q);
+    q.phase_offset = BHV64_CORE_TAU / 2.0;
+    _rh_time(&t, 0);
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    bhv_ultradian_rhythm_modulate(&w, &q, &t);
+    x = v.interest;
+    y = w.interest;
+    assert_eq(_rh_near(x, -y, f32_from(0.01)), 1, "half a cycle on: the opposite");
+    r.period_secs = 0.0;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    ok = _rh_neutral(&v);
+    r.period_secs = -100.0;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    assert_eq(ok + _rh_neutral(&v), 2, "a period of 0 or below: neutral");
+    var big: f64 = 1000000000000000.0;
+    r.period_secs = 1.0 / big / big;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    ok = _rh_bounded(&v);
+    var nan: f64 = _bhv64_nan();
+    r.period_secs = nan;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    ok = ok * 10 + _rh_neutral(&v);
+    r.period_secs = 5400.0;
+    r.phase_offset = BHV64_CORE_INFINITY;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    ok = ok * 10 + _rh_neutral(&v);
+    r.phase_offset = 0.0;
+    var fnan: f32 = _bhv_nan();
+    r.amplitude = fnan;
+    bhv_ultradian_rhythm_modulate(&v, &r, &t);
+    assert_eq(ok * 10 + _rh_neutral(&v), 6111, "a tiny period: bounded; a NaN or infinite field: neutral");
+    bhv_ultradian_rhythm_new(&r);
+    var sb = bhv_sb_on(&_rh_hdr, &_rh_buf, 1024);
+    var n = bhv_ultradian_rhythm_to_json(sb, &r);
+    var k, e = bhv_ultradian_rhythm_from_json(&_rh_buf, n, &q);
+    p = q.period_secs;
+    assert_eq(is_ok(k) + _rh_same(p, 5400.0), 2, "serde: the period back");
+    return 0;
+}
+
+# rust src/rhythm.rs: test_seasonal_default, test_seasonal_modulate_bounded, test_seasonal_peak_day
+# rust src/rhythm.rs: test_seasonal_zero_sensitivity, test_seasonal_sensitivity_clamps, test_seasonal_zero_year_safe
+# rust src/rhythm.rs: test_seasonal_non_finite_guards, test_serde_seasonal
+fn seasonal(): i64 {
+    test_group("rhythm: test_seasonal_*, test_serde_seasonal");
+    var one: f32 = f32_from(1.0);
+    var r: BhvSeasonalRhythm;
+    var q: BhvSeasonalRhythm;
+    var v: BhvMoodVector;
+    var w: BhvMoodVector;
+    var t: BhvTime;
+    _rh_time(&t, 0);
+    bhv_seasonal_rhythm_new(&r);
+    var s: f32 = r.sensitivity;
+    assert_eq(_rh_near(s, f32_from(0.3), BHV_CORE_EPSILON), 1, "new: a sensitivity of 0.3");
+    bhv_seasonal_rhythm_with_sensitivity(&r, one);
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    assert_eq(_rh_bounded(&v), 6, "each delta within 1");
+    _rh_time(&t, 86400);
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    _rh_time(&t, 183 * 86400);
+    bhv_seasonal_rhythm_modulate(&w, &r, &t);
+    var x: f32 = v.joy;
+    var y: f32 = w.joy;
+    assert_eq(x > y, 1, "22 June above 21 December");
+    _rh_time(&t, 0);
+    bhv_seasonal_rhythm_with_sensitivity(&r, f32_from(0.0));
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    assert_eq(_rh_neutral(&v), 1, "a sensitivity of 0: nothing");
+    bhv_seasonal_rhythm_with_sensitivity(&r, f32_from(5.0));
+    s = r.sensitivity;
+    var ok = _rh_near(s, one, BHV_CORE_EPSILON);
+    bhv_seasonal_rhythm_with_sensitivity(&r, f32_from(-1.0));
+    s = r.sensitivity;
+    assert_eq(ok + _rh_near(s, f32_from(0.0), BHV_CORE_EPSILON), 2, "sensitivities clamped to 0 and 1");
+    bhv_seasonal_rhythm_new(&r);
+    r.year_length_days = 0.0;
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    assert_eq(_rh_neutral(&v), 1, "a year of 0 days: neutral");
+    # A peak day so far off that its phase is past binary64's range.
+    var big: f64 = BHV64_CORE_MAX;
+    bhv_seasonal_rhythm_with_sensitivity(&r, one);
+    r.peak_day = big;
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    ok = _rh_neutral(&v);
+    bhv_seasonal_rhythm_with_sensitivity(&r, one);
+    r.year_length_days = 1.0 / big;
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    ok = ok * 10 + _rh_bounded(&v);
+    var nan: f64 = _bhv64_nan();
+    r.year_length_days = nan;
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    ok = ok * 10 + _rh_neutral(&v);
+    bhv_seasonal_rhythm_new(&r);
+    var fnan: f32 = _bhv_nan();
+    r.sensitivity = fnan;
+    bhv_seasonal_rhythm_modulate(&v, &r, &t);
+    assert_eq(ok * 10 + _rh_bounded(&v), 1616, "a huge peak day, a tiny or NaN year, a NaN sensitivity: all finite");
+    bhv_seasonal_rhythm_new(&r);
+    var sb = bhv_sb_on(&_rh_hdr, &_rh_buf, 1024);
+    var n = bhv_seasonal_rhythm_to_json(sb, &r);
+    var k, e = bhv_seasonal_rhythm_from_json(&_rh_buf, n, &q);
+    s = q.sensitivity;
+    assert_eq(is_ok(k) + _rh_near(s, f32_from(0.3), BHV_CORE_EPSILON), 2, "serde: the sensitivity back");
+    return 0;
+}
+
+# Adds a cycle of the period, amplitude and target. Its code.
+fn _rh_add(b: *BhvBiorhythmSet, period: f64, amplitude: f32, target): i64 {
+    var c: BhvBiorhythmCycle;
+    bhv_biorhythm_cycle_new(&c, period, amplitude, target);
+    return bhv_biorhythm_set_add_cycle(b, &c);
+}
+
+# rust src/rhythm.rs: test_biorhythm_default, test_biorhythm_modulate_bounded, test_biorhythm_epoch_matters
+# rust src/rhythm.rs: test_biorhythm_at_epoch_zero, test_biorhythm_empty, test_biorhythm_add_cycle
+# rust src/rhythm.rs: test_biorhythm_zero_period_skipped, test_biorhythm_tiny_period_finite, test_serde_biorhythm
+fn biorhythm(): i64 {
+    test_group("rhythm: test_biorhythm_*, test_serde_biorhythm");
+    var b: BhvBiorhythmSet;
+    var b2: BhvBiorhythmSet;
+    var v: BhvMoodVector;
+    var w: BhvMoodVector;
+    var t: BhvTime;
+    var u: BhvTime;
+    _rh_time(&t, 0);
+    bhv_default_biorhythm(&b, &t);
+    assert_eq(bhv_biorhythm_set_cycle_count(&b), 3, "the default: three cycles");
+    _rh_time(&u, 12 * 3600);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    assert_eq(_rh_bounded(&v), 6, "each delta within 1");
+    _rh_time(&u, 5 * 3600);
+    bhv_default_biorhythm(&b2, &u);
+    _rh_time(&u, 10 * 3600);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    bhv_biorhythm_set_modulate(&w, &b2, &u);
+    bhv_biorhythm_set_drop(&b2);
+    var x: f32 = v.joy;
+    var y: f32 = w.joy;
+    assert_eq(_rh_near(x, y, f32_from(0.001)), 0, "born five hours apart: not alike");
+    bhv_biorhythm_set_modulate(&v, &b, &t);
+    var m: f32 = bhv_mood_vector_intensity(&v);
+    assert_eq(m < f32_from(0.01), 1, "at the epoch: nothing yet");
+    var sb = bhv_sb_on(&_rh_hdr, &_rh_buf, 1024);
+    var n = bhv_biorhythm_set_to_json(sb, &b);
+    var k, e = bhv_biorhythm_set_from_json(&_rh_buf, n, &b2);
+    assert_eq(is_ok(k) + bhv_biorhythm_set_cycle_count(&b2), 4, "serde: three cycles back");
+    bhv_biorhythm_set_drop(&b2);
+    bhv_biorhythm_set_drop(&b);
+    bhv_biorhythm_set_new(&b, &t);
+    _rh_time(&u, 3600);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    assert_eq(bhv_biorhythm_set_cycle_count(&b) * 10 + _rh_neutral(&v), 1, "no cycle: neutral");
+    var hour: f64 = 3600.0;
+    _rh_add(&b, hour, f32_from(0.2), BHV_EMOTION_FRUSTRATION);
+    _rh_time(&u, 900);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    x = v.frustration;
+    assert_eq(bhv_biorhythm_set_cycle_count(&b) + (x > f32_from(0.1)), 2, "a cycle added: its crest in frustration");
+    bhv_biorhythm_set_drop(&b);
+    var none: f64 = 0.0;
+    _rh_add(&b, none, f32_from(0.5), BHV_EMOTION_JOY);
+    _rh_time(&u, 3600);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    assert_eq(_rh_neutral(&v), 1, "a period of 0: skipped");
+    bhv_biorhythm_set_drop(&b);
+    var tiny: f64 = 1.0 / BHV64_CORE_MAX;
+    var nan: f64 = _bhv64_nan();
+    var fnan: f32 = _bhv_nan();
+    _rh_add(&b, tiny, f32_from(0.5), BHV_EMOTION_JOY);
+    _rh_add(&b, nan, f32_from(0.5), BHV_EMOTION_TRUST);
+    _rh_add(&b, hour, fnan, BHV_EMOTION_INTEREST);
+    _rh_time(&u, 3 * 3600);
+    bhv_biorhythm_set_modulate(&v, &b, &u);
+    x = v.trust;
+    y = v.interest;
+    var zero: f32 = f32_from(0.0);
+    assert_eq(_rh_bounded(&v) * 10 + (x == zero) + (y == zero), 62, "a tiny period bounded, a NaN one skipped");
+    bhv_biorhythm_set_drop(&b);
+    return 0;
+}
+
+# rust src/rhythm.rs: test_apply_rhythms_all, test_apply_rhythms_none
+# rust src/rhythm.rs: doc apply_rhythms
+fn together(): i64 {
+    test_group("rhythm: test_apply_rhythms_*, doc apply_rhythms");
+    var u: BhvUltradianRhythm;
+    var s: BhvSeasonalRhythm;
+    var b: BhvBiorhythmSet;
+    var mood: BhvMoodVector;
+    var t: BhvTime;
+    _rh_time(&t, 0);
+    bhv_ultradian_rhythm_new(&u);
+    bhv_seasonal_rhythm_new(&s);
+    bhv_default_biorhythm(&b, &t);
+    bhv_mood_vector_neutral(&mood);
+    _rh_time(&t, 6 * 3600);
+    bhv_apply_rhythms(&mood, &t, &u, &s, &b);
+    assert_eq(_rh_neutral(&mood), 0, "all three: the mood moves");
+    bhv_biorhythm_set_drop(&b);
+    bhv_mood_vector_neutral(&mood);
+    bhv_apply_rhythms(&mood, &t, 0, 0, 0);
+    assert_eq(_rh_neutral(&mood), 1, "none: it does not");
+    # Each tick starts from the underlying mood, never from the last tick's result.
+    var under: BhvMoodVector;
+    bhv_mood_vector_neutral(&under);
+    bhv_time_now(&t);
+    var first: BhvMoodVector;
+    var k = 0;
+    while (k < 2) {
+        _bhv_copy_bytes(&mood, &under, sizeof(BhvMoodVector));
+        bhv_apply_rhythms(&mood, &t, &u, 0, 0);
+        if (k == 0) { _bhv_copy_bytes(&first, &mood, sizeof(BhvMoodVector)); }
+        k = k + 1;
+    }
+    var x: f32 = first.interest;
+    var y: f32 = mood.interest;
+    assert_eq((x == y) + (_rh_bounded(&mood) == 6), 2, "on a fresh copy each tick: the same at the same time");
+    return 0;
+}
+
+# Cyrius: a cycle whose target is no emotion; a cycle's index out of range; a clone; and each allocation failing in
+# turn, which keeps no block.
+fn owned(): i64 {
+    test_group("rhythm: odd targets, failed allocations");
+    var b: BhvBiorhythmSet;
+    var c: BhvBiorhythmSet;
+    var t: BhvTime;
+    _rh_time(&t, 0);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    bhv_default_biorhythm(&b, &t);
+    var hour: f64 = 3600.0;
+    var tenth: f32 = f32_from(0.1);
+    var ok = _rh_add(&b, hour, tenth, 6) + _rh_add(&b, hour, tenth, 0 - 1);
+    var none = (bhv_biorhythm_set_cycle(&b, 3) == 0) + (bhv_biorhythm_set_cycle(&b, 0 - 1) == 0);
+    assert_eq(ok * 100 + bhv_biorhythm_set_cycle_count(&b) * 10 + none, 32, "no such emotion: not added");
+    var sb = bhv_sb_on(&_rh_hdr, &_rh_buf, 1024);
+    var n = bhv_biorhythm_set_to_json(sb, &b);
+    _bhv_alloc_fail_at(1, 1);
+    var e = bhv_default_biorhythm(&c, &t) + bhv_biorhythm_set_clone(&c, &b);
+    var k, v = bhv_biorhythm_set_from_json(&_rh_buf, n, &c);
+    bhv_biorhythm_set_new(&c, &t);
+    e = e + _rh_add(&c, hour, tenth, 0);
+    _bhv_alloc_disarm();
+    assert_eq(e + v, 4 * BHV_ERR_OUT_OF_MEMORY, "no memory: each says so");
+    e = bhv_biorhythm_set_clone(&c, &b);
+    assert_eq(e * 10 + bhv_biorhythm_set_cycle_count(&c), 3, "and a clone once there is");
+    bhv_biorhythm_set_drop(&c);
+    bhv_biorhythm_set_drop(&b);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    ultradian();
+    seasonal();
+    biorhythm();
+    together();
+    owned();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

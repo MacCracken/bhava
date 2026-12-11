@@ -547,3 +547,62 @@ fn _bhv_regulated_mood_expressed_at(p): *BhvMoodVector {
 fn _bhv_regulated_mood_strategies_at(p): *BhvArray {
     return p + 2 * sizeof(BhvMoodVector);
 }
+
+# BhvGrowthLedger: 68 bytes in the f32 tier.
+
+# The address of record i of a strided BhvGrowthLedger array at base.
+#must_use
+#pure
+fn _bhv_growth_ledger_at(base, i): *BhvGrowthLedger {
+    return base + i * sizeof(BhvGrowthLedger);
+}
+
+# BhvUltradianRhythm: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvUltradianRhythm array at base.
+#must_use
+#pure
+fn _bhv_ultradian_rhythm_at(base, i): *BhvUltradianRhythm {
+    return base + i * sizeof(BhvUltradianRhythm);
+}
+
+# BhvSeasonalRhythm: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSeasonalRhythm array at base.
+#must_use
+#pure
+fn _bhv_seasonal_rhythm_at(base, i): *BhvSeasonalRhythm {
+    return base + i * sizeof(BhvSeasonalRhythm);
+}
+
+# BhvBiorhythmCycle: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBiorhythmCycle array at base.
+#must_use
+#pure
+fn _bhv_biorhythm_cycle_at(base, i): *BhvBiorhythmCycle {
+    return base + i * sizeof(BhvBiorhythmCycle);
+}
+
+# BhvBiorhythmSet: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBiorhythmSet array at base.
+#must_use
+#pure
+fn _bhv_biorhythm_set_at(base, i): *BhvBiorhythmSet {
+    return base + i * sizeof(BhvBiorhythmSet);
+}
+
+# The address of `cycles` (BhvArray) in the BhvBiorhythmSet at p.
+#must_use
+#pure
+fn _bhv_biorhythm_set_cycles_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `epoch` (BhvTime) in the BhvBiorhythmSet at p.
+#must_use
+#pure
+fn _bhv_biorhythm_set_epoch_at(p): *BhvTime {
+    return p + sizeof(BhvArray);
+}

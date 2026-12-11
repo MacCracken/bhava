@@ -1,0 +1,258 @@
+# growth.cyr — 2.1.0's growth.rs (M5 part 3): how experience changes a personality. Each appraised emotion presses some
+# traits up or down; the pressure fades, and where enough of it gathers the trait moves one level. The f32 tier's
+# module; scripts/gen_f64.py writes the f64 twin.
+
+# Rust's GrowthLedger (growth.rs:22): the pressure on each trait, in TraitKind's order (above 0 presses it higher), how
+# much shifts a trait one level, and the share of a pressure that fades each tick. Read a pressure with
+# bhv_growth_ledger_get_pressure: 2.1.0 keeps them private.
+struct BhvGrowthLedger {
+    formality: f32;
+    humor: f32;
+    verbosity: f32;
+    directness: f32;
+    warmth: f32;
+    empathy: f32;
+    patience: f32;
+    confidence: f32;
+    creativity: f32;
+    risk_tolerance: f32;
+    curiosity: f32;
+    skepticism: f32;
+    autonomy: f32;
+    pedagogy: f32;
+    precision: f32;
+    threshold: f32;
+    decay_rate: f32;
+}
+
+# Rust's `GrowthLedger::default()` (growth.rs:36): no pressure, a threshold of 3.0, a decay rate of 0.05. Returns 0.
+fn bhv_growth_ledger_default(out: *BhvGrowthLedger): i64 {
+    var p: *f32 = out;
+    var zero: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        p[k] = zero;
+        k = k + 1;
+    }
+    out.threshold = f32_from(3.0);
+    out.decay_rate = f32_from(0.05);
+    return 0;
+}
+
+# Rust's `GrowthLedger::new()` (growth.rs:49): the default. Returns 0.
+fn bhv_growth_ledger_new(out: *BhvGrowthLedger): i64 {
+    return bhv_growth_ledger_default(out);
+}
+
+# Rust's `GrowthLedger::with_params(threshold, decay_rate)` (growth.rs:55): the threshold at least 0.1 (a NaN 0.1), the
+# rate clamped to [0, 1] (a NaN 0.0). Returns 0.
+fn bhv_growth_ledger_with_params(out: *BhvGrowthLedger, threshold: f32, decay_rate: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    bhv_growth_ledger_default(out);
+    out.threshold = _bhv_max(threshold, BHV_GROWTH_MIN_THRESHOLD);
+    out.decay_rate = _bhv_clamp_or(decay_rate, zero, f32_from(1.0), zero);
+    return 0;
+}
+
+# Adds weight times x to the pressure on trait `kind`. Returns 0.
+fn _bhv_growth_press(g: *BhvGrowthLedger, kind, weight: f32, x: f32): i64 {
+    var p: *f32 = g;
+    var cur: f32 = p[kind];
+    p[kind] = cur + weight * x;
+    return 0;
+}
+
+# Rust's `g.apply_emotion(emotion, intensity)` (growth.rs:76): what a BHV_APPRAISED_EMOTION_* of that intensity presses,
+# each by its weight. Relief, Disappointment and no member press nothing, nor does an intensity that is not finite.
+# Returns 0.
+fn bhv_growth_ledger_apply_emotion(g: *BhvGrowthLedger, emotion, intensity: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_emotion", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv_is_finite(intensity) == 0) { return 0; }
+    match emotion {
+        BHV_APPRAISED_EMOTION_PRIDE => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_CONFIDENCE, f32_from(0.5), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_AUTONOMY, f32_from(0.3), intensity);
+        }
+        BHV_APPRAISED_EMOTION_SHAME => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_CONFIDENCE, f32_from(-0.5), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_DIRECTNESS, f32_from(-0.3), intensity);
+        }
+        BHV_APPRAISED_EMOTION_GRATITUDE => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_WARMTH, f32_from(0.4), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_EMPATHY, f32_from(0.3), intensity);
+        }
+        BHV_APPRAISED_EMOTION_ANGER => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_DIRECTNESS, f32_from(0.4), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_PATIENCE, f32_from(-0.4), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_SKEPTICISM, f32_from(0.2), intensity);
+        }
+        BHV_APPRAISED_EMOTION_JOY => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_WARMTH, f32_from(0.3), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_HUMOR, f32_from(0.2), intensity);
+        }
+        BHV_APPRAISED_EMOTION_DISTRESS => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_PATIENCE, f32_from(-0.2), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_RISK_TOLERANCE, f32_from(-0.2), intensity);
+        }
+        BHV_APPRAISED_EMOTION_HOPE => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_RISK_TOLERANCE, f32_from(0.2), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_CURIOSITY, f32_from(0.2), intensity);
+        }
+        BHV_APPRAISED_EMOTION_FEAR => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_RISK_TOLERANCE, f32_from(-0.4), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_CONFIDENCE, f32_from(-0.3), intensity);
+        }
+        BHV_APPRAISED_EMOTION_ADMIRATION => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_EMPATHY, f32_from(0.3), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_CURIOSITY, f32_from(0.2), intensity);
+        }
+        BHV_APPRAISED_EMOTION_REPROACH => {
+            _bhv_growth_press(g, BHV_TRAIT_KIND_SKEPTICISM, f32_from(0.3), intensity);
+            _bhv_growth_press(g, BHV_TRAIT_KIND_WARMTH, f32_from(-0.2), intensity);
+        }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Rust's `g.apply_pressure(kind, amount)` (growth.rs:121): the amount added to the pressure on the trait; one that
+# is not finite, or a kind that is no member, changes nothing. Returns 0.
+fn bhv_growth_ledger_apply_pressure(g: *BhvGrowthLedger, kind, amount: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_pressure", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return 0; }
+    if (_bhv_is_finite(amount) == 0) { return 0; }
+    var p: *f32 = g;
+    var cur: f32 = p[kind];
+    p[kind] = cur + amount;
+    return 0;
+}
+
+# Rust's `g.get_pressure(kind)` (growth.rs:130); 0.0 for a kind that is no member. Returns the bits.
+#must_use
+fn bhv_growth_ledger_get_pressure(g: *BhvGrowthLedger, kind): i64 {  # f32
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return f32_from(0.0); }
+    var p: *f32 = g;
+    var x: f32 = p[kind];
+    return x;
+}
+
+# Rust's `g.decay()` (growth.rs:136), one tick: every pressure less the decay rate's share of it (the rate clamped to
+# [0, 1], a NaN no decay). Returns 0.
+fn bhv_growth_ledger_decay(g: *BhvGrowthLedger): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var rate: f32 = g.decay_rate;
+    var r: f32 = _bhv_clamp_or(rate, zero, one, zero);
+    var keep: f32 = one - r;
+    var p: *f32 = g;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = p[k];
+        p[k] = x * keep;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `g.apply_growth(&mut profile)` (growth.rs:150): each trait whose pressure is at least the threshold (itself at
+# least 0.1) either way moves one level that way, unless it is at the end already, and its pressure is back at 0.
+# Returns how many traits changed.
+fn bhv_growth_ledger_apply_growth(g: *BhvGrowthLedger, profile: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_growth", 12);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var raw: f32 = g.threshold;
+    var threshold: f32 = _bhv_max(raw, BHV_GROWTH_MIN_THRESHOLD);
+    var p: *f32 = g;
+    var changed = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = p[k];
+        var ax: f32 = _bhv_abs(x);
+        # No pressure has no direction; a NaN is at least nothing.
+        if (x != zero && ax >= threshold) {
+            var was = bhv_personality_profile_get_trait(profile, k);
+            var level = was - 1;
+            if (x > zero) { level = was + 1; }
+            if (level >= BHV_TRAIT_LEVEL_LOWEST && level <= BHV_TRAIT_LEVEL_HIGHEST) {
+                bhv_personality_profile_set_trait(profile, k, level);
+                changed = changed + 1;
+            }
+            p[k] = zero;
+        }
+        k = k + 1;
+    }
+    return changed;
+}
+
+# Rust's `g.total_pressure()` (growth.rs:179): the pressures' magnitudes summed in order, from the -0.0 that `sum`
+# starts at. Returns the bits.
+#must_use
+fn bhv_growth_ledger_total_pressure(g: *BhvGrowthLedger): i64 {  # f32
+    var p: *f32 = g;
+    var zero: f32 = f32_from(0.0);
+    var s: f32 = -zero;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var x: f32 = p[k];
+        var ax: f32 = _bhv_abs(x);
+        s = s + ax;
+        k = k + 1;
+    }
+    return s;
+}
+
+# Rust's `serde_json::to_string(&g)`: `{"pressure":[…],"threshold":3.0,"decay_rate":0.05}`, the 15 pressures in
+# TraitKind's order, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_growth_ledger_to_json(sb, g: *BhvGrowthLedger): i64 {
+    var p: *f32 = g;
+    var t: f32 = g.threshold;
+    var d: f32 = g.decay_rate;
+    var w = _bhv_sb_fit(sb, "{\"pressure\":", 12);
+    w = w + _bhv_jw_nums(sb, p, BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    w = w + _bhv_sb_fit(sb, ",\"threshold\":", 13);
+    w = w + _bhv_jw_num(sb, t);
+    w = w + _bhv_sb_fit(sb, ",\"decay_rate\":", 14);
+    w = w + _bhv_jw_num(sb, d);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A GrowthLedger node as serde's derive reads it: `pressure` an array of exactly 15 numbers, every field required, the
+# numbers as they are. Into *out: 1, or 0 with *out partly written.
+fn _bhv_jr_growth_ledger(doc, v, out: *BhvGrowthLedger): i64 {
+    var slots[24];
+    var xb: f32[2];
+    var p: *f32 = out;
+    if (_bhv_jr_struct(v, "pressure\0threshold\0decay_rate\0", 3, &slots) == 0) { return 0; }
+    if (_bhv_jr_nums(doc, load64(&slots), p, BHV_TRAITS_KIND_TRAIT_KIND_COUNT) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &xb) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb + sizeof(f32)) == 0) { return 0; }
+    out.threshold = xb[0];
+    out.decay_rate = xb[1];
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<GrowthLedger>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_growth_ledger_from_json(text, len, out: *BhvGrowthLedger): Result {
+    var doc[_BHV_JSON_DOC];
+    var t: BhvGrowthLedger;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_growth_ledger(&doc, _bhv_json_root(&doc), &t) == 0) { e = BHV_ERR_DESERIALIZE; }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    _bhv_copy_bytes(out, &t, sizeof(BhvGrowthLedger));
+    return Ok(0);
+}

@@ -146,6 +146,8 @@ modules = [
     "src/stress.cyr",
     "src/regulation_shared.cyr",
     "src/regulation.cyr",
+    "src/growth.cyr",
+    "src/rhythm.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

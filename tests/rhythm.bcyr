@@ -1,0 +1,98 @@
+# bhava — the rhythm benchmarks: the twins of 2.1.0's `rhythm` group (benches/benchmarks.rs:660)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its four, at a fixed time where criterion takes the wall clock's once. They hold one, one, three and five
+# correctly rounded sines and cosines (ADR 010), where 2.1.0 calls glibc's. The ultradian one's argument is large,
+# the Unix time's phase, and takes 656 ns (P7-05.03), most of its bench; the others' take 78 and 84 (P7-05.06, .04),
+# about half of theirs.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _yb_sink = 0;
+
+# Times n calls of `which` (0 ultradian, 1 seasonal, 2 biorhythm, 3 all three) and reports them as `name`.
+fn bench_rhythm(name, which, n: i64): i64 {
+    var u: BhvUltradianRhythm;
+    var s: BhvSeasonalRhythm;
+    var b: BhvBiorhythmSet;
+    var v: BhvMoodVector;
+    var now: BhvTime;
+    var epoch: BhvTime;
+    bhv_time_new(&now, 1781000000, 123456789);
+    bhv_time_new(&epoch, 1781000000 - 360000, 123456789);
+    bhv_ultradian_rhythm_new(&u);
+    bhv_seasonal_rhythm_new(&s);
+    _yb_sink = bhv_default_biorhythm(&b, &epoch);
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) { _yb_sink = bhv_ultradian_rhythm_modulate(&v, &u, &now); }
+        if (which == 1) { _yb_sink = bhv_seasonal_rhythm_modulate(&v, &s, &now); }
+        if (which == 2) { _yb_sink = bhv_biorhythm_set_modulate(&v, &b, &now); }
+        if (which == 3) {
+            bhv_mood_vector_neutral(&v);
+            _yb_sink = bhv_apply_rhythms(&v, &now, &u, &s, &b);
+        }
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    bhv_biorhythm_set_drop(&b);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_rhythm("rhythm/ultradian_modulate", 0, 300000);
+    bench_rhythm("rhythm/seasonal_modulate", 1, 300000);
+    bench_rhythm("rhythm/biorhythm_modulate", 2, 300000);
+    bench_rhythm("rhythm/apply_all_rhythms", 3, 200000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

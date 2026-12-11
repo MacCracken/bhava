@@ -106,7 +106,8 @@ by the harness's rule (tests/ulp.cyr): identical bits; else a NaN against a NaN 
 (Rust leaves an arithmetic NaN's bits unspecified, so the harness matches them: reported apart); else a flip
 (NaN-ness, an infinity against anything but itself, or +0 against -0, the sign-of-zero rule); else a misrounding of
 so many ulps on the ordered-integer line, where +0 and -0 are one point. A class-C row whose function is not one of
-these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4):
+these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
+rhythm.tsv from M5 part 3):
 those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
 builder under `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
 function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
@@ -439,6 +440,14 @@ def compare(got, want, w):
     return (ZERO_SIGN, 0) if d == 0 else (ULP, d)
 
 
+def compare_all(got, want, w):
+    """compare() over a row's outputs: (kind, ulps, the output's index) of the worst, the first of equals: a flip above
+    a misrounding (the more ulps the worse), that above a NaN's payload, that above identical bits."""
+    rank = {SAME: 0, PAYLOAD: 1, ULP: 2}
+    found = [compare(a, b, w) + (k,) for k, (a, b) in enumerate(zip(got, want))]
+    return max(found, key=lambda f: (rank.get(f[0], 3), f[1], -f[2]))
+
+
 class Tally:
     """One group's counts: rows, misroundings (ulp) and the largest, flips by kind, NaN payload differences, and the
     first few differing rows."""
@@ -571,7 +580,7 @@ ROW_FNS = {"f32::exp": ("expf", 1), "f32::ln": ("logf", 1), "f32::powf": ("powf"
 
 # The golden files whose class-C rows are a module's model output downstream of a transcendental (M1a on) → the gen.py
 # builder that writes them. module_check measures each by rerunning that builder under as_2_1_0('release').
-MODULE_MODELS = {"curves.tsv": "curves_rows"}
+MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows"}
 
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"
@@ -1120,8 +1129,9 @@ def module_check(root, corpus, libm=None):
     """{(file, fn): Tally} of MODULE_MODELS's class-C rows: each builder must write its file's rows exactly with gen's
     own hooks (else the model or the corpus changed); rerun under as_2_1_0('release', libm) with MPFR's `_call` swapped
     for a tripwire, every row must keep its function, class and inputs, a row of another class its outputs, and the
-    tripwire must see no MPFR transcendental outside a hook (a bypass would hide glibc's bits). Each class-C row's one
-    binary64 or binary32 output is then compared with the corpus's by tests/ulp.cyr's rule. Raises Refusal."""
+    tripwire must see no MPFR transcendental outside a hook (a bypass would hide glibc's bits). Each class-C row's
+    outputs, all binary64 or all binary32, are then compared with the corpus's by tests/ulp.cyr's rule, and the row
+    counted by the worst of them. Raises Refusal."""
     try:
         import gen
         if root is not None:
@@ -1182,12 +1192,12 @@ def module_check(root, corpus, libm=None):
                     raise Refusal(f"{where}: a class-{r.cls} row's outputs changed under glibc's hooks")
                 continue
             w = 32 if r.outs and r.outs[0].startswith("g:") else 64
-            ref, b = (token_bits(r.outs[0], w) if len(r.outs) == 1 else None,
-                      token_bits(fields[3][0], w) if len(fields[3]) == 1 else None)
-            if ref is None or b is None:
-                raise Refusal(f"{where}: a class-C row needs one float output, has {r.outs} -> {fields[3]}")
-            kind, d = compare(b, ref, w)
-            out.setdefault((name, r.fn), Tally()).add(kind, d, (r.line, _hex(b, w), _hex(ref, w)))
+            ref, b = [token_bits(x, w) for x in r.outs], [token_bits(x, w) for x in fields[3]]
+            if not ref or len(ref) != len(b) or None in ref or None in b:
+                raise Refusal(f"{where}: a class-C row needs float outputs of one width, has {r.outs[:8]} -> "
+                              f"{fields[3][:8]}")
+            kind, d, k = compare_all(b, ref, w)
+            out.setdefault((name, r.fn), Tally()).add(kind, d, (r.line, _hex(b[k], w), _hex(ref[k], w)))
     return out
 
 
@@ -1397,8 +1407,8 @@ def report(root):
     p("## The modules' models under as_2_1_0() (M1a on)")
     p()
     p(f"Each module's gen.py builder writes its golden file exactly with gen's own hooks, and is rerun with glibc's "
-      f"({host_variant} variant, release build; no MPFR call outside the hooks); each class-C row's output against "
-      f"the reference:")
+      f"({host_variant} variant, release build; no MPFR call outside the hooks); each class-C row's output, the worst "
+      f"of them where it has several, against the reference:")
     p()
     p("| File | Row function | Rows | Differ | Misrounded (max ulp) | Flips | NaN payload only |")
     p("|---|---|---:|---:|---:|---:|---:|")
@@ -1427,6 +1437,13 @@ def report(root):
       f"{f' ({nb:,} rows bypassed, all KNOWN_BYPASS)' if nb else ''}")
     print("\n".join(out))
     return 0
+
+
+def _mixed(gen):
+    """The self-test's module whose class-C row has an integer among its outputs."""
+    m = gen.g.Module("mod")
+    m.row("M::x", "C", [gen.T64.tok(1.0)], [gen.T64.tok(gen.T64.sin(1.0)), gen.g.i(1)])
+    return m
 
 
 # ── the spec's float-method calls: --lowerings ──
@@ -1832,6 +1849,20 @@ def self_test():
     t = mc.get(("mod.tsv", "M::f")) if isinstance(mc, dict) else None
     ok(t is not None and (t.rows, t.ulp, t.max_ulp) == (len(XS), len(XS), 1) and ("mod.tsv", "M::g") not in mc,
        f"the module check measures each class-C row's misrounding: {mc}")
+    def vec_builder():
+        m = gen.g.Module("mod")
+        for x in XS:
+            m.row("M::v", "C", [T64.tok(x)], [T64.tok(0.0), T64.tok(T64.sin(x)), T64.tok(1.0)])
+        return m
+    mc = mod_run(vec_builder)
+    t = mc.get(("mod.tsv", "M::v")) if isinstance(mc, dict) else None
+    ok(t is not None and (t.rows, t.ulp, t.max_ulp) == (len(XS), len(XS), 1),
+       f"the module check counts a row of several outputs by its worst: {mc}")
+    one64, two64 = F(1.0), F(1.0) + 2
+    ok(compare_all([one64, two64, F(-0.0)], [one64, one64, F(0.0)], 64) == (ZERO_SIGN, 0, 2)
+       and compare_all([two64, one64 + 1], [one64, one64], 64) == (ULP, 2, 0)
+       and compare_all([one64], [one64], 64) == (SAME, 0, 0), "compare_all: a flip, then the most ulps")
+    ok(isinstance(mod_run(lambda: _mixed(gen)), str), "the module check refuses a class-C row with no float output")
     mc = mod_run(mod_builder(sin=mpfr_ref.sin))
     ok(isinstance(mc, str) and "called MPFR" in mc and "outside the tier's hooks" in mc,
        f"the module check refuses a bypass: {mc}")
