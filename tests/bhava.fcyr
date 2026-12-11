@@ -79,6 +79,10 @@ include "src/energy_shared.cyr"
 include "src/energy.cyr"
 include "src/circadian_shared.cyr"
 include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -86,9 +90,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[71];
-const _FZ_READERS = 71;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0";  #skip-lint
+var _fz_seen: i64[76];
+const _FZ_READERS = 76;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -105,6 +109,7 @@ var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Prec
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
 var _fz_seeds20 = "\"Facilitation\"\0\"Exceptional\"\0{\"perception\":0.9,\"facilitation\":0.7,\"understanding\":0.8,\"management\":0.6}\0{\"Mask\":{\"source\":\"Joy\",\"replacement\":\"Trust\",\"replacement_intensity\":0.5}}\0{\"Qualify\":[\"Trust\",0.1]}\0{\"name\":\"mourning\",\"rules\":[{\"Mask\":{\"source\":\"Joy\",\"replacement\":\"Trust\",\"replacement_intensity\":0.5}},\"Neutralize\",{\"Amplify\":{\"target\":\"Joy\",\"factor\":1.5}}]}\0rules on rules, four bytes to each one\0";  #skip-lint
 var _fz_seeds21 = "\"Moderate\"\0{\"energy\":0.7,\"fitness\":0.5,\"fatigue\":0.9,\"recovery_rate\":0.03,\"drain_rate\":0.02,\"fitness_tau\":60.0,\"fatigue_tau\":15.0,\"fitness_gain\":0.01,\"fatigue_gain\":0.03}\0[1,2,3,4,5,6,-7,8,9]\0\"MorningLeaning\"\0{\"chronotype\":\"NightOwl\",\"primary_amplitude\":0.3,\"secondary_amplitude\":0.1,\"utc_offset_hours\":5.5}\0[\"Neutral\",1,2,-3]\0";  #skip-lint
+var _fz_seeds22 = "\"Disrupted\"\0{\"phase\":\"Building\",\"accumulator\":0.95,\"flow_duration\":7,\"interest_threshold\":0.4,\"frustration_ceiling\":0.3,\"arousal_floor\":0.7,\"arousal_ceiling\":0.1,\"dominance_floor\":0.1,\"energy_threshold\":0.3,\"alertness_threshold\":0.3,\"build_rate\":0.05,\"entry_threshold\":1.0}\0[\"Active\",0,9,0,0,0,0,0,0,0,0,0]\0{\"interest_met\":true,\"frustration_met\":false,\"arousal_met\":true,\"dominance_met\":true,\"energy_met\":true,\"alertness_met\":false}\0[true,true,true,true,true,true]\0\"Significant\"\0{\"urgency\":0.7,\"importance\":0.8}\0[2,-1]\0";  #skip-lint
 var _fz_seeds19 = "\"Exponential\"\0{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"}\0{\"location_tag\":\"tavern\",\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"intensity\":0.75}\0{\"rules\":[{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"},{\"location_tag\":\"a\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Step\"}]}\0\"Systematic\"\0aabacadaeafabbcc places and rules\0";  #skip-lint
 var _fz_seeds18 = "{\"emotion\":\"Joy\",\"true_intensity\":0.8,\"expressed_intensity\":0.2,\"duration_ms\":100}\0{\"complexity\":3.0,\"granularity\":1.5,\"inertia\":0.7,\"variability\":0.3}\0Six bytes a mood, felt and shown, then many moods, one by one by one.\0";  #skip-lint
 var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
@@ -295,6 +300,7 @@ fn fuzz_main(data, len): i64 {
     fz_eq(data, len);
     fz_display(data, len);
     fz_day(data, len);
+    fz_attention(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -1690,6 +1696,78 @@ fn fz_day(data, len): i64 {
     return 0;
 }
 
+# Flow's and salience's readers, FlowPhase, FlowState, FlowConditions, SalienceLevel and SalienceScore: whatever a
+# document held, ticks and readers by the input's bytes leave the phase a member, the accumulator finite and the
+# progress in [0, 1], and memories made of the bytes come out of the filter sorted.
+fn fz_attention(data, len): i64 {
+    var t0, v0 = bhv_flow_phase_from_json(data, len);
+    fz_saw(71, t0);
+    if (is_ok(t0) == 0 && v0 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var t1, v1 = bhv_salience_level_from_json(data, len);
+    fz_saw(74, t1);
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var f: BhvFlowState;
+    bhv_flow_state_new(&f);
+    var t2, v2 = bhv_flow_state_from_json(data, len, &f);
+    fz_saw(72, t2);
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var c: BhvFlowConditions;
+    var t3, v3 = bhv_flow_conditions_from_json(data, len, &c);
+    fz_saw(73, t3);
+    if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var s: BhvSalienceScore;
+    bhv_salience_score_zero(&s);
+    var t4, v4 = bhv_salience_score_from_json(data, len, &s);
+    fz_saw(75, t4);
+    if (is_ok(t4) == 0 && v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var l = bhv_salience_score_level(&s);
+    if (l < 0 || l >= BHV_SALIENCE_LEVEL_COUNT) { fz_fail("a salience level is no member"); }
+    var mems: BhvEmotionalMemory[6];
+    var ps: i64[6];
+    var got: BhvSalientMemory[6];
+    var n = 0;
+    while (n < 6 && (n + 1) * 8 <= len) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(&mems, n);
+        var mood: *BhvMoodVector = _bhv_emotional_memory_mood_at(m);
+        m.tag = "m";
+        m.tag_len = 1;
+        bhv_mood_vector_neutral(mood);
+        var e = 0;
+        while (e < BHV_EMOTION_COUNT) {
+            var x: f32 = _bhv_of_int(load8(data + n * 8 + e) - 80);
+            bhv_mood_vector_set(mood, e, x / f32_from(50.0));
+            e = e + 1;
+        }
+        var en: f32 = _bhv_of_int(load8(data + n * 8 + 6));
+        var al: f32 = _bhv_of_int(load8(data + n * 8 + 7));
+        m.intensity = en / f32_from(100.0);
+        bhv_flow_state_tick(&f, mood, en / f32_from(100.0), al / f32_from(100.0));
+        var a: f32 = f.accumulator;
+        var p: f32 = bhv_flow_state_build_progress(&f);
+        if (f.phase < 0 || f.phase >= BHV_FLOW_PHASE_COUNT) { fz_fail("a flow phase is no member"); }
+        if (_bhv_is_finite(a) == 0 || !(p >= f32_from(0.0) && p <= f32_from(1.0))) {
+            fz_fail("a tick left flow's building out of range");
+        }
+        ps[n] = m;
+        n = n + 1;
+    }
+    var t5, kept = bhv_filter_salient(&ps, n, f32_from(0.2), &got);
+    if (is_ok(t5) == 0 || kept > n) { fz_fail("a filter failed or kept too many"); }
+    var last: f32 = f32_from(1.0);
+    var k = 0;
+    while (is_ok(t5) == 1 && k < kept) {
+        var mag: f32 = bhv_salience_score_magnitude(_bhv_salient_memory_score_at(_bhv_salient_memory_at(&got, k)));
+        if (!(mag <= last && mag >= f32_from(0.2))) { fz_fail("a filter's result is out of order"); }
+        last = mag;
+        k = k + 1;
+    }
+    var w: BhvMoodVector;
+    bhv_salience_weighted_mood(&w, &ps, n, f32_from(0.2));
+    var i: f32 = bhv_mood_vector_intensity(&w);
+    if (_bhv_is_finite(i) == 0) { fz_fail("a weighted mood is not finite"); }
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -1859,6 +1937,7 @@ fn fz_seed_list(j): i64 {
         18 => { return _fz_seeds19; }
         19 => { return _fz_seeds20; }
         20 => { return _fz_seeds21; }
+        21 => { return _fz_seeds22; }
         _ => { return 0; }
     }
     return 0;
@@ -1900,9 +1979,11 @@ fn fz_seed(k): i64 {
 fn main(): i64 {
     alloc_init();
     _bhv_alloc_track(1);
-    # The scratch pool keeps its buffer for the next call: made now, at more than any input needs, it is no block that
-    # an input keeps.
+    # The scratch pool keeps its buffers for the next call: made now, at more than any input needs, they are no blocks
+    # that an input keeps. Two, since a filter holds one while its sort takes another.
     var pool, slot = _bhv_scratch_take(4096);
+    var pool2, slot2 = _bhv_scratch_take(4096);
+    _bhv_scratch_give(pool2, slot2);
     _bhv_scratch_give(pool, slot);
     var seeds = fz_seed_count();
     var round = 0;

@@ -478,6 +478,20 @@ fn _bhv_sort_before(x: f64, y: f64, descending): i64 {
     return 0;
 }
 
+# The address p, of a scratch buffer say, as a pointer to record indices: a plain word given to a typed pointer warns.
+#must_use
+#pure
+fn _bhv_sort_idx_at(p): *i64 {
+    return p;
+}
+
+# The address p as a pointer to sort keys.
+#must_use
+#pure
+fn _bhv_sort_keys_at(p): *f64 {
+    return p;
+}
+
 # Sorts the n record indices at idx by their keys, `keys[idx[k]]`, stably: ascending, or descending when `descending`
 # is 1, NaN keys last in their original order (the header's rule). A bottom-up merge sort, its merge buffer of n words
 # from the scratch pool. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with idx untouched when the buffer cannot be had

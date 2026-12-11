@@ -1,0 +1,104 @@
+# bhava — the flow benchmarks: the twins of 2.1.0's `flow` group (benches/benchmarks.rs:744)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its two. Criterion gives each tick a new state, which starts building; here one state ticks on, in flow after twenty.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _wb_sink = 0;
+
+# Times n calls of `which` (0 a tick, 1 the conditions alone) and reports them as `name`.
+fn bench_flow(name, which, n: i64): i64 {
+    var s: BhvFlowState;
+    var c: BhvFlowConditions;
+    var m: BhvMoodVector;
+    var half: f32 = f32_from(0.5);
+    bhv_flow_state_new(&s);
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_INTEREST, f32_from(0.6));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.3));
+    bhv_mood_vector_set(&m, BHV_EMOTION_DOMINANCE, f32_from(0.3));
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.1));
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) { _wb_sink = bhv_flow_state_tick(&s, &m, half, half); }
+        if (which == 1) { _wb_sink = bhv_flow_state_check_conditions(&c, &s, &m, half, half); }
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_flow("flow/tick", 0, 1000000);
+    bench_flow("flow/check_conditions", 1, 1000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

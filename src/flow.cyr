@@ -1,0 +1,304 @@
+# flow.cyr — 2.1.0's flow.rs (M6 part 2): Csikszentmihalyi's flow (1990) as a state machine: about twenty ticks of
+# interest, control and moderate arousal, with no frustration and enough energy and alertness, lead into it, and one
+# tick without any of them breaks it. In flow an agent performs better, tires less and gathers less stress. The f32
+# tier's module; scripts/gen_f64.py writes the f64 twin. FlowPhase and FlowConditions are src/flow_shared.cyr's.
+
+# Rust's FlowState (flow.rs:52): the BHV_FLOW_PHASE_*, the ticks spent in flow (a u32), how far the building has come,
+# the six conditions' thresholds (the arousal's a band), how much a tick builds and where flow begins. A setting is
+# checked where it is used, so none keeps flow out of reach: a threshold that is a NaN is its default's, the others are
+# held to the range of what they gate, a band the wrong way round is turned, and a rate that is not a positive number,
+# or an entry that is none, is the default's.
+struct BhvFlowState {
+    phase: i64;
+    flow_duration: i64;
+    accumulator: f32;
+    interest_threshold: f32;
+    frustration_ceiling: f32;
+    arousal_floor: f32;
+    arousal_ceiling: f32;
+    dominance_floor: f32;
+    energy_threshold: f32;
+    alertness_threshold: f32;
+    build_rate: f32;
+    entry_threshold: f32;
+}
+
+# Rust's `FlowState::default()` (flow.rs:83). Returns 0.
+fn bhv_flow_state_default(out: *BhvFlowState): i64 {
+    out.phase = BHV_FLOW_PHASE_INACTIVE;
+    out.flow_duration = 0;
+    out.accumulator = f32_from(0.0);
+    out.interest_threshold = f32_from(0.4);
+    out.frustration_ceiling = f32_from(0.3);
+    out.arousal_floor = f32_from(0.1);
+    out.arousal_ceiling = f32_from(0.7);
+    out.dominance_floor = f32_from(0.1);
+    out.energy_threshold = f32_from(0.3);
+    out.alertness_threshold = f32_from(0.3);
+    out.build_rate = f32_from(0.05);
+    out.entry_threshold = f32_from(1.0);
+    return 0;
+}
+
+# Rust's `FlowState::new()` (flow.rs:124): the default. Returns 0.
+fn bhv_flow_state_new(out: *BhvFlowState): i64 {
+    return bhv_flow_state_default(out);
+}
+
+# `effective_entry_threshold()` (flow.rs:157): where flow begins: the setting, or 1 when it is not finite. Returns the
+# bits.
+#must_use
+fn _bhv_flow_entry(s: *BhvFlowState): i64 {  # f32
+    var e: f32 = s.entry_threshold;
+    if (_bhv_is_finite(e) == 1) { return e; }
+    return f32_from(1.0);
+}
+
+# Rust's `s.check_conditions(&mood, energy, alertness)` (flow.rs:171) into *out: which of the six are met. Returns 0.
+fn bhv_flow_state_check_conditions(out: *BhvFlowConditions, s: *BhvFlowState, m: *BhvMoodVector, energy: f32,
+    alertness: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("check_conditions", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var low: f32 = f32_from(-1.0);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var si: f32 = s.interest_threshold;
+    var sf: f32 = s.frustration_ceiling;
+    var sl: f32 = s.arousal_floor;
+    var sh: f32 = s.arousal_ceiling;
+    var sd: f32 = s.dominance_floor;
+    var se: f32 = s.energy_threshold;
+    var sa: f32 = s.alertness_threshold;
+    var ti: f32 = _bhv_clamp_or(si, low, one, f32_from(0.4));
+    var tf: f32 = _bhv_clamp_or(sf, low, one, f32_from(0.3));
+    var tl: f32 = _bhv_clamp_or(sl, low, one, f32_from(0.1));
+    var th: f32 = _bhv_clamp_or(sh, low, one, f32_from(0.7));
+    var td: f32 = _bhv_clamp_or(sd, low, one, f32_from(0.1));
+    var te: f32 = _bhv_clamp_or(se, zero, one, f32_from(0.3));
+    var ta: f32 = _bhv_clamp_or(sa, zero, one, f32_from(0.3));
+    if (tl > th) {
+        var turn: f32 = tl;
+        tl = th;
+        th = turn;
+    }
+    var interest: f32 = m.interest;
+    var frustration: f32 = m.frustration;
+    var arousal: f32 = m.arousal;
+    var dominance: f32 = m.dominance;
+    out.interest_met = interest >= ti;
+    out.frustration_met = frustration <= tf;
+    out.arousal_met = (arousal >= tl) & (arousal <= th);
+    out.dominance_met = dominance >= td;
+    out.energy_met = energy >= te;
+    out.alertness_met = alertness >= ta;
+    return 0;
+}
+
+# Rust's `s.tick(&mood, energy, alertness)` (flow.rs:193): with every condition met, Inactive starts Building at one
+# tick's rate, Building adds the rate and is Active once it reaches the entry, and Active counts the tick (a u32, held
+# at its most). Without one, Building falls back to Inactive and Active to Disrupted, the building lost. Disrupted is
+# Inactive a tick later, whatever the mood. An accumulator that is not finite is 0 first. Returns 0.
+fn bhv_flow_state_tick(s: *BhvFlowState, m: *BhvMoodVector, energy: f32, alertness: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("tick", 4);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var c: BhvFlowConditions;
+    bhv_flow_state_check_conditions(&c, s, m, energy, alertness);
+    var met = bhv_flow_conditions_all_met(&c);
+    var zero: f32 = f32_from(0.0);
+    var rate: f32 = s.build_rate;
+    if (_bhv_is_finite(rate) == 0 || rate <= zero) { rate = f32_from(0.05); }
+    var acc: f32 = s.accumulator;
+    if (_bhv_is_finite(acc) == 0) { acc = zero; }
+    match s.phase {
+        BHV_FLOW_PHASE_INACTIVE => {
+            if (met == 1) {
+                s.phase = BHV_FLOW_PHASE_BUILDING;
+                acc = rate;
+            }
+        }
+        BHV_FLOW_PHASE_BUILDING => {
+            if (met == 1) {
+                var entry: f32 = _bhv_flow_entry(s);
+                acc = acc + rate;
+                if (acc >= entry) {
+                    s.phase = BHV_FLOW_PHASE_ACTIVE;
+                    s.flow_duration = 0;
+                }
+            } else {
+                acc = zero;
+                s.phase = BHV_FLOW_PHASE_INACTIVE;
+            }
+        }
+        BHV_FLOW_PHASE_ACTIVE => {
+            if (met == 1) {
+                if (s.flow_duration < 4294967295) { s.flow_duration = s.flow_duration + 1; }
+            } else {
+                s.phase = BHV_FLOW_PHASE_DISRUPTED;
+                acc = zero;
+            }
+        }
+        _ => {
+            s.phase = BHV_FLOW_PHASE_INACTIVE;
+            s.flow_duration = 0;
+        }
+    }
+    s.accumulator = acc;
+    return 0;
+}
+
+# Rust's `s.is_in_flow()` (flow.rs:241). 1 or 0.
+#must_use
+fn bhv_flow_state_is_in_flow(s: *BhvFlowState): i64 {
+    if (s.phase == BHV_FLOW_PHASE_ACTIVE) { return 1; }
+    return 0;
+}
+
+# Rust's `s.is_building()` (flow.rs:248). 1 or 0.
+#must_use
+fn bhv_flow_state_is_building(s: *BhvFlowState): i64 {
+    if (s.phase == BHV_FLOW_PHASE_BUILDING) { return 1; }
+    return 0;
+}
+
+# Rust's `s.build_progress()` (flow.rs:255): how much of the way to the entry is built, in [0, 1]; 0 for an entry that
+# is not above 0. Returns the bits.
+#must_use
+fn bhv_flow_state_build_progress(s: *BhvFlowState): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var entry: f32 = _bhv_flow_entry(s);
+    if (entry <= zero) { return zero; }
+    var acc: f32 = s.accumulator;
+    var r: f32 = _bhv_clamp_or(acc / entry, zero, f32_from(1.0), zero);
+    return r;
+}
+
+# Rust's `s.performance_bonus()` (flow.rs:269): how much better an agent performs: 1.1 as flow begins to 1.3 after sixty
+# ticks of it, and 1 out of it. Returns the bits.
+#must_use
+fn bhv_flow_state_performance_bonus(s: *BhvFlowState): i64 {  # f32
+    var one: f32 = f32_from(1.0);
+    if (s.phase != BHV_FLOW_PHASE_ACTIVE) { return one; }
+    var ticks: f32 = _bhv_of_int(s.flow_duration);
+    var ramp: f32 = _bhv_min(ticks / f32_from(60.0), one);
+    var r: f32 = f32_from(1.1) + ramp * f32_from(0.2);
+    return r;
+}
+
+# Rust's `s.energy_drain_modifier()` (flow.rs:283): what exertion costs, 0.5 in flow and 1 out of it. Returns the bits.
+#must_use
+fn bhv_flow_state_energy_drain_modifier(s: *BhvFlowState): i64 {  # f32
+    if (s.phase == BHV_FLOW_PHASE_ACTIVE) { return f32_from(0.5); }
+    return f32_from(1.0);
+}
+
+# Rust's `s.stress_accumulation_modifier()` (flow.rs:297): how much stress gathers, 0.3 in flow and 1 out of it. Returns
+# the bits.
+#must_use
+fn bhv_flow_state_stress_accumulation_modifier(s: *BhvFlowState): i64 {  # f32
+    if (s.phase == BHV_FLOW_PHASE_ACTIVE) { return f32_from(0.3); }
+    return f32_from(1.0);
+}
+
+# Rust's `flow_from_personality(&profile)` (flow.rs:359) into *out: the default, but curiosity and creativity ask for
+# less interest, patience bears more frustration and builds faster, and confidence bears more arousal. Returns 0.
+fn bhv_flow_from_personality(out: *BhvFlowState, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("flow_from_personality", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[4];
+    var v: f32[4];
+    ks[0] = BHV_TRAIT_KIND_CURIOSITY;
+    ks[1] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[2] = BHV_TRAIT_KIND_PATIENCE;
+    ks[3] = BHV_TRAIT_KIND_CONFIDENCE;
+    _bhv_profile_norms(p, &ks, 4, &v);
+    var curiosity: f32 = v[0];
+    var creativity: f32 = v[1];
+    var patience: f32 = v[2];
+    var confidence: f32 = v[3];
+    var tenth: f32 = f32_from(0.1);
+    var affinity: f32 = (curiosity + creativity) / f32_from(2.0);
+    var interest: f32 = f32_from(0.4) - affinity * tenth;
+    var frustration: f32 = f32_from(0.3) + patience * tenth;
+    var arousal: f32 = f32_from(0.7) + confidence * tenth;
+    var rate: f32 = f32_from(0.05) + patience * f32_from(0.02);
+    bhv_flow_state_default(out);
+    out.interest_threshold = _bhv_clamp(interest, f32_from(0.2), f32_from(0.6));
+    out.frustration_ceiling = _bhv_clamp(frustration, tenth, f32_from(0.5));
+    out.arousal_ceiling = _bhv_clamp(arousal, f32_from(0.5), f32_from(0.9));
+    out.build_rate = _bhv_clamp(rate, f32_from(0.02), tenth);
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&s)`: the phase, the accumulator, the duration, then the nine settings, a NaN or an
+# infinity `null`. Returns the whole length.
+fn bhv_flow_state_to_json(sb, s: *BhvFlowState): i64 {
+    var x: f32[9];
+    x[0] = s.interest_threshold;
+    x[1] = s.frustration_ceiling;
+    x[2] = s.arousal_floor;
+    x[3] = s.arousal_ceiling;
+    x[4] = s.dominance_floor;
+    x[5] = s.energy_threshold;
+    x[6] = s.alertness_threshold;
+    x[7] = s.build_rate;
+    x[8] = s.entry_threshold;
+    var acc: f32 = s.accumulator;
+    var w = _bhv_sb_fit(sb, "{\"phase\":", 9);
+    w = w + bhv_flow_phase_to_json(sb, s.phase);
+    w = w + _bhv_sb_fit(sb, ",\"accumulator\":", 15);
+    w = w + _bhv_jw_num(sb, acc);
+    w = w + _bhv_sb_fit(sb, ",\"flow_duration\":", 17);
+    w = w + _bhv_jw_u64(sb, s.flow_duration);
+    var k = 0;
+    while (k < 9) {
+        var y: f32 = x[k];
+        w = w + _bhv_jw_key(sb, _bhv_name_at(_bhv_flow_state_names(), 12, 3 + k), 0);
+        w = w + _bhv_jw_num(sb, y);
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<FlowState>(text)`: every field required, the duration a u32, the numbers as they are.
+# Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_flow_state_from_json(text, len, out: *BhvFlowState): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[12];
+    var ph[8];
+    var du[8];
+    var x: f32[10];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), _bhv_flow_state_names(), 12, &slots);
+        if (ok == 1) { ok = _bhv_jr_unit(slots[0], _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT, &ph); }
+        if (ok == 1) { ok = _bhv_jr_num(&doc, slots[1], &x); }
+        if (ok == 1) { ok = _bhv_jr_uint(slots[2], 4294967295, &du); }
+        var k = 1;
+        while (ok == 1 && k < 10) {
+            ok = _bhv_jr_num(&doc, slots[2 + k], &x + k * sizeof(f32));
+            k = k + 1;
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    out.phase = load64(&ph);
+    out.flow_duration = load64(&du);
+    out.accumulator = x[0];
+    out.interest_threshold = x[1];
+    out.frustration_ceiling = x[2];
+    out.arousal_floor = x[3];
+    out.arousal_ceiling = x[4];
+    out.dominance_floor = x[5];
+    out.energy_threshold = x[6];
+    out.alertness_threshold = x[7];
+    out.build_rate = x[8];
+    out.entry_threshold = x[9];
+    return Ok(0);
+}

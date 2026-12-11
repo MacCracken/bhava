@@ -1,0 +1,57 @@
+# salience_shared.cyr — the precision-free part of 2.1.0's salience.rs (M6 part 2): SalienceLevel. Shared by both
+# precision tiers, never transformed (ADR 012 Decision 5); SalienceScore is src/salience.cyr's.
+
+# Rust's SalienceLevel (salience.rs:77, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvSalienceLevel {
+    BHV_SALIENCE_LEVEL_BACKGROUND = 0;
+    BHV_SALIENCE_LEVEL_NOTABLE = 1;
+    BHV_SALIENCE_LEVEL_SIGNIFICANT = 2;
+    BHV_SALIENCE_LEVEL_CRITICAL = 3;
+}
+
+# The number of SalienceLevel's variants.
+const BHV_SALIENCE_LEVEL_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_salience_level_names(): i64 {
+    return "Background\0Notable\0Significant\0Critical\0";
+}
+
+# Rust's Display of a SalienceLevel (salience.rs:88) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_salience_level_str(x): i64 {
+    match x {
+        BHV_SALIENCE_LEVEL_BACKGROUND => { return "background"; }
+        BHV_SALIENCE_LEVEL_NOTABLE => { return "notable"; }
+        BHV_SALIENCE_LEVEL_SIGNIFICANT => { return "significant"; }
+        BHV_SALIENCE_LEVEL_CRITICAL => { return "critical"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a SalienceLevel to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_salience_level_display(sb, x): i64 {
+    var s = bhv_salience_level_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_salience_level_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_salience_level_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_salience_level_names(), BHV_SALIENCE_LEVEL_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<SalienceLevel>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_salience_level_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_salience_level_names(), BHV_SALIENCE_LEVEL_COUNT);
+}

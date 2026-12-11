@@ -162,6 +162,10 @@ modules = [
     "src/energy.cyr",
     "src/circadian_shared.cyr",
     "src/circadian.cyr",
+    "src/flow_shared.cyr",
+    "src/flow.cyr",
+    "src/salience_shared.cyr",
+    "src/salience.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

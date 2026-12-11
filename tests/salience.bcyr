@@ -1,0 +1,133 @@
+# bhava — the salience benchmarks: the twin of 2.1.0's `salience` group (benches/benchmarks.rs:915)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its one, and the filter on a bank's hundred memories, which 2.1.0 has no bench of.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _xb_sink = 0;
+
+# Times n scores of one event.
+fn bench_classify(n: i64): i64 {
+    var a: BhvAppraisal;
+    var s: BhvSalienceScore;
+    _xb_sink = bhv_appraisal_event(&a, "test", 4, f32_from(0.8));
+    bhv_appraisal_with_praise(&a, f32_from(0.6));
+    var dev: f32 = f32_from(0.5);
+    var mem: f32 = f32_from(0.3);
+    var t = bench_new("salience/classify");
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        _xb_sink = bhv_classify_salience(&s, &a, dev, mem);
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    bhv_appraisal_drop(&a);
+    return 0;
+}
+
+# Times n filters of a hundred memories, half of them salient enough.
+fn bench_filter(n: i64): i64 {
+    var mems: BhvEmotionalMemory[100];
+    var ps: i64[100];
+    var got: BhvSalientMemory[100];
+    var k = 0;
+    while (k < 100) {
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(&mems, k);
+        var v: *BhvMoodVector = _bhv_emotional_memory_mood_at(m);
+        var x: f32 = _bhv_of_int(k * 37 % 100);
+        bhv_mood_vector_neutral(v);
+        bhv_mood_vector_set(v, BHV_EMOTION_AROUSAL, x / f32_from(100.0));
+        bhv_mood_vector_set(v, BHV_EMOTION_JOY, x / f32_from(100.0));
+        m.tag = "m";
+        m.tag_len = 1;
+        m.intensity = f32_from(1.0);
+        ps[k] = m;
+        k = k + 1;
+    }
+    var th: f32 = f32_from(0.5);
+    var t = bench_new("salience/filter_100");
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        var r, kept = bhv_filter_salient(&ps, 100, th, &got);
+        _xb_sink = kept;
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    return 0;
+}
+
+# Runs both.
+fn main(): i64 {
+    alloc_init();
+    bench_classify(1000000);
+    bench_filter(20000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

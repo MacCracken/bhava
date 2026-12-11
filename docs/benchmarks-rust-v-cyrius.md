@@ -390,8 +390,11 @@ correctly rounded cosines (80.3 ns each, P7-05.05), 49% to 60% of the three, whe
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `flow/tick` | 9.77 | — | — |
-| `flow/check_conditions` | 2.00 | — | — |
+| `flow/tick` | 9.77 | 72 | — |
+| `flow/check_conditions` | 2.00 | 54 | — |
+
+*M6 part 2 (2026-12-10), `tests/flow.bcyr`, the minimum of seven runs, x86_64 ELF: the conditions check all seven
+thresholds at every use, as 2.1.0's do. One state ticks on, in flow, where criterion gives each tick a new one.*
 
 ## eq (2)
 
@@ -458,7 +461,10 @@ caller's arrays, where 2.1.0 makes a `Vec`.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `salience/classify` | 3.60 | — | — |
+| `salience/classify` | 3.60 | 55 | — |
+
+*M6 part 2 (2026-12-10), `tests/salience.bcyr`, the minimum of seven runs, x86_64 ELF. The filter on a hundred
+memories, which 2.1.0 has no bench of (`salience/filter_100`), takes 14.7 µs.*
 
 ## actr (2)
 

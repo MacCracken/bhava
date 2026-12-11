@@ -50,8 +50,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M5 part 4: `microexpr`, `affective` | done 2026-12-10 |
 | M5 part 5: `proximity`, `reasoning` (`proximity_shared.cyr`, `reasoning_shared.cyr`) | done 2026-12-10 |
 | M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10 |
-| M6 part 1: `energy`, `circadian` (`energy_shared.cyr`, `circadian_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M6's other six modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M6 part 1: `energy`, `circadian` (`energy_shared.cyr`, `circadian_shared.cyr`) | done 2026-12-10 |
+| M6 part 2: `flow`, `salience` (`flow_shared.cyr`, `salience_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M6's other four modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -808,13 +809,19 @@ end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `
 163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a; from M5 on the
 golden grids hold most thresholds with their neighbours.
 
-**M6 part 1 is done (2026-12-10, uncommitted at this writing):** `energy` and `circadian`. 258,170 rows (energy 2,478,
+**M6 part 1 is done (2026-12-10):** `energy` and `circadian`. 258,170 rows (energy 2,478,
 circadian 3,652); 798 Rust tests ported, none waiting; 48 of M6's 195 tests and 6 of its 20 bench twins. The exit grid's
 48 hours of alertness by the minute is `series::alertness` in circadian.tsv; P6-08's drain and ramp sessions run on the
 library as class-T rows (`session::…` in energy.tsv). A trajectory's floats are measured against glibc's model like a
 class-C row's (`libm_model.py`): a module whose model calls `T32.exp`, `T64.cos` and the like needs its `MODULE_MODELS`
-entry before the gate. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 2, `flow` and
-`salience`.
+entry before the gate.
+
+**M6 part 2 is done (2026-12-10, uncommitted at this writing):** `flow` and `salience`. 263,192 rows (flow 2,552,
+salience 2,470); 852 Rust tests ported, none waiting; 102 of M6's 195 tests and 9 of its 20 bench twins. `filter_salient`
+is the first module on `_bhv_sort_stable`'s float keys (ADR 009 row 14); it holds one scratch slot while the sort takes
+another, so a suite that counts live blocks warms two first. `_bhv_sort_idx_at` and `_bhv_sort_keys_at` (owned.cyr) type
+a scratch buffer's two halves. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 3, `actr`
+and `preference`.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

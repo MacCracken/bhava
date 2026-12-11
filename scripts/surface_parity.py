@@ -44,7 +44,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
-          "circadian"]
+          "circadian", "flow", "salience"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -132,6 +132,12 @@ TYPES = {
     "EnergyState": ("BhvEnergyState", "energy_state"),
     "Chronotype": ("BhvChronotype", "chronotype"),
     "CircadianRhythm": ("BhvCircadianRhythm", "circadian_rhythm"),
+    "FlowPhase": ("BhvFlowPhase", "flow_phase"),
+    "FlowState": ("BhvFlowState", "flow_state"),
+    "FlowConditions": ("BhvFlowConditions", "flow_conditions"),
+    "EffectiveThresholds": (None, "effective_thresholds"),
+    "SalienceScore": ("BhvSalienceScore", "salience_score"),
+    "SalienceLevel": ("BhvSalienceLevel", "salience_level"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -157,6 +163,8 @@ VARIANT = {
     "EqLevel": "BHV_EQ_LEVEL_",
     "EnergyLevel": "BHV_ENERGY_LEVEL_",
     "Chronotype": "BHV_CHRONOTYPE_",
+    "FlowPhase": "BHV_FLOW_PHASE_",
+    "SalienceLevel": "BHV_SALIENCE_LEVEL_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -218,6 +226,8 @@ MAPPED = {
     ("reasoning", "ALL"): ["const BHV_REASONING_STRATEGY_COUNT"],
     ("eq", "ALL"): ["const BHV_EQ_BRANCH_COUNT"],
     ("circadian", "ALL"): ["const BHV_CHRONOTYPE_COUNT"],
+    # Private: the seven thresholds checked for one use, locals of that use.
+    ("flow", "EffectiveThresholds"): ["fn bhv_flow_state_check_conditions"],
     ("display_rules", "DisplayRule"): ["struct BhvDisplayRule", "enum BhvDisplayRuleKind"],
     # The builder's step is add_rule on the context itself.
     ("display_rules", "with_rule"): ["fn bhv_cultural_context_add_rule"],

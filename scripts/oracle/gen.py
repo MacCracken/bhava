@@ -7752,6 +7752,340 @@ def circadian_rows():
     return m
 
 
+# ── flow (M6 part 2) ──
+
+FLOW_PHASES = ("Inactive", "Building", "Active", "Disrupted")
+FLOW_FIELDS = ["phase", "accumulator", "flow_duration", "interest_threshold", "frustration_ceiling", "arousal_floor",
+               "arousal_ceiling", "dominance_floor", "energy_threshold", "alertness_threshold", "build_rate",
+               "entry_threshold"]
+FLOW_CONDITIONS = ["interest_met", "frustration_met", "arousal_met", "dominance_met", "energy_met", "alertness_met"]
+
+
+def flow_default():
+    """`FlowState::default()` (flow.rs:83), in FLOW_FIELDS' order, the phase its index."""
+    return [0, 0.0, 0] + [lit32(x) for x in ("0.4", "0.3", "0.1", "0.7", "0.1", "0.3", "0.3", "0.05")] + [1.0]
+
+
+def flow_conditions(s, v, energy, alertness):
+    """`check_conditions(mood, energy, alertness)` (flow.rs:171) on `effective_thresholds` (:131): a threshold that is a
+    NaN is its default's, the others are held to the range of what they gate; an inverted arousal band is swapped."""
+    d = flow_default()
+    t = [rclamp_or(s[3 + k], -1.0 if k < 5 else 0.0, 1.0, d[3 + k]) for k in range(7)]
+    lo, hi = rmin(t[2], t[3]), rmax(t[2], t[3])
+    return [v[4] >= t[0], v[5] <= t[1], v[1] >= lo and v[1] <= hi, v[2] >= t[4], energy >= t[5], alertness >= t[6]]
+
+
+def flow_tick(s, v, energy, alertness):
+    """`tick(mood, energy, alertness)` (flow.rs:193)."""
+    ok = all(flow_conditions(s, v, energy, alertness))
+    rate = s[10] if math.isfinite(s[10]) and s[10] > 0.0 else lit32("0.05")
+    entry = s[11] if math.isfinite(s[11]) else 1.0
+    ph, acc, dur = s[0], s[1] if math.isfinite(s[1]) else 0.0, s[2]
+    if ph == 0:
+        if ok:
+            ph, acc = 1, rate
+    elif ph == 1:
+        if ok:
+            acc = T32.rnd(acc + rate)
+            if acc >= entry:
+                ph, dur = 2, 0
+        else:
+            acc, ph = 0.0, 0
+    elif ph == 2:
+        if ok:
+            dur = min(dur + 1, 0xFFFFFFFF)
+        else:
+            ph, acc = 3, 0.0
+    else:
+        ph, dur = 0, 0
+    return [ph, acc, dur] + s[3:]
+
+
+def flow_readers(s):
+    """`is_in_flow`, `is_building`, `build_progress`, `performance_bonus`, the drain's and the stress's modifiers."""
+    R, L = T32.rnd, lit32
+    entry = s[11] if math.isfinite(s[11]) else 1.0
+    prog = 0.0 if entry <= 0.0 else rclamp_or(div32(s[1], entry), 0.0, 1.0, 0.0)
+    act = s[0] == 2
+    bonus = R(L("1.1") + R(rmin(div32(R(float(s[2])), 60.0), 1.0) * L("0.2"))) if act else 1.0
+    return [g.b(act), g.b(s[0] == 1)] + [T32.tok(x) for x in (prog, bonus, 0.5 if act else 1.0,
+                                                              L("0.3") if act else 1.0)]
+
+
+def json_u32(x):
+    """A parsed value as serde reads it into a `u32`: an integer token of at most 2^32 - 1."""
+    if not (isinstance(x, tuple) and x[0] == "num" and re.fullmatch(r"0|[1-9][0-9]*", x[1])) or int(x[1]) >= 1 << 32:
+        raise JsonRefused("no u32")
+    return int(x[1])
+
+
+def flow_rows():
+    """tests/golden/flow.tsv. A state's tokens: its phase `i:`, its accumulator `g:`, its duration `i:`, then its nine
+    settings `g:`. Class T: `tick` runs, (mood, energy, alertness) each tick, the phase, accumulator and duration after
+    it; `session::entry`, P6-10.01's: the tick flow enters at each build rate from 0.020 to 0.100. Class A:
+    `check_conditions` at each threshold with its neighbours and over settings of every kind, the six, whether all are
+    met and how many; FlowPhase, the default, the JSON of both types both ways, with the documents secureyeoman saves
+    and those JavaScript rewrote (P4). Class B: `readers`, `flow_from_personality` over every level of its traits."""
+    m = g.Module("flow")
+    rng = Rng(SEED + 4000)
+    R, L = T32.rnd, lit32
+    names = transcribed_variants("flow", "FlowPhase", FLOW_PHASES)
+    disp = display_table("flow", "FlowPhase")
+    for i, v in enumerate(names):
+        m.row("FlowPhase::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("FlowPhase::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(4):
+            m.row("FlowPhase::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("FlowPhase", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("FlowPhase::from_json", "A", [g.sb(d)], out)
+
+    def st(s):
+        return [g.i(s[0]), T32.tok(s[1]), g.i(s[2])] + [T32.tok(x) for x in s[3:]]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    m.row("FlowState::default", "A", [], st(flow_default()))
+    good = [0.0, L("0.3"), L("0.3"), 0.0, L("0.6"), L("0.1")]
+    xs = list(T32.specials()) + edge32("0.05", "0.3", "1.0") + [2.0, R(-0.4)]
+
+    def settings(p):
+        s = flow_default()
+        for k in range(3, 12):
+            if rng.unit() < p:
+                s[k] = xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.5 else R(rng.uniform(-1.2, 1.2))
+        return s
+
+    def inputs(p):
+        v = list(good)
+        for k in range(6):
+            if rng.unit() < p:
+                v[k] = xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else R(rng.uniform(-1, 1))
+        return v, *(0.5 if rng.unit() > p else xs[rng.int(0, len(xs) - 1)] for _ in range(2))
+
+    def conds(s, v, e, al):
+        c = flow_conditions(s, v, e, al)
+        m.row("FlowState::check_conditions", "A", st(s) + vt(v + [e, al]),
+              [g.b(x) for x in c] + [g.b(all(c)), g.i(sum(c))])
+    for k, th in ((4, "0.4"), (5, "0.3"), (1, "0.1"), (1, "0.7"), (2, "0.1"), (6, "0.3"), (7, "0.3")):
+        for x in near32(L(th), 8) + list(T32.specials()):
+            v = good + [0.5, 0.5]
+            v[k] = x
+            conds(flow_default(), v[:6], v[6], v[7])
+    for _ in range(500):
+        conds(settings(0.4), *inputs(0.3))
+
+    def run(s, frames):
+        ins, out = st(s), []
+        for v, e, al in frames:
+            s = flow_tick(s, v, e, al)
+            ins += vt(v + [e, al])
+            out += [g.i(s[0]), T32.tok(s[1]), g.i(s[2])]
+        m.row("FlowState::tick", "T", ins, out)
+    for n in range(220):
+        s = flow_default() if n % 3 == 0 else settings(0.3)
+        if n % 4 == 1:
+            s[0], s[1], s[2] = n % 16 // 4, xs[n % len(xs)], [0, 59, 0xFFFFFFFE, 0xFFFFFFFF][n % 4 if n % 8 < 4 else 3]
+        if n % 2 == 0:
+            s[10] = R(rng.uniform(0.05, 0.4))
+        run(s, [inputs(0.0 if rng.unit() < 0.9 else 0.5) for _ in range(rng.int(1, 40))])
+    run(flow_default(), [(good, 0.5, 0.5)] * 90 + [(good, 0.0, 0.5)] + [(good, 0.5, 0.5)] * 25)
+    for r in range(20, 101):
+        s, n = flow_default(), 0
+        s[10] = L(f"0.{r:03d}")
+        while s[0] != 2:
+            s, n = flow_tick(s, good, 0.5, 0.5), n + 1
+        m.row("session::entry", "T", [T32.tok(s[10])], [g.i(n), T32.tok(s[1])], "P6-10.01's session on the library")
+    for n in range(400):
+        s = flow_default()
+        s[0], s[2] = n % 4, [0, 1, 29, 30, 59, 60, 61, 16777217, 0xFFFFFFFF][n % 9] if n % 2 else rng.int(0, 80)
+        s[1] = xs[(n * 3) % len(xs)] if n % 5 == 0 else R(rng.uniform(-0.2, 1.4))
+        if n % 3 == 0:
+            s[11] = xs[(n * 7) % len(xs)]
+        m.row("FlowState::readers", "B", st(s), flow_readers(s))
+    for n in range(625):
+        lv = [n // 125, n // 25 % 5, n // 5 % 5, n % 5]
+        cu, cr, pa, co = (trait_level_numeric(x) / 2.0 for x in lv)
+        s = flow_default()
+        s[3] = rclamp(R(L("0.4") - R(R(R(cu + cr) / 2.0) * L("0.1"))), L("0.2"), L("0.6"))
+        s[4] = rclamp(R(L("0.3") + R(pa * L("0.1"))), L("0.1"), L("0.5"))
+        s[6] = rclamp(R(L("0.7") + R(co * L("0.1"))), L("0.5"), L("0.9"))
+        s[10] = rclamp(R(L("0.05") + R(pa * L("0.02"))), L("0.02"), L("0.1"))
+        m.row("flow_from_personality", "B", [g.i(x) for x in lv], st(s))
+
+    def doc(s, js):
+        kv = [("phase", f'"{names[s[0]]}"')]
+        kv += [(f, str(x) if f == "flow_duration" else js_text32(x) if js else json_ref.f32_text(T32.bits(x)))
+               for f, x in zip(FLOW_FIELDS[1:], s[1:])]
+        return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
+    docs = []
+    for n in range(70):
+        s = flow_default() if n < 4 else settings(0.5 if n % 2 else 0.0)
+        s[0], s[2] = n % 4, [0, 42, 60, 0xFFFFFFFF, 7][n % 5]
+        s[1] = R(rng.uniform(0, 1)) if n % 2 else xs[n % len(xs)]
+        m.row("FlowState::to_json", "A", st(s), [g.s(doc(s, False))])
+        docs += [doc(s, False), doc(s, True)]
+    d0 = doc(flow_default(), False)
+    docs += [d0.replace('"flow_duration":0', f'"flow_duration":{x}')
+             for x in ("-1", "-0", "1.0", "4294967295", "4294967296", "1e3", "null", '"0"', "18446744073709551616")]
+    docs += [d0.replace('"Inactive"', x) for x in ('"inactive"', '{"Active":null}', "0", "null")]
+    docs += [d0.replace('"build_rate":0.05,', ""), d0.replace("{", '{"x":{},', 1), d0.replace("0.05", "null"),
+             '["Building",1,2,3,4,5,6,7,8,9,10,11]', '["Building",1,2,3,4,5,6,7,8,9,10]', "{}", "null", ""]
+    for d in docs:
+        try:
+            v = json_struct_value(json_doc(d.encode()), FLOW_FIELDS)
+            out = st([json_unit(v[0], names), json_f32(v[1]), json_u32(v[2])] + [json_f32(x) for x in v[3:]])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("FlowState::from_json", "A", [g.s(d)], out)
+    docs = []
+    for n in range(64):
+        c = [n >> k & 1 == 1 for k in range(6)]
+        d = "{" + ",".join(f'"{f}":{str(x).lower()}' for f, x in zip(FLOW_CONDITIONS, c)) + "}"
+        m.row("FlowConditions::to_json", "A", [g.b(x) for x in c], [g.s(d)])
+        docs.append(d)
+    docs += [docs[0].replace("false", x, 1) for x in ("0", "null", '"true"', "False")]
+    docs += ["[true,false,true,false,true,false]", "[true,false,true,false,true]",
+             docs[0].replace('"energy_met":false,', ""), docs[0].replace("{", '{"x":1,', 1), "{}", "null", ""]
+    for d in docs:
+        try:
+            v = json_struct_value(json_doc(d.encode()), FLOW_CONDITIONS)
+            if not all(isinstance(x, bool) for x in v):
+                raise JsonRefused("no bool")
+            out = [g.b(x) for x in v]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("FlowConditions::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── salience (M6 part 2) ──
+
+SALIENCE_LEVELS = ("Background", "Notable", "Significant", "Critical")
+
+
+def salience_new(u, i):
+    """`SalienceScore::new(urgency, importance)` (salience.rs:33)."""
+    return newtype_new(u, 0.0, 1.0), newtype_new(i, 0.0, 1.0)
+
+
+def salience_magnitude(s):
+    """`magnitude()` (salience.rs:55): the square root of the product."""
+    return rsqrt(T32, T32.rnd(s[0] * s[1]))
+
+
+def salience_of_memory(v, x):
+    """`memory_salience(memory)` (salience.rs:132), the memory's mood v and intensity x."""
+    k = rclamp_or(x, 0.0, 1.0, 0.0)
+    peak = 0.0
+    for y in v:
+        if math.isfinite(y):
+            peak = rmax(peak, abs(y))
+    return salience_new(T32.rnd(abs(v[1]) * k), T32.rnd(peak * k))
+
+
+def salience_weighted(mems, th):
+    """`salience_weighted_mood(memories, threshold)` (salience.rs:187)."""
+    R = T32.rnd
+    sums, total = [0.0] * 6, 0.0
+    for v, x in mems:
+        mag = salience_magnitude(salience_of_memory(v, x))
+        if mag < th:
+            continue
+        w = R(mag * rclamp_or(x, 0.0, 1.0, 0.0))
+        if w <= 0.0:
+            continue
+        sums = [R(s + R(y * w)) if math.isfinite(y) else s for s, y in zip(sums, v)]
+        total = R(total + w)
+    out = [0.0] * 6
+    if total > F32_EPSILON:
+        for e, s in enumerate(sums):
+            out = mood_set(out, e, div32(s, total))
+    return out
+
+
+def salience_rows():
+    """tests/golden/salience.tsv. A memory's tokens: its mood's six `g:` and its intensity. Class B:
+    `SalienceScore::new`, `magnitude` with the level at each threshold and its neighbours; `classify_salience` (the appraisal's desirability,
+    praiseworthiness and likelihood, the deviation, the memory's intensity), `memory_salience` and
+    `salience_weighted_mood` over values of every kind. Class A: `filter_salient`, each memory kept as its index and its
+    score, the most salient first, equal ones in their order; SalienceLevel; the score's JSON both ways."""
+    m = g.Module("salience")
+    rng = Rng(SEED + 4100)
+    R, L = T32.rnd, lit32
+    names = transcribed_variants("salience", "SalienceLevel", SALIENCE_LEVELS)
+    disp = display_table("salience", "SalienceLevel")
+    for i, v in enumerate(names):
+        m.row("SalienceLevel::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("SalienceLevel::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(4):
+            m.row("SalienceLevel::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("SalienceLevel", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("SalienceLevel::from_json", "A", [g.sb(d)], out)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    xs = list(T32.specials()) + edge32("1.0") + [2.0, R(-0.4)]
+
+    def draw(lo, hi, p=0.15):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+    for x in xs:
+        for y in xs[::3]:
+            m.row("SalienceScore::new", "B", vt([x, y]), vt(salience_new(x, y)))
+    pairs = [(x, x) for th in ("0.2", "0.45", "0.75") for x in near32(L(th), 8)] + [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
+    pairs += [(x, 1.0) for th in ("0.04", "0.2025", "0.5625") for x in near32(L(th), 8)]
+    pairs += [(R(rng.uniform(0, 1)), R(rng.uniform(0, 1))) for _ in range(300)]
+    pairs += [(T32.from_bits(1), T32.from_bits(1)), (T32.from_bits(1), 1.0), (R(1e-30), R(1e-30))]
+    for p_ in pairs:
+        mag = salience_magnitude(p_)
+        lv = next((3 - k for k, th in enumerate(("0.75", "0.45", "0.2")) if mag >= L(th)), 0)
+        m.row("SalienceScore::readers", "B", vt(p_), [T32.tok(mag), g.i(lv)])
+    for n in range(700):
+        de, pr, li, dv, mi = draw(-1, 1), draw(-1, 1), draw(0, 1), draw(0, 1), draw(0, 1)
+        u = rclamp(R(R(abs(de) * li) * R(1.0 + rclamp(dv, 0.0, 1.0))), 0.0, 1.0)
+        i = rclamp(R(rmax(abs(de), abs(pr)) * R(1.0 + rclamp(mi, 0.0, 1.0))), 0.0, 1.0)
+        m.row("classify_salience", "B", vt([de, pr, li, dv, mi]), vt(salience_new(u, i)))
+
+    def mem(p):
+        return [draw(-1, 1, p) if rng.unit() < 0.7 else 0.0 for _ in range(6)], draw(0, 1, p)
+    for _ in range(400):
+        v, x = mem(0.15)
+        m.row("memory_salience", "B", vt(v + [x]), vt(salience_of_memory(v, x)))
+    for n in range(240):
+        mems = [mem(0.05) for _ in range(rng.int(0, 12))]
+        mems += [mems[k] for k in range(len(mems)) if rng.unit() < 0.3]
+        th = [0.0, L("0.1"), L("0.3"), math.nan, -math.inf, 1.0][n % 6] if n % 2 else R(rng.uniform(0, 0.6))
+        ins = [T32.tok(th)] + [x for v, k in mems for x in vt(v + [k])]
+        kept = [(i, salience_of_memory(v, k)) for i, (v, k) in enumerate(mems)]
+        kept = sorted((x for x in kept if salience_magnitude(x[1]) >= th), key=lambda x: -salience_magnitude(x[1]))
+        m.row("filter_salient", "A", ins, [g.v(len(kept))] + [y for i, s in kept for y in [g.i(i)] + vt(s)])
+        m.row("salience_weighted_mood", "B", ins, vt(salience_weighted(mems, th)))
+    docs, levels = [], [newtype_new(x, 0.0, 1.0) for x in xs] + [R(0.7), R(1e-7), R(0.8)]
+    for n, x in enumerate(levels):
+        s = (x, levels[(n * 5) % len(levels)])
+        u, i = (json_ref.f32_text(T32.bits(y)) for y in s)
+        d = f'{{"urgency":{u},"importance":{i}}}'
+        m.row("SalienceScore::to_json", "A", vt(s), [g.s(d)])
+        docs += [d, f'{{"importance":{js_text32(s[1])},"urgency":{js_text32(s[0])}}}']
+    docs += [f'{{"urgency":{x},"importance":0.5}}' for x in ("1.5", "-1", "1e39", "-0.0", "null", '"1"', "[1]")]
+    docs += ["[0.5,2]", "[0.5]", '{"urgency":0.5}', '{"urgency":0.5,"importance":1,"x":2}', "{}", "null", ""]
+    for d in docs:
+        try:
+            q = [json_f32(x) for x in json_struct_value(json_doc(d.encode()), ["urgency", "importance"])]
+            out = vt(salience_new(*q))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("SalienceScore::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -8158,7 +8492,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
            ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows),
            ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
-           ("circadian", circadian_rows)]
+           ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

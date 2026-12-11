@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M6 part 2, flow and salience** (2026-12-10) — `src/flow_shared.cyr`: `BHV_FLOW_PHASE_*` and
+  `BhvFlowConditions`. `src/flow.cyr`: `BhvFlowState` (`check_conditions`, `tick`, `build_progress` and the modifiers),
+  its settings checked where they are used, and `bhv_flow_from_personality`. `src/salience_shared.cyr`:
+  `BHV_SALIENCE_LEVEL_*`. `src/salience.cyr`: `BhvSalienceScore`, `bhv_classify_salience`, `bhv_memory_salience`,
+  `bhv_filter_salient`, which fills the caller's `BhvSalientMemory` records from the addresses a bank's
+  `recall_congruent` writes, and `bhv_salience_weighted_mood`. Display and JSON both ways for every type. 5,022 rows
+  (263,192 in all), P6-10.01's flow entries on the library among them; 54 unit tests (852 ported); the fuzz harness
+  guards 76 readers; 3 bench twins.
 - **port: M6 part 1, energy and circadian** (2026-12-10) — `src/energy_shared.cyr`: `BHV_ENERGY_LEVEL_*`.
   `src/energy.cyr`: `BhvEnergyState` (`tick`, `performance`, `level`, the readers, `apply_recovery_modifier`),
   `bhv_exertion_from_mood` and `bhv_energy_from_personality`. `src/circadian_shared.cyr`: `BHV_CHRONOTYPE_*`.

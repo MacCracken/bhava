@@ -257,3 +257,12 @@ fn _bhv_ai_config_at(base, i): *BhvAiConfig {
 fn _bhv_trait_label_at(base, i): *BhvTraitLabel {
     return base + i * sizeof(BhvTraitLabel);
 }
+
+# BhvFlowConditions: 48 bytes.
+
+# The address of record i of a strided BhvFlowConditions array at base.
+#must_use
+#pure
+fn _bhv_flow_conditions_at(base, i): *BhvFlowConditions {
+    return base + i * sizeof(BhvFlowConditions);
+}

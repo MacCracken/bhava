@@ -1,0 +1,131 @@
+# flow_shared.cyr — the precision-free part of 2.1.0's flow.rs (M6 part 2): FlowPhase and FlowConditions. Shared by both
+# precision tiers, never transformed (ADR 012 Decision 5); FlowState is src/flow.cyr's.
+
+# Rust's FlowPhase (flow.rs:24, `#[non_exhaustive]`), in declaration order: not met, met and building, in flow, and
+# the tick after flow broke. Append-only.
+enum BhvFlowPhase {
+    BHV_FLOW_PHASE_INACTIVE = 0;
+    BHV_FLOW_PHASE_BUILDING = 1;
+    BHV_FLOW_PHASE_ACTIVE = 2;
+    BHV_FLOW_PHASE_DISRUPTED = 3;
+}
+
+# The number of FlowPhase's variants.
+const BHV_FLOW_PHASE_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_flow_phase_names(): i64 {
+    return "Inactive\0Building\0Active\0Disrupted\0";
+}
+
+# Rust's Display of a FlowPhase (flow.rs:35) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_flow_phase_str(x): i64 {
+    match x {
+        BHV_FLOW_PHASE_INACTIVE => { return "inactive"; }
+        BHV_FLOW_PHASE_BUILDING => { return "building"; }
+        BHV_FLOW_PHASE_ACTIVE => { return "in flow"; }
+        BHV_FLOW_PHASE_DISRUPTED => { return "disrupted"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a FlowPhase to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_flow_phase_display(sb, x): i64 {
+    var s = bhv_flow_phase_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_flow_phase_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_flow_phase_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<FlowPhase>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_flow_phase_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT);
+}
+
+# FlowState's fields' names in Rust's order, NUL-separated: the JSON's, the duration third. Here because one line of a
+# tier module may not be this long.
+#must_use
+fn _bhv_flow_state_names(): i64 {
+    return "phase\0accumulator\0flow_duration\0interest_threshold\0frustration_ceiling\0arousal_floor\0arousal_ceiling\0dominance_floor\0energy_threshold\0alertness_threshold\0build_rate\0entry_threshold\0";  #skip-lint
+}
+
+# Rust's FlowConditions (flow.rs:308): which of flow's six conditions a tick meets, each 1 or 0.
+struct BhvFlowConditions {
+    interest_met: i64;
+    frustration_met: i64;
+    arousal_met: i64;
+    dominance_met: i64;
+    energy_met: i64;
+    alertness_met: i64;
+}
+
+# The fields' names in their order, NUL-separated.
+#must_use
+fn _bhv_flow_conditions_names(): i64 {
+    return "interest_met\0frustration_met\0arousal_met\0dominance_met\0energy_met\0alertness_met\0";
+}
+
+# Rust's `c.count_met()` (flow.rs:338): how many of the six are met.
+#must_use
+fn bhv_flow_conditions_count_met(c: *BhvFlowConditions): i64 {
+    return c.interest_met + c.frustration_met + c.arousal_met + c.dominance_met + c.energy_met + c.alertness_met;
+}
+
+# Rust's `c.all_met()` (flow.rs:327): all six. 1 or 0.
+#must_use
+fn bhv_flow_conditions_all_met(c: *BhvFlowConditions): i64 {
+    if (bhv_flow_conditions_count_met(c) == 6) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: the six by name, `true` or `false`. Returns the whole length.
+fn bhv_flow_conditions_to_json(sb, c: *BhvFlowConditions): i64 {
+    var f: *i64 = c;
+    var w = _bhv_sb_byte(sb, 123);
+    var k = 0;
+    while (k < 6) {
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _bhv_jw_key(sb, _bhv_name_at(_bhv_flow_conditions_names(), 6, k), first);
+        w = w + _bhv_jw_bool(sb, f[k]);
+        k = k + 1;
+    }
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<FlowConditions>(text)`: every field required, a bool each. Ok(0) with *out filled;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_flow_conditions_from_json(text, len, out: *BhvFlowConditions): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[6];
+    var b: i64[6];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), _bhv_flow_conditions_names(), 6, &slots);
+        var k = 0;
+        while (ok == 1 && k < 6) {
+            ok = _bhv_jr_bool(slots[k], &b + k * 8);
+            k = k + 1;
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    _bhv_copy_words(out, &b, sizeof(BhvFlowConditions));
+    return Ok(0);
+}

@@ -111,6 +111,10 @@ include "src/energy_shared.cyr"
 include "src/energy.cyr"
 include "src/circadian_shared.cyr"
 include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -5707,6 +5711,298 @@ fn _par_circadian(fp, fl): i64 {
     return 0;
 }
 
+# ── flow and salience rows (M6 part 2) ──
+
+# Appends a flow state's phase, accumulator and duration. Returns 1.
+fn _par_got_flow3(s: *BhvFlowState): i64 {
+    var a: f32 = s.accumulator;
+    _par_got_i(s.phase);
+    _par_got_g(a);
+    _par_got_i(s.flow_duration);
+    return 1;
+}
+
+# Appends a flow state's twelve tokens. Returns 1.
+fn _par_got_flow(s: *BhvFlowState): i64 {
+    var x: f32[9];
+    x[0] = s.interest_threshold;
+    x[1] = s.frustration_ceiling;
+    x[2] = s.arousal_floor;
+    x[3] = s.arousal_ceiling;
+    x[4] = s.dominance_floor;
+    x[5] = s.energy_threshold;
+    x[6] = s.alertness_threshold;
+    x[7] = s.build_rate;
+    x[8] = s.entry_threshold;
+    _par_got_flow3(s);
+    return _par_got_floats(&x, 9);
+}
+
+# Reads a flow state from token 0 on. Returns 12.
+fn _par_flow_in(s: *BhvFlowState): i64 {
+    var x: f32[9];
+    var a: f32 = _par_in(1);
+    _par_floats_in(3, &x, 9);
+    s.phase = _par_in(0);
+    s.accumulator = a;
+    s.flow_duration = _par_in(2);
+    s.interest_threshold = x[0];
+    s.frustration_ceiling = x[1];
+    s.arousal_floor = x[2];
+    s.arousal_ceiling = x[3];
+    s.dominance_floor = x[4];
+    s.energy_threshold = x[5];
+    s.alertness_threshold = x[6];
+    s.build_rate = x[7];
+    s.entry_threshold = x[8];
+    return 12;
+}
+
+# Appends the six conditions. Returns 1.
+fn _par_got_conditions(c: *BhvFlowConditions): i64 {
+    _par_got_i(c.interest_met);
+    _par_got_i(c.frustration_met);
+    _par_got_i(c.arousal_met);
+    _par_got_i(c.dominance_met);
+    _par_got_i(c.energy_met);
+    _par_got_i(c.alertness_met);
+    return 1;
+}
+
+# The row of `flow` whose input is a document: FlowPhase, FlowState or FlowConditions. 1, or -1.
+fn _par_flow_read(fp, fl, s: *BhvFlowState, c: *BhvFlowConditions): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "FlowPhase::from_json") == 1) {
+        var t1, v1 = bhv_flow_phase_from_json(text, strlen(text));
+        return _par_unit_read(t1, v1, "FlowPhase", _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT);
+    }
+    if (_par_eq(fp, fl, "FlowState::from_json") == 1) {
+        var t2, v2 = bhv_flow_state_from_json(text, strlen(text), s);
+        if (is_ok(t2) == 1) { return _par_got_flow(s); }
+        _par_got_err(v2);
+        return 1;
+    }
+    var t3, v3 = bhv_flow_conditions_from_json(text, strlen(text), c);
+    if (is_ok(t3) == 1) { return _par_got_conditions(c); }
+    _par_got_err(v3);
+    return 1;
+}
+
+# The current row of `flow`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_flow(fp, fl): i64 {
+    var sb = _par_tx();
+    var s: BhvFlowState;
+    var c: BhvFlowConditions;
+    var m: BhvMoodVector;
+    var k = 0;
+    if (_par_eq(fp, fl, "FlowPhase::to_string") == 1) {
+        return _par_got_sb(sb, bhv_flow_phase_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "FlowPhase::to_json") == 1) {
+        return _par_got_sb(sb, bhv_flow_phase_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "FlowPhase::eq") == 1) {
+        _par_got_i(bhv_flow_phase_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "FlowState::default") == 1) {
+        bhv_flow_state_new(&s);
+        return _par_got_flow(&s);
+    }
+    var read = _par_eq(fp, fl, "FlowPhase::from_json") + _par_eq(fp, fl, "FlowState::from_json");
+    if (read + _par_eq(fp, fl, "FlowConditions::from_json") == 1) { return _par_flow_read(fp, fl, &s, &c); }
+    if (_par_eq(fp, fl, "FlowConditions::to_json") == 1) {
+        c.interest_met = _par_in(0);
+        c.frustration_met = _par_in(1);
+        c.arousal_met = _par_in(2);
+        c.dominance_met = _par_in(3);
+        c.energy_met = _par_in(4);
+        c.alertness_met = _par_in(5);
+        return _par_got_sb(sb, bhv_flow_conditions_to_json(sb, &c));
+    }
+    if (_par_eq(fp, fl, "flow_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CREATIVITY, _par_in(1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(2));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(3));
+        bhv_flow_from_personality(&s, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_flow(&s);
+    }
+    if (_par_eq(fp, fl, "session::entry") == 1) {
+        var half: f32 = f32_from(0.5);
+        var rate: f32 = _par_in(0);
+        bhv_flow_state_new(&s);
+        s.build_rate = rate;
+        bhv_mood_vector_neutral(&m);
+        bhv_mood_vector_set(&m, BHV_EMOTION_INTEREST, f32_from(0.6));
+        bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.3));
+        bhv_mood_vector_set(&m, BHV_EMOTION_DOMINANCE, f32_from(0.3));
+        bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.1));
+        while (k < 100 && bhv_flow_state_is_in_flow(&s) == 0) {
+            bhv_flow_state_tick(&s, &m, half, half);
+            k = k + 1;
+        }
+        var end: f32 = s.accumulator;
+        _par_got_i(k);
+        _par_got_g(end);
+        return 1;
+    }
+    if (_par_in_n < 12) { return 0; }
+    k = _par_flow_in(&s);
+    if (_par_eq(fp, fl, "FlowState::to_json") == 1) { return _par_got_sb(sb, bhv_flow_state_to_json(sb, &s)); }
+    if (_par_eq(fp, fl, "FlowState::readers") == 1) {
+        var r: f32[4];
+        r[0] = bhv_flow_state_build_progress(&s);
+        r[1] = bhv_flow_state_performance_bonus(&s);
+        r[2] = bhv_flow_state_energy_drain_modifier(&s);
+        r[3] = bhv_flow_state_stress_accumulation_modifier(&s);
+        _par_got_i(bhv_flow_state_is_in_flow(&s));
+        _par_got_i(bhv_flow_state_is_building(&s));
+        return _par_got_floats(&r, 4);
+    }
+    var check = _par_eq(fp, fl, "FlowState::check_conditions");
+    if (check + _par_eq(fp, fl, "FlowState::tick") == 1) {
+        while (k < _par_in_n) {
+            _par_mood_in(k, &m);
+            var en: f32 = _par_in(k + 6);
+            var al: f32 = _par_in(k + 7);
+            if (check == 1) {
+                bhv_flow_state_check_conditions(&c, &s, &m, en, al);
+                _par_got_conditions(&c);
+                _par_got_i(bhv_flow_conditions_all_met(&c));
+                _par_got_i(bhv_flow_conditions_count_met(&c));
+            } else {
+                bhv_flow_state_tick(&s, &m, en, al);
+                _par_got_flow3(&s);
+            }
+            k = k + 8;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# Appends a score's two tokens. Returns 1.
+fn _par_got_score(s: *BhvSalienceScore): i64 {
+    var f: *f32 = s;
+    return _par_got_floats(f, 2);
+}
+
+# Room for a salience row's memories (at most 24), their addresses and what filter_salient keeps.
+var _par_sal_mem: u8[1536];
+var _par_sal_ptr: i64[32];
+var _par_sal_out: u8[1024];
+
+# Reads seven-token memories from token k to the row's end into _par_sal_mem, their addresses into _par_sal_ptr.
+# Returns how many, or -1 past the room.
+fn _par_memories_in(k): i64 {
+    var n = 0;
+    while (k < _par_in_n) {
+        if (n >= 32) { return 0 - 1; }
+        var m: *BhvEmotionalMemory = _bhv_emotional_memory_at(&_par_sal_mem, n);
+        var x: f32 = _par_in(k + 6);
+        m.tag = "m";
+        m.tag_len = 1;
+        _par_mood_in(k, _bhv_emotional_memory_mood_at(m));
+        m.intensity = x;
+        store64(&_par_sal_ptr + n * 8, m);
+        n = n + 1;
+        k = k + 7;
+    }
+    return n;
+}
+
+# The current row of `salience`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_salience(fp, fl): i64 {
+    var sb = _par_tx();
+    var s: BhvSalienceScore;
+    if (_par_eq(fp, fl, "SalienceLevel::to_string") == 1) {
+        return _par_got_sb(sb, bhv_salience_level_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "SalienceLevel::to_json") == 1) {
+        return _par_got_sb(sb, bhv_salience_level_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "SalienceLevel::eq") == 1) {
+        _par_got_i(bhv_salience_level_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SalienceLevel::from_json") + _par_eq(fp, fl, "SalienceScore::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "SalienceLevel::from_json") == 1) {
+            var t1, v1 = bhv_salience_level_from_json(text, strlen(text));
+            return _par_unit_read(t1, v1, "SalienceLevel", _bhv_salience_level_names(), BHV_SALIENCE_LEVEL_COUNT);
+        }
+        var t2, v2 = bhv_salience_score_from_json(text, strlen(text), &s);
+        if (is_ok(t2) == 1) { return _par_got_score(&s); }
+        _par_got_err(v2);
+        return 1;
+    }
+    var a: f32 = _par_in(0);
+    var b: f32 = _par_in(1);
+    var n = 0;
+    if (_par_eq(fp, fl, "SalienceScore::new") == 1) {
+        bhv_salience_score_new(&s, a, b);
+        return _par_got_score(&s);
+    }
+    if (_par_eq(fp, fl, "SalienceScore::to_json") + _par_eq(fp, fl, "SalienceScore::readers") == 1) {
+        s.urgency = a;
+        s.importance = b;
+        if (_par_eq(fp, fl, "SalienceScore::to_json") == 1) {
+            return _par_got_sb(sb, bhv_salience_score_to_json(sb, &s));
+        }
+        var mag: f32 = bhv_salience_score_magnitude(&s);
+        _par_got_g(mag);
+        _par_got_i(bhv_salience_score_level(&s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "classify_salience") == 1) {
+        var ap: BhvAppraisal;
+        var li: f32 = _par_in(2);
+        var dv: f32 = _par_in(3);
+        var mi: f32 = _par_in(4);
+        if (bhv_appraisal_event(&ap, "e", 1, a) != BHV_ERR_NONE) { return 0 - 1; }
+        ap.desirability = a;
+        ap.praiseworthiness = b;
+        ap.likelihood = li;
+        bhv_classify_salience(&s, &ap, dv, mi);
+        bhv_appraisal_drop(&ap);
+        return _par_got_score(&s);
+    }
+    if (_par_eq(fp, fl, "memory_salience") == 1) {
+        n = _par_memories_in(0);
+        if (n != 1) { return 0 - 1; }
+        bhv_memory_salience(&s, _bhv_emotional_memory_at(&_par_sal_mem, 0));
+        return _par_got_score(&s);
+    }
+    var filter = _par_eq(fp, fl, "filter_salient");
+    if (filter + _par_eq(fp, fl, "salience_weighted_mood") == 1) {
+        n = _par_memories_in(1);
+        if (n < 0) { return 0 - 1; }
+        if (filter == 0) {
+            var m: BhvMoodVector;
+            bhv_salience_weighted_mood(&m, &_par_sal_ptr, n, a);
+            return _par_got_mood(&m);
+        }
+        var t, v = bhv_filter_salient(&_par_sal_ptr, n, a, &_par_sal_out);
+        if (is_ok(t) == 0) { return 0 - 1; }
+        _par_got_seq(v);
+        var k = 0;
+        while (k < v) {
+            var r: *BhvSalientMemory = _bhv_salient_memory_at(&_par_sal_out, k);
+            _par_got_i((r.memory - &_par_sal_mem) / sizeof(BhvEmotionalMemory));
+            _par_got_score(_bhv_salient_memory_score_at(r));
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -5753,6 +6049,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "display_rules") == 1) { return _par_display_rules(fp, fl); }
     if (_par_eq(mp, ml, "energy") == 1) { return _par_energy(fp, fl); }
     if (_par_eq(mp, ml, "circadian") == 1) { return _par_circadian(fp, fl); }
+    if (_par_eq(mp, ml, "flow") == 1) { return _par_flow(fp, fl); }
+    if (_par_eq(mp, ml, "salience") == 1) { return _par_salience(fp, fl); }
     return 0;
 }
 

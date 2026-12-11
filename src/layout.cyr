@@ -733,3 +733,37 @@ fn _bhv_energy_state_at(base, i): *BhvEnergyState {
 fn _bhv_circadian_rhythm_at(base, i): *BhvCircadianRhythm {
     return base + i * sizeof(BhvCircadianRhythm);
 }
+
+# BhvFlowState: 56 bytes in the f32 tier.
+
+# The address of record i of a strided BhvFlowState array at base.
+#must_use
+#pure
+fn _bhv_flow_state_at(base, i): *BhvFlowState {
+    return base + i * sizeof(BhvFlowState);
+}
+
+# BhvSalienceScore: 8 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSalienceScore array at base.
+#must_use
+#pure
+fn _bhv_salience_score_at(base, i): *BhvSalienceScore {
+    return base + i * sizeof(BhvSalienceScore);
+}
+
+# BhvSalientMemory: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSalientMemory array at base.
+#must_use
+#pure
+fn _bhv_salient_memory_at(base, i): *BhvSalientMemory {
+    return base + i * sizeof(BhvSalientMemory);
+}
+
+# The address of `score` (BhvSalienceScore) in the BhvSalientMemory at p.
+#must_use
+#pure
+fn _bhv_salient_memory_score_at(p): *BhvSalienceScore {
+    return p + 8;
+}
