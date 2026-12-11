@@ -6008,6 +6008,318 @@ def appraisal_rows():
     return m
 
 
+# ── stress (M5 part 2) ──
+
+STRESS_FIELDS = ["load", "recovery_rate", "accumulation_rate", "threshold_fatigue", "threshold_burnout"]
+
+
+def stress_default():
+    """`StressState::default()` (stress.rs:28): [load, recovery, accumulation, fatigue, burnout]."""
+    return [0.0] + [lit32(x) for x in ("0.02", "0.05", "0.6", "0.9")]
+
+
+def stress_tick(s, joy, arousal, frustration):
+    """`tick(&mood)` (stress.rs:52): the input `(max(arousal, 0) * 0.4 + max(frustration, 0) * 0.4 + max(-joy, 0) * 0.2)`
+    clamped to [0, 1]; past 0.3 the load grows by what is past it times the accumulation rate, else it falls by the
+    recovery rate times `1 - input`; then Normalized01::new."""
+    R, L = T32.rnd, lit32
+    x = R(R(R(rmax(arousal, 0.0) * L("0.4")) + R(rmax(frustration, 0.0) * L("0.4"))) + R(rmax(-joy, 0.0) * L("0.2")))
+    x = rclamp(x, 0.0, 1.0)
+    if x > L("0.3"):
+        n = R(s[0] + R(R(x - L("0.3")) * s[2]))
+    else:
+        n = R(s[0] - R(s[1] * R(1.0 - x)))
+    return [newtype_new(n, 0.0, 1.0)] + s[1:]
+
+
+def stress_level(s):
+    """`level()` (stress.rs:83), as StressLevel's index."""
+    return 3 if s[0] >= s[4] else 2 if s[0] >= s[3] else 1 if s[0] >= lit32("0.3") else 0
+
+
+def stress_rows():
+    """tests/golden/stress.tsv. A state's tokens: its five f32. Class T: `tick` runs, the load and the level after each,
+    the first P6-09.01's (1,000 ticks on its seeded moods). Class B: `readers`, the five readers over every threshold with
+    its neighbours and every special (the load as Normalized01 holds it, the thresholds as a document can);
+    `stress_from_personality` over every pair of levels. Class A: StressLevel, the default, the JSON both ways, the
+    documents secureyeoman saves and those JavaScript rewrote (P4) among them."""
+    m = g.Module("stress")
+    rng = Rng(SEED + 2800)
+    R = T32.rnd
+    names = enum_variants("stress", "StressLevel")
+    disp = display_table("stress", "StressLevel")
+    for i, v in enumerate(names):
+        m.row("StressLevel::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("StressLevel::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(len(names)):
+            m.row("StressLevel::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("StressLevel", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("StressLevel::from_json", "A", [g.sb(d)], out)
+
+    def toks(s):
+        return [T32.tok(x) for x in s]
+    m.row("StressState::default", "A", [], toks(stress_default()))
+    xs = list(T32.specials()) + edge32("0.3", "0.6", "0.9", "1.0")
+
+    def run(s, moods, note=""):
+        ins, out = toks(s), []
+        for j, a, f in moods:
+            s = stress_tick(s, j, a, f)
+            ins += toks((j, a, f))
+            out += [T32.tok(s[0]), g.i(stress_level(s))]
+        m.row("StressState::tick", "T", ins, out, note)
+    p6, v, moods = Rng(SEED + 6 + 9001), [0.0] * 6, []
+    for _ in range(1000):
+        for e in range(6):
+            v[e] = R(max(-1.0, min(1.0, v[e] * 0.9 + p6.uniform(-0.3, 0.3))))
+        moods.append((v[0], v[1], v[5]))
+    run(stress_default(), moods, "P6-09.01's session on the library")
+    for n in range(240):
+        s = stress_default()
+        if n % 3:
+            s[0] = newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0)
+        if n % 4 == 1:
+            s[1:] = [R(rng.uniform(0, 0.3)), R(rng.uniform(0, 0.5)), R(rng.uniform(0, 1)), R(rng.uniform(0, 1))]
+        if n % 4 == 3:
+            s[rng.int(1, 4)] = xs[rng.int(0, len(xs) - 1)]
+        c = R(0.75) if n % 5 == 0 else None
+        run(s, [(0.0, T32.next_down(c) if k % 3 == 1 else T32.next_up(c) if k % 3 == 2 else c, 0.0) if c is not None and k < 6
+                else tuple(xs[rng.int(0, len(xs) - 1)] if n % 7 == 0 and rng.unit() < 0.5 else R(rng.uniform(-1, 1) + n % 2 * 0.4)
+                           for _ in range(3)) for k in range(rng.int(1, 30))])
+
+    def readers(s):
+        eff = rmax(R(1.0 - R(s[0] * lit32("0.7"))), lit32("0.3"))
+        return [g.b(s[0] >= s[3]), g.b(s[0] >= s[4]), g.i(stress_level(s)), T32.tok(R(1.0 + s[0])), T32.tok(eff)]
+    for x in xs + [R(rng.uniform(0, 1)) for _ in range(60)]:
+        s = stress_default()
+        s[0] = newtype_new(x, 0.0, 1.0)
+        m.row("StressState::readers", "B", toks(s), readers(s))
+        for k in (3, 4):
+            q = stress_default()
+            q[0], q[k] = newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0), x
+            m.row("StressState::readers", "B", toks(q), readers(q))
+            q = list(q)
+            q[0] = newtype_new(x, 0.0, 1.0)
+            m.row("StressState::readers", "B", toks(q), readers(q))
+    for pa in range(5):
+        for co in range(5):
+            r = R(R(R(trait_level_numeric(pa) / 2.0) + R(trait_level_numeric(co) / 2.0)) / 2.0)
+            s = stress_default()
+            s[1] = rclamp(R(lit32("0.02") + R(r * lit32("0.02"))), lit32("0.005"), lit32("0.05"))
+            s[2] = rclamp(R(lit32("0.05") - R(r * lit32("0.02"))), lit32("0.02"), lit32("0.1"))
+            m.row("stress_from_personality", "B", [g.i(pa), g.i(co)], toks(s))
+
+    def doc(s, js):
+        kv = [(f, json_ref.js_json_number(json_ref.widen(T32.bits(x))) if js else json_ref.f32_text(T32.bits(x)))
+              for f, x in zip(STRESS_FIELDS, s)]
+        return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
+    states = [stress_default(), [1.0, 1.0, 0.0, R(1e-7), R(5e-6)], [T32.from_bits(1), -0.0, T32.max, lit32("0.1"), 0.5]]
+    states += [[R(rng.uniform(0, 1)) for _ in range(5)] for _ in range(30)]
+    docs = []
+    for s in states:
+        m.row("StressState::to_json", "A", toks(s), [g.s(doc(s, False))])
+        docs += [doc(s, False), doc(s, True)]
+    for x in xs:
+        s = stress_default()
+        s[1 + len(docs) % 4] = x
+        m.row("StressState::to_json", "A", toks(s), [g.s(doc(s, False))])
+        docs.append(doc(s, False))
+    d0 = doc(states[0], False)
+    docs += [d0.replace('"load":0.0', f'"load":{x}') for x in ("1.5", "-0.5", "1e39", "-1e39", "-0.0", "null", '"0"', "true",
+                                                              "0.99999999", "1.00000001", "1e-50")]
+    docs += [d0.replace('"recovery_rate":0.02,', ""), d0.replace("{", '{"x":{"y":[1]},', 1), d0.replace("0.6", "1e39"),
+             d0.replace("{", '{"load":1,', 1), "[0.5,1,2,3,4]", "[0.5,1,2,3]", "[7,1,2,3,4]", "{}", "[]", "null", ""]
+    for d in docs:
+        try:
+            q = [json_f32(x) for x in json_struct_value(json_doc(d.encode()), STRESS_FIELDS)]
+            out = toks([newtype_new(q[0], 0.0, 1.0)] + q[1:])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("StressState::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── regulation (M5 part 2) ──
+
+# RegulationStrategy (regulation.rs:22): each variant and its fields, transcribed; `target` an Emotion, the other an f32.
+STRATEGIES = (("Accept", ()), ("Suppress", ("target", "strength")), ("Reappraise", ("target", "reduction")),
+              ("Distract", ("decay_boost",)))
+MAX_STRATEGY_HISTORY = 256
+
+
+def strat(k, e=None, x=0.0):
+    """A RegulationStrategy: (its index, its target or None, its number)."""
+    return k, e, x
+
+
+def strat_json(s, emos):
+    """serde_json's text of a RegulationStrategy: `"Accept"`, else `{"Suppress":{"target":"Joy","strength":0.5}}`."""
+    name, fields = STRATEGIES[s[0]]
+    if not fields:
+        return f'"{name}"'
+    x = json_ref.f32_text(T32.bits(s[2]))
+    return f'{{"{name}":{{' + ",".join(f'"{f}":' + (f'"{emos[s[1]]}"' if f == "target" else x) for f in fields) + "}}"
+
+
+def json_strat_value(v, emos):
+    """serde's reading of one (ADR 011 Decision 3), as json_tendency's: Accept a unit variant, the others one-member
+    objects whose value is the variant's struct, by name or as an array."""
+    names = [n for n, _ in STRATEGIES]
+    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+        if json_unit(v, names) != 0:
+            raise JsonRefused("a struct variant without its fields")
+        return strat(0)
+    if not (isinstance(v, dict) and len(v) == 1):
+        raise JsonRefused("not one variant")
+    name, val = next(iter(v.items()))
+    if name not in names:
+        raise JsonRefused("an unknown variant")
+    k = names.index(name)
+    if k == 0:
+        raise JsonRefused("a unit variant with a payload")
+    fs = json_struct_value(val, list(STRATEGIES[k][1]))
+    return strat(k, json_unit(fs[0], emos) if len(fs) == 2 else None, json_f32(fs[-1]))
+
+
+def strat_toks(s):
+    """A strategy's tokens: its index `i:`, its target `i:` or `n:`, its number."""
+    return [g.i(s[0]), g.NONE if s[1] is None else g.i(s[1]), T32.tok(s[2])]
+
+
+def regulate(felt, shown, hist, s, effectiveness):
+    """`regulate(strategy, effectiveness)` (regulation.rs:70): the effectiveness and the strategy's number clamped to
+    [0, 1], a NaN 0.0; then the strategy as clamped joins the history, which keeps the newest 256."""
+    R = T32.rnd
+    eff = rclamp_or(effectiveness, 0.0, 1.0, 0.0)
+    k, e, x = s
+    if k:
+        x = rclamp_or(x, 0.0, 1.0, 0.0)
+    by = R(x * eff)
+    if k == 1:
+        shown = mood_set(shown, e, R(shown[e] * R(1.0 - by)))
+        felt = mood_set(felt, 1, R(felt[1] + R(by * lit32("0.1"))))
+    elif k == 2:
+        y = R(felt[e] * R(1.0 - by))
+        felt, shown = mood_set(felt, e, y), mood_set(shown, e, y)
+    elif k == 3:
+        felt, shown = mood_decay(felt, by), mood_decay(shown, by)
+    if len(hist) >= MAX_STRATEGY_HISTORY:
+        hist = hist[len(hist) + 1 - MAX_STRATEGY_HISTORY:]
+    return felt, shown, hist + [strat(k, e, x if k else 0.0)]
+
+
+def suppression_gap(felt, shown):
+    """`suppression_gap()` (regulation.rs:115): the differences' squares summed from 0.0 in order, sqrt."""
+    R, s = T32.rnd, 0.0
+    for a, b in zip(felt, shown):
+        d = R(a - b)
+        s = R(s + R(d * d))
+    return rsqrt(T32, s)
+
+
+def regulation_rows():
+    """tests/golden/regulation.tsv. A strategy's tokens: strat_toks'. Class T: `regulate` runs from any felt and shown
+    mood (a public field holds any f32), both moods, the gap and `is_suppressing` after each, then the history;
+    `history`, a history of `i:` strategies and `i:` more, what is left. Class B: `default_strategy` over every level of the
+    three traits it reads. Class A: `from_state`; the JSON of a strategy and of a RegulatedMood both ways."""
+    m = g.Module("regulation")
+    rng = Rng(SEED + 2900)
+    R = T32.rnd
+    emos = enum_variants("mood/types", "Emotion")
+    if enum_variants("regulation", "RegulationStrategy") != [n for n, _ in STRATEGIES]:
+        raise SystemExit("gen: regulation: RegulationStrategy's variants are not the transcribed ones")
+    xs = list(T32.specials()) + edge32("0.1", "1.0") + [R(x) for x in (0.3, 0.5, 5.0, -2.0)]
+
+    def toks(v):
+        return [T32.tok(x) for x in v]
+
+    def draw(wild):
+        k = rng.int(0, 3)
+        x = xs[rng.int(0, len(xs) - 1)] if wild and rng.unit() < 0.5 else R(rng.uniform(0, 1))
+        return strat(k, rng.int(0, 5) if k in (1, 2) else None, x if k else 0.0)
+    moods = mood_vectors(rng, 60)
+    for v in moods:
+        m.row("RegulatedMood::from_state", "A", toks(v), toks(v) + toks(v) + [g.v(1)] + strat_toks(strat(0)))
+    for n in range(260):
+        felt = moods[n % len(moods)]
+        shown = felt if n % 3 else moods[(n * 7) % len(moods)]
+        ins, out, hist = toks(felt) + toks(shown), [], [strat(0)]
+        for _ in range(rng.int(1, 10)):
+            s = draw(n % 2 == 0)
+            eff = xs[rng.int(0, len(xs) - 1)] if n % 4 == 0 else R(rng.uniform(0, 1))
+            felt, shown, hist = regulate(felt, shown, hist, s, eff)
+            gap = suppression_gap(felt, shown)
+            ins += strat_toks(s) + [T32.tok(eff)]
+            out += toks(felt) + toks(shown) + [T32.tok(gap), g.b(gap > lit32("0.1"))]
+        m.row("RegulatedMood::regulate", "T", ins, out + [g.v(len(hist))] + [t for s in hist for t in strat_toks(s)])
+    for had, more in ((0, 1), (1, 254), (1, 255), (1, 256), (1, 600), (255, 1), (256, 1), (256, 2), (257, 1), (700, 1), (700, 3)):
+        hist = [strat(3, None, R(k / 1024.0)) for k in range(had)]
+        for k in range(more):
+            _, _, hist = regulate([0.0] * 6, [0.0] * 6, hist, strat(3, None, R((k % 512) / 512.0)), 1.0)
+        m.row("RegulatedMood::history", "T", [g.i(had), g.i(more)], [g.v(len(hist))] + [T32.tok(s[2]) for s in hist])
+    for cr in range(5):
+        for fo in range(5):
+            for pa in range(5):
+                e = (cr + fo + pa) % 6
+                hi = [R(trait_level_numeric(x) / 2.0) > lit32("0.3") for x in (pa, cr, fo)]
+                s = strat(0) if hi[0] else strat(2, e, lit32("0.4")) if hi[1] else strat(1, e, lit32("0.5")) if hi[2] \
+                    else strat(3, None, lit32("0.3"))
+                m.row("default_strategy", "B", [g.i(cr), g.i(fo), g.i(pa), g.i(e)], strat_toks(s))
+
+    def rj(felt, shown, hist):
+        return ('{"felt":' + mood_json(felt) + ',"expressed":' + mood_json(shown) + ',"strategies":['
+                + ",".join(strat_json(s, emos) for s in hist) + "]}")
+    docs = []
+    for n in range(60):
+        s = draw(True) if n > 12 else strat(n % 4, n % 6 if n % 4 in (1, 2) else None, R(0.5) if n % 4 else 0.0)
+        d = strat_json(s, emos)
+        docs.append(d)
+        m.row("RegulationStrategy::to_json", "A", strat_toks(s), [g.s(d)])
+    su, di = '{"Suppress":{"target":"Joy","strength":0.5}}', '{"Distract":{"decay_boost":0.5}}'
+    docs += ['{"Accept":null}', '{"Accept":{}}', '"Suppress"', '{"Suppress":null}', '"accept"', '{"Suppress":["Joy",0.5]}',
+             '{"Suppress":["Joy"]}', su.replace("Joy", "joy"), su.replace("0.5", "null"), su.replace("0.5", "1e39"),
+             su.replace('"Joy"', '{"Trust":null}'), su.replace(',"strength":0.5', ""), su.replace("strength", "reduction"),
+             su.replace('"strength"', '"x":[],"strength"'), su.replace("Suppress", "Reappraise"), di, '{"Distract":[0.5]}',
+             '{"Distract":0.5}', '{"Distract":{}}', '{"Distract":{"decay_boost":0.5},"Accept":null}', '{"Ignore":{}}', "{}",
+             "[]", "null", "1", ""]
+
+    def read(fn, d, f):
+        try:
+            out = f(json_doc(d.encode()))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+    for d in docs:
+        read("RegulationStrategy::from_json", d, lambda v: strat_toks(json_strat_value(v, emos)))
+
+    def whole(v):
+        f, s, hs = json_struct_value(v, ["felt", "expressed", "strategies"])
+        if not isinstance(hs, list):
+            raise JsonRefused("strategies that are no array")
+        f, s = json_mood_value(f), json_mood_value(s)
+        hs = [json_strat_value(x, emos) for x in hs]
+        return toks(f) + toks(s) + [g.v(len(hs))] + [t for x in hs for t in strat_toks(x)]
+    rdocs = []
+    for n in range(50):
+        felt, shown = moods[(n * 3) % len(moods)], moods[(n * 5) % len(moods)]
+        hist = [draw(n % 2 == 0) for _ in range(n % 9)]
+        rdocs.append(rj(felt, shown, hist))
+        m.row("RegulatedMood::to_json", "A", toks(felt) + toks(shown) + [t for s in hist for t in strat_toks(s)],
+              [g.s(rdocs[-1])])
+    r0 = rj([R(0.5)] * 6, [R(0.25)] * 6, [strat(0), strat(1, 0, R(0.5))])
+    rdocs += [r0, r0.replace("0.25", "7.5"), r0.replace('"Accept"', '"Suppress"'), r0.replace('"Accept"', "null"),
+              r0.replace('"felt"', '"f"'), r0.replace('"joy":0.5,', ""), re.sub(r'"strategies":.*', '"strategies":null}', r0),
+              re.sub(r',"strategies":.*', "}", r0), '{"felt":[0,0,0,0,0,0],"expressed":[1,1,1,1,1,1],"strategies":['
+              + ",".join(['"Accept"'] * 300) + "]}", "[[0,0,0,0,0,0],[0,0,0,0,0,0],[]]", "{}", "null", ""]
+    for d in rdocs:
+        read("RegulatedMood::from_json", d, whole)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -6410,7 +6722,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("traits", traits_rows), ("mood", mood_rows), ("archetype", archetype_rows),
            ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows),
            ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
-           ("appraisal", appraisal_rows)]
+           ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

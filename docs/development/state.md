@@ -44,8 +44,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M4 part 2: `spirit`, `presets` (`presets_shared.cyr`, `presets_data.cyr`) | done 2026-12-10 |
 | M4 part 3: `sentiment` (`sentiment_shared.cyr`, `sentiment_data.cyr`) | done 2026-12-10 |
 | M4 part 4: `monitor`, `ai` (`ai_shared.cyr`); M4 done | done 2026-12-10 |
-| M5 part 1: `relationship`, `appraisal` (`relationship_shared.cyr`, `appraisal_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M5's other ten modules; M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M5 part 1: `relationship`, `appraisal` (`relationship_shared.cyr`, `appraisal_shared.cyr`) | done 2026-12-10 |
+| M5 part 2: `stress`, `regulation` (`stress_shared.cyr`, `regulation_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M5's other eight modules; M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -763,12 +764,19 @@ asserts a joy that its own calls never give; the ported example checks what they
 milestone's end and not run at M1's to M3's, pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and
 `p6_drift.py --check --all`. The range-edge sweep (plan §7) is still to write for every module since M1a.
 
-**M5 part 1 is done (2026-12-10, uncommitted at this writing):** `relationship` and `appraisal`. 231,101 rows
+**M5 part 1 is done (2026-12-10):** `relationship` and `appraisal`. 231,101 rows
 (relationship 1,417, appraisal 2,413); 567 Rust tests ported, none waiting; 4 of M5's 19 bench twins. P6-11's
 relationship session runs on the library (`Relationship::decay_session`) and ends on P6-11's bits: at the default rate
 tick 9,854 is the last to change a value, 9,855 the first to change none. ADR 009 row 17 is closed. The `Option<String>` codecs moved to `json.cyr` and the pair-list
-codecs take their enum's names. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M5 part 2,
-`stress` and `regulation` (regulation's strategies are a data enum: ADR 009 row 6).
+codecs take their enum's names.
+
+**M5 part 2 is done (2026-12-10, uncommitted at this writing):** `stress` and `regulation`. 233,023 rows (stress 1,091,
+regulation 831); 590 Rust tests ported, none waiting. 2.1.0 has no bench for either; `tests/stress.bcyr` times both
+(Cyrius-only). P6-09.01's thousand ticks run on the library and equal P6's own model at every tick. `StressState`'s
+codec reads the documents secureyeoman saves, as serde writes them and as JavaScript rewrites them (P4).
+`RegulationStrategy` is the second data enum (ADR 009 row 6); a `RegulatedMood` keeps a gap at the front of its history,
+so a full one costs 90 ns a call, not 1,160. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M5
+part 3, `growth` and `rhythm`.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 2, stress and regulation** (2026-12-10) — `src/stress_shared.cyr`: `BHV_STRESS_LEVEL_*`.
+  `src/stress.cyr`: `BhvStressState` (`tick`, the thresholds' tests, `level`, `negative_amplifier`,
+  `regulation_effectiveness`, JSON both ways, the load read as `Normalized01` reads one) and
+  `bhv_stress_from_personality`. `src/regulation_shared.cyr`: `BHV_REGULATION_STRATEGY_*`. `src/regulation.cyr`:
+  `BhvRegulationStrategy`, a kind plus fields with a constructor for each variant (ADR 009 row 6), `BhvRegulatedMood`
+  (`from_state`, `regulate`, the strategies by index, `suppression_gap`, `is_suppressing`, `clone`, `drop`) and
+  `bhv_default_strategy`, JSON both ways. 1,922 rows (233,023 in all), P6-09.01's thousand ticks and the documents
+  secureyeoman saves among them; 23 unit tests (590 ported); the fuzz harness runs each input as strategies and as
+  ticks and guards 50 readers. 2.1.0 has no bench for either module; two Cyrius-only ones time them: `stress/tick`
+  31 ns, and `regulation/regulate_at_cap` 1,160 → 90 ns (−92%) since a full history moves the strategies it keeps only
+  when its block is half empty, where 2.1.0 moves them on every call.
 - **port: M5 part 1, relationship and appraisal** (2026-12-10) — `src/relationship_shared.cyr`:
   `BHV_RELATIONSHIP_TYPE_*`. `src/relationship.cyr`: `BhvRelationship` (`interact`, `decay`, the signs) and
   `BhvRelationshipGraph` (`upsert`, which takes the relationship over, `get`, `record_interaction`, `remove`,

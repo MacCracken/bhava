@@ -1,0 +1,41 @@
+# regulation_shared.cyr — the precision-free part of 2.1.0's regulation.rs (M5 part 2): which kinds of
+# RegulationStrategy there are. Shared by both precision tiers, never transformed (ADR 012 Decision 5);
+# RegulationStrategy and RegulatedMood are src/regulation.cyr's.
+
+# The variants of Rust's RegulationStrategy (regulation.rs:22, `#[non_exhaustive]`), in declaration order (ADR 009 row
+# 6). Append-only.
+enum BhvRegulationStrategyKind {
+    BHV_REGULATION_STRATEGY_ACCEPT = 0;
+    BHV_REGULATION_STRATEGY_SUPPRESS = 1;
+    BHV_REGULATION_STRATEGY_REAPPRAISE = 2;
+    BHV_REGULATION_STRATEGY_DISTRACT = 3;
+}
+
+# The number of RegulationStrategy's variants.
+const BHV_REGULATION_STRATEGY_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_regulation_strategy_names(): i64 {
+    return "Accept\0Suppress\0Reappraise\0Distract\0";
+}
+
+# The names of variant k's fields, NUL-separated in their order: the target and then the number, or for Distract the
+# number alone; none for Accept and for no member.
+#must_use
+fn _bhv_regulation_strategy_fields(k): i64 {
+    match k {
+        BHV_REGULATION_STRATEGY_SUPPRESS => { return "target\0strength\0"; }
+        BHV_REGULATION_STRATEGY_REAPPRAISE => { return "target\0reduction\0"; }
+        BHV_REGULATION_STRATEGY_DISTRACT => { return "decay_boost\0"; }
+        _ => { return "\0"; }
+    }
+    return "\0";
+}
+
+# 1 when variant k has a target emotion (Suppress and Reappraise), else 0.
+#must_use
+fn _bhv_regulation_strategy_aims(k): i64 {
+    if (k == BHV_REGULATION_STRATEGY_SUPPRESS || k == BHV_REGULATION_STRATEGY_REAPPRAISE) { return 1; }
+    return 0;
+}

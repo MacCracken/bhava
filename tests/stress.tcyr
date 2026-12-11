@@ -1,0 +1,206 @@
+# bhava — src/stress_shared.cyr and src/stress.cyr: Rust 2.1.0's stress tests, ported (M5 part 2)
+# Stdlib auto-included via cyrius.cyml
+#
+# stress.rs's unit tests. tests/golden/stress.tsv holds runs of ticks (P6-09.01's thousand among them), every reader at
+# each threshold and its neighbours, and the documents secureyeoman saves; the last group checks the load's range over a
+# long run.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ss_hdr[3];
+var _ss_buf: u8[1024];
+
+# 1 when |a - b| < f32::EPSILON.
+fn _ss_is(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# A new stress state whose load is `Normalized01::new(x)`.
+fn _ss_at(s: *BhvStressState, x: f32): i64 {
+    bhv_stress_state_new(s);
+    s.load = bhv_normalized01_new(x);
+    return 0;
+}
+
+# rust src/stress.rs: test_stress_new, test_tick_calm_recovers, test_tick_stressed_accumulates, test_burnout
+# rust src/stress.rs: test_fatigued, test_negative_amplifier, test_regulation_effectiveness, test_load_clamped
+# rust src/stress.rs: test_stress_level_display, test_serde
+fn loads(): i64 {
+    test_group("stress: test_stress_new, test_tick_*, test_burnout … test_load_clamped, display, serde");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var s: BhvStressState;
+    var m: BhvMoodVector;
+    bhv_stress_state_new(&s);
+    var l: f32 = s.load;
+    var tired = bhv_stress_state_is_fatigued(&s) + bhv_stress_state_is_burned_out(&s);
+    assert_eq(_ss_is(l, zero) * 10 + tired + bhv_stress_state_level(&s), 10, "new: no load, relaxed");
+    var amp: f32 = bhv_stress_state_negative_amplifier(&s);
+    var eff: f32 = bhv_stress_state_regulation_effectiveness(&s);
+    assert_eq(_ss_is(amp, one) + _ss_is(eff, one), 2, "and 1 both ways");
+    _ss_at(&s, f32_from(0.5));
+    bhv_mood_vector_default(&m);
+    bhv_stress_state_tick(&s, &m);
+    l = s.load;
+    assert_eq(l < f32_from(0.5), 1, "a calm tick: recovery");
+    bhv_stress_state_new(&s);
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.7));
+    var k = 0;
+    while (k < 50) {
+        bhv_stress_state_tick(&s, &m);
+        k = k + 1;
+    }
+    l = s.load;
+    assert_eq(l > f32_from(0.1), 1, "fifty stressed ticks: past 0.1");
+    _ss_at(&s, f32_from(0.95));
+    tired = bhv_stress_state_is_fatigued(&s) * 10 + bhv_stress_state_is_burned_out(&s);
+    assert_eq(tired * 10 + bhv_stress_state_level(&s), 110 + BHV_STRESS_LEVEL_BURNOUT, "0.95: burned out");
+    _ss_at(&s, f32_from(0.7));
+    tired = bhv_stress_state_is_fatigued(&s) * 10 + bhv_stress_state_is_burned_out(&s);
+    assert_eq(tired * 10 + bhv_stress_state_level(&s), 100 + BHV_STRESS_LEVEL_FATIGUED, "0.7: fatigued");
+    _ss_at(&s, one);
+    amp = bhv_stress_state_negative_amplifier(&s);
+    eff = bhv_stress_state_regulation_effectiveness(&s);
+    assert_eq(_ss_is(amp, f32_from(2.0)) + (eff < f32_from(0.4)), 2, "a full load: 2, and below 0.4");
+    bhv_stress_state_new(&s);
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, one);
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, one);
+    k = 0;
+    while (k < 1000) {
+        bhv_stress_state_tick(&s, &m);
+        k = k + 1;
+    }
+    l = s.load;
+    assert_eq(l <= one, 1, "a thousand of the worst: at most 1");
+    var ok = streq(bhv_stress_level_str(BHV_STRESS_LEVEL_RELAXED), "relaxed");
+    assert_eq(ok + streq(bhv_stress_level_str(BHV_STRESS_LEVEL_BURNOUT), "burnout"), 2, "relaxed, burnout");
+    var sb = bhv_sb_on(&_ss_hdr, &_ss_buf, 1024);
+    var n = bhv_stress_state_to_json(sb, &s);
+    var q: BhvStressState;
+    var t, v = bhv_stress_state_from_json(&_ss_buf, n, &q);
+    var back: f32 = q.load;
+    assert_eq(is_ok(t) + _ss_is(back, l), 2, "serde: the load back");
+    return 0;
+}
+
+# rust src/stress.rs: test_stress_from_personality
+fn personality(): i64 {
+    test_group("stress: test_stress_from_personality");
+    var p: BhvPersonalityProfile;
+    var s: BhvStressState;
+    var w: BhvStressState;
+    bhv_personality_profile_new(&p, "patient", 7);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_stress_from_personality(&s, &p);
+    bhv_personality_profile_drop(&p);
+    var rec: f32 = s.recovery_rate;
+    assert_eq(rec > f32_from(0.02), 1, "patient and confident: a faster recovery");
+    bhv_personality_profile_new(&p, "impatient", 9);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_stress_from_personality(&w, &p);
+    bhv_personality_profile_drop(&p);
+    var a: f32 = s.accumulation_rate;
+    var b: f32 = w.accumulation_rate;
+    assert_eq(b > a, 1, "impatient: tires faster");
+    return 0;
+}
+
+# Cyrius (plan §6.2): over 20,000 ticks of moods and rates of any size, the load stays in [0, 1], the amplifier in
+# [1, 2] and the effectiveness in [0.3, 1]; and the level never falls while the load rises.
+fn ranges(): i64 {
+    test_group("stress: the load, its readers and the level stay in order");
+    var s: BhvStressState;
+    var m: BhvMoodVector;
+    bhv_stress_state_new(&s);
+    var f: *f32 = &m;
+    var seed = 24680;
+    var bad = 0;
+    var i = 0;
+    while (i < 20000) {
+        var k = 0;
+        while (k < BHV_EMOTION_COUNT) {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            var u: f32 = _bhv_of_int(seed / 256 % 4001 - 1500);
+            f[k] = u / f32_from(1000.0);
+            k = k + 1;
+        }
+        if (i % 50 == 0) {
+            s.accumulation_rate = f[3];
+            s.recovery_rate = f[4];
+        }
+        var l0: f32 = s.load;
+        var v0 = bhv_stress_state_level(&s);
+        bhv_stress_state_tick(&s, &m);
+        var l: f32 = s.load;
+        var v = bhv_stress_state_level(&s);
+        var amp: f32 = bhv_stress_state_negative_amplifier(&s);
+        var eff: f32 = bhv_stress_state_regulation_effectiveness(&s);
+        if (l < f32_from(0.0) || l > f32_from(1.0)) { bad = bad + 1; }
+        if (amp < f32_from(1.0) || amp > f32_from(2.0)) { bad = bad + 1; }
+        if (eff < f32_from(0.3) || eff > f32_from(1.0)) { bad = bad + 1; }
+        if (l >= l0 && v < v0) { bad = bad + 1; }
+        if (l <= l0 && v > v0) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "20,000 ticks, none out of range");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    loads();
+    personality();
+    ranges();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

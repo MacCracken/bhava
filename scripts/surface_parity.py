@@ -42,7 +42,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
           "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
           "sentiment", "monitor", "ai",
-          "relationship", "appraisal"]
+          "relationship", "appraisal", "stress", "regulation"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -105,6 +105,10 @@ TYPES = {
     "Appraisal": ("BhvAppraisal", "appraisal"),
     "AppraisedEmotion": ("BhvAppraisedEmotion", "appraised_emotion"),
     "AppraisalResult": ("BhvAppraisalResult", "appraisal_result"),
+    "StressState": ("BhvStressState", "stress_state"),
+    "StressLevel": ("BhvStressLevel", "stress_level"),
+    "RegulationStrategy": (None, "regulation_strategy"),
+    "RegulatedMood": ("BhvRegulatedMood", "regulated_mood"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -122,6 +126,8 @@ VARIANT = {
     "InteractionOutcome": "BHV_INTERACTION_OUTCOME_",
     "RelationshipType": "BHV_RELATIONSHIP_TYPE_",
     "AppraisedEmotion": "BHV_APPRAISED_EMOTION_",
+    "StressLevel": "BHV_STRESS_LEVEL_",
+    "RegulationStrategy": "BHV_REGULATION_STRATEGY_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -175,6 +181,8 @@ MAPPED = {
     ("relationship", "all"): ["fn bhv_relationship_graph_len", "fn bhv_relationship_graph_relationship"],
     # A record's address reads and writes it.
     ("relationship", "get_mut"): ["fn bhv_relationship_graph_get"],
+    ("regulation", "MAX_STRATEGY_HISTORY"): ["const BHV_REGULATION_MAX_STRATEGY_HISTORY"],
+    ("regulation", "RegulationStrategy"): ["struct BhvRegulationStrategy", "enum BhvRegulationStrategyKind"],
     # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
     ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
     ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [

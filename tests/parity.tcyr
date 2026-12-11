@@ -91,6 +91,10 @@ include "src/relationship_shared.cyr"
 include "src/relationship.cyr"
 include "src/appraisal_shared.cyr"
 include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -4205,6 +4209,255 @@ fn _par_appraisal(fp, fl): i64 {
     return 0;
 }
 
+# ── stress and regulation rows (M5 part 2) ──
+
+# Appends the n floats at p. Returns 1.
+fn _par_got_floats(p: *f32, n): i64 {
+    var k = 0;
+    while (k < n) {
+        var x: f32 = p[k];
+        _par_got_g(x);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads n floats from token k on into p. Returns k + n.
+fn _par_floats_in(k, p: *f32, n): i64 {
+    var j = 0;
+    while (j < n) {
+        var x: f32 = _par_in(k + j);
+        p[j] = x;
+        j = j + 1;
+    }
+    return k + n;
+}
+
+# The current row of `stress`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_stress(fp, fl): i64 {
+    var sb = _par_tx();
+    var s: BhvStressState;
+    var f: *f32 = &s;
+    var k = 0;
+    if (_par_eq(fp, fl, "StressLevel::to_string") == 1) {
+        return _par_got_sb(sb, bhv_stress_level_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "StressLevel::to_json") == 1) {
+        return _par_got_sb(sb, bhv_stress_level_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "StressLevel::eq") == 1) {
+        _par_got_i(bhv_stress_level_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "StressState::default") == 1) {
+        bhv_stress_state_new(&s);
+        return _par_got_floats(f, 5);
+    }
+    if (_par_eq(fp, fl, "stress_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(1));
+        bhv_stress_from_personality(&s, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_floats(f, 5);
+    }
+    var text = 0;
+    if (_par_eq(fp, fl, "StressLevel::from_json") + _par_eq(fp, fl, "StressState::from_json") == 1) {
+        text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "StressLevel::from_json") == 1) {
+            var t1, v1 = bhv_stress_level_from_json(text, strlen(text));
+            return _par_unit_read(t1, v1, "StressLevel", _bhv_stress_level_names(), BHV_STRESS_LEVEL_COUNT);
+        }
+        var t2, v2 = bhv_stress_state_from_json(text, strlen(text), &s);
+        if (is_ok(t2) == 1) { return _par_got_floats(f, 5); }
+        _par_got_err(v2);
+        return 1;
+    }
+    if (_par_in_n < 5) { return 0; }
+    k = _par_floats_in(0, f, 5);
+    if (_par_eq(fp, fl, "StressState::to_json") == 1) { return _par_got_sb(sb, bhv_stress_state_to_json(sb, &s)); }
+    if (_par_eq(fp, fl, "StressState::readers") == 1) {
+        _par_got_i(bhv_stress_state_is_fatigued(&s));
+        _par_got_i(bhv_stress_state_is_burned_out(&s));
+        _par_got_i(bhv_stress_state_level(&s));
+        var a: f32 = bhv_stress_state_negative_amplifier(&s);
+        var b: f32 = bhv_stress_state_regulation_effectiveness(&s);
+        _par_got_g(a);
+        _par_got_g(b);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "StressState::tick") == 1) {
+        var m: BhvMoodVector;
+        bhv_mood_vector_neutral(&m);
+        var mf: *f32 = &m;
+        while (k < _par_in_n) {
+            var jo: f32 = _par_in(k);
+            var ar: f32 = _par_in(k + 1);
+            var fr: f32 = _par_in(k + 2);
+            mf[BHV_EMOTION_JOY] = jo;
+            mf[BHV_EMOTION_AROUSAL] = ar;
+            mf[BHV_EMOTION_FRUSTRATION] = fr;
+            bhv_stress_state_tick(&s, &m);
+            var l: f32 = s.load;
+            _par_got_g(l);
+            _par_got_i(bhv_stress_state_level(&s));
+            k = k + 3;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# Appends a strategy's tokens: its kind, its target or none, its number. Returns 1.
+fn _par_got_strategy(s: *BhvRegulationStrategy): i64 {
+    var x: f32 = s.amount;
+    _par_got_i(s.kind);
+    if (s.target < 0) {
+        _par_got_none();
+    } else {
+        _par_got_i(s.target);
+    }
+    _par_got_g(x);
+    return 1;
+}
+
+# Appends a regulated mood's strategies, how many and then each, and gives them back. Returns 1.
+fn _par_got_strategies(m: *BhvRegulatedMood): i64 {
+    _par_got_seq(bhv_regulated_mood_strategy_count(m));
+    var k = 0;
+    while (k < bhv_regulated_mood_strategy_count(m)) {
+        _par_got_strategy(bhv_regulated_mood_strategy(m, k));
+        k = k + 1;
+    }
+    return bhv_regulated_mood_drop(m) + 1;
+}
+
+# Reads a strategy's three tokens from token k on into *s. Returns k + 3.
+fn _par_strategy_in(k, s: *BhvRegulationStrategy): i64 {
+    var x: f32 = _par_in(k + 2);
+    var kind = _par_in(k);
+    bhv_regulation_strategy_accept(s);
+    if (kind == BHV_REGULATION_STRATEGY_SUPPRESS) { bhv_regulation_strategy_suppress(s, _par_in(k + 1), x); }
+    if (kind == BHV_REGULATION_STRATEGY_REAPPRAISE) { bhv_regulation_strategy_reappraise(s, _par_in(k + 1), x); }
+    if (kind == BHV_REGULATION_STRATEGY_DISTRACT) { bhv_regulation_strategy_distract(s, x); }
+    return k + 3;
+}
+
+# The current row of `regulation`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_regulation(fp, fl): i64 {
+    var sb = _par_tx();
+    var st: BhvEmotionalState;
+    var m: BhvRegulatedMood;
+    var s: BhvRegulationStrategy;
+    var k = 0;
+    if (_par_eq(fp, fl, "RegulationStrategy::to_json") == 1) {
+        _par_strategy_in(0, &s);
+        return _par_got_sb(sb, bhv_regulation_strategy_to_json(sb, &s));
+    }
+    if (_par_eq(fp, fl, "default_strategy") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CREATIVITY, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_FORMALITY, _par_in(1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(2));
+        bhv_default_strategy(&s, &p, _par_in(3));
+        bhv_personality_profile_drop(&p);
+        return _par_got_strategy(&s);
+    }
+    if (_par_eq(fp, fl, "RegulationStrategy::from_json") + _par_eq(fp, fl, "RegulatedMood::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "RegulationStrategy::from_json") == 1) {
+            var t1, v1 = bhv_regulation_strategy_from_json(text, strlen(text), &s);
+            if (is_ok(t1) == 1) { return _par_got_strategy(&s); }
+            _par_got_err(v1);
+            return 1;
+        }
+        var t2, v2 = bhv_regulated_mood_from_json(text, strlen(text), &m);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        _par_got_mood(_bhv_regulated_mood_felt_at(&m));
+        _par_got_mood(_bhv_regulated_mood_expressed_at(&m));
+        return _par_got_strategies(&m);
+    }
+    bhv_emotional_state_new(&st);
+    if (bhv_regulated_mood_from_state(&m, &st) != BHV_ERR_NONE) { return 0 - 1; }
+    var hist: *BhvArray = _bhv_regulated_mood_strategies_at(&m);
+    if (_par_eq(fp, fl, "RegulatedMood::history") == 1) {
+        var had = _par_in(0);
+        if (_bhv_arr_reserve(hist, had) != BHV_ERR_NONE) { return 0 - 1; }
+        while (k < had) {
+            var h: f32 = _bhv_of_int(k);
+            h = h / f32_from(1024.0);
+            bhv_regulation_strategy_distract(_bhv_regulation_strategy_at(hist.data, k), h);
+            k = k + 1;
+        }
+        hist.len = had;
+        k = 0;
+        while (k < _par_in(1)) {
+            var d: f32 = _bhv_of_int(k % 512);
+            bhv_regulation_strategy_distract(&s, d / f32_from(512.0));
+            if (bhv_regulated_mood_regulate(&m, &s, f32_from(1.0)) != BHV_ERR_NONE) { return 0 - 1; }
+            k = k + 1;
+        }
+        _par_got_seq(bhv_regulated_mood_strategy_count(&m));
+        k = 0;
+        while (k < bhv_regulated_mood_strategy_count(&m)) {
+            var q: *BhvRegulationStrategy = bhv_regulated_mood_strategy(&m, k);
+            var qx: f32 = q.amount;
+            _par_got_g(qx);
+            k = k + 1;
+        }
+        return bhv_regulated_mood_drop(&m) + 1;
+    }
+    var fp6: *f32 = _bhv_regulated_mood_felt_at(&m);
+    var ep6: *f32 = _bhv_regulated_mood_expressed_at(&m);
+    if (_par_eq(fp, fl, "RegulatedMood::from_state") == 1) {
+        bhv_regulated_mood_drop(&m);
+        var mp6: *f32 = _bhv_emotional_state_mood_at(&st);
+        _par_floats_in(0, mp6, 6);
+        if (bhv_regulated_mood_from_state(&m, &st) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_floats(fp6, 6);
+        _par_got_floats(ep6, 6);
+        return _par_got_strategies(&m);
+    }
+    k = _par_floats_in(6, ep6, 6);
+    _par_floats_in(0, fp6, 6);
+    if (_par_eq(fp, fl, "RegulatedMood::to_json") == 1) {
+        hist.len = 0;
+        while (k < _par_in_n) {
+            k = _par_strategy_in(k, &s);
+            if (_bhv_arr_push(hist, &s) != BHV_ERR_NONE) { return 0 - 1; }
+        }
+        var c: BhvRegulatedMood;
+        if (bhv_regulated_mood_clone(&c, &m) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_regulated_mood_drop(&m);
+        var w = bhv_regulated_mood_to_json(sb, &c);
+        bhv_regulated_mood_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    if (_par_eq(fp, fl, "RegulatedMood::regulate") == 1) {
+        while (k < _par_in_n) {
+            k = _par_strategy_in(k, &s);
+            var eff: f32 = _par_in(k);
+            if (bhv_regulated_mood_regulate(&m, &s, eff) != BHV_ERR_NONE) { return 0 - 1; }
+            _par_got_floats(fp6, 6);
+            _par_got_floats(ep6, 6);
+            var gap: f32 = bhv_regulated_mood_suppression_gap(&m);
+            _par_got_g(gap);
+            _par_got_i(bhv_regulated_mood_is_suppressing(&m));
+            k = k + 1;
+        }
+        return _par_got_strategies(&m);
+    }
+    bhv_regulated_mood_drop(&m);
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -4239,6 +4492,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "ai") == 1) { return _par_ai(fp, fl); }
     if (_par_eq(mp, ml, "relationship") == 1) { return _par_relationship(fp, fl); }
     if (_par_eq(mp, ml, "appraisal") == 1) { return _par_appraisal(fp, fl); }
+    if (_par_eq(mp, ml, "stress") == 1) { return _par_stress(fp, fl); }
+    if (_par_eq(mp, ml, "regulation") == 1) { return _par_regulation(fp, fl); }
     return 0;
 }
 

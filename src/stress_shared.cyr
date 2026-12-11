@@ -1,0 +1,57 @@
+# stress_shared.cyr — the precision-free part of 2.1.0's stress.rs (M5 part 2): StressLevel. Shared by both precision
+# tiers, never transformed (ADR 012 Decision 5); StressState is src/stress.cyr's.
+
+# Rust's StressLevel (stress.rs:117, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvStressLevel {
+    BHV_STRESS_LEVEL_RELAXED = 0;
+    BHV_STRESS_LEVEL_ELEVATED = 1;
+    BHV_STRESS_LEVEL_FATIGUED = 2;
+    BHV_STRESS_LEVEL_BURNOUT = 3;
+}
+
+# The number of StressLevel's variants.
+const BHV_STRESS_LEVEL_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_stress_level_names(): i64 {
+    return "Relaxed\0Elevated\0Fatigued\0Burnout\0";
+}
+
+# Rust's Display of a StressLevel (stress.rs:124) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_stress_level_str(x): i64 {
+    match x {
+        BHV_STRESS_LEVEL_RELAXED => { return "relaxed"; }
+        BHV_STRESS_LEVEL_ELEVATED => { return "elevated"; }
+        BHV_STRESS_LEVEL_FATIGUED => { return "fatigued"; }
+        BHV_STRESS_LEVEL_BURNOUT => { return "burnout"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a StressLevel to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_stress_level_display(sb, x): i64 {
+    var s = bhv_stress_level_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_stress_level_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_stress_level_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_stress_level_names(), BHV_STRESS_LEVEL_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<StressLevel>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_stress_level_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_stress_level_names(), BHV_STRESS_LEVEL_COUNT);
+}

@@ -1,0 +1,107 @@
+# bhava — stress and regulation benchmarks. 2.1.0 has none for either, so these have no Rust time beside them.
+# Stdlib auto-included via cyrius.cyml
+#
+# What an agent calls each tick: the load's update, and a strategy, whose history is at its cap of 256, so each call
+# moves the 255 that stay.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _sb_sink = 0;
+
+# Times n ticks of a stress state on one mood.
+fn bench_tick(n: i64): i64 {
+    var s: BhvStressState;
+    var m: BhvMoodVector;
+    bhv_stress_state_new(&s);
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.8));
+    bhv_mood_vector_set(&m, BHV_EMOTION_FRUSTRATION, f32_from(0.7));
+    var b = bench_new("stress/tick");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        _sb_sink = bhv_stress_state_tick(&s, &m);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Times n suppressions of a mood whose history is full.
+fn bench_regulate(n: i64): i64 {
+    var st: BhvEmotionalState;
+    var m: BhvRegulatedMood;
+    var s: BhvRegulationStrategy;
+    bhv_emotional_state_new(&st);
+    _sb_sink = bhv_regulated_mood_from_state(&m, &st);
+    bhv_regulation_strategy_suppress(&s, BHV_EMOTION_FRUSTRATION, f32_from(0.5));
+    var one: f32 = f32_from(1.0);
+    var i = 0;
+    while (i < 256) {
+        _sb_sink = bhv_regulated_mood_regulate(&m, &s, one);
+        i = i + 1;
+    }
+    var b = bench_new("regulation/regulate_at_cap");
+    bench_batch_start(b);
+    i = 0;
+    while (i < n) {
+        _sb_sink = bhv_regulated_mood_regulate(&m, &s, one);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_regulated_mood_drop(&m);
+    return 0;
+}
+
+# Runs both.
+fn main(): i64 {
+    alloc_init();
+    bench_tick(1000000);
+    bench_regulate(300000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

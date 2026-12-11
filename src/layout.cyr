@@ -499,3 +499,51 @@ fn _bhv_appraisal_result_emotions_at(p): *BhvArray {
 fn _bhv_appraisal_result_mood_delta_at(p): *BhvMoodVector {
     return p + sizeof(BhvArray);
 }
+
+# BhvStressState: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvStressState array at base.
+#must_use
+#pure
+fn _bhv_stress_state_at(base, i): *BhvStressState {
+    return base + i * sizeof(BhvStressState);
+}
+
+# BhvRegulationStrategy: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRegulationStrategy array at base.
+#must_use
+#pure
+fn _bhv_regulation_strategy_at(base, i): *BhvRegulationStrategy {
+    return base + i * sizeof(BhvRegulationStrategy);
+}
+
+# BhvRegulatedMood: 88 bytes in the f32 tier.
+
+# The address of record i of a strided BhvRegulatedMood array at base.
+#must_use
+#pure
+fn _bhv_regulated_mood_at(base, i): *BhvRegulatedMood {
+    return base + i * sizeof(BhvRegulatedMood);
+}
+
+# The address of `felt` (BhvMoodVector) in the BhvRegulatedMood at p.
+#must_use
+#pure
+fn _bhv_regulated_mood_felt_at(p): *BhvMoodVector {
+    return p + 0;
+}
+
+# The address of `expressed` (BhvMoodVector) in the BhvRegulatedMood at p.
+#must_use
+#pure
+fn _bhv_regulated_mood_expressed_at(p): *BhvMoodVector {
+    return p + sizeof(BhvMoodVector);
+}
+
+# The address of `strategies` (BhvArray) in the BhvRegulatedMood at p.
+#must_use
+#pure
+fn _bhv_regulated_mood_strategies_at(p): *BhvArray {
+    return p + 2 * sizeof(BhvMoodVector);
+}

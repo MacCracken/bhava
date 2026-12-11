@@ -570,6 +570,12 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | `time/sub_micros` | 34 | `(now - then).num_microseconds()`, `apply_decay`'s step |
 | `owned/sort_64` | 4,035 | `_bhv_sort_stable` of 64 keys with ties and a NaN, descending (M1b part 4) |
 | `owned/push_1000` | 77,219 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
+| `stress/tick` | 31 | `StressState::tick` on one stressed mood (M5 part 2) |
+| `regulation/regulate_at_cap` | 90 | `RegulatedMood::regulate`, a suppression, the history at its cap of 256 |
 
 *M1b part 1 (2026-12-10): reading Final_Sigma's context only in a text that holds a Σ took `text/to_lowercase_64` from
 8,540 to 3,306 ns (−61%), interleaved A/B over three rounds; the Σ text stayed at 8,564 → 8,582 ns.*
+
+*M5 part 2 (2026-12-10): a full history that moved the 255 strategies it keeps on every call, as 2.1.0's `drain` does,
+took `regulation/regulate_at_cap` 1,160 ns; one that moves them once the gap at its front is half the block takes 90 ns
+(−92%), each the minimum of three runs of the same bench. The final figures above are the minimum of seven.*

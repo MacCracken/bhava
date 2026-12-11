@@ -40,6 +40,10 @@ include "src/relationship_shared.cyr"
 include "src/relationship.cyr"
 include "src/appraisal_shared.cyr"
 include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1152,6 +1156,103 @@ fn main(): i64 {
       "BhvAppraisalResult.mood_delta.frustration through the helper");
     assert_eq(_bhv_appraisal_result_at(m50, 3), m50 + 3 * sizeof(BhvAppraisalResult),
       "BhvAppraisalResult record 3");
+    # BhvStressState
+    assert_eq(sizeof(BhvStressState), 5 * sizeof(f32), "sizeof(BhvStressState)");
+    var m51 = alloc(sizeof(BhvStressState) + 8);
+    var p51: *BhvStressState = _bhv_stress_state_at(m51, 0);
+    var v51_1: f32 = f32_from(1.5);
+    p51.load = v51_1;
+    var v51_2: f32 = f32_from(2.5);
+    p51.recovery_rate = v51_2;
+    var v51_3: f32 = f32_from(3.5);
+    p51.accumulation_rate = v51_3;
+    var v51_4: f32 = f32_from(4.5);
+    p51.threshold_fatigue = v51_4;
+    var v51_5: f32 = f32_from(5.5);
+    p51.threshold_burnout = v51_5;
+    assert_eq(_bhv_stress_state_at(m51, 3), m51 + 3 * sizeof(BhvStressState), "BhvStressState record 3");
+    # BhvRegulationStrategy
+    assert_eq(sizeof(BhvRegulationStrategy), 16 + sizeof(f32), "sizeof(BhvRegulationStrategy)");
+    var m52 = alloc(sizeof(BhvRegulationStrategy) + 8);
+    var p52: *BhvRegulationStrategy = _bhv_regulation_strategy_at(m52, 0);
+    p52.kind = 91;
+    p52.target = 92;
+    var v52_3: f32 = f32_from(3.5);
+    p52.amount = v52_3;
+    assert_eq(_bhv_regulation_strategy_at(m52, 3), m52 + 3 * sizeof(BhvRegulationStrategy),
+      "BhvRegulationStrategy record 3");
+    # BhvRegulatedMood
+    assert_eq(sizeof(BhvRegulatedMood), 8 + 2 * sizeof(BhvMoodVector) + sizeof(BhvArray),
+      "sizeof(BhvRegulatedMood)");
+    var m53 = alloc(sizeof(BhvRegulatedMood) + 8);
+    var p53: *BhvRegulatedMood = _bhv_regulated_mood_at(m53, 0);
+    var v53_1: f32 = f32_from(1.5);
+    p53.felt.joy = v53_1;
+    var v53_2: f32 = f32_from(2.5);
+    p53.felt.arousal = v53_2;
+    var v53_3: f32 = f32_from(3.5);
+    p53.felt.dominance = v53_3;
+    var v53_4: f32 = f32_from(4.5);
+    p53.felt.trust = v53_4;
+    var v53_5: f32 = f32_from(5.5);
+    p53.felt.interest = v53_5;
+    var v53_6: f32 = f32_from(6.5);
+    p53.felt.frustration = v53_6;
+    var v53_7: f32 = f32_from(7.5);
+    p53.expressed.joy = v53_7;
+    var v53_8: f32 = f32_from(8.5);
+    p53.expressed.arousal = v53_8;
+    var v53_9: f32 = f32_from(9.5);
+    p53.expressed.dominance = v53_9;
+    var v53_10: f32 = f32_from(10.5);
+    p53.expressed.trust = v53_10;
+    var v53_11: f32 = f32_from(11.5);
+    p53.expressed.interest = v53_11;
+    var v53_12: f32 = f32_from(12.5);
+    p53.expressed.frustration = v53_12;
+    p53.strategies.data = 103;
+    p53.strategies.len = 104;
+    p53.strategies.cap = 105;
+    p53.strategies.stride = 106;
+    p53.gone = 107;
+    var q53_felt: *BhvMoodVector = _bhv_regulated_mood_felt_at(m53);
+    var r53_1: f32 = q53_felt.joy;
+    assert_eq(_bhv_total_key(r53_1), _bhv_total_key(v53_1), "BhvRegulatedMood.felt.joy through the helper");
+    var r53_2: f32 = q53_felt.arousal;
+    assert_eq(_bhv_total_key(r53_2), _bhv_total_key(v53_2), "BhvRegulatedMood.felt.arousal through the helper");
+    var r53_3: f32 = q53_felt.dominance;
+    assert_eq(_bhv_total_key(r53_3), _bhv_total_key(v53_3), "BhvRegulatedMood.felt.dominance through the helper");
+    var r53_4: f32 = q53_felt.trust;
+    assert_eq(_bhv_total_key(r53_4), _bhv_total_key(v53_4), "BhvRegulatedMood.felt.trust through the helper");
+    var r53_5: f32 = q53_felt.interest;
+    assert_eq(_bhv_total_key(r53_5), _bhv_total_key(v53_5), "BhvRegulatedMood.felt.interest through the helper");
+    var r53_6: f32 = q53_felt.frustration;
+    assert_eq(_bhv_total_key(r53_6), _bhv_total_key(v53_6),
+      "BhvRegulatedMood.felt.frustration through the helper");
+    var q53_expressed: *BhvMoodVector = _bhv_regulated_mood_expressed_at(m53);
+    var r53_7: f32 = q53_expressed.joy;
+    assert_eq(_bhv_total_key(r53_7), _bhv_total_key(v53_7), "BhvRegulatedMood.expressed.joy through the helper");
+    var r53_8: f32 = q53_expressed.arousal;
+    assert_eq(_bhv_total_key(r53_8), _bhv_total_key(v53_8),
+      "BhvRegulatedMood.expressed.arousal through the helper");
+    var r53_9: f32 = q53_expressed.dominance;
+    assert_eq(_bhv_total_key(r53_9), _bhv_total_key(v53_9),
+      "BhvRegulatedMood.expressed.dominance through the helper");
+    var r53_10: f32 = q53_expressed.trust;
+    assert_eq(_bhv_total_key(r53_10), _bhv_total_key(v53_10),
+      "BhvRegulatedMood.expressed.trust through the helper");
+    var r53_11: f32 = q53_expressed.interest;
+    assert_eq(_bhv_total_key(r53_11), _bhv_total_key(v53_11),
+      "BhvRegulatedMood.expressed.interest through the helper");
+    var r53_12: f32 = q53_expressed.frustration;
+    assert_eq(_bhv_total_key(r53_12), _bhv_total_key(v53_12),
+      "BhvRegulatedMood.expressed.frustration through the helper");
+    var q53_strategies: *BhvArray = _bhv_regulated_mood_strategies_at(m53);
+    assert_eq(q53_strategies.data, 103, "BhvRegulatedMood.strategies.data through the helper");
+    assert_eq(q53_strategies.len, 104, "BhvRegulatedMood.strategies.len through the helper");
+    assert_eq(q53_strategies.cap, 105, "BhvRegulatedMood.strategies.cap through the helper");
+    assert_eq(q53_strategies.stride, 106, "BhvRegulatedMood.strategies.stride through the helper");
+    assert_eq(_bhv_regulated_mood_at(m53, 3), m53 + 3 * sizeof(BhvRegulatedMood), "BhvRegulatedMood record 3");
     return assert_summary();
 }
 
