@@ -43,7 +43,8 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
-          "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules"]
+          "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
+          "circadian"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -127,6 +128,10 @@ TYPES = {
     "EqLevel": ("BhvEqLevel", "eq_level"),
     "DisplayRule": (None, "display_rule"),
     "CulturalContext": ("BhvCulturalContext", "cultural_context"),
+    "EnergyLevel": ("BhvEnergyLevel", "energy_level"),
+    "EnergyState": ("BhvEnergyState", "energy_state"),
+    "Chronotype": ("BhvChronotype", "chronotype"),
+    "CircadianRhythm": ("BhvCircadianRhythm", "circadian_rhythm"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -150,6 +155,8 @@ VARIANT = {
     "ReasoningStrategy": "BHV_REASONING_STRATEGY_",
     "EqBranch": "BHV_EQ_BRANCH_",
     "EqLevel": "BHV_EQ_LEVEL_",
+    "EnergyLevel": "BHV_ENERGY_LEVEL_",
+    "Chronotype": "BHV_CHRONOTYPE_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -210,6 +217,7 @@ MAPPED = {
     ("proximity", "rule"): ["fn bhv_proximity_rule"],
     ("reasoning", "ALL"): ["const BHV_REASONING_STRATEGY_COUNT"],
     ("eq", "ALL"): ["const BHV_EQ_BRANCH_COUNT"],
+    ("circadian", "ALL"): ["const BHV_CHRONOTYPE_COUNT"],
     ("display_rules", "DisplayRule"): ["struct BhvDisplayRule", "enum BhvDisplayRuleKind"],
     # The builder's step is add_rule on the context itself.
     ("display_rules", "with_rule"): ["fn bhv_cultural_context_add_rule"],

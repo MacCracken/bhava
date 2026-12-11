@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M6 part 1, energy and circadian** (2026-12-10) — `src/energy_shared.cyr`: `BHV_ENERGY_LEVEL_*`.
+  `src/energy.cyr`: `BhvEnergyState` (`tick`, `performance`, `level`, the readers, `apply_recovery_modifier`),
+  `bhv_exertion_from_mood` and `bhv_energy_from_personality`. `src/circadian_shared.cyr`: `BHV_CHRONOTYPE_*`.
+  `src/circadian.cyr`: `BhvCircadianRhythm` (`alertness`, `mood_modulation` and the two modifiers at a given time), the
+  chronotypes' shifts and `bhv_circadian_from_personality`. Display and JSON both ways for every type. 6,130 rows
+  (258,170 in all), among them every chronotype's alertness over 48 hours by the minute and P6-08's two sessions ticked
+  on the library; 48 unit tests (798 ported); the fuzz harness guards 71 readers and ticks an energy state by each
+  input's bytes; 6 bench twins. `libm_model.py` now measures a trajectory whose outputs are all floats as it does a
+  class-C row: under glibc's model one row of these two files moves, by 1 ulp.
 - **port: M5 part 6, eq and display_rules; M5 done** (2026-12-10) — `src/eq_shared.cyr`: `BHV_EQ_BRANCH_*`,
   `BHV_EQ_LEVEL_*`. `src/eq.cyr`: `BhvEqProfile` (`with_scores`, `get`, `set`, `overall`, `level`, the six bonuses),
   `bhv_eq_from_personality` and `bhv_compose_eq_prompt`. `src/display_rules_shared.cyr`: `BHV_DISPLAY_RULE_*`.

@@ -56,6 +56,10 @@ include "src/eq_shared.cyr"
 include "src/eq.cyr"
 include "src/display_rules_shared.cyr"
 include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1492,6 +1496,42 @@ fn main(): i64 {
     assert_eq(q67_rules.stride, 96, "BhvCulturalContext.rules.stride through the helper");
     assert_eq(_bhv_cultural_context_at(m67, 3), m67 + 3 * sizeof(BhvCulturalContext),
       "BhvCulturalContext record 3");
+    # BhvEnergyState
+    assert_eq(sizeof(BhvEnergyState), 9 * sizeof(f32), "sizeof(BhvEnergyState)");
+    var m68 = alloc(sizeof(BhvEnergyState) + 8);
+    var p68: *BhvEnergyState = _bhv_energy_state_at(m68, 0);
+    var v68_1: f32 = f32_from(1.5);
+    p68.energy = v68_1;
+    var v68_2: f32 = f32_from(2.5);
+    p68.fitness = v68_2;
+    var v68_3: f32 = f32_from(3.5);
+    p68.fatigue = v68_3;
+    var v68_4: f32 = f32_from(4.5);
+    p68.recovery_rate = v68_4;
+    var v68_5: f32 = f32_from(5.5);
+    p68.drain_rate = v68_5;
+    var v68_6: f32 = f32_from(6.5);
+    p68.fitness_tau = v68_6;
+    var v68_7: f32 = f32_from(7.5);
+    p68.fatigue_tau = v68_7;
+    var v68_8: f32 = f32_from(8.5);
+    p68.fitness_gain = v68_8;
+    var v68_9: f32 = f32_from(9.5);
+    p68.fatigue_gain = v68_9;
+    assert_eq(_bhv_energy_state_at(m68, 3), m68 + 3 * sizeof(BhvEnergyState), "BhvEnergyState record 3");
+    # BhvCircadianRhythm
+    assert_eq(sizeof(BhvCircadianRhythm), 8 + 3 * sizeof(f32), "sizeof(BhvCircadianRhythm)");
+    var m69 = alloc(sizeof(BhvCircadianRhythm) + 8);
+    var p69: *BhvCircadianRhythm = _bhv_circadian_rhythm_at(m69, 0);
+    p69.chronotype = 91;
+    var v69_2: f32 = f32_from(2.5);
+    p69.primary_amplitude = v69_2;
+    var v69_3: f32 = f32_from(3.5);
+    p69.secondary_amplitude = v69_3;
+    var v69_4: f32 = f32_from(4.5);
+    p69.utc_offset_hours = v69_4;
+    assert_eq(_bhv_circadian_rhythm_at(m69, 3), m69 + 3 * sizeof(BhvCircadianRhythm),
+      "BhvCircadianRhythm record 3");
     return assert_summary();
 }
 

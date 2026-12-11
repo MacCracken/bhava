@@ -1,0 +1,210 @@
+# circadian.cyr — 2.1.0's circadian.rs (M6 part 1): the day's alertness, after Borbély's two processes (1982): a wave
+# of 24 hours centred on 10:00 and one of 12 that flattens the afternoon. A neutral agent is at its best about 08:50
+# (0.88) and its worst about 00:10 (0.19). The f32 tier's module; scripts/gen_f64.py writes the f64 twin. Chronotype is
+# src/circadian_shared.cyr's.
+#
+# The clock is an f64 island (ADR 012): the hour and both phases are binary64 in both tiers, and each wave, one
+# correctly rounded cosine (ADR 010), is narrowed once before it meets its amplitude.
+
+# Rust's CircadianRhythm (circadian.rs:87): the agent's BHV_CHRONOTYPE_*, the two waves' amplitudes, and the hours its
+# clock is ahead of UTC (held in [-14, 14] where it is used, 0 when it is not finite).
+struct BhvCircadianRhythm {
+    chronotype: i64;
+    primary_amplitude: f32;
+    secondary_amplitude: f32;
+    utc_offset_hours: f32;
+}
+
+# Rust's `c.phase_shift_hours()` (circadian.rs:61): how many hours later than a neutral agent's every point of the day
+# comes: -2 (EarlyBird) to 2 (NightOwl); 0 for a value that is no member. Returns the bits.
+#must_use
+fn bhv_chronotype_phase_shift_hours(x): i64 {  # f32
+    var r: f32 = f32_from(0.0);
+    match x {
+        BHV_CHRONOTYPE_EARLY_BIRD => { r = f32_from(-2.0); }
+        BHV_CHRONOTYPE_MORNING_LEANING => { r = f32_from(-1.0); }
+        BHV_CHRONOTYPE_EVENING_LEANING => { r = f32_from(1.0); }
+        BHV_CHRONOTYPE_NIGHT_OWL => { r = f32_from(2.0); }
+        _ => { }
+    }
+    return r;
+}
+
+# Rust's `CircadianRhythm::default()` (circadian.rs:101): Neutral, amplitudes of 0.3 and 0.1, UTC. Returns 0.
+fn bhv_circadian_rhythm_default(out: *BhvCircadianRhythm): i64 {
+    out.chronotype = BHV_CHRONOTYPE_NEUTRAL;
+    out.primary_amplitude = f32_from(0.3);
+    out.secondary_amplitude = f32_from(0.1);
+    out.utc_offset_hours = f32_from(0.0);
+    return 0;
+}
+
+# Rust's `CircadianRhythm::new()` (circadian.rs:115): the default. Returns 0.
+fn bhv_circadian_rhythm_new(out: *BhvCircadianRhythm): i64 {
+    return bhv_circadian_rhythm_default(out);
+}
+
+# Rust's `CircadianRhythm::with_chronotype(chronotype)` (circadian.rs:121): the default with another chronotype. Returns
+# 0.
+fn bhv_circadian_rhythm_with_chronotype(out: *BhvCircadianRhythm, chronotype): i64 {
+    bhv_circadian_rhythm_default(out);
+    out.chronotype = chronotype;
+    return 0;
+}
+
+# Rust's private `c.local_hour(now)` (circadian.rs:136): the hour on the agent's own curve, in [0, 24]: the time's hour,
+# minute and second, the offset added and the chronotype's shift taken off, so an early bird's curve reads 10 at 08:00.
+#must_use
+fn _bhv_circadian_hour(c: *BhvCircadianRhythm, now: *BhvTime): f64 {
+    var h: f64 = _bhv64_of_int(bhv_time_hour(now));
+    var mi: f64 = _bhv64_of_int(bhv_time_minute(now));
+    var se: f64 = _bhv64_of_int(bhv_time_second(now));
+    var utc: f64 = h + mi / 60.0 + se / 3600.0;
+    var o: f32 = c.utc_offset_hours;
+    var off: f32 = f32_from(0.0);
+    if (_bhv_is_finite(o) == 1) { off = _bhv_clamp(o, f32_from(-14.0), f32_from(14.0)); }
+    var shift: f32 = bhv_chronotype_phase_shift_hours(c.chronotype);
+    var ahead: f64 = _bhv_widen(off);
+    var late: f64 = _bhv_widen(shift);
+    var day: f64 = 24.0;
+    return _bhv64_rem_euclid(utc + ahead - late, day);
+}
+
+# Rust's `c.alertness(now)` (circadian.rs:157): how awake the agent is, in [0, 1]: 0.5 plus the 24-hour wave, less the
+# 12-hour one, each times its amplitude. 0.5 when that is a NaN. Returns the bits.
+#must_use
+fn bhv_circadian_rhythm_alertness(c: *BhvCircadianRhythm, now: *BhvTime): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("alertness", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var h: f64 = _bhv_circadian_hour(c, now);
+    var day: f64 = _bhv64_cr_cos(BHV64_CORE_TAU * (h - 10.0) / 24.0);
+    var lunch: f64 = _bhv64_cr_cos(BHV64_CORE_TAU * (h - 14.0) / 12.0);
+    var primary: f32 = _bhv_narrow(day);
+    var secondary: f32 = _bhv_narrow(-lunch);
+    var a1: f32 = c.primary_amplitude;
+    var a2: f32 = c.secondary_amplitude;
+    var half: f32 = f32_from(0.5);
+    var raw: f32 = half + a1 * primary + a2 * secondary;
+    var r: f32 = _bhv_clamp_or(raw, f32_from(0.0), f32_from(1.0), half);
+    return r;
+}
+
+# Rust's `c.mood_modulation(now)` (circadian.rs:177) into *out: what alertness is past 0.5, a tenth of it in joy and in
+# arousal and 0.15 of it in interest. Returns 0.
+fn bhv_circadian_rhythm_mood_modulation(out: *BhvMoodVector, c: *BhvCircadianRhythm, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("mood_modulation", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: f32 = bhv_circadian_rhythm_alertness(c, now);
+    var d: f32 = a - f32_from(0.5);
+    bhv_mood_vector_neutral(out);
+    bhv_mood_vector_set(out, BHV_EMOTION_JOY, d * f32_from(0.1));
+    bhv_mood_vector_set(out, BHV_EMOTION_INTEREST, d * f32_from(0.15));
+    bhv_mood_vector_set(out, BHV_EMOTION_AROUSAL, d * f32_from(0.1));
+    return 0;
+}
+
+# Rust's `c.decay_rate_modifier(now)` (circadian.rs:195): how fast feelings fade, 0.7 at no alertness to 1.3 at full.
+# Returns the bits.
+#must_use
+fn bhv_circadian_rhythm_decay_rate_modifier(c: *BhvCircadianRhythm, now: *BhvTime): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay_rate_modifier", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: f32 = bhv_circadian_rhythm_alertness(c, now);
+    var r: f32 = f32_from(0.7) + a * f32_from(0.6);
+    return r;
+}
+
+# Rust's `c.energy_recovery_modifier(now)` (circadian.rs:207): how fast energy comes back, 0.6 at no alertness to 1.4 at
+# full, for bhv_energy_state_apply_recovery_modifier. Returns the bits.
+#must_use
+fn bhv_circadian_rhythm_energy_recovery_modifier(c: *BhvCircadianRhythm, now: *BhvTime): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("energy_recovery_modifier", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: f32 = bhv_circadian_rhythm_alertness(c, now);
+    var r: f32 = f32_from(0.6) + a * f32_from(0.8);
+    return r;
+}
+
+# Rust's `circadian_from_personality(&profile)` (circadian.rs:220) into *out: the default, but precision and formality
+# pull towards the morning and creativity and risk tolerance towards the evening: past 0.15 a leaning, past 0.5 an early
+# bird or a night owl. Returns 0.
+fn bhv_circadian_from_personality(out: *BhvCircadianRhythm, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("circadian_from_personality", 26);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[4];
+    var v: f32[4];
+    ks[0] = BHV_TRAIT_KIND_PRECISION;
+    ks[1] = BHV_TRAIT_KIND_FORMALITY;
+    ks[2] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[3] = BHV_TRAIT_KIND_RISK_TOLERANCE;
+    _bhv_profile_norms(p, &ks, 4, &v);
+    var two: f32 = f32_from(2.0);
+    var precision: f32 = v[0];
+    var formality: f32 = v[1];
+    var creativity: f32 = v[2];
+    var risk: f32 = v[3];
+    var morning: f32 = (precision + formality) / two;
+    var evening: f32 = (creativity + risk) / two;
+    var net: f32 = morning - evening;
+    var ch = BHV_CHRONOTYPE_NEUTRAL;
+    if (net > f32_from(0.5)) { ch = BHV_CHRONOTYPE_EARLY_BIRD; }
+    elif (net > f32_from(0.15)) { ch = BHV_CHRONOTYPE_MORNING_LEANING; }
+    elif (net < f32_from(-0.5)) { ch = BHV_CHRONOTYPE_NIGHT_OWL; }
+    elif (net < f32_from(-0.15)) { ch = BHV_CHRONOTYPE_EVENING_LEANING; }
+    return bhv_circadian_rhythm_with_chronotype(out, ch);
+}
+
+# Rust's `serde_json::to_string(&c)`: `{"chronotype":"Neutral","primary_amplitude":0.3,"secondary_amplitude":0.1,
+# "utc_offset_hours":0.0}`, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_circadian_rhythm_to_json(sb, c: *BhvCircadianRhythm): i64 {
+    var a1: f32 = c.primary_amplitude;
+    var a2: f32 = c.secondary_amplitude;
+    var o: f32 = c.utc_offset_hours;
+    var w = _bhv_sb_fit(sb, "{\"chronotype\":", 14);
+    w = w + bhv_chronotype_to_json(sb, c.chronotype);
+    w = w + _bhv_sb_fit(sb, ",\"primary_amplitude\":", 21);
+    w = w + _bhv_jw_num(sb, a1);
+    w = w + _bhv_sb_fit(sb, ",\"secondary_amplitude\":", 23);
+    w = w + _bhv_jw_num(sb, a2);
+    w = w + _bhv_sb_fit(sb, ",\"utc_offset_hours\":", 20);
+    w = w + _bhv_jw_num(sb, o);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<CircadianRhythm>(text)`: every field required, the numbers as they are. Ok(0) with *out
+# filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_circadian_rhythm_from_json(text, len, out: *BhvCircadianRhythm): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[32];
+    var ch[8];
+    var x: f32[4];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var names = "chronotype\0primary_amplitude\0secondary_amplitude\0utc_offset_hours\0";
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), names, 4, &slots);
+        if (ok == 1) { ok = _bhv_jr_unit(load64(&slots), _bhv_chronotype_names(), BHV_CHRONOTYPE_COUNT, &ch); }
+        var k = 0;
+        while (ok == 1 && k < 3) {
+            ok = _bhv_jr_num(&doc, load64(&slots + 8 + k * 8), &x + k * sizeof(f32));
+            k = k + 1;
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    out.chronotype = load64(&ch);
+    out.primary_amplitude = x[0];
+    out.secondary_amplitude = x[1];
+    out.utc_offset_hours = x[2];
+    return Ok(0);
+}

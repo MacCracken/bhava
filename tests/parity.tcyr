@@ -107,6 +107,10 @@ include "src/eq_shared.cyr"
 include "src/eq.cyr"
 include "src/display_rules_shared.cyr"
 include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -5496,6 +5500,213 @@ fn _par_display_rules(fp, fl): i64 {
     return 0;
 }
 
+# ── energy and circadian rows (M6 part 1) ──
+
+# Appends the energy, the fitness and the fatigue of *s. Returns 1.
+fn _par_got_energy3(s: *BhvEnergyState): i64 {
+    var f: *f32 = s;
+    return _par_got_floats(f, 3);
+}
+
+# The current row of `energy`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_energy(fp, fl): i64 {
+    var sb = _par_tx();
+    var s: BhvEnergyState;
+    var f: *f32 = &s;
+    var k = 0;
+    if (_par_eq(fp, fl, "EnergyLevel::to_string") == 1) {
+        return _par_got_sb(sb, bhv_energy_level_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "EnergyLevel::to_json") == 1) {
+        return _par_got_sb(sb, bhv_energy_level_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "EnergyLevel::eq") == 1) {
+        _par_got_i(bhv_energy_level_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EnergyState::default") == 1) {
+        bhv_energy_state_new(&s);
+        return _par_got_floats(f, 9);
+    }
+    if (_par_eq(fp, fl, "energy_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, _par_in(2));
+        bhv_energy_from_personality(&s, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_floats(f, 9);
+    }
+    if (_par_eq(fp, fl, "exertion_from_mood") == 1) {
+        var m: BhvMoodVector;
+        _par_mood_in(0, &m);
+        var x: f32 = bhv_exertion_from_mood(&m);
+        _par_got_g(x);
+        return 1;
+    }
+    var text = 0;
+    if (_par_eq(fp, fl, "EnergyLevel::from_json") + _par_eq(fp, fl, "EnergyState::from_json") == 1) {
+        text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "EnergyLevel::from_json") == 1) {
+            var t1, v1 = bhv_energy_level_from_json(text, strlen(text));
+            return _par_unit_read(t1, v1, "EnergyLevel", _bhv_energy_level_names(), BHV_ENERGY_LEVEL_COUNT);
+        }
+        var t2, v2 = bhv_energy_state_from_json(text, strlen(text), &s);
+        if (is_ok(t2) == 1) { return _par_got_floats(f, 9); }
+        _par_got_err(v2);
+        return 1;
+    }
+    bhv_energy_state_new(&s);
+    var a: f32 = _par_in(0);
+    if (_par_eq(fp, fl, "EnergyState::performance") == 1) {
+        var b: f32 = _par_in(1);
+        s.fitness = a;
+        s.fatigue = b;
+        var pf: f32 = bhv_energy_state_performance(&s);
+        _par_got_g(pf);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EnergyState::readers") == 1) {
+        s.energy = a;
+        var re: f32 = bhv_energy_state_regulation_effectiveness(&s);
+        _par_got_i(bhv_energy_state_level(&s));
+        _par_got_i(bhv_energy_state_can_enter_flow(&s));
+        _par_got_g(re);
+        _par_got_i(bhv_energy_state_is_depleted(&s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EnergyState::apply_recovery_modifier") == 1) {
+        var rr: f32 = _par_in(1);
+        var mo: f32 = _par_in(2);
+        s.energy = a;
+        s.recovery_rate = rr;
+        bhv_energy_state_apply_recovery_modifier(&s, mo);
+        return _par_got_floats(f, 1);
+    }
+    if (_par_in_n < 9) { return 0; }
+    k = _par_floats_in(0, f, 9);
+    if (_par_eq(fp, fl, "EnergyState::to_json") == 1) { return _par_got_sb(sb, bhv_energy_state_to_json(sb, &s)); }
+    var run = _par_eq(fp, fl, "session::drain") + _par_eq(fp, fl, "session::ramp");
+    if (_par_eq(fp, fl, "EnergyState::tick") + run == 1) {
+        while (k < _par_in_n) {
+            var ex: f32 = _par_in(k);
+            bhv_energy_state_tick(&s, ex);
+            _par_got_energy3(&s);
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# Appends a circadian rhythm's four tokens. Returns 1.
+fn _par_got_circadian(c: *BhvCircadianRhythm): i64 {
+    var a: f32 = c.primary_amplitude;
+    var b: f32 = c.secondary_amplitude;
+    var o: f32 = c.utc_offset_hours;
+    _par_got_i(c.chronotype);
+    _par_got_g(a);
+    _par_got_g(b);
+    _par_got_g(o);
+    return 1;
+}
+
+# The current row of `circadian`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_circadian(fp, fl): i64 {
+    var sb = _par_tx();
+    var c: BhvCircadianRhythm;
+    var now: BhvTime;
+    if (_par_eq(fp, fl, "Chronotype::to_string") == 1) {
+        return _par_got_sb(sb, bhv_chronotype_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "Chronotype::to_json") == 1) {
+        return _par_got_sb(sb, bhv_chronotype_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "Chronotype::phase_shift_hours") == 1) {
+        var h: f32 = bhv_chronotype_phase_shift_hours(_par_in(0));
+        _par_got_g(h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Chronotype::eq") == 1) {
+        _par_got_i(bhv_chronotype_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "CircadianRhythm::default") == 1) {
+        bhv_circadian_rhythm_new(&c);
+        return _par_got_circadian(&c);
+    }
+    if (_par_eq(fp, fl, "CircadianRhythm::with_chronotype") == 1) {
+        bhv_circadian_rhythm_with_chronotype(&c, _par_in(0));
+        return _par_got_circadian(&c);
+    }
+    if (_par_eq(fp, fl, "circadian_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PRECISION, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_FORMALITY, _par_in(1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CREATIVITY, _par_in(2));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_RISK_TOLERANCE, _par_in(3));
+        bhv_circadian_from_personality(&c, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_circadian(&c);
+    }
+    if (_par_eq(fp, fl, "Chronotype::from_json") + _par_eq(fp, fl, "CircadianRhythm::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "Chronotype::from_json") == 1) {
+            var t1, v1 = bhv_chronotype_from_json(text, strlen(text));
+            return _par_unit_read(t1, v1, "Chronotype", _bhv_chronotype_names(), BHV_CHRONOTYPE_COUNT);
+        }
+        var t2, v2 = bhv_circadian_rhythm_from_json(text, strlen(text), &c);
+        if (is_ok(t2) == 1) { return _par_got_circadian(&c); }
+        _par_got_err(v2);
+        return 1;
+    }
+    var a1: f32 = _par_in(1);
+    var a2: f32 = _par_in(2);
+    var off: f32 = _par_in(3);
+    c.chronotype = _par_in(0);
+    c.primary_amplitude = a1;
+    c.secondary_amplitude = a2;
+    c.utc_offset_hours = off;
+    if (_par_eq(fp, fl, "CircadianRhythm::to_json") == 1) {
+        return _par_got_sb(sb, bhv_circadian_rhythm_to_json(sb, &c));
+    }
+    now.secs = _par_in(4);
+    now.nanos = 0;
+    if (_par_eq(fp, fl, "series::alertness") == 1) {
+        var k = 0;
+        while (k < _par_in(6)) {
+            var y: f32 = bhv_circadian_rhythm_alertness(&c, &now);
+            _par_got_g(y);
+            now.secs = now.secs + _par_in(5);
+            k = k + 1;
+        }
+        return 1;
+    }
+    now.nanos = _par_in(5);
+    if (_par_eq(fp, fl, "CircadianRhythm::alertness") == 1) {
+        var al: f32 = bhv_circadian_rhythm_alertness(&c, &now);
+        _par_got_g(al);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "CircadianRhythm::mood_modulation") == 1) {
+        var m: BhvMoodVector;
+        bhv_circadian_rhythm_mood_modulation(&m, &c, &now);
+        return _par_got_mood(&m);
+    }
+    if (_par_eq(fp, fl, "CircadianRhythm::modifiers") == 1) {
+        var d: f32 = bhv_circadian_rhythm_decay_rate_modifier(&c, &now);
+        var e: f32 = bhv_circadian_rhythm_energy_recovery_modifier(&c, &now);
+        _par_got_g(d);
+        _par_got_g(e);
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -5540,6 +5751,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "reasoning") == 1) { return _par_reasoning(fp, fl); }
     if (_par_eq(mp, ml, "eq") == 1) { return _par_eq_rows(fp, fl); }
     if (_par_eq(mp, ml, "display_rules") == 1) { return _par_display_rules(fp, fl); }
+    if (_par_eq(mp, ml, "energy") == 1) { return _par_energy(fp, fl); }
+    if (_par_eq(mp, ml, "circadian") == 1) { return _par_circadian(fp, fl); }
     return 0;
 }
 
@@ -5567,6 +5780,9 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "snapshot_granularity") + _par_eq(fp, fl, "compute_affective_metrics") == 1) { return 0; }
     if (_par_eq(fp, fl, "Falloff::intensity") + _par_eq(fp, fl, "ProximitySystem::evaluate") == 1) { return 0; }
     if (_par_eq(fp, fl, "ProximitySystem::evaluate_many") == 1) { return 0; }
+    if (_par_eq(fp, fl, "EnergyState::performance") + _par_eq(fp, fl, "CircadianRhythm::alertness") == 1) { return 0; }
+    if (_par_eq(fp, fl, "CircadianRhythm::mood_modulation") == 1) { return 0; }
+    if (_par_eq(fp, fl, "CircadianRhythm::modifiers") + _par_eq(fp, fl, "series::alertness") == 1) { return 0; }
     return 0 - 1;
 }
 

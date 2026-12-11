@@ -1,0 +1,350 @@
+# bhava — src/energy_shared.cyr and src/energy.cyr: Rust 2.1.0's energy tests, ported (M6 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# energy.rs's unit tests. tests/golden/energy.tsv holds runs of ticks (P6-08's drain and ramp among them), every reader
+# at each threshold and its neighbours, and the documents secureyeoman saves; the last group checks every field's range
+# over a long run.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _en_hdr[3];
+var _en_buf: u8[1024];
+
+# 1 when |a - b| < f32::EPSILON.
+fn _en_is(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# A new energy state whose energy is `Normalized01::new(x)`.
+fn _en_at(s: *BhvEnergyState, x: f32): i64 {
+    bhv_energy_state_new(s);
+    s.energy = bhv_normalized01_new(x);
+    return 0;
+}
+
+# n ticks of *s at one exertion.
+fn _en_ticks(s: *BhvEnergyState, n, x: f32): i64 {
+    var k = 0;
+    while (k < n) {
+        bhv_energy_state_tick(s, x);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when the energy is in [0, 1].
+fn _en_held(s: *BhvEnergyState): i64 {
+    var e: f32 = s.energy;
+    if (e >= f32_from(0.0) && e <= f32_from(1.0)) { return 1; }
+    return 0;
+}
+
+# 1 when the fitness and the fatigue are both finite.
+fn _en_finite(s: *BhvEnergyState): i64 {
+    var a: f32 = s.fitness;
+    var b: f32 = s.fatigue;
+    return _bhv_is_finite(a) * _bhv_is_finite(b);
+}
+
+# rust src/energy.rs: test_energy_new, test_tick_rest_recovers, test_tick_exertion_drains, test_energy_clamped
+# rust src/energy.rs: test_can_enter_flow, test_regulation_effectiveness, test_is_depleted, test_level_classification
+# rust src/energy.rs: test_energy_level_display, test_serde
+fn fuel(): i64 {
+    test_group("energy: new, rest and exertion, clamped, flow, effectiveness, depleted, level, display, serde");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var one: f32 = f32_from(1.0);
+    var s: BhvEnergyState;
+    bhv_energy_state_new(&s);
+    var e: f32 = s.energy;
+    assert_eq(_en_is(e, one) * 10 + bhv_energy_state_level(&s), 10 + BHV_ENERGY_LEVEL_FULL, "new: full");
+    _en_at(&s, half);
+    bhv_energy_state_tick(&s, zero);
+    e = s.energy;
+    assert_eq(e > half, 1, "a tick of rest recovers");
+    bhv_energy_state_new(&s);
+    bhv_energy_state_tick(&s, f32_from(0.8));
+    e = s.energy;
+    assert_eq(e < one, 1, "a tick of exertion drains");
+    bhv_energy_state_new(&s);
+    _en_ticks(&s, 200, one);
+    var ok = _en_held(&s);
+    _en_ticks(&s, 200, zero);
+    assert_eq(ok + _en_held(&s), 2, "200 ticks of each: within [0, 1]");
+    bhv_energy_state_new(&s);
+    ok = bhv_energy_state_can_enter_flow(&s);
+    _en_at(&s, f32_from(0.2));
+    ok = ok * 10 + bhv_energy_state_can_enter_flow(&s);
+    _en_at(&s, f32_from(0.3));
+    assert_eq(ok * 10 + bhv_energy_state_can_enter_flow(&s), 101, "flow at 1 and at 0.3, not at 0.2");
+    bhv_energy_state_new(&s);
+    var r: f32 = bhv_energy_state_regulation_effectiveness(&s);
+    ok = _en_is(r, one) * 10 + bhv_energy_state_is_depleted(&s);
+    _en_at(&s, zero);
+    r = bhv_energy_state_regulation_effectiveness(&s);
+    assert_eq(ok * 10 + _en_is(r, half), 101, "regulation: 1 full, 0.5 empty");
+    _en_at(&s, f32_from(0.05));
+    assert_eq(bhv_energy_state_is_depleted(&s), 1, "depleted at 0.05");
+    ok = bhv_energy_state_level(&s);
+    _en_at(&s, f32_from(0.2));
+    ok = ok * 10 + bhv_energy_state_level(&s);
+    _en_at(&s, half);
+    ok = ok * 10 + bhv_energy_state_level(&s);
+    _en_at(&s, f32_from(0.8));
+    ok = ok * 10 + bhv_energy_state_level(&s);
+    _en_at(&s, f32_from(0.95));
+    assert_eq(ok * 10 + bhv_energy_state_level(&s), 1234, "0.05, 0.2, 0.5, 0.8, 0.95: each level in turn");
+    ok = streq(bhv_energy_level_str(BHV_ENERGY_LEVEL_DEPLETED), "depleted");
+    assert_eq(ok + streq(bhv_energy_level_str(BHV_ENERGY_LEVEL_FULL), "full"), 2, "depleted, full");
+    bhv_energy_state_new(&s);
+    var sb = bhv_sb_on(&_en_hdr, &_en_buf, 1024);
+    var n = bhv_energy_state_to_json(sb, &s);
+    var q: BhvEnergyState;
+    var t, v = bhv_energy_state_from_json(&_en_buf, n, &q);
+    var back: f32 = q.energy;
+    assert_eq(is_ok(t) + _en_is(back, one), 2, "serde: the energy back");
+    return 0;
+}
+
+# rust src/energy.rs: test_banister_fitness_builds, test_banister_fatigue_builds_faster
+# rust src/energy.rs: test_fatigue_decays_faster_than_fitness, test_performance_sigmoid_range, test_supercompensation
+fn banister(): i64 {
+    test_group("energy: test_banister_*, test_fatigue_decays_*, test_performance_*, test_supercompensation");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var hard: f32 = f32_from(0.8);
+    var s: BhvEnergyState;
+    bhv_energy_state_new(&s);
+    _en_ticks(&s, 20, hard);
+    var fit: f32 = s.fitness;
+    var fat: f32 = s.fatigue;
+    assert_eq(fit > zero, 1, "twenty hard ticks build fitness");
+    _en_ticks(&s, 30, zero);
+    var fit2: f32 = s.fitness;
+    var fat2: f32 = s.fatigue;
+    assert_eq(fat2 / fat < fit2 / fit, 1, "thirty of rest clear more of the fatigue");
+    bhv_energy_state_new(&s);
+    _en_ticks(&s, 10, hard);
+    fit = s.fitness;
+    fat = s.fatigue;
+    assert_eq(fat > fit, 1, "after ten, fatigue leads");
+    bhv_energy_state_new(&s);
+    var p: f32 = bhv_energy_state_performance(&s);
+    assert_eq(_en_is(p, half), 1, "untrained and fresh: 0.5");
+    _en_ticks(&s, 50, f32_from(1.0));
+    p = bhv_energy_state_performance(&s);
+    assert_eq(p < half, 1, "fifty of the hardest: overreached");
+    bhv_energy_state_new(&s);
+    _en_ticks(&s, 20, half);
+    _en_ticks(&s, 100, zero);
+    p = bhv_energy_state_performance(&s);
+    assert_eq(p > half, 1, "trained, then rested: above the baseline");
+    return 0;
+}
+
+# rust src/energy.rs: test_exertion_from_mood_neutral, test_exertion_from_mood_intense, test_apply_recovery_modifier
+# rust src/energy.rs: test_apply_recovery_modifier_no_drain, test_energy_from_personality
+fn inputs(): i64 {
+    test_group("energy: test_exertion_from_mood_*, test_apply_recovery_modifier*, test_energy_from_personality");
+    var half: f32 = f32_from(0.5);
+    var m: BhvMoodVector;
+    var s: BhvEnergyState;
+    bhv_mood_vector_neutral(&m);
+    var x: f32 = bhv_exertion_from_mood(&m);
+    assert_eq(x < BHV_CORE_EPSILON, 1, "a neutral mood costs nothing");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.9));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.8));
+    x = bhv_exertion_from_mood(&m);
+    assert_eq((x > f32_from(0.3)) + (x <= f32_from(1.0)), 2, "an intense one past 0.3, at most 1");
+    _en_at(&s, half);
+    bhv_energy_state_apply_recovery_modifier(&s, f32_from(1.5));
+    var e: f32 = s.energy;
+    assert_eq(e > half, 1, "a modifier of 1.5 gives energy");
+    _en_at(&s, half);
+    bhv_energy_state_apply_recovery_modifier(&s, half);
+    e = s.energy;
+    assert_eq(_en_is(e, half), 1, "one of 0.5 takes none");
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "patient", 7);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_energy_from_personality(&s, &p);
+    bhv_personality_profile_drop(&p);
+    var rec: f32 = s.recovery_rate;
+    assert_eq(rec > f32_from(0.03), 1, "patient and confident: a faster recovery");
+    bhv_personality_profile_new(&p, "curious", 7);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_energy_from_personality(&s, &p);
+    bhv_personality_profile_drop(&p);
+    var drain: f32 = s.drain_rate;
+    assert_eq(drain > f32_from(0.02), 1, "curious: drains faster");
+    return 0;
+}
+
+# rust src/energy.rs: test_tick_non_finite_exertion_is_rest, test_tick_resets_non_finite_state
+# rust src/energy.rs: test_apply_recovery_modifier_non_finite, test_zero_tau_safe, test_negative_tau_safe
+fn bad_numbers(): i64 {
+    test_group("energy: test_tick_non_finite_*, test_tick_resets_*, recovery modifier non_finite, tau_safe");
+    var half: f32 = f32_from(0.5);
+    var five: f32 = f32_from(5.0);
+    var nan: f32 = _bhv_nan();
+    var inf: f32 = f32_from(1.0) / f32_from(0.0);
+    var s: BhvEnergyState;
+    var v: f32[3];
+    v[0] = nan;
+    v[1] = inf;
+    v[2] = -inf;
+    var ok = 0;
+    var kept = 0;
+    var k = 0;
+    while (k < 3) {
+        var bad: f32 = v[k];
+        _en_at(&s, half);
+        bhv_energy_state_tick(&s, bad);
+        var e: f32 = s.energy;
+        var fit: f32 = s.fitness;
+        if (_en_finite(&s) == 1 && _en_is(fit, f32_from(0.0)) == 1 && e > half) { ok = ok + 1; }
+        _en_at(&s, half);
+        bhv_energy_state_apply_recovery_modifier(&s, bad);
+        e = s.energy;
+        kept = kept + _en_is(e, half);
+        k = k + 1;
+    }
+    assert_eq(ok, 3, "an exertion of NaN or either infinity is rest");
+    assert_eq(kept, 3, "a modifier of them changes nothing");
+    bhv_energy_state_new(&s);
+    s.fitness = nan;
+    s.fatigue = inf;
+    bhv_energy_state_tick(&s, half);
+    var fat: f32 = s.fatigue;
+    var p: f32 = bhv_energy_state_performance(&s);
+    assert_eq(_en_finite(&s) + (fat < f32_from(1.0)) + _bhv_is_finite(p), 3, "a bad fitness and fatigue: reset");
+    bhv_energy_state_new(&s);
+    s.fitness_gain = nan;
+    bhv_energy_state_tick(&s, half);
+    assert_eq(_en_finite(&s), 1, "a gain that is a NaN: 0");
+    bhv_energy_state_new(&s);
+    s.fitness_tau = f32_from(0.0);
+    s.fatigue_tau = f32_from(0.0);
+    bhv_energy_state_tick(&s, half);
+    assert_eq(_en_finite(&s), 1, "a tau of 0: still finite");
+    bhv_energy_state_new(&s);
+    s.fitness_tau = f32_from(-10.0);
+    s.fatigue_tau = -five;
+    bhv_energy_state_tick(&s, f32_from(0.8));
+    var f2: f32 = s.fitness;
+    var t2: f32 = s.fatigue;
+    assert_eq(_en_finite(&s) + (f2 <= five) + (t2 <= five), 3, "a negative one: finite, at most 5");
+    return 0;
+}
+
+# Cyrius (plan §6.2): over 20,000 ticks with exertions, rates, gains and time constants of any size and sign, the energy
+# stays in [0, 1], the fitness and fatigue in [0, 5], the performance in [0, 1] and the effectiveness in [0.5, 1].
+fn ranges(): i64 {
+    test_group("energy: every field and reader stays in its range");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var five: f32 = f32_from(5.0);
+    var s: BhvEnergyState;
+    bhv_energy_state_new(&s);
+    var f: *f32 = &s;
+    var seed = 97531;
+    var bad = 0;
+    var i = 0;
+    while (i < 20000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var u: f32 = _bhv_of_int(seed / 256 % 4001 - 2000);
+        if (i % 40 == 0) {
+            var which = 3 + seed / 65536 % 6;
+            f[which] = u / f32_from(50.0);
+        }
+        bhv_energy_state_tick(&s, u / f32_from(1500.0));
+        bhv_energy_state_apply_recovery_modifier(&s, u / f32_from(1000.0));
+        var fit: f32 = s.fitness;
+        var fat: f32 = s.fatigue;
+        var p: f32 = bhv_energy_state_performance(&s);
+        var r: f32 = bhv_energy_state_regulation_effectiveness(&s);
+        if (_en_held(&s) == 0) { bad = bad + 1; }
+        if (fit < zero || fit > five || fat < zero || fat > five) { bad = bad + 1; }
+        if (p < zero || p > one) { bad = bad + 1; }
+        if (r < f32_from(0.5) || r > one) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "20,000 ticks, none out of range");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    fuel();
+    banister();
+    inputs();
+    bad_numbers();
+    ranges();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

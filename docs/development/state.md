@@ -49,8 +49,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M5 part 3: `growth`, `rhythm` | done 2026-12-10 |
 | M5 part 4: `microexpr`, `affective` | done 2026-12-10 |
 | M5 part 5: `proximity`, `reasoning` (`proximity_shared.cyr`, `reasoning_shared.cyr`) | done 2026-12-10 |
-| M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10, uncommitted at this writing |
-| M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10 |
+| M6 part 1: `energy`, `circadian` (`energy_shared.cyr`, `circadian_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
+| M6's other six modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -799,14 +800,21 @@ gives borrows its rule's tag and trigger (ADR 009 row 3), so evaluating allocate
 none of the 3,512 class-C proximity rows. `_bhv_jr_mood_trigger`, the trigger's node reader, is split out of its
 document reader.
 
-**M5 is done (2026-12-10; part 6 uncommitted at this writing):** `eq` and `display_rules`. 252,040 rows (eq 2,570,
+**M5 is done (2026-12-10):** `eq` and `display_rules`. 252,040 rows (eq 2,570,
 display_rules 2,438); 750 Rust tests ported, none waiting; all 232 of M5's tests and 19 of its bench twins.
 `DisplayRule` is the last data enum (ADR 009 row 6). `_bhv_mood_distance` (mood.cyr) is the one distance behind
 `suppression_gap`, the affective metrics' variability and `cultural_distortion`. The by-hand sweeps due at a milestone's
 end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check --all` (493 lines of
 163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a; from M5 on the
-golden grids hold most thresholds with their neighbours. **Still open for the maintainer:** ADR 009 row 39 and ADR 015.
-Next: M6 (plan §7).
+golden grids hold most thresholds with their neighbours.
+
+**M6 part 1 is done (2026-12-10, uncommitted at this writing):** `energy` and `circadian`. 258,170 rows (energy 2,478,
+circadian 3,652); 798 Rust tests ported, none waiting; 48 of M6's 195 tests and 6 of its 20 bench twins. The exit grid's
+48 hours of alertness by the minute is `series::alertness` in circadian.tsv; P6-08's drain and ramp sessions run on the
+library as class-T rows (`session::…` in energy.tsv). A trajectory's floats are measured against glibc's model like a
+class-C row's (`libm_model.py`): a module whose model calls `T32.exp`, `T64.cos` and the like needs its `MODULE_MODELS`
+entry before the gate. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 2, `flow` and
+`salience`.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

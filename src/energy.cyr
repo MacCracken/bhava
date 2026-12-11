@@ -1,0 +1,221 @@
+# energy.cyr — 2.1.0's energy.rs (M6 part 1): the fuel any exertion burns and rest gives back, with Banister's
+# fitness and fatigue (1975): training builds both, fatigue faster, and rest clears fatigue faster, so an agent that has
+# trained and rested performs above its baseline. The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+# EnergyLevel is src/energy_shared.cyr's.
+
+# Rust's EnergyState (energy.rs:22): the energy (a Normalized01: 0 depleted, 1 full; give it what bhv_normalized01_new
+# returns), the fitness and fatigue so far, what a tick of rest gives back and one of exertion takes, the two decays'
+# time constants in ticks, and what exertion adds to each. Nine floats in this order, which the JSON codecs read as an
+# array.
+struct BhvEnergyState {
+    energy: f32;
+    fitness: f32;
+    fatigue: f32;
+    recovery_rate: f32;
+    drain_rate: f32;
+    fitness_tau: f32;
+    fatigue_tau: f32;
+    fitness_gain: f32;
+    fatigue_gain: f32;
+}
+
+# The fields' names in their order, NUL-separated.
+#must_use
+fn _bhv_energy_state_names(): i64 {
+    return
+    "energy\0fitness\0fatigue\0recovery_rate\0drain_rate\0fitness_tau\0fatigue_tau\0fitness_gain\0fatigue_gain\0";
+}
+
+# Rust's `EnergyState::default()` (energy.rs:43): full, untrained and fresh. Returns 0.
+fn bhv_energy_state_default(out: *BhvEnergyState): i64 {
+    out.energy = f32_from(1.0);
+    out.fitness = f32_from(0.0);
+    out.fatigue = f32_from(0.0);
+    out.recovery_rate = f32_from(0.03);
+    out.drain_rate = f32_from(0.02);
+    out.fitness_tau = f32_from(60.0);
+    out.fatigue_tau = f32_from(15.0);
+    out.fitness_gain = f32_from(0.01);
+    out.fatigue_gain = f32_from(0.03);
+    return 0;
+}
+
+# Rust's `EnergyState::new()` (energy.rs:62): the default. Returns 0.
+fn bhv_energy_state_new(out: *BhvEnergyState): i64 {
+    return bhv_energy_state_default(out);
+}
+
+# One of Banister's two impulse responses after a tick (energy.rs:91, :95, :111): `v * e^(-1 / tau) + gain * x`, held in
+# [0, 5], a NaN 0. A v that is not finite counts as 0, and a tau that is not above 0 leaves v as it is. Returns the
+# bits.
+fn _bhv_energy_impulse(v: f32, tau: f32, gain: f32, x: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var r: f32 = v;
+    if (_bhv_is_finite(v) == 0) { r = zero; }
+    if (tau > zero) {
+        var keep: f32 = _bhv_cr_expf(f32_from(-1.0) / tau);
+        r = r * keep + gain * x;
+    }
+    var o: f32 = _bhv_clamp_or(r, zero, f32_from(5.0), zero);
+    return o;
+}
+
+# Rust's `s.tick(exertion)` (energy.rs:75): a tick at an exertion of 0 (rest) to 1, held there; one that is not finite
+# is rest. Fitness and fatigue decay and take their share of it. Above 0.1 it takes drain_rate times itself from the
+# energy; at 0.1 or less the energy recovers, the more the less there is. A result that is not finite leaves the energy
+# as it was. Returns 0.
+fn bhv_energy_state_tick(s: *BhvEnergyState, exertion: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("tick", 4);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var one: f32 = f32_from(1.0);
+    var x: f32 = f32_from(0.0);
+    if (_bhv_is_finite(exertion) == 1) { x = _bhv_clamp(exertion, x, one); }
+    var fit: f32 = s.fitness;
+    var fit_tau: f32 = s.fitness_tau;
+    var fit_gain: f32 = s.fitness_gain;
+    var fat: f32 = s.fatigue;
+    var fat_tau: f32 = s.fatigue_tau;
+    var fat_gain: f32 = s.fatigue_gain;
+    s.fitness = _bhv_energy_impulse(fit, fit_tau, fit_gain, x);
+    s.fatigue = _bhv_energy_impulse(fat, fat_tau, fat_gain, x);
+    var e: f32 = s.energy;
+    if (x > f32_from(0.1)) {
+        var drain: f32 = s.drain_rate;
+        e = e - x * drain;
+    } else {
+        var rec: f32 = s.recovery_rate;
+        e = e + rec * (one - x);
+    }
+    if (_bhv_is_finite(e) == 1) { s.energy = bhv_normalized01_new(e); }
+    return 0;
+}
+
+# Rust's `s.performance()` (energy.rs:122): Banister's, the logistic curve of fitness less fatigue, steepness 4: 0.5
+# untrained and fresh, above it trained, below it overreached. Returns the bits.
+#must_use
+fn bhv_energy_state_performance(s: *BhvEnergyState): i64 {  # f32
+    var fit: f32 = s.fitness;
+    var fat: f32 = s.fatigue;
+    var raw: f32 = fit - fat;
+    var one: f32 = f32_from(1.0);
+    var e: f32 = _bhv_cr_expf(f32_from(-4.0) * raw);
+    var r: f32 = one / (one + e);
+    return r;
+}
+
+# Rust's `s.level()` (energy.rs:129): Full from 0.9, High from 0.6, Moderate from 0.3, Low from 0.1, else Depleted.
+#must_use
+fn bhv_energy_state_level(s: *BhvEnergyState): i64 {
+    var e: f32 = s.energy;
+    if (e >= f32_from(0.9)) { return BHV_ENERGY_LEVEL_FULL; }
+    if (e >= f32_from(0.6)) { return BHV_ENERGY_LEVEL_HIGH; }
+    if (e >= f32_from(0.3)) { return BHV_ENERGY_LEVEL_MODERATE; }
+    if (e >= f32_from(0.1)) { return BHV_ENERGY_LEVEL_LOW; }
+    return BHV_ENERGY_LEVEL_DEPLETED;
+}
+
+# Rust's `s.can_enter_flow()` (energy.rs:145): energy of 0.3 or more. 1 or 0.
+#must_use
+fn bhv_energy_state_can_enter_flow(s: *BhvEnergyState): i64 {
+    var e: f32 = s.energy;
+    if (e >= f32_from(0.3)) { return 1; }
+    return 0;
+}
+
+# Rust's `s.regulation_effectiveness()` (energy.rs:155): how well an agent still regulates its mood, 1 at full energy to
+# 0.5 depleted. Returns the bits.
+#must_use
+fn bhv_energy_state_regulation_effectiveness(s: *BhvEnergyState): i64 {  # f32
+    var half: f32 = f32_from(0.5);
+    var e: f32 = s.energy;
+    var r: f32 = half + e * half;
+    return r;
+}
+
+# Rust's `s.is_depleted()` (energy.rs:162): energy below 0.1. 1 or 0.
+#must_use
+fn bhv_energy_state_is_depleted(s: *BhvEnergyState): i64 {
+    var e: f32 = s.energy;
+    if (e < f32_from(0.1)) { return 1; }
+    return 0;
+}
+
+# Rust's `s.apply_recovery_modifier(modifier)` (energy.rs:177): a modifier above 1 (bhv_circadian_rhythm's, say) adds
+# what it is past 1 times the recovery rate, once; 1 or less, or one that is not finite, does nothing. It cannot tell
+# whether the last tick was rest: call it only after one that was, or it offsets the drain. Returns 0.
+fn bhv_energy_state_apply_recovery_modifier(s: *BhvEnergyState, modifier: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_recovery_modifier", 23);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv_is_finite(modifier) == 0) { return 0; }
+    var rec: f32 = s.recovery_rate;
+    var past: f32 = _bhv_max(modifier - f32_from(1.0), f32_from(0.0));
+    var e: f32 = s.energy;
+    var n: f32 = e + rec * past;
+    if (_bhv_is_finite(n) == 1) { s.energy = bhv_normalized01_new(n); }
+    return 0;
+}
+
+# Rust's `exertion_from_mood(&mood)` (energy.rs:221): what a mood costs, its intensity over the greatest one its six
+# emotions can have, in [0, 1]: any strong feeling tires, not only a bad one. Returns the bits.
+#must_use
+fn bhv_exertion_from_mood(m: *BhvMoodVector): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("exertion_from_mood", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n: f32 = _bhv_of_int(BHV_EMOTION_COUNT);
+    var most: f32 = _bhv_sqrt(n);
+    var i: f32 = bhv_mood_vector_intensity(m);
+    var r: f32 = _bhv_clamp(i / most, f32_from(0.0), f32_from(1.0));
+    return r;
+}
+
+# Rust's `energy_from_personality(&profile)` (energy.rs:234) into *out: the default, but a patient and confident agent
+# recovers faster (0.01 to 0.06 a tick) and a curious one drains faster (0.01 to 0.04). Returns 0.
+fn bhv_energy_from_personality(out: *BhvEnergyState, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("energy_from_personality", 23);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[3];
+    var v: f32[4];
+    ks[0] = BHV_TRAIT_KIND_PATIENCE;
+    ks[1] = BHV_TRAIT_KIND_CONFIDENCE;
+    ks[2] = BHV_TRAIT_KIND_CURIOSITY;
+    _bhv_profile_norms(p, &ks, 3, &v);
+    var patience: f32 = v[0];
+    var confidence: f32 = v[1];
+    var curiosity: f32 = v[2];
+    var resilience: f32 = (patience + confidence) / f32_from(2.0);
+    var rec: f32 = f32_from(0.03) + resilience * f32_from(0.01);
+    var drain: f32 = f32_from(0.02) + curiosity * f32_from(0.005);
+    bhv_energy_state_default(out);
+    out.recovery_rate = _bhv_clamp(rec, f32_from(0.01), f32_from(0.06));
+    out.drain_rate = _bhv_clamp(drain, f32_from(0.01), f32_from(0.04));
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&s)`: the nine numbers by name, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_energy_state_to_json(sb, s: *BhvEnergyState): i64 {
+    var f: *f32 = s;
+    return _bhv_jw_fields(sb, f, 9, _bhv_energy_state_names());
+}
+
+# Rust's `serde_json::from_str::<EnergyState>(text)`: every field required, the energy as Normalized01 reads one
+# (clamped to [0, 1], past the format's range 0), the others as they are. Ok(0) with *out filled;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_energy_state_from_json(text, len, out: *BhvEnergyState): Result {
+    var t: BhvEnergyState;
+    var f: *f32 = &t;
+    var r, v = _bhv_fields_from_json(text, len, f, 9, _bhv_energy_state_names());
+    if (is_ok(r) == 0) { return Err(v); }
+    var e: f32 = t.energy;
+    var n: f32 = bhv_normalized01_new(e);
+    t.energy = n;
+    _bhv_copy_bytes(out, &t, sizeof(BhvEnergyState));
+    return Ok(0);
+}

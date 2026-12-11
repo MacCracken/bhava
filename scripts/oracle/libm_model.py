@@ -107,7 +107,8 @@ by the harness's rule (tests/ulp.cyr): identical bits; else a NaN against a NaN 
 (NaN-ness, an infinity against anything but itself, or +0 against -0, the sign-of-zero rule); else a misrounding of
 so many ulps on the ordered-integer line, where +0 and -0 are one point. A class-C row whose function is not one of
 these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
-rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5):
+rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5;
+energy.tsv and circadian.tsv from M6 part 1):
 those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
 builder under `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
 function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
@@ -581,7 +582,7 @@ ROW_FNS = {"f32::exp": ("expf", 1), "f32::ln": ("logf", 1), "f32::powf": ("powf"
 # The golden files whose class-C rows are a module's model output downstream of a transcendental (M1a on) → the gen.py
 # builder that writes them. module_check measures each by rerunning that builder under as_2_1_0('release').
 MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows", "affective.tsv": "affective_rows",
-                 "proximity.tsv": "proximity_rows"}
+                 "proximity.tsv": "proximity_rows", "energy.tsv": "energy_rows", "circadian.tsv": "circadian_rows"}
 
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"
@@ -1127,12 +1128,13 @@ def _wrong_rows(p, m, names, what):
 
 
 def module_check(root, corpus, libm=None):
-    """{(file, fn): Tally} of MODULE_MODELS's class-C rows: each builder must write its file's rows exactly with gen's
+    """{(file, fn): Tally} of MODULE_MODELS's measured rows: each builder must write its file's rows exactly with gen's
     own hooks (else the model or the corpus changed); rerun under as_2_1_0('release', libm) with MPFR's `_call` swapped
-    for a tripwire, every row must keep its function, class and inputs, a row of another class its outputs, and the
-    tripwire must see no MPFR transcendental outside a hook (a bypass would hide glibc's bits). Each class-C row's
-    outputs, all binary64 or all binary32, are then compared with the corpus's by tests/ulp.cyr's rule, and the row
-    counted by the worst of them. Raises Refusal."""
+    for a tripwire, every row must keep its function, class and inputs, and the tripwire must see no MPFR transcendental
+    outside a hook (a bypass would hide glibc's bits). The measured rows are the class-C ones and the trajectories
+    (class T) whose outputs are all floats; any other row must keep its outputs. A measured row's outputs, all binary64
+    or all binary32, are compared with the corpus's by tests/ulp.cyr's rule, and the row counted by the worst of them.
+    Raises Refusal."""
     try:
         import gen
         if root is not None:
@@ -1188,7 +1190,7 @@ def module_check(root, corpus, libm=None):
             where = f"the module check: {name}:{r.line} ({r.fn})"
             if fields is None or fields[:3] != (r.fn, r.cls, r.ins):
                 raise Refusal(f"{where}: the rerun under glibc's hooks changed its function, class or inputs")
-            if r.cls != "C":
+            if r.cls != "C" and not (r.cls == "T" and r.outs and all(x[:2] in ("g:", "f:") for x in r.outs)):
                 if fields[3] != r.outs:
                     raise Refusal(f"{where}: a class-{r.cls} row's outputs changed under glibc's hooks")
                 continue

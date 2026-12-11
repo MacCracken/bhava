@@ -158,6 +158,10 @@ modules = [
     "src/eq.cyr",
     "src/display_rules_shared.cyr",
     "src/display_rules.cyr",
+    "src/energy_shared.cyr",
+    "src/energy.cyr",
+    "src/circadian_shared.cyr",
+    "src/circadian.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

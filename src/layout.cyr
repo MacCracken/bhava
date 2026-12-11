@@ -715,3 +715,21 @@ fn _bhv_cultural_context_at(base, i): *BhvCulturalContext {
 fn _bhv_cultural_context_rules_at(p): *BhvArray {
     return p + 16;
 }
+
+# BhvEnergyState: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEnergyState array at base.
+#must_use
+#pure
+fn _bhv_energy_state_at(base, i): *BhvEnergyState {
+    return base + i * sizeof(BhvEnergyState);
+}
+
+# BhvCircadianRhythm: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvCircadianRhythm array at base.
+#must_use
+#pure
+fn _bhv_circadian_rhythm_at(base, i): *BhvCircadianRhythm {
+    return base + i * sizeof(BhvCircadianRhythm);
+}

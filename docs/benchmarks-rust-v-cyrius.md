@@ -367,17 +367,24 @@ and 54% of the four: the ultradian sine's argument is a Unix time's phase, whose
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `energy/tick_exertion` | 11.2 | — | — |
-| `energy/performance` | 2.77 | — | — |
-| `energy/exertion_from_mood` | 4.16 | — | — |
+| `energy/tick_exertion` | 11.2 | 181 | — |
+| `energy/performance` | 2.77 | 23 | — |
+| `energy/exertion_from_mood` | 4.16 | 51 | — |
+
+*M6 part 1 (2026-12-10), `tests/energy.bcyr`, the minimum of seven runs, x86_64 ELF. A tick's two correctly rounded
+exponentials (ADR 010; 54.9 ns each, P7-02.01) are 61% of it. The performance is a new state's, as in 2.1.0's: its
+exponential is e^-0, which takes the short way out. One state ticks on where criterion gives each tick a new one.*
 
 ## circadian (3)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `circadian/alertness` | 40.9 | — | — |
-| `circadian/mood_modulation` | 47.6 | — | — |
-| `circadian/decay_rate_modifier` | 40.9 | — | — |
+| `circadian/alertness` | 40.9 | 267 | — |
+| `circadian/mood_modulation` | 47.6 | 325 | — |
+| `circadian/decay_rate_modifier` | 40.9 | 271 | — |
+
+*M6 part 1 (2026-12-10), `tests/circadian.bcyr`, the minimum of seven runs, x86_64 ELF, at a fixed time. Each takes two
+correctly rounded cosines (80.3 ns each, P7-05.05), 49% to 60% of the three, where 2.1.0 calls glibc's.*
 
 ## flow (2)
 

@@ -1,0 +1,60 @@
+# circadian_shared.cyr — the precision-free part of 2.1.0's circadian.rs (M6 part 1): Chronotype. Shared by both
+# precision tiers, never transformed (ADR 012 Decision 5); its phase shift and CircadianRhythm are src/circadian.cyr's.
+
+# Rust's Chronotype (circadian.rs:32, `#[non_exhaustive]`), in declaration order, which is `Chronotype::ALL`'s: when in
+# the day an agent is at its best, about 07:00 for an early bird to about 11:00 for a night owl. Append-only.
+enum BhvChronotype {
+    BHV_CHRONOTYPE_EARLY_BIRD = 0;
+    BHV_CHRONOTYPE_MORNING_LEANING = 1;
+    BHV_CHRONOTYPE_NEUTRAL = 2;
+    BHV_CHRONOTYPE_EVENING_LEANING = 3;
+    BHV_CHRONOTYPE_NIGHT_OWL = 4;
+}
+
+# The number of Chronotype's variants, Rust's `Chronotype::ALL.len()`; ALL itself is 0 to this, in order.
+const BHV_CHRONOTYPE_COUNT = 5;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_chronotype_names(): i64 {
+    return "EarlyBird\0MorningLeaning\0Neutral\0EveningLeaning\0NightOwl\0";
+}
+
+# Rust's Display of a Chronotype (circadian.rs:72) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_chronotype_str(x): i64 {
+    match x {
+        BHV_CHRONOTYPE_EARLY_BIRD => { return "early bird"; }
+        BHV_CHRONOTYPE_MORNING_LEANING => { return "morning-leaning"; }
+        BHV_CHRONOTYPE_NEUTRAL => { return "neutral"; }
+        BHV_CHRONOTYPE_EVENING_LEANING => { return "evening-leaning"; }
+        BHV_CHRONOTYPE_NIGHT_OWL => { return "night owl"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a Chronotype to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_chronotype_display(sb, x): i64 {
+    var s = bhv_chronotype_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_chronotype_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_chronotype_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_chronotype_names(), BHV_CHRONOTYPE_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<Chronotype>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_chronotype_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_chronotype_names(), BHV_CHRONOTYPE_COUNT);
+}

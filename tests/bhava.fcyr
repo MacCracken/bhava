@@ -75,6 +75,10 @@ include "src/eq_shared.cyr"
 include "src/eq.cyr"
 include "src/display_rules_shared.cyr"
 include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -82,9 +86,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[67];
-const _FZ_READERS = 67;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0";  #skip-lint
+var _fz_seen: i64[71];
+const _FZ_READERS = 71;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -100,6 +104,7 @@ var _fz_seeds2 = "warn\0bhava=debug\0trace,bhava\0bhava=+3\0OFF\0005\0b::m=i\0,,
 var _fz_seeds3 = "{\"trait_name\":\"Warmth\",\"level\":{\"High\":null}}\0[\"Precision\",\"Lowest\"]\0";
 var _fz_seeds4 = "{\"name\":\"n\",\"traits\":{\"Warmth\":\"High\",\"Humor\":{\"Low\":null}}}\0";
 var _fz_seeds20 = "\"Facilitation\"\0\"Exceptional\"\0{\"perception\":0.9,\"facilitation\":0.7,\"understanding\":0.8,\"management\":0.6}\0{\"Mask\":{\"source\":\"Joy\",\"replacement\":\"Trust\",\"replacement_intensity\":0.5}}\0{\"Qualify\":[\"Trust\",0.1]}\0{\"name\":\"mourning\",\"rules\":[{\"Mask\":{\"source\":\"Joy\",\"replacement\":\"Trust\",\"replacement_intensity\":0.5}},\"Neutralize\",{\"Amplify\":{\"target\":\"Joy\",\"factor\":1.5}}]}\0rules on rules, four bytes to each one\0";  #skip-lint
+var _fz_seeds21 = "\"Moderate\"\0{\"energy\":0.7,\"fitness\":0.5,\"fatigue\":0.9,\"recovery_rate\":0.03,\"drain_rate\":0.02,\"fitness_tau\":60.0,\"fatigue_tau\":15.0,\"fitness_gain\":0.01,\"fatigue_gain\":0.03}\0[1,2,3,4,5,6,-7,8,9]\0\"MorningLeaning\"\0{\"chronotype\":\"NightOwl\",\"primary_amplitude\":0.3,\"secondary_amplitude\":0.1,\"utc_offset_hours\":5.5}\0[\"Neutral\",1,2,-3]\0";  #skip-lint
 var _fz_seeds19 = "\"Exponential\"\0{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"}\0{\"location_tag\":\"tavern\",\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"intensity\":0.75}\0{\"rules\":[{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"},{\"location_tag\":\"a\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Step\"}]}\0\"Systematic\"\0aabacadaeafabbcc places and rules\0";  #skip-lint
 var _fz_seeds18 = "{\"emotion\":\"Joy\",\"true_intensity\":0.8,\"expressed_intensity\":0.2,\"duration_ms\":100}\0{\"complexity\":3.0,\"granularity\":1.5,\"inertia\":0.7,\"variability\":0.3}\0Six bytes a mood, felt and shown, then many moods, one by one by one.\0";  #skip-lint
 var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
@@ -289,6 +294,7 @@ fn fuzz_main(data, len): i64 {
     fz_proximity(data, len);
     fz_eq(data, len);
     fz_display(data, len);
+    fz_day(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -1633,6 +1639,57 @@ fn fz_display(data, len): i64 {
     return 0;
 }
 
+# The two fields' ranges after a tick: 1 when the energy is in [0, 1] and the fitness and fatigue are in [0, 5].
+fn _fz_energy_held(s: *BhvEnergyState): i64 {
+    var zero: f32 = f32_from(0.0);
+    var five: f32 = f32_from(5.0);
+    var e: f32 = s.energy;
+    var a: f32 = s.fitness;
+    var b: f32 = s.fatigue;
+    if (e >= zero && e <= f32_from(1.0) && a >= zero && a <= five && b >= zero && b <= five) { return 1; }
+    return 0;
+}
+
+# A day's readers, EnergyLevel, EnergyState, Chronotype and CircadianRhythm: whatever a document held, ticks by the
+# input's bytes leave every field in its range, and the alertness is in [0, 1] at any time they name.
+fn fz_day(data, len): i64 {
+    var t0, v0 = bhv_energy_level_from_json(data, len);
+    fz_saw(67, t0);
+    if (is_ok(t0) == 0 && v0 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var t1, v1 = bhv_chronotype_from_json(data, len);
+    fz_saw(69, t1);
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var s: BhvEnergyState;
+    bhv_energy_state_new(&s);
+    var t2, v2 = bhv_energy_state_from_json(data, len, &s);
+    fz_saw(68, t2);
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var c: BhvCircadianRhythm;
+    bhv_circadian_rhythm_new(&c);
+    var t3, v3 = bhv_circadian_rhythm_from_json(data, len, &c);
+    fz_saw(70, t3);
+    if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var now: BhvTime;
+    var secs = 0;
+    var k = 0;
+    while (k < len && k < 8) {
+        secs = secs * 256 + load8(data + k);
+        var x: f32 = _bhv_of_int(load8(data + k) - 60);
+        bhv_energy_state_tick(&s, x / f32_from(100.0));
+        if (_fz_energy_held(&s) == 0) { fz_fail("a tick left an energy field out of range"); }
+        k = k + 1;
+    }
+    bhv_time_new(&now, secs % 1000000000000, 0);
+    var a: f32 = bhv_circadian_rhythm_alertness(&c, &now);
+    if (!(a >= f32_from(0.0) && a <= f32_from(1.0))) { fz_fail("an alertness is out of range"); }
+    var m: f32 = bhv_circadian_rhythm_energy_recovery_modifier(&c, &now);
+    bhv_energy_state_apply_recovery_modifier(&s, m);
+    if (_fz_energy_held(&s) == 0) { fz_fail("a recovery left the energy out of range"); }
+    var l = bhv_energy_state_level(&s);
+    if (l < 0 || l >= BHV_ENERGY_LEVEL_COUNT) { fz_fail("an energy level is no member"); }
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -1801,6 +1858,7 @@ fn fz_seed_list(j): i64 {
         17 => { return _fz_seeds18; }
         18 => { return _fz_seeds19; }
         19 => { return _fz_seeds20; }
+        20 => { return _fz_seeds21; }
         _ => { return 0; }
     }
     return 0;

@@ -7490,6 +7490,268 @@ def display_rules_rows():
     return m
 
 
+# ── energy (M6 part 1) ──
+
+ENERGY_FIELDS = ["energy", "fitness", "fatigue", "recovery_rate", "drain_rate", "fitness_tau", "fatigue_tau",
+                 "fitness_gain", "fatigue_gain"]
+ENERGY_LEVELS = ("Depleted", "Low", "Moderate", "High", "Full")
+
+
+def energy_default():
+    """`EnergyState::default()` (energy.rs:43), in ENERGY_FIELDS' order."""
+    return [1.0, 0.0, 0.0, lit32("0.03"), lit32("0.02"), 60.0, 15.0, lit32("0.01"), lit32("0.03")]
+
+
+def energy_tick(s, x):
+    """`tick(exertion)` (energy.rs:75): Banister's fitness and fatigue, each `v * e^(-1 / tau) + gain * x` with the
+    exponential correctly rounded at binary32, then the energy."""
+    R = T32.rnd
+    e, fit, fat, rec, drain, t1, t2, g1, g2 = s
+    x = rclamp(x, 0.0, 1.0) if math.isfinite(x) else 0.0
+    fit, fat = (v if math.isfinite(v) else 0.0 for v in (fit, fat))
+    if t1 > 0.0:
+        fit = R(R(fit * T32.exp(div32(-1.0, t1))) + R(g1 * x))
+    if t2 > 0.0:
+        fat = R(R(fat * T32.exp(div32(-1.0, t2))) + R(g2 * x))
+    n = R(e - R(x * drain)) if x > lit32("0.1") else R(e + R(rec * R(1.0 - x)))
+    if math.isfinite(n):
+        e = newtype_new(n, 0.0, 1.0)
+    return [e, rclamp_or(fit, 0.0, 5.0, 0.0), rclamp_or(fat, 0.0, 5.0, 0.0)] + s[3:]
+
+
+def energy_performance(fit, fat):
+    """`performance()` (energy.rs:122): `1 / (1 + e^(-4 (fitness - fatigue)))`."""
+    R = T32.rnd
+    return div32(1.0, R(1.0 + T32.exp(R(-4.0 * R(fit - fat)))))
+
+
+def energy_level(e):
+    """`level()`'s classifier (energy.rs:129) as EnergyLevel's index."""
+    return next((4 - k for k, th in enumerate(("0.9", "0.6", "0.3", "0.1")) if e >= lit32(th)), 0)
+
+
+def js_text32(x):
+    """A binary32 value's text once JavaScript has held it: widened, as JSON.stringify writes the Number."""
+    return json_ref.js_json_number(json_ref.widen(T32.bits(x)))
+
+
+def energy_rows():
+    """tests/golden/energy.tsv. A state's tokens: its nine f32. Class T: `tick` runs, the energy, fitness and fatigue
+    after each; `session::drain` and `session::ramp`, P6-08's. Class C: `performance`. Class B: `readers`, the level, the two
+    tests and the regulation's effectiveness at each threshold with its neighbours; `apply_recovery_modifier`,
+    `exertion_from_mood`, `energy_from_personality`. Class A: EnergyLevel, the default, the JSON both ways, with the
+    documents secureyeoman saves and those JavaScript rewrote (P4)."""
+    m = g.Module("energy")
+    rng = Rng(SEED + 3800)
+    R, L = T32.rnd, lit32
+    names = transcribed_variants("energy", "EnergyLevel", ENERGY_LEVELS)
+    disp = display_table("energy", "EnergyLevel")
+    for i, v in enumerate(names):
+        m.row("EnergyLevel::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("EnergyLevel::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(5):
+            m.row("EnergyLevel::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("EnergyLevel", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("EnergyLevel::from_json", "A", [g.sb(d)], out)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    xs = list(T32.specials()) + edge32("0.1", "0.3", "0.6", "0.9", "1.0") + [5.0, R(1e-3), 60.0]
+    m.row("EnergyState::default", "A", [], vt(energy_default()))
+
+    def run(fn, s, ex):
+        ins, out = vt(s), []
+        for x in ex:
+            s = energy_tick(s, x)
+            out += vt(s[:3])
+        m.row(fn, "T", ins + vt(ex), out, "P6-08's session on the library" if "session" in fn else "")
+    run("session::drain", energy_default(), [1.0] * 60)
+    run("session::ramp", energy_default(), [L("0.8") if i < 500 else 0.0 for i in range(1000)])
+    for n in range(260):
+        s = energy_default()
+        if n % 3:
+            s[0] = newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0)
+        if n % 4 == 1:
+            s[1:] = [R(rng.uniform(0, 5)), R(rng.uniform(0, 5)), R(rng.uniform(0, 0.1)), R(rng.uniform(0, 0.1)),
+                     R(rng.uniform(1, 90)), R(rng.uniform(1, 30)), R(rng.uniform(0, 0.1)), R(rng.uniform(0, 0.1))]
+        if n % 4 >= 2:
+            for _ in range(n % 3 + 1):
+                s[rng.int(1, 8)] = xs[rng.int(0, len(xs) - 1)]
+        run("EnergyState::tick", s, [xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(0, 1))
+                                     for _ in range(rng.int(1, 24))])
+    pairs = [(a, b) for a in xs for b in xs[::4]] + [(R(rng.uniform(0, 5)), R(rng.uniform(0, 5))) for _ in range(300)]
+    pairs += [(0.0, 0.0), (R(22.0), 0.0), (0.0, R(22.2)), (0.0, R(26.0)), (R(0.001), 0.0)]
+    for a, b in pairs:
+        m.row("EnergyState::performance", "C", vt([a, b]), vt([energy_performance(a, b)]))
+    levels = [newtype_new(x, 0.0, 1.0) for x in xs]
+    levels += [x for th in ("0.1", "0.3", "0.6", "0.9") for x in near32(L(th), 8)]
+    for e in levels + [R(rng.uniform(0, 1)) for _ in range(80)]:
+        m.row("EnergyState::readers", "B", vt([e]), [g.i(energy_level(e)), g.b(e >= L("0.3")),
+                                                    T32.tok(R(0.5 + R(e * 0.5))), g.b(e < L("0.1"))])
+    for n in range(240):
+        e, rec = newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0), L("0.03") if n % 3 else xs[(n * 7) % len(xs)]
+        mod = xs[n % len(xs)] if n % 2 else R(rng.uniform(0.5, 1.6))
+        out = e
+        if math.isfinite(mod):
+            v = R(e + R(rec * rmax(R(mod - 1.0), 0.0)))
+            out = newtype_new(v, 0.0, 1.0) if math.isfinite(v) else e
+        m.row("EnergyState::apply_recovery_modifier", "B", vt([e, rec, mod]), vt([out]))
+    for v in mood_vectors(rng, 120):
+        x = rclamp(div32(rsqrt(T32, mood_dot(v, v)), rsqrt(T32, 6.0)), 0.0, 1.0)
+        m.row("exertion_from_mood", "B", vt(v), vt([x]))
+    for n in range(125):
+        pa, co, cu = (trait_level_numeric(x) / 2.0 for x in (n // 25, n // 5 % 5, n % 5))
+        s = energy_default()
+        s[3] = rclamp(R(L("0.03") + R(R(R(pa + co) / 2.0) * L("0.01"))), L("0.01"), L("0.06"))
+        s[4] = rclamp(R(L("0.02") + R(cu * L("0.005"))), L("0.01"), L("0.04"))
+        m.row("energy_from_personality", "B", [g.i(n // 25), g.i(n // 5 % 5), g.i(n % 5)], vt(s))
+
+    def doc(s, js):
+        kv = [(f, js_text32(x) if js else json_ref.f32_text(T32.bits(x))) for f, x in zip(ENERGY_FIELDS, s)]
+        return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
+    states = [energy_default(), [1.0, R(1e-7), R(5e-6), T32.max, T32.from_bits(1), L("0.1"), -0.0, 1.0, 0.5]]
+    states += [[R(rng.uniform(0, 1))] + [R(rng.uniform(0, 60)) for _ in range(8)] for _ in range(30)]
+    docs = []
+    for s in states:
+        m.row("EnergyState::to_json", "A", vt(s), [g.s(doc(s, False))])
+        docs += [doc(s, False), doc(s, True)]
+    for n, x in enumerate(xs):
+        s = energy_default()
+        s[1 + n % 8] = x
+        m.row("EnergyState::to_json", "A", vt(s), [g.s(doc(s, False))])
+        docs.append(doc(s, False))
+    d0 = doc(energy_default(), False)
+    docs += [d0.replace('"energy":1.0', f'"energy":{x}') for x in ("1.5", "-0.5", "1e39", "-0.0", "null", '"1"')]
+    docs += [d0.replace('"drain_rate":0.02,', ""), d0.replace("{", '{"x":[1],', 1), d0.replace("60.0", "1e39"),
+             "[7,1,2,3,4,5,6,7,8]", "[7,1,2,3,4,5,6,7]", "{}", "null", ""]
+    for d in docs:
+        try:
+            q = [json_f32(x) for x in json_struct_value(json_doc(d.encode()), ENERGY_FIELDS)]
+            out = vt([newtype_new(q[0], 0.0, 1.0)] + q[1:])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("EnergyState::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── circadian (M6 part 1) ──
+
+CHRONOTYPES = ("EarlyBird", "MorningLeaning", "Neutral", "EveningLeaning", "NightOwl")
+CIRCADIAN_FIELDS = ["chronotype", "primary_amplitude", "secondary_amplitude", "utc_offset_hours"]
+
+
+def circadian_hour(c, t):
+    """`local_hour(now)` (circadian.rs:136), c = (chronotype's index, the two amplitudes, the UTC offset): the hour of
+    the day in binary64, the offset (0 when it is not finite) clamped to ±14, less the chronotype's shift, modulo 24."""
+    h = float(rfc3339_ref.hour(t)) + float(rfc3339_ref.minute(t)) / 60.0 + float(rfc3339_ref.second(t)) / 3600.0
+    off = rclamp(c[3], -14.0, 14.0) if math.isfinite(c[3]) else 0.0
+    return rem_euclid(h + off - float(c[0] - 2), 24.0)
+
+
+def circadian_alertness(c, t):
+    """`alertness(now)` (circadian.rs:156): two binary64 cosines, each correctly rounded and narrowed once, then
+    binary32."""
+    R, h = T32.rnd, circadian_hour(c, t)
+    a = R(T64.cos(RHYTHM_TAU * (h - 10.0) / 24.0))
+    b = R(-T64.cos(RHYTHM_TAU * (h - 14.0) / 12.0))
+    return rclamp_or(R(R(0.5 + R(c[1] * a)) + R(c[2] * b)), 0.0, 1.0, 0.5)
+
+
+def circadian_rows():
+    """tests/golden/circadian.tsv. A rhythm's tokens: its chronotype `i:`, its two amplitudes and its UTC offset; a
+    time's: its seconds and nanoseconds. Class C (two correctly rounded cosines, then binary32, 0 ulp): `alertness`, the mood's
+    modulation and the two modifiers over every chronotype, offsets and amplitudes of every kind and any time;
+    `series::alertness`, 48 hours at one-minute steps for each chronotype at one of P6-07's offsets. Class A: Chronotype
+    and its shifts, the constructors, `circadian_from_personality` over every level of its four traits, the JSON both
+    ways with the documents secureyeoman saves and those JavaScript rewrote (P4)."""
+    m = g.Module("circadian")
+    rng = Rng(SEED + 3900)
+    R, L = T32.rnd, lit32
+    names = transcribed_variants("circadian", "Chronotype", CHRONOTYPES)
+    disp = display_table("circadian", "Chronotype")
+    for i, v in enumerate(names):
+        m.row("Chronotype::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("Chronotype::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        m.row("Chronotype::phase_shift_hours", "A", [g.i(i)], [T32.tok(float(i - 2))])
+        for j in range(5):
+            m.row("Chronotype::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("Chronotype", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("Chronotype::from_json", "A", [g.sb(d)], out)
+    c0 = (2, L("0.3"), L("0.1"), 0.0)
+
+    def ct(c):
+        return [g.i(c[0])] + [T32.tok(x) for x in c[1:]]
+    m.row("CircadianRhythm::default", "A", [], ct(c0))
+    for k in range(5):
+        m.row("CircadianRhythm::with_chronotype", "A", [g.i(k)], ct((k,) + c0[1:]))
+    xs = list(T32.specials()) + edge32("14.0", "1.0") + [R(5.5), R(-9.5), 1000.0, R(5.75)]
+    day = 1781481600                                                                    # 2026-06-15T00:00:00Z
+    times = [(day + 3600 * h, 0) for h in range(24)] + [(day + 60 * k, 0) for k in (1, 10, 11, 530, 531, 1439)]
+    times += [(day + 86399, 0), (day + 86399, 1_500_000_000), (-1, 999_999_999)]
+    times += [(rfc3339_ref.MIN_SECS, 0), (rfc3339_ref.MAX_SECS, 0)]
+    times += [time_instant(rng, -10 ** 10, 10 ** 10) for _ in range(60)]
+    cs = [(k,) + c0[1:] for k in range(5)]
+
+    def any_c():
+        return (rng.int(0, 4), *(xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(*lim))
+                                 for lim in ((0, 0.6), (0, 0.4), (-16, 16))))
+    for n in range(900):
+        t = times[n % len(times)]
+        c = cs[n % 5] if n < 500 else any_c()
+        a = circadian_alertness(c, t)
+        ins = ct(c) + [g.i(t[0]), g.i(t[1])]
+        m.row("CircadianRhythm::alertness", "C", ins, [T32.tok(a)])
+        d = R(a - 0.5)
+        v = [0.0] * 6
+        for e, w in ((0, "0.1"), (4, "0.15"), (1, "0.1")):
+            v = mood_set(v, e, R(d * L(w)))
+        m.row("CircadianRhythm::mood_modulation", "C", ins, [T32.tok(x) for x in v])
+        m.row("CircadianRhythm::modifiers", "C", ins, [T32.tok(R(L("0.7") + R(a * L("0.6")))),
+                                                       T32.tok(R(L("0.6") + R(a * L("0.8"))))])
+    for k, off in enumerate(("-14.0", "-5.5", "0.0", "5.75", "14.0")):
+        c = (k, c0[1], c0[2], L(off))
+        m.row("series::alertness", "C", ct(c) + [g.i(1782043200), g.i(60), g.i(2880)],
+              [T32.tok(circadian_alertness(c, (1782043200 + 60 * j, 0))) for j in range(2880)],
+              "48 hours, P6-07's on the library")
+    for n in range(625):
+        lv = [n // 125, n // 25 % 5, n // 5 % 5, n % 5]
+        p, f, cr, ri = (trait_level_numeric(x) / 2.0 for x in lv)
+        net = R(R(R(p + f) / 2.0) - R(R(cr + ri) / 2.0))
+        k = 0 if net > 0.5 else 1 if net > L("0.15") else 4 if net < -0.5 else 3 if net < L("-0.15") else 2
+        m.row("circadian_from_personality", "A", [g.i(x) for x in lv], ct((k,) + c0[1:]))
+
+    def doc(c, js):
+        kv = [("chronotype", f'"{names[c[0]]}"')] + [(f, js_text32(x) if js else json_ref.f32_text(T32.bits(x)))
+                                                    for f, x in zip(CIRCADIAN_FIELDS[1:], c[1:])]
+        return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
+    docs = []
+    for n in range(60):
+        c = cs[n] if n < 5 else (rng.int(0, 4), *(xs[(n * k) % len(xs)] if n % 2 else R(rng.uniform(-1, 1))
+                                                 for k in (1, 3, 7)))
+        m.row("CircadianRhythm::to_json", "A", ct(c), [g.s(doc(c, False))])
+        docs += [doc(c, False), doc(c, True)]
+    d0 = doc(c0, False)
+    docs += [d0.replace("Neutral", "neutral"), d0.replace('"Neutral"', '{"NightOwl":null}'), d0.replace("0.3", "null"),
+             d0.replace("0.3", "1e39"), d0.replace('"primary_amplitude":0.3,', ""), d0.replace("{", '{"x":1,', 1),
+             '["NightOwl",1,2,3]', '["NightOwl",1,2]', "{}", "null", ""]
+    for d in docs:
+        try:
+            v = json_struct_value(json_doc(d.encode()), CIRCADIAN_FIELDS)
+            out = ct((json_unit(v[0], names),) + tuple(json_f32(x) for x in v[1:]))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("CircadianRhythm::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -7895,7 +8157,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows),
            ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
            ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows),
-           ("eq", eq_rows), ("display_rules", display_rules_rows)]
+           ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
+           ("circadian", circadian_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
