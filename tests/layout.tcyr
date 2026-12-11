@@ -48,6 +48,10 @@ include "src/growth.cyr"
 include "src/rhythm.cyr"
 include "src/microexpr.cyr"
 include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1374,6 +1378,76 @@ fn main(): i64 {
     p60.variability = v60_4;
     assert_eq(_bhv_affective_metrics_at(m60, 3), m60 + 3 * sizeof(BhvAffectiveMetrics),
       "BhvAffectiveMetrics record 3");
+    # BhvProximityRule
+    assert_eq(sizeof(BhvProximityRule), 24 + sizeof(BhvMoodTrigger) + sizeof(f32), "sizeof(BhvProximityRule)");
+    var m61 = alloc(sizeof(BhvProximityRule) + 8);
+    var p61: *BhvProximityRule = _bhv_proximity_rule_at(m61, 0);
+    p61.location_tag = 91;
+    p61.location_tag_len = 92;
+    p61.trigger.name = 93;
+    p61.trigger.name_len = 94;
+    p61.trigger.responses.data = 95;
+    p61.trigger.responses.len = 96;
+    p61.trigger.responses.cap = 97;
+    p61.trigger.responses.stride = 98;
+    p61.falloff = 99;
+    var v61_10: f32 = f32_from(10.5);
+    p61.radius = v61_10;
+    var q61_trigger: *BhvMoodTrigger = _bhv_proximity_rule_trigger_at(m61);
+    assert_eq(q61_trigger.name, 93, "BhvProximityRule.trigger.name through the helper");
+    assert_eq(q61_trigger.name_len, 94, "BhvProximityRule.trigger.name_len through the helper");
+    assert_eq(q61_trigger.responses.data, 95, "BhvProximityRule.trigger.responses.data through the helper");
+    assert_eq(q61_trigger.responses.len, 96, "BhvProximityRule.trigger.responses.len through the helper");
+    assert_eq(q61_trigger.responses.cap, 97, "BhvProximityRule.trigger.responses.cap through the helper");
+    assert_eq(q61_trigger.responses.stride, 98, "BhvProximityRule.trigger.responses.stride through the helper");
+    assert_eq(_bhv_proximity_rule_at(m61, 3), m61 + 3 * sizeof(BhvProximityRule), "BhvProximityRule record 3");
+    # BhvProximityHit
+    assert_eq(sizeof(BhvProximityHit), 24 + sizeof(BhvMoodTrigger) + sizeof(f32), "sizeof(BhvProximityHit)");
+    var m62 = alloc(sizeof(BhvProximityHit) + 8);
+    var p62: *BhvProximityHit = _bhv_proximity_hit_at(m62, 0);
+    p62.location_tag = 91;
+    p62.location_tag_len = 92;
+    p62.trigger.name = 93;
+    p62.trigger.name_len = 94;
+    p62.trigger.responses.data = 95;
+    p62.trigger.responses.len = 96;
+    p62.trigger.responses.cap = 97;
+    p62.trigger.responses.stride = 98;
+    p62.owned = 99;
+    var v62_10: f32 = f32_from(10.5);
+    p62.intensity = v62_10;
+    var q62_trigger: *BhvMoodTrigger = _bhv_proximity_hit_trigger_at(m62);
+    assert_eq(q62_trigger.name, 93, "BhvProximityHit.trigger.name through the helper");
+    assert_eq(q62_trigger.name_len, 94, "BhvProximityHit.trigger.name_len through the helper");
+    assert_eq(q62_trigger.responses.data, 95, "BhvProximityHit.trigger.responses.data through the helper");
+    assert_eq(q62_trigger.responses.len, 96, "BhvProximityHit.trigger.responses.len through the helper");
+    assert_eq(q62_trigger.responses.cap, 97, "BhvProximityHit.trigger.responses.cap through the helper");
+    assert_eq(q62_trigger.responses.stride, 98, "BhvProximityHit.trigger.responses.stride through the helper");
+    assert_eq(_bhv_proximity_hit_at(m62, 3), m62 + 3 * sizeof(BhvProximityHit), "BhvProximityHit record 3");
+    # BhvProximitySystem
+    assert_eq(sizeof(BhvProximitySystem), sizeof(BhvArray), "sizeof(BhvProximitySystem)");
+    var m63 = alloc(sizeof(BhvProximitySystem) + 8);
+    var p63: *BhvProximitySystem = _bhv_proximity_system_at(m63, 0);
+    p63.rules.data = 91;
+    p63.rules.len = 92;
+    p63.rules.cap = 93;
+    p63.rules.stride = 94;
+    var q63_rules: *BhvArray = _bhv_proximity_system_rules_at(m63);
+    assert_eq(q63_rules.data, 91, "BhvProximitySystem.rules.data through the helper");
+    assert_eq(q63_rules.len, 92, "BhvProximitySystem.rules.len through the helper");
+    assert_eq(q63_rules.cap, 93, "BhvProximitySystem.rules.cap through the helper");
+    assert_eq(q63_rules.stride, 94, "BhvProximitySystem.rules.stride through the helper");
+    assert_eq(_bhv_proximity_system_at(m63, 3), m63 + 3 * sizeof(BhvProximitySystem),
+      "BhvProximitySystem record 3");
+    # BhvProximityPlace
+    assert_eq(sizeof(BhvProximityPlace), 16 + sizeof(f32), "sizeof(BhvProximityPlace)");
+    var m64 = alloc(sizeof(BhvProximityPlace) + 8);
+    var p64: *BhvProximityPlace = _bhv_proximity_place_at(m64, 0);
+    p64.tag = 91;
+    p64.tag_len = 92;
+    var v64_3: f32 = f32_from(3.5);
+    p64.distance = v64_3;
+    assert_eq(_bhv_proximity_place_at(m64, 3), m64 + 3 * sizeof(BhvProximityPlace), "BhvProximityPlace record 3");
     return assert_summary();
 }
 

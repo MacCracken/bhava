@@ -483,40 +483,36 @@ fn _bhv_jr_pairs(doc, v, a: *BhvArray, names, nn): i64 {
     return BHV_ERR_NONE;
 }
 
-# Rust's `serde_json::from_str::<MoodTrigger>(text)`: the struct as serde's derive reads it (by name in any order,
-# unknown members skipped, both fields required, or the array `[name, responses]`), `name` a string, `responses` an
-# array of tuples (_bhv_jr_emotion_pairs). Ok(0) with *out a new trigger (written whole, never dropped first);
-# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
-fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
-    var doc[_BHV_JSON_DOC];
+# A MoodTrigger node as serde's derive reads it: by name in any order, unknown members skipped, both fields required, or
+# the array `[name, responses]`; `name` a string, `responses` an array of tuples (_bhv_jr_emotion_pairs). Into *out, a
+# new trigger written whole: BHV_ERR_NONE, or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_mood_trigger(doc, v, out: *BhvMoodTrigger): i64 {
     var slots[16];
     var np[8];
     var nn[8];
     var t: BhvMoodTrigger;
-    var made = 0;
-    var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE) {
-        if (_bhv_jr_struct(_bhv_json_root(&doc), "name\0responses\0", 2, &slots) == 0) {
-            e = BHV_ERR_DESERIALIZE;
-        } elif (_bhv_jr_str(load64(&slots), &np, &nn) == 0) {
-            e = BHV_ERR_DESERIALIZE;
-        }
-    }
-    if (e == BHV_ERR_NONE) {
-        # The name lives in the document until it closes: copy it first.
-        if (bhv_mood_trigger_new(&t, load64(&np), load64(&nn)) != BHV_ERR_NONE) {
-            e = BHV_ERR_OUT_OF_MEMORY;
-        } else {
-            made = 1;
-            e = _bhv_jr_emotion_pairs(&doc, load64(&slots + 8), _bhv_mood_trigger_responses_at(&t));
-        }
-    }
-    _bhv_json_close(&doc);
+    if (_bhv_jr_struct(v, "name\0responses\0", 2, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &np, &nn) == 0) { return BHV_ERR_DESERIALIZE; }
+    # The name lives in the document until it closes: copy it first.
+    if (bhv_mood_trigger_new(&t, load64(&np), load64(&nn)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var e = _bhv_jr_emotion_pairs(doc, load64(&slots + 8), _bhv_mood_trigger_responses_at(&t));
     if (e != BHV_ERR_NONE) {
-        if (made == 1) { bhv_mood_trigger_drop(&t); }
-        return Err(e);
+        bhv_mood_trigger_drop(&t);
+        return e;
     }
     _bhv_mood_trigger_move(out, &t);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<MoodTrigger>(text)`, as _bhv_jr_mood_trigger reads its node. Ok(0) with *out a new
+# trigger (written whole, never dropped first); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out
+# untouched and nothing kept.
+fn bhv_mood_trigger_from_json(text, len, out: *BhvMoodTrigger): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_mood_trigger(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
     return Ok(0);
 }
 

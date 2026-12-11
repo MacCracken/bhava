@@ -1,0 +1,55 @@
+# proximity_shared.cyr — the precision-free part of 2.1.0's proximity.rs (M5 part 5): Falloff. Shared by both precision
+# tiers, never transformed (ADR 012 Decision 5); its intensity, the rules and the system are src/proximity.cyr's.
+
+# Rust's Falloff (proximity.rs:17, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvFalloff {
+    BHV_FALLOFF_STEP = 0;
+    BHV_FALLOFF_LINEAR = 1;
+    BHV_FALLOFF_EXPONENTIAL = 2;
+}
+
+# The number of Falloff's variants.
+const BHV_FALLOFF_COUNT = 3;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_falloff_names(): i64 {
+    return "Step\0Linear\0Exponential\0";
+}
+
+# Rust's Display of a Falloff (proximity.rs:51) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_falloff_str(x): i64 {
+    match x {
+        BHV_FALLOFF_STEP => { return "step"; }
+        BHV_FALLOFF_LINEAR => { return "linear"; }
+        BHV_FALLOFF_EXPONENTIAL => { return "exponential"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a Falloff to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_falloff_display(sb, x): i64 {
+    var s = bhv_falloff_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_falloff_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_falloff_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_falloff_names(), BHV_FALLOFF_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<Falloff>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_falloff_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_falloff_names(), BHV_FALLOFF_COUNT);
+}

@@ -1,0 +1,85 @@
+# reasoning_shared.cyr — the precision-free part of 2.1.0's reasoning.rs (M5 part 5): ReasoningStrategy and what each
+# says in a prompt. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the choice of one is
+# src/reasoning.cyr's.
+
+# Rust's ReasoningStrategy (reasoning.rs:17, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvReasoningStrategy {
+    BHV_REASONING_STRATEGY_ANALYTICAL = 0;
+    BHV_REASONING_STRATEGY_INTUITIVE = 1;
+    BHV_REASONING_STRATEGY_EMPATHETIC = 2;
+    BHV_REASONING_STRATEGY_SYSTEMATIC = 3;
+    BHV_REASONING_STRATEGY_CREATIVE = 4;
+}
+
+# The number of ReasoningStrategy's variants.
+const BHV_REASONING_STRATEGY_COUNT = 5;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_reasoning_strategy_names(): i64 {
+    return "Analytical\0Intuitive\0Empathetic\0Systematic\0Creative\0";
+}
+
+# Rust's Display of a ReasoningStrategy (reasoning.rs:46) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_reasoning_strategy_str(x): i64 {
+    match x {
+        BHV_REASONING_STRATEGY_ANALYTICAL => { return "analytical"; }
+        BHV_REASONING_STRATEGY_INTUITIVE => { return "intuitive"; }
+        BHV_REASONING_STRATEGY_EMPATHETIC => { return "empathetic"; }
+        BHV_REASONING_STRATEGY_SYSTEMATIC => { return "systematic"; }
+        BHV_REASONING_STRATEGY_CREATIVE => { return "creative"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of a ReasoningStrategy to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_reasoning_strategy_display(sb, x): i64 {
+    var s = bhv_reasoning_strategy_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_reasoning_strategy_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_reasoning_strategy_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_reasoning_strategy_names(), BHV_REASONING_STRATEGY_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<ReasoningStrategy>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_reasoning_strategy_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_reasoning_strategy_names(), BHV_REASONING_STRATEGY_COUNT);
+}
+
+# Rust's `strategy_description(strategy)` (reasoning.rs:110), for a system prompt, as a C string; 0 for a value that is
+# no member.
+#must_use
+fn bhv_strategy_description(x): i64 {
+    match x {
+        BHV_REASONING_STRATEGY_ANALYTICAL => {
+            return "Approach problems methodically: gather evidence, identify assumptions, evaluate options systematically before deciding";  #skip-lint
+        }
+        BHV_REASONING_STRATEGY_INTUITIVE => {
+            return "Trust pattern recognition and gut instincts: make rapid assessments, embrace uncertainty, iterate quickly";  #skip-lint
+        }
+        BHV_REASONING_STRATEGY_EMPATHETIC => {
+            return "Consider perspectives of all stakeholders: seek consensus, weigh emotional impact, build on others' input";  #skip-lint
+        }
+        BHV_REASONING_STRATEGY_SYSTEMATIC => {
+            return "Follow structured processes: break problems into steps, document reasoning, maintain independence in analysis";  #skip-lint
+        }
+        BHV_REASONING_STRATEGY_CREATIVE => {
+            return "Explore unconventional solutions: draw analogies, question constraints, generate many options before converging";  #skip-lint
+        }
+        _ => { return 0; }
+    }
+    return 0;
+}

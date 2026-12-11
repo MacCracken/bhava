@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 5, proximity and reasoning** (2026-12-10) — `src/proximity_shared.cyr`: `BHV_FALLOFF_*`.
+  `src/proximity.cyr`: `bhv_falloff_intensity`, `BhvProximityRule`, `BhvProximityHit` and `BhvProximitySystem`
+  (`add_rule`, which takes the rule over, `evaluate`, `evaluate_many`, `remove_location`); the hits borrow their rules'
+  tags and triggers, and a clone owns its own (ADR 009 row 3). `src/reasoning_shared.cyr`: `BHV_REASONING_STRATEGY_*`
+  and `bhv_strategy_description`. `src/reasoning.cyr`: `bhv_select_reasoning_strategy`, `bhv_reasoning_scores` and
+  `bhv_compose_reasoning_prompt`. JSON both ways for every type. 5,402 rows (247,032 in all); 36 unit tests (704
+  ported); the fuzz harness runs each input as places and rules and guards 62 readers; 3 bench twins.
 - **port: M5 part 4, microexpr and affective** (2026-12-10) — `src/microexpr.cyr`: `BhvMicroExpression`, the three
   detections (`bhv_detect_micro_expressions`, `_stressed`, `_personality`), which fill the caller's array of six records
   and return how many (ADR 009 row 3), `bhv_leak_vector`, `bhv_stress_leak_multiplier` and

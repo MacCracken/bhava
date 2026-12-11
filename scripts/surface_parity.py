@@ -43,7 +43,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
-          "microexpr", "affective"]
+          "microexpr", "affective", "proximity", "reasoning"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -117,6 +117,11 @@ TYPES = {
     "BiorhythmSet": ("BhvBiorhythmSet", "biorhythm_set"),
     "MicroExpression": ("BhvMicroExpression", "micro_expression"),
     "AffectiveMetrics": ("BhvAffectiveMetrics", "affective_metrics"),
+    "Falloff": ("BhvFalloff", "falloff"),
+    "ProximityRule": ("BhvProximityRule", "proximity_rule"),
+    "ProximityHit": ("BhvProximityHit", "proximity_hit"),
+    "ProximitySystem": ("BhvProximitySystem", "proximity_system"),
+    "ReasoningStrategy": ("BhvReasoningStrategy", "reasoning_strategy"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -136,6 +141,8 @@ VARIANT = {
     "AppraisedEmotion": "BHV_APPRAISED_EMOTION_",
     "StressLevel": "BHV_STRESS_LEVEL_",
     "RegulationStrategy": "BHV_REGULATION_STRATEGY_",
+    "Falloff": "BHV_FALLOFF_",
+    "ReasoningStrategy": "BHV_REASONING_STRATEGY_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
 MAPPED = {
@@ -191,6 +198,9 @@ MAPPED = {
     ("relationship", "get_mut"): ["fn bhv_relationship_graph_get"],
     ("regulation", "MAX_STRATEGY_HISTORY"): ["const BHV_REGULATION_MAX_STRATEGY_HISTORY"],
     ("regulation", "RegulationStrategy"): ["struct BhvRegulationStrategy", "enum BhvRegulationStrategyKind"],
+    # A free fn whose name says nothing in one namespace takes its record's; ReasoningStrategy's `ALL` is 0 .. COUNT - 1.
+    ("proximity", "rule"): ["fn bhv_proximity_rule"],
+    ("reasoning", "ALL"): ["const BHV_REASONING_STRATEGY_COUNT"],
     # mood/mod.rs re-exports its submodules' items, as traits/mod.rs does: each name is the item's own.
     ("mood", "self::baseline::AdaptiveBaseline"): ["struct BhvAdaptiveBaseline"],
     ("mood", "self::baseline::{derive_mood_baseline, emotion_amplifier, mood_trait_influence}"): [

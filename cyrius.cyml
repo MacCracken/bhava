@@ -150,6 +150,10 @@ modules = [
     "src/rhythm.cyr",
     "src/microexpr.cyr",
     "src/affective.cyr",
+    "src/proximity_shared.cyr",
+    "src/proximity.cyr",
+    "src/reasoning_shared.cyr",
+    "src/reasoning.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

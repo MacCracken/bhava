@@ -99,6 +99,10 @@ include "src/growth.cyr"
 include "src/rhythm.cyr"
 include "src/microexpr.cyr"
 include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -4984,6 +4988,259 @@ fn _par_affective(fp, fl): i64 {
     return 0;
 }
 
+# ── proximity and reasoning rows (M5 part 5) ──
+
+# Reads a system, how many rules and then each, from token k on into *s. Returns the next token's index, or -1.
+fn _par_system_in(k, s: *BhvProximitySystem): i64 {
+    bhv_proximity_system_new(s);
+    var n = _par_in(k);
+    k = k + 1;
+    while (bhv_proximity_system_rule_count(s) < n) {
+        var t: BhvMoodTrigger;
+        var r: BhvProximityRule;
+        var tag = _par_in_cstr(k);
+        var radius: f32 = _par_in(k + 1);
+        var falloff = _par_in(k + 2);
+        var name = _par_in_cstr(k + 3);
+        var m = _par_in(k + 4);
+        k = k + 5;
+        if (tag == 0 || name == 0) { return 0 - 1; }
+        if (bhv_mood_trigger_new(&t, name, strlen(name)) != BHV_ERR_NONE) { return 0 - 1; }
+        while (m > 0) {
+            var x: f32 = _par_in(k + 1);
+            if (bhv_mood_trigger_respond(&t, _par_in(k), x) != BHV_ERR_NONE) { return 0 - 1; }
+            k = k + 2;
+            m = m - 1;
+        }
+        var e = BHV_ERR_NONE;
+        if (falloff == BHV_FALLOFF_LINEAR) {
+            e = bhv_proximity_rule(&r, tag, strlen(tag), radius, &t);
+        } else {
+            e = bhv_proximity_rule_new(&r, tag, strlen(tag), radius, &t, falloff);
+        }
+        if (e != BHV_ERR_NONE || bhv_proximity_system_add_rule(s, &r) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_proximity_rule_drop(&r);
+        bhv_mood_trigger_drop(&t);
+    }
+    return k;
+}
+
+# Reads the places (a tag and a distance each) from token k to the row's end into the records at ps. Returns how
+# many, or
+# -1.
+fn _par_places_in(k, ps: *BhvProximityPlace): i64 {
+    var n = 0;
+    while (k < _par_in_n) {
+        var p: *BhvProximityPlace = _bhv_proximity_place_at(ps, n);
+        var d: f32 = _par_in(k + 1);
+        p.tag = _par_in_cstr(k);
+        if (p.tag == 0) { return 0 - 1; }
+        p.tag_len = strlen(p.tag);
+        p.distance = d;
+        k = k + 2;
+        n = n + 1;
+    }
+    return n;
+}
+
+# A system's rows: each place's intensity by rule, the hits as JSON, or what removing the places leaves. 1, or -1.
+fn _par_system(fp, fl): i64 {
+    var sb = _par_tx();
+    var s: BhvProximitySystem;
+    var ps: i64[64];
+    var hs: i64[1024];
+    var p0: *BhvProximityPlace = _bhv_proximity_place_at(&ps, 0);
+    var h0: *BhvProximityHit = _bhv_proximity_hit_at(&hs, 0);
+    var k = _par_system_in(0, &s);
+    if (k < 0) { return 0 - 1; }
+    var w = 0;
+    if (_par_eq(fp, fl, "ProximitySystem::remove_location") == 1) {
+        while (k < _par_in_n) {
+            var tag = _par_in_cstr(k);
+            if (tag == 0) { return 0 - 1; }
+            _par_got_i(bhv_proximity_system_remove_location(&s, tag, strlen(tag)));
+            k = k + 1;
+        }
+        var c: BhvProximitySystem;
+        if (bhv_proximity_system_clone(&c, &s) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_proximity_system_drop(&s);
+        w = bhv_proximity_system_to_json(sb, &c);
+        bhv_proximity_system_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    var n = _par_places_in(k, p0);
+    if (n < 0) { return 0 - 1; }
+    var m = 0;
+    if (_par_eq(fp, fl, "ProximitySystem::evaluate") == 1) {
+        var d: f32 = p0.distance;
+        m = bhv_proximity_system_evaluate(&s, p0.tag, p0.tag_len, d, h0, 60);
+    } else {
+        m = bhv_proximity_system_evaluate_many(&s, p0, n, h0, 60);
+    }
+    if (m > 60) { return 0 - 1; }
+    var i = 0;
+    if (_par_eq(fp, fl, "ProximitySystem::hits") == 1) {
+        w = _bhv_sb_byte(sb, 91);
+        while (i < m) {
+            var own: BhvProximityHit;
+            var h: *BhvProximityHit = _bhv_proximity_hit_at(&hs, i);
+            if (i > 0) { w = w + _bhv_sb_byte(sb, 44); }
+            if (bhv_proximity_hit_clone(&own, h) != BHV_ERR_NONE || own.owned != 1 || h.owned != 0) { return 0 - 1; }
+            bhv_proximity_hit_drop(h);
+            w = w + bhv_proximity_hit_to_json(sb, &own);
+            bhv_proximity_hit_drop(&own);
+            i = i + 1;
+        }
+        w = w + _bhv_sb_byte(sb, 93);
+        bhv_proximity_system_drop(&s);
+        return _par_got_sb(sb, w);
+    }
+    # One float for each place and rule: the next hit's, when it is that place's (its first hits end at `end`) and that
+    # rule lent it.
+    var a: *BhvArray = _bhv_proximity_system_rules_at(&s);
+    var end = 0;
+    var j = 0;
+    while (j < n * a.len) {
+        if (j % a.len == 0) {
+            var p: *BhvProximityPlace = _bhv_proximity_place_at(&ps, j / a.len);
+            var pd: f32 = p.distance;
+            if (i != end) { return 0 - 1; }
+            end = end + bhv_proximity_system_evaluate(&s, p.tag, p.tag_len, pd, 0, 0);
+        }
+        var r: *BhvProximityRule = _bhv_proximity_rule_at(a.data, j % a.len);
+        var rt: *BhvMoodTrigger = _bhv_proximity_rule_trigger_at(r);
+        var x: f32 = f32_from(0.0);
+        if (i < end && i < m) {
+            var g: *BhvProximityHit = _bhv_proximity_hit_at(&hs, i);
+            var gt: *BhvMoodTrigger = _bhv_proximity_hit_trigger_at(g);
+            if (gt.name == rt.name) {
+                x = g.intensity;
+                i = i + 1;
+            }
+        }
+        _par_got_g(x);
+        j = j + 1;
+    }
+    bhv_proximity_system_drop(&s);
+    if (i != m) { return 0 - 1; }
+    return 1;
+}
+
+# The current row of `proximity`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_proximity(fp, fl): i64 {
+    var sb = _par_tx();
+    var k = _par_in(0);
+    if (_par_eq(fp, fl, "Falloff::intensity") == 1) {
+        var d: f32 = _par_in(1);
+        var r: f32 = _par_in(2);
+        var x: f32 = bhv_falloff_intensity(k, d, r);
+        _par_got_g(x);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Falloff::to_string") == 1) { return _par_got_sb(sb, bhv_falloff_display(sb, k)); }
+    if (_par_eq(fp, fl, "Falloff::to_json") == 1) { return _par_got_sb(sb, bhv_falloff_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "Falloff::eq") == 1) {
+        _par_got_i(bhv_falloff_eq(k, _par_in(1)));
+        return 1;
+    }
+    var known = _par_eq(fp, fl, "ProximitySystem::evaluate") + _par_eq(fp, fl, "ProximitySystem::evaluate_many");
+    known = known + _par_eq(fp, fl, "ProximitySystem::hits") + _par_eq(fp, fl, "ProximitySystem::remove_location");
+    if (known == 1) { return _par_system(fp, fl); }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    var e = 0;
+    var w = 0;
+    if (_par_eq(fp, fl, "Falloff::from_json") == 1) {
+        var t0, v0 = bhv_falloff_from_json(text, n);
+        return _par_unit_read(t0, v0, "Falloff", _bhv_falloff_names(), BHV_FALLOFF_COUNT);
+    }
+    if (_par_eq(fp, fl, "ProximityRule::from_json") == 1) {
+        var rr: BhvProximityRule;
+        var t1, v1 = bhv_proximity_rule_from_json(text, n, &rr);
+        e = v1;
+        if (is_ok(t1) == 1) {
+            w = bhv_proximity_rule_to_json(sb, &rr);
+            bhv_proximity_rule_drop(&rr);
+        }
+    } elif (_par_eq(fp, fl, "ProximityHit::from_json") == 1) {
+        var hh: BhvProximityHit;
+        var t2, v2 = bhv_proximity_hit_from_json(text, n, &hh);
+        e = v2;
+        if (is_ok(t2) == 1) {
+            w = bhv_proximity_hit_to_json(sb, &hh);
+            bhv_proximity_hit_drop(&hh);
+        }
+    } elif (_par_eq(fp, fl, "ProximitySystem::from_json") == 1) {
+        var ss: BhvProximitySystem;
+        var t3, v3 = bhv_proximity_system_from_json(text, n, &ss);
+        e = v3;
+        if (is_ok(t3) == 1) {
+            w = bhv_proximity_system_to_json(sb, &ss);
+            bhv_proximity_system_drop(&ss);
+        }
+    } else {
+        return 0;
+    }
+    if (w > 0) { return _par_got_sb(sb, w); }
+    _par_got_err(e);
+    return 1;
+}
+
+# The current row of `reasoning`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_reasoning(fp, fl): i64 {
+    var sb = _par_tx();
+    var k = _par_in(0);
+    if (_par_eq(fp, fl, "ReasoningStrategy::to_string") == 1) {
+        return _par_got_sb(sb, bhv_reasoning_strategy_display(sb, k));
+    }
+    if (_par_eq(fp, fl, "ReasoningStrategy::to_json") == 1) {
+        return _par_got_sb(sb, bhv_reasoning_strategy_to_json(sb, k));
+    }
+    if (_par_eq(fp, fl, "strategy_description") == 1) {
+        var d = bhv_strategy_description(k);
+        _par_got_text(d, strlen(d));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ReasoningStrategy::eq") == 1) {
+        _par_got_i(bhv_reasoning_strategy_eq(k, _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ReasoningStrategy::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t0, v0 = bhv_reasoning_strategy_from_json(text, strlen(text));
+        var names = _bhv_reasoning_strategy_names();
+        return _par_unit_read(t0, v0, "ReasoningStrategy", names, BHV_REASONING_STRATEGY_COUNT);
+    }
+    var p: BhvPersonalityProfile;
+    if (_par_in_n != 15 || bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0; }
+    _par_growth_levels(0, &p);
+    var res = 0;
+    if (_par_eq(fp, fl, "select_reasoning_strategy") == 1) {
+        _par_got_i(bhv_select_reasoning_strategy(&p));
+        res = 1;
+    }
+    if (_par_eq(fp, fl, "compose_reasoning_prompt") == 1) {
+        res = _par_got_sb(sb, bhv_compose_reasoning_prompt(sb, &p));
+    }
+    if (_par_eq(fp, fl, "reasoning_scores") == 1) {
+        var ks: i64[5];
+        var xs: f32[5];
+        bhv_reasoning_scores(&p, &ks, &xs);
+        k = 0;
+        while (k < 5) {
+            var x: f32 = xs[k];
+            _par_got_i(ks[k]);
+            _par_got_g(x);
+            k = k + 1;
+        }
+        res = 1;
+    }
+    bhv_personality_profile_drop(&p);
+    return res;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -5024,6 +5281,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "rhythm") == 1) { return _par_rhythm(fp, fl); }
     if (_par_eq(mp, ml, "microexpr") == 1) { return _par_microexpr(fp, fl); }
     if (_par_eq(mp, ml, "affective") == 1) { return _par_affective(fp, fl); }
+    if (_par_eq(mp, ml, "proximity") == 1) { return _par_proximity(fp, fl); }
+    if (_par_eq(mp, ml, "reasoning") == 1) { return _par_reasoning(fp, fl); }
     return 0;
 }
 
@@ -5049,6 +5308,8 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "series::ultradian") + _par_eq(fp, fl, "series::seasonal") == 1) { return 0; }
     if (_par_eq(fp, fl, "series::biorhythm") == 1) { return 0; }
     if (_par_eq(fp, fl, "snapshot_granularity") + _par_eq(fp, fl, "compute_affective_metrics") == 1) { return 0; }
+    if (_par_eq(fp, fl, "Falloff::intensity") + _par_eq(fp, fl, "ProximitySystem::evaluate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ProximitySystem::evaluate_many") == 1) { return 0; }
     return 0 - 1;
 }
 

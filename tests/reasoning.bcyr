@@ -1,0 +1,89 @@
+# bhava — the reasoning benchmarks: the twins of 2.1.0's `reasoning` group (benches/benchmarks.rs:896)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its two. The sorted scores go into the caller's arrays, where 2.1.0 makes a `Vec`.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _tb_sink = 0;
+
+# Times n calls of `which` (0 the choice, 1 the sorted scores) and reports them as `name`.
+fn bench_reasoning(name, which, n: i64): i64 {
+    var p: BhvPersonalityProfile;
+    var ks: i64[5];
+    var xs: f32[5];
+    _tb_sink = bhv_personality_profile_new(&p, "test", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PRECISION, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGH);
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) { _tb_sink = bhv_select_reasoning_strategy(&p); }
+        if (which == 1) { _tb_sink = bhv_reasoning_scores(&p, &ks, &xs); }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_reasoning("reasoning/select_strategy", 0, 2000000);
+    bench_reasoning("reasoning/all_scores", 1, 2000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

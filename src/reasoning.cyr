@@ -1,0 +1,96 @@
+# reasoning.cyr — 2.1.0's reasoning.rs (M5 part 5): the way of thinking a personality leans to (after Kahneman 2011 and
+# Sternberg 1997). The f32 tier's module; scripts/gen_f64.py writes the f64 twin. ReasoningStrategy and its texts are
+# src/reasoning_shared.cyr's.
+
+# `compute_scores(&profile)` (reasoning.rs:55) into the five floats at xs, in ReasoningStrategy's order: each the sum of
+# the two traits that drive it. Returns 5.
+fn _bhv_reasoning_compute(p: *BhvPersonalityProfile, xs: *f32): i64 {
+    var ks: i64[10];
+    var v: f32[10];
+    ks[0] = BHV_TRAIT_KIND_PRECISION;
+    ks[1] = BHV_TRAIT_KIND_SKEPTICISM;
+    ks[2] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[3] = BHV_TRAIT_KIND_RISK_TOLERANCE;
+    ks[4] = BHV_TRAIT_KIND_EMPATHY;
+    ks[5] = BHV_TRAIT_KIND_WARMTH;
+    ks[6] = BHV_TRAIT_KIND_PRECISION;
+    ks[7] = BHV_TRAIT_KIND_AUTONOMY;
+    ks[8] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[9] = BHV_TRAIT_KIND_CURIOSITY;
+    _bhv_profile_norms(p, &ks, 10, &v);
+    var k = 0;
+    while (k < BHV_REASONING_STRATEGY_COUNT) {
+        var a: f32 = v[2 * k];
+        var b: f32 = v[2 * k + 1];
+        xs[k] = a + b;
+        k = k + 1;
+    }
+    return BHV_REASONING_STRATEGY_COUNT;
+}
+
+# Rust's `select_reasoning_strategy(&profile)` (reasoning.rs:81): the strategy of the highest score, the first of
+# equals.
+#must_use
+fn bhv_select_reasoning_strategy(p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("select_reasoning_strategy", 25);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var xs: f32[5];
+    _bhv_reasoning_compute(p, &xs);
+    var best = 0;
+    var top: f32 = xs[0];
+    var k = 1;
+    while (k < BHV_REASONING_STRATEGY_COUNT) {
+        var x: f32 = xs[k];
+        if (x > top) {
+            best = k;
+            top = x;
+        }
+        k = k + 1;
+    }
+    return best;
+}
+
+# Rust's `reasoning_scores(&profile)` (reasoning.rs:100): the five strategies into ks and their scores into xs (room for
+# 5 each), the highest first, equal ones in the enum's order. Returns 5.
+fn bhv_reasoning_scores(p: *BhvPersonalityProfile, ks: *i64, xs: *f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reasoning_scores", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    _bhv_reasoning_compute(p, xs);
+    # Five at most, and sums of levels, never a NaN: insertion, past smaller scores only, is 2.1.0's stable sort.
+    var i = 0;
+    while (i < BHV_REASONING_STRATEGY_COUNT) {
+        var x: f32 = xs[i];
+        var j = i;
+        var go = 1;
+        while (j > 0 && go == 1) {
+            var y: f32 = xs[j - 1];
+            go = 0;
+            if (y < x) {
+                xs[j] = y;
+                ks[j] = ks[j - 1];
+                j = j - 1;
+                go = 1;
+            }
+        }
+        xs[j] = x;
+        ks[j] = i;
+        i = i + 1;
+    }
+    return BHV_REASONING_STRATEGY_COUNT;
+}
+
+# Rust's `compose_reasoning_prompt(&profile)` (reasoning.rs:135), appended to builder sb as far as its capacity allows:
+# `## Reasoning Style\n\n- `, the chosen strategy's description and a newline. Returns the whole length.
+fn bhv_compose_reasoning_prompt(sb, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_reasoning_prompt", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var w = _bhv_sb_fit(sb, "## Reasoning Style\n\n- ", 22);
+    w = w + _bhv_sb_cstr(sb, bhv_strategy_description(bhv_select_reasoning_strategy(p)));
+    return w + _bhv_sb_byte(sb, 10);
+}

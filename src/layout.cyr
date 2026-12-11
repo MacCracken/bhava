@@ -624,3 +624,60 @@ fn _bhv_micro_expression_at(base, i): *BhvMicroExpression {
 fn _bhv_affective_metrics_at(base, i): *BhvAffectiveMetrics {
     return base + i * sizeof(BhvAffectiveMetrics);
 }
+
+# BhvProximityRule: 76 bytes in the f32 tier.
+
+# The address of record i of a strided BhvProximityRule array at base.
+#must_use
+#pure
+fn _bhv_proximity_rule_at(base, i): *BhvProximityRule {
+    return base + i * sizeof(BhvProximityRule);
+}
+
+# The address of `trigger` (BhvMoodTrigger) in the BhvProximityRule at p.
+#must_use
+#pure
+fn _bhv_proximity_rule_trigger_at(p): *BhvMoodTrigger {
+    return p + 16;
+}
+
+# BhvProximityHit: 76 bytes in the f32 tier.
+
+# The address of record i of a strided BhvProximityHit array at base.
+#must_use
+#pure
+fn _bhv_proximity_hit_at(base, i): *BhvProximityHit {
+    return base + i * sizeof(BhvProximityHit);
+}
+
+# The address of `trigger` (BhvMoodTrigger) in the BhvProximityHit at p.
+#must_use
+#pure
+fn _bhv_proximity_hit_trigger_at(p): *BhvMoodTrigger {
+    return p + 16;
+}
+
+# BhvProximitySystem: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvProximitySystem array at base.
+#must_use
+#pure
+fn _bhv_proximity_system_at(base, i): *BhvProximitySystem {
+    return base + i * sizeof(BhvProximitySystem);
+}
+
+# The address of `rules` (BhvArray) in the BhvProximitySystem at p.
+#must_use
+#pure
+fn _bhv_proximity_system_rules_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvProximityPlace: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvProximityPlace array at base.
+#must_use
+#pure
+fn _bhv_proximity_place_at(base, i): *BhvProximityPlace {
+    return base + i * sizeof(BhvProximityPlace);
+}

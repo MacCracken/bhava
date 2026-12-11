@@ -2759,7 +2759,11 @@ def json_trigger(b, emos):
     required) or the array `[name, responses]`; `name` a string; `responses` an array of tuples, each an array of
     exactly two values, a unit Emotion (`"Joy"` or `{"Joy":null}`) and a number read as the nearest binary32.
     (name, [(emotion index, value)]), or JsonRefused."""
-    v = json_doc(b)
+    return json_trigger_value(json_doc(b), emos)
+
+
+def json_trigger_value(v, emos):
+    """json_trigger, of a parsed value."""
     if isinstance(v, dict):
         if "name" not in v or "responses" not in v:
             raise JsonRefused("a missing field")
@@ -6990,6 +6994,222 @@ def affective_rows():
     return m
 
 
+# ── proximity (M5 part 5) ──
+
+FALLOFFS = ("Step", "Linear", "Exponential")
+
+
+def falloff_intensity(k, d, r):
+    """`Falloff::intensity(distance, radius)` (proximity.rs:33): 0.0 for a NaN, a radius not above 0 and a distance at or
+    past it; 1.0 at 0 or behind; else 1.0, `1 - d / r` or `(-3 d / r).exp()`, the exponential correctly rounded."""
+    if r != r or d != d or r <= 0.0 or d >= r:
+        return 0.0
+    if d <= 0.0 or k == 0:
+        return 1.0
+    R = T32.rnd
+    if k == 1:
+        return R(1.0 - div32(d, r))
+    return T32.exp(div32(R(-3.0 * d), r))
+
+
+def rule_hit(rule, tag, d):
+    """What `evaluate(tag, d)` gives a rule (proximity.rs:113), (tag, radius, falloff, trigger's name, its responses):
+    its intensity, or None for another place or less than f32's epsilon."""
+    x = falloff_intensity(rule[2], d, rule[1])
+    return None if rule[0] != tag or x != x or x < T32.from_bits(0x34000000) else x
+
+
+def proximity_rows():
+    """tests/golden/proximity.tsv. A rule's tokens: its tag `s:`, radius, falloff `i:`, its trigger's name `s:` and
+    responses (how many `i:`, then each emotion `i:` and intensity). Class C (one binary32 exponential, correctly
+    rounded, 0 ulp): `Falloff::intensity`; `evaluate` and `evaluate_many` on a system (how many rules `i:`, each, then
+    the places' tags and distances), one float for each place and rule: the hit's intensity, 0.0 for none. Class A: the
+    hits themselves as JSON, on rules without an exponential; `remove_location`; Falloff; the JSON both ways."""
+    m = g.Module("proximity")
+    rng = Rng(SEED + 3400)
+    R = T32.rnd
+    emos = enum_variants("mood/types", "Emotion")
+    if enum_variants("proximity", "Falloff") != list(FALLOFFS):
+        raise SystemExit("gen: proximity: Falloff's variants are not the transcribed ones")
+    disp = display_table("proximity", "Falloff")
+    for i, v in enumerate(FALLOFFS):
+        m.row("Falloff::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("Falloff::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(3):
+            m.row("Falloff::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(FALLOFFS):
+        try:
+            out = [g.e("Falloff", FALLOFFS[json_unit(json_doc(d), list(FALLOFFS))])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("Falloff::from_json", "A", [g.sb(d)], out)
+    xs = list(T32.specials()) + [10.0, -5.0, 5.0, 20.0, T32.next_down(10.0), T32.next_up(10.0), R(1e-3), R(1e30)]
+    pairs = [(d, r) for d in xs for r in xs]
+    pairs += [(R(r * rng.uniform(0, 1.05)), r) for r in (R(rng.log_uniform(-3, 4)) for _ in range(300))]
+    for d, r in pairs:
+        for k in range(3):
+            m.row("Falloff::intensity", "C", [g.i(k), T32.tok(d), T32.tok(r)], [T32.tok(falloff_intensity(k, d, r))])
+    lossy = text_ref.from_utf8_lossy
+    tags = [b"tavern", b"graveyard", b"", "caf\u00e9".encode(), b"\xff", "\ufffd".encode(), b"a place with a longer name, 36 long"]
+
+    def draw(n, kinds):
+        return (tags[rng.int(0, 6)], xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.15 else R(rng.uniform(1, 40)),
+                rng.int(0, kinds - 1), f"trigger {n}".encode(),
+                [(rng.int(0, 5), R(rng.uniform(-1, 1))) for _ in range(rng.int(0, 3))])
+
+    def rt(r):
+        return [g.sb(r[0]), T32.tok(r[1]), g.i(r[2]), g.sb(r[3]), g.i(len(r[4]))] + [t for e, x in r[4] for t in (g.i(e), T32.tok(x))]
+
+    def st(rules):
+        return [g.i(len(rules))] + [t for r in rules for t in rt(r)]
+
+    def place(rules):
+        tag = rules[rng.int(0, len(rules) - 1)][0] if rng.unit() < 0.8 else tags[rng.int(0, 6)]
+        return tag, xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(-2, 40))
+
+    def hits(rules, where):
+        return [(r, rule_hit((lossy(r[0]),) + r[1:], lossy(w), d)) for w, d in where for r in rules]
+    for n in range(260):
+        rules = [draw(k, 3) for k in range(rng.int(1, 10))]
+        where = [place(rules) for _ in range(1 if n % 2 else rng.int(1, 5))]
+        m.row("ProximitySystem::evaluate" if n % 2 else "ProximitySystem::evaluate_many", "C",
+              st(rules) + [t for w, d in where for t in (g.sb(w), T32.tok(d))],
+              [T32.tok(0.0 if x is None else x) for _, x in hits(rules, where)])
+
+    def jt(r):
+        return trigger_json(r[3], r[4], emos)
+
+    def jr(r):
+        return ('{"location_tag":' + json_ref.serde_string(lossy(r[0])) + ',"radius":' + json_ref.f32_text(T32.bits(r[1]))
+                + ',"trigger":' + jt(r) + f',"falloff":"{FALLOFFS[r[2]]}"}}')
+
+    def jh(r, x):
+        return ('{"location_tag":' + json_ref.serde_string(lossy(r[0])) + ',"trigger":' + jt(r) + ',"intensity":'
+                + json_ref.f32_text(T32.bits(x)) + "}")
+
+    def js(rules):
+        return '{"rules":[' + ",".join(map(jr, rules)) + "]}"
+    for n in range(120):
+        rules = [draw(k, 2) for k in range(rng.int(1, 7))]
+        where = [place(rules) for _ in range(rng.int(1, 3))]
+        text = "[" + ",".join(jh(r, x) for r, x in hits(rules, where) if x is not None) + "]"
+        if len(text) <= 4000:
+            m.row("ProximitySystem::hits", "A", st(rules) + [t for w, d in where for t in (g.sb(w), T32.tok(d))], [g.s(text)])
+        left, gone = rules, []
+        drops = [tags[rng.int(0, 6)] for _ in range(rng.int(0, 3))]
+        for w in drops:
+            keep = [r for r in left if lossy(r[0]) != lossy(w)]
+            gone.append(len(left) - len(keep))
+            left = keep
+        m.row("ProximitySystem::remove_location", "A", st(rules) + [g.sb(w) for w in drops],
+              [g.i(x) for x in gone] + [g.s(js(left))])
+
+    def read(fn, d, f):
+        try:
+            out = [g.s(f(json_doc(d.encode())))]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out, "its own text again")
+
+    def vr(v):
+        tag, r, tr, k = json_struct_value(v, ["location_tag", "radius", "trigger", "falloff"])
+        if not isinstance(tag, str):
+            raise JsonRefused("a tag that is no string")
+        name, resp = json_trigger_value(tr, emos)
+        return tag.encode(), json_f32(r), json_unit(k, list(FALLOFFS)), name.encode(), resp
+
+    def vh(v):
+        tag, tr, x = json_struct_value(v, ["location_tag", "trigger", "intensity"])
+        if not isinstance(tag, str):
+            raise JsonRefused("a tag that is no string")
+        name, resp = json_trigger_value(tr, emos)
+        return jh((tag.encode(), 0.0, 0, name.encode(), resp), json_f32(x))
+
+    def vs(v):
+        rs_, = json_struct_value(v, ["rules"])
+        if not isinstance(rs_, list):
+            raise JsonRefused("rules that are no array")
+        return js([vr(x) for x in rs_])
+    r0 = (b"tavern", 20.0, 1, b"warmth", [(0, R(0.2)), (3, R(0.15))])
+    j0, h0 = jr(r0), jh(r0, 0.75)
+    for d in [jr(draw(n, 3)) for n in range(40)] + [
+            j0, j0.replace("20.0", "1e39"), j0.replace("20.0", "null"), j0.replace('"tavern"', "1"), j0.replace("Linear", "linear"),
+            j0.replace('"Linear"', '{"Step":null}'), j0.replace('"warmth"', "null"), j0.replace('["Joy",0.2]', '["Joy"]'),
+            j0.replace(',"falloff":"Linear"', ""), j0.replace("{", '{"x":1,', 1), '["t",1,["n",[]],"Step"]', '["t",1,["n",[]]]',
+            "{}", "null", ""]:
+        read("ProximityRule::from_json", d, lambda v: jr(vr(v)))
+    for d in [jh(draw(n, 3), R(rng.uniform(0, 1))) for n in range(30)] + [
+            h0, h0.replace("0.75", "7"), h0.replace("0.75", "null"), h0.replace(',"intensity":0.75', ""), '["t",["n",[]],0.5]',
+            '["t",["n",[]]]', "{}", "null", ""]:
+        read("ProximityHit::from_json", d, vh)
+    for d in [js([draw(k, 3) for k in range(n % 6)]) for n in range(40)] + [
+            f'{{"rules":[{j0},{j0}]}}', f'{{"rules":[{j0},1]}}', f"[[{j0}]]", '{"rules":null}', "[]", "{}", "null", ""]:
+        read("ProximitySystem::from_json", d, vs)
+    return m
+
+
+# ── reasoning (M5 part 5) ──
+
+# strategy_description's texts (reasoning.rs:111-129), transcribed.
+REASONING_TEXT = {
+    "Analytical":
+        "Approach problems methodically: gather evidence, identify assumptions, evaluate options "
+        "systematically before deciding",
+    "Intuitive":
+        "Trust pattern recognition and gut instincts: make rapid assessments, embrace uncertainty, "
+        "iterate quickly",
+    "Empathetic":
+        "Consider perspectives of all stakeholders: seek consensus, weigh emotional impact, build on "
+        "others' input",
+    "Systematic":
+        "Follow structured processes: break problems into steps, document reasoning, maintain "
+        "independence in analysis",
+    "Creative":
+        "Explore unconventional solutions: draw analogies, question constraints, generate many "
+        "options before converging",
+}
+# compute_scores' pairs (reasoning.rs:66-72), in ReasoningStrategy's order.
+REASONING_PAIRS = (("Analytical", "Precision", "Skepticism"), ("Intuitive", "Creativity", "RiskTolerance"),
+                   ("Empathetic", "Empathy", "Warmth"), ("Systematic", "Precision", "Autonomy"),
+                   ("Creative", "Creativity", "Curiosity"))
+
+
+def reasoning_rows():
+    """tests/golden/reasoning.tsv, class A but for the scores' sums (B), from a profile's 15 levels `i:`:
+    `select_reasoning_strategy`; `reasoning_scores`, (strategy `i:`, score) pairs, the highest first and equal ones in
+    the enum's order; `compose_reasoning_prompt`'s bytes. And ReasoningStrategy's Display, description, `==` and JSON."""
+    m = g.Module("reasoning")
+    rng = Rng(SEED + 3500)
+    names = transcribed_variants("reasoning", "ReasoningStrategy", tuple(x[0] for x in REASONING_PAIRS))
+    disp = display_table("reasoning", "ReasoningStrategy")
+    kinds = enum_variants("traits/kind", "TraitKind")
+    for i, v in enumerate(names):
+        m.row("ReasoningStrategy::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("ReasoningStrategy::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        m.row("strategy_description", "A", [g.i(i)], [g.s(REASONING_TEXT[v])])
+        for j in range(5):
+            m.row("ReasoningStrategy::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("ReasoningStrategy", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("ReasoningStrategy::from_json", "A", [g.sb(d)], out)
+    profs = [[k] * 15 for k in range(5)] + [[4 if j == k else 2 for j in range(15)] for k in range(15)]
+    profs += [[0 if j == k else 2 for j in range(15)] for k in range(15)] + [p["levels"] for p in preset_defs()]
+    profs += [[rng.int(0, 4) for _ in range(15)] for _ in range(300)]
+    profs += [[rng.int(1, 3) for _ in range(15)] for _ in range(100)]
+    for lv in profs:
+        s = [T32.rnd(sum(trait_level_numeric(lv[kinds.index(k)]) / 2.0 for k in x[1:])) for x in REASONING_PAIRS]
+        order = sorted(range(5), key=lambda k: -s[k])
+        best = s.index(max(s))
+        ins = [g.i(x) for x in lv]
+        m.row("select_reasoning_strategy", "A", ins, [g.i(best)])
+        m.row("reasoning_scores", "B", ins, [t for k in order for t in (g.i(k), T32.tok(s[k]))])
+        m.row("compose_reasoning_prompt", "A", ins, [g.s("## Reasoning Style\n\n- " + REASONING_TEXT[names[best]] + "\n")])
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -7394,7 +7614,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
            ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows),
            ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
-           ("affective", affective_rows)]
+           ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

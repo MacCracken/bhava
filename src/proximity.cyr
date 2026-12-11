@@ -1,0 +1,435 @@
+# proximity.cyr — 2.1.0's proximity.rs (M5 part 5): places that move a mood, more the nearer one is. The f32 tier's
+# module; scripts/gen_f64.py writes the f64 twin. Falloff is src/proximity_shared.cyr's.
+#
+# A hit in 2.1.0 holds copies of its rule's tag and trigger. Here the hits that the system gives lend the rule's own
+# (`owned` 0) and nothing is allocated: they are good until the system's rules change. bhv_proximity_hit_clone makes
+# one that lasts. Any hit may be dropped; a lent one gives nothing back.
+
+# Rust's ProximityRule (proximity.rs:59): the place's tag (an owned text), the trigger it fires, how that fades with
+# distance (a BHV_FALLOFF_*) and how far it reaches.
+struct BhvProximityRule {
+    location_tag: i64;
+    location_tag_len: i64;
+    trigger: BhvMoodTrigger;
+    falloff: i64;
+    radius: f32;
+}
+
+# Rust's ProximityHit (proximity.rs:72): the place's tag, the trigger to apply, 1 in `owned` when both are its own,
+# and how strongly to apply it (0 to 1).
+struct BhvProximityHit {
+    location_tag: i64;
+    location_tag_len: i64;
+    trigger: BhvMoodTrigger;
+    owned: i64;
+    intensity: f32;
+}
+
+# Rust's ProximitySystem (proximity.rs:85): BhvProximityRule records.
+struct BhvProximitySystem { rules: BhvArray; }
+
+# One `(&str, f32)` of evaluate_many's locations: a place's tag (the caller's bytes) and how far it is.
+struct BhvProximityPlace {
+    tag: i64;
+    tag_len: i64;
+    distance: f32;
+}
+
+# Rust's `falloff.intensity(distance, radius)` (proximity.rs:33): 0.0 at the radius and past it, for a NaN either
+# way and for a radius that is not above 0; 1.0 at the center or behind it; between, 1.0 for Step, `1 - d / r` for
+# Linear and e^(-3 d / r) for Exponential. A value that is no Falloff gives 0.0. Returns the bits.
+#must_use
+fn bhv_falloff_intensity(falloff, distance: f32, radius: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (_bhv_is_nan(radius) == 1 || _bhv_is_nan(distance) == 1) { return zero; }
+    if (radius <= zero || distance >= radius) { return zero; }
+    if (falloff < 0 || falloff >= BHV_FALLOFF_COUNT) { return zero; }
+    if (distance <= zero) { return one; }
+    if (falloff == BHV_FALLOFF_LINEAR) {
+        var l: f32 = one - distance / radius;
+        return l;
+    }
+    if (falloff == BHV_FALLOFF_EXPONENTIAL) {
+        var x: f32 = f32_from(-3.0) * distance / radius;
+        var e: f32 = _bhv_cr_expf(x);
+        return e;
+    }
+    return one;
+}
+
+# ── ProximityRule ──
+
+# Rust's `ProximityRule { location_tag, radius, trigger, falloff }` into *out: the tag the n bytes at tag, the trigger
+# taken over (Rust moves it): *trigger is left with no name and no response. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with
+# *out and *trigger untouched.
+fn bhv_proximity_rule_new(out: *BhvProximityRule, tag, n, radius: f32, trigger: *BhvMoodTrigger, falloff): i64 {
+    var nl[8];
+    var q = _bhv_own_text(tag, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.location_tag = q;
+    out.location_tag_len = load64(&nl);
+    _bhv_mood_trigger_move(_bhv_proximity_rule_trigger_at(out), trigger);
+    out.falloff = falloff;
+    out.radius = radius;
+    trigger.name = &_bhv_empty_text;
+    trigger.name_len = 0;
+    _bhv_arr_init(_bhv_mood_trigger_responses_at(trigger), sizeof(BhvMoodResponse));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `rule(location_tag, radius, trigger)` (proximity.rs:156): bhv_proximity_rule_new with a Linear falloff.
+fn bhv_proximity_rule(out: *BhvProximityRule, tag, n, radius: f32, trigger: *BhvMoodTrigger): i64 {
+    return bhv_proximity_rule_new(out, tag, n, radius, trigger, BHV_FALLOFF_LINEAR);
+}
+
+# Gives back the rule's tag and trigger and leaves both empty, so it can be dropped again. Returns 0.
+fn bhv_proximity_rule_drop(r: *BhvProximityRule): i64 {
+    _bhv_own_free(r.location_tag);
+    r.location_tag = &_bhv_empty_text;
+    r.location_tag_len = 0;
+    return bhv_mood_trigger_drop(_bhv_proximity_rule_trigger_at(r));
+}
+
+# Rust's derived `r.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_proximity_rule_clone(out: *BhvProximityRule, r: *BhvProximityRule): i64 {
+    var t: BhvMoodTrigger;
+    var radius: f32 = r.radius;
+    var e = bhv_mood_trigger_clone(&t, _bhv_proximity_rule_trigger_at(r));
+    if (e != BHV_ERR_NONE) { return e; }
+    e = bhv_proximity_rule_new(out, r.location_tag, r.location_tag_len, radius, &t, r.falloff);
+    if (e != BHV_ERR_NONE) { bhv_mood_trigger_drop(&t); }
+    return e;
+}
+
+# Rust's `serde_json::to_string(&r)`: `{"location_tag":"tavern","radius":20.0,"trigger":{…},"falloff":"Linear"}`.
+# Returns the whole length.
+fn bhv_proximity_rule_to_json(sb, r: *BhvProximityRule): i64 {
+    var x: f32 = r.radius;
+    var w = _bhv_sb_fit(sb, "{\"location_tag\":", 16);
+    w = w + _bhv_jw_str(sb, r.location_tag, r.location_tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"radius\":", 10);
+    w = w + _bhv_jw_num(sb, x);
+    w = w + _bhv_sb_fit(sb, ",\"trigger\":", 11);
+    w = w + bhv_mood_trigger_to_json(sb, _bhv_proximity_rule_trigger_at(r));
+    w = w + _bhv_sb_fit(sb, ",\"falloff\":", 11);
+    w = w + bhv_falloff_to_json(sb, r.falloff);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A ProximityRule node as serde's derive reads it, every field required, the radius as it is, into *out.
+# BHV_ERR_NONE, or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_proximity_rule(doc, v, out: *BhvProximityRule): i64 {
+    var slots[32];
+    var tp[8];
+    var tn[8];
+    var fw[8];
+    var xb: f32[2];
+    var t: BhvMoodTrigger;
+    if (_bhv_jr_struct(v, "location_tag\0radius\0trigger\0falloff\0", 4, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &tp, &tn) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_unit(load64(&slots + 24), _bhv_falloff_names(), BHV_FALLOFF_COUNT, &fw) == 0) {
+        return BHV_ERR_DESERIALIZE;
+    }
+    var e = _bhv_jr_mood_trigger(doc, load64(&slots + 16), &t);
+    if (e != BHV_ERR_NONE) { return e; }
+    var x: f32 = xb[0];
+    e = bhv_proximity_rule_new(out, load64(&tp), load64(&tn), x, &t, load64(&fw));
+    if (e != BHV_ERR_NONE) { bhv_mood_trigger_drop(&t); }
+    return e;
+}
+
+# Rust's `serde_json::from_str::<ProximityRule>(text)`. Ok(0) with *out a new rule; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_proximity_rule_from_json(text, len, out: *BhvProximityRule): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_proximity_rule(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── ProximityHit ──
+
+# Gives back the tag and trigger of a hit that owns them, and leaves any hit empty. Returns 0.
+fn bhv_proximity_hit_drop(h: *BhvProximityHit): i64 {
+    var t: *BhvMoodTrigger = _bhv_proximity_hit_trigger_at(h);
+    if (h.owned == 1) {
+        _bhv_own_free(h.location_tag);
+        bhv_mood_trigger_drop(t);
+    }
+    h.owned = 0;
+    h.location_tag = &_bhv_empty_text;
+    h.location_tag_len = 0;
+    t.name = &_bhv_empty_text;
+    t.name_len = 0;
+    return _bhv_arr_init(_bhv_mood_trigger_responses_at(t), sizeof(BhvMoodResponse));
+}
+
+# Rust's derived `h.clone()` into *out: a hit with a tag and trigger of its own, whichever h's are. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_proximity_hit_clone(out: *BhvProximityHit, h: *BhvProximityHit): i64 {
+    var nl[8];
+    var t: BhvMoodTrigger;
+    var x: f32 = h.intensity;
+    var e = bhv_mood_trigger_clone(&t, _bhv_proximity_hit_trigger_at(h));
+    if (e != BHV_ERR_NONE) { return e; }
+    var q = _bhv_own_text(h.location_tag, h.location_tag_len, &nl);
+    if (q == 0) {
+        bhv_mood_trigger_drop(&t);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.location_tag = q;
+    out.location_tag_len = load64(&nl);
+    _bhv_mood_trigger_move(_bhv_proximity_hit_trigger_at(out), &t);
+    out.owned = 1;
+    out.intensity = x;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&h)`: `{"location_tag":"tavern","trigger":{…},"intensity":0.75}`. Returns the whole
+# length.
+fn bhv_proximity_hit_to_json(sb, h: *BhvProximityHit): i64 {
+    var x: f32 = h.intensity;
+    var w = _bhv_sb_fit(sb, "{\"location_tag\":", 16);
+    w = w + _bhv_jw_str(sb, h.location_tag, h.location_tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"trigger\":", 11);
+    w = w + bhv_mood_trigger_to_json(sb, _bhv_proximity_hit_trigger_at(h));
+    w = w + _bhv_sb_fit(sb, ",\"intensity\":", 13);
+    w = w + _bhv_jw_num(sb, x);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A ProximityHit node as serde's derive reads it, every field required, the intensity as it is, into *out, which owns
+# what it holds. BHV_ERR_NONE, or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_proximity_hit(doc, v, out: *BhvProximityHit): i64 {
+    var slots[24];
+    var tp[8];
+    var tn[8];
+    var nl[8];
+    var xb: f32[2];
+    var t: BhvMoodTrigger;
+    if (_bhv_jr_struct(v, "location_tag\0trigger\0intensity\0", 3, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &tp, &tn) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb) == 0) { return BHV_ERR_DESERIALIZE; }
+    var e = _bhv_jr_mood_trigger(doc, load64(&slots + 8), &t);
+    if (e != BHV_ERR_NONE) { return e; }
+    var q = _bhv_own_text(load64(&tp), load64(&tn), &nl);
+    if (q == 0) {
+        bhv_mood_trigger_drop(&t);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.location_tag = q;
+    out.location_tag_len = load64(&nl);
+    _bhv_mood_trigger_move(_bhv_proximity_hit_trigger_at(out), &t);
+    out.owned = 1;
+    out.intensity = xb[0];
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<ProximityHit>(text)`. Ok(0) with *out a new hit that owns what it holds;
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_proximity_hit_from_json(text, len, out: *BhvProximityHit): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_proximity_hit(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── ProximitySystem ──
+
+# Rust's `ProximitySystem::new()` (proximity.rs:92): no rule. Allocates nothing. Returns 0.
+fn bhv_proximity_system_new(out: *BhvProximitySystem): i64 {
+    return _bhv_arr_init(_bhv_proximity_system_rules_at(out), sizeof(BhvProximityRule));
+}
+
+# Rust's derived `ProximitySystem::default()`: as bhv_proximity_system_new. Returns 0.
+fn bhv_proximity_system_default(out: *BhvProximitySystem): i64 {
+    return bhv_proximity_system_new(out);
+}
+
+# Gives back every rule; the system is left empty and can be used or dropped again. Returns 0.
+fn bhv_proximity_system_drop(s: *BhvProximitySystem): i64 {
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    var k = 0;
+    while (k < a.len) {
+        bhv_proximity_rule_drop(_bhv_proximity_rule_at(a.data, k));
+        k = k + 1;
+    }
+    return _bhv_arr_drop(a);
+}
+
+# Rust's derived `s.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_proximity_system_clone(out: *BhvProximitySystem, s: *BhvProximitySystem): i64 {
+    var c: BhvProximitySystem;
+    bhv_proximity_system_new(&c);
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    var ca: *BhvArray = _bhv_proximity_system_rules_at(&c);
+    var e = _bhv_arr_reserve(ca, a.len);
+    var k = 0;
+    while (k < a.len && e == BHV_ERR_NONE) {
+        e = bhv_proximity_rule_clone(_bhv_proximity_rule_at(ca.data, k), _bhv_proximity_rule_at(a.data, k));
+        if (e == BHV_ERR_NONE) { ca.len = k + 1; }
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_proximity_system_drop(&c);
+        return e;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvProximitySystem));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.add_rule(rule)` (proximity.rs:97): *r after the others. The system takes its tag and trigger over (Rust
+# moves it): *r is left with empty ones. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system and *r unchanged.
+fn bhv_proximity_system_add_rule(s: *BhvProximitySystem, r: *BhvProximityRule): i64 {
+    var e = _bhv_arr_push(_bhv_proximity_system_rules_at(s), r);
+    if (e != BHV_ERR_NONE) { return e; }
+    var t: *BhvMoodTrigger = _bhv_proximity_rule_trigger_at(r);
+    r.location_tag = &_bhv_empty_text;
+    r.location_tag_len = 0;
+    t.name = &_bhv_empty_text;
+    t.name_len = 0;
+    _bhv_arr_init(_bhv_mood_trigger_responses_at(t), sizeof(BhvMoodResponse));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.rule_count()` (proximity.rs:103).
+#must_use
+fn bhv_proximity_system_rule_count(s: *BhvProximitySystem): i64 {
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    return a.len;
+}
+
+# Rust's `s.evaluate(location_tag, distance)` (proximity.rs:113) into the hits at out as far as its cap entries go: each
+# rule of the place the n bytes at tag name whose intensity at that distance is f32's epsilon or more, in order, its
+# tag and trigger lent by the rule until the system's rules change. Returns how many there are (cap 0 only counts them).
+fn bhv_proximity_system_evaluate(s: *BhvProximitySystem, tag, n, distance: f32, out: *BhvProximityHit, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("evaluate", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    var valid = _bhv_utf8_ok(tag, n);
+    var m = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvProximityRule = _bhv_proximity_rule_at(a.data, k);
+        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 1) {
+            var radius: f32 = r.radius;
+            var x: f32 = bhv_falloff_intensity(r.falloff, distance, radius);
+            if (x >= BHV_CORE_EPSILON) {
+                if (m < cap) {
+                    var h: *BhvProximityHit = _bhv_proximity_hit_at(out, m);
+                    h.location_tag = r.location_tag;
+                    h.location_tag_len = r.location_tag_len;
+                    _bhv_mood_trigger_move(_bhv_proximity_hit_trigger_at(h), _bhv_proximity_rule_trigger_at(r));
+                    h.owned = 0;
+                    h.intensity = x;
+                }
+                m = m + 1;
+            }
+        }
+        k = k + 1;
+    }
+    return m;
+}
+
+# Rust's `s.evaluate_many(&locations)` (proximity.rs:136): bhv_proximity_system_evaluate for each of the n places at
+# ps, their hits one after another at out as far as its cap entries go. Returns how many there are.
+fn bhv_proximity_system_evaluate_many(s: *BhvProximitySystem, ps: *BhvProximityPlace, n, out: *BhvProximityHit,
+    cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("evaluate_many", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var m = 0;
+    var k = 0;
+    while (k < n) {
+        var p: *BhvProximityPlace = _bhv_proximity_place_at(ps, k);
+        var d: f32 = p.distance;
+        var room = cap - m;
+        if (room < 0) { room = 0; }
+        m = m + bhv_proximity_system_evaluate(s, p.tag, p.tag_len, d, _bhv_proximity_hit_at(out, m), room);
+        k = k + 1;
+    }
+    return m;
+}
+
+# Rust's `s.remove_location(location_tag)` (proximity.rs:147): every rule of the place the n bytes at tag name taken out
+# and given back, the rest in their order. Returns how many there were.
+fn bhv_proximity_system_remove_location(s: *BhvProximitySystem, tag, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("remove_location", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    var valid = _bhv_utf8_ok(tag, n);
+    var w = 0;
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvProximityRule = _bhv_proximity_rule_at(a.data, k);
+        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 1) {
+            bhv_proximity_rule_drop(r);
+        } else {
+            if (w != k) { _bhv_copy_bytes(_bhv_proximity_rule_at(a.data, w), r, a.stride); }
+            w = w + 1;
+        }
+        k = k + 1;
+    }
+    var gone = a.len - w;
+    a.len = w;
+    return gone;
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"rules":[…]}`, in order. Returns the whole length.
+fn bhv_proximity_system_to_json(sb, s: *BhvProximitySystem): i64 {
+    var a: *BhvArray = _bhv_proximity_system_rules_at(s);
+    var w = _bhv_sb_fit(sb, "{\"rules\":[", 10);
+    var k = 0;
+    while (k < a.len) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_proximity_rule_to_json(sb, _bhv_proximity_rule_at(a.data, k));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# Rust's `serde_json::from_str::<ProximitySystem>(text)`: every rule as _bhv_jr_proximity_rule reads it, in order.
+# Ok(0) with *out a new system; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and
+# nothing kept.
+fn bhv_proximity_system_from_json(text, len, out: *BhvProximitySystem): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots[8];
+    var s: BhvProximitySystem;
+    bhv_proximity_system_new(&s);
+    var a: *BhvArray = _bhv_proximity_system_rules_at(&s);
+    var rs = 0;
+    var n = 0 - 1;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "rules\0", 1, &slots) == 1) {
+            rs = load64(&slots);
+            n = _bhv_jr_len(rs);
+        }
+        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    if (e == BHV_ERR_NONE) { e = _bhv_arr_reserve(a, n); }
+    var k = 0;
+    while (k < n && e == BHV_ERR_NONE) {
+        e = _bhv_jr_proximity_rule(&doc, bayan_json_v_arr_get(rs, k), _bhv_proximity_rule_at(a.data, k));
+        if (e == BHV_ERR_NONE) { a.len = k + 1; }
+        k = k + 1;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_proximity_system_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &s, sizeof(BhvProximitySystem));
+    return Ok(0);
+}

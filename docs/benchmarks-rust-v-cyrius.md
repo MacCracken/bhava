@@ -426,14 +426,20 @@ rounded logarithm for each emotion (62.4 ns, P7-02.02; ADR 010): two of them are
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `proximity/evaluate_20_rules` | 226 | — | — |
+| `proximity/evaluate_20_rules` | 226 | 559 | — |
+
+*M5 part 5 (2026-12-10), `tests/proximity.bcyr`, the minimum of seven runs, x86_64 ELF: the four hits borrow their rules'
+tags and triggers (ADR 009 row 3) and nothing is allocated, where 2.1.0 copies each and drops it inside the timing.*
 
 ## reasoning (2)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `reasoning/select_strategy` | 6.68 | — | — |
-| `reasoning/all_scores` | 35.1 | — | — |
+| `reasoning/select_strategy` | 6.68 | 69 | — |
+| `reasoning/all_scores` | 35.1 | 103 | — |
+
+*M5 part 5 (2026-12-10), `tests/reasoning.bcyr`, the minimum of seven runs, x86_64 ELF: the sorted scores go into the
+caller's arrays, where 2.1.0 makes a `Vec`.*
 
 ## salience (1)
 
