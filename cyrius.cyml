@@ -232,3 +232,8 @@ modules = [
 modules = [
     "src/atomic_time.cyr",
 ]
+
+[lib.neuroscience]
+modules = [
+    "src/neuroscience.cyr",
+]

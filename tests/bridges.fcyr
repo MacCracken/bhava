@@ -8,6 +8,7 @@ include "lib/sangha.cyr"
 include "lib/sharira.cyr"
 include "lib/jivanu.cyr"
 include "lib/tanmatra.cyr"
+include "lib/mastishk.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -93,6 +94,7 @@ include "src/sociology.cyr"
 include "src/physiology.cyr"
 include "src/microbiology.cyr"
 include "src/atomic_time.cyr"
+include "src/neuroscience.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -488,6 +490,46 @@ fn fb_atomic_time(): i64 {
     return 0;
 }
 
+# The bridge to mastishk on effects of any bits: the mood in [-1, 1], each multiplier in its range, and brain_adjusted
+# on new states scaling their rates by those multipliers.
+fn fb_neuroscience(): i64 {
+    var e: MskBrainMoodEffect;
+    var f: *f64 = &e;
+    var k = 0;
+    while (k < 28) {
+        f[k] = fb_wide();
+        k = k + 1;
+    }
+    var m: BhvMoodVector;
+    bhv_mood_from_brain(&m, &e);
+    fb_within(&m, 6, f32_from(-1.0), f32_from(1.0), "a brain's mood");
+    var two: f32[2];
+    bhv_stress_from_brain(&two, &e);
+    fb_one(two[0], f32_from(1.0), f32_from(4.0), "a stress accumulation");
+    fb_one(two[1], f32_from(1.0), f32_from(3.0), "a stress recovery");
+    bhv_energy_from_brain(&two, &e);
+    fb_one(two[0], f32_from(0.5), f32_from(3.0), "an energy drain");
+    fb_one(two[1], f32_from(0.2), f32_from(2.0), "an energy recovery");
+    var r: f32 = bhv_flow_from_brain(&e);
+    fb_one(r, f32_from(0.3), f32_from(2.0), "a flow threshold");
+    r = bhv_growth_from_brain(&e);
+    fb_one(r, f32_from(0.1), f32_from(2.0), "a growth");
+    r = bhv_regulation_from_brain(&e);
+    fb_one(r, f32_from(0.3), f32_from(2.5), "a regulation");
+    r = bhv_salience_from_brain(&e);
+    fb_one(r, f32_from(0.5), f32_from(2.0), "a salience");
+    var en: BhvEnergyState;
+    var st: BhvStressState;
+    bhv_energy_state_new(&en);
+    bhv_stress_state_new(&st);
+    bhv_mood_vector_neutral(&m);
+    bhv_brain_adjusted(&en, &st, &m, &e, &en, &st, &m);
+    var finite = _bhv_is_finite(en.drain_rate) + _bhv_is_finite(st.accumulation_rate);
+    if (finite != 2) { fb_fail("an adjusted rate"); }
+    fb_within(&m, 6, f32_from(-1.0), f32_from(1.0), "an adjusted mood");
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -541,6 +583,7 @@ fn main(): i64 {
         fb_physiology();
         fb_microbiology();
         fb_atomic_time();
+        fb_neuroscience();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

@@ -63,8 +63,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 3: the sociology bridge (`sociology_shared.cyr`, `[lib.sociology]`) | done 2026-12-11 |
 | M10 part 4: the physiology bridge (`[lib.physiology]`) | done 2026-12-11 |
 | M10 part 5: the microbiology bridge (`[lib.microbiology]`) | done 2026-12-11 |
-| M10 part 6: the atomic_time bridge (`[lib.atomic_time]`) | done 2026-12-11, uncommitted at this writing |
-| M10 part 7 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 6: the atomic_time bridge (`[lib.atomic_time]`) | done 2026-12-11 |
+| M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11, uncommitted at this writing |
+| M10 part 7b (class F (3)), `[lib.full]`, M11 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -930,12 +931,18 @@ its 74 doc examples and 16 of its 26 benches. jivanu 1.1.0, which 2.1.0 built, h
 took its `pow` from std, so `libm_model.py` measures this module under glibc too (MODULE_MODELS). **Still open for the
 maintainer:** as at M9.
 
-**M10 part 6 is done (2026-12-11, uncommitted at this writing):** the atomic_time bridge on tanmatra 2.1.0, 327,376
+**M10 part 6 is done (2026-12-11):** the atomic_time bridge on tanmatra 2.1.0, 327,376
 rows (atomic_time 6,189); 1,452 Rust tests ported, 5 attributed, 30 not yet due; 186 of M10's 208 unit tests, 66 of
 its 74 doc examples and 20 of its 26 benches. ADR 009 row 27 is closed: bhava writes and reads serde's forms of
 tanmatra's two types itself. The module is binary64 throughout, an f64 island like `curves`, and has no tracing spans,
-as 2.1.0's has none. **Still open for the maintainer:** as at M9. Next: M10 part 7, `neuroscience` on mastishk 2.0.2
-(22 tests, 8 doc examples, 6 benches; ADR 009 rows 24 and 29, class F (3)).
+as 2.1.0's has none. **Still open for the maintainer:** as at M9.
+
+**M10 part 7 is done (2026-12-11, uncommitted at this writing):** the neuroscience bridge on mastishk 2.0.2, 338,582
+rows (neuroscience 11,206); 1,479 Rust tests ported, 8 attributed, 0 not yet due; all of M10's tests, doc examples and
+benches ported or attributed (`apply_brain_state`'s two tests, doc example and bench to ADR 009 row 29). Left in M10:
+part 7b, the class F (3) measurement of ADR 009 row 24 (a Python model of mastishk 1.3.0's binary32 path from a brain
+state to its effect, against 2.0.2's binary64, every flip of bhava's outputs listed, nothing gated); then `[lib.full]`
+and the milestone's two sweeps. **Still open for the maintainer:** as at M9.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

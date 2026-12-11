@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1452 ported, 5 attributed, 0 due in a later part, 30 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology, microbiology, atomic_time.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1479 ported, 8 attributed, 0 due in a later part, 0 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology, microbiology, atomic_time, neuroscience.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 252 | 0 |
+| M10 | 282 | 279 | 3 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -810,6 +810,36 @@
 | `src/mood/tests.rs` | `audit_history_deserialize_enforces_capacity` | M3 | ported: `tests/mood.tcyr:1444` |
 | `src/mood/tests.rs` | `audit_state_distribution_is_deterministic` | M3 | ported: `tests/mood.tcyr:1267` |
 | `src/mood/tests.rs` | `audit_damped_response_large_dt_is_stable` | M3 | ported: `tests/mood.tcyr:1737` |
+| `src/neuroscience.rs` | `mood_from_brain_default_near_neutral` | M10 | ported: `tests/neuroscience.tcyr:140` |
+| `src/neuroscience.rs` | `mood_high_serotonin_positive` | M10 | ported: `tests/neuroscience.tcyr:140` |
+| `src/neuroscience.rs` | `mood_low_serotonin_negative` | M10 | ported: `tests/neuroscience.tcyr:141` |
+| `src/neuroscience.rs` | `mood_fear_reduces_trust_and_dominance` | M10 | ported: `tests/neuroscience.tcyr:141` |
+| `src/neuroscience.rs` | `stress_cortisol_amplifies` | M10 | ported: `tests/neuroscience.tcyr:190` |
+| `src/neuroscience.rs` | `stress_endorphins_boost_recovery` | M10 | ported: `tests/neuroscience.tcyr:190` |
+| `src/neuroscience.rs` | `stress_rumination_adds` | M10 | ported: `tests/neuroscience.tcyr:190` |
+| `src/neuroscience.rs` | `energy_sleep_debt_drains` | M10 | ported: `tests/neuroscience.tcyr:191` |
+| `src/neuroscience.rs` | `energy_sickness_drains` | M10 | ported: `tests/neuroscience.tcyr:191` |
+| `src/neuroscience.rs` | `energy_deep_sleep_recovers` | M10 | ported: `tests/neuroscience.tcyr:191` |
+| `src/neuroscience.rs` | `flow_focus_lowers_threshold` | M10 | ported: `tests/neuroscience.tcyr:232` |
+| `src/neuroscience.rs` | `flow_anxiety_raises_threshold` | M10 | ported: `tests/neuroscience.tcyr:232` |
+| `src/neuroscience.rs` | `growth_bdnf_amplifies` | M10 | ported: `tests/neuroscience.tcyr:232` |
+| `src/neuroscience.rs` | `regulation_meditation_boosts` | M10 | ported: `tests/neuroscience.tcyr:233` |
+| `src/neuroscience.rs` | `salience_amygdala_amplifies` | M10 | ported: `tests/neuroscience.tcyr:233` |
+| `src/neuroscience.rs` | `apply_brain_state_mutates` | M10 | not carried: ADR 009 row 29 (the deprecated apply_brain_state) |
+| `src/neuroscience.rs` | `brain_adjusted_does_not_compound` | M10 | ported: `tests/neuroscience.tcyr:278` |
+| `src/neuroscience.rs` | `apply_brain_state_matches_adjusted_once` | M10 | not carried: ADR 009 row 29 (the deprecated apply_brain_state) |
+| `src/neuroscience.rs` | `mood_from_brain_clamped_and_nan_safe` | M10 | ported: `tests/neuroscience.tcyr:142` |
+| `src/neuroscience.rs` | `modifiers_nan_neutral` | M10 | ported: `tests/neuroscience.tcyr:278` |
+| `src/neuroscience.rs` | `all_modifiers_clamped` | M10 | ported: `tests/neuroscience.tcyr:278` |
+| `src/neuroscience.rs` | `serde_roundtrip_brain_mood_effect` | M10 | ported: `tests/neuroscience.tcyr:279` |
+| `src/neuroscience.rs` | `doc neuroscience` | M10 | ported: `tests/neuroscience.tcyr:142` |
+| `src/neuroscience.rs` | `doc stress_from_brain` | M10 | ported: `tests/neuroscience.tcyr:192` |
+| `src/neuroscience.rs` | `doc energy_from_brain` | M10 | ported: `tests/neuroscience.tcyr:192` |
+| `src/neuroscience.rs` | `doc flow_from_brain` | M10 | ported: `tests/neuroscience.tcyr:234` |
+| `src/neuroscience.rs` | `doc growth_from_brain` | M10 | ported: `tests/neuroscience.tcyr:234` |
+| `src/neuroscience.rs` | `doc regulation_from_brain` | M10 | ported: `tests/neuroscience.tcyr:234` |
+| `src/neuroscience.rs` | `doc brain_adjusted` | M10 | ported: `tests/neuroscience.tcyr:279` |
+| `src/neuroscience.rs` | `doc apply_brain_state` | M10 | not carried: ADR 009 row 29 (the deprecated apply_brain_state) |
 | `src/physiology.rs` | `fatigue_fresh_low_frustration` | M10 | ported: `tests/physiology.tcyr:101` |
 | `src/physiology.rs` | `fatigue_exhausted_high_frustration` | M10 | ported: `tests/physiology.tcyr:101` |
 | `src/physiology.rs` | `fatigue_clamps_input` | M10 | ported: `tests/physiology.tcyr:101` |

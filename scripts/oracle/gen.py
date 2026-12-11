@@ -11536,6 +11536,102 @@ def atomic_time_rows():
     return m
 
 
+# ── neuroscience, the bridge to mastishk (M10 part 7) ──
+
+# mastishk's `BrainMoodEffect` fields (its bridge.rs:287 at 1.3.0; MskBrainMoodEffect at 2.0.2), in order.
+BRAIN_FIELDS = ("mood_offset", "reward_sensitivity", "arousal", "anxiety", "focus", "pain_dampening",
+                "stress_multiplier", "burnout", "energy_penalty", "recovery_rate", "drowsiness", "rumination_stress",
+                "regulation_boost", "growth_plasticity", "executive_control", "working_memory", "fear_level",
+                "emotional_salience", "learning_rate", "action_drive", "habit_level", "motor_quality",
+                "sickness_behavior", "sympathetic", "parasympathetic", "hrv", "interoceptive_anxiety",
+                "seasonal_modifier")
+# The effect neuroscience.rs's tests start from (`default_effect`, :412), by field.
+BRAIN_DEFAULT = (0.0, 0.5, 0.5, 0.3, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.5, 0.5, 0.5, 0.0, 0.3, 0.5, 0.5, 0.3,
+                 0.5, 0.0, 0.3, 0.5, 0.5, 0.0, 1.0)
+
+
+def neuro_narrow(x, lo, hi, d):
+    """2.1.0's `clamp_or(x as f32, lo, hi, d)`: narrowed once, a NaN d, else clamped to the binary32 bounds."""
+    return rclamp_or(T32.rnd(x), lit32(lo), lit32(hi), lit32(d))
+
+
+def neuro_mood(e):
+    """`mood_from_brain` (neuroscience.rs:76): six dimensions in binary64, each narrowed and held to [-1, 1]."""
+    f = dict(zip(BRAIN_FIELDS, e))
+    xs = (f["mood_offset"] * 0.3 * f["seasonal_modifier"], f["arousal"] * 0.4 - 0.2, -f["fear_level"] * 0.2,
+          -f["fear_level"] * 0.15 - f["interoceptive_anxiety"] * 0.1, f["reward_sensitivity"] * 0.2 - 0.1,
+          f["anxiety"] * 0.2)
+    return [neuro_narrow(x, "-1.0", "1.0", "0.0") for x in xs]
+
+
+def neuro_scalars(e):
+    """The seven multipliers of `stress_from_brain` (:119), `energy_from_brain` (:155), `flow_from_brain` (:195),
+    `growth_from_brain` (:230), `regulation_from_brain` (:258) and `salience_from_brain` (:273), in that order."""
+    f = dict(zip(BRAIN_FIELDS, e))
+    accum = T32.rnd(f["stress_multiplier"] + f["rumination_stress"] * 0.5)
+    recov = T32.rnd(f["pain_dampening"] * (1.0 + f["parasympathetic"] * 0.3))
+    drain = 1.0 + f["energy_penalty"] * 0.5 + f["sickness_behavior"] * 0.4 + f["sympathetic"] * 0.2
+    back = (1.0 + f["recovery_rate"] * 0.5) * (1.0 - f["drowsiness"] * 0.3) * (1.0 - f["sickness_behavior"] * 0.3)
+    bonus = f["focus"] * 0.3 + f["executive_control"] * 0.2 + f["working_memory"] * 0.2
+    disrupt = f["anxiety"] * 0.3 + f["drowsiness"] * 0.2 + f["sickness_behavior"] * 0.2
+    plastic = f["growth_plasticity"] * 0.5 + f["learning_rate"] * 0.3 + f["recovery_rate"] * 0.2
+    reg = f["regulation_boost"] * 0.5 + f["executive_control"] * 0.3 + f["hrv"] * 0.2
+    amp = 1.0 + f["emotional_salience"] * 0.3 + f["arousal"] * 0.2
+    return [rclamp_or(accum, 1.0, 4.0, 1.0), rclamp_or(recov, 1.0, 3.0, 1.0), neuro_narrow(drain, "0.5", "3.0", "1.0"),
+            neuro_narrow(back, "0.2", "2.0", "1.0"), neuro_narrow(1.0 - bonus + disrupt, "0.3", "2.0", "1.0"),
+            neuro_narrow(plastic, "0.1", "2.0", "1.0"), neuro_narrow(reg, "0.3", "2.5", "1.0"),
+            neuro_narrow(amp, "0.5", "2.0", "1.0")]
+
+
+def neuroscience_rows():
+    """tests/golden/neuroscience.tsv: the bridge on mastishk 2.0.2's MskBrainMoodEffect, given as its 28 binary64
+    fields (ADR 009 row 24: an effect is mastishk's to compute, its f32 and f64 releases differing by design, class F
+    (3)). Class B: every function, bhava's binary64 arithmetic narrowed once as 2.1.0 does; `brain_adjusted` scales an
+    energy and a stress state's rates (binary32 products) and nudges a mood. `apply_brain_state` is not carried (ADR
+    009 row 29)."""
+    m = g.Module("neuroscience")
+    rng = Rng(SEED + 5600)
+    R = T32.rnd
+    ds = list(T64.specials()) + [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 3.0, 10.0, 50.0, 100.0, -1.0, 1e300, -1e300]
+
+    def vd(v):
+        return [T64.tok(x) for x in v]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    effects = [list(BRAIN_DEFAULT)]
+    for k in range(len(BRAIN_FIELDS)):
+        for x in ds:
+            e = list(BRAIN_DEFAULT)
+            e[k] = x
+            effects.append(e)
+    effects += [[10.0] * 28, [-10.0] * 28, [NAN] * 28]
+    for _ in range(600):
+        effects.append([rng.pick(ds) if rng.unit() < 0.03 else rng.uniform(-0.5, 3.0) for _ in range(28)])
+    for e in effects:
+        sc = neuro_scalars(e)
+        m.row("mood_from_brain", "B", vd(e), vt(neuro_mood(e)))
+        m.row("stress_from_brain", "B", vd(e), vt(sc[0:2]))
+        m.row("energy_from_brain", "B", vd(e), vt(sc[2:4]))
+        for name, x in zip(("flow_from_brain", "growth_from_brain", "regulation_from_brain", "salience_from_brain"),
+                           sc[4:]):
+            m.row(name, "B", vd(e), vt([x]))
+    energy0 = [1.0, 0.5, 0.0, lit32("0.05"), lit32("0.03"), 42.0, 7.0, 1.0, 2.0]
+    stress0 = [0.0, lit32("0.02"), lit32("0.05"), lit32("0.3"), lit32("0.7")]
+    for n, e in enumerate(effects[::3]):
+        en = energy0 if n % 2 == 0 else [R(rng.uniform(0, 1)) for _ in range(9)]
+        st = stress0 if n % 3 == 0 else [R(rng.uniform(0, 1)) for _ in range(5)]
+        mood = [0.0] * 6 if n % 4 == 0 else [R(rng.uniform(-1, 1)) for _ in range(6)]
+        sc = neuro_scalars(e)
+        en2, st2, mood2 = list(en), list(st), list(mood)
+        en2[4], en2[3] = R(en[4] * sc[2]), R(en[3] * sc[3])
+        st2[2], st2[1] = R(st[2] * sc[0]), R(st[1] * sc[1])
+        for k, d in enumerate(neuro_mood(e)):
+            mood2 = mood_nudge(mood2, k, d)
+        m.row("brain_adjusted", "B", vd(e) + vt(en + st + mood), vt(en2 + st2 + mood2))
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11951,7 +12047,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("sociology", sociology_rows),
            ("physiology", physiology_rows),
            ("microbiology", microbiology_rows),
-           ("atomic_time", atomic_time_rows)]
+           ("atomic_time", atomic_time_rows),
+           ("neuroscience", neuroscience_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

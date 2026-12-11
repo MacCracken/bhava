@@ -636,12 +636,16 @@ timed loop, as 2.1.0's is. The hour of the day is one exact `rem_euclid` (`_bhv6
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `neuroscience/mood_from_brain` | 9.84 | — | — |
-| `neuroscience/stress_from_brain` | 3.01 | — | — |
-| `neuroscience/energy_from_brain` | 3.91 | — | — |
-| `neuroscience/flow_from_brain` | 3.04 | — | — |
-| `neuroscience/apply_brain_state` | 22.5 | — | — |
-| `neuroscience/brain_adjusted` | 46.4 | — | — |
+| `neuroscience/mood_from_brain` | 9.84 | 81 | — |
+| `neuroscience/stress_from_brain` | 3.01 | 22 | — |
+| `neuroscience/energy_from_brain` | 3.91 | 34 | — |
+| `neuroscience/flow_from_brain` | 3.04 | 21 | — |
+| `neuroscience/apply_brain_state` | 22.5 | not carried | — |
+| `neuroscience/brain_adjusted` | 46.4 | 241 | — |
+
+*M10 part 7 (2026-12-11), `tests/neuroscience.bcyr`, the minimum of five runs, x86_64 ELF, on mastishk 2.0.2's
+default brain's effect. `apply_brain_state`, deprecated in 2.1.0, is not carried: its bench is attributed to ADR 009
+row 29. `brain_adjusted` copies three states and nudges six dimensions through `bhv_mood_vector_nudge`.*
 
 ## Cyrius-only (no Rust twin)
 

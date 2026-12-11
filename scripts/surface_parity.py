@@ -49,7 +49,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
           "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage",
           "compat", "psychology", "sociology", "physiology", "microbiology",
-          "atomic_time"]
+          "atomic_time", "neuroscience"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -363,6 +363,7 @@ NOT_CARRIED = {
     ("mood/history", "MoodHistoryRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/memory", "EmotionalMemoryBankRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("environment", "apply_environment"): "ADR 009 row 29 (D15): deprecated in 2.1.0; environment_adjusted is ported",
+    ("neuroscience", "apply_brain_state"): "ADR 009 row 29 (D15): deprecated in 2.1.0; brain_adjusted is ported",
     ("actr", "ActivationStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("belief", "BeliefSystemRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("storage", "open_in_memory"): "ADR 009 row 23 (ADR 013: a test's store is a scratch file)",

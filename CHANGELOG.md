@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 7, the neuroscience bridge** (2026-12-11) — `src/neuroscience.cyr`, the bundle
+  `[lib.neuroscience]` (`dist/bhava-neuroscience.cyr`, feature `neuroscience`): 2.1.0's eight functions from mastishk
+  2.0.2's `MskBrainMoodEffect` to bhava's mood, stress, energy, flow, growth, regulation and salience,
+  `bhv_mood_from_brain` to `bhv_brain_adjusted`, bhava's binary64 arithmetic narrowed once as 2.1.0 narrows it. The
+  deprecated `apply_brain_state` is not carried (ADR 009 row 29): its two tests, its doc example and its bench are
+  attributed there. 11,206 rows (338,582 in all). 20 unit tests and 7 doc examples (1,479 ported, 8 attributed), and
+  five bench twins: 81, 22, 34, 21 and 241 ns, against 2.1.0's 9.84, 3.01, 3.91, 3.04 and 46.4. Its f64 twin compiles
+  in `gen_f64.py --build` and its suite's passes. The class F (3) measurement of mastishk 1.3.0's binary32 effects
+  against 2.0.2's (ADR 009 row 24) is part 7b's.
 - **port: M10 part 6, the atomic_time bridge** (2026-12-11) — `src/atomic_time.cyr`, the bundle `[lib.atomic_time]`
   (`dist/bhava-atomic_time.cyr`, feature `atomic_time`): 2.1.0's eleven functions from tanmatra 2.1.0's time contexts
   to bhava's time-dependent modules, `bhv_simulation_seconds` to `bhv_delta_hours`, binary64 throughout, and JSON both
