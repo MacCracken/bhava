@@ -1,0 +1,240 @@
+# eq.cyr — 2.1.0's eq.rs (M5 part 6): how well an agent deals with emotion, its own and others', as a score for each
+# of the four branches of Mayer & Salovey (1997). The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+# EqBranch and EqLevel are src/eq_shared.cyr's.
+
+# Rust's EqProfile (eq.rs:29): the four scores, each a Normalized01 (0 to 1; give it what bhv_normalized01_new
+# returns), in EqBranch's order, which the JSON codecs read as an array.
+struct BhvEqProfile {
+    perception: f32;
+    facilitation: f32;
+    understanding: f32;
+    management: f32;
+}
+
+# The fields' names in their order, NUL-separated.
+#must_use
+fn _bhv_eq_profile_names(): i64 {
+    return "perception\0facilitation\0understanding\0management\0";
+}
+
+# Rust's `EqProfile::with_scores(perception, facilitation, understanding, management)` (eq.rs:60): each clamped to
+# [0, 1], one that is not finite 0.0. Returns 0.
+fn bhv_eq_profile_with_scores(out: *BhvEqProfile, perception: f32, facilitation: f32, understanding: f32,
+    management: f32): i64 {
+    out.perception = bhv_normalized01_new(perception);
+    out.facilitation = bhv_normalized01_new(facilitation);
+    out.understanding = bhv_normalized01_new(understanding);
+    out.management = bhv_normalized01_new(management);
+    return 0;
+}
+
+# Rust's `EqProfile::default()` (eq.rs:40): 0.5 each. Returns 0.
+fn bhv_eq_profile_default(out: *BhvEqProfile): i64 {
+    var half: f32 = f32_from(0.5);
+    return bhv_eq_profile_with_scores(out, half, half, half, half);
+}
+
+# Rust's `EqProfile::new()` (eq.rs:54): the default. Returns 0.
+fn bhv_eq_profile_new(out: *BhvEqProfile): i64 {
+    return bhv_eq_profile_default(out);
+}
+
+# Rust's `eq.get(branch)` (eq.rs:92); 0.0 for a value that is no branch. Returns the bits.
+#must_use
+fn bhv_eq_profile_get(e: *BhvEqProfile, branch): i64 {  # f32
+    if (branch < 0 || branch >= BHV_EQ_BRANCH_COUNT) { return f32_from(0.0); }
+    var f: *f32 = e;
+    var x: f32 = f[branch];
+    return x;
+}
+
+# Rust's `eq.set(branch, value)` (eq.rs:103): the value clamped to [0, 1], one that is not finite 0.0; a value that is
+# no branch changes nothing. Returns 0.
+fn bhv_eq_profile_set(e: *BhvEqProfile, branch, value: f32): i64 {
+    if (branch < 0 || branch >= BHV_EQ_BRANCH_COUNT) { return 0; }
+    var f: *f32 = e;
+    f[branch] = bhv_normalized01_new(value);
+    return 0;
+}
+
+# Rust's `eq.overall()` (eq.rs:81): the branches weighed 0.15, 0.20, 0.30 and 0.35, the higher ones more. Returns the
+# bits.
+#must_use
+fn bhv_eq_profile_overall(e: *BhvEqProfile): i64 {  # f32
+    var p: f32 = e.perception;
+    var f: f32 = e.facilitation;
+    var u: f32 = e.understanding;
+    var m: f32 = e.management;
+    var r: f32 = p * f32_from(0.15) + f * f32_from(0.2) + u * f32_from(0.3) + m * f32_from(0.35);
+    return r;
+}
+
+# The step of x on 0.2, 0.4, 0.6 and 0.8, each reached at its value: 0 below the first (and for a NaN) to 4.
+#must_use
+fn _bhv_eq_step(x: f32): i64 {
+    if (x >= f32_from(0.8)) { return 4; }
+    if (x >= f32_from(0.6)) { return 3; }
+    if (x >= f32_from(0.4)) { return 2; }
+    if (x >= f32_from(0.2)) { return 1; }
+    return 0;
+}
+
+# Rust's `eq.level()` (eq.rs:115): the overall score's BHV_EQ_LEVEL_*, Low from 0.2, Average from 0.4, High from 0.6,
+# Exceptional from 0.8.
+#must_use
+fn bhv_eq_profile_level(e: *BhvEqProfile): i64 {
+    var v: f32 = bhv_eq_profile_overall(e);
+    return BHV_EQ_LEVEL_MINIMAL + _bhv_eq_step(v);
+}
+
+# Rust's `eq.perception_bonus()` (eq.rs:133): how well it notices micro-expressions, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_perception_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.perception;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.facilitation_bonus()` (eq.rs:142): how much a mood helps it think, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_facilitation_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.facilitation;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.management_bonus()` (eq.rs:151): how well its regulation works, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_management_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.stress_recovery_bonus()` (eq.rs:160): how fast its stress goes, 0.8 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_stress_recovery_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = f32_from(0.8) + x * f32_from(0.7);
+    return r;
+}
+
+# Rust's `eq.contagion_resistance()` (eq.rs:169): how little others' emotions reach it, 0 to 0.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_contagion_resistance(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = x * f32_from(0.5);
+    return r;
+}
+
+# Rust's `eq.appraisal_bonus()` (eq.rs:178): how finely it reads events, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_appraisal_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.understanding;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# `to_score(v)` (eq.rs:260) as a Normalized01: v from [-1, 1] to [0, 1]. Returns the bits.
+#must_use
+fn _bhv_eq_score(v: f32): i64 {  # f32
+    var one: f32 = f32_from(1.0);
+    var x: f32 = (v + one) / f32_from(2.0);
+    var c: f32 = _bhv_clamp(x, f32_from(0.0), one);
+    var r: f32 = bhv_normalized01_new(c);
+    return r;
+}
+
+# Rust's `eq_from_personality(&profile)` (eq.rs:248) into *out: perception from empathy and curiosity; facilitation from
+# creativity and confidence; understanding from empathy, patience and pedagogy; management from patience, confidence and
+# formality; each the mean of its traits. Returns 0.
+fn bhv_eq_from_personality(out: *BhvEqProfile, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("eq_from_personality", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[7];
+    var v: f32[7];
+    ks[0] = BHV_TRAIT_KIND_EMPATHY;
+    ks[1] = BHV_TRAIT_KIND_CURIOSITY;
+    ks[2] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[3] = BHV_TRAIT_KIND_CONFIDENCE;
+    ks[4] = BHV_TRAIT_KIND_PATIENCE;
+    ks[5] = BHV_TRAIT_KIND_PEDAGOGY;
+    ks[6] = BHV_TRAIT_KIND_FORMALITY;
+    _bhv_profile_norms(p, &ks, 7, &v);
+    var empathy: f32 = v[0];
+    var curiosity: f32 = v[1];
+    var creativity: f32 = v[2];
+    var confidence: f32 = v[3];
+    var patience: f32 = v[4];
+    var pedagogy: f32 = v[5];
+    var formality: f32 = v[6];
+    var two: f32 = f32_from(2.0);
+    var three: f32 = f32_from(3.0);
+    out.perception = _bhv_eq_score((empathy + curiosity) / two);
+    out.facilitation = _bhv_eq_score((creativity + confidence) / two);
+    out.understanding = _bhv_eq_score((empathy + patience + pedagogy) / three);
+    out.management = _bhv_eq_score((patience + confidence + formality) / three);
+    return 0;
+}
+
+# What compose_eq_prompt calls a branch's score of that step (eq.rs:285-290), as a C string.
+#must_use
+fn _bhv_eq_label(step): i64 {
+    match step {
+        4 => { return "exceptional"; }
+        3 => { return "strong"; }
+        2 => { return "moderate"; }
+        1 => { return "developing"; }
+        _ => { return "limited"; }
+    }
+    return "limited";
+}
+
+# Rust's `compose_eq_prompt(&eq)` (eq.rs:273), appended to builder sb as far as its capacity allows: a heading, the
+# overall level and score (`- Overall EQ: high (72%)`), and a line for each branch (`- perception: strong`). Returns the
+# whole length.
+fn bhv_compose_eq_prompt(sb, e: *BhvEqProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_eq_prompt", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var v: f32 = bhv_eq_profile_overall(e);
+    var w = _bhv_sb_cstr(sb, "## Emotional Intelligence\n\n- Overall EQ: ");
+    w = w + bhv_eq_level_display(sb, bhv_eq_profile_level(e));
+    w = w + _bhv_sb_fit(sb, " (", 2);
+    w = w + _bhv_text_fixed(sb, v * f32_from(100.0), 0);
+    w = w + _bhv_sb_fit(sb, "%)\n", 3);
+    var k = 0;
+    while (k < BHV_EQ_BRANCH_COUNT) {
+        var x: f32 = bhv_eq_profile_get(e, k);
+        w = w + _bhv_sb_fit(sb, "- ", 2);
+        w = w + bhv_eq_branch_display(sb, k);
+        w = w + _bhv_sb_fit(sb, ": ", 2);
+        w = w + _bhv_sb_cstr(sb, _bhv_eq_label(_bhv_eq_step(x)));
+        w = w + _bhv_sb_byte(sb, 10);
+        k = k + 1;
+    }
+    return w;
+}
+
+# Rust's `serde_json::to_string(&eq)`: the four scores by name. Returns the whole length.
+fn bhv_eq_profile_to_json(sb, e: *BhvEqProfile): i64 {
+    var f: *f32 = e;
+    return _bhv_jw_fields(sb, f, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
+}
+
+# Rust's `serde_json::from_str::<EqProfile>(text)`: every field required, each read as Normalized01 reads one
+# (clamped to [0, 1], past binary32's range 0). Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_eq_profile_from_json(text, len, out: *BhvEqProfile): Result {
+    var x: f32[4];
+    var r, v = _bhv_fields_from_json(text, len, &x, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
+    if (is_ok(r) == 0) { return Err(v); }
+    var p: f32 = x[0];
+    var f: f32 = x[1];
+    var u: f32 = x[2];
+    var m: f32 = x[3];
+    return Ok(bhv_eq_profile_with_scores(out, p, f, u, m));
+}

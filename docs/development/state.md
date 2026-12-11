@@ -48,8 +48,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M5 part 2: `stress`, `regulation` (`stress_shared.cyr`, `regulation_shared.cyr`) | done 2026-12-10 |
 | M5 part 3: `growth`, `rhythm` | done 2026-12-10 |
 | M5 part 4: `microexpr`, `affective` | done 2026-12-10 |
-| M5 part 5: `proximity`, `reasoning` (`proximity_shared.cyr`, `reasoning_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M5's last two modules, `eq` and `display_rules`; M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M5 part 5: `proximity`, `reasoning` (`proximity_shared.cyr`, `reasoning_shared.cyr`) | done 2026-12-10 |
+| M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10, uncommitted at this writing |
+| M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -792,12 +793,20 @@ cosines change none of the 2,366, so 2.1.0's rhythms already gave these bits.
 glibc 2.44's `logf` puts one of `snapshot_granularity`'s 320 rows 1 ulp off the reference, and none of the metrics' 240.
 Kuppens' inertia and the entropy are held to their closed forms (plan §6.2).
 
-**M5 part 5 is done (2026-12-10, uncommitted at this writing):** `proximity` and `reasoning`. 247,032 rows (proximity
+**M5 part 5 is done (2026-12-10):** `proximity` and `reasoning`. 247,032 rows (proximity
 3,966, reasoning 1,436); 704 Rust tests ported, none waiting; 15 of M5's 19 bench twins. A `ProximityHit` the system
 gives borrows its rule's tag and trigger (ADR 009 row 3), so evaluating allocates nothing. glibc 2.44's `expf` changes
 none of the 3,512 class-C proximity rows. `_bhv_jr_mood_trigger`, the trigger's node reader, is split out of its
-document reader. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M5 part 6, `eq` and
-`display_rules` (a data enum: ADR 009 row 6), which ends M5.
+document reader.
+
+**M5 is done (2026-12-10; part 6 uncommitted at this writing):** `eq` and `display_rules`. 252,040 rows (eq 2,570,
+display_rules 2,438); 750 Rust tests ported, none waiting; all 232 of M5's tests and 19 of its bench twins.
+`DisplayRule` is the last data enum (ADR 009 row 6). `_bhv_mood_distance` (mood.cyr) is the one distance behind
+`suppression_gap`, the affective metrics' variability and `cultural_distortion`. The by-hand sweeps due at a milestone's
+end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check --all` (493 lines of
+163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a; from M5 on the
+golden grids hold most thresholds with their neighbours. **Still open for the maintainer:** ADR 009 row 39 and ADR 015.
+Next: M6 (plan §7).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

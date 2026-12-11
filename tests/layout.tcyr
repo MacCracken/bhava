@@ -52,6 +52,10 @@ include "src/proximity_shared.cyr"
 include "src/proximity.cyr"
 include "src/reasoning_shared.cyr"
 include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1448,6 +1452,46 @@ fn main(): i64 {
     var v64_3: f32 = f32_from(3.5);
     p64.distance = v64_3;
     assert_eq(_bhv_proximity_place_at(m64, 3), m64 + 3 * sizeof(BhvProximityPlace), "BhvProximityPlace record 3");
+    # BhvEqProfile
+    assert_eq(sizeof(BhvEqProfile), 4 * sizeof(f32), "sizeof(BhvEqProfile)");
+    var m65 = alloc(sizeof(BhvEqProfile) + 8);
+    var p65: *BhvEqProfile = _bhv_eq_profile_at(m65, 0);
+    var v65_1: f32 = f32_from(1.5);
+    p65.perception = v65_1;
+    var v65_2: f32 = f32_from(2.5);
+    p65.facilitation = v65_2;
+    var v65_3: f32 = f32_from(3.5);
+    p65.understanding = v65_3;
+    var v65_4: f32 = f32_from(4.5);
+    p65.management = v65_4;
+    assert_eq(_bhv_eq_profile_at(m65, 3), m65 + 3 * sizeof(BhvEqProfile), "BhvEqProfile record 3");
+    # BhvDisplayRule
+    assert_eq(sizeof(BhvDisplayRule), 24 + sizeof(f32), "sizeof(BhvDisplayRule)");
+    var m66 = alloc(sizeof(BhvDisplayRule) + 8);
+    var p66: *BhvDisplayRule = _bhv_display_rule_at(m66, 0);
+    p66.kind = 91;
+    p66.target = 92;
+    p66.replacement = 93;
+    var v66_4: f32 = f32_from(4.5);
+    p66.amount = v66_4;
+    assert_eq(_bhv_display_rule_at(m66, 3), m66 + 3 * sizeof(BhvDisplayRule), "BhvDisplayRule record 3");
+    # BhvCulturalContext
+    assert_eq(sizeof(BhvCulturalContext), 16 + sizeof(BhvArray), "sizeof(BhvCulturalContext)");
+    var m67 = alloc(sizeof(BhvCulturalContext) + 8);
+    var p67: *BhvCulturalContext = _bhv_cultural_context_at(m67, 0);
+    p67.name = 91;
+    p67.name_len = 92;
+    p67.rules.data = 93;
+    p67.rules.len = 94;
+    p67.rules.cap = 95;
+    p67.rules.stride = 96;
+    var q67_rules: *BhvArray = _bhv_cultural_context_rules_at(m67);
+    assert_eq(q67_rules.data, 93, "BhvCulturalContext.rules.data through the helper");
+    assert_eq(q67_rules.len, 94, "BhvCulturalContext.rules.len through the helper");
+    assert_eq(q67_rules.cap, 95, "BhvCulturalContext.rules.cap through the helper");
+    assert_eq(q67_rules.stride, 96, "BhvCulturalContext.rules.stride through the helper");
+    assert_eq(_bhv_cultural_context_at(m67, 3), m67 + 3 * sizeof(BhvCulturalContext),
+      "BhvCulturalContext record 3");
     return assert_summary();
 }
 

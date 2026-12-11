@@ -1,0 +1,44 @@
+# display_rules_shared.cyr — the precision-free part of 2.1.0's display_rules.rs (M5 part 6): which kinds of DisplayRule
+# there are and what each holds. Shared by both precision tiers, never transformed (ADR 012 Decision 5); DisplayRule and
+# CulturalContext are src/display_rules.cyr's.
+
+# The variants of Rust's DisplayRule (display_rules.rs:26, `#[non_exhaustive]`), in declaration order (ADR 009 row 6).
+# Append-only.
+enum BhvDisplayRuleKind {
+    BHV_DISPLAY_RULE_AMPLIFY = 0;
+    BHV_DISPLAY_RULE_DE_AMPLIFY = 1;
+    BHV_DISPLAY_RULE_MASK = 2;
+    BHV_DISPLAY_RULE_NEUTRALIZE = 3;
+    BHV_DISPLAY_RULE_QUALIFY = 4;
+}
+
+# The number of DisplayRule's variants.
+const BHV_DISPLAY_RULE_COUNT = 5;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_display_rule_names(): i64 {
+    return "Amplify\0DeAmplify\0Mask\0Neutralize\0Qualify\0";
+}
+
+# The names of variant k's fields, NUL-separated in their order, its emotions and then its number; none for Neutralize
+# and for no member.
+#must_use
+fn _bhv_display_rule_fields(k): i64 {
+    match k {
+        BHV_DISPLAY_RULE_AMPLIFY => { return "target\0factor\0"; }
+        BHV_DISPLAY_RULE_DE_AMPLIFY => { return "target\0factor\0"; }
+        BHV_DISPLAY_RULE_MASK => { return "source\0replacement\0replacement_intensity\0"; }
+        BHV_DISPLAY_RULE_QUALIFY => { return "qualifier\0intensity\0"; }
+        _ => { return "\0"; }
+    }
+    return "\0";
+}
+
+# How many emotions variant k holds: 2 for Mask, none for Neutralize and for no member, 1 for the others.
+#must_use
+fn _bhv_display_rule_emotions(k): i64 {
+    if (k < 0 || k >= BHV_DISPLAY_RULE_COUNT || k == BHV_DISPLAY_RULE_NEUTRALIZE) { return 0; }
+    if (k == BHV_DISPLAY_RULE_MASK) { return 2; }
+    return 1;
+}

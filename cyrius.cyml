@@ -154,6 +154,10 @@ modules = [
     "src/proximity.cyr",
     "src/reasoning_shared.cyr",
     "src/reasoning.cyr",
+    "src/eq_shared.cyr",
+    "src/eq.cyr",
+    "src/display_rules_shared.cyr",
+    "src/display_rules.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

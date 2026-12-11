@@ -265,18 +265,7 @@ fn bhv_regulated_mood_regulate(m: *BhvRegulatedMood, strategy: *BhvRegulationStr
 # summed from 0.0 in Emotion::ALL's order. Returns the bits.
 #must_use
 fn bhv_regulated_mood_suppression_gap(m: *BhvRegulatedMood): i64 {  # f32
-    var a: *f32 = _bhv_regulated_mood_felt_at(m);
-    var b: *f32 = _bhv_regulated_mood_expressed_at(m);
-    var sum: f32 = f32_from(0.0);
-    var k = 0;
-    while (k < BHV_EMOTION_COUNT) {
-        var x: f32 = a[k];
-        var y: f32 = b[k];
-        var d: f32 = x - y;
-        sum = sum + d * d;
-        k = k + 1;
-    }
-    var r: f32 = _bhv_sqrt(sum);
+    var r: f32 = _bhv_mood_distance(_bhv_regulated_mood_felt_at(m), _bhv_regulated_mood_expressed_at(m));
     return r;
 }
 

@@ -681,3 +681,37 @@ fn _bhv_proximity_system_rules_at(p): *BhvArray {
 fn _bhv_proximity_place_at(base, i): *BhvProximityPlace {
     return base + i * sizeof(BhvProximityPlace);
 }
+
+# BhvEqProfile: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEqProfile array at base.
+#must_use
+#pure
+fn _bhv_eq_profile_at(base, i): *BhvEqProfile {
+    return base + i * sizeof(BhvEqProfile);
+}
+
+# BhvDisplayRule: 28 bytes in the f32 tier.
+
+# The address of record i of a strided BhvDisplayRule array at base.
+#must_use
+#pure
+fn _bhv_display_rule_at(base, i): *BhvDisplayRule {
+    return base + i * sizeof(BhvDisplayRule);
+}
+
+# BhvCulturalContext: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvCulturalContext array at base.
+#must_use
+#pure
+fn _bhv_cultural_context_at(base, i): *BhvCulturalContext {
+    return base + i * sizeof(BhvCulturalContext);
+}
+
+# The address of `rules` (BhvArray) in the BhvCulturalContext at p.
+#must_use
+#pure
+fn _bhv_cultural_context_rules_at(p): *BhvArray {
+    return p + 16;
+}

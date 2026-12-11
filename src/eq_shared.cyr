@@ -1,0 +1,119 @@
+# eq_shared.cyr — the precision-free part of 2.1.0's eq.rs (M5 part 6): EqBranch, the four branches of emotional
+# intelligence (Mayer & Salovey 1997), and EqLevel. Shared by both precision tiers, never transformed (ADR 012 Decision
+# 5); EqProfile is src/eq.cyr's.
+
+# ── EqBranch ──
+
+# Rust's EqBranch (eq.rs:186, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvEqBranch {
+    BHV_EQ_BRANCH_PERCEPTION = 0;
+    BHV_EQ_BRANCH_FACILITATION = 1;
+    BHV_EQ_BRANCH_UNDERSTANDING = 2;
+    BHV_EQ_BRANCH_MANAGEMENT = 3;
+}
+
+# The number of EqBranch's variants.
+const BHV_EQ_BRANCH_COUNT = 4;
+
+# EqBranch's variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_eq_branch_names(): i64 {
+    return "Perception\0Facilitation\0Understanding\0Management\0";
+}
+
+# Rust's Display of an EqBranch (eq.rs:207) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_eq_branch_str(x): i64 {
+    match x {
+        BHV_EQ_BRANCH_PERCEPTION => { return "perception"; }
+        BHV_EQ_BRANCH_FACILITATION => { return "facilitation"; }
+        BHV_EQ_BRANCH_UNDERSTANDING => { return "understanding"; }
+        BHV_EQ_BRANCH_MANAGEMENT => { return "management"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an EqBranch to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_branch_display(sb, x): i64 {
+    var s = bhv_eq_branch_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_eq_branch_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_branch_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_eq_branch_names(), BHV_EQ_BRANCH_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EqBranch>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_eq_branch_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_eq_branch_names(), BHV_EQ_BRANCH_COUNT);
+}
+
+# ── EqLevel ──
+
+# Rust's EqLevel (eq.rs:217, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvEqLevel {
+    BHV_EQ_LEVEL_MINIMAL = 0;
+    BHV_EQ_LEVEL_LOW = 1;
+    BHV_EQ_LEVEL_AVERAGE = 2;
+    BHV_EQ_LEVEL_HIGH = 3;
+    BHV_EQ_LEVEL_EXCEPTIONAL = 4;
+}
+
+# The number of EqLevel's variants.
+const BHV_EQ_LEVEL_COUNT = 5;
+
+# EqLevel's variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_eq_level_names(): i64 {
+    return "Minimal\0Low\0Average\0High\0Exceptional\0";
+}
+
+# Rust's Display of an EqLevel (eq.rs:230) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_eq_level_str(x): i64 {
+    match x {
+        BHV_EQ_LEVEL_MINIMAL => { return "minimal"; }
+        BHV_EQ_LEVEL_LOW => { return "low"; }
+        BHV_EQ_LEVEL_AVERAGE => { return "average"; }
+        BHV_EQ_LEVEL_HIGH => { return "high"; }
+        BHV_EQ_LEVEL_EXCEPTIONAL => { return "exceptional"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an EqLevel to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_level_display(sb, x): i64 {
+    var s = bhv_eq_level_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_eq_level_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_level_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_eq_level_names(), BHV_EQ_LEVEL_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EqLevel>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_eq_level_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_eq_level_names(), BHV_EQ_LEVEL_COUNT);
+}

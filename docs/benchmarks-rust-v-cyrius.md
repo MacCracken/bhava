@@ -390,15 +390,21 @@ and 54% of the four: the ultradian sine's argument is a Unix time's phase, whose
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `eq/overall` | 0.63 | — | — |
-| `eq/compose_prompt` | 246 | — | — |
+| `eq/overall` | 0.63 | 9 | — |
+| `eq/compose_prompt` | 246 | 710 | — |
+
+*M5 part 6 (2026-12-10), `tests/eq.bcyr`, the minimum of seven runs, x86_64 ELF: the prompt goes into a rewound caller
+builder where 2.1.0 allocates a String.*
 
 ## display_rules (2)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `display_rules/apply_professional` | 19.5 | — | — |
-| `display_rules/apply_celebration` | 19.9 | — | — |
+| `display_rules/apply_professional` | 19.5 | 145 | — |
+| `display_rules/apply_celebration` | 19.9 | 141 | — |
+
+*M5 part 6 (2026-12-10), `tests/display_rules.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the
+regulated mood, which criterion's routine owns.*
 
 ## microexpr (1)
 

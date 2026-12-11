@@ -7210,6 +7210,286 @@ def reasoning_rows():
     return m
 
 
+# ── eq (M5 part 6) ──
+
+EQ_BRANCHES = ("Perception", "Facilitation", "Understanding", "Management")
+EQ_LEVELS = ("Minimal", "Low", "Average", "High", "Exceptional")
+
+
+def fixed32(x, prec):
+    """Rust's `{:.prec}` of a binary32."""
+    return "NaN" if x != x else text_ref.fixed(float(x), prec, 32)
+
+
+def eq_overall(s):
+    """`overall()` (eq.rs:81): the four scores by 0.15, 0.20, 0.30 and 0.35, summed left to right."""
+    R, L = T32.rnd, lit32
+    v = R(s[0] * L("0.15"))
+    for x, w in zip(s[1:], ("0.20", "0.30", "0.35")):
+        v = R(v + R(x * L(w)))
+    return v
+
+
+def eq_level(x):
+    """`level()`'s classifier (eq.rs:115) of the overall score, as EqLevel's index."""
+    return next((4 - k for k, th in enumerate(("0.8", "0.6", "0.4", "0.2")) if x >= lit32(th)), 0)
+
+
+def eq_prompt(s, names):
+    """`compose_eq_prompt(&eq)` (eq.rs:273)."""
+    v = eq_overall(s)
+    out = f"## Emotional Intelligence\n\n- Overall EQ: {names[eq_level(v)]} ({fixed32(T32.rnd(v * 100.0), 0)}%)\n"
+    labels = ("limited", "developing", "moderate", "strong", "exceptional")
+    return out + "".join(f"- {b.lower()}: {labels[eq_level(x)]}\n" for b, x in zip(EQ_BRANCHES, s))
+
+
+def eq_rows():
+    """tests/golden/eq.tsv. A profile's tokens: its four scores. Class B: `readers`, the overall score, its level and the six
+    bonuses, with each threshold reached by one score and by the overall, and its neighbours; `eq_from_personality` over the
+    seven traits it reads. Class A: EqBranch and EqLevel; `with_scores`, `set` and `get`; the prompt, every byte; the
+    JSON both ways, each score read as Normalized01 reads one."""
+    m = g.Module("eq")
+    rng = Rng(SEED + 3600)
+    R, L = T32.rnd, lit32
+    for name, want in (("EqBranch", EQ_BRANCHES), ("EqLevel", EQ_LEVELS)):
+        vs = transcribed_variants("eq", name, want)
+        disp = display_table("eq", name)
+        for i, v in enumerate(vs):
+            m.row(name + "::to_string", "A", [g.i(i)], [g.s(disp[v])])
+            m.row(name + "::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+            for j in range(len(vs)):
+                m.row(name + "::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+        for d in unit_docs(vs):
+            try:
+                out = [g.e(name, vs[json_unit(json_doc(d), vs)])]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(name + "::from_json", "A", [g.sb(d)], out)
+    levels = display_table("eq", "EqLevel")
+    levels = [levels[v] for v in EQ_LEVELS]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def n01(v):
+        return [newtype_new(x, 0.0, 1.0) for x in v]
+    xs = list(T32.specials()) + edge32("0.2", "0.4", "0.6", "0.8", "1.0")
+    m.row("EqProfile::default", "A", [], vt([0.5] * 4))
+    sets = [[0.5] * 4, [1.0] * 4, [0.0] * 4, [L("0.9"), L("0.7"), L("0.8"), L("0.6")], [L("0.8"), L("0.6"), L("0.7"), L("0.9")]]
+    for n, x in enumerate(xs):
+        v = [xs[(n * 7 + 3) % len(xs)], R(rng.uniform(-0.5, 1.5)), xs[(n * 11 + 5) % len(xs)], R(rng.uniform(0, 1))]
+        v[n % 4] = x
+        m.row("EqProfile::with_scores", "A", vt(v), vt(n01(v)))
+        sets.append(n01(v))
+        for b in range(4):
+            s = list(sets[n % len(sets)])
+            s[b] = newtype_new(x, 0.0, 1.0)
+            m.row("EqProfile::set", "A", vt(sets[n % len(sets)]) + [g.i(b), T32.tok(x)], vt(s) + [T32.tok(s[b])])
+    for th in ("0.2", "0.4", "0.6", "0.8"):
+        for x in near32(L(th), 8):
+            sets += [[x] * 4] + [[x if j == k else 0.5 for j in range(4)] for k in range(4)]
+        for d in near32(L(th), 4):
+            sets.append(n01([0.0, 0.0, 0.0, div32(d, L("0.35"))]) if float(th) < 0.35 else n01([1.0, 1.0, 1.0, div32(R(d - L("0.65")), L("0.35"))]))
+    sets += [[R(rng.uniform(0, 1)) for _ in range(4)] for _ in range(300)]
+    for s in sets:
+        v, mg = eq_overall(s), s[3]
+        m.row("EqProfile::readers", "B", vt(s), [T32.tok(v), g.i(eq_level(v))] + vt(
+            [R(0.5 + s[0]), R(0.5 + s[1]), R(0.5 + mg), R(L("0.8") + R(mg * L("0.7"))), R(mg * 0.5), R(0.5 + s[2])]))
+        m.row("compose_eq_prompt", "A", vt(s), [g.s(eq_prompt(s, levels))])
+    tr = [[k] * 7 for k in range(5)] + [[4 if j == k else 2 for j in range(7)] for k in range(7)]
+    tr += [[0 if j == k else 2 for j in range(7)] for k in range(7)] + [[rng.int(0, 4) for _ in range(7)] for _ in range(400)]
+    for lv in tr:
+        e, cu, cr, co, pa, pe, fo = (trait_level_numeric(x) / 2.0 for x in lv)
+
+        def score(v):
+            return newtype_new(rclamp(R(R(v + 1.0) / 2.0), 0.0, 1.0), 0.0, 1.0)
+        out = [score(R(R(e + cu) / 2.0)), score(R(R(cr + co) / 2.0)), score(R(R(R(e + pa) + pe) / 3.0)),
+               score(R(R(R(pa + co) + fo) / 3.0))]
+        m.row("eq_from_personality", "B", [g.i(x) for x in lv], vt(out))
+    fields = [b.lower() for b in EQ_BRANCHES]
+
+    def doc(v):
+        return "{" + ",".join(f'"{f}":' + json_ref.f32_text(T32.bits(x)) for f, x in zip(fields, v)) + "}"
+    docs = []
+    for s in sets[::7]:
+        m.row("EqProfile::to_json", "A", vt(s), [g.s(doc(s))])
+        docs.append(doc(s))
+    d0 = doc([0.5, 0.25, 0.75, 1.0])
+    docs += [d0.replace("0.25", x) for x in ("7.5", "-1", "1e39", "-0.0", "null", '"1"')]
+    docs += [d0.replace('"facilitation":0.25,', ""), d0.replace("{", '{"x":[],', 1), "[1,2,-3,0.4]", "[1,2,3]", "{}", "null", ""]
+    for d in docs:
+        try:
+            out = vt(n01([json_f32(x) for x in json_struct_value(json_doc(d.encode()), fields)]))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("EqProfile::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── display_rules (M5 part 6) ──
+
+# DisplayRule (display_rules.rs:26): each variant and its fields, transcribed; the last is an f32, the others Emotions.
+DISPLAY_RULES = (("Amplify", ("target", "factor")), ("DeAmplify", ("target", "factor")),
+                 ("Mask", ("source", "replacement", "replacement_intensity")), ("Neutralize", ()),
+                 ("Qualify", ("qualifier", "intensity")))
+# The five preset contexts (display_rules.rs:194-281): (name, its rules as (variant, emotions, number)).
+DISPLAY_PRESETS = (
+    ("professional", (("DeAmplify", ("Frustration",), "0.3"), ("DeAmplify", ("Arousal",), "0.5"), ("Qualify", ("Trust",), "0.1"))),
+    ("formal", (("DeAmplify", ("Joy",), "0.6"), ("DeAmplify", ("Arousal",), "0.3"), ("DeAmplify", ("Frustration",), "0.2"))),
+    ("celebration", (("Amplify", ("Joy",), "1.5"), ("Amplify", ("Arousal",), "1.3"), ("Amplify", ("Trust",), "1.2"))),
+    ("mourning", (("Mask", ("Joy", "Trust"), "0.1"), ("DeAmplify", ("Arousal",), "0.3"))),
+    ("adversarial", (("Mask", ("Trust", "Dominance"), "0.4"), ("DeAmplify", ("Joy",), "0.4"), ("Amplify", ("Dominance",), "1.5"))),
+)
+
+
+def rule_apply(v, r):
+    """`apply_single_rule(&mut expressed, &rule)` (display_rules.rs:125), r = (variant, its emotions, its number)."""
+    k, es, x = r
+    if k == 3:
+        for e in range(6):
+            v = mood_set(v, e, 0.0)
+        return v
+    if not math.isfinite(x):
+        return v
+    if k == 0:
+        return mood_set(v, es[0], T32.rnd(v[es[0]] * rmax(x, 0.0)))
+    if k == 1:
+        return mood_set(v, es[0], T32.rnd(v[es[0]] * rclamp(x, 0.0, 1.0)))
+    if k == 2:
+        return mood_set(mood_set(v, es[0], 0.0), es[1], rclamp(x, -1.0, 1.0))
+    return mood_nudge(v, es[0], x)
+
+
+def rule_text(r, disp):
+    """DisplayRule's Display (display_rules.rs:45)."""
+    k, es, x = r
+    n = [disp[e] for e in es]
+    return (f"amplify {n[0]} \u00d7{fixed32(x, 1)}" if k == 0 else f"de-amplify {n[0]} \u00d7{fixed32(x, 1)}" if k == 1
+            else f"mask {n[0]} \u2192 {n[1]}" if k == 2 else "neutralize" if k == 3 else f"qualify with {n[0]} ({fixed32(x, 2)})")
+
+
+def rule_json(r, emos):
+    name, fields = DISPLAY_RULES[r[0]]
+    if not fields:
+        return f'"{name}"'
+    vals = [f'"{emos[e]}"' for e in r[1]] + [json_ref.f32_text(T32.bits(r[2]))]
+    return f'{{"{name}":{{' + ",".join(f'"{f}":{v}' for f, v in zip(fields, vals)) + "}}"
+
+
+def json_rule_value(v, emos):
+    """serde's reading of a DisplayRule, as json_strat_value's: Neutralize a unit variant, the others structs."""
+    names = [n for n, _ in DISPLAY_RULES]
+    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+        if json_unit(v, names) != 3:
+            raise JsonRefused("a struct variant without its fields")
+        return 3, (), 0.0
+    if not (isinstance(v, dict) and len(v) == 1):
+        raise JsonRefused("not one variant")
+    name, val = next(iter(v.items()))
+    if name not in names or name == "Neutralize":
+        raise JsonRefused("an unknown variant, or a unit variant with a payload")
+    k = names.index(name)
+    fs = json_struct_value(val, list(DISPLAY_RULES[k][1]))
+    return k, tuple(json_unit(x, emos) for x in fs[:-1]), json_f32(fs[-1])
+
+
+def rule_toks(r):
+    """A rule's tokens: its index `i:`, its two emotions `i:` or `n:`, its number."""
+    es = list(r[1]) + [None] * (2 - len(r[1]))
+    return [g.i(r[0])] + [g.NONE if e is None else g.i(e) for e in es] + [T32.tok(r[2])]
+
+
+def display_rules_rows():
+    """tests/golden/display_rules.tsv. A rule's tokens: rule_toks'. Class T: `apply_display_rules`, a context's rules on a
+    shown mood of any kind, the mood after each rule. Class B: `cultural_distortion`. Class A: DisplayRule's text, JSON and
+    `==`; CulturalContext's text and JSON; the five presets."""
+    m = g.Module("display_rules")
+    rng = Rng(SEED + 3700)
+    R = T32.rnd
+    emos = enum_variants("mood/types", "Emotion")
+    disp = display_table("mood/types", "Emotion")
+    disp = [disp[e] for e in emos]
+    if enum_variants("display_rules", "DisplayRule") != [n for n, _ in DISPLAY_RULES]:
+        raise SystemExit("gen: display_rules: DisplayRule's variants are not the transcribed ones")
+    xs = list(T32.specials()) + edge32("1.0", "0.1") + [R(x) for x in (0.3, 1.5, 10.0, -5.0, 0.25, 0.35, 0.125, 0.375, 1e10)]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def draw(wild):
+        k = rng.int(0, 4)
+        es = tuple(rng.int(0, 5) for _ in DISPLAY_RULES[k][1][:-1])
+        x = xs[rng.int(0, len(xs) - 1)] if wild else R(rng.uniform(-0.5, 2))
+        return k, es, x if k != 3 else 0.0
+    rules = [draw(True) for _ in range(260)] + [draw(False) for _ in range(200)] + [(3, (), 0.0)]
+    for n, r in enumerate(rules):
+        m.row("DisplayRule::to_string", "A", rule_toks(r), [g.s(rule_text(r, disp))])
+        m.row("DisplayRule::to_json", "A", rule_toks(r), [g.s(rule_json(r, emos))])
+        q = r if n % 3 == 0 else rules[(n * 7) % len(rules)] if n % 3 == 1 else (r[0], r[1], xs[n % len(xs)] if r[0] != 3 else 0.0)
+        m.row("DisplayRule::eq", "A", rule_toks(r) + rule_toks(q), [g.b(r[0] == q[0] and r[1] == q[1] and r[2] == q[2])])
+    moods = mood_vectors(rng, 60)
+    for n in range(300):
+        v, rs_ = moods[(n * 3) % len(moods)], [draw(n % 2 == 0) for _ in range(rng.int(1, 8))]
+        ins, out, cur = vt(v), [], v
+        for r in rs_:
+            cur = rule_apply(cur, r)
+            ins += rule_toks(r)
+            out += vt(cur)
+        m.row("apply_display_rules", "T", ins, out)
+        m.row("cultural_distortion", "B", vt(v) + vt(cur), [T32.tok(suppression_gap(v, cur))])
+    for n, v in enumerate(moods):
+        w = moods[(n * 5 + 1) % len(moods)]
+        m.row("cultural_distortion", "B", vt(v) + vt(w), [T32.tok(suppression_gap(v, w))])
+
+    def ctx(name, rs_):
+        return '{"name":' + json_ref.serde_string(name) + ',"rules":[' + ",".join(rule_json(r, emos) for r in rs_) + "]}"
+    names = [n for n, _ in DISPLAY_RULES]
+    presets = []
+    for i, (name, rs_) in enumerate(DISPLAY_PRESETS):
+        rs_ = [(names.index(k), tuple(emos.index(e) for e in es), lit32(x)) for k, es, x in rs_]
+        presets.append((name, rs_))
+        m.row("preset", "A", [g.i(i)], [g.s(ctx(name, rs_)), g.s(f"{name} ({len(rs_)} rules)")])
+        for v in moods[::9]:
+            cur = v
+            for r in rs_:
+                cur = rule_apply(cur, r)
+            m.row("preset::apply", "T", [g.i(i)] + vt(v), vt(cur))
+    lossy = text_ref.from_utf8_lossy
+    for n in range(60):
+        name = [b"custom", b"", "f\u00eate \"x\"".encode(), b"\xffn"][n % 4]
+        rs_ = [draw(n % 2 == 0) for _ in range(n % 13)]
+        m.row("CulturalContext::to_json", "A", [g.sb(name)] + [x for r in rs_ for x in rule_toks(r)],
+              [g.s(ctx(lossy(name), rs_)), g.s(f"{lossy(name)} ({len(rs_)} rules)")])
+
+    def read(fn, d, f):
+        try:
+            out = f(json_doc(d.encode()))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row(fn, "A", [g.s(d)], out)
+    mk, am = '{"Mask":{"source":"Joy","replacement":"Trust","replacement_intensity":0.5}}', '{"Amplify":{"target":"Joy","factor":1.5}}'
+    docs = [rule_json(r, emos) for r in rules[::9]] + [
+        mk, am, '{"Neutralize":null}', '{"Neutralize":{}}', '"Mask"', '{"Mask":null}', '"neutralize"', '{"Mask":["Joy","Trust",0.5]}',
+        '{"Mask":["Joy","Trust"]}', mk.replace("Trust", "trust"), mk.replace('"source":"Joy",', ""), mk.replace("0.5", "null"),
+        mk.replace("0.5", "1e39"), mk.replace('"Trust"', '{"Trust":null}'), am.replace("Amplify", "DeAmplify"),
+        am.replace("Amplify", "Qualify"), am.replace("factor", "x"), '{"Qualify":{"qualifier":"Trust","intensity":0.1}}',
+        '{"Amplify":["Joy",2]}', '{"Amplify":{},"Mask":{}}', '{"Other":{}}', "{}", "[]", "null", "1", ""]
+    for d in docs:
+        read("DisplayRule::from_json", d, lambda v: rule_toks(json_rule_value(v, emos)))
+
+    def vc(v):
+        name, rs_ = json_struct_value(v, ["name", "rules"])
+        if not isinstance(name, str) or not isinstance(rs_, list):
+            raise JsonRefused("a field of another type")
+        return [g.s(ctx(name, [json_rule_value(x, emos) for x in rs_]))]
+    c0 = ctx(*presets[3])
+    for d in [ctx(*x) for x in presets] + [ctx(f"c{n}", [draw(False) for _ in range(n)]) for n in range(20)] + [
+            c0.replace('"mourning"', "null"), c0.replace("Mask", "mask"), c0.replace('"rules"', '"r"'), c0.replace("{", '{"x":1,', 1),
+            '["n",[]]', '["n"]', '{"name":"n","rules":null}', '{"name":"n","rules":["Neutralize",1]}', "{}", "null", ""]:
+        read("CulturalContext::from_json", d, vc)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -7614,7 +7894,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
            ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows),
            ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
-           ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows)]
+           ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows),
+           ("eq", eq_rows), ("display_rules", display_rules_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

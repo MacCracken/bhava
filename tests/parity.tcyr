@@ -103,6 +103,10 @@ include "src/proximity_shared.cyr"
 include "src/proximity.cyr"
 include "src/reasoning_shared.cyr"
 include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -5241,6 +5245,257 @@ fn _par_reasoning(fp, fl): i64 {
     return res;
 }
 
+# ── eq and display_rules rows (M5 part 6) ──
+
+# EqBranch's and EqLevel's rows. 1, 0 for another function, -1 for a token it can't read.
+fn _par_eq_enums(fp, fl): i64 {
+    var sb = _par_tx();
+    var k = _par_in(0);
+    if (_par_eq(fp, fl, "EqBranch::to_string") == 1) { return _par_got_sb(sb, bhv_eq_branch_display(sb, k)); }
+    if (_par_eq(fp, fl, "EqBranch::to_json") == 1) { return _par_got_sb(sb, bhv_eq_branch_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "EqLevel::to_string") == 1) { return _par_got_sb(sb, bhv_eq_level_display(sb, k)); }
+    if (_par_eq(fp, fl, "EqLevel::to_json") == 1) { return _par_got_sb(sb, bhv_eq_level_to_json(sb, k)); }
+    if (_par_eq(fp, fl, "EqBranch::eq") == 1) {
+        _par_got_i(bhv_eq_branch_eq(k, _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EqLevel::eq") == 1) {
+        _par_got_i(bhv_eq_level_eq(k, _par_in(1)));
+        return 1;
+    }
+    var branch = _par_eq(fp, fl, "EqBranch::from_json");
+    if (branch + _par_eq(fp, fl, "EqLevel::from_json") == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (branch == 1) {
+        var t1, v1 = bhv_eq_branch_from_json(text, strlen(text));
+        return _par_unit_read(t1, v1, "EqBranch", _bhv_eq_branch_names(), BHV_EQ_BRANCH_COUNT);
+    }
+    var t2, v2 = bhv_eq_level_from_json(text, strlen(text));
+    return _par_unit_read(t2, v2, "EqLevel", _bhv_eq_level_names(), BHV_EQ_LEVEL_COUNT);
+}
+
+# The current row of `eq`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_eq_rows(fp, fl): i64 {
+    var sb = _par_tx();
+    var e: BhvEqProfile;
+    var f: *f32 = &e;
+    var r = _par_eq_enums(fp, fl);
+    if (r != 0) { return r; }
+    if (_par_eq(fp, fl, "EqProfile::default") == 1) {
+        bhv_eq_profile_new(&e);
+        return _par_got_floats(f, 4);
+    }
+    if (_par_eq(fp, fl, "EqProfile::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t, v = bhv_eq_profile_from_json(text, strlen(text), &e);
+        if (is_ok(t) == 1) { return _par_got_floats(f, 4); }
+        _par_got_err(v);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "eq_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_EMPATHY, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, _par_in(1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CREATIVITY, _par_in(2));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(3));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(4));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PEDAGOGY, _par_in(5));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_FORMALITY, _par_in(6));
+        bhv_eq_from_personality(&e, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_floats(f, 4);
+    }
+    if (_par_in_n < 4) { return 0; }
+    if (_par_eq(fp, fl, "EqProfile::with_scores") == 1) {
+        var a: f32 = _par_in(0);
+        var b: f32 = _par_in(1);
+        var c: f32 = _par_in(2);
+        var d: f32 = _par_in(3);
+        bhv_eq_profile_with_scores(&e, a, b, c, d);
+        return _par_got_floats(f, 4);
+    }
+    _par_floats_in(0, f, 4);
+    if (_par_eq(fp, fl, "EqProfile::set") == 1) {
+        var x: f32 = _par_in(5);
+        bhv_eq_profile_set(&e, _par_in(4), x);
+        _par_got_floats(f, 4);
+        x = bhv_eq_profile_get(&e, _par_in(4));
+        _par_got_g(x);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EqProfile::to_json") == 1) { return _par_got_sb(sb, bhv_eq_profile_to_json(sb, &e)); }
+    if (_par_eq(fp, fl, "compose_eq_prompt") == 1) { return _par_got_sb(sb, bhv_compose_eq_prompt(sb, &e)); }
+    if (_par_eq(fp, fl, "EqProfile::readers") == 1) {
+        var v0: f32 = bhv_eq_profile_overall(&e);
+        _par_got_g(v0);
+        _par_got_i(bhv_eq_profile_level(&e));
+        v0 = bhv_eq_profile_perception_bonus(&e);
+        _par_got_g(v0);
+        v0 = bhv_eq_profile_facilitation_bonus(&e);
+        _par_got_g(v0);
+        v0 = bhv_eq_profile_management_bonus(&e);
+        _par_got_g(v0);
+        v0 = bhv_eq_profile_stress_recovery_bonus(&e);
+        _par_got_g(v0);
+        v0 = bhv_eq_profile_contagion_resistance(&e);
+        _par_got_g(v0);
+        v0 = bhv_eq_profile_appraisal_bonus(&e);
+        _par_got_g(v0);
+        return 1;
+    }
+    return 0;
+}
+
+# Reads a rule's four tokens from token k on into *r, through its constructor. Returns k + 4.
+fn _par_rule_in(k, r: *BhvDisplayRule): i64 {
+    var x: f32 = _par_in(k + 3);
+    var kind = _par_in(k);
+    var t = _par_in(k + 1);
+    bhv_display_rule_neutralize(r);
+    if (kind == BHV_DISPLAY_RULE_AMPLIFY) { bhv_display_rule_amplify(r, t, x); }
+    if (kind == BHV_DISPLAY_RULE_DE_AMPLIFY) { bhv_display_rule_de_amplify(r, t, x); }
+    if (kind == BHV_DISPLAY_RULE_MASK) { bhv_display_rule_mask(r, t, _par_in(k + 2), x); }
+    if (kind == BHV_DISPLAY_RULE_QUALIFY) { bhv_display_rule_qualify(r, t, x); }
+    return k + 4;
+}
+
+# Appends a rule's four tokens. Returns 1.
+fn _par_got_rule(r: *BhvDisplayRule): i64 {
+    var x: f32 = r.amount;
+    _par_got_i(r.kind);
+    if (r.target < 0) {
+        _par_got_none();
+    } else {
+        _par_got_i(r.target);
+    }
+    if (r.replacement < 0) {
+        _par_got_none();
+    } else {
+        _par_got_i(r.replacement);
+    }
+    _par_got_g(x);
+    return 1;
+}
+
+# Appends the context's JSON and its text, through a clone, and drops both. Returns 1, or -1.
+fn _par_got_context(c: *BhvCulturalContext): i64 {
+    var hdr[24];
+    var buf[512];
+    var sb = _par_tx();
+    var d: BhvCulturalContext;
+    if (bhv_cultural_context_clone(&d, c) != BHV_ERR_NONE) { return 0 - 1; }
+    bhv_cultural_context_drop(c);
+    _par_got_sb(sb, bhv_cultural_context_to_json(sb, &d));
+    var t = bhv_sb_on(&hdr, &buf, 512);
+    var n = bhv_cultural_context_display(t, &d);
+    bhv_cultural_context_drop(&d);
+    var keep = alloc(n + 1);
+    memcpy(keep, &buf, n);
+    _par_got_text(keep, n);
+    return 1;
+}
+
+# Preset context i into *out. Its code, or -1 for no such preset.
+fn _par_preset_context(i, out: *BhvCulturalContext): i64 {
+    if (i == 0) { return bhv_professional_context(out); }
+    if (i == 1) { return bhv_formal_context(out); }
+    if (i == 2) { return bhv_celebration_context(out); }
+    if (i == 3) { return bhv_mourning_context(out); }
+    if (i == 4) { return bhv_adversarial_context(out); }
+    return 0 - 1;
+}
+
+# The current row of `display_rules`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_display_rules(fp, fl): i64 {
+    var sb = _par_tx();
+    var r: BhvDisplayRule;
+    var q: BhvDisplayRule;
+    var c: BhvCulturalContext;
+    var k = 0;
+    if (_par_eq(fp, fl, "DisplayRule::to_string") == 1) {
+        _par_rule_in(0, &r);
+        return _par_got_sb(sb, bhv_display_rule_display(sb, &r));
+    }
+    if (_par_eq(fp, fl, "DisplayRule::to_json") == 1) {
+        _par_rule_in(0, &r);
+        return _par_got_sb(sb, bhv_display_rule_to_json(sb, &r));
+    }
+    if (_par_eq(fp, fl, "DisplayRule::eq") == 1) {
+        _par_rule_in(_par_rule_in(0, &r), &q);
+        _par_got_i(bhv_display_rule_eq(&r, &q));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "preset") == 1) {
+        if (_par_preset_context(_par_in(0), &c) != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_context(&c);
+    }
+    if (_par_eq(fp, fl, "cultural_distortion") == 1) {
+        var a: BhvMoodVector;
+        var b: BhvMoodVector;
+        var fa: *f32 = &a;
+        var fb: *f32 = &b;
+        _par_floats_in(_par_floats_in(0, fa, 6), fb, 6);
+        var d: f32 = bhv_cultural_distortion(&a, &b);
+        _par_got_g(d);
+        return 1;
+    }
+    var once = _par_eq(fp, fl, "preset::apply");
+    if (once + _par_eq(fp, fl, "apply_display_rules") == 1) {
+        var st: BhvEmotionalState;
+        var m: BhvRegulatedMood;
+        bhv_emotional_state_new(&st);
+        if (bhv_regulated_mood_from_state(&m, &st) != BHV_ERR_NONE) { return 0 - 1; }
+        var shown: *f32 = _bhv_regulated_mood_expressed_at(&m);
+        k = _par_floats_in(once, shown, 6);
+        if (once == 1) {
+            if (_par_preset_context(_par_in(0), &c) != BHV_ERR_NONE) { return 0 - 1; }
+            bhv_apply_display_rules(&m, &c);
+            bhv_cultural_context_drop(&c);
+            _par_got_floats(shown, 6);
+        }
+        while (once == 0 && k < _par_in_n) {
+            k = _par_rule_in(k, &r);
+            if (bhv_cultural_context_new(&c, "one", 3) != BHV_ERR_NONE) { return 0 - 1; }
+            if (bhv_cultural_context_add_rule(&c, &r) != BHV_ERR_NONE) { return 0 - 1; }
+            bhv_apply_display_rules(&m, &c);
+            bhv_cultural_context_drop(&c);
+            _par_got_floats(shown, 6);
+        }
+        return bhv_regulated_mood_drop(&m) + 1;
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "CulturalContext::to_json") == 1) {
+        if (bhv_cultural_context_new(&c, text, strlen(text)) != BHV_ERR_NONE) { return 0 - 1; }
+        k = 1;
+        while (k < _par_in_n) {
+            k = _par_rule_in(k, &r);
+            if (bhv_cultural_context_add_rule(&c, &r) != BHV_ERR_NONE) { return 0 - 1; }
+        }
+        return _par_got_context(&c);
+    }
+    if (_par_eq(fp, fl, "DisplayRule::from_json") == 1) {
+        var t1, v1 = bhv_display_rule_from_json(text, strlen(text), &r);
+        if (is_ok(t1) == 1) { return _par_got_rule(&r); }
+        _par_got_err(v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "CulturalContext::from_json") == 1) {
+        var t2, v2 = bhv_cultural_context_from_json(text, strlen(text), &c);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        var w = bhv_cultural_context_to_json(sb, &c);
+        bhv_cultural_context_drop(&c);
+        return _par_got_sb(sb, w);
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -5283,6 +5538,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "affective") == 1) { return _par_affective(fp, fl); }
     if (_par_eq(mp, ml, "proximity") == 1) { return _par_proximity(fp, fl); }
     if (_par_eq(mp, ml, "reasoning") == 1) { return _par_reasoning(fp, fl); }
+    if (_par_eq(mp, ml, "eq") == 1) { return _par_eq_rows(fp, fl); }
+    if (_par_eq(mp, ml, "display_rules") == 1) { return _par_display_rules(fp, fl); }
     return 0;
 }
 

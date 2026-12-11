@@ -238,6 +238,26 @@ fn bhv_mood_vector_from_json(text, len, out: *BhvMoodVector): Result {
     return Ok(0);
 }
 
+# The Euclidean distance between two moods as 2.1.0 writes it three times (`mood_distance`, affective.rs:99,
+# `suppression_gap`, regulation.rs:115, and `cultural_distortion`, display_rules.rs:177): the squares of the differences
+# summed from 0.0 in Emotion::ALL's order, then the root. Returns the bits.
+#must_use
+fn _bhv_mood_distance(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var sum: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        var d: f32 = x - y;
+        sum = sum + d * d;
+        k = k + 1;
+    }
+    var r: f32 = _bhv_sqrt(sum);
+    return r;
+}
+
 # ── MoodTrigger (mood/triggers.rs; M3 part 2) ──
 #
 # A trigger owns its name (an owned String, src/owned.cyr) and its responses, a record array of BhvMoodResponse; the

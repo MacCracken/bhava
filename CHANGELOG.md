@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 6, eq and display_rules; M5 done** (2026-12-10) — `src/eq_shared.cyr`: `BHV_EQ_BRANCH_*`,
+  `BHV_EQ_LEVEL_*`. `src/eq.cyr`: `BhvEqProfile` (`with_scores`, `get`, `set`, `overall`, `level`, the six bonuses),
+  `bhv_eq_from_personality` and `bhv_compose_eq_prompt`. `src/display_rules_shared.cyr`: `BHV_DISPLAY_RULE_*`.
+  `src/display_rules.cyr`: `BhvDisplayRule`, a kind plus fields with a constructor for each variant (ADR 009 row 6),
+  `BhvCulturalContext`, `bhv_apply_display_rules`, `bhv_cultural_distortion` and the five preset contexts. Display and
+  JSON both ways for every type. 5,008 rows (252,040 in all); 46 unit tests (750 ported); the fuzz harness runs each
+  input as scores and as display rules and guards 67 readers; 4 bench twins. The distance between two moods, which
+  2.1.0 writes three times, is one helper, `_bhv_mood_distance`. M5's 232 tests, 19 benches and twelve modules are all
+  ported. Fixed in the tests: `tests/appraisal.tcyr` (M5 part 1) gave a builder's 24-byte header a local of 3 bytes,
+  which wrote over its stack and passed by luck; the same slip in the parity harness crashed it on aarch64.
 - **port: M5 part 5, proximity and reasoning** (2026-12-10) — `src/proximity_shared.cyr`: `BHV_FALLOFF_*`.
   `src/proximity.cyr`: `bhv_falloff_intensity`, `BhvProximityRule`, `BhvProximityHit` and `BhvProximitySystem`
   (`add_rule`, which takes the rule over, `evaluate`, `evaluate_many`, `remove_location`); the hits borrow their rules'

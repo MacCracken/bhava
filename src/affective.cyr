@@ -77,25 +77,6 @@ fn bhv_snapshot_granularity(m: *BhvMoodVector): i64 {  # f32
     return entropy;
 }
 
-# `mood_distance(a, b)` (affective.rs:99): the squares of the differences summed from 0.0, then the root. Returns the
-# bits.
-#must_use
-fn _bhv_affective_distance(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
-    var fa: *f32 = a;
-    var fb: *f32 = b;
-    var sum: f32 = f32_from(0.0);
-    var k = 0;
-    while (k < BHV_EMOTION_COUNT) {
-        var x: f32 = fa[k];
-        var y: f32 = fb[k];
-        var d: f32 = x - y;
-        sum = sum + d * d;
-        k = k + 1;
-    }
-    var r: f32 = _bhv_sqrt(sum);
-    return r;
-}
-
 # The mood of history h's snapshot i, the oldest 0.
 #must_use
 fn _bhv_affective_mood(h: *BhvMoodHistory, i): *BhvMoodVector {
@@ -210,7 +191,7 @@ fn bhv_compute_affective_metrics(out: *BhvAffectiveMetrics, h: *BhvMoodHistory):
         cs = cs + c;
         gs = gs + g;
         if (i > 0) {
-            var d: f32 = _bhv_affective_distance(last, m);
+            var d: f32 = _bhv_mood_distance(last, m);
             ds = ds + d;
         }
         last = m;

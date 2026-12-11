@@ -1,0 +1,235 @@
+# bhava — src/eq_shared.cyr and src/eq.cyr: Rust 2.1.0's eq tests, ported (M5 part 6)
+# Stdlib auto-included via cyrius.cyml
+#
+# eq.rs's unit tests. tests/golden/eq.tsv holds every reader and the prompt at each threshold and its neighbours,
+# and the profiles of 419 personalities.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _eq_hdr[3];
+var _eq_buf: u8[1024];
+
+# An empty builder on the suite's buffer.
+fn _eq_sb(): i64 {
+    return bhv_sb_on(&_eq_hdr, &_eq_buf, 1024);
+}
+
+# 1 when |a - b| < f32::EPSILON.
+fn _eq_is(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# A profile of 0.5 each but for branch b, whose score is x.
+fn _eq_with(e: *BhvEqProfile, b, x: f32): i64 {
+    bhv_eq_profile_new(e);
+    return bhv_eq_profile_set(e, b, x);
+}
+
+# rust src/eq.rs: test_default, test_with_scores_clamps, test_overall_weighted, test_overall_zero
+# rust src/eq.rs: test_overall_management_heavy, test_get_set, test_level_exceptional, test_level_minimal
+# rust src/eq.rs: test_level_average, test_branch_all, test_branch_display, test_level_display
+fn scores(): i64 {
+    test_group("eq: test_default, test_with_scores_clamps, test_overall_*, test_get_set, test_level_*, test_branch_*");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var one: f32 = f32_from(1.0);
+    var e: BhvEqProfile;
+    bhv_eq_profile_new(&e);
+    var halves = 0;
+    var k = 0;
+    while (k < BHV_EQ_BRANCH_COUNT) {
+        var x: f32 = bhv_eq_profile_get(&e, k);
+        halves = halves + _eq_is(x, half);
+        k = k + 1;
+    }
+    var lv = bhv_eq_profile_level(&e);
+    assert_eq(halves * 10 + lv, 40 + BHV_EQ_LEVEL_AVERAGE, "new: a half in each of four, average");
+    bhv_eq_profile_with_scores(&e, f32_from(1.5), f32_from(-0.5), f32_from(0.7), f32_from(0.3));
+    var p: f32 = e.perception;
+    var f: f32 = e.facilitation;
+    var u: f32 = e.understanding;
+    assert_eq(_eq_is(p, one) + _eq_is(f, zero) + _eq_is(u, f32_from(0.7)), 3, "scores clamped to 0 and 1");
+    bhv_eq_profile_with_scores(&e, one, one, one, one);
+    var v: f32 = bhv_eq_profile_overall(&e);
+    assert_eq(_eq_is(v, one) * 10 + bhv_eq_profile_level(&e), 10 + BHV_EQ_LEVEL_EXCEPTIONAL, "all 1: exceptional");
+    bhv_eq_profile_with_scores(&e, zero, zero, zero, zero);
+    v = bhv_eq_profile_overall(&e);
+    assert_eq(_eq_is(v, zero) * 10 + bhv_eq_profile_level(&e), 10 + BHV_EQ_LEVEL_MINIMAL, "all 0: minimal");
+    bhv_eq_profile_with_scores(&e, zero, zero, zero, one);
+    var a: f32 = bhv_eq_profile_overall(&e);
+    bhv_eq_profile_with_scores(&e, one, zero, zero, zero);
+    var b: f32 = bhv_eq_profile_overall(&e);
+    assert_eq(a > b, 1, "management weighs more than perception");
+    bhv_eq_profile_new(&e);
+    bhv_eq_profile_set(&e, BHV_EQ_BRANCH_PERCEPTION, f32_from(0.9));
+    bhv_eq_profile_set(&e, BHV_EQ_BRANCH_MANAGEMENT, f32_from(1.5));
+    bhv_eq_profile_set(&e, 4, one);
+    p = bhv_eq_profile_get(&e, BHV_EQ_BRANCH_PERCEPTION);
+    a = bhv_eq_profile_get(&e, BHV_EQ_BRANCH_MANAGEMENT);
+    b = bhv_eq_profile_get(&e, 4);
+    assert_eq(_eq_is(p, f32_from(0.9)) + _eq_is(a, one) + _eq_is(b, zero), 3, "set and get; no fifth branch");
+    var ok = streq(bhv_eq_branch_str(BHV_EQ_BRANCH_PERCEPTION), "perception");
+    ok = ok + streq(bhv_eq_branch_str(BHV_EQ_BRANCH_MANAGEMENT), "management");
+    ok = ok + streq(bhv_eq_level_str(BHV_EQ_LEVEL_EXCEPTIONAL), "exceptional");
+    assert_eq(ok + streq(bhv_eq_level_str(BHV_EQ_LEVEL_MINIMAL), "minimal"), 4, "the branches' and levels' names");
+    return 0;
+}
+
+# rust src/eq.rs: test_perception_bonus_range, test_management_bonus_range, test_stress_recovery_bonus
+# rust src/eq.rs: test_contagion_resistance
+fn bonuses(): i64 {
+    test_group("eq: test_*_bonus_range, test_stress_recovery_bonus, test_contagion_resistance");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var one: f32 = f32_from(1.0);
+    var top: f32 = f32_from(1.5);
+    var lo: BhvEqProfile;
+    var hi: BhvEqProfile;
+    _eq_with(&lo, BHV_EQ_BRANCH_PERCEPTION, zero);
+    _eq_with(&hi, BHV_EQ_BRANCH_PERCEPTION, one);
+    var a: f32 = bhv_eq_profile_perception_bonus(&lo);
+    var b: f32 = bhv_eq_profile_perception_bonus(&hi);
+    assert_eq(_eq_is(a, half) + _eq_is(b, top), 2, "perception: 0.5 to 1.5");
+    _eq_with(&lo, BHV_EQ_BRANCH_MANAGEMENT, zero);
+    _eq_with(&hi, BHV_EQ_BRANCH_MANAGEMENT, one);
+    a = bhv_eq_profile_management_bonus(&lo);
+    b = bhv_eq_profile_management_bonus(&hi);
+    assert_eq(_eq_is(a, half) + _eq_is(b, top), 2, "management: 0.5 to 1.5");
+    a = bhv_eq_profile_stress_recovery_bonus(&lo);
+    b = bhv_eq_profile_stress_recovery_bonus(&hi);
+    assert_eq(_eq_is(a, f32_from(0.8)) + _eq_is(b, top), 2, "recovery: 0.8 to 1.5");
+    a = bhv_eq_profile_contagion_resistance(&lo);
+    b = bhv_eq_profile_contagion_resistance(&hi);
+    assert_eq(_eq_is(a, zero) + _eq_is(b, half), 2, "resistance: 0 to 0.5");
+    return 0;
+}
+
+# Sets three traits of *p, Balanced otherwise, and derives *e from it.
+fn _eq_of(e: *BhvEqProfile, k1, l1, k2, l2, k3, l3): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "p", 1);
+    bhv_personality_profile_set_trait(&p, k1, l1);
+    bhv_personality_profile_set_trait(&p, k2, l2);
+    bhv_personality_profile_set_trait(&p, k3, l3);
+    bhv_eq_from_personality(e, &p);
+    return bhv_personality_profile_drop(&p);
+}
+
+# rust src/eq.rs: test_eq_from_personality_empathetic, test_eq_from_personality_stoic
+# rust src/eq.rs: test_eq_from_personality_balanced, test_compose_prompt, test_serde_profile, test_serde_branch
+# rust src/eq.rs: test_serde_level
+fn personalities(): i64 {
+    test_group("eq: test_eq_from_personality_*, test_compose_prompt, test_serde_*");
+    var e: BhvEqProfile;
+    var top = BHV_TRAIT_LEVEL_HIGHEST;
+    var hi = BHV_TRAIT_LEVEL_HIGH;
+    _eq_of(&e, BHV_TRAIT_KIND_EMPATHY, top, BHV_TRAIT_KIND_PATIENCE, top, BHV_TRAIT_KIND_CURIOSITY, hi);
+    var p: f32 = e.perception;
+    var u: f32 = e.understanding;
+    assert_eq((p > f32_from(0.6)) + (u > f32_from(0.6)), 2, "empathetic: perceives and understands");
+    var low = BHV_TRAIT_LEVEL_LOWEST;
+    _eq_of(&e, BHV_TRAIT_KIND_FORMALITY, top, BHV_TRAIT_KIND_CONFIDENCE, top, BHV_TRAIT_KIND_EMPATHY, low);
+    p = e.perception;
+    var m: f32 = e.management;
+    assert_eq(m > p, 1, "stoic: manages more than it perceives");
+    _eq_of(&e, 0 - 1, top, 0 - 1, top, 0 - 1, top);
+    var near = 0;
+    var k = 0;
+    while (k < BHV_EQ_BRANCH_COUNT) {
+        var x: f32 = bhv_eq_profile_get(&e, k);
+        if (x > f32_from(0.4) && x < f32_from(0.6)) { near = near + 1; }
+        k = k + 1;
+    }
+    assert_eq(near, 4, "balanced: near a half in each");
+    bhv_eq_profile_with_scores(&e, f32_from(0.9), f32_from(0.7), f32_from(0.8), f32_from(0.6));
+    var sb = _eq_sb();
+    var n = bhv_compose_eq_prompt(sb, &e);
+    var want = "## Emotional Intelligence\n\n- Overall EQ: high (72%)\n- perception: exceptional\n";
+    assert_eq(memeq(&_eq_buf, want, strlen(want)) + (n == bhv_sb_len(sb)), 2, "the prompt's first lines");
+    sb = _eq_sb();
+    n = bhv_eq_profile_to_json(sb, &e);
+    var q: BhvEqProfile;
+    var t, v = bhv_eq_profile_from_json(&_eq_buf, n, &q);
+    p = q.perception;
+    m = q.management;
+    var ok = is_ok(t) + _eq_is(p, f32_from(0.9)) + _eq_is(m, f32_from(0.6));
+    assert_eq(ok, 3, "serde: the profile back");
+    sb = _eq_sb();
+    n = bhv_eq_branch_to_json(sb, BHV_EQ_BRANCH_UNDERSTANDING);
+    var t1, v1 = bhv_eq_branch_from_json(&_eq_buf, n);
+    ok = is_ok(t1) + bhv_eq_branch_eq(v1, BHV_EQ_BRANCH_UNDERSTANDING);
+    sb = _eq_sb();
+    n = bhv_eq_level_to_json(sb, BHV_EQ_LEVEL_HIGH);
+    var t2, v2 = bhv_eq_level_from_json(&_eq_buf, n);
+    assert_eq(ok + is_ok(t2) + bhv_eq_level_eq(v2, BHV_EQ_LEVEL_HIGH), 4, "serde: a branch and a level back");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    scores();
+    bonuses();
+    personalities();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

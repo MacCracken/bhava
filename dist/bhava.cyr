@@ -10678,6 +10678,26 @@ fn bhv_mood_vector_from_json(text, len, out: *BhvMoodVector): Result {
     return Ok(0);
 }
 
+# The Euclidean distance between two moods as 2.1.0 writes it three times (`mood_distance`, affective.rs:99,
+# `suppression_gap`, regulation.rs:115, and `cultural_distortion`, display_rules.rs:177): the squares of the differences
+# summed from 0.0 in Emotion::ALL's order, then the root. Returns the bits.
+#must_use
+fn _bhv_mood_distance(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
+    var pa: *f32 = a;
+    var pb: *f32 = b;
+    var sum: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f32 = pa[k];
+        var y: f32 = pb[k];
+        var d: f32 = x - y;
+        sum = sum + d * d;
+        k = k + 1;
+    }
+    var r: f32 = _bhv_sqrt(sum);
+    return r;
+}
+
 # ── MoodTrigger (mood/triggers.rs; M3 part 2) ──
 #
 # A trigger owns its name (an owned String, src/owned.cyr) and its responses, a record array of BhvMoodResponse; the
@@ -19263,18 +19283,7 @@ fn bhv_regulated_mood_regulate(m: *BhvRegulatedMood, strategy: *BhvRegulationStr
 # summed from 0.0 in Emotion::ALL's order. Returns the bits.
 #must_use
 fn bhv_regulated_mood_suppression_gap(m: *BhvRegulatedMood): i64 {  # f32
-    var a: *f32 = _bhv_regulated_mood_felt_at(m);
-    var b: *f32 = _bhv_regulated_mood_expressed_at(m);
-    var sum: f32 = f32_from(0.0);
-    var k = 0;
-    while (k < BHV_EMOTION_COUNT) {
-        var x: f32 = a[k];
-        var y: f32 = b[k];
-        var d: f32 = x - y;
-        sum = sum + d * d;
-        k = k + 1;
-    }
-    var r: f32 = _bhv_sqrt(sum);
+    var r: f32 = _bhv_mood_distance(_bhv_regulated_mood_felt_at(m), _bhv_regulated_mood_expressed_at(m));
     return r;
 }
 
@@ -20404,25 +20413,6 @@ fn bhv_snapshot_granularity(m: *BhvMoodVector): i64 {  # f32
     return entropy;
 }
 
-# `mood_distance(a, b)` (affective.rs:99): the squares of the differences summed from 0.0, then the root. Returns the
-# bits.
-#must_use
-fn _bhv_affective_distance(a: *BhvMoodVector, b: *BhvMoodVector): i64 {  # f32
-    var fa: *f32 = a;
-    var fb: *f32 = b;
-    var sum: f32 = f32_from(0.0);
-    var k = 0;
-    while (k < BHV_EMOTION_COUNT) {
-        var x: f32 = fa[k];
-        var y: f32 = fb[k];
-        var d: f32 = x - y;
-        sum = sum + d * d;
-        k = k + 1;
-    }
-    var r: f32 = _bhv_sqrt(sum);
-    return r;
-}
-
 # The mood of history h's snapshot i, the oldest 0.
 #must_use
 fn _bhv_affective_mood(h: *BhvMoodHistory, i): *BhvMoodVector {
@@ -20537,7 +20527,7 @@ fn bhv_compute_affective_metrics(out: *BhvAffectiveMetrics, h: *BhvMoodHistory):
         cs = cs + c;
         gs = gs + g;
         if (i > 0) {
-            var d: f32 = _bhv_affective_distance(last, m);
+            var d: f32 = _bhv_mood_distance(last, m);
             ds = ds + d;
         }
         last = m;
@@ -21260,6 +21250,855 @@ fn bhv_compose_reasoning_prompt(sb, p: *BhvPersonalityProfile): i64 {
     var w = _bhv_sb_fit(sb, "## Reasoning Style\n\n- ", 22);
     w = w + _bhv_sb_cstr(sb, bhv_strategy_description(bhv_select_reasoning_strategy(p)));
     return w + _bhv_sb_byte(sb, 10);
+}
+
+# --- eq_shared.cyr ---
+
+# eq_shared.cyr — the precision-free part of 2.1.0's eq.rs (M5 part 6): EqBranch, the four branches of emotional
+# intelligence (Mayer & Salovey 1997), and EqLevel. Shared by both precision tiers, never transformed (ADR 012 Decision
+# 5); EqProfile is src/eq.cyr's.
+
+# ── EqBranch ──
+
+# Rust's EqBranch (eq.rs:186, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvEqBranch {
+    BHV_EQ_BRANCH_PERCEPTION = 0;
+    BHV_EQ_BRANCH_FACILITATION = 1;
+    BHV_EQ_BRANCH_UNDERSTANDING = 2;
+    BHV_EQ_BRANCH_MANAGEMENT = 3;
+}
+
+# The number of EqBranch's variants.
+const BHV_EQ_BRANCH_COUNT = 4;
+
+# EqBranch's variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_eq_branch_names(): i64 {
+    return "Perception\0Facilitation\0Understanding\0Management\0";
+}
+
+# Rust's Display of an EqBranch (eq.rs:207) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_eq_branch_str(x): i64 {
+    match x {
+        BHV_EQ_BRANCH_PERCEPTION => { return "perception"; }
+        BHV_EQ_BRANCH_FACILITATION => { return "facilitation"; }
+        BHV_EQ_BRANCH_UNDERSTANDING => { return "understanding"; }
+        BHV_EQ_BRANCH_MANAGEMENT => { return "management"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an EqBranch to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_branch_display(sb, x): i64 {
+    var s = bhv_eq_branch_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_eq_branch_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_branch_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_eq_branch_names(), BHV_EQ_BRANCH_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EqBranch>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_eq_branch_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_eq_branch_names(), BHV_EQ_BRANCH_COUNT);
+}
+
+# ── EqLevel ──
+
+# Rust's EqLevel (eq.rs:217, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvEqLevel {
+    BHV_EQ_LEVEL_MINIMAL = 0;
+    BHV_EQ_LEVEL_LOW = 1;
+    BHV_EQ_LEVEL_AVERAGE = 2;
+    BHV_EQ_LEVEL_HIGH = 3;
+    BHV_EQ_LEVEL_EXCEPTIONAL = 4;
+}
+
+# The number of EqLevel's variants.
+const BHV_EQ_LEVEL_COUNT = 5;
+
+# EqLevel's variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_eq_level_names(): i64 {
+    return "Minimal\0Low\0Average\0High\0Exceptional\0";
+}
+
+# Rust's Display of an EqLevel (eq.rs:230) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_eq_level_str(x): i64 {
+    match x {
+        BHV_EQ_LEVEL_MINIMAL => { return "minimal"; }
+        BHV_EQ_LEVEL_LOW => { return "low"; }
+        BHV_EQ_LEVEL_AVERAGE => { return "average"; }
+        BHV_EQ_LEVEL_HIGH => { return "high"; }
+        BHV_EQ_LEVEL_EXCEPTIONAL => { return "exceptional"; }
+        _ => { return 0; }
+    }
+    return 0;
+}
+
+# Appends Rust's `{}` of an EqLevel to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_level_display(sb, x): i64 {
+    var s = bhv_eq_level_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_eq_level_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_eq_level_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_eq_level_names(), BHV_EQ_LEVEL_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EqLevel>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_eq_level_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_eq_level_names(), BHV_EQ_LEVEL_COUNT);
+}
+
+# --- eq.cyr ---
+
+# eq.cyr — 2.1.0's eq.rs (M5 part 6): how well an agent deals with emotion, its own and others', as a score for each
+# of the four branches of Mayer & Salovey (1997). The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+# EqBranch and EqLevel are src/eq_shared.cyr's.
+
+# Rust's EqProfile (eq.rs:29): the four scores, each a Normalized01 (0 to 1; give it what bhv_normalized01_new
+# returns), in EqBranch's order, which the JSON codecs read as an array.
+struct BhvEqProfile {
+    perception: f32;
+    facilitation: f32;
+    understanding: f32;
+    management: f32;
+}
+
+# The fields' names in their order, NUL-separated.
+#must_use
+fn _bhv_eq_profile_names(): i64 {
+    return "perception\0facilitation\0understanding\0management\0";
+}
+
+# Rust's `EqProfile::with_scores(perception, facilitation, understanding, management)` (eq.rs:60): each clamped to
+# [0, 1], one that is not finite 0.0. Returns 0.
+fn bhv_eq_profile_with_scores(out: *BhvEqProfile, perception: f32, facilitation: f32, understanding: f32,
+    management: f32): i64 {
+    out.perception = bhv_normalized01_new(perception);
+    out.facilitation = bhv_normalized01_new(facilitation);
+    out.understanding = bhv_normalized01_new(understanding);
+    out.management = bhv_normalized01_new(management);
+    return 0;
+}
+
+# Rust's `EqProfile::default()` (eq.rs:40): 0.5 each. Returns 0.
+fn bhv_eq_profile_default(out: *BhvEqProfile): i64 {
+    var half: f32 = f32_from(0.5);
+    return bhv_eq_profile_with_scores(out, half, half, half, half);
+}
+
+# Rust's `EqProfile::new()` (eq.rs:54): the default. Returns 0.
+fn bhv_eq_profile_new(out: *BhvEqProfile): i64 {
+    return bhv_eq_profile_default(out);
+}
+
+# Rust's `eq.get(branch)` (eq.rs:92); 0.0 for a value that is no branch. Returns the bits.
+#must_use
+fn bhv_eq_profile_get(e: *BhvEqProfile, branch): i64 {  # f32
+    if (branch < 0 || branch >= BHV_EQ_BRANCH_COUNT) { return f32_from(0.0); }
+    var f: *f32 = e;
+    var x: f32 = f[branch];
+    return x;
+}
+
+# Rust's `eq.set(branch, value)` (eq.rs:103): the value clamped to [0, 1], one that is not finite 0.0; a value that is
+# no branch changes nothing. Returns 0.
+fn bhv_eq_profile_set(e: *BhvEqProfile, branch, value: f32): i64 {
+    if (branch < 0 || branch >= BHV_EQ_BRANCH_COUNT) { return 0; }
+    var f: *f32 = e;
+    f[branch] = bhv_normalized01_new(value);
+    return 0;
+}
+
+# Rust's `eq.overall()` (eq.rs:81): the branches weighed 0.15, 0.20, 0.30 and 0.35, the higher ones more. Returns the
+# bits.
+#must_use
+fn bhv_eq_profile_overall(e: *BhvEqProfile): i64 {  # f32
+    var p: f32 = e.perception;
+    var f: f32 = e.facilitation;
+    var u: f32 = e.understanding;
+    var m: f32 = e.management;
+    var r: f32 = p * f32_from(0.15) + f * f32_from(0.2) + u * f32_from(0.3) + m * f32_from(0.35);
+    return r;
+}
+
+# The step of x on 0.2, 0.4, 0.6 and 0.8, each reached at its value: 0 below the first (and for a NaN) to 4.
+#must_use
+fn _bhv_eq_step(x: f32): i64 {
+    if (x >= f32_from(0.8)) { return 4; }
+    if (x >= f32_from(0.6)) { return 3; }
+    if (x >= f32_from(0.4)) { return 2; }
+    if (x >= f32_from(0.2)) { return 1; }
+    return 0;
+}
+
+# Rust's `eq.level()` (eq.rs:115): the overall score's BHV_EQ_LEVEL_*, Low from 0.2, Average from 0.4, High from 0.6,
+# Exceptional from 0.8.
+#must_use
+fn bhv_eq_profile_level(e: *BhvEqProfile): i64 {
+    var v: f32 = bhv_eq_profile_overall(e);
+    return BHV_EQ_LEVEL_MINIMAL + _bhv_eq_step(v);
+}
+
+# Rust's `eq.perception_bonus()` (eq.rs:133): how well it notices micro-expressions, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_perception_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.perception;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.facilitation_bonus()` (eq.rs:142): how much a mood helps it think, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_facilitation_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.facilitation;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.management_bonus()` (eq.rs:151): how well its regulation works, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_management_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# Rust's `eq.stress_recovery_bonus()` (eq.rs:160): how fast its stress goes, 0.8 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_stress_recovery_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = f32_from(0.8) + x * f32_from(0.7);
+    return r;
+}
+
+# Rust's `eq.contagion_resistance()` (eq.rs:169): how little others' emotions reach it, 0 to 0.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_contagion_resistance(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.management;
+    var r: f32 = x * f32_from(0.5);
+    return r;
+}
+
+# Rust's `eq.appraisal_bonus()` (eq.rs:178): how finely it reads events, 0.5 to 1.5. Returns the bits.
+#must_use
+fn bhv_eq_profile_appraisal_bonus(e: *BhvEqProfile): i64 {  # f32
+    var x: f32 = e.understanding;
+    var r: f32 = f32_from(0.5) + x;
+    return r;
+}
+
+# `to_score(v)` (eq.rs:260) as a Normalized01: v from [-1, 1] to [0, 1]. Returns the bits.
+#must_use
+fn _bhv_eq_score(v: f32): i64 {  # f32
+    var one: f32 = f32_from(1.0);
+    var x: f32 = (v + one) / f32_from(2.0);
+    var c: f32 = _bhv_clamp(x, f32_from(0.0), one);
+    var r: f32 = bhv_normalized01_new(c);
+    return r;
+}
+
+# Rust's `eq_from_personality(&profile)` (eq.rs:248) into *out: perception from empathy and curiosity; facilitation from
+# creativity and confidence; understanding from empathy, patience and pedagogy; management from patience, confidence and
+# formality; each the mean of its traits. Returns 0.
+fn bhv_eq_from_personality(out: *BhvEqProfile, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("eq_from_personality", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[7];
+    var v: f32[7];
+    ks[0] = BHV_TRAIT_KIND_EMPATHY;
+    ks[1] = BHV_TRAIT_KIND_CURIOSITY;
+    ks[2] = BHV_TRAIT_KIND_CREATIVITY;
+    ks[3] = BHV_TRAIT_KIND_CONFIDENCE;
+    ks[4] = BHV_TRAIT_KIND_PATIENCE;
+    ks[5] = BHV_TRAIT_KIND_PEDAGOGY;
+    ks[6] = BHV_TRAIT_KIND_FORMALITY;
+    _bhv_profile_norms(p, &ks, 7, &v);
+    var empathy: f32 = v[0];
+    var curiosity: f32 = v[1];
+    var creativity: f32 = v[2];
+    var confidence: f32 = v[3];
+    var patience: f32 = v[4];
+    var pedagogy: f32 = v[5];
+    var formality: f32 = v[6];
+    var two: f32 = f32_from(2.0);
+    var three: f32 = f32_from(3.0);
+    out.perception = _bhv_eq_score((empathy + curiosity) / two);
+    out.facilitation = _bhv_eq_score((creativity + confidence) / two);
+    out.understanding = _bhv_eq_score((empathy + patience + pedagogy) / three);
+    out.management = _bhv_eq_score((patience + confidence + formality) / three);
+    return 0;
+}
+
+# What compose_eq_prompt calls a branch's score of that step (eq.rs:285-290), as a C string.
+#must_use
+fn _bhv_eq_label(step): i64 {
+    match step {
+        4 => { return "exceptional"; }
+        3 => { return "strong"; }
+        2 => { return "moderate"; }
+        1 => { return "developing"; }
+        _ => { return "limited"; }
+    }
+    return "limited";
+}
+
+# Rust's `compose_eq_prompt(&eq)` (eq.rs:273), appended to builder sb as far as its capacity allows: a heading, the
+# overall level and score (`- Overall EQ: high (72%)`), and a line for each branch (`- perception: strong`). Returns the
+# whole length.
+fn bhv_compose_eq_prompt(sb, e: *BhvEqProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("compose_eq_prompt", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var v: f32 = bhv_eq_profile_overall(e);
+    var w = _bhv_sb_cstr(sb, "## Emotional Intelligence\n\n- Overall EQ: ");
+    w = w + bhv_eq_level_display(sb, bhv_eq_profile_level(e));
+    w = w + _bhv_sb_fit(sb, " (", 2);
+    w = w + _bhv_text_fixed(sb, v * f32_from(100.0), 0);
+    w = w + _bhv_sb_fit(sb, "%)\n", 3);
+    var k = 0;
+    while (k < BHV_EQ_BRANCH_COUNT) {
+        var x: f32 = bhv_eq_profile_get(e, k);
+        w = w + _bhv_sb_fit(sb, "- ", 2);
+        w = w + bhv_eq_branch_display(sb, k);
+        w = w + _bhv_sb_fit(sb, ": ", 2);
+        w = w + _bhv_sb_cstr(sb, _bhv_eq_label(_bhv_eq_step(x)));
+        w = w + _bhv_sb_byte(sb, 10);
+        k = k + 1;
+    }
+    return w;
+}
+
+# Rust's `serde_json::to_string(&eq)`: the four scores by name. Returns the whole length.
+fn bhv_eq_profile_to_json(sb, e: *BhvEqProfile): i64 {
+    var f: *f32 = e;
+    return _bhv_jw_fields(sb, f, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
+}
+
+# Rust's `serde_json::from_str::<EqProfile>(text)`: every field required, each read as Normalized01 reads one
+# (clamped to [0, 1], past binary32's range 0). Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_eq_profile_from_json(text, len, out: *BhvEqProfile): Result {
+    var x: f32[4];
+    var r, v = _bhv_fields_from_json(text, len, &x, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
+    if (is_ok(r) == 0) { return Err(v); }
+    var p: f32 = x[0];
+    var f: f32 = x[1];
+    var u: f32 = x[2];
+    var m: f32 = x[3];
+    return Ok(bhv_eq_profile_with_scores(out, p, f, u, m));
+}
+
+# --- display_rules_shared.cyr ---
+
+# display_rules_shared.cyr — the precision-free part of 2.1.0's display_rules.rs (M5 part 6): which kinds of DisplayRule
+# there are and what each holds. Shared by both precision tiers, never transformed (ADR 012 Decision 5); DisplayRule and
+# CulturalContext are src/display_rules.cyr's.
+
+# The variants of Rust's DisplayRule (display_rules.rs:26, `#[non_exhaustive]`), in declaration order (ADR 009 row 6).
+# Append-only.
+enum BhvDisplayRuleKind {
+    BHV_DISPLAY_RULE_AMPLIFY = 0;
+    BHV_DISPLAY_RULE_DE_AMPLIFY = 1;
+    BHV_DISPLAY_RULE_MASK = 2;
+    BHV_DISPLAY_RULE_NEUTRALIZE = 3;
+    BHV_DISPLAY_RULE_QUALIFY = 4;
+}
+
+# The number of DisplayRule's variants.
+const BHV_DISPLAY_RULE_COUNT = 5;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_display_rule_names(): i64 {
+    return "Amplify\0DeAmplify\0Mask\0Neutralize\0Qualify\0";
+}
+
+# The names of variant k's fields, NUL-separated in their order, its emotions and then its number; none for Neutralize
+# and for no member.
+#must_use
+fn _bhv_display_rule_fields(k): i64 {
+    match k {
+        BHV_DISPLAY_RULE_AMPLIFY => { return "target\0factor\0"; }
+        BHV_DISPLAY_RULE_DE_AMPLIFY => { return "target\0factor\0"; }
+        BHV_DISPLAY_RULE_MASK => { return "source\0replacement\0replacement_intensity\0"; }
+        BHV_DISPLAY_RULE_QUALIFY => { return "qualifier\0intensity\0"; }
+        _ => { return "\0"; }
+    }
+    return "\0";
+}
+
+# How many emotions variant k holds: 2 for Mask, none for Neutralize and for no member, 1 for the others.
+#must_use
+fn _bhv_display_rule_emotions(k): i64 {
+    if (k < 0 || k >= BHV_DISPLAY_RULE_COUNT || k == BHV_DISPLAY_RULE_NEUTRALIZE) { return 0; }
+    if (k == BHV_DISPLAY_RULE_MASK) { return 2; }
+    return 1;
+}
+
+# --- display_rules.cyr ---
+
+# display_rules.cyr — 2.1.0's display_rules.rs (M5 part 6): what a culture or an occasion lets an agent show of what
+# it feels (Matsumoto 1990). The f32 tier's module; scripts/gen_f64.py writes the f64 twin. The rules' kinds are
+# src/display_rules_shared.cyr's.
+
+# Rust's DisplayRule (display_rules.rs:26), a kind plus fields (ADR 009 row 6): a BHV_DISPLAY_RULE_*; the
+# BHV_EMOTION_* it acts on (Amplify's and DeAmplify's `target`, Mask's `source`, Qualify's `qualifier`; -1 for
+# Neutralize); Mask's `replacement` (-1 for the others); and its number (`factor`, `replacement_intensity` or
+# `intensity`; 0.0 for Neutralize).
+struct BhvDisplayRule {
+    kind: i64;
+    target: i64;
+    replacement: i64;
+    amount: f32;
+}
+
+# Rust's CulturalContext (display_rules.rs:66): its name (an owned text) and its rules, BhvDisplayRule records in the
+# order they apply.
+struct BhvCulturalContext {
+    name: i64;
+    name_len: i64;
+    rules: BhvArray;
+}
+
+# ── DisplayRule ──
+
+# A rule of that kind, emotions and number into *out. Returns 0.
+fn _bhv_display_rule_set(out: *BhvDisplayRule, kind, target, replacement, amount: f32): i64 {
+    out.kind = kind;
+    out.target = target;
+    out.replacement = replacement;
+    out.amount = amount;
+    return 0;
+}
+
+# Rust's `DisplayRule::Amplify { target, factor }`: show an emotion `factor` times as strongly. Returns 0.
+fn bhv_display_rule_amplify(out: *BhvDisplayRule, target, factor: f32): i64 {
+    return _bhv_display_rule_set(out, BHV_DISPLAY_RULE_AMPLIFY, target, 0 - 1, factor);
+}
+
+# Rust's `DisplayRule::DeAmplify { target, factor }`: show only `factor` of an emotion. Returns 0.
+fn bhv_display_rule_de_amplify(out: *BhvDisplayRule, target, factor: f32): i64 {
+    return _bhv_display_rule_set(out, BHV_DISPLAY_RULE_DE_AMPLIFY, target, 0 - 1, factor);
+}
+
+# Rust's `DisplayRule::Mask { source, replacement, replacement_intensity }`: hide one emotion behind another. Returns 0.
+fn bhv_display_rule_mask(out: *BhvDisplayRule, source, replacement, replacement_intensity: f32): i64 {
+    return _bhv_display_rule_set(out, BHV_DISPLAY_RULE_MASK, source, replacement, replacement_intensity);
+}
+
+# Rust's `DisplayRule::Neutralize`: show nothing. Returns 0.
+fn bhv_display_rule_neutralize(out: *BhvDisplayRule): i64 {
+    return _bhv_display_rule_set(out, BHV_DISPLAY_RULE_NEUTRALIZE, 0 - 1, 0 - 1, f32_from(0.0));
+}
+
+# Rust's `DisplayRule::Qualify { qualifier, intensity }`: show a little of a second emotion as well. Returns 0.
+fn bhv_display_rule_qualify(out: *BhvDisplayRule, qualifier, intensity: f32): i64 {
+    return _bhv_display_rule_set(out, BHV_DISPLAY_RULE_QUALIFY, qualifier, 0 - 1, intensity);
+}
+
+# 1 when the rule is one Rust's type can hold: a kind and every emotion of it a member.
+#must_use
+fn _bhv_display_rule_ok(r: *BhvDisplayRule): i64 {
+    if (r.kind < 0 || r.kind >= BHV_DISPLAY_RULE_COUNT) { return 0; }
+    var n = _bhv_display_rule_emotions(r.kind);
+    if (n > 0 && (r.target < 0 || r.target >= BHV_EMOTION_COUNT)) { return 0; }
+    if (n > 1 && (r.replacement < 0 || r.replacement >= BHV_EMOTION_COUNT)) { return 0; }
+    return 1;
+}
+
+# Rust's derived `a == b`: the same kind, emotions and number (f32 `==`: a NaN equals nothing, -0.0 equals 0.0). 1 or 0.
+#must_use
+fn bhv_display_rule_eq(a: *BhvDisplayRule, b: *BhvDisplayRule): i64 {
+    if (a.kind != b.kind) { return 0; }
+    var n = _bhv_display_rule_emotions(a.kind);
+    if (n == 0) { return 1; }
+    if (a.target != b.target) { return 0; }
+    if (n > 1 && a.replacement != b.replacement) { return 0; }
+    var x: f32 = a.amount;
+    var y: f32 = b.amount;
+    if (x == y) { return 1; }
+    return 0;
+}
+
+# Rust's Display of a DisplayRule (display_rules.rs:45), appended to builder sb: `amplify joy ×1.5`, `de-amplify joy
+# ×0.5`, `mask joy → trust`, `neutralize` or `qualify with trust (0.10)`. Returns its length; -1, writing nothing,
+# for a rule Rust's type cannot hold.
+fn bhv_display_rule_display(sb, r: *BhvDisplayRule): i64 {
+    if (_bhv_display_rule_ok(r) == 0) { return 0 - 1; }
+    var x: f32 = r.amount;
+    var w = 0;
+    if (r.kind == BHV_DISPLAY_RULE_NEUTRALIZE) { return _bhv_sb_cstr(sb, "neutralize"); }
+    if (r.kind == BHV_DISPLAY_RULE_MASK) {
+        w = _bhv_sb_cstr(sb, "mask ");
+        w = w + bhv_emotion_display(sb, r.target);
+        w = w + _bhv_sb_cstr(sb, " → ");
+        return w + bhv_emotion_display(sb, r.replacement);
+    }
+    if (r.kind == BHV_DISPLAY_RULE_QUALIFY) {
+        w = _bhv_sb_cstr(sb, "qualify with ");
+        w = w + bhv_emotion_display(sb, r.target);
+        w = w + _bhv_sb_fit(sb, " (", 2);
+        w = w + _bhv_text_fixed(sb, x, 2);
+        return w + _bhv_sb_byte(sb, 41);
+    }
+    if (r.kind == BHV_DISPLAY_RULE_DE_AMPLIFY) { w = _bhv_sb_cstr(sb, "de-"); }
+    w = w + _bhv_sb_cstr(sb, "amplify ");
+    w = w + bhv_emotion_display(sb, r.target);
+    w = w + _bhv_sb_cstr(sb, " ×");
+    return w + _bhv_text_fixed(sb, x, 1);
+}
+
+# Rust's `serde_json::to_string(&r)`, externally tagged: `"Neutralize"`, else
+# `{"Amplify":{"target":"Joy","factor":1.5}}`. Returns its length; -1, writing nothing, for a rule Rust's type
+# cannot hold.
+fn bhv_display_rule_to_json(sb, r: *BhvDisplayRule): i64 {
+    var names = _bhv_display_rule_names();
+    if (_bhv_display_rule_ok(r) == 0) { return 0 - 1; }
+    var n = _bhv_display_rule_emotions(r.kind);
+    if (n == 0) { return _bhv_jw_variant(sb, names, BHV_DISPLAY_RULE_COUNT, r.kind); }
+    var fields = _bhv_display_rule_fields(r.kind);
+    var x: f32 = r.amount;
+    var w = _bhv_sb_byte(sb, 123);
+    w = w + _bhv_jw_key(sb, _bhv_name_at(names, BHV_DISPLAY_RULE_COUNT, r.kind), 1);
+    w = w + _bhv_sb_byte(sb, 123);
+    w = w + _bhv_jw_key(sb, fields, 1);
+    w = w + bhv_emotion_to_json(sb, r.target);
+    if (n > 1) {
+        w = w + _bhv_jw_key(sb, _bhv_name_at(fields, 3, 1), 0);
+        w = w + bhv_emotion_to_json(sb, r.replacement);
+    }
+    w = w + _bhv_jw_key(sb, _bhv_name_at(fields, n + 1, n), 0);
+    w = w + _bhv_jw_num(sb, x);
+    return w + _bhv_sb_fit(sb, "}}", 2);
+}
+
+# A DisplayRule node as serde's derive reads it (ADR 011 Decision 3): Neutralize as `"Neutralize"` or
+# `{"Neutralize":null}`; another variant as the one-member object `{"Name":…}` whose value is its struct, by name or
+# as an array, the number as it is. Into *out: 1, or 0 with *out untouched.
+fn _bhv_jr_display_rule(doc, v, out: *BhvDisplayRule): i64 {
+    var names = _bhv_display_rule_names();
+    var kw[8];
+    var pv[8];
+    var tw[8];
+    var rw[8];
+    var slots[24];
+    var xb: f32[2];
+    if (_bhv_jr_unit(v, names, BHV_DISPLAY_RULE_COUNT, &kw) == 1) {
+        if (load64(&kw) != BHV_DISPLAY_RULE_NEUTRALIZE) { return 0; }
+        return bhv_display_rule_neutralize(out) + 1;
+    }
+    if (_bhv_jr_newtype(v, names, BHV_DISPLAY_RULE_COUNT, &kw, &pv) == 0) { return 0; }
+    var k = load64(&kw);
+    var n = _bhv_display_rule_emotions(k);
+    if (n == 0) { return 0; }
+    if (_bhv_jr_struct(load64(&pv), _bhv_display_rule_fields(k), n + 1, &slots) == 0) { return 0; }
+    var es = _bhv_emotion_names();
+    store64(&rw, 0 - 1);
+    if (_bhv_jr_unit(load64(&slots), es, BHV_EMOTION_COUNT, &tw) == 0) { return 0; }
+    if (n > 1 && _bhv_jr_unit(load64(&slots + 8), es, BHV_EMOTION_COUNT, &rw) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + n * 8), &xb) == 0) { return 0; }
+    var x: f32 = xb[0];
+    return _bhv_display_rule_set(out, k, load64(&tw), load64(&rw), x) + 1;
+}
+
+# Rust's `serde_json::from_str::<DisplayRule>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_display_rule_from_json(text, len, out: *BhvDisplayRule): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_display_rule(&doc, _bhv_json_root(&doc), out) == 0) { e = BHV_ERR_DESERIALIZE; }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── CulturalContext ──
+
+# Rust's `CulturalContext::new(name)` (display_rules.rs:76) into *out: the n bytes at name, no rule. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_cultural_context_new(out: *BhvCulturalContext, name, n): i64 {
+    var nl[8];
+    var q = _bhv_own_text(name, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.name = q;
+    out.name_len = load64(&nl);
+    _bhv_arr_init(_bhv_cultural_context_rules_at(out), sizeof(BhvDisplayRule));
+    return BHV_ERR_NONE;
+}
+
+# Gives back the context's name and rules and leaves both empty, so it can be dropped again. Returns 0.
+fn bhv_cultural_context_drop(c: *BhvCulturalContext): i64 {
+    _bhv_own_free(c.name);
+    c.name = &_bhv_empty_text;
+    c.name_len = 0;
+    return _bhv_arr_drop(_bhv_cultural_context_rules_at(c));
+}
+
+# Rust's derived `c.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_cultural_context_clone(out: *BhvCulturalContext, c: *BhvCulturalContext): i64 {
+    var d: BhvCulturalContext;
+    var a: *BhvArray = _bhv_cultural_context_rules_at(c);
+    var da: *BhvArray = _bhv_cultural_context_rules_at(&d);
+    if (bhv_cultural_context_new(&d, c.name, c.name_len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (_bhv_arr_reserve(da, a.len) != BHV_ERR_NONE) {
+        bhv_cultural_context_drop(&d);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    _bhv_copy_bytes(da.data, a.data, a.len * a.stride);
+    da.len = a.len;
+    _bhv_copy_words(out, &d, sizeof(BhvCulturalContext));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `c.add_rule(rule)` and its builder `c.with_rule(rule)` (display_rules.rs:84, :90): a copy of *r after the
+# others. A rule Rust's type cannot hold is not added. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the context
+# unchanged.
+fn bhv_cultural_context_add_rule(c: *BhvCulturalContext, r: *BhvDisplayRule): i64 {
+    if (_bhv_display_rule_ok(r) == 0) { return BHV_ERR_NONE; }
+    return _bhv_arr_push(_bhv_cultural_context_rules_at(c), r);
+}
+
+# Rust's `c.rule_count()` (display_rules.rs:97).
+#must_use
+fn bhv_cultural_context_rule_count(c: *BhvCulturalContext): i64 {
+    var a: *BhvArray = _bhv_cultural_context_rules_at(c);
+    return a.len;
+}
+
+# Rust's `&c.rules[i]`: its address (0 ≤ i < the count), or 0 for any other i. Valid until the next add_rule or drop.
+#must_use
+fn bhv_cultural_context_rule(c: *BhvCulturalContext, i): *BhvDisplayRule {
+    var a: *BhvArray = _bhv_cultural_context_rules_at(c);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_display_rule_at(a.data, i);
+}
+
+# Rust's Display of a CulturalContext (display_rules.rs:102), appended to builder sb: `formal (3 rules)`. Returns its
+# length.
+fn bhv_cultural_context_display(sb, c: *BhvCulturalContext): i64 {
+    var w = _bhv_sb_fit(sb, c.name, c.name_len);
+    w = w + _bhv_sb_fit(sb, " (", 2);
+    w = w + _bhv_sb_uint(sb, bhv_cultural_context_rule_count(c));
+    return w + _bhv_sb_fit(sb, " rules)", 7);
+}
+
+# Rust's `serde_json::to_string(&c)`: `{"name":"formal","rules":[…]}`. Returns the whole length.
+fn bhv_cultural_context_to_json(sb, c: *BhvCulturalContext): i64 {
+    var w = _bhv_sb_fit(sb, "{\"name\":", 8);
+    w = w + _bhv_jw_str(sb, c.name, c.name_len);
+    w = w + _bhv_sb_fit(sb, ",\"rules\":[", 10);
+    var k = 0;
+    while (k < bhv_cultural_context_rule_count(c)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_display_rule_to_json(sb, bhv_cultural_context_rule(c, k));
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# A CulturalContext node as serde's derive reads it, both fields required, into *out. BHV_ERR_NONE, or an error's code
+# with *out untouched and nothing kept.
+fn _bhv_jr_cultural_context(doc, v, out: *BhvCulturalContext): i64 {
+    var slots[16];
+    var np[8];
+    var nn[8];
+    var c: BhvCulturalContext;
+    if (_bhv_jr_struct(v, "name\0rules\0", 2, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &np, &nn) == 0) { return BHV_ERR_DESERIALIZE; }
+    var rs = load64(&slots + 8);
+    var n = _bhv_jr_len(rs);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    if (bhv_cultural_context_new(&c, load64(&np), load64(&nn)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var a: *BhvArray = _bhv_cultural_context_rules_at(&c);
+    var e = _bhv_arr_reserve(a, n);
+    var k = 0;
+    while (k < n && e == BHV_ERR_NONE) {
+        var at: *BhvDisplayRule = _bhv_display_rule_at(a.data, k);
+        if (_bhv_jr_display_rule(doc, bayan_json_v_arr_get(rs, k), at) == 0) { e = BHV_ERR_DESERIALIZE; }
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_cultural_context_drop(&c);
+        return e;
+    }
+    a.len = n;
+    _bhv_copy_words(out, &c, sizeof(BhvCulturalContext));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<CulturalContext>(text)`. Ok(0) with *out a new context; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_cultural_context_from_json(text, len, out: *BhvCulturalContext): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_cultural_context(&doc, _bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── applying them ──
+
+# `apply_single_rule(&mut expressed, &rule)` (display_rules.rs:125) on the mood shown: Amplify multiplies its target
+# by its factor, or 0 when that is below it; DeAmplify by its factor clamped to [0, 1]; Mask leaves nothing of its
+# source and then sets the replacement to its intensity; Neutralize leaves nothing; Qualify adds its intensity. A
+# number that is not finite changes nothing. Returns 0.
+fn _bhv_display_rule_apply(m: *BhvMoodVector, r: *BhvDisplayRule): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    if (r.kind == BHV_DISPLAY_RULE_NEUTRALIZE) {
+        var k = 0;
+        while (k < BHV_EMOTION_COUNT) {
+            bhv_mood_vector_set(m, k, zero);
+            k = k + 1;
+        }
+        return 0;
+    }
+    var x: f32 = r.amount;
+    if (_bhv_is_finite(x) == 0) { return 0; }
+    var cur: f32 = bhv_mood_vector_get(m, r.target);
+    var by: f32 = x;
+    if (r.kind == BHV_DISPLAY_RULE_AMPLIFY) {
+        by = _bhv_max(x, zero);
+        bhv_mood_vector_set(m, r.target, cur * by);
+    } elif (r.kind == BHV_DISPLAY_RULE_DE_AMPLIFY) {
+        by = _bhv_clamp(x, zero, one);
+        bhv_mood_vector_set(m, r.target, cur * by);
+    } elif (r.kind == BHV_DISPLAY_RULE_MASK) {
+        by = _bhv_clamp(x, -one, one);
+        bhv_mood_vector_set(m, r.target, zero);
+        bhv_mood_vector_set(m, r.replacement, by);
+    } elif (r.kind == BHV_DISPLAY_RULE_QUALIFY) {
+        bhv_mood_vector_nudge(m, r.target, x);
+    }
+    return 0;
+}
+
+# Rust's `apply_display_rules(&mut regulated, &context)` (display_rules.rs:114): the context's rules in order, each
+# on what the one before left of the mood shown; the mood felt stays. Returns 0.
+fn bhv_apply_display_rules(m: *BhvRegulatedMood, c: *BhvCulturalContext): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_display_rules", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var shown: *BhvMoodVector = _bhv_regulated_mood_expressed_at(m);
+    var k = 0;
+    while (k < bhv_cultural_context_rule_count(c)) {
+        _bhv_display_rule_apply(shown, bhv_cultural_context_rule(c, k));
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `cultural_distortion(&original_expressed, &modified_expressed)` (display_rules.rs:177): how far the rules moved
+# what is shown, the distance between the two. Returns the bits.
+#must_use
+fn bhv_cultural_distortion(original: *BhvMoodVector, modified: *BhvMoodVector): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("cultural_distortion", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var r: f32 = _bhv_mood_distance(original, modified);
+    return r;
+}
+
+# ── the presets ──
+
+# A new context of that name with the n rules at rs. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and
+# nothing kept.
+fn _bhv_cultural_context_preset(out: *BhvCulturalContext, name, rs: *BhvDisplayRule, n: i64): i64 {
+    var c: BhvCulturalContext;
+    var e = bhv_cultural_context_new(&c, name, strlen(name));
+    if (e != BHV_ERR_NONE) { return e; }
+    var k = 0;
+    while (k < n && e == BHV_ERR_NONE) {
+        e = bhv_cultural_context_add_rule(&c, _bhv_display_rule_at(rs, k));
+        k = k + 1;
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_cultural_context_drop(&c);
+        return e;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvCulturalContext));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `professional_context()` (display_rules.rs:194) into *out: 0.3 of the frustration, half the arousal, a little
+# trust. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_professional_context(out: *BhvCulturalContext): i64 {
+    var rs: i64[16];
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 0), BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 1), BHV_EMOTION_AROUSAL, f32_from(0.5));
+    bhv_display_rule_qualify(_bhv_display_rule_at(&rs, 2), BHV_EMOTION_TRUST, f32_from(0.1));
+    return _bhv_cultural_context_preset(out, "professional", _bhv_display_rule_at(&rs, 0), 3);
+}
+
+# Rust's `formal_context()` (display_rules.rs:212) into *out: 0.6 of the joy, 0.3 of the arousal, 0.2 of the
+# frustration. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_formal_context(out: *BhvCulturalContext): i64 {
+    var rs: i64[16];
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 0), BHV_EMOTION_JOY, f32_from(0.6));
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 1), BHV_EMOTION_AROUSAL, f32_from(0.3));
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 2), BHV_EMOTION_FRUSTRATION, f32_from(0.2));
+    return _bhv_cultural_context_preset(out, "formal", _bhv_display_rule_at(&rs, 0), 3);
+}
+
+# Rust's `celebration_context()` (display_rules.rs:230) into *out: 1.5 times the joy, 1.3 the arousal, 1.2 the trust.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_celebration_context(out: *BhvCulturalContext): i64 {
+    var rs: i64[16];
+    bhv_display_rule_amplify(_bhv_display_rule_at(&rs, 0), BHV_EMOTION_JOY, f32_from(1.5));
+    bhv_display_rule_amplify(_bhv_display_rule_at(&rs, 1), BHV_EMOTION_AROUSAL, f32_from(1.3));
+    bhv_display_rule_amplify(_bhv_display_rule_at(&rs, 2), BHV_EMOTION_TRUST, f32_from(1.2));
+    return _bhv_cultural_context_preset(out, "celebration", _bhv_display_rule_at(&rs, 0), 3);
+}
+
+# Rust's `mourning_context()` (display_rules.rs:250) into *out: a trust of 0.1 for the joy, or the sadness, and 0.3
+# of the arousal. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_mourning_context(out: *BhvCulturalContext): i64 {
+    var rs: i64[16];
+    bhv_display_rule_mask(_bhv_display_rule_at(&rs, 0), BHV_EMOTION_JOY, BHV_EMOTION_TRUST, f32_from(0.1));
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 1), BHV_EMOTION_AROUSAL, f32_from(0.3));
+    return _bhv_cultural_context_preset(out, "mourning", _bhv_display_rule_at(&rs, 0), 2);
+}
+
+# Rust's `adversarial_context()` (display_rules.rs:265) into *out: a dominance of 0.4 for the trust, 0.4 of the joy,
+# then 1.5 times that dominance. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_adversarial_context(out: *BhvCulturalContext): i64 {
+    var rs: i64[16];
+    bhv_display_rule_mask(_bhv_display_rule_at(&rs, 0), BHV_EMOTION_TRUST, BHV_EMOTION_DOMINANCE, f32_from(0.4));
+    bhv_display_rule_de_amplify(_bhv_display_rule_at(&rs, 1), BHV_EMOTION_JOY, f32_from(0.4));
+    bhv_display_rule_amplify(_bhv_display_rule_at(&rs, 2), BHV_EMOTION_DOMINANCE, f32_from(1.5));
+    return _bhv_cultural_context_preset(out, "adversarial", _bhv_display_rule_at(&rs, 0), 3);
 }
 
 # --- layout_shared_data.cyr ---
@@ -22208,4 +23047,38 @@ fn _bhv_proximity_system_rules_at(p): *BhvArray {
 #pure
 fn _bhv_proximity_place_at(base, i): *BhvProximityPlace {
     return base + i * sizeof(BhvProximityPlace);
+}
+
+# BhvEqProfile: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEqProfile array at base.
+#must_use
+#pure
+fn _bhv_eq_profile_at(base, i): *BhvEqProfile {
+    return base + i * sizeof(BhvEqProfile);
+}
+
+# BhvDisplayRule: 28 bytes in the f32 tier.
+
+# The address of record i of a strided BhvDisplayRule array at base.
+#must_use
+#pure
+fn _bhv_display_rule_at(base, i): *BhvDisplayRule {
+    return base + i * sizeof(BhvDisplayRule);
+}
+
+# BhvCulturalContext: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvCulturalContext array at base.
+#must_use
+#pure
+fn _bhv_cultural_context_at(base, i): *BhvCulturalContext {
+    return base + i * sizeof(BhvCulturalContext);
+}
+
+# The address of `rules` (BhvArray) in the BhvCulturalContext at p.
+#must_use
+#pure
+fn _bhv_cultural_context_rules_at(p): *BhvArray {
+    return p + 16;
 }
