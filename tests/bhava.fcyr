@@ -90,6 +90,10 @@ include "src/environment_shared.cyr"
 include "src/environment.cyr"
 include "src/belief_shared.cyr"
 include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -97,9 +101,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[94];
-const _FZ_READERS = 94;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0belief_kind\0emotion_category\0belief\0belief_system\0self_model\0world_model\0insight_event\0";  #skip-lint
+var _fz_seen: i64[108];
+const _FZ_READERS = 108;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0belief_kind\0emotion_category\0belief\0belief_system\0self_model\0world_model\0insight_event\0signal_source\0knowing_layer\0layer_characteristics\0intuition_profile\0intuitive_signal\0activation_signals\0salience_signals\0micro_expression_signals\0affective_signals\0perception_signals\0aesthetic_signals\0aesthetic_dimension\0aesthetic_exposure\0aesthetic_profile\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -120,6 +124,7 @@ var _fz_seeds22 = "\"Disrupted\"\0{\"phase\":\"Building\",\"accumulator\":0.95,\
 var _fz_seeds23 = "{\"tag\":\"a\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25}\0{\"tag_a\":\"a\",\"tag_b\":\"b\",\"strength\":0.5}\0{\"entries\":[{\"tag\":\"a\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25},{\"tag\":\"b\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25}],\"links\":[{\"tag_a\":\"a\",\"tag_b\":\"b\",\"strength\":0.5}],\"capacity\":2,\"decay\":0.5,\"recency_half_life\":300.0}\0[[[\"a\",1,2,3,4]],[[\"a\",\"b\",1]],1,0.5,9]\0{\"positive_gain\":1.5,\"negative_gain\":0.5}\0{\"tag\":\"t\",\"valence\":0.5,\"exposure_count\":2,\"last_exposure\":\"2026-06-15T00:00:00Z\"}\0{\"entries\":[{\"tag\":\"t\",\"valence\":0.5,\"exposure_count\":2,\"last_exposure\":\"2026-06-15T00:00:00Z\"}],\"capacity\":3,\"bias\":{\"positive_gain\":1.0,\"negative_gain\":1.3}}\0abcab cbaab bcca aabbcc tags for a store\0";  #skip-lint
 var _fz_seeds24 = "{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8}\0[200,3,-7]\0{\"windows\":[{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8},[9,17,1]],\"timezone_offset_secs\":-18000,\"default_activation\":0.25}\0[[],2147483647,0]\0\"Rain\"\0{\"temperature_c\":-10.0,\"humidity_pct\":30.0,\"pressure_hpa\":980.0,\"light_lux\":0.1,\"noise_db\":75.0,\"wind_speed_ms\":12.0,\"air_quality_aqi\":200.0,\"altitude_m\":3000.0,\"weather\":\"Fog\"}\0[38,70,1010,80000,40,2,60,100,\"Storm\"]\0{\"energy_drain_multiplier\":1.5,\"energy_recovery_multiplier\":0.8,\"stress_accumulation_multiplier\":1.4,\"alertness_offset\":0.15,\"flow_disruption_multiplier\":1.0,\"mood_joy_offset\":0.05,\"mood_arousal_offset\":0.02,\"mood_trust_offset\":0.0,\"salience_range_multiplier\":1.0}\0[1,1,1,0,1,0,0,0,1]\0";  #skip-lint
 var _fz_seeds25 = "\"OtherBelief\"\0\"Social\"\0{\"kind\":\"SelfBelief\",\"tag\":\"self:warm\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[\"a\",\"b\"],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}\0[\"WorldBelief\",\"world:safe\",1,0.5,1,0,[],\"2026-03-25T00:00:00Z\",\"2026-03-25T00:00:00Z\",0.25]\0{\"beliefs\":[{\"kind\":\"SelfBelief\",\"tag\":\"t\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}],\"capacity\":2}\0{\"perceived_traits\":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],\"evidence_counts\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}\0{\"trust_signal\":0.5,\"meaning_signal\":-0.5,\"trust_evidence\":1.5,\"meaning_evidence\":0.25}\0{\"self_belief_tag\":\"self:warm\",\"world_belief_tag\":\"world:safe\",\"depth\":0.75}\0feelings about others, one byte each\0";  #skip-lint
+var _fz_seeds26 = "\"SomaticMarker\"\0\"Insight\"\0{\"speed\":0.5,\"accuracy\":0.8,\"explainability\":0.9}\0{\"sensitivity\":0.9,\"integration_depth\":1,\"trust_in_intuition\":0.8}\0{\"tag\":\"alice\",\"valence\":-0.5,\"strength\":0.8,\"sources\":[\"SomaticMarker\",\"MemoryActivation\"],\"confidence_gap\":0.15}\0{\"entries\":[[\"liar\",2.0],[\"b\",-1.5],[\"liar\",0.25]]}\0{\"entries\":[[\"liar\",{\"urgency\":0.7,\"importance\":0.6}],[\"b\",[0.1,0.9]]]}\0{\"entries\":[[\"liar\",0.8,\"Frustration\"],[\"b\",0.4,\"Joy\"]]}\0{\"entries\":[[\"liar\",0.9],[\"b\",0.5],[\"\",1]]}\0[[[\"a\",1],[\"b\",0.7],[\"a\",0.2]]]\0\"Sublimity\"\0{\"dimension\":\"Meaning\",\"tag\":\"art\",\"intensity\":0.7}\0{\"preferences\":{\"entries\":[{\"tag\":\"aesthetic:beauty\",\"valence\":0.7,\"exposure_count\":3,\"last_exposure\":\"2026-06-15T00:00:00Z\"}],\"capacity\":64,\"bias\":[1.3,1]},\"exposure_counts\":[3,0,0,0,9],\"sensitivity\":0.5}\0[[[],1,[1,1]],[4294967295,1,2,3,4],1]\0";  #skip-lint
 var _fz_seeds19 = "\"Exponential\"\0{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"}\0{\"location_tag\":\"tavern\",\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"intensity\":0.75}\0{\"rules\":[{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"},{\"location_tag\":\"a\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Step\"}]}\0\"Systematic\"\0aabacadaeafabbcc places and rules\0";  #skip-lint
 var _fz_seeds18 = "{\"emotion\":\"Joy\",\"true_intensity\":0.8,\"expressed_intensity\":0.2,\"duration_ms\":100}\0{\"complexity\":3.0,\"granularity\":1.5,\"inertia\":0.7,\"variability\":0.3}\0Six bytes a mood, felt and shown, then many moods, one by one by one.\0";  #skip-lint
 var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
@@ -314,6 +319,8 @@ fn fuzz_main(data, len): i64 {
     fz_stores(data, len);
     fz_surroundings(data, len);
     fz_beliefs(data, len);
+    fz_intuitions(data, len);
+    fz_tastes(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -2063,6 +2070,156 @@ fn fz_trigger(data, len): i64 {
     return 0;
 }
 
+# 1 for an Ok, and for an error the readers may give on a short document; else the harness fails.
+fn fz_read(k, t, v): i64 {
+    fz_saw(k, t);
+    if (is_ok(t) == 1) { return 1; }
+    if (v != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    return 0;
+}
+
+# intuition's readers, SignalSource, KnowingLayer, LayerCharacteristics, IntuitionProfile, IntuitiveSignal and the six
+# inputs: the inputs read from the input, or filled by its bytes with tags cut from it, are synthesized under the
+# profile read or made the same way, and every signal is in range, in order, and through the gate.
+fn fz_intuitions(data, len): i64 {
+    var t0, v0 = bhv_signal_source_from_json(data, len);
+    fz_read(94, t0, v0);
+    var t1, v1 = bhv_knowing_layer_from_json(data, len);
+    fz_read(95, t1, v1);
+    var c: BhvLayerCharacteristics;
+    var t2, v2 = bhv_layer_characteristics_from_json(data, len, &c);
+    fz_read(96, t2, v2);
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var p: BhvIntuitionProfile;
+    var t3, v3 = bhv_intuition_profile_from_json(data, len, &p);
+    if (fz_read(97, t3, v3) == 0) {
+        p.sensitivity = one;
+        p.integration_depth = one;
+        p.trust_in_intuition = f32_from(0.75);
+    }
+    var g: BhvIntuitiveSignal;
+    var t4, v4 = bhv_intuitive_signal_from_json(data, len, &g);
+    if (fz_read(98, t4, v4) == 1) { bhv_intuitive_signal_drop(&g); }
+    var a: BhvActivationSignals;
+    var s: BhvSalienceSignals;
+    var m: BhvMicroExpressionSignals;
+    var f: BhvAffectiveSignals;
+    var w: BhvPerceptionSignals;
+    var e: BhvAestheticSignals;
+    var t5, v5 = bhv_activation_signals_from_json(data, len, &a);
+    if (fz_read(99, t5, v5) == 0) { bhv_activation_signals_default(&a); }
+    var t6, v6 = bhv_salience_signals_from_json(data, len, &s);
+    if (fz_read(100, t6, v6) == 0) { bhv_salience_signals_default(&s); }
+    var t7, v7 = bhv_micro_expression_signals_from_json(data, len, &m);
+    if (fz_read(101, t7, v7) == 0) { bhv_micro_expression_signals_default(&m); }
+    var t8, v8 = bhv_affective_signals_from_json(data, len, &f);
+    if (fz_read(102, t8, v8) == 0) { bhv_affective_signals_default(&f); }
+    var t9, v9 = bhv_perception_signals_from_json(data, len, &w);
+    if (fz_read(103, t9, v9) == 0) { bhv_perception_signals_default(&w); }
+    var ta, va = bhv_aesthetic_signals_from_json(data, len, &e);
+    if (fz_read(104, ta, va) == 0) { bhv_aesthetic_signals_default(&e); }
+    var k = 0;
+    while (k + 4 <= len && k < 80) {
+        var b = load8(data + k);
+        var x: f32 = _bhv_of_int(load8(data + k + 1) - 20);
+        x = x / f32_from(200.0);
+        var y: f64 = _bhv64_of_int(load8(data + k + 1) - 128);
+        var tag = data + k + 2;
+        var n = b / 8 % 3;
+        var q: BhvSalienceScore;
+        bhv_salience_score_new(&q, x, f32_from(0.5));
+        if (b % 8 == 0) { bhv_activation_signals_push(&a, tag, n, y / 16.0); }
+        if (b % 8 == 1) { bhv_salience_signals_push(&s, tag, n, &q); }
+        if (b % 8 == 2) { bhv_micro_expression_signals_push(&m, tag, n, x, b / 32 % 7); }
+        if (b % 8 == 3) { bhv_affective_signals_push(&f, tag, n, x); }
+        if (b % 8 == 4) { bhv_perception_signals_push(&w, tag, n, x); }
+        if (b % 8 == 5) { bhv_aesthetic_signals_push(&e, tag, n, x); }
+        k = k + 4;
+    }
+    var all = bhv_signals_len(&a) + bhv_signals_len(&s) + bhv_signals_len(&m) + bhv_signals_len(&f);
+    all = all + bhv_signals_len(&w) + bhv_signals_len(&e);
+    var out: BhvIntuitiveSignal[8];
+    var tb, got = bhv_synthesize_intuition(&a, &s, &m, &f, &w, &e, &p, &out, 8);
+    if (is_ok(tb) == 0 || got > all) { fz_fail("an intuition from nothing"); }
+    var trust: f32 = p.trust_in_intuition;
+    trust = _bhv_clamp_or(trust, zero, one, zero);
+    var last: f32 = one;
+    k = 0;
+    while (is_ok(tb) == 1 && k < got && k < 8) {
+        var o: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(&out, k);
+        var str: f32 = o.strength;
+        var val: f32 = o.valence;
+        var gap: f32 = o.confidence_gap;
+        if (!(str > zero && str <= last)) { fz_fail("the signals are out of order or range"); }
+        if (str * trust < f32_from(0.15)) { fz_fail("a signal through a shut gate"); }
+        if (!(val >= -one && val <= one && gap >= zero)) { fz_fail("a valence or a gap is out of range"); }
+        var i = 1;
+        while (i < o.source_count) {
+            var before = bhv_intuitive_signal_source(o, i - 1);
+            if (bhv_intuitive_signal_source(o, i) <= before) { fz_fail("a source twice"); }
+            i = i + 1;
+        }
+        if (o.source_count < 1 || o.source_count > 6) { fz_fail("a signal from no source"); }
+        last = str;
+        k = k + 1;
+    }
+    bhv_signals_drop(&a);
+    bhv_signals_drop(&s);
+    bhv_signals_drop(&m);
+    bhv_signals_drop(&f);
+    bhv_signals_drop(&w);
+    bhv_signals_drop(&e);
+    return 0;
+}
+
+# aesthetic's readers, AestheticDimension, AestheticExposure and AestheticProfile: a profile read from the input, or a
+# new one, meets and forgets by its bytes and settles into beliefs: its preferences stay in [-1, 1], the tags are as
+# many as there are beliefs behind them, and its hint is one that is strong enough.
+fn fz_tastes(data, len): i64 {
+    var t0, v0 = bhv_aesthetic_dimension_from_json(data, len);
+    fz_read(105, t0, v0);
+    var x: BhvAestheticExposure;
+    var t1, v1 = bhv_aesthetic_exposure_from_json(data, len, &x);
+    if (fz_read(106, t1, v1) == 1) { bhv_aesthetic_exposure_drop(&x); }
+    var p: BhvAestheticProfile;
+    var t2, v2 = bhv_aesthetic_profile_from_json(data, len, &p);
+    if (fz_read(107, t2, v2) == 0) { bhv_aesthetic_profile_new(&p); }
+    var now: BhvTime;
+    bhv_time_new(&now, 1781481600, 0);
+    bhv_aesthetic_exposure_new(&x, 0, "art", 3, f32_from(0.0));
+    var k = 0;
+    while (k + 2 <= len && k < 60) {
+        var b = load8(data + k);
+        var y: f32 = _bhv_of_int(load8(data + k + 1) - 100);
+        x.dimension = b % 6;
+        x.intensity = y / f32_from(90.0);
+        if (bhv_aesthetic_profile_record_exposure(&p, &x, &now) != BHV_ERR_NONE) { fz_fail("an exposure refused"); }
+        if (b % 16 == 15) { bhv_aesthetic_profile_decay(&p, y / f32_from(255.0)); }
+        k = k + 2;
+    }
+    bhv_aesthetic_exposure_drop(&x);
+    k = 0;
+    while (k < 5) {
+        var z: f32 = bhv_aesthetic_profile_preference(&p, k);
+        if (!(z >= f32_from(-1.0) && z <= f32_from(1.0))) { fz_fail("a preference is out of range"); }
+        k = k + 1;
+    }
+    var bs: BhvBeliefSystem;
+    var tags: i64[7];
+    bhv_belief_system_new(&bs, 16);
+    var t3, n = bhv_crystallize_beliefs(&p, &bs, &now, &tags);
+    if (is_ok(t3) == 0 || n != bhv_belief_system_len(&bs)) { fz_fail("the tags are not the beliefs'"); }
+    bhv_belief_system_drop(&bs);
+    var h: f32[1];
+    if (bhv_aesthetic_intuition_signal(&p, &h) != 0) {
+        var s: f32 = h[0];
+        if (!(s >= f32_from(0.2) && s <= f32_from(1.0))) { fz_fail("a hint is out of range"); }
+    }
+    bhv_aesthetic_profile_drop(&p);
+    return 0;
+}
+
 # The mood readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err, every accepted member a
 # member and every accepted vector's dimension in [-1, 1] (no NaN: the reader sanitizes).
 fn fz_mood(data, len): i64 {
@@ -2194,6 +2351,7 @@ fn fz_seed_list(j): i64 {
         22 => { return _fz_seeds23; }
         23 => { return _fz_seeds24; }
         24 => { return _fz_seeds25; }
+        25 => { return _fz_seeds26; }
         _ => { return 0; }
     }
     return 0;
@@ -2237,7 +2395,7 @@ fn main(): i64 {
     _bhv_alloc_track(1);
     # The scratch pool keeps its buffers for the next call: made now, at more than any input needs, they are no blocks
     # that an input keeps. Two, since a filter holds one while its sort takes another.
-    var pool, slot = _bhv_scratch_take(4096);
+    var pool, slot = _bhv_scratch_take(32768);
     var pool2, slot2 = _bhv_scratch_take(4096);
     _bhv_scratch_give(pool2, slot2);
     _bhv_scratch_give(pool, slot);

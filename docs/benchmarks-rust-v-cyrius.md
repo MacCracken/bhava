@@ -523,20 +523,30 @@ Rust's: it writes the beliefs' addresses where 2.1.0 clones each tag.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `intuition/synthesize_5_tags_3_sources` | 1,073 | — | — |
-| `intuition/synthesize_20_tags` | 4,376 | — | — |
-| `intuition/profile_from_personality` | 6.33 | — | — |
-| `intuition/active_layer` | 4.64 | — | — |
+| `intuition/synthesize_5_tags_3_sources` | 1,073 | 3,393 | — |
+| `intuition/synthesize_20_tags` | 4,376 | 7,060 | — |
+| `intuition/profile_from_personality` | 6.33 | 52 | — |
+| `intuition/active_layer` | 4.64 | 35 | — |
+
+*M7 part 2 (2026-12-11), `tests/intuition.bcyr`, the minimum of seven runs, x86_64 ELF. 2.1.0's signals own their tags;
+the twin's are lent by the inputs. Of `synthesize_5_tags_3_sources`, about 1,030 ns are its five correctly rounded
+exponentials (57 ns each) and five powers (148 ns).*
 
 ## aesthetic (5)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `aesthetic/record_exposure` | 1,442 | — | — |
-| `aesthetic/record_exposure_50` | 1,838 | — | — |
-| `aesthetic/crystallize_beliefs` | 653 | — | — |
-| `aesthetic/aesthetic_trait_pressure` | 13.5 | — | — |
-| `aesthetic/aesthetic_mood_shift` | 9.64 | — | — |
+| `aesthetic/record_exposure` | 1,442 | 280 | — |
+| `aesthetic/record_exposure_50` | 1,838 | 343 | — |
+| `aesthetic/crystallize_beliefs` | 653 | 3,594 | — |
+| `aesthetic/aesthetic_trait_pressure` | 13.5 | 199 | — |
+| `aesthetic/aesthetic_mood_shift` | 9.64 | 41 | — |
+
+*M7 part 2 (2026-12-11), `tests/aesthetic.bcyr`, the minimum of seven runs, x86_64 ELF. The first two meet a profile
+made outside the timing and drop it inside, as criterion's routines do, sixteen at a time; both time 2.1.0's
+`Utc::now()` too, which the twin, given its time, does not call. Reading a dimension's tag from a fixed cell and
+comparing lengths first took `aesthetic_trait_pressure` from 614 to 201 ns (−67%) and `crystallize_beliefs` from 4,352
+to 3,632 ns (−17%).*
 
 ## environment (7)
 

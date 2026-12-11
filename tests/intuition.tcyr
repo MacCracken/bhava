@@ -1,0 +1,695 @@
+# bhava — src/intuition.cyr: the Rust tests of intuition.rs (M7 part 2), the order of ties, lent and owned tags, long
+# lists of sources, many tags, and every allocation failed
+# Stdlib auto-included via cyrius.cyml
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _in_hdr[3];
+var _in_buf: u8[16384];
+var _in_hdr2[3];
+var _in_buf2: u8[16384];
+
+# The six inputs, filled and emptied by each test: six arrays, one after another.
+var _in_six: u8[256];
+
+# The address of input k.
+fn _in_at(k): i64 {
+    return &_in_six + k * sizeof(BhvArray);
+}
+
+# The activations.
+fn _in_a(): *BhvActivationSignals {
+    var p = _in_at(0);
+    return p;
+}
+
+# The salience.
+fn _in_s(): *BhvSalienceSignals {
+    var p = _in_at(1);
+    return p;
+}
+
+# The micro-expressions.
+fn _in_m(): *BhvMicroExpressionSignals {
+    var p = _in_at(2);
+    return p;
+}
+
+# The affective anomalies.
+fn _in_f(): *BhvAffectiveSignals {
+    var p = _in_at(3);
+    return p;
+}
+
+# The perceptions.
+fn _in_p(): *BhvPerceptionSignals {
+    var p = _in_at(4);
+    return p;
+}
+
+# The aesthetic ones.
+fn _in_e(): *BhvAestheticSignals {
+    var p = _in_at(5);
+    return p;
+}
+
+# Six empty inputs. Returns 0.
+fn _in_new(): i64 {
+    bhv_activation_signals_default(_in_a());
+    bhv_salience_signals_default(_in_s());
+    bhv_micro_expression_signals_default(_in_m());
+    bhv_affective_signals_default(_in_f());
+    bhv_perception_signals_default(_in_p());
+    bhv_aesthetic_signals_default(_in_e());
+    return 0;
+}
+
+# Gives back the six inputs' entries. Returns 0.
+fn _in_drop(): i64 {
+    bhv_signals_drop(_in_a());
+    bhv_signals_drop(_in_s());
+    bhv_signals_drop(_in_m());
+    bhv_signals_drop(_in_f());
+    bhv_signals_drop(_in_p());
+    return bhv_signals_drop(_in_e());
+}
+
+# A profile of three numbers. Returns 0.
+fn _in_profile(p: *BhvIntuitionProfile, s: f32, d: f32, t: f32): i64 {
+    p.sensitivity = s;
+    p.integration_depth = d;
+    p.trust_in_intuition = t;
+    return 0;
+}
+
+# Synthesizes the six inputs under *p into out (room for cap). Their number, or -1.
+fn _in_run(p: *BhvIntuitionProfile, out: *BhvIntuitiveSignal, cap): i64 {
+    var t, n = bhv_synthesize_intuition(_in_a(), _in_s(), _in_m(), _in_f(), _in_p(), _in_e(), p, out, cap);
+    if (is_ok(t) == 0) { return 0 - 1; }
+    return n;
+}
+
+# Adds the salience of the C string tag. Returns its code.
+fn _in_salient(tag, u: f32, i: f32): i64 {
+    var c: BhvSalienceScore;
+    bhv_salience_score_new(&c, u, i);
+    return bhv_salience_signals_push(_in_s(), tag, strlen(tag), &c);
+}
+
+# 1 when s is about the C string tag.
+fn _in_about(s: *BhvIntuitiveSignal, tag): i64 {
+    if (s.tag_len != strlen(tag)) { return 0; }
+    return memeq(s.tag, tag, s.tag_len);
+}
+
+# 1 when |a - b| < tol.
+fn _in_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# rust src/intuition.rs: test_signal_source_serde, test_knowing_layer_serde, test_knowing_layer_order
+# rust src/intuition.rs: test_layer_characteristics
+fn layers(): i64 {
+    test_group("intuition: test_signal_source_serde, test_knowing_layer_*, test_layer_characteristics");
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_SIGNAL_SOURCE_COUNT) {
+        var sb = bhv_sb_on(&_in_hdr, &_in_buf, 64);
+        var n = bhv_signal_source_to_json(sb, k);
+        var t, v = bhv_signal_source_from_json(&_in_buf, n);
+        ok = ok + (is_ok(t) == 1 && bhv_signal_source_eq(v, k) == 1);
+        k = k + 1;
+    }
+    assert_eq(ok, 6, "every source comes back from its JSON");
+    ok = 0;
+    k = 0;
+    while (k < BHV_KNOWING_LAYER_COUNT) {
+        var sb2 = bhv_sb_on(&_in_hdr, &_in_buf, 64);
+        var n2 = bhv_knowing_layer_to_json(sb2, k);
+        var t2, v2 = bhv_knowing_layer_from_json(&_in_buf, n2);
+        ok = ok + (is_ok(t2) == 1 && bhv_knowing_layer_eq(v2, k) == 1);
+        if (k > 0) { ok = ok + (bhv_knowing_layer_cmp(k - 1, k) == 0 - 1 && bhv_knowing_layer_cmp(k, k - 1) == 1); }
+        k = k + 1;
+    }
+    assert_eq(ok, 9, "every layer comes back, each above the one before it");
+    var instinct: BhvLayerCharacteristics;
+    var belief: BhvLayerCharacteristics;
+    var intuition: BhvLayerCharacteristics;
+    var insight: BhvLayerCharacteristics;
+    bhv_knowing_layer_characteristics(&instinct, BHV_KNOWING_LAYER_INSTINCT);
+    bhv_knowing_layer_characteristics(&belief, BHV_KNOWING_LAYER_BELIEF);
+    bhv_knowing_layer_characteristics(&intuition, BHV_KNOWING_LAYER_INTUITION);
+    bhv_knowing_layer_characteristics(&insight, BHV_KNOWING_LAYER_INSIGHT);
+    var a: f32 = instinct.speed;
+    var b: f32 = belief.speed;
+    assert_eq(a > b, 1, "instinct is the fastest");
+    a = belief.explainability;
+    b = intuition.explainability;
+    assert_eq(a > b, 1, "a belief can be explained");
+    a = insight.accuracy;
+    b = intuition.accuracy;
+    assert_eq(a >= b, 1, "insight is the most accurate");
+    bhv_knowing_layer_characteristics(&insight, 9);
+    a = insight.accuracy;
+    assert_eq(a == f32_from(0.0), 1, "no layer: zeros");
+    return 0;
+}
+
+# rust src/intuition.rs: test_active_layer_high_arousal, test_active_layer_strong_belief, test_active_layer_cosmic
+# rust src/intuition.rs: test_active_layer_default_conditioning, test_active_layer_strong_intuition
+fn active(): i64 {
+    test_group("intuition: test_active_layer_*");
+    var zero: f32 = f32_from(0.0);
+    var low: f32 = f32_from(0.2);
+    var some: f32 = f32_from(0.3);
+    var high: f32 = f32_from(0.9);
+    assert_eq(bhv_active_layer(f32_from(0.95), some, some, zero), BHV_KNOWING_LAYER_INSTINCT, "fight or flight");
+    assert_eq(bhv_active_layer(low, high, some, zero), BHV_KNOWING_LAYER_BELIEF, "a firm belief");
+    assert_eq(bhv_active_layer(low, some, some, high), BHV_KNOWING_LAYER_INSIGHT, "insight");
+    assert_eq(bhv_active_layer(low, low, low, low), BHV_KNOWING_LAYER_CONDITIONING, "habit");
+    assert_eq(bhv_active_layer(low, some, f32_from(0.8), zero), BHV_KNOWING_LAYER_INTUITION, "a strong intuition");
+    assert_eq(bhv_active_layer(zero, zero, some, zero), BHV_KNOWING_LAYER_INTUITION, "of equals the later");
+    return 0;
+}
+
+# rust src/intuition.rs: test_intuition_profile_serde, test_profile_from_personality_high_empathy
+# rust src/intuition.rs: test_profile_from_personality_skeptic
+fn profiles(): i64 {
+    test_group("intuition: test_intuition_profile_serde, test_profile_from_personality_*");
+    var p: BhvIntuitionProfile;
+    var q: BhvIntuitionProfile;
+    bhv_intuition_profile_new(&p);
+    var sb = bhv_sb_on(&_in_hdr, &_in_buf, 256);
+    var n = bhv_intuition_profile_to_json(sb, &p);
+    var t, v = bhv_intuition_profile_from_json(&_in_buf, n, &q);
+    var s: f32 = q.sensitivity;
+    assert_eq(is_ok(t) * 10 + _in_near(s, f32_from(0.5), f32_from(0.001)), 11, "a profile comes back");
+    var who: BhvPersonalityProfile;
+    bhv_personality_profile_new(&who, "empath", 6);
+    bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_CURIOSITY, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_LOWEST);
+    bhv_intuition_profile_from_personality(&p, &who);
+    s = p.sensitivity;
+    var tr: f32 = p.trust_in_intuition;
+    assert_eq((s > f32_from(0.7)) * 10 + (tr > f32_from(0.6)), 11, "an empath notices, and trusts it");
+    bhv_personality_profile_drop(&who);
+    bhv_personality_profile_new(&who, "skeptic", 7);
+    bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_LOW);
+    bhv_intuition_profile_from_personality(&p, &who);
+    s = p.sensitivity;
+    tr = p.trust_in_intuition;
+    assert_eq((s < f32_from(0.5)) * 10 + (tr < f32_from(0.4)), 11, "a sceptic does neither");
+    bhv_personality_profile_drop(&who);
+    return 0;
+}
+
+# rust src/intuition.rs: test_synthesize_empty_inputs, test_synthesize_single_source_weak
+# rust src/intuition.rs: test_synthesize_two_sources_moderate, test_synthesize_three_sources_convergence
+# rust src/intuition.rs: test_sensitivity_filters_weak_signals, test_trust_gate_filters_output
+fn synthesis(): i64 {
+    test_group("intuition: test_synthesize_*, test_sensitivity_filters_*, test_trust_gate_*");
+    var p: BhvIntuitionProfile;
+    var out: BhvIntuitiveSignal[4];
+    var high: f32 = f32_from(0.9);
+    var deep: f32 = f32_from(0.8);
+    var half: f32 = f32_from(0.5);
+    var zero: f32 = f32_from(0.0);
+    bhv_intuition_profile_default(&p);
+    _in_new();
+    assert_eq(_in_run(&p, &out, 4), 0, "nothing in, nothing out");
+    _in_profile(&p, high, deep, high);
+    bhv_activation_signals_push(_in_a(), "danger", 6, 2.0);
+    var n = _in_run(&p, &out, 4);
+    var g: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(&out, 0);
+    var x: f32 = g.strength;
+    assert_eq(n * 100 + g.source_count * 10 + (x < half), 111, "one source is weak");
+    _in_salient("danger", f32_from(0.8), f32_from(0.7));
+    n = _in_run(&p, &out, 4);
+    x = g.strength;
+    assert_eq(n * 100 + g.source_count * 10 + (x > f32_from(0.3)), 121, "two are moderate");
+    assert_eq(_in_about(g, "danger"), 1, "about the danger");
+    _in_drop();
+    _in_profile(&p, high, high, high);
+    bhv_activation_signals_push(_in_a(), "liar", 4, 2.0);
+    _in_salient("liar", f32_from(0.7), f32_from(0.6));
+    bhv_micro_expression_signals_push(_in_m(), "liar", 4, deep, BHV_EMOTION_FRUSTRATION);
+    n = _in_run(&p, &out, 4);
+    x = g.strength;
+    assert_eq(n * 100 + g.source_count * 10 + (x > half), 131, "three are an intuition");
+    x = g.valence;
+    var gap: f32 = g.confidence_gap;
+    assert_eq((x < zero) * 10 + (gap >= zero), 11, "a leaked frustration warns; the gap is no less than 0");
+    var order = bhv_intuitive_signal_source(g, 0) * 100 + bhv_intuitive_signal_source(g, 1) * 10;
+    assert_eq(order + bhv_intuitive_signal_source(g, 2), 12, "the sources in their order");
+    assert_eq(bhv_intuitive_signal_source(g, 3) + bhv_intuitive_signal_source(g, 0 - 1), 0 - 2, "and no others");
+    _in_drop();
+    _in_profile(&p, f32_from(0.1), half, high);
+    bhv_activation_signals_push(_in_a(), "weak", 4, 0.0);
+    _in_salient("weak", f32_from(0.3), f32_from(0.3));
+    assert_eq(_in_run(&p, &out, 4), 0, "the insensitive notice nothing weak");
+    _in_drop();
+    _in_profile(&p, high, half, f32_from(0.05));
+    bhv_activation_signals_push(_in_a(), "something", 9, 1.0);
+    assert_eq(_in_run(&p, &out, 4), 0, "who does not trust it hears nothing");
+    _in_drop();
+    return 0;
+}
+
+# Adds "x" to micro, affective and perception at three strengths. Returns 0.
+fn _in_three(a: f32, b: f32, c: f32): i64 {
+    bhv_micro_expression_signals_push(_in_m(), "x", 1, a, BHV_EMOTION_JOY);
+    bhv_affective_signals_push(_in_f(), "x", 1, b);
+    bhv_perception_signals_push(_in_p(), "x", 1, c);
+    return 0;
+}
+
+# rust src/intuition.rs: test_negative_input_strength_no_nan, test_non_finite_and_oversized_inputs
+# rust src/intuition.rs: test_nan_profile_fields_clamped
+fn robust(): i64 {
+    test_group("intuition: test_negative_input_*, test_non_finite_*, test_nan_profile_fields_clamped");
+    var p: BhvIntuitionProfile;
+    var out: BhvIntuitiveSignal[4];
+    var g: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(&out, 0);
+    var one: f32 = f32_from(1.0);
+    var high: f32 = f32_from(0.9);
+    var half: f32 = f32_from(0.5);
+    var nan: f32 = _bhv_nan();
+    var big: f32 = BHV_CORE_MAX;
+    var inf: f32 = big + big;
+    _in_new();
+    _in_profile(&p, f32_from(3.0), one, one);
+    _in_three(-high, -high, high);
+    var n = _in_run(&p, &out, 4);
+    var x: f32 = g.strength;
+    var gap: f32 = g.confidence_gap;
+    assert_eq(n * 10 + g.source_count, 11, "negative strengths are dropped");
+    assert_eq(_bhv_is_finite(x) + _bhv_is_finite(gap), 2, "and nothing is a NaN");
+    _in_drop();
+    _in_profile(&p, one, one, one);
+    _in_three(nan, inf, f32_from(50.0));
+    n = _in_run(&p, &out, 4);
+    x = g.strength;
+    assert_eq(n * 10 + g.source_count, 11, "neither a NaN nor an infinity counts");
+    assert_eq(bhv_intuitive_signal_source(g, 0), BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY, "perception alone");
+    assert_eq(_in_near(x, f32_from(0.3), f32_from(0.00001)), 1, "50 is 1: 0.3 of it");
+    _in_drop();
+    var z: f64 = 0.0;
+    var nan64: f64 = z / z;
+    bhv_activation_signals_push(_in_a(), "y", 1, nan64);
+    assert_eq(_in_run(&p, &out, 4), 0, "an activation that is a NaN is none");
+    _in_drop();
+    _in_three(high, high, high);
+    _in_profile(&p, half, half, nan);
+    assert_eq(_in_run(&p, &out, 4), 0, "a trust that is a NaN lets nothing through");
+    _in_profile(&p, nan, nan, one);
+    n = _in_run(&p, &out, 4);
+    x = g.strength;
+    assert_eq(n * 100 + _bhv_is_finite(x) * 10 + (x <= one), 111, "a NaN sensitivity or depth is 0");
+    _in_profile(&p, half, f32_from(5.0), f32_from(100.0));
+    n = _in_run(&p, &out, 4);
+    x = g.strength;
+    assert_eq(n * 10 + (x <= one), 11, "nothing past 1");
+    _in_drop();
+    return 0;
+}
+
+# ADR 009 row 13: equal strengths come out in the order their tags first came, and the tags are the inputs' own.
+fn ties(): i64 {
+    test_group("intuition: ties, counts and lent tags");
+    var p: BhvIntuitionProfile;
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var out: BhvIntuitiveSignal[3];
+    _in_new();
+    _in_profile(&p, one, one, one);
+    # perception comes after affective, so d, e, c, b, a whatever order the lists were filled in.
+    bhv_perception_signals_push(_in_p(), "c", 1, half);
+    bhv_perception_signals_push(_in_p(), "b", 1, half);
+    bhv_perception_signals_push(_in_p(), "a", 1, half);
+    bhv_affective_signals_push(_in_f(), "d", 1, half);
+    bhv_affective_signals_push(_in_f(), "e", 1, half);
+    bhv_aesthetic_signals_push(_in_e(), "f", 1, one);
+    assert_eq(_in_run(&p, &out, 3), 6, "six in all");
+    var ok = _in_about(_bhv_intuitive_signal_at(&out, 0), "f") * 100;
+    ok = ok + _in_about(_bhv_intuitive_signal_at(&out, 1), "d") * 10;
+    ok = ok + _in_about(_bhv_intuitive_signal_at(&out, 2), "e");
+    assert_eq(ok, 111, "the strongest, then the first of equals, as far as there is room");
+    assert_eq(_in_run(&p, &out, 0), 6, "no room: only counted");
+    var g: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(&out, 0);
+    var e: *BhvTagSignal = bhv_signals_entry(_in_e(), 0);
+    assert_eq(g.tag == e.tag && g.owned == 0, 1, "its tag is the input's");
+    var c: BhvIntuitiveSignal;
+    bhv_intuitive_signal_clone(&c, g);
+    _in_drop();
+    assert_eq(_in_about(&c, "f") * 10 + c.owned, 11, "a clone's tag outlives the input");
+    bhv_intuitive_signal_drop(&c);
+    # The same source twice: one source, the first strength, though both hints weigh.
+    bhv_micro_expression_signals_push(_in_m(), "x", 1, half, BHV_EMOTION_JOY);
+    bhv_micro_expression_signals_push(_in_m(), "x", 1, one, BHV_EMOTION_FRUSTRATION);
+    bhv_micro_expression_signals_push(_in_m(), "x", 1, one, 6);
+    var n = _in_run(&p, &out, 3);
+    var s: f32 = g.strength;
+    var v: f32 = g.valence;
+    assert_eq(n * 10 + g.source_count, 11, "one source, however often it says it");
+    assert_eq(_in_near(s, f32_from(0.15), f32_from(0.00001)), 1, "at the strength it first had");
+    assert_eq(_in_near(v, f32_from(-0.3666667), f32_from(0.00001)), 1, "each hint by its own strength");
+    assert_eq(bhv_signals_len(_in_m()), 2, "an emotion that is none is not taken");
+    _in_drop();
+    return 0;
+}
+
+# A thousand tags, each from two sources: the table of tags keeps them apart and in order.
+fn many(): i64 {
+    test_group("intuition: a thousand tags");
+    var p: BhvIntuitionProfile;
+    var one: f32 = f32_from(1.0);
+    var tag[16];
+    _in_new();
+    _in_profile(&p, one, one, one);
+    var k = 0;
+    while (k < 1000) {
+        var n = fmt_int_buf(k, &tag);
+        bhv_affective_signals_push(_in_f(), &tag, n, one);
+        k = k + 1;
+    }
+    while (k > 0) {
+        k = k - 1;
+        var m = fmt_int_buf(k, &tag);
+        bhv_perception_signals_push(_in_p(), &tag, m, one);
+    }
+    var out = fl_alloc(1000 * sizeof(BhvIntuitiveSignal));
+    assert_eq(_in_run(&p, _bhv_intuitive_signal_at(out, 0), 1000), 1000, "each once");
+    var ok = 0;
+    k = 0;
+    while (k < 1000) {
+        var g: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(out, k);
+        var m2 = fmt_int_buf(k, &tag);
+        ok = ok + (g.source_count == 2 && g.tag_len == m2 && memeq(g.tag, &tag, m2) == 1);
+        k = k + 1;
+    }
+    assert_eq(ok, 1000, "in the order they came, with both sources");
+    fl_free(out);
+    _in_drop();
+    return 0;
+}
+
+# rust src/intuition.rs: test_shadow_belief_signals
+fn shadows(): i64 {
+    test_group("intuition: test_shadow_belief_signals");
+    var bs: BhvBeliefSystem;
+    var t: BhvTime;
+    var ps: i64[3];
+    var out: BhvShadowSignal[3];
+    bhv_time_new(&t, 1774396800, 0);
+    bhv_belief_system_new(&bs, 8);
+    var v: f32 = f32_from(-0.7);
+    var d: f32 = f32_from(0.8);
+    bhv_belief_system_reinforce_or_create_with_suppression(&bs, 0, "fear:loss", 9, v, "e", 1, d, &t);
+    v = 0.5;
+    d = 0.05;
+    bhv_belief_system_reinforce_or_create_with_suppression(&bs, 0, "hope:future", 11, v, "e", 1, d, &t);
+    v = -0.9;
+    d = 0.6;
+    bhv_belief_system_reinforce_or_create_with_suppression(&bs, 0, "anger:betrayal", 14, v, "e", 1, d, &t);
+    var n = bhv_shadow_beliefs(&bs, f32_from(0.0), &ps, 3);
+    assert_eq(n * 10 + bhv_shadow_belief_signals(&ps, n, &out, 3), 32, "the shallow one says nothing");
+    var o: *BhvShadowSignal = _bhv_shadow_signal_at(&out, 0);
+    var tol: f32 = f32_from(0.01);
+    var val: f32 = o.valence;
+    var s: f32 = o.strength;
+    var ok = memeq(o.tag, "fear:loss", 9) + _in_near(val, f32_from(-0.7), tol) + _in_near(s, f32_from(0.56), tol);
+    assert_eq(ok, 3, "its tag, its valence, and 0.7 of its depth");
+    assert_eq(bhv_shadow_belief_signals(&ps, n, &out, 0), 2, "no room: only counted");
+    bhv_belief_system_drop(&bs);
+    return 0;
+}
+
+# rust src/intuition.rs: test_should_override_strong_signal_high_arousal, test_should_not_override_weak_signal
+# rust src/intuition.rs: test_should_override_very_strong_signal_low_arousal
+fn overrides(): i64 {
+    test_group("intuition: test_should_override_*, test_should_not_override_weak_signal");
+    var s: BhvIntuitiveSignal;
+    var half: f32 = f32_from(0.5);
+    s.strength = f32_from(0.85);
+    assert_eq(bhv_should_override_reasoning(&s, f32_from(0.7), half), 1, "strong, and no time");
+    s.strength = f32_from(0.3);
+    assert_eq(bhv_should_override_reasoning(&s, f32_from(0.3), half), 0, "weak");
+    s.strength = f32_from(0.8);
+    assert_eq(bhv_should_override_reasoning(&s, f32_from(0.2), half), 1, "very strong");
+    s.strength = f32_from(0.65);
+    assert_eq(bhv_should_override_reasoning(&s, f32_from(0.2), half), 0, "strong, with time to think");
+    return 0;
+}
+
+# rust src/intuition.rs: test_intuitive_signal_serde
+fn stored(): i64 {
+    test_group("intuition: test_intuitive_signal_serde, the inputs and the lists of sources");
+    var s: BhvIntuitiveSignal;
+    var t: BhvIntuitiveSignal;
+    var src: i64[12];
+    src[0] = BHV_SIGNAL_SOURCE_SOMATIC_MARKER;
+    src[1] = BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION;
+    var v: f32 = f32_from(-0.5);
+    var x: f32 = f32_from(0.8);
+    var g: f32 = f32_from(0.15);
+    bhv_intuitive_signal_new(&s, "alice", 5, v, x, &src, 2, g);
+    var sb = bhv_sb_on(&_in_hdr, &_in_buf, 1024);
+    var n = bhv_intuitive_signal_to_json(sb, &s);
+    var head = "{\"tag\":\"alice\",\"valence\":-0.5,\"strength\":0.8,\"sources\":[\"SomaticMarker\",";
+    var tail = "\"MemoryActivation\"],\"confidence_gap\":0.15}";
+    var m = strlen(head);
+    var same = memeq(&_in_buf, head, m) == 1 && memeq(&_in_buf + m, tail, strlen(tail)) == 1;
+    assert_eq(same * 10 + (n == m + strlen(tail)), 11, "its JSON");
+    var r, e = bhv_intuitive_signal_from_json(&_in_buf, n, &t);
+    var y: f32 = t.strength;
+    assert_eq(is_ok(r) * 100 + _in_about(&t, "alice") * 10 + (y == x), 111, "and back");
+    bhv_intuitive_signal_drop(&s);
+    bhv_intuitive_signal_drop(&t);
+    var k = 0;
+    while (k < 12) {
+        src[k] = (k * 5) % 7;
+        k = k + 1;
+    }
+    bhv_intuitive_signal_new(&s, "", 0, v, x, &src, 12, g);
+    assert_eq(s.source_count, 10, "a source that is none is left out");
+    bhv_intuitive_signal_clone(&t, &s);
+    same = 0;
+    k = 0;
+    while (k < 10) {
+        same = same + (bhv_intuitive_signal_source(&s, k) == bhv_intuitive_signal_source(&t, k));
+        k = k + 1;
+    }
+    bhv_intuitive_signal_drop(&s);
+    assert_eq(same * 10 + bhv_intuitive_signal_source(&t, 9), 101, "a long list is copied, and its own");
+    bhv_intuitive_signal_drop(&t);
+    _in_new();
+    _in_salient("a", x, x);
+    _in_salient("bee", x, g);
+    var c: BhvSalienceSignals;
+    assert_eq(bhv_signals_clone(&c, _in_s()), BHV_ERR_NONE, "an input copied");
+    _in_drop();
+    var last: *BhvTagSignal = bhv_signals_entry(&c, 1);
+    assert_eq(bhv_signals_len(&c) * 10 + memeq(last.tag, "bee", 3), 21, "its tags its own");
+    assert_eq(bhv_signals_entry(&c, 2) + bhv_signals_entry(&c, 0 - 1), 0, "and no entry past them");
+    bhv_signals_drop(&c);
+    return 0;
+}
+
+# Every allocation of every fn that makes one fails in turn: nothing is kept, and what was there stays.
+fn failures(): i64 {
+    test_group("intuition: every allocation failed");
+    var p: BhvIntuitionProfile;
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var out: BhvIntuitiveSignal[4];
+    _in_profile(&p, one, one, one);
+    var b0, s0 = _bhv_scratch_take(4096);
+    var b1, s1 = _bhv_scratch_take(4096);
+    _bhv_scratch_give(b0, s0);
+    _bhv_scratch_give(b1, s1);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    _in_new();
+    var k = 0;
+    while (k < 20) {
+        var tag[8];
+        store8(&tag, 97 + k);
+        bhv_affective_signals_push(_in_f(), &tag, 1, half);
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_in_hdr, &_in_buf, 4096);
+    var n = bhv_affective_signals_to_json(sb, _in_f());
+    var held = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    k = 1;
+    while (k <= 40) {
+        var c: BhvAffectiveSignals;
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_signals_clone(&c, _in_f());
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_signals_drop(&c); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        var r, v = bhv_affective_signals_from_json(&_in_buf, n, &c);
+        _bhv_alloc_disarm();
+        if (is_ok(r) == 1) {
+            if (bhv_signals_len(&c) != 20) { bad = bad + 1; }
+            bhv_signals_drop(&c);
+        } else {
+            oom = oom + 1;
+        }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq((oom > 40) * 10 + bad, 10, "an input: a whole copy, or nothing kept");
+    var src: i64[12];
+    var g: BhvIntuitiveSignal;
+    var d: BhvIntuitiveSignal;
+    k = 0;
+    while (k < 12) {
+        src[k] = k % 6;
+        k = k + 1;
+    }
+    bhv_intuitive_signal_new(&g, "tag", 3, half, half, &src, 12, half);
+    sb = bhv_sb_on(&_in_hdr, &_in_buf, 4096);
+    n = bhv_intuitive_signal_to_json(sb, &g);
+    held = _bhv_alloc_live;
+    oom = 0;
+    k = 1;
+    while (k <= 8) {
+        _bhv_alloc_fail_at(k, 1);
+        var e2 = bhv_intuitive_signal_new(&d, "tag", 3, half, half, &src, 12, half);
+        _bhv_alloc_disarm();
+        if (e2 == BHV_ERR_NONE) { bhv_intuitive_signal_drop(&d); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        e2 = bhv_intuitive_signal_clone(&d, &g);
+        _bhv_alloc_disarm();
+        if (e2 == BHV_ERR_NONE) { bhv_intuitive_signal_drop(&d); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        var r2, v2 = bhv_intuitive_signal_from_json(&_in_buf, n, &d);
+        _bhv_alloc_disarm();
+        if (is_ok(r2) == 1) { bhv_intuitive_signal_drop(&d); } else { oom = oom + 1; }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq((oom >= 7) * 10 + bad, 10, "a signal: whole, or nothing kept");
+    bhv_intuitive_signal_drop(&g);
+    _bhv_alloc_fail_at(1, 1);
+    var e3 = bhv_affective_signals_push(_in_f(), "new", 3, half);
+    _bhv_alloc_disarm();
+    assert_eq((e3 == BHV_ERR_OUT_OF_MEMORY) * 100 + bhv_signals_len(_in_f()), 120, "refused: nothing changed");
+    # The scratch: a size the pool has not seen fails, and the next call has it.
+    k = 0;
+    while (k < 3000) {
+        bhv_perception_signals_push(_in_p(), "x", 1, half);
+        k = k + 1;
+    }
+    _bhv_alloc_fail_at(1, 1);
+    var none = _in_run(&p, &out, 4);
+    _bhv_alloc_disarm();
+    assert_eq(none, 0 - 1, "no scratch: an error");
+    assert_eq(_in_run(&p, &out, 4), 21, "and the next call has it");
+    assert_eq(_bhv_scratch_claimed(), 0, "no scratch kept");
+    _in_drop();
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    layers();
+    active();
+    profiles();
+    synthesis();
+    robust();
+    ties();
+    many();
+    shadows();
+    overrides();
+    stored();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -1004,3 +1004,192 @@ fn _bhv_world_model_at(base, i): *BhvWorldModel {
 fn _bhv_insight_event_at(base, i): *BhvInsightEvent {
     return base + i * sizeof(BhvInsightEvent);
 }
+
+# BhvLayerCharacteristics: 12 bytes in the f32 tier.
+
+# The address of record i of a strided BhvLayerCharacteristics array at base.
+#must_use
+#pure
+fn _bhv_layer_characteristics_at(base, i): *BhvLayerCharacteristics {
+    return base + i * sizeof(BhvLayerCharacteristics);
+}
+
+# BhvIntuitionProfile: 12 bytes in the f32 tier.
+
+# The address of record i of a strided BhvIntuitionProfile array at base.
+#must_use
+#pure
+fn _bhv_intuition_profile_at(base, i): *BhvIntuitionProfile {
+    return base + i * sizeof(BhvIntuitionProfile);
+}
+
+# BhvIntuitiveSignal: 52 bytes in the f32 tier.
+
+# The address of record i of a strided BhvIntuitiveSignal array at base.
+#must_use
+#pure
+fn _bhv_intuitive_signal_at(base, i): *BhvIntuitiveSignal {
+    return base + i * sizeof(BhvIntuitiveSignal);
+}
+
+# BhvTagSignal: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvTagSignal array at base.
+#must_use
+#pure
+fn _bhv_tag_signal_at(base, i): *BhvTagSignal {
+    return base + i * sizeof(BhvTagSignal);
+}
+
+# The address of `score` (BhvSalienceScore) in the BhvTagSignal at p.
+#must_use
+#pure
+fn _bhv_tag_signal_score_at(p): *BhvSalienceScore {
+    return p + 32;
+}
+
+# BhvActivationSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActivationSignals array at base.
+#must_use
+#pure
+fn _bhv_activation_signals_at(base, i): *BhvActivationSignals {
+    return base + i * sizeof(BhvActivationSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvActivationSignals at p.
+#must_use
+#pure
+fn _bhv_activation_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvSalienceSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSalienceSignals array at base.
+#must_use
+#pure
+fn _bhv_salience_signals_at(base, i): *BhvSalienceSignals {
+    return base + i * sizeof(BhvSalienceSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvSalienceSignals at p.
+#must_use
+#pure
+fn _bhv_salience_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvMicroExpressionSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMicroExpressionSignals array at base.
+#must_use
+#pure
+fn _bhv_micro_expression_signals_at(base, i): *BhvMicroExpressionSignals {
+    return base + i * sizeof(BhvMicroExpressionSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvMicroExpressionSignals at p.
+#must_use
+#pure
+fn _bhv_micro_expression_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvAffectiveSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAffectiveSignals array at base.
+#must_use
+#pure
+fn _bhv_affective_signals_at(base, i): *BhvAffectiveSignals {
+    return base + i * sizeof(BhvAffectiveSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvAffectiveSignals at p.
+#must_use
+#pure
+fn _bhv_affective_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvPerceptionSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPerceptionSignals array at base.
+#must_use
+#pure
+fn _bhv_perception_signals_at(base, i): *BhvPerceptionSignals {
+    return base + i * sizeof(BhvPerceptionSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvPerceptionSignals at p.
+#must_use
+#pure
+fn _bhv_perception_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvAestheticSignals: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAestheticSignals array at base.
+#must_use
+#pure
+fn _bhv_aesthetic_signals_at(base, i): *BhvAestheticSignals {
+    return base + i * sizeof(BhvAestheticSignals);
+}
+
+# The address of `entries` (BhvArray) in the BhvAestheticSignals at p.
+#must_use
+#pure
+fn _bhv_aesthetic_signals_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvIntuitionGroup: 68 bytes in the f32 tier.
+
+# The address of record i of a strided BhvIntuitionGroup array at base.
+#must_use
+#pure
+fn _bhv_intuition_group_at(base, i): *BhvIntuitionGroup {
+    return base + i * sizeof(BhvIntuitionGroup);
+}
+
+# BhvShadowSignal: 24 bytes in the f32 tier.
+
+# The address of record i of a strided BhvShadowSignal array at base.
+#must_use
+#pure
+fn _bhv_shadow_signal_at(base, i): *BhvShadowSignal {
+    return base + i * sizeof(BhvShadowSignal);
+}
+
+# BhvAestheticExposure: 28 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAestheticExposure array at base.
+#must_use
+#pure
+fn _bhv_aesthetic_exposure_at(base, i): *BhvAestheticExposure {
+    return base + i * sizeof(BhvAestheticExposure);
+}
+
+# BhvAestheticProfile: 92 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAestheticProfile array at base.
+#must_use
+#pure
+fn _bhv_aesthetic_profile_at(base, i): *BhvAestheticProfile {
+    return base + i * sizeof(BhvAestheticProfile);
+}
+
+# The address of `preferences` (BhvPreferenceStore) in the BhvAestheticProfile at p.
+#must_use
+#pure
+fn _bhv_aesthetic_profile_preferences_at(p): *BhvPreferenceStore {
+    return p + 0;
+}
+
+# The address of `exposure_counts` (BhvExposureCounts) in the BhvAestheticProfile at p.
+#must_use
+#pure
+fn _bhv_aesthetic_profile_exposure_counts_at(p): *BhvExposureCounts {
+    return p + sizeof(BhvPreferenceStore);
+}

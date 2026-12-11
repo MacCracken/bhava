@@ -1,0 +1,102 @@
+# aesthetic_shared.cyr — the precision-free part of 2.1.0's aesthetic.rs (M7 part 2): AestheticDimension, its tags and
+# the counts of exposures. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the profile is
+# src/aesthetic.cyr's.
+
+# Rust's AestheticDimension (aesthetic.rs:74, `#[non_exhaustive]`), in declaration order, which is
+# `AestheticDimension::ALL`'s and `index()`'s: 0 to BHV_AESTHETIC_DIMENSION_COUNT - 1. Append-only.
+enum BhvAestheticDimension {
+    BHV_AESTHETIC_DIMENSION_BEAUTY = 0;
+    BHV_AESTHETIC_DIMENSION_HARMONY = 1;
+    BHV_AESTHETIC_DIMENSION_SUBLIMITY = 2;
+    BHV_AESTHETIC_DIMENSION_MEANING = 3;
+    BHV_AESTHETIC_DIMENSION_NOVELTY = 4;
+}
+
+# The number of AestheticDimension's variants.
+const BHV_AESTHETIC_DIMENSION_COUNT = 5;
+
+# The most beliefs one bhv_crystallize_beliefs makes or reinforces: one for each dimension and two about the self.
+const BHV_AESTHETIC_BELIEFS_MAX = 7;
+
+# How often each dimension was met: Rust's `[u32; N_DIMENSIONS]`, in AestheticDimension's order.
+struct BhvExposureCounts {
+    beauty: i64;
+    harmony: i64;
+    sublimity: i64;
+    meaning: i64;
+    novelty: i64;
+}
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_aesthetic_dimension_names(): i64 {
+    return "Beauty\0Harmony\0Sublimity\0Meaning\0Novelty\0";
+}
+
+# Rust's Display of an AestheticDimension (aesthetic.rs:150) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_aesthetic_dimension_str(x): i64 {
+    return _bhv_name_at("beauty\0harmony\0sublimity\0meaning\0novelty\0", BHV_AESTHETIC_DIMENSION_COUNT, x);
+}
+
+# Appends Rust's `{}` of an AestheticDimension to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_aesthetic_dimension_display(sb, x): i64 {
+    var s = bhv_aesthetic_dimension_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_aesthetic_dimension_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's `d.index()` (aesthetic.rs:100), the member itself; -1 for no member.
+#must_use
+fn bhv_aesthetic_dimension_index(x): i64 {
+    if (x < 0 || x >= BHV_AESTHETIC_DIMENSION_COUNT) { return 0 - 1; }
+    return x;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_aesthetic_dimension_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_aesthetic_dimension_names(), BHV_AESTHETIC_DIMENSION_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<AestheticDimension>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_aesthetic_dimension_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_aesthetic_dimension_names(), BHV_AESTHETIC_DIMENSION_COUNT);
+}
+
+# ── tags ──
+
+# Rust's private `d.tag_prefix()` (aesthetic.rs:113): the tag its preference is kept under, a C string in a cell of 24
+# bytes, so no search finds it; 0 for no member.
+#must_use
+fn _bhv_aesthetic_tag(x): i64 {
+    if (x < 0 || x >= BHV_AESTHETIC_DIMENSION_COUNT) { return 0; }
+    return "aesthetic:beauty\0\0\0\0\0\0\0\0aesthetic:harmony\0\0\0\0\0\0\0aesthetic:sublimity\0\0\0\0\0aesthetic:meaning\0\0\0\0\0\0\0aesthetic:novelty\0\0\0\0\0\0\0" + 24 * x;  #skip-lint
+}
+
+# That tag's length.
+#must_use
+fn _bhv_aesthetic_tag_len(x): i64 {
+    if (x == BHV_AESTHETIC_DIMENSION_BEAUTY) { return 16; }
+    if (x == BHV_AESTHETIC_DIMENSION_SUBLIMITY) { return 19; }
+    return 17;
+}
+
+# Rust's private `d.positive_world_tag()` (aesthetic.rs:126) when liked is 1, else `d.negative_world_tag()` (:139):
+# what the world is to who likes the dimension, or does not. A C string; 0 for no member.
+#must_use
+fn _bhv_aesthetic_world_tag(x, liked): i64 {
+    if (liked == 1) {
+        return _bhv_name_at("world:beautiful\0world:ordered\0world:transcendent\0world:meaningful\0world:surprising\0",
+            BHV_AESTHETIC_DIMENSION_COUNT, x);
+    }
+    return _bhv_name_at("world:ugly\0world:chaotic\0world:banal\0world:empty\0world:tedious\0",
+        BHV_AESTHETIC_DIMENSION_COUNT, x);
+}

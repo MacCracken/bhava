@@ -3,6 +3,19 @@
 ## [Unreleased]
 
 ### Added
+- **port: M7 part 2, intuition and aesthetic; M7 done** (2026-12-11) — `src/intuition_shared.cyr`:
+  `BHV_SIGNAL_SOURCE_*`, `BHV_KNOWING_LAYER_*`. `src/intuition.cyr`: the six inputs (`BhvActivationSignals` to
+  `BhvAestheticSignals`, a push for each and `bhv_signals_*` for what they share), `BhvIntuitionProfile`,
+  `BhvIntuitiveSignal`, `bhv_synthesize_intuition`, which fills the caller's records with signals whose tags the inputs
+  lend, and takes a tag's place from a table of the tags met, so equal strengths come out in the order the tags first
+  came (ADR 009 row 13); `bhv_active_layer`, `bhv_shadow_belief_signals` and `bhv_should_override_reasoning`.
+  `src/aesthetic_shared.cyr`: `BHV_AESTHETIC_DIMENSION_*` and the tags. `src/aesthetic.cyr`: `BhvAestheticExposure`,
+  `BhvAestheticProfile` (`record_exposure`, `decay`, `preference`), `bhv_crystallize_beliefs`, the trait pressure, the
+  mood shift and the intuition signal. Display and JSON both ways for every type. 9,783 rows (289,681 in all): 1,500
+  syntheses with ties and repeated sources, 420 sessions of exposures, decays and crystallizations. 64 unit tests (1,087
+  ported); the fuzz harness guards 108 readers; 9 bench twins. M7's three modules, 140 tests and 21 benches are all
+  ported. Fixed in the tests: `tests/display_rules.tcyr` (M5 part 6) compared two moods made apart on the real clock and
+  so failed now and then on a slow target; it compares a mood with its copy.
 - **port: M7 part 1, belief** (2026-12-10) — `src/belief_shared.cyr`: `BHV_BELIEF_KIND_*`, `BHV_EMOTION_CATEGORY_*`,
   the keywords and what an emotion makes of a tag. `src/belief.cyr`: `BhvBelief`, `BhvBeliefSystem`
   (`reinforce_or_create`, with suppression or not, `challenge`, `decay`, `coherence`, `strongest_beliefs`,

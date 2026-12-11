@@ -1,0 +1,111 @@
+# intuition_shared.cyr — the precision-free part of 2.1.0's intuition.rs (M7 part 2): SignalSource and KnowingLayer.
+# Shared by both precision tiers, never transformed (ADR 012 Decision 5); the signals are src/intuition.cyr's.
+
+# Rust's SignalSource (intuition.rs:49, `#[non_exhaustive]`), in declaration order, which is `SignalSource::ALL`'s: 0 to
+# BHV_SIGNAL_SOURCE_COUNT - 1: what in the agent noticed something. Append-only.
+enum BhvSignalSource {
+    BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION = 0;
+    BHV_SIGNAL_SOURCE_SOMATIC_MARKER = 1;
+    BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK = 2;
+    BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY = 3;
+    BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY = 4;
+    BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY = 5;
+}
+
+# The number of SignalSource's variants.
+const BHV_SIGNAL_SOURCE_COUNT = 6;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_signal_source_names(): i64 {
+    return "MemoryActivation\0SomaticMarker\0MicroExpressionLeak\0EmotionalComplexity\0PerceptualSensitivity\0AestheticSensitivity\0";  #skip-lint
+}
+
+# Rust's Display of a SignalSource (intuition.rs:76) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_signal_source_str(x): i64 {
+    return _bhv_name_at("memory_activation\0somatic_marker\0micro_expression_leak\0emotional_complexity\0perceptual_sensitivity\0aesthetic_sensitivity\0", BHV_SIGNAL_SOURCE_COUNT, x);  #skip-lint
+}
+
+# Appends Rust's `{}` of a SignalSource to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_signal_source_display(sb, x): i64 {
+    var s = bhv_signal_source_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_signal_source_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_signal_source_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_signal_source_names(), BHV_SIGNAL_SOURCE_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<SignalSource>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_signal_source_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_signal_source_names(), BHV_SIGNAL_SOURCE_COUNT);
+}
+
+# Rust's KnowingLayer (intuition.rs:92, `#[non_exhaustive]`), in declaration order, which is `KnowingLayer::ALL`'s and
+# its `Ord`'s, the lowest first: 0 to BHV_KNOWING_LAYER_COUNT - 1. Append-only.
+enum BhvKnowingLayer {
+    BHV_KNOWING_LAYER_INSTINCT = 0;
+    BHV_KNOWING_LAYER_CONDITIONING = 1;
+    BHV_KNOWING_LAYER_BELIEF = 2;
+    BHV_KNOWING_LAYER_INTUITION = 3;
+    BHV_KNOWING_LAYER_INSIGHT = 4;
+}
+
+# The number of KnowingLayer's variants.
+const BHV_KNOWING_LAYER_COUNT = 5;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_knowing_layer_names(): i64 {
+    return "Instinct\0Conditioning\0Belief\0Intuition\0Insight\0";
+}
+
+# Rust's Display of a KnowingLayer (intuition.rs:149) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_knowing_layer_str(x): i64 {
+    return _bhv_name_at("instinct\0conditioning\0belief\0intuition\0insight\0", BHV_KNOWING_LAYER_COUNT, x);
+}
+
+# Appends Rust's `{}` of a KnowingLayer to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_knowing_layer_display(sb, x): i64 {
+    var s = bhv_knowing_layer_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_knowing_layer_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Rust's derived `a.cmp(&b)`: -1, 0 or 1, a lower layer less.
+#must_use
+fn bhv_knowing_layer_cmp(a, b): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_knowing_layer_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_knowing_layer_names(), BHV_KNOWING_LAYER_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<KnowingLayer>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_knowing_layer_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_knowing_layer_names(), BHV_KNOWING_LAYER_COUNT);
+}

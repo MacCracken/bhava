@@ -45,7 +45,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment", "belief"]
+          "environment", "belief", "intuition", "aesthetic"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -158,6 +158,20 @@ TYPES = {
     "SelfModel": ("BhvSelfModel", "self_model"),
     "WorldModel": ("BhvWorldModel", "world_model"),
     "InsightEvent": ("BhvInsightEvent", "insight_event"),
+    "SignalSource": ("BhvSignalSource", "signal_source"),
+    "KnowingLayer": ("BhvKnowingLayer", "knowing_layer"),
+    "LayerCharacteristics": ("BhvLayerCharacteristics", "layer_characteristics"),
+    "IntuitiveSignal": ("BhvIntuitiveSignal", "intuitive_signal"),
+    "IntuitionProfile": ("BhvIntuitionProfile", "intuition_profile"),
+    "ActivationSignals": ("BhvActivationSignals", "activation_signals"),
+    "SalienceSignals": ("BhvSalienceSignals", "salience_signals"),
+    "MicroExpressionSignals": ("BhvMicroExpressionSignals", "micro_expression_signals"),
+    "AffectiveSignals": ("BhvAffectiveSignals", "affective_signals"),
+    "PerceptionSignals": ("BhvPerceptionSignals", "perception_signals"),
+    "AestheticSignals": ("BhvAestheticSignals", "aesthetic_signals"),
+    "AestheticDimension": ("BhvAestheticDimension", "aesthetic_dimension"),
+    "AestheticExposure": ("BhvAestheticExposure", "aesthetic_exposure"),
+    "AestheticProfile": ("BhvAestheticProfile", "aesthetic_profile"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -188,6 +202,9 @@ VARIANT = {
     "WeatherCondition": "BHV_WEATHER_CONDITION_",
     "BeliefKind": "BHV_BELIEF_KIND_",
     "EmotionCategory": "BHV_EMOTION_CATEGORY_",
+    "SignalSource": "BHV_SIGNAL_SOURCE_",
+    "KnowingLayer": "BHV_KNOWING_LAYER_",
+    "AestheticDimension": "BHV_AESTHETIC_DIMENSION_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -250,6 +267,8 @@ MAPPED = {
     ("eq", "ALL"): ["const BHV_EQ_BRANCH_COUNT"],
     ("circadian", "ALL"): ["const BHV_CHRONOTYPE_COUNT"],
     ("belief", "ALL"): ["const BHV_BELIEF_KIND_COUNT"],
+    ("intuition", "ALL"): ["const BHV_SIGNAL_SOURCE_COUNT", "const BHV_KNOWING_LAYER_COUNT"],
+    ("aesthetic", "ALL"): ["const BHV_AESTHETIC_DIMENSION_COUNT"],
     # environment.rs's three `impl Default`s, the private PersonalitySensitivity's among them: four zeros for no profile.
     ("environment", "Default"): ["fn bhv_environment_default", "fn bhv_environmental_effect_default",
                                  "fn _bhv_env_sensitivity"],

@@ -70,6 +70,10 @@ include "src/environment_shared.cyr"
 include "src/environment.cyr"
 include "src/belief_shared.cyr"
 include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -215,7 +219,8 @@ fn contexts(): i64 {
     var n: BhvRegulatedMood;
     var c: BhvCulturalContext;
     _dr_mood(&m);
-    _dr_mood(&n);
+    # A copy, as Rust's test takes: a mood made apart has decayed for another few microseconds of the real clock.
+    bhv_regulated_mood_clone(&n, &m);
     bhv_professional_context(&c);
     bhv_apply_display_rules(&m, &c);
     bhv_cultural_context_drop(&c);

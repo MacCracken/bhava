@@ -9499,6 +9499,560 @@ def belief_rows():
 WORLD_FIELDS = ["trust_signal", "meaning_signal", "trust_evidence", "meaning_evidence"]
 
 
+# ── intuition (M7 part 2) ──
+
+SIGNAL_SOURCES = ("MemoryActivation", "SomaticMarker", "MicroExpressionLeak", "EmotionalComplexity",
+                  "PerceptualSensitivity", "AestheticSensitivity")
+KNOWING_LAYERS = ("Instinct", "Conditioning", "Belief", "Intuition", "Insight")
+# `characteristics()` (intuition.rs:118): the speed, the accuracy and the explainability, KnowingLayer's order.
+LAYER_NUMBERS = (("1.0", "0.6", "0.0"), ("0.8", "0.7", "0.4"), ("0.5", "0.8", "0.9"), ("0.7", "0.85", "0.2"),
+                 ("0.1", "1.0", "0.0"))
+SIGNAL_TYPES = ("ActivationSignals", "SalienceSignals", "MicroExpressionSignals", "AffectiveSignals",
+                "PerceptionSignals", "AestheticSignals")
+SIGNAL_FIELDS = ["tag", "valence", "strength", "sources", "confidence_gap"]
+INTUITION_FIELDS = ["sensitivity", "integration_depth", "trust_in_intuition"]
+LAYER_FIELDS = ["speed", "accuracy", "explainability"]
+# The valence a leaked emotion hints at (intuition.rs:379), Emotion's order.
+LEAK_HINTS = ("0.5", "-0.3", "-0.2", "0.5", "0.5", "-0.8")
+
+
+def intuition_sigmoid(x):
+    """`sigmoid(x)` (intuition.rs:297): the exponential correctly rounded at binary64, the result narrowed."""
+    return T32.rnd(1.0 / (1.0 + T64.exp(-x)))
+
+
+def intuition_accept(x, th):
+    """`accept_strength(raw, threshold)` (intuition.rs:308), None when it is dropped."""
+    if not math.isfinite(x):
+        return None
+    s = rclamp(x, 0.0, 1.0)
+    return s if s > 0.0 and s >= th else None
+
+
+def intuition_profile(lv):
+    """`from_personality` (intuition.rs:230) of (empathy, curiosity, skepticism, warmth, confidence)'s levels."""
+    R = T32.rnd
+    e, cu, sk, wa, co = (R(R(trait_level_numeric(x) / 2.0 + 1.0) / 2.0) for x in lv)
+    return [rclamp(div32(R(R(e + cu) + R(1.0 - sk)), 3.0), 0.0, 1.0), rclamp(R(R(e + wa) / 2.0), 0.0, 1.0),
+            rclamp(R(R(R(1.0 - sk) + co) / 2.0), 0.0, 1.0)]
+
+
+def synthesize(lists, p):
+    """`synthesize_intuition` (intuition.rs:332): lists, the six inputs of (tag, value); p, the profile. [(tag,
+    valence, strength, [source], confidence gap)], the strongest first and equal ones as their tags first came (ADR
+    009 row 13)."""
+    R, L = T32.rnd, lit32
+    sens, depth, trust = (rclamp_or(x, 0.0, 1.0, 0.0) for x in p)
+    th, by = R(R(1.0 - sens) * 0.5), {}
+    for src, entries in enumerate(lists):
+        for tag, v in entries:
+            hint = 0.0
+            if src == 0:
+                x = intuition_sigmoid(v)
+            elif src == 1:
+                x, hint = salience_magnitude(v), -0.5 if v[0] > v[1] else 0.0
+            elif src == 2:
+                x, hint = v[0], L(LEAK_HINTS[v[1]])
+            else:
+                x = v
+            x = intuition_accept(x, th)
+            if x is not None:
+                by.setdefault(tag, []).append((src, x, hint))
+    out = []
+    for tag, sig in by.items():
+        seen, xs, total, weight = [], [], 0.0, 0.0
+        for src, x, hint in sig:
+            if src not in seen:
+                seen.append(src)
+                xs.append(x)
+            if hint != 0.0:
+                total, weight = R(total + R(hint * x)), R(weight + x)
+        xs.sort(reverse=True)
+        n, top = len(seen), xs[0]
+        if n == 1:
+            got = R(top * L("0.3"))
+        elif n == 2:
+            got = R(top * L("0.6"))
+        else:
+            mean = T32.pow(R(R(xs[0] * xs[1]) * xs[2]), div32(1.0, 3.0))
+            got = R(mean * rmin(R(1.0 + R(L("0.2") * R(float(n) - 3.0))), 2.0))
+        gap = rmax(R(got - top), 0.0)
+        end = rclamp_or(R(got * R(0.5 + R(depth * 0.5))), 0.0, 1.0, 0.0)
+        val = rclamp(div32(total, weight), -1.0, 1.0) if weight > 0.0 else 0.0
+        if not R(end * trust) < L("0.15"):
+            out.append((tag, val, end, seen, gap))
+    return sorted(out, key=lambda s: -s[2])
+
+
+def knowing_layer(arousal, belief, intuition, cosmic):
+    """`active_layer` (intuition.rs:515): Rust's `max_by` keeps the last of those no other is greater than, a NaN equal
+    to all."""
+    R, L = T32.rnd, lit32
+    a, b, i, c = (rclamp(x, 0.0, 1.0) for x in (arousal, belief, intuition, cosmic))
+    scores = [R(a * a), L("0.3"), R(b * L("0.8")), i, R(c * 1.5) if c > L("0.8") else R(c * 0.5)]
+    at = 0
+    for k in range(1, 5):
+        if not scores[at] > scores[k]:
+            at = k
+    return at
+
+
+def f32_json(x):
+    return json_ref.f32_text(T32.bits(x))
+
+
+def numbers_json(names, xs):
+    return "{" + ",".join(f'"{n}":{f32_json(x)}' for n, x in zip(names, xs)) + "}"
+
+
+def signals_json(src, entries, emos):
+    def one(v):
+        if src == 0:
+            return json_ref.f64_text(T64.bits(v))
+        if src == 1:
+            return numbers_json(("urgency", "importance"), v)
+        return f'{f32_json(v[0])},"{emos[v[1]]}"' if src == 2 else f32_json(v)
+    return '{"entries":[' + ",".join(f"[{json_ref.serde_string(t)},{one(v)}]" for t, v in entries) + "]}"
+
+
+def json_signals(src, v, emos):
+    out = []
+    for e in json_list(json_struct_value(v, ["entries"])[0]):
+        e = json_list(e)
+        if len(e) != (3 if src == 2 else 2):
+            raise JsonRefused("another length")
+        tag = json_text(e[0])
+        if src == 0:
+            x = json_f64(e[1])
+        elif src == 1:
+            x = salience_new(*(json_f32(y) for y in json_struct_value(e[1], ["urgency", "importance"])))
+        elif src == 2:
+            x = json_f32(e[1]), json_unit(e[2], emos)
+        else:
+            x = json_f32(e[1])
+        out.append((tag, x))
+    return out
+
+
+def signal_json(s):
+    seen = ",".join(f'"{SIGNAL_SOURCES[x]}"' for x in s[3])
+    return (f'{{"tag":{json_ref.serde_string(s[0])},"valence":{f32_json(s[1])},"strength":{f32_json(s[2])},'
+            f'"sources":[{seen}],"confidence_gap":{f32_json(s[4])}}}')
+
+
+def json_signal(v):
+    q = json_struct_value(v, SIGNAL_FIELDS)
+    return (json_text(q[0]), json_f32(q[1]), json_f32(q[2]), [json_unit(x, SIGNAL_SOURCES) for x in json_list(q[3])],
+            json_f32(q[4]))
+
+
+def enum_rows(m, module, ty, want, ordered=False):
+    """A fieldless enum's rows: its Display, its JSON both ways, `==` and, when ordered, `cmp`."""
+    names, disp = transcribed_variants(module, ty, want), display_table(module, ty)
+    for i, v in enumerate(names):
+        m.row(f"{ty}::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row(f"{ty}::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(len(names)):
+            m.row(f"{ty}::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+            if ordered:
+                m.row(f"{ty}::cmp", "A", [g.i(i), g.i(j)], [g.i((i > j) - (i < j))])
+    for d in unit_docs(names):
+        try:
+            out = [g.e(ty, names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row(f"{ty}::from_json", "A", [g.sb(d)], out)
+
+
+def intuition_rows():
+    """tests/golden/intuition.tsv. A signal's tokens: its tag, its valence, strength and confidence gap, how many
+    sources and each. The six inputs' tokens, one list after another: how many entries, then each one's tag and its
+    numbers (`f:`; two `g:`; a `g:` and an Emotion; a `g:`). Class C: `sigmoid`, and `synthesize_intuition` on the
+    profile and the six lists, ties and repeated sources among them: each signal's three numbers, its tag and sources
+    in the class A row `labels` beside it. Class B: `from_personality`,
+    `shadow_belief_signals`. Class A: the two enums, `characteristics`, `accept_strength`, `active_layer`,
+    `should_override_reasoning`, the JSON of all nine types both ways."""
+    m = g.Module("intuition")
+    rng = Rng(SEED + 4700)
+    R, L = T32.rnd, lit32
+    lossy = text_ref.from_utf8_lossy
+    emos = enum_variants("mood/types", "Emotion")
+    xs = list(T32.specials()) + edge32("0.1", "0.15", "0.3", "0.6", "0.7", "0.8") + [R(0.3), R(-0.7), R(0.9)]
+    ds = list(T64.specials()) + [2.0, -2.0, 1.5, -40.0, 40.0, -700.0, 700.0, -746.0, 746.0, 1e-9, 17.4, -17.4]
+    enum_rows(m, "intuition", "SignalSource", SIGNAL_SOURCES)
+    enum_rows(m, "intuition", "KnowingLayer", KNOWING_LAYERS, ordered=True)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def num(lo, hi, p=0.1):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+    for k, want in enumerate(LAYER_NUMBERS):
+        m.row("KnowingLayer::characteristics", "A", [g.i(k)], vt([L(x) for x in want]))
+    m.row("IntuitionProfile::default", "A", [], vt([0.5] * 3))
+    for n in range(400):
+        lv = [n // 5 ** k % 5 for k in range(5)] if n < 125 else [rng.int(0, 4) for _ in range(5)]
+        m.row("IntuitionProfile::from_personality", "B", [g.i(x) for x in lv], vt(intuition_profile(lv)))
+    for x in ds + [rng.uniform(-12.0, 12.0) for _ in range(400)] + [rng.uniform(-800.0, 800.0) for _ in range(60)]:
+        m.row("sigmoid", "C", [T64.tok(x)], vt([intuition_sigmoid(x)]))
+    for x in xs + [R(rng.uniform(-0.1, 1.1)) for _ in range(40)]:
+        for th in (0.0, 0.5, L("0.3"), x):
+            got = intuition_accept(x, th)
+            m.row("accept_strength", "A", vt([x, th]), [g.NONE] if got is None else vt([got]))
+    tags = [b"danger", b"alice", b"", "é".encode(), b"x\xffy", b"\xff", b"liar", b"tag_1", b"tag_10", b"b"]
+
+    def v_toks(src, v):
+        if src == 0:
+            return [T64.tok(v)]
+        return vt(v) if src == 1 else [T32.tok(v[0]), g.i(v[1])] if src == 2 else vt([v])
+
+    def l_toks(src, entries):
+        return [g.i(len(entries))] + [x for t, v in entries for x in [g.sb(t)] + v_toks(src, v)]
+
+    def s_toks(s):
+        return [g.s(s[0])] + vt([s[1], s[2], s[4]]) + [g.i(len(s[3]))] + [g.i(x) for x in s[3]]
+
+    def value(src, p=0.08, tie=False):
+        if src == 0:
+            return 2.0 if tie else ds[rng.int(0, len(ds) - 1)] if rng.unit() < p else rng.uniform(-3.0, 6.0)
+        x = 0.5 if tie else num(-0.1, 1.1, p)
+        if src == 1:
+            return salience_new(x, 0.5 if tie else num(0.0, 1.0, p))
+        return (x, rng.int(0, 5)) if src == 2 else x
+    sets = []
+    for n in range(1500):
+        few = rng.int(1, len(tags))
+        lists = []
+        for src in range(6):
+            many = rng.int(0, 3) if n % 3 else rng.int(0, 9)
+            lists.append([(tags[(rng.int(0, few - 1) + n) % len(tags)], value(src, tie=n % 7 == 0))
+                          for _ in range(0 if rng.unit() < 0.2 else many)])
+        p = [num(0.4, 1.0, 0.12) for _ in range(3)] if n % 4 else [1.0, 1.0, 1.0]
+        out = synthesize([[(lossy(t), v) for t, v in q] for q in lists], p)
+        ins = vt(p) + [x for src in range(6) for x in l_toks(src, lists[src])]
+        m.row("synthesize_intuition::labels", "A", ins,
+              [g.i(len(out))] + [x for s in out for x in [g.s(s[0]), g.i(len(s[3]))] + [g.i(y) for y in s[3]]])
+        if out:
+            m.row("synthesize_intuition", "C", ins, [x for s in out for x in vt([s[1], s[2], s[4]])])
+        sets.append(lists)
+    grid = [0.0, L("0.2"), L("0.3"), L("0.55"), L("0.8"), L("0.81"), 1.0, NAN, -1.0, INF]
+    for n in range(900):
+        v = [grid[rng.int(0, len(grid) - 1)] if n % 2 else num(0.0, 1.0) for _ in range(4)]
+        m.row("active_layer", "A", vt(v), [g.i(knowing_layer(*v))])
+    for n in range(120):
+        bs = [(tags[rng.int(0, len(tags) - 1)], num(-1, 1), num(0, 1, 0.3)) for _ in range(rng.int(0, 8))]
+        out = [(t, v, R(d * L("0.7"))) for t, v, d in bs if d > L("0.1")]
+        m.row("shadow_belief_signals", "B", [g.i(len(bs))] + [x for t, v, d in bs for x in [g.sb(t)] + vt([v, d])],
+              [g.i(len(out))] + [x for t, v, d in out for x in [g.s(lossy(t))] + vt([v, d])])
+    for n in range(500):
+        s, a, c = num(0, 1, 0.3), num(0, 1.1, 0.3), num(0, 1.1, 0.3)
+        hit = s > rclamp(c, 0.0, 1.0) and (s > L("0.7") or rclamp(a, 0.0, 1.0) > L("0.6"))
+        m.row("should_override_reasoning", "A", vt([s, a, c]), [g.b(hit)])
+    # The JSON: each of the six inputs, then the signal, the profile and the characteristics.
+    for src, ty in enumerate(SIGNAL_TYPES):
+        docs = []
+        for lists in sets[::40]:
+            own = [(lossy(t), v) for t, v in lists[src]]
+            d = signals_json(src, own, emos)
+            m.row(f"{ty}::to_json", "A", l_toks(src, lists[src]), [g.s(d)])
+            docs.append(d)
+        one = signals_json(src, [("a", [0.5, (0.5, 0.25), (0.5, 3), 0.5, 0.5, 0.5][src])], emos)
+        docs += [one, one.replace('{"entries":', "[")[:-1] + "]", one.replace('"a"', "1"), one.replace("0.5", "1e39"),
+                 one.replace("0.5", "-1e400"), one.replace("0.5", "null"), one.replace("0.5", "7"), '{"entries":[[]]}',
+                 one.replace("]]", ",1]]"), one.replace('"a",', ""), '{"entries":[["a"]]}', '{"entries":{}}',
+                 '{"entries":null}', one.replace("Trust", "trust"), one.replace('"importance"', '"imp"'), "{}",
+                 "[]", "[[],1]", "null", ""]
+        for d in docs:
+            try:
+                out = l_toks(src, [(t.encode("utf-8"), v) for t, v in json_signals(src, json_doc(d.encode()), emos)])
+            except JsonRefused:
+                out = [g.err("Deserialize")]
+            m.row(f"{ty}::from_json", "A", [g.s(d)], out)
+    docs = []
+    for n in range(75):
+        seen = [k for k in range(6) if rng.int(0, 1)]
+        if n % 3 == 0:
+            seen = [rng.int(0, 5) for _ in range(rng.int(0, 20))]
+        s = (lossy(tags[n % len(tags)]), num(-1, 1, 0.2), num(0, 1, 0.2), seen, num(0, 0.5, 0.2))
+        m.row("IntuitiveSignal::to_json", "A", s_toks(s), [g.s(signal_json(s))])
+        docs.append(signal_json(s))
+    one = signal_json(("a", 0.5, 0.25, [0, 5], 0.75))
+    docs += [one, one.replace('["MemoryActivation","AestheticSensitivity"]', "{}"), one.replace("Memory", "memory"),
+             one.replace('"a"', "null"), one.replace('"gap"', '"g"'), one.replace('"AestheticSensitivity"', "5"),
+             '["a",1,2,["SomaticMarker"],3]', '["a",1,2,["SomaticMarker"]]', '["a",1,2,[],3,4]', "{}", "null"]
+    for d in docs:
+        try:
+            out = s_toks(json_signal(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("IntuitiveSignal::from_json", "A", [g.s(d)], out)
+    for ty, fields in (("IntuitionProfile", INTUITION_FIELDS), ("LayerCharacteristics", LAYER_FIELDS)):
+        docs = []
+        for n, x in enumerate(xs):
+            v = [x, xs[(n * 7) % len(xs)], xs[(n * 3) % len(xs)]]
+            docs.append(numbers_json(fields, v))
+            m.row(f"{ty}::to_json", "A", vt(v), [g.s(docs[-1])])
+        docs += ["[1,2,3]", "[1,2]", "[1,2,3,4]", "{}", "null", numbers_json(fields, [0.5] * 3).replace("0.5", "1e39"),
+                 numbers_json(fields[::-1], [0.5, 0.25, 1.0]), numbers_json(fields[:2], [0.5, 0.25])]
+        for d in docs:
+            try:
+                out = vt([json_f32(x) for x in json_struct_value(json_doc(d.encode()), fields)])
+            except JsonRefused:
+                out = [g.err("Deserialize")]
+            m.row(f"{ty}::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── aesthetic (M7 part 2) ──
+
+AESTHETIC_DIMENSIONS = ("Beauty", "Harmony", "Sublimity", "Meaning", "Novelty")
+# `positive_world_tag` and `negative_world_tag` (aesthetic.rs:126, :139), in that order.
+AESTHETIC_WORLDS = (("beautiful", "ugly"), ("ordered", "chaotic"), ("transcendent", "banal"), ("meaningful", "empty"),
+                    ("surprising", "tedious"))
+EXPOSURE_FIELDS = ["dimension", "tag", "intensity"]
+
+
+def aesthetic_tag(dim):
+    return "aesthetic:" + AESTHETIC_DIMENSIONS[dim].lower()
+
+
+class Aesthetic:
+    """AestheticProfile (aesthetic.rs:179): the preferences, the five counts and the sensitivity."""
+
+    def __init__(self, sensitivity=0.5):
+        self.prefs, self.counts, self.sens = PrefStore(64, (lit32("1.3"), 1.0)), [0] * 5, sensitivity
+
+    def record(self, dim, x, now):
+        """`record_exposure` (aesthetic.rs:232)."""
+        if not math.isfinite(x):
+            return
+        R = T32.rnd
+        s = rclamp_or(self.sens, 0.0, 1.0, 0.0)
+        self.prefs.record(aesthetic_tag(dim), rclamp(R(x * R(0.5 + R(s * 0.5))), -1.0, 1.0), now)
+        self.counts[dim] = min(self.counts[dim] + 1, 0xFFFFFFFF)
+
+    def of(self, dim):
+        """`preference(dimension)` (aesthetic.rs:249)."""
+        return next((e[1] for e in self.prefs.entries if e[0] == aesthetic_tag(dim)), 0.0)
+
+    def total(self):
+        return min(sum(self.counts), 0xFFFFFFFF)
+
+    def decay(self, rate):
+        self.prefs.decay(T32.rnd(rate * 0.5))
+
+    def crystallize(self, bs, now):
+        """`crystallize_beliefs` (aesthetic.rs:302): the tags made or reinforced."""
+        R, L, made = T32.rnd, lit32, []
+        for d in range(5):
+            v = self.of(d)
+            if abs(v) < L("0.6"):
+                continue
+            tag = "world:" + AESTHETIC_WORLDS[d][0 if v > 0.0 else 1]
+            bs.reinforce(1, tag, v, aesthetic_tag(d), now)
+            made.append(tag)
+        if self.total() >= 10:
+            s = -0.0
+            for d in range(5):
+                s = R(s + rmax(self.of(d), 0.0))
+            mean = div32(s, 5.0)
+            make = R(R(rmax(self.of(4), 0.0) + rmax(self.of(3), 0.0)) / 2.0)
+            for tag, v, th in (("self:appreciative", mean, "0.3"), ("self:creative", make, "0.4")):
+                if v > L(th):
+                    bs.reinforce(0, tag, v, "aesthetic_exposure", now)
+                    made.append(tag)
+        return made
+
+    def pressure(self):
+        """`aesthetic_trait_pressure` (aesthetic.rs:379)."""
+        R, C, p = T32.rnd, lit32("0.15"), [0.0] * 15
+        be, ha, su, me, no = (rmax(self.of(d), 0.0) for d in range(5))
+        for k, x in ((8, R(be + ha)), (10, no), (5, R(me + su))):
+            p[k] = R(0.0 + R(x * C))
+        return p
+
+    def intuition(self):
+        """`aesthetic_intuition_signal` (aesthetic.rs:461): (tag, strength), or None."""
+        at, best = None, 0.0
+        for d in range(5):
+            if abs(self.of(d)) > best:
+                at, best = d, abs(self.of(d))
+        if at is None:
+            return None
+        s = T32.rnd(best * rclamp_or(self.sens, 0.0, 1.0, 0.0))
+        return None if s < lit32("0.2") else (aesthetic_tag(at), s)
+
+
+def aesthetic_shift(dim, x, sens):
+    """`aesthetic_mood_shift(exposure, sensitivity)` (aesthetic.rs:418): Emotion's six."""
+    R = T32.rnd
+    s = rclamp_or(sens, 0.0, 1.0, 0.0)
+    x = rclamp(x, -1.0, 1.0) if math.isfinite(x) else 0.0
+    k = R(R(x * R(0.5 + R(s * 0.5))) * lit32("0.3"))
+    v = [0.0] * 6
+    for e, y in {0: ((0, k),), 4: ((4, k),), 1: ((3, k),), 2: ((1, abs(k)),),
+                 3: ((0, R(k * 0.5)), (4, R(k * 0.5)))}[dim]:
+        v = mood_set(v, e, y)
+    return v
+
+
+def exposure_json(e):
+    return (f'{{"dimension":"{AESTHETIC_DIMENSIONS[e[0]]}","tag":{json_ref.serde_string(e[1])},'
+            f'"intensity":{f32_json(e[2])}}}')
+
+
+def aesthetic_json(a):
+    return (f'{{"preferences":{pref_json(a.prefs)},"exposure_counts":[{",".join(map(str, a.counts))}],'
+            f'"sensitivity":{f32_json(a.sens)}}}')
+
+
+def json_pref_value(v):
+    """json_pref on a value already parsed."""
+    q = json_struct_value(v, ["entries", "capacity", "bias"])
+    es = [json_pref_entry(x) for x in json_list(q[0])]
+    s = PrefStore(json_usize(q[1]), json_pref_bias(q[2]))
+    s.entries = es[:s.cap]
+    return s
+
+
+def json_aesthetic(v):
+    q = json_struct_value(v, ["preferences", "exposure_counts", "sensitivity"])
+    a = Aesthetic()
+    a.prefs, a.counts = json_pref_value(q[0]), [json_u32(x) for x in json_list(q[1])]
+    if len(a.counts) != 5:
+        raise JsonRefused("another length")
+    a.sens = json_f32(q[2])
+    return a
+
+
+def aesthetic_rows():
+    """tests/golden/aesthetic.tsv. A profile's tokens: its sensitivity, its five counts, the store's capacity and two
+    gains, how many preferences and each (its tag, valence, exposures and time). Class T: `session`, what a run of
+    exposures (0, dimension, intensity, time), decays (1, rate) and crystallizations (2, time) leaves of a profile and
+    of the beliefs (their capacity and how many and each, before and after), and every tag the crystallizations gave;
+    `exposures`, the preference after each of one dimension's. Class B, of the profile a session leaves: `readers` (its
+    five preferences and its total), `trait_pressure`, `intuition_signal`; `with_eq`; `mood_shift`. Class A: the enum,
+    its tags and indices, the JSON of both types both ways."""
+    m = g.Module("aesthetic")
+    rng = Rng(SEED + 4800)
+    R, L = T32.rnd, lit32
+    lossy = text_ref.from_utf8_lossy
+    xs = list(T32.specials()) + edge32("0.6", "0.2") + [R(0.3), R(-0.7), R(0.9)]
+    enum_rows(m, "aesthetic", "AestheticDimension", AESTHETIC_DIMENSIONS)
+    for d in range(5):
+        m.row("AestheticDimension::tags", "A", [g.i(d)],
+              [g.i(d), g.s(aesthetic_tag(d))] + [g.s("world:" + w) for w in AESTHETIC_WORLDS[d]])
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def num(lo, hi, p=0.1):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+
+    def tt(t):
+        return [g.i(t[0]), g.i(t[1])]
+
+    def when():
+        return time_instant(rng, 0, 4 * 10 ** 9)
+
+    def p_toks(a):
+        s = a.prefs
+        return (vt([a.sens]) + [g.i(x) for x in a.counts] + [g.i(word(s.cap))] + vt(s.bias) + [g.i(len(s.entries))]
+                + [x for e in s.entries for x in [g.s(e[0]), T32.tok(e[1]), g.i(e[2])] + tt(e[3])])
+
+    def bs_toks(s):
+        return [g.i(len(s.bs))] + [x for b in s.bs for x in
+                                   [g.i(b[0]), g.s(b[1])] + vt(b[2:4]) + [g.i(b[4]), g.i(b[5]), g.i(len(b[6]))]
+                                   + [g.s(x) for x in b[6]] + tt(b[7]) + tt(b[8]) + vt(b[9:])]
+    m.row("AestheticProfile::new", "A", [], p_toks(Aesthetic()))
+    for n in range(200):
+        v = [num(-0.1, 1.1, 0.3) for _ in range(4)]
+        q = [newtype_new(x, 0.0, 1.0) for x in v]
+        m.row("AestheticProfile::with_eq", "B", vt(v), p_toks(Aesthetic(rclamp(R(R(q[0] + q[1]) / 2.0), 0.0, 1.0))))
+    for d in range(5):
+        for want in (L("0.8"), L("-0.9"), 0.0, L("0.7")):
+            a, out = Aesthetic([0.5, 1.0, 0.0, L("0.8"), NAN][d]), []
+            for k in range(60):
+                a.record(d, want, (1781481600, 0))
+                out.append(a.of(d))
+            m.row("AestheticProfile::exposures", "T", vt([a.sens]) + [g.i(d)] + vt([want]), vt(out))
+    ends = []
+    for n in range(420):
+        a = Aesthetic(num(0, 1, 0.12))
+        if n % 5 == 0:      # a document's store: another capacity and bias, tags of its own, counts near their most
+            a.prefs = PrefStore([1, 2, 3, 0, U64 - 1][n // 5 % 5], (num(0, 2, 0.3), num(0, 2, 0.3)))
+            for t in ("aesthetic:meaning", "other", lossy(b"x\xff"))[:rng.int(0, min(a.prefs.cap, 3))]:
+                a.prefs.entries.append([t, newtype_new(num(-1, 1), -1.0, 1.0), [1, 2, 9][rng.int(0, 2)], when()])
+            a.counts = [[0, 0xFFFFFFFF, 0xFFFFFFFE, 3, 5][rng.int(0, 4)] for _ in range(5)]
+        bs = Beliefs([32, 1, 2, 3, 32, U64 - 1][n % 6])
+        for tag in ("world:beautiful", "self:creative", "x")[:rng.int(0, min(bs.cap, 3))]:
+            bs.reinforce(rng.int(0, 3), tag, num(-1, 1), "ev", when())
+        ins = p_toks(a) + [g.i(word(bs.cap))] + bs_toks(bs)
+        lean, made = [rng.uniform(-1.0, 1.4) for _ in range(5)], []
+        for _ in range(rng.int(1, 45)):
+            op, at = rng.unit(), when()
+            if op < 0.8:
+                d = rng.int(0, 4)
+                x = num(lean[d] - 0.2, lean[d] + 0.2, 0.05)
+                a.record(d, x, at)
+                ins += [g.i(0), g.i(d)] + vt([x]) + tt(at)
+            elif op < 0.88:
+                x = num(0, 0.4, 0.2)
+                a.decay(x)
+                ins += [g.i(1)] + vt([x])
+            else:
+                made += a.crystallize(bs, at)
+                ins += [g.i(2)] + tt(at)
+        at = when()
+        made += a.crystallize(bs, at)
+        ins += [g.i(2)] + tt(at)
+        m.row("session", "T", ins, [g.i(len(made))] + [g.s(x) for x in made] + p_toks(a) + bs_toks(bs))
+        ends.append(a)
+        m.row("AestheticProfile::readers", "B", p_toks(a), vt([a.of(d) for d in range(5)]) + [g.i(a.total())])
+        m.row("aesthetic_trait_pressure", "B", p_toks(a), vt(a.pressure()))
+        hit = a.intuition()
+        m.row("aesthetic_intuition_signal", "B", p_toks(a),
+              [g.NONE] if hit is None else [g.s(hit[0]), T32.tok(hit[1])])
+    for n in range(700):
+        d, x, s = n % 5, num(-1.1, 1.1, 0.3), num(0, 1, 0.3)
+        m.row("aesthetic_mood_shift", "B", [g.i(d)] + vt([x, s]), vt(aesthetic_shift(d, x, s)))
+    docs = []
+    for a in ends[::7] + [Aesthetic()]:
+        d = aesthetic_json(a)
+        m.row("AestheticProfile::to_json", "A", p_toks(a), [g.s(d)])
+        docs.append(d)
+    one = aesthetic_json(Aesthetic())
+    docs += [one.replace("[0,0,0,0,0]", x)
+             for x in ("[1,2,3,4]", "[1,2,3,4,5,6]", "[4294967295,0,0,0,0]", "[4294967296,0,0,0,0]", "{}",
+                       "[0,0,0,0,-1]", "[0,0,0,0,0.0]")]
+    docs += [one.replace('"sensitivity":0.5', x) for x in ('"sensitivity":7', '"sensitivity":null', '"s":1')]
+    docs += [one.replace('"capacity":64', '"capacity":0'), one.replace('"entries":[],', ""), "{}", "null", "",
+             '[{"entries":[],"capacity":1,"bias":[1,1]},[1,2,3,4,5],0.25]',
+             '[{"entries":[],"capacity":1,"bias":[1,1]}]']
+    for d in docs:
+        try:
+            out = p_toks(json_aesthetic(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("AestheticProfile::from_json", "A", [g.s(d)], out)
+    docs = []
+    for n, x in enumerate(xs):
+        t = (b"music:classical", b"", b"a\xff\"", "é".encode())[n % 4]
+        docs.append(exposure_json((n % 5, lossy(t), x)))
+        m.row("AestheticExposure::to_json", "A", [g.i(n % 5), g.sb(t), T32.tok(x)], [g.s(docs[-1])])
+    one = exposure_json((3, "a", 0.5))
+    docs += [one.replace("Meaning", "meaning"), one.replace('"a"', "1"), one.replace("0.5", "1e39"), '["Beauty","t",1]',
+             '["Beauty","t"]', '["Beauty","t",1,2]', one.replace('"tag":"a",', ""), "{}", "null"]
+    for d in docs:
+        try:
+            q = json_struct_value(json_doc(d.encode()), EXPOSURE_FIELDS)
+            out = [g.i(json_unit(q[0], AESTHETIC_DIMENSIONS)), g.s(json_text(q[1])), T32.tok(json_f32(q[2]))]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("AestheticExposure::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -9907,7 +10461,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
            ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
-           ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows)]
+           ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
+           ("intuition", intuition_rows), ("aesthetic", aesthetic_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

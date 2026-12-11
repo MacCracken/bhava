@@ -1,0 +1,210 @@
+# bhava — the aesthetic benchmarks: the twins of 2.1.0's `aesthetic` group (benches/benchmarks.rs:1552)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its five. The two exposures meet a profile made outside the timing and give it back inside it, as criterion's routines
+# do; the crystallizing fills a system made outside it and gives that back.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _va_sink = 0;
+var _va_now: i64[2];
+# Sixteen profiles, and sixteen systems, for a batch.
+var _va_profiles: u8[2048];
+var _va_systems: u8[640];
+
+# Makes e an exposure to dim at x. Returns 0.
+fn _va_met(e: *BhvAestheticExposure, dim, tag, x: f32): i64 {
+    return bhv_aesthetic_exposure_new(e, dim, tag, strlen(tag), x);
+}
+
+# A new profile that met each of `dims` dimensions in turn, `n` exposures at x in all.
+fn _va_fill(p: *BhvAestheticProfile, dims, n, x: f32): i64 {
+    var e: BhvAestheticExposure;
+    bhv_aesthetic_profile_new(p);
+    var k = 0;
+    while (k < n) {
+        _va_met(&e, k % dims, "art", x);
+        bhv_aesthetic_profile_record_exposure(p, &e, &_va_now);
+        bhv_aesthetic_exposure_drop(&e);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Times one exposure to dim and the drop of each of sixteen profiles that met `before` already, `batches` times.
+fn bench_exposure(name, before, dim, batches: i64): i64 {
+    var e: BhvAestheticExposure;
+    _va_met(&e, dim, "music:classical", f32_from(0.8));
+    var t = bench_new(name);
+    var i = 0;
+    while (i < batches) {
+        var j = 0;
+        while (j < 16) {
+            _va_fill(_bhv_aesthetic_profile_at(&_va_profiles, j), 5, before, f32_from(0.7));
+            j = j + 1;
+        }
+        bench_batch_start(t);
+        j = 0;
+        while (j < 16) {
+            var p: *BhvAestheticProfile = _bhv_aesthetic_profile_at(&_va_profiles, j);
+            _va_sink = bhv_aesthetic_profile_record_exposure(p, &e, &_va_now);
+            bhv_aesthetic_profile_drop(p);
+            j = j + 1;
+        }
+        bench_batch_stop(t, 16);
+        i = i + 1;
+    }
+    bhv_aesthetic_exposure_drop(&e);
+    return bench_report(t);
+}
+
+# Times a profile of all five crystallizing into each of sixteen new systems, and their drop, `batches` times.
+fn bench_crystallize(name, batches: i64): i64 {
+    var p: BhvAestheticProfile;
+    var tags: i64[7];
+    _va_fill(&p, 5, 100, f32_from(0.8));
+    var t = bench_new(name);
+    var i = 0;
+    while (i < batches) {
+        var j = 0;
+        while (j < 16) {
+            bhv_belief_system_new(_bhv_belief_system_at(&_va_systems, j), 32);
+            j = j + 1;
+        }
+        bench_batch_start(t);
+        j = 0;
+        while (j < 16) {
+            var s: *BhvBeliefSystem = _bhv_belief_system_at(&_va_systems, j);
+            var r, n = bhv_crystallize_beliefs(&p, s, &_va_now, &tags);
+            _va_sink = n;
+            bhv_belief_system_drop(s);
+            j = j + 1;
+        }
+        bench_batch_stop(t, 16);
+        i = i + 1;
+    }
+    bhv_aesthetic_profile_drop(&p);
+    return bench_report(t);
+}
+
+# Times n pressures of a profile that likes beauty.
+fn bench_pressure(name, n: i64): i64 {
+    var p: BhvAestheticProfile;
+    var s: BhvTraitSignals;
+    _va_fill(&p, 1, 20, f32_from(0.8));
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var k = 0;
+    while (k < n) {
+        _va_sink = bhv_aesthetic_trait_pressure(&s, &p);
+        k = k + 1;
+    }
+    bench_batch_stop(t, n);
+    bhv_aesthetic_profile_drop(&p);
+    return bench_report(t);
+}
+
+# Times n moods shifted by the sublime.
+fn bench_shift(name, n: i64): i64 {
+    var e: BhvAestheticExposure;
+    var m: BhvMoodVector;
+    var s: f32 = f32_from(0.7);
+    _va_met(&e, BHV_AESTHETIC_DIMENSION_SUBLIMITY, "nature:mountains", f32_from(0.9));
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var k = 0;
+    while (k < n) {
+        _va_sink = bhv_aesthetic_mood_shift(&m, &e, s);
+        k = k + 1;
+    }
+    bench_batch_stop(t, n);
+    bhv_aesthetic_exposure_drop(&e);
+    return bench_report(t);
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    _va_now[0] = 1781000000;
+    _va_now[1] = 123456789;
+    bench_exposure("aesthetic/record_exposure", 0, BHV_AESTHETIC_DIMENSION_BEAUTY, 4000);
+    bench_exposure("aesthetic/record_exposure_50", 50, BHV_AESTHETIC_DIMENSION_MEANING, 400);
+    bench_crystallize("aesthetic/crystallize_beliefs", 1000);
+    bench_pressure("aesthetic/aesthetic_trait_pressure", 300000);
+    bench_shift("aesthetic/aesthetic_mood_shift", 2000000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

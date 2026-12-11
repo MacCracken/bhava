@@ -122,6 +122,10 @@ include "src/environment_shared.cyr"
 include "src/environment.cyr"
 include "src/belief_shared.cyr"
 include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -7289,6 +7293,671 @@ fn _par_belief(fp, fl): i64 {
     return r;
 }
 
+# ── intuition (M7 part 2) ─────────────────────────────────────────────────────────────
+
+# Appends a signal's three numbers. Returns 1.
+fn _par_got_signal3(s: *BhvIntuitiveSignal): i64 {
+    var v: f32 = s.valence;
+    var x: f32 = s.strength;
+    var c: f32 = s.confidence_gap;
+    _par_got_g(v);
+    _par_got_g(x);
+    _par_got_g(c);
+    return 1;
+}
+
+# Appends a signal's tokens: its tag, its three numbers, and its sources. Returns 1.
+fn _par_got_signal(s: *BhvIntuitiveSignal): i64 {
+    _par_got_text(s.tag, s.tag_len);
+    _par_got_signal3(s);
+    return _par_got_sources(s);
+}
+
+# Appends a signal's sources, their number first. Returns 1.
+fn _par_got_sources(s: *BhvIntuitiveSignal): i64 {
+    _par_got_i(s.source_count);
+    var k = 0;
+    while (k < s.source_count) {
+        _par_got_i(bhv_intuitive_signal_source(s, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads the input of that source from token k on, how many entries and each, into the empty list s. The next token, or
+# -1.
+fn _par_signals_in(k, s, source): i64 {
+    var n = _par_in(k);
+    k = k + 1;
+    while (n > 0) {
+        var tag = _par_in_cstr(k);
+        if (tag == 0) { return 0 - 1; }
+        var m = strlen(tag);
+        var e = BHV_ERR_NONE;
+        if (source == BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION) {
+            var a: f64 = _par_in(k + 1);
+            e = bhv_activation_signals_push(s, tag, m, a);
+            k = k + 2;
+        } elif (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+            var c: BhvSalienceScore;
+            var u: f32 = _par_in(k + 1);
+            var i: f32 = _par_in(k + 2);
+            bhv_salience_score_new(&c, u, i);
+            e = bhv_salience_signals_push(s, tag, m, &c);
+            k = k + 3;
+        } else {
+            var x: f32 = _par_in(k + 1);
+            if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) {
+                e = bhv_micro_expression_signals_push(s, tag, m, x, _par_in(k + 2));
+                k = k + 1;
+            }
+            if (source == BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY) { e = bhv_affective_signals_push(s, tag, m, x); }
+            if (source == BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY) { e = bhv_perception_signals_push(s, tag, m, x); }
+            if (source == BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY) { e = bhv_aesthetic_signals_push(s, tag, m, x); }
+            k = k + 2;
+        }
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+        n = n - 1;
+    }
+    return k;
+}
+
+# Appends the input of that source: how many entries and each. Returns 1.
+fn _par_got_signals(s, source): i64 {
+    var k = 0;
+    _par_got_i(bhv_signals_len(s));
+    while (k < bhv_signals_len(s)) {
+        var e: *BhvTagSignal = bhv_signals_entry(s, k);
+        var a: f64 = e.activation;
+        var x: f32 = e.strength;
+        _par_got_text(e.tag, e.tag_len);
+        if (source == BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION) {
+            _par_got_f(a);
+        } elif (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+            _par_got_score(_bhv_tag_signal_score_at(e));
+        } else {
+            _par_got_g(x);
+        }
+        if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) { _par_got_i(e.emotion); }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `synthesize_intuition`: the profile, then the six lists; each signal's three numbers, or, when labels is 1, how many
+# there are and each one's tag and sources. 1, or -1.
+fn _par_synthesize(labels): i64 {
+    var p: BhvIntuitionProfile;
+    var pf: *f32 = &p;
+    var k = _par_floats_in(0, pf, 3);
+    var a: BhvActivationSignals;
+    var b: BhvSalienceSignals;
+    var c: BhvMicroExpressionSignals;
+    var d: BhvAffectiveSignals;
+    var e: BhvPerceptionSignals;
+    var f: BhvAestheticSignals;
+    bhv_activation_signals_default(&a);
+    bhv_salience_signals_default(&b);
+    bhv_micro_expression_signals_default(&c);
+    bhv_affective_signals_default(&d);
+    bhv_perception_signals_default(&e);
+    bhv_aesthetic_signals_default(&f);
+    var ls: i64[6];
+    ls[0] = &a;
+    ls[1] = &b;
+    ls[2] = &c;
+    ls[3] = &d;
+    ls[4] = &e;
+    ls[5] = &f;
+    var s = 0;
+    while (k >= 0 && s < 6) {
+        k = _par_signals_in(k, ls[s], s);
+        s = s + 1;
+    }
+    var out: BhvIntuitiveSignal[16];
+    var r = 0 - 1;
+    if (k >= 0) {
+        var t, n = bhv_synthesize_intuition(&a, &b, &c, &d, &e, &f, &p, &out, 16);
+        if (is_ok(t) == 1 && n <= 16) {
+            r = 1;
+            if (labels == 1) { _par_got_i(n); }
+            s = 0;
+            while (s < n) {
+                var g: *BhvIntuitiveSignal = _bhv_intuitive_signal_at(&out, s);
+                if (labels == 1) { _par_got_text(g.tag, g.tag_len); } else { _par_got_signal3(g); }
+                if (labels == 1) { _par_got_sources(g); }
+                s = s + 1;
+            }
+        }
+    }
+    s = 0;
+    while (s < 6) {
+        bhv_signals_drop(ls[s]);
+        s = s + 1;
+    }
+    return r;
+}
+
+# The source whose input is the type a row's function names before its `::`, or -1.
+#must_use
+fn _par_signal_type(fp, fl): i64 {
+    var at = _par_find(fp, 0, fl, 58);
+    if (_par_eq(fp, at, "ActivationSignals") == 1) { return BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION; }
+    if (_par_eq(fp, at, "SalienceSignals") == 1) { return BHV_SIGNAL_SOURCE_SOMATIC_MARKER; }
+    if (_par_eq(fp, at, "MicroExpressionSignals") == 1) { return BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK; }
+    if (_par_eq(fp, at, "AffectiveSignals") == 1) { return BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY; }
+    if (_par_eq(fp, at, "PerceptionSignals") == 1) { return BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY; }
+    if (_par_eq(fp, at, "AestheticSignals") == 1) { return BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY; }
+    return 0 - 1;
+}
+
+# Reads a document as the input of that source into the list s. BHV_ERR_NONE, or the error's code.
+fn _par_signals_read(src, text, n, s): i64 {
+    var e = BHV_ERR_NONE;
+    if (src == 0) {
+        var t0, v0 = bhv_activation_signals_from_json(text, n, s);
+        if (is_ok(t0) == 0) { e = v0; }
+    } elif (src == 1) {
+        var t1, v1 = bhv_salience_signals_from_json(text, n, s);
+        if (is_ok(t1) == 0) { e = v1; }
+    } elif (src == 2) {
+        var t2, v2 = bhv_micro_expression_signals_from_json(text, n, s);
+        if (is_ok(t2) == 0) { e = v2; }
+    } elif (src == 3) {
+        var t3, v3 = bhv_affective_signals_from_json(text, n, s);
+        if (is_ok(t3) == 0) { e = v3; }
+    } elif (src == 4) {
+        var t4, v4 = bhv_perception_signals_from_json(text, n, s);
+        if (is_ok(t4) == 0) { e = v4; }
+    } else {
+        var t5, v5 = bhv_aesthetic_signals_from_json(text, n, s);
+        if (is_ok(t5) == 0) { e = v5; }
+    }
+    return e;
+}
+
+# The JSON rows of the six inputs. 1, 0 for another function, or -1.
+fn _par_signals_json(fp, fl): i64 {
+    var src = _par_signal_type(fp, fl);
+    if (src < 0) { return 0; }
+    var list: BhvArray;
+    var s = &list;
+    if (memeq(fp + fl - 7, "to_json", 7) == 1) {
+        _bhv_signals_init(s);
+        var r = _par_signals_in(0, s, src);
+        var sb = _par_tx();
+        var w = 0;
+        if (src == 0) { w = bhv_activation_signals_to_json(sb, s); }
+        if (src == 1) { w = bhv_salience_signals_to_json(sb, s); }
+        if (src == 2) { w = bhv_micro_expression_signals_to_json(sb, s); }
+        if (src == 3) { w = bhv_affective_signals_to_json(sb, s); }
+        if (src == 4) { w = bhv_perception_signals_to_json(sb, s); }
+        if (src == 5) { w = bhv_aesthetic_signals_to_json(sb, s); }
+        if (r >= 0) { r = _par_got_sb(sb, w); }
+        bhv_signals_drop(s);
+        return r;
+    }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    var e = _par_signals_read(src, text, n, s);
+    if (e != BHV_ERR_NONE) {
+        _par_got_err(e);
+        return 1;
+    }
+    _par_got_signals(s, src);
+    bhv_signals_drop(s);
+    return 1;
+}
+
+# The JSON rows of IntuitiveSignal, IntuitionProfile and LayerCharacteristics. 1, 0 for another function, or -1.
+fn _par_intuition_json(fp, fl): i64 {
+    var sb = _par_tx();
+    var v: f32[3];
+    var vp: *f32 = &v;
+    var p: *BhvIntuitionProfile = &v;
+    var c: *BhvLayerCharacteristics = &v;
+    var s: BhvIntuitiveSignal;
+    if (_par_eq(fp, fl, "IntuitiveSignal::to_json") == 1) {
+        var tag = _par_in_cstr(0);
+        if (tag == 0) { return 0 - 1; }
+        _par_floats_in(1, vp, 3);
+        var val: f32 = v[0];
+        var str: f32 = v[1];
+        var gap: f32 = v[2];
+        var src = _bhv_sort_idx_at(_par_in_v + 40);
+        var e = bhv_intuitive_signal_new(&s, tag, strlen(tag), val, str, src, _par_in(4), gap);
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+        var r = _par_got_sb(sb, bhv_intuitive_signal_to_json(sb, &s));
+        bhv_intuitive_signal_drop(&s);
+        return r;
+    }
+    if (_par_eq(fp, fl, "IntuitionProfile::to_json") == 1) {
+        _par_floats_in(0, vp, 3);
+        return _par_got_sb(sb, bhv_intuition_profile_to_json(sb, p));
+    }
+    if (_par_eq(fp, fl, "LayerCharacteristics::to_json") == 1) {
+        _par_floats_in(0, vp, 3);
+        return _par_got_sb(sb, bhv_layer_characteristics_to_json(sb, c));
+    }
+    if (fl < 11 || memeq(fp + fl - 11, "::from_json", 11) == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "SignalSource::from_json") == 1) {
+        var t1, v1 = bhv_signal_source_from_json(text, n);
+        return _par_unit_read(t1, v1, "SignalSource", _bhv_signal_source_names(), BHV_SIGNAL_SOURCE_COUNT);
+    }
+    if (_par_eq(fp, fl, "KnowingLayer::from_json") == 1) {
+        var t2, v2 = bhv_knowing_layer_from_json(text, n);
+        return _par_unit_read(t2, v2, "KnowingLayer", _bhv_knowing_layer_names(), BHV_KNOWING_LAYER_COUNT);
+    }
+    var err = 0;
+    if (_par_eq(fp, fl, "IntuitiveSignal::from_json") == 1) {
+        var t3, v3 = bhv_intuitive_signal_from_json(text, n, &s);
+        if (is_ok(t3) == 1) {
+            _par_got_signal(&s);
+            return bhv_intuitive_signal_drop(&s) + 1;
+        }
+        err = v3;
+    }
+    if (_par_eq(fp, fl, "IntuitionProfile::from_json") == 1) {
+        var t4, v4 = bhv_intuition_profile_from_json(text, n, p);
+        if (is_ok(t4) == 1) { return _par_got_floats(vp, 3); }
+        err = v4;
+    }
+    if (_par_eq(fp, fl, "LayerCharacteristics::from_json") == 1) {
+        var t5, v5 = bhv_layer_characteristics_from_json(text, n, c);
+        if (is_ok(t5) == 1) { return _par_got_floats(vp, 3); }
+        err = v5;
+    }
+    if (err == 0) { return 0; }
+    _par_got_err(err);
+    return 1;
+}
+
+# `shadow_belief_signals` on a row's triples, each a belief of that tag, valence and depth. 1, or -1.
+fn _par_shadow_signals(): i64 {
+    var bs: BhvBelief[8];
+    var ps: i64[8];
+    var out: BhvShadowSignal[8];
+    var t: BhvTime;
+    bhv_time_new(&t, 0, 0);
+    var n = _par_in(0);
+    var k = 0;
+    while (k < n) {
+        var b: *BhvBelief = _bhv_belief_at(&bs, k);
+        var tag = _par_in_cstr(1 + 3 * k);
+        var v: f32 = _par_in(2 + 3 * k);
+        var d: f32 = _par_in(3 + 3 * k);
+        if (tag == 0) { return 0 - 1; }
+        if (bhv_belief_new(b, 0, tag, strlen(tag), v, f32_from(0.5), &t) != BHV_ERR_NONE) { return 0 - 1; }
+        b.suppression_depth = d;
+        ps[k] = b;
+        k = k + 1;
+    }
+    var m = bhv_shadow_belief_signals(&ps, n, &out, 8);
+    _par_got_i(m);
+    k = 0;
+    while (k < m) {
+        var o: *BhvShadowSignal = _bhv_shadow_signal_at(&out, k);
+        var ov: f32 = o.valence;
+        var os: f32 = o.strength;
+        _par_got_text(o.tag, o.tag_len);
+        _par_got_g(ov);
+        _par_got_g(os);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < n) {
+        bhv_belief_drop(_bhv_belief_at(&bs, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The current row of `intuition`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_intuition(fp, fl): i64 {
+    if (_par_eq(fp, fl, "synthesize_intuition") == 1) { return _par_synthesize(0); }
+    if (_par_eq(fp, fl, "synthesize_intuition::labels") == 1) { return _par_synthesize(1); }
+    if (_par_eq(fp, fl, "shadow_belief_signals") == 1) { return _par_shadow_signals(); }
+    var r = _par_signals_json(fp, fl);
+    if (r == 0) { r = _par_intuition_json(fp, fl); }
+    if (r != 0) { return r; }
+    var sb = _par_tx();
+    var a = 0;
+    var b = 0;
+    if (_par_in_n > 0) { a = _par_in(0); }
+    if (_par_in_n > 1) { b = _par_in(1); }
+    if (_par_eq(fp, fl, "SignalSource::to_string") == 1) { return _par_got_sb(sb, bhv_signal_source_display(sb, a)); }
+    if (_par_eq(fp, fl, "SignalSource::to_json") == 1) { return _par_got_sb(sb, bhv_signal_source_to_json(sb, a)); }
+    if (_par_eq(fp, fl, "KnowingLayer::to_string") == 1) { return _par_got_sb(sb, bhv_knowing_layer_display(sb, a)); }
+    if (_par_eq(fp, fl, "KnowingLayer::to_json") == 1) { return _par_got_sb(sb, bhv_knowing_layer_to_json(sb, a)); }
+    if (_par_eq(fp, fl, "SignalSource::eq") == 1) {
+        _par_got_i(bhv_signal_source_eq(a, b));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "KnowingLayer::eq") == 1) {
+        _par_got_i(bhv_knowing_layer_eq(a, b));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "KnowingLayer::cmp") == 1) {
+        _par_got_i(bhv_knowing_layer_cmp(a, b));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "sigmoid") == 1) {
+        var ax: f64 = a;
+        var y: f32 = _bhv_intuition_sigmoid(ax);
+        _par_got_g(y);
+        return 1;
+    }
+    var p: BhvIntuitionProfile;
+    var pf: *f32 = &p;
+    if (_par_eq(fp, fl, "KnowingLayer::characteristics") == 1) {
+        var c: BhvLayerCharacteristics;
+        var cf: *f32 = &c;
+        bhv_knowing_layer_characteristics(&c, a);
+        return _par_got_floats(cf, 3);
+    }
+    if (_par_eq(fp, fl, "IntuitionProfile::default") == 1) {
+        bhv_intuition_profile_new(&p);
+        return _par_got_floats(pf, 3);
+    }
+    if (_par_eq(fp, fl, "IntuitionProfile::from_personality") == 1) {
+        var who: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&who, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_EMPATHY, a);
+        bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_CURIOSITY, b);
+        bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_SKEPTICISM, _par_in(2));
+        bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_WARMTH, _par_in(3));
+        bhv_personality_profile_set_trait(&who, BHV_TRAIT_KIND_CONFIDENCE, _par_in(4));
+        bhv_intuition_profile_from_personality(&p, &who);
+        bhv_personality_profile_drop(&who);
+        return _par_got_floats(pf, 3);
+    }
+    var x: f32[4];
+    var xp: *f32 = &x;
+    if (_par_in_n > 4) { return 0; }
+    _par_floats_in(0, xp, _par_in_n);
+    var x0: f32 = x[0];
+    var x1: f32 = x[1];
+    var x2: f32 = x[2];
+    var x3: f32 = x[3];
+    if (_par_eq(fp, fl, "accept_strength") == 1) {
+        var got: f32 = _bhv_intuition_accept(x0, x1);
+        if (got > f32_from(0.0)) { _par_got_g(got); } else { _par_got_none(); }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "active_layer") == 1) {
+        _par_got_i(bhv_active_layer(x0, x1, x2, x3));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "should_override_reasoning") == 1) {
+        var s: BhvIntuitiveSignal;
+        s.strength = x0;
+        _par_got_i(bhv_should_override_reasoning(&s, x1, x2));
+        return 1;
+    }
+    return 0;
+}
+
+# ── aesthetic (M7 part 2) ─────────────────────────────────────────────────────────────
+
+# Reads a profile's tokens from token k on into *p, a new one. The next token, or -1.
+fn _par_aesthetic_in(k, p: *BhvAestheticProfile): i64 {
+    bhv_aesthetic_profile_default(p);
+    var s: f32 = _par_in(k);
+    var c: *i64 = _bhv_aesthetic_profile_exposure_counts_at(p);
+    var i = 0;
+    while (i < 5) {
+        c[i] = _par_in(k + 1 + i);
+        i = i + 1;
+    }
+    p.sensitivity = s;
+    var b: BhvPreferenceBias;
+    _par_bias_in(k + 7, &b);
+    var st: *BhvPreferenceStore = _bhv_aesthetic_profile_preferences_at(p);
+    bhv_preference_store_with_bias(st, _par_in(k + 6), &b);
+    var n = _par_in(k + 9);
+    k = k + 10;
+    while (n > 0) {
+        var e: BhvPreferenceEntry;
+        if (_par_pref_in(k, &e) == 0) { return 0 - 1; }
+        if (_bhv_arr_push(_bhv_preference_store_entries_at(st), &e) != BHV_ERR_NONE) { return 0 - 1; }
+        n = n - 1;
+        k = k + 5;
+    }
+    return k;
+}
+
+# Appends a profile's tokens. Returns 1.
+fn _par_got_aesthetic(p: *BhvAestheticProfile): i64 {
+    var st: *BhvPreferenceStore = _bhv_aesthetic_profile_preferences_at(p);
+    var s: f32 = bhv_aesthetic_profile_sensitivity(p);
+    _par_got_g(s);
+    var k = 0;
+    while (k < 5) {
+        _par_got_i(bhv_aesthetic_profile_exposure_count(p, k));
+        k = k + 1;
+    }
+    _par_got_i(st.capacity);
+    _par_got_bias(_bhv_preference_store_bias_at(st));
+    var n = bhv_preference_store_len(st);
+    _par_got_i(n);
+    k = 0;
+    while (k < n) {
+        _par_got_pref(_bhv_pref_entry(st, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `session`: the steps from token k on, on the profile and the beliefs; their tags, then both. 1, or -1.
+fn _par_aesthetic_session(p: *BhvAestheticProfile, bs: *BhvBeliefSystem, k): i64 {
+    var made: i64[448];
+    var n = 0;
+    var t: BhvTime;
+    while (k < _par_in_n) {
+        if (_par_in(k) == 0) {
+            var e: BhvAestheticExposure;
+            var x: f32 = _par_in(k + 2);
+            _par_when_in(k + 3, &t);
+            if (bhv_aesthetic_exposure_new(&e, _par_in(k + 1), "art", 3, x) != BHV_ERR_NONE) { return 0 - 1; }
+            if (bhv_aesthetic_profile_record_exposure(p, &e, &t) != BHV_ERR_NONE) { return 0 - 1; }
+            bhv_aesthetic_exposure_drop(&e);
+            k = k + 5;
+        } elif (_par_in(k) == 1) {
+            var r: f32 = _par_in(k + 1);
+            bhv_aesthetic_profile_decay(p, r);
+            k = k + 2;
+        } else {
+            if (n + 7 > 448) { return 0 - 1; }
+            _par_when_in(k + 1, &t);
+            var u, m = bhv_crystallize_beliefs(p, bs, &t, _bhv_sort_idx_at(&made + 8 * n));
+            if (is_ok(u) == 0) { return 0 - 1; }
+            n = n + m;
+            k = k + 3;
+        }
+    }
+    _par_got_i(n);
+    k = 0;
+    while (k < n) {
+        _par_got_text(made[k], strlen(made[k]));
+        k = k + 1;
+    }
+    _par_got_aesthetic(p);
+    return _par_got_beliefs(bs);
+}
+
+# The rows of `aesthetic` on a profile: 1, 0 for another function, or -1.
+fn _par_aesthetic_profile(fp, fl): i64 {
+    var session = _par_eq(fp, fl, "session");
+    var readers = _par_eq(fp, fl, "AestheticProfile::readers");
+    var json = _par_eq(fp, fl, "AestheticProfile::to_json");
+    var press = _par_eq(fp, fl, "aesthetic_trait_pressure");
+    var hint = _par_eq(fp, fl, "aesthetic_intuition_signal");
+    if (session + readers + json + press + hint == 0) { return 0; }
+    var p: BhvAestheticProfile;
+    var k = _par_aesthetic_in(0, &p);
+    var r = k;
+    if (k >= 0 && session == 1) {
+        var bs: BhvBeliefSystem;
+        r = _par_beliefs_in(k + 1, &bs, _par_in(k));
+        if (r >= 0) { r = _par_aesthetic_session(&p, &bs, r); }
+        bhv_belief_system_drop(&bs);
+    } elif (k >= 0 && readers == 1) {
+        var d = 0;
+        while (d < 5) {
+            var x: f32 = bhv_aesthetic_profile_preference(&p, d);
+            _par_got_g(x);
+            d = d + 1;
+        }
+        _par_got_i(bhv_aesthetic_profile_total_exposure(&p));
+        r = 1;
+    } elif (k >= 0 && json == 1) {
+        var sb = _par_tx();
+        r = _par_got_sb(sb, bhv_aesthetic_profile_to_json(sb, &p));
+    } elif (k >= 0 && press == 1) {
+        var ts: BhvTraitSignals;
+        var tf: *f32 = &ts;
+        bhv_aesthetic_trait_pressure(&ts, &p);
+        r = _par_got_floats(tf, 15);
+    } elif (k >= 0) {
+        var y: f32[1];
+        var tag = bhv_aesthetic_intuition_signal(&p, &y);
+        if (tag == 0) {
+            _par_got_none();
+        } else {
+            var yv: f32 = y[0];
+            _par_got_text(tag, strlen(tag));
+            _par_got_g(yv);
+        }
+        r = 1;
+    }
+    bhv_aesthetic_profile_drop(&p);
+    return r;
+}
+
+# The rows of `aesthetic` whose input is a document. 1, 0 for another function, or -1.
+fn _par_aesthetic_read(fp, fl): i64 {
+    if (fl < 11 || memeq(fp + fl - 11, "::from_json", 11) == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "AestheticDimension::from_json") == 1) {
+        var t1, v1 = bhv_aesthetic_dimension_from_json(text, n);
+        return _par_unit_read(t1, v1, "AestheticDimension", _bhv_aesthetic_dimension_names(),
+            BHV_AESTHETIC_DIMENSION_COUNT);
+    }
+    var err = 0;
+    if (_par_eq(fp, fl, "AestheticProfile::from_json") == 1) {
+        var p: BhvAestheticProfile;
+        var t2, v2 = bhv_aesthetic_profile_from_json(text, n, &p);
+        if (is_ok(t2) == 1) {
+            _par_got_aesthetic(&p);
+            return bhv_aesthetic_profile_drop(&p) + 1;
+        }
+        err = v2;
+    }
+    if (_par_eq(fp, fl, "AestheticExposure::from_json") == 1) {
+        var e: BhvAestheticExposure;
+        var t3, v3 = bhv_aesthetic_exposure_from_json(text, n, &e);
+        if (is_ok(t3) == 1) {
+            var x: f32 = e.intensity;
+            _par_got_i(e.dimension);
+            _par_got_text(e.tag, e.tag_len);
+            _par_got_g(x);
+            return bhv_aesthetic_exposure_drop(&e) + 1;
+        }
+        err = v3;
+    }
+    if (err == 0) { return 0; }
+    _par_got_err(err);
+    return 1;
+}
+
+# The current row of `aesthetic`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_aesthetic(fp, fl): i64 {
+    var r = _par_aesthetic_read(fp, fl);
+    if (r == 0) { r = _par_aesthetic_profile(fp, fl); }
+    if (r != 0) { return r; }
+    var sb = _par_tx();
+    var p: BhvAestheticProfile;
+    var v: f32[4];
+    var vp: *f32 = &v;
+    if (_par_eq(fp, fl, "AestheticProfile::new") == 1) {
+        bhv_aesthetic_profile_new(&p);
+        return _par_got_aesthetic(&p);
+    }
+    if (_par_eq(fp, fl, "AestheticProfile::with_eq") == 1) {
+        var eq: BhvEqProfile;
+        _par_floats_in(0, vp, 4);
+        var e0: f32 = v[0];
+        var e1: f32 = v[1];
+        var e2: f32 = v[2];
+        var e3: f32 = v[3];
+        bhv_eq_profile_with_scores(&eq, e0, e1, e2, e3);
+        bhv_aesthetic_profile_with_eq(&p, &eq);
+        return _par_got_aesthetic(&p);
+    }
+    var a = _par_in(0);
+    if (_par_eq(fp, fl, "AestheticDimension::to_string") == 1) {
+        return _par_got_sb(sb, bhv_aesthetic_dimension_display(sb, a));
+    }
+    if (_par_eq(fp, fl, "AestheticDimension::to_json") == 1) {
+        return _par_got_sb(sb, bhv_aesthetic_dimension_to_json(sb, a));
+    }
+    if (_par_eq(fp, fl, "AestheticDimension::eq") == 1) {
+        _par_got_i(bhv_aesthetic_dimension_eq(a, _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AestheticDimension::tags") == 1) {
+        _par_got_i(bhv_aesthetic_dimension_index(a));
+        _par_got_text(_bhv_aesthetic_tag(a), strlen(_bhv_aesthetic_tag(a)));
+        _par_got_text(_bhv_aesthetic_world_tag(a, 1), strlen(_bhv_aesthetic_world_tag(a, 1)));
+        _par_got_text(_bhv_aesthetic_world_tag(a, 0), strlen(_bhv_aesthetic_world_tag(a, 0)));
+        return 1;
+    }
+    var e: BhvAestheticExposure;
+    if (_par_eq(fp, fl, "AestheticProfile::exposures") == 1) {
+        var t: BhvTime;
+        var sens: f32 = _par_in(0);
+        var x: f32 = _par_in(2);
+        bhv_time_new(&t, 1781481600, 0);
+        bhv_aesthetic_profile_new(&p);
+        p.sensitivity = sens;
+        bhv_aesthetic_exposure_new(&e, _par_in(1), "art", 3, x);
+        var k = 0;
+        while (k < 60) {
+            bhv_aesthetic_profile_record_exposure(&p, &e, &t);
+            var now: f32 = bhv_aesthetic_profile_preference(&p, _par_in(1));
+            _par_got_g(now);
+            k = k + 1;
+        }
+        bhv_aesthetic_exposure_drop(&e);
+        return bhv_aesthetic_profile_drop(&p) + 1;
+    }
+    if (_par_eq(fp, fl, "aesthetic_mood_shift") == 1) {
+        var ex: f32 = _par_in(1);
+        var se: f32 = _par_in(2);
+        var mv: BhvMoodVector;
+        e.dimension = a;
+        e.intensity = ex;
+        bhv_aesthetic_mood_shift(&mv, &e, se);
+        return _par_got_mood(&mv);
+    }
+    if (_par_eq(fp, fl, "AestheticExposure::to_json") == 1) {
+        var tag = _par_in_cstr(1);
+        var it: f32 = _par_in(2);
+        if (tag == 0) { return 0 - 1; }
+        bhv_aesthetic_exposure_new(&e, a, tag, strlen(tag), it);
+        r = _par_got_sb(sb, bhv_aesthetic_exposure_to_json(sb, &e));
+        bhv_aesthetic_exposure_drop(&e);
+        return r;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -7343,6 +8012,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "environment") == 1) { return _par_environment(fp, fl); }
     if (_par_eq(mp, ml, "signal_tick") == 1) { return _par_signal_tick(fp, fl); }
     if (_par_eq(mp, ml, "belief") == 1) { return _par_belief(fp, fl); }
+    if (_par_eq(mp, ml, "intuition") == 1) { return _par_intuition(fp, fl); }
+    if (_par_eq(mp, ml, "aesthetic") == 1) { return _par_aesthetic(fp, fl); }
     return 0;
 }
 
@@ -7376,6 +8047,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "ActivationStore::activations") == 1) { return 0; }
     if (_par_eq(fp, fl, "Environment::temperatures") + _par_eq(fp, fl, "environmental_modifiers") == 1) { return 0; }
     if (_par_eq(fp, fl, "environment_adjusted") == 1) { return 0; }
+    if (_par_eq(fp, fl, "sigmoid") + _par_eq(fp, fl, "synthesize_intuition") == 1) { return 0; }
     if (_par_eq(fp, fl, "CircadianRhythm::modifiers") + _par_eq(fp, fl, "series::alertness") == 1) { return 0; }
     return 0 - 1;
 }

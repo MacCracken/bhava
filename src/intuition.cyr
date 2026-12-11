@@ -1,0 +1,1044 @@
+# intuition.cyr — 2.1.0's intuition.rs (M7 part 2): knowing without knowing how. What memory, the body's markers, a
+# face's leaks, an odd mixture of feelings, a perceptive eye and a sense for beauty each noticed about the same thing is
+# weighed together: one alone is noise, two are a coincidence, and three or more are an intuition, stronger than their
+# average. The f32 tier's module; scripts/gen_f64.py writes the f64 twin. SignalSource and KnowingLayer are
+# src/intuition_shared.cyr's.
+#
+# An activation is a binary64 in both tiers, as actr gives it, and so is the exponential its strength comes from
+# (ADR 012).
+
+# Rust's LayerCharacteristics (intuition.rs:159): how fast a layer of knowing is, how often right and how well it can
+# explain itself, 0 to 1. Three floats in this order, which the JSON codecs read as an array.
+struct BhvLayerCharacteristics {
+    speed: f32;
+    accuracy: f32;
+    explainability: f32;
+}
+
+# Rust's IntuitionProfile (intuition.rs:196): how much the agent notices, how well it puts it together and how far it
+# trusts the result, 0 to 1 (held to that where they are used, a NaN 0). Read as an array too.
+struct BhvIntuitionProfile {
+    sensitivity: f32;
+    integration_depth: f32;
+    trust_in_intuition: f32;
+}
+
+# Rust's IntuitiveSignal (intuition.rs:177): what it is about (UTF-8; the signal's own block when `owned` is 1, else
+# lent by the input it came from), what noticed it (BHV_SIGNAL_SOURCE_*s in the order they did, read with
+# bhv_intuitive_signal_source), whether to approach or avoid it (1 to -1), how strong the feeling is (0 to 1) and how
+# much stronger than any one source.
+struct BhvIntuitiveSignal {
+    tag: i64;
+    tag_len: i64;
+    owned: i64;
+    sources: i64;
+    source_count: i64;
+    valence: f32;
+    strength: f32;
+    confidence_gap: f32;
+}
+
+# What one source says about one thing: Rust's tuples `(String, f64)`, `(String, SalienceScore)`,
+# `(String, f32, Emotion)` and `(String, f32)`, the list it is in saying which fields count. The tag is its own.
+struct BhvTagSignal {
+    tag: i64;
+    tag_len: i64;
+    emotion: i64;
+    activation: f64;
+    score: BhvSalienceScore;
+    strength: f32;
+}
+
+# Rust's six inputs (intuition.rs:251 to :286): BhvTagSignal records. One type for each, so that a list given in
+# another's place is a warning; what they share is the bhv_signals_* functions'.
+struct BhvActivationSignals { entries: BhvArray; }
+struct BhvSalienceSignals { entries: BhvArray; }
+struct BhvMicroExpressionSignals { entries: BhvArray; }
+struct BhvAffectiveSignals { entries: BhvArray; }
+struct BhvPerceptionSignals { entries: BhvArray; }
+struct BhvAestheticSignals { entries: BhvArray; }
+
+# One thing as bhv_synthesize_intuition gathers it: its tag (an input's), its hash, which sources saw it (bit s for
+# source s), their number, its three strongest, and the hints' sum and weight; then its result.
+struct BhvIntuitionGroup {
+    tag: i64;
+    tag_len: i64;
+    hash: i64;
+    sources: i64;
+    source_count: i64;
+    first: f32;
+    second: f32;
+    third: f32;
+    valence: f32;
+    weight: f32;
+    strength: f32;
+    confidence_gap: f32;
+}
+
+# What a buried belief says to intuition: Rust's `(tag, valence, signal strength)`, the tag the belief's.
+struct BhvShadowSignal {
+    tag: i64;
+    tag_len: i64;
+    valence: f32;
+    strength: f32;
+}
+
+# ── KnowingLayer ──
+
+# Rust's `layer.characteristics()` (intuition.rs:118) into *out; three zeros for no member. Returns 0.
+fn bhv_knowing_layer_characteristics(out: *BhvLayerCharacteristics, layer): i64 {
+    var s: f32 = f32_from(0.0);
+    var a: f32 = f32_from(0.0);
+    var e: f32 = f32_from(0.0);
+    match (layer) {
+        BHV_KNOWING_LAYER_INSTINCT => { s = 1.0; a = 0.6; }
+        BHV_KNOWING_LAYER_CONDITIONING => { s = 0.8; a = 0.7; e = 0.4; }
+        BHV_KNOWING_LAYER_BELIEF => { s = 0.5; a = 0.8; e = 0.9; }
+        BHV_KNOWING_LAYER_INTUITION => { s = 0.7; a = 0.85; e = 0.2; }
+        BHV_KNOWING_LAYER_INSIGHT => { s = 0.1; a = 1.0; }
+        _ => { }
+    }
+    out.speed = s;
+    out.accuracy = a;
+    out.explainability = e;
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&c)`: `{"speed":1.0,"accuracy":0.6,"explainability":0.0}`, a NaN or an infinity
+# `null`. Returns the whole length.
+fn bhv_layer_characteristics_to_json(sb, c: *BhvLayerCharacteristics): i64 {
+    var f: *f32 = c;
+    return _bhv_jw_fields(sb, f, 3, "speed\0accuracy\0explainability\0");
+}
+
+# Rust's `serde_json::from_str::<LayerCharacteristics>(text)`: every field required, the numbers as they are. Ok(0) with
+# *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_layer_characteristics_from_json(text, len, out: *BhvLayerCharacteristics): Result {
+    var f: *f32 = out;
+    return _bhv_fields_from_json(text, len, f, 3, "speed\0accuracy\0explainability\0");
+}
+
+# ── IntuitionProfile ──
+
+# Rust's `IntuitionProfile::default()` (intuition.rs:206): each a half. Returns 0.
+fn bhv_intuition_profile_default(out: *BhvIntuitionProfile): i64 {
+    var half: f32 = f32_from(0.5);
+    out.sensitivity = half;
+    out.integration_depth = half;
+    out.trust_in_intuition = half;
+    return 0;
+}
+
+# Rust's `IntuitionProfile::new()` (intuition.rs:219): the default. Returns 0.
+fn bhv_intuition_profile_new(out: *BhvIntuitionProfile): i64 {
+    return bhv_intuition_profile_default(out);
+}
+
+# Rust's `IntuitionProfile::from_personality(&profile)` (intuition.rs:230) into *out: empathy and curiosity notice more
+# and scepticism less; empathy and warmth put it together; the confident and unsceptical trust it. Returns 0.
+fn bhv_intuition_profile_from_personality(out: *BhvIntuitionProfile, p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("from_personality", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var two: f32 = f32_from(2.0);
+    var ks: i64[5];
+    var v: f32[5];
+    ks[0] = BHV_TRAIT_KIND_EMPATHY;
+    ks[1] = BHV_TRAIT_KIND_CURIOSITY;
+    ks[2] = BHV_TRAIT_KIND_SKEPTICISM;
+    ks[3] = BHV_TRAIT_KIND_WARMTH;
+    ks[4] = BHV_TRAIT_KIND_CONFIDENCE;
+    _bhv_profile_norms(p, &ks, 5, &v);
+    var empathy: f32 = (v[0] + one) / two;
+    var curiosity: f32 = (v[1] + one) / two;
+    var skepticism: f32 = (v[2] + one) / two;
+    var warmth: f32 = (v[3] + one) / two;
+    var confidence: f32 = (v[4] + one) / two;
+    var open: f32 = one - skepticism;
+    out.sensitivity = _bhv_clamp((empathy + curiosity + open) / f32_from(3.0), zero, one);
+    out.integration_depth = _bhv_clamp((empathy + warmth) / two, zero, one);
+    out.trust_in_intuition = _bhv_clamp((open + confidence) / two, zero, one);
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&p)`: the three fields in Rust's order, a NaN or an infinity `null`. Returns the whole
+# length.
+fn bhv_intuition_profile_to_json(sb, p: *BhvIntuitionProfile): i64 {
+    var f: *f32 = p;
+    return _bhv_jw_fields(sb, f, 3, "sensitivity\0integration_depth\0trust_in_intuition\0");
+}
+
+# Rust's `serde_json::from_str::<IntuitionProfile>(text)`: every field required, the numbers as they are. Ok(0) with
+# *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_intuition_profile_from_json(text, len, out: *BhvIntuitionProfile): Result {
+    var f: *f32 = out;
+    return _bhv_fields_from_json(text, len, f, 3, "sensitivity\0integration_depth\0trust_in_intuition\0");
+}
+
+# ── the six inputs ──
+#
+# Each is an array of BhvTagSignal and nothing else, so the functions they share take any of the six.
+
+# The array of any of the six.
+#must_use
+#pure
+fn _bhv_signals_of(s): *BhvArray {
+    return s;
+}
+
+# Rust's `s.entries.len()` of any of the six inputs.
+#must_use
+fn bhv_signals_len(s): i64 {
+    var a: *BhvArray = _bhv_signals_of(s);
+    return a.len;
+}
+
+# Rust's `&s.entries[i]` of any of the six inputs: its address (0 ≤ i < the count), or 0 for any other i. Valid until
+# the input next changes.
+#must_use
+fn bhv_signals_entry(s, i): *BhvTagSignal {
+    var a: *BhvArray = _bhv_signals_of(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_tag_signal_at(a.data, i);
+}
+
+# Gives back every entry of any of the six inputs and leaves it empty. Returns 0.
+fn bhv_signals_drop(s): i64 {
+    var a: *BhvArray = _bhv_signals_of(s);
+    var k = 0;
+    while (k < a.len) {
+        var e: *BhvTagSignal = _bhv_tag_signal_at(a.data, k);
+        _bhv_own_free(e.tag);
+        k = k + 1;
+    }
+    _bhv_arr_drop(a);
+    return 0;
+}
+
+# An empty input of any of the six into *s. Returns 0.
+fn _bhv_signals_init(s): i64 {
+    _bhv_arr_init(_bhv_signals_of(s), sizeof(BhvTagSignal));
+    return 0;
+}
+
+# Appends entry *e to any of the six inputs, its tag a copy of the n bytes at tag, read lossily. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the input unchanged.
+fn _bhv_signals_add(s, tag, n, e: *BhvTagSignal): i64 {
+    var nl[8];
+    var q = _bhv_own_text(tag, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    e.tag = q;
+    e.tag_len = load64(&nl);
+    var r = _bhv_arr_push(_bhv_signals_of(s), e);
+    if (r != BHV_ERR_NONE) { _bhv_own_free(q); }
+    return r;
+}
+
+# An entry that says nothing into *e: no tag, Joy, and zeros. Returns 0.
+fn _bhv_tag_signal_blank(e: *BhvTagSignal): i64 {
+    e.tag = 0;
+    e.tag_len = 0;
+    e.emotion = BHV_EMOTION_JOY;
+    e.activation = 0.0;
+    bhv_salience_score_zero(_bhv_tag_signal_score_at(e));
+    e.strength = f32_from(0.0);
+    return 0;
+}
+
+# Rust's derived `s.clone()` of any of the six inputs, into *out, one of the same type. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_signals_clone(out, s): i64 {
+    var c: BhvArray;
+    _bhv_signals_init(&c);
+    var k = 0;
+    while (k < bhv_signals_len(s)) {
+        var e: BhvTagSignal;
+        var from: *BhvTagSignal = bhv_signals_entry(s, k);
+        _bhv_copy_bytes(&e, from, sizeof(BhvTagSignal));
+        if (_bhv_signals_add(&c, from.tag, from.tag_len, &e) != BHV_ERR_NONE) {
+            bhv_signals_drop(&c);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvArray));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `ActivationSignals::default()` (intuition.rs:250): no entries. Allocates nothing. Returns 0.
+fn bhv_activation_signals_default(out: *BhvActivationSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `SalienceSignals::default()` (intuition.rs:257): no entries. Allocates nothing. Returns 0.
+fn bhv_salience_signals_default(out: *BhvSalienceSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `MicroExpressionSignals::default()` (intuition.rs:264): no entries. Allocates nothing. Returns 0.
+fn bhv_micro_expression_signals_default(out: *BhvMicroExpressionSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `AffectiveSignals::default()` (intuition.rs:271): no entries. Allocates nothing. Returns 0.
+fn bhv_affective_signals_default(out: *BhvAffectiveSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `PerceptionSignals::default()` (intuition.rs:278): no entries. Allocates nothing. Returns 0.
+fn bhv_perception_signals_default(out: *BhvPerceptionSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `AestheticSignals::default()` (intuition.rs:285): no entries. Allocates nothing. Returns 0.
+fn bhv_aesthetic_signals_default(out: *BhvAestheticSignals): i64 {
+    return _bhv_signals_init(out);
+}
+
+# Rust's `s.entries.push((tag, activation))`: how active the memory of the n bytes at tag is, as actr scores it.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the input unchanged.
+fn bhv_activation_signals_push(s: *BhvActivationSignals, tag, n, activation: f64): i64 {
+    var e: BhvTagSignal;
+    _bhv_tag_signal_blank(&e);
+    e.activation = activation;
+    return _bhv_signals_add(s, tag, n, &e);
+}
+
+# Rust's `s.entries.push((tag, score))`: how salient it is. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the input
+# unchanged.
+fn bhv_salience_signals_push(s: *BhvSalienceSignals, tag, n, score: *BhvSalienceScore): i64 {
+    var e: BhvTagSignal;
+    _bhv_tag_signal_blank(&e);
+    _bhv_copy_bytes(_bhv_tag_signal_score_at(&e), score, sizeof(BhvSalienceScore));
+    return _bhv_signals_add(s, tag, n, &e);
+}
+
+# Rust's `s.entries.push((tag, leak_ratio, emotion))`: how much of which feeling leaks through whoever it is. An emotion
+# that is no member (Rust's type has none) changes nothing. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the input
+# unchanged.
+fn bhv_micro_expression_signals_push(s: *BhvMicroExpressionSignals, tag, n, leak_ratio: f32, emotion): i64 {
+    if (emotion < 0 || emotion >= BHV_EMOTION_COUNT) { return BHV_ERR_NONE; }
+    var e: BhvTagSignal;
+    _bhv_tag_signal_blank(&e);
+    e.strength = leak_ratio;
+    e.emotion = emotion;
+    return _bhv_signals_add(s, tag, n, &e);
+}
+
+# An entry of a tag and one number onto any of the last three inputs. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the
+# input unchanged.
+fn _bhv_signals_push_strength(s, tag, n, strength: f32): i64 {
+    var e: BhvTagSignal;
+    _bhv_tag_signal_blank(&e);
+    e.strength = strength;
+    return _bhv_signals_add(s, tag, n, &e);
+}
+
+# Rust's `s.entries.push((tag, anomaly))`: how unusual the mixture of feelings about it is. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the input unchanged.
+fn bhv_affective_signals_push(s: *BhvAffectiveSignals, tag, n, anomaly: f32): i64 {
+    return _bhv_signals_push_strength(s, tag, n, anomaly);
+}
+
+# Rust's `s.entries.push((tag, strength))`: how clearly a perceptive eye saw it. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY
+# with the input unchanged.
+fn bhv_perception_signals_push(s: *BhvPerceptionSignals, tag, n, strength: f32): i64 {
+    return _bhv_signals_push_strength(s, tag, n, strength);
+}
+
+# Rust's `s.entries.push((tag, strength))`: how much beauty or meaning there is in it. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the input unchanged.
+fn bhv_aesthetic_signals_push(s: *BhvAestheticSignals, tag, n, strength: f32): i64 {
+    return _bhv_signals_push_strength(s, tag, n, strength);
+}
+
+# Rust's `serde_json::to_string` of the input of that source: `{"entries":[["a",2.0],…]}`, an entry its tag and then
+# its number, its score's object, or its ratio and its emotion. Returns the whole length.
+fn _bhv_signals_to_json(sb, s, source): i64 {
+    var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
+    var n = bhv_signals_len(s);
+    var k = 0;
+    while (k < n) {
+        var e: *BhvTagSignal = bhv_signals_entry(s, k);
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_sb_byte(sb, 91);
+        w = w + _bhv_jw_str(sb, e.tag, e.tag_len);
+        w = w + _bhv_sb_byte(sb, 44);
+        if (source == BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION) {
+            var a: f64 = e.activation;
+            w = w + _bhv64_jw_num(sb, a);
+        } elif (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+            w = w + bhv_salience_score_to_json(sb, _bhv_tag_signal_score_at(e));
+        } else {
+            var x: f32 = e.strength;
+            w = w + _bhv_jw_num(sb, x);
+        }
+        if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) {
+            w = w + _bhv_sb_byte(sb, 44);
+            w = w + bhv_emotion_to_json(sb, e.emotion);
+        }
+        w = w + _bhv_sb_byte(sb, 93);
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# What serde reads after the tag of an entry node v of the input of that source, into *e. 1, or 0 for what it refuses.
+fn _bhv_jr_tag_signal(doc, v, source, e: *BhvTagSignal): i64 {
+    var x: f32[2];
+    var y: f64[1];
+    var em[8];
+    var second = bayan_json_v_arr_get(v, 1);
+    if (source == BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION) {
+        if (_bhv64_jr_num(doc, second, &y) == 0) { return 0; }
+        e.activation = y[0];
+        return 1;
+    }
+    if (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+        if (_bhv_jr_fields(doc, second, &x, 2, "urgency\0importance\0") == 0) { return 0; }
+        var u: f32 = x[0];
+        var i: f32 = x[1];
+        bhv_salience_score_new(_bhv_tag_signal_score_at(e), u, i);
+        return 1;
+    }
+    if (_bhv_jr_num(doc, second, &x) == 0) { return 0; }
+    e.strength = x[0];
+    if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) {
+        if (_bhv_jr_unit(bayan_json_v_arr_get(v, 2), _bhv_emotion_names(), BHV_EMOTION_COUNT, &em) == 0) { return 0; }
+        e.emotion = load64(&em);
+    }
+    return 1;
+}
+
+# Rust's `serde_json::from_str` of the input of that source: its one field required, each entry an array of its tag and
+# its value or two, exactly. Ok(0) with *out a new input (drop it); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn _bhv_signals_from_json(text, len, out, source): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[1];
+    var tp[8];
+    var tn[8];
+    var s: BhvArray;
+    _bhv_signals_init(&s);
+    var want = 2;
+    if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) { want = 3; }
+    var e = _bhv_json_open(&doc, text, len);
+    var n = 0 - 1;
+    if (e == BHV_ERR_NONE) {
+        if (_bhv_jr_struct(_bhv_json_root(&doc), "entries\0", 1, &slots) == 1) { n = _bhv_jr_len(slots[0]); }
+        if (n < 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    var k = 0;
+    while (e == BHV_ERR_NONE && k < n) {
+        var t: BhvTagSignal;
+        var v = bayan_json_v_arr_get(slots[0], k);
+        _bhv_tag_signal_blank(&t);
+        var ok = 0;
+        if (_bhv_jr_len(v) == want) { ok = _bhv_jr_str(bayan_json_v_arr_get(v, 0), &tp, &tn); }
+        if (ok == 1) { ok = _bhv_jr_tag_signal(&doc, v, source, &t); }
+        if (ok == 0) {
+            e = BHV_ERR_DESERIALIZE;
+        } else {
+            e = _bhv_signals_add(&s, load64(&tp), load64(&tn), &t);
+        }
+        k = k + 1;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_signals_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &s, sizeof(BhvArray));
+    return Ok(0);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",2.0]]}`, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_activation_signals_to_json(sb, s: *BhvActivationSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",{"urgency":0.7,"importance":0.8}]]}`. Returns the whole length.
+fn bhv_salience_signals_to_json(sb, s: *BhvSalienceSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_SOMATIC_MARKER);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",0.5,"Trust"]]}`. Returns the whole length.
+fn bhv_micro_expression_signals_to_json(sb, s: *BhvMicroExpressionSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",0.5]]}`. Returns the whole length.
+fn bhv_affective_signals_to_json(sb, s: *BhvAffectiveSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",0.5]]}`. Returns the whole length.
+fn bhv_perception_signals_to_json(sb, s: *BhvPerceptionSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[["a",0.5]]}`. Returns the whole length.
+fn bhv_aesthetic_signals_to_json(sb, s: *BhvAestheticSignals): i64 {
+    return _bhv_signals_to_json(sb, s, BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY);
+}
+
+# Rust's `serde_json::from_str::<ActivationSignals>(text)`: an entry is its tag and a binary64. As every reader of the
+# six: Ok(0) with *out a new input (drop it); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out
+# untouched.
+fn bhv_activation_signals_from_json(text, len, out: *BhvActivationSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION);
+}
+
+# Rust's `serde_json::from_str::<SalienceSignals>(text)`: an entry is its tag and a score, each number as Normalized01
+# reads one.
+fn bhv_salience_signals_from_json(text, len, out: *BhvSalienceSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_SOMATIC_MARKER);
+}
+
+# Rust's `serde_json::from_str::<MicroExpressionSignals>(text)`: an entry is its tag, a number and an Emotion.
+fn bhv_micro_expression_signals_from_json(text, len, out: *BhvMicroExpressionSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK);
+}
+
+# Rust's `serde_json::from_str::<AffectiveSignals>(text)`: an entry is its tag and a number.
+fn bhv_affective_signals_from_json(text, len, out: *BhvAffectiveSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY);
+}
+
+# Rust's `serde_json::from_str::<PerceptionSignals>(text)`: an entry is its tag and a number.
+fn bhv_perception_signals_from_json(text, len, out: *BhvPerceptionSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY);
+}
+
+# Rust's `serde_json::from_str::<AestheticSignals>(text)`: an entry is its tag and a number.
+fn bhv_aesthetic_signals_from_json(text, len, out: *BhvAestheticSignals): Result {
+    return _bhv_signals_from_json(text, len, out, BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY);
+}
+
+# ── IntuitiveSignal ──
+#
+# Up to eight sources, more than bhv_synthesize_intuition ever gives, are the bytes of the `sources` word, the first
+# the lowest; a longer list, which only a document or a caller can give, is the bytes of a block of the signal's own.
+
+# Rust's `s.sources[i]`, a BHV_SIGNAL_SOURCE_* (0 ≤ i < source_count), or -1 for any other i.
+#must_use
+fn bhv_intuitive_signal_source(s: *BhvIntuitiveSignal, i): i64 {
+    if (i < 0 || i >= s.source_count) { return 0 - 1; }
+    if (s.source_count <= 8) { return (s.sources >> (8 * i)) & 255; }
+    return load8(s.sources + i);
+}
+
+# Gives back what a signal owns: its tag when that is its own, and a long list of sources. Returns 0.
+fn bhv_intuitive_signal_drop(s: *BhvIntuitiveSignal): i64 {
+    if (s.owned == 1) { _bhv_own_free(s.tag); }
+    if (s.source_count > 8) { _bhv_free(s.sources); }
+    s.tag = &_bhv_empty_text;
+    s.tag_len = 0;
+    s.owned = 0;
+    s.sources = 0;
+    s.source_count = 0;
+    return 0;
+}
+
+# Rust's `IntuitiveSignal { tag, valence, strength, sources, confidence_gap }` into *out, the tag a copy of the n bytes
+# at tag read lossily, the sources the count members at sources (one that is none is left out). BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_intuitive_signal_new(out: *BhvIntuitiveSignal, tag, n, valence: f32, strength: f32, sources: *i64, count,
+    confidence_gap: f32): i64 {
+    var nl[8];
+    var m = 0;
+    var k = 0;
+    while (k < count) {
+        if (bhv_signal_source_str(sources[k]) != 0) { m = m + 1; }
+        k = k + 1;
+    }
+    var q = _bhv_own_text(tag, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var long = 0;
+    if (m > 8) {
+        long = _bhv_alloc(m);
+        if (long == 0) {
+            _bhv_own_free(q);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+    }
+    var w = 0;
+    var at = 0;
+    k = 0;
+    while (k < count) {
+        var x = sources[k];
+        if (bhv_signal_source_str(x) != 0) {
+            if (long != 0) { store8(long + at, x); } else { w = w | (x << (8 * at)); }
+            at = at + 1;
+        }
+        k = k + 1;
+    }
+    if (long != 0) { w = long; }
+    out.tag = q;
+    out.tag_len = load64(&nl);
+    out.owned = 1;
+    out.sources = w;
+    out.source_count = m;
+    out.valence = valence;
+    out.strength = strength;
+    out.confidence_gap = confidence_gap;
+    return BHV_ERR_NONE;
+}
+
+# Rust's derived `s.clone()` into *out, its tag its own even when s has a lent one. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_intuitive_signal_clone(out: *BhvIntuitiveSignal, s: *BhvIntuitiveSignal): i64 {
+    var c: BhvIntuitiveSignal;
+    _bhv_copy_bytes(&c, s, sizeof(BhvIntuitiveSignal));
+    if (s.source_count > 8) {
+        c.sources = _bhv_alloc(s.source_count);
+        if (c.sources == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+        memcpy(c.sources, s.sources, s.source_count);
+    }
+    var nl[8];
+    c.tag = _bhv_own_text(s.tag, s.tag_len, &nl);
+    if (c.tag == 0) {
+        if (s.source_count > 8) { _bhv_free(c.sources); }
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    c.owned = 1;
+    _bhv_copy_bytes(out, &c, sizeof(BhvIntuitiveSignal));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::to_string(&s)`: the five fields in Rust's order, a NaN or an infinity `null`. Returns the whole
+# length.
+fn bhv_intuitive_signal_to_json(sb, s: *BhvIntuitiveSignal): i64 {
+    var v: f32 = s.valence;
+    var x: f32 = s.strength;
+    var g: f32 = s.confidence_gap;
+    var w = _bhv_sb_fit(sb, "{\"tag\":", 7);
+    w = w + _bhv_jw_str(sb, s.tag, s.tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"valence\":", 11);
+    w = w + _bhv_jw_num(sb, v);
+    w = w + _bhv_sb_fit(sb, ",\"strength\":", 12);
+    w = w + _bhv_jw_num(sb, x);
+    w = w + _bhv_sb_fit(sb, ",\"sources\":[", 12);
+    var k = 0;
+    while (k < s.source_count) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_signal_source_to_json(sb, bhv_intuitive_signal_source(s, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"confidence_gap\":", 19);
+    w = w + _bhv_jw_num(sb, g);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An IntuitiveSignal node as serde's derive reads it, every field required, the numbers as they are, into *out, a new
+# signal: 1; 0 for a node serde refuses and -1 when a block can't be had, *out untouched either way.
+fn _bhv_jr_intuitive_signal(doc, v, out: *BhvIntuitiveSignal): i64 {
+    var slots: i64[5];
+    var tp[8];
+    var tn[8];
+    var x: f32[3];
+    if (_bhv_jr_struct(v, "tag\0valence\0strength\0sources\0confidence_gap\0", 5, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(slots[0], &tp, &tn) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[1], &x) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[2], &x + sizeof(f32)) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[4], &x + 2 * sizeof(f32)) == 0) { return 0; }
+    var n = _bhv_jr_len(slots[3]);
+    if (n < 0) { return 0; }
+    var val: f32 = x[0];
+    var str: f32 = x[1];
+    var gap: f32 = x[2];
+    var own: *i64 = 0;
+    if (n > 0) {
+        own = _bhv_alloc_words(n);
+        if (own == 0) { return 0 - 1; }
+    }
+    var names = _bhv_signal_source_names();
+    var r = 1;
+    var k = 0;
+    while (r == 1 && k < n) {
+        r = _bhv_jr_unit(bayan_json_v_arr_get(slots[3], k), names, BHV_SIGNAL_SOURCE_COUNT, own + k);
+        k = k + 1;
+    }
+    if (r == 1) {
+        var e = bhv_intuitive_signal_new(out, load64(&tp), load64(&tn), val, str, own, n, gap);
+        if (e != BHV_ERR_NONE) { r = 0 - 1; }
+    }
+    _bhv_free(own);
+    return r;
+}
+
+# Rust's `serde_json::from_str::<IntuitiveSignal>(text)`. Ok(0) with *out a new signal (drop it);
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_intuitive_signal_from_json(text, len, out: *BhvIntuitiveSignal): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_intuitive_signal(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── synthesis ──
+
+# Rust's private `sigmoid(x)` (intuition.rs:297): an activation's strength, between 0 and 1. Returns the bits.
+#must_use
+fn _bhv_intuition_sigmoid(x: f64): i64 {  # f32
+    var one: f64 = 1.0;
+    var e: f64 = _bhv64_cr_exp(-x);
+    var y: f64 = one / (one + e);
+    var r: f32 = _bhv_narrow(y);
+    return r;
+}
+
+# Rust's private `accept_strength(raw, threshold)` (intuition.rs:308): the strength held to [0, 1], or 0 (None) for one
+# that is not finite, not positive or below threshold. Returns the bits.
+#must_use
+fn _bhv_intuition_accept(raw: f32, threshold: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    if (_bhv_is_finite(raw) == 0) { return zero; }
+    var s: f32 = _bhv_clamp(raw, zero, f32_from(1.0));
+    if (s > zero && s >= threshold) { return s; }
+    return zero;
+}
+
+# How strong an entry of the input of that source is, before it is accepted. Returns the bits.
+#must_use
+fn _bhv_tag_signal_strength(e: *BhvTagSignal, source): i64 {  # f32
+    var x: f32 = e.strength;
+    if (source == BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION) {
+        var a: f64 = e.activation;
+        x = _bhv_intuition_sigmoid(a);
+    }
+    if (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+        x = bhv_salience_score_magnitude(_bhv_tag_signal_score_at(e));
+    }
+    return x;
+}
+
+# The valence an entry of the input of that source hints at, 0 for none (intuition.rs:364, :379): what is more urgent
+# than important is a threat, and a leaked feeling is good or bad itself. Returns the bits.
+#must_use
+fn _bhv_tag_signal_hint(e: *BhvTagSignal, source): i64 {  # f32
+    var h: f32 = f32_from(0.0);
+    if (source == BHV_SIGNAL_SOURCE_SOMATIC_MARKER) {
+        var c: *BhvSalienceScore = _bhv_tag_signal_score_at(e);
+        var u: f32 = c.urgency;
+        var i: f32 = c.importance;
+        if (u > i) { h = -0.5; }
+    }
+    if (source == BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK) {
+        match (e.emotion) {
+            BHV_EMOTION_FRUSTRATION => { h = -0.8; }
+            BHV_EMOTION_AROUSAL => { h = -0.3; }
+            BHV_EMOTION_DOMINANCE => { h = -0.2; }
+            _ => { h = 0.5; }
+        }
+    }
+    return h;
+}
+
+# A hash of the n bytes at p, the same on every run and target.
+#must_use
+fn _bhv_tag_hash(p, n): i64 {
+    var h = n;
+    var k = 0;
+    while (k < n) {
+        h = h * 31 + load8(p + k);
+        k = k + 1;
+    }
+    return h ^ (h >> 15);
+}
+
+# The group of e's tag among the count groups at gs, a new one after them when there is none. table, of mask + 1 words
+# (a power of two, above twice the groups there can be), holds at a tag's hash, or the next free word after it, the
+# group's index + 1. The group's index: count for a new one, which is filled.
+fn _bhv_intuition_group_of(gs, count, table: *i64, mask, e: *BhvTagSignal): i64 {
+    var h = _bhv_tag_hash(e.tag, e.tag_len);
+    var at = h & mask;
+    while (table[at] != 0) {
+        var g: *BhvIntuitionGroup = _bhv_intuition_group_at(gs, table[at] - 1);
+        if (g.hash == h && g.tag_len == e.tag_len) {
+            if (_bhv_bytes_eq(g.tag, e.tag, e.tag_len) == 1) { return table[at] - 1; }
+        }
+        at = (at + 1) & mask;
+    }
+    table[at] = count + 1;
+    var zero: f32 = f32_from(0.0);
+    var ng: *BhvIntuitionGroup = _bhv_intuition_group_at(gs, count);
+    ng.tag = e.tag;
+    ng.tag_len = e.tag_len;
+    ng.hash = h;
+    ng.sources = 0;
+    ng.source_count = 0;
+    ng.first = zero;
+    ng.second = zero;
+    ng.third = zero;
+    ng.valence = zero;
+    ng.weight = zero;
+    return count;
+}
+
+# One accepted entry into its group: a source's first is a strength, kept among the three greatest in order, and every
+# one with a hint weighs on the valence. Returns 0.
+fn _bhv_intuition_gather(g: *BhvIntuitionGroup, source, x: f32, hint: f32): i64 {
+    if (((g.sources >> source) & 1) == 0) {
+        g.sources = g.sources | (1 << source);
+        g.source_count = g.source_count + 1;
+        var a: f32 = g.first;
+        var b: f32 = g.second;
+        var c: f32 = g.third;
+        if (x > a) {
+            g.first = x;
+            g.second = a;
+            g.third = b;
+        } elif (x > b) {
+            g.second = x;
+            g.third = b;
+        } elif (x > c) {
+            g.third = x;
+        }
+    }
+    if (hint != f32_from(0.0)) {
+        var v: f32 = g.valence;
+        var w: f32 = g.weight;
+        g.valence = v + hint * x;
+        g.weight = w + x;
+    }
+    return 0;
+}
+
+# Steps 3 to 7 of 2.1.0's synthesis (intuition.rs:448) on one gathered group: its strength, its confidence gap and its
+# valence. 1 when it passes the gate, its strength times trust at least 0.15, else 0.
+fn _bhv_intuition_settle(g: *BhvIntuitionGroup, depth: f32, trust: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var a: f32 = g.first;
+    var b: f32 = g.second;
+    var c: f32 = g.third;
+    var got: f32 = a * f32_from(0.3);
+    if (g.source_count == 2) { got = a * f32_from(0.6); }
+    if (g.source_count > 2) {
+        var mean: f32 = _bhv_cr_powf(a * b * c, one / f32_from(3.0));
+        var n: f32 = _bhv_of_int(g.source_count);
+        var bonus: f32 = _bhv_min(one + f32_from(0.2) * (n - f32_from(3.0)), f32_from(2.0));
+        got = mean * bonus;
+    }
+    g.confidence_gap = _bhv_max(got - a, zero);
+    var s: f32 = _bhv_clamp_or(got * (half + depth * half), zero, one, zero);
+    var v: f32 = g.valence;
+    var w: f32 = g.weight;
+    var val: f32 = zero;
+    if (w > zero) { val = _bhv_clamp(v / w, -one, one); }
+    g.valence = val;
+    g.strength = s;
+    if (s * trust < BHV_INTUITION_TRUST_GATE_THRESHOLD) { return 0; }
+    return 1;
+}
+
+# The group's signal into *out, its tag lent. Returns 0.
+fn _bhv_intuition_signal(out: *BhvIntuitiveSignal, g: *BhvIntuitionGroup): i64 {
+    var v: f32 = g.valence;
+    var s: f32 = g.strength;
+    var c: f32 = g.confidence_gap;
+    var w = 0;
+    var n = 0;
+    var k = 0;
+    while (k < BHV_SIGNAL_SOURCE_COUNT) {
+        if (((g.sources >> k) & 1) == 1) {
+            w = w | (k << (8 * n));
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    out.tag = g.tag;
+    out.tag_len = g.tag_len;
+    out.owned = 0;
+    out.sources = w;
+    out.source_count = n;
+    out.valence = v;
+    out.strength = s;
+    out.confidence_gap = c;
+    return 0;
+}
+
+# Rust's `synthesize_intuition(&activations, &salience, &micro_expressions, &affective, &perception, &aesthetic,
+# &profile)` (intuition.rs:332): what the six say about each thing they name, weighed together. One source counts 0.3 of
+# its strength, two 0.6 of the stronger, and three or more the geometric mean of the strongest three, a fifth more for
+# each past the third; then the profile's depth scales it, and what its trust does not let through is left out. The
+# signals into out as far as its cap entries go, the strongest first, equal ones in the order their tags first came
+# (ADR 009 row 13), each tag lent by the input that named it first until that input changes (clone a signal to keep
+# it). Ok(how many there are; cap 0 only counts them); Err(BHV_ERR_OUT_OF_MEMORY) when the scratch can't be had.
+fn bhv_synthesize_intuition(activations: *BhvActivationSignals, salience: *BhvSalienceSignals,
+    micro_expressions: *BhvMicroExpressionSignals, affective: *BhvAffectiveSignals,
+    perception: *BhvPerceptionSignals, aesthetic: *BhvAestheticSignals, profile: *BhvIntuitionProfile,
+    out: *BhvIntuitiveSignal, cap): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("synthesize_intuition", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var p0: f32 = profile.sensitivity;
+    var p1: f32 = profile.integration_depth;
+    var p2: f32 = profile.trust_in_intuition;
+    var sensitivity: f32 = _bhv_clamp_or(p0, zero, one, zero);
+    var depth: f32 = _bhv_clamp_or(p1, zero, one, zero);
+    var trust: f32 = _bhv_clamp_or(p2, zero, one, zero);
+    var threshold: f32 = (one - sensitivity) * f32_from(0.5);
+    var lists: i64[6];
+    lists[BHV_SIGNAL_SOURCE_MEMORY_ACTIVATION] = activations;
+    lists[BHV_SIGNAL_SOURCE_SOMATIC_MARKER] = salience;
+    lists[BHV_SIGNAL_SOURCE_MICRO_EXPRESSION_LEAK] = micro_expressions;
+    lists[BHV_SIGNAL_SOURCE_EMOTIONAL_COMPLEXITY] = affective;
+    lists[BHV_SIGNAL_SOURCE_PERCEPTUAL_SENSITIVITY] = perception;
+    lists[BHV_SIGNAL_SOURCE_AESTHETIC_SENSITIVITY] = aesthetic;
+    var all = 0;
+    var s = 0;
+    while (s < BHV_SIGNAL_SOURCE_COUNT) {
+        all = all + bhv_signals_len(lists[s]);
+        s = s + 1;
+    }
+    if (all == 0) { return Ok(0); }
+    var size = 16;
+    while (size <= 2 * all) { size = size * 2; }
+    # The scratch: the groups, the table of their tags, then the indices and keys of those that pass.
+    var buf, slot = _bhv_scratch_take(all * sizeof(BhvIntuitionGroup) + size * 8 + all * 16);
+    if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var table: *i64 = _bhv_sort_idx_at(buf + all * sizeof(BhvIntuitionGroup));
+    var idx: *i64 = _bhv_sort_idx_at(buf + all * sizeof(BhvIntuitionGroup) + size * 8);
+    var keys: *f64 = _bhv_sort_keys_at(buf + all * sizeof(BhvIntuitionGroup) + size * 8 + all * 8);
+    memset(buf + all * sizeof(BhvIntuitionGroup), 0, size * 8);
+    var groups = 0;
+    s = 0;
+    while (s < BHV_SIGNAL_SOURCE_COUNT) {
+        var n = bhv_signals_len(lists[s]);
+        var i = 0;
+        while (i < n) {
+            var e: *BhvTagSignal = bhv_signals_entry(lists[s], i);
+            var raw: f32 = _bhv_tag_signal_strength(e, s);
+            var x: f32 = _bhv_intuition_accept(raw, threshold);
+            if (x > zero) {
+                var hint: f32 = _bhv_tag_signal_hint(e, s);
+                var at = _bhv_intuition_group_of(buf, groups, table, size - 1, e);
+                if (at == groups) { groups = groups + 1; }
+                _bhv_intuition_gather(_bhv_intuition_group_at(buf, at), s, x, hint);
+            }
+            i = i + 1;
+        }
+        s = s + 1;
+    }
+    var kept = 0;
+    var k = 0;
+    while (k < groups) {
+        var g: *BhvIntuitionGroup = _bhv_intuition_group_at(buf, k);
+        if (_bhv_intuition_settle(g, depth, trust) == 1) {
+            var y: f32 = g.strength;
+            keys[k] = _bhv_widen(y);
+            idx[kept] = k;
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    var r = _bhv_sort_stable(idx, kept, keys, 1);
+    k = 0;
+    while (r == BHV_ERR_NONE && k < kept && k < cap) {
+        _bhv_intuition_signal(_bhv_intuitive_signal_at(out, k), _bhv_intuition_group_at(buf, idx[k]));
+        k = k + 1;
+    }
+    _bhv_scratch_give(buf, slot);
+    if (r != BHV_ERR_NONE) { return Err(r); }
+    return Ok(kept);
+}
+
+# ── what is done with it ──
+
+# Rust's `active_layer(arousal, belief_conviction, intuition_strength, cosmic_understanding)` (intuition.rs:515): which
+# BHV_KNOWING_LAYER_* has the upper hand: instinct when very aroused, a firm belief, a strong intuition, insight once
+# the understanding is past 0.8, and habit when none of them is more than 0.3. Of equal ones, and beside a NaN, the
+# later layer, as Rust's `max_by` chooses.
+#must_use
+fn bhv_active_layer(arousal: f32, belief_conviction: f32, intuition_strength: f32, cosmic_understanding: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("active_layer", 12);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var a: f32 = _bhv_clamp(arousal, zero, one);
+    var b: f32 = _bhv_clamp(belief_conviction, zero, one);
+    var i: f32 = _bhv_clamp(intuition_strength, zero, one);
+    var c: f32 = _bhv_clamp(cosmic_understanding, zero, one);
+    var share: f32 = f32_from(0.5);
+    if (c > f32_from(0.8)) { share = f32_from(1.5); }
+    var v: f32[5];
+    v[BHV_KNOWING_LAYER_INSTINCT] = a * a;
+    v[BHV_KNOWING_LAYER_CONDITIONING] = f32_from(0.3);
+    v[BHV_KNOWING_LAYER_BELIEF] = b * f32_from(0.8);
+    v[BHV_KNOWING_LAYER_INTUITION] = i;
+    v[BHV_KNOWING_LAYER_INSIGHT] = c * share;
+    var at = 0;
+    var best: f32 = v[0];
+    var k = 1;
+    while (k < BHV_KNOWING_LAYER_COUNT) {
+        var x: f32 = v[k];
+        if (!(best > x)) {
+            at = k;
+            best = x;
+        }
+        k = k + 1;
+    }
+    return at;
+}
+
+# Rust's `shadow_belief_signals(&beliefs)` (intuition.rs:571), the beliefs the n addresses at beliefs, as
+# bhv_shadow_beliefs gives them: of each buried deeper than 0.1, in order, its tag (lent until the belief changes),
+# its valence and 0.7 of its depth as a strength, into out as far as its cap entries go. Returns how many there are
+# (cap 0 only counts them).
+fn bhv_shadow_belief_signals(beliefs: *i64, n, out: *BhvShadowSignal, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("shadow_belief_signals", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var m = 0;
+    var k = 0;
+    while (k < n) {
+        var b: *BhvBelief = _bhv_belief_at(beliefs[k], 0);
+        var d: f32 = b.suppression_depth;
+        if (d > f32_from(0.1)) {
+            if (m < cap) {
+                var o: *BhvShadowSignal = _bhv_shadow_signal_at(out, m);
+                var v: f32 = b.valence;
+                o.tag = b.tag;
+                o.tag_len = b.tag_len;
+                o.valence = v;
+                o.strength = d * f32_from(0.7);
+            }
+            m = m + 1;
+        }
+        k = k + 1;
+    }
+    return m;
+}
+
+# Rust's `should_override_reasoning(&signal, arousal, reasoning_confidence)` (intuition.rs:590): whether the feeling
+# wins: it is stronger than the reasoning is sure, and either very strong (above 0.7) or there is no time to think
+# (aroused above 0.6). 1 or 0.
+#must_use
+fn bhv_should_override_reasoning(s: *BhvIntuitiveSignal, arousal: f32, reasoning_confidence: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("should_override_reasoning", 25);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var x: f32 = s.strength;
+    var sure: f32 = _bhv_clamp(reasoning_confidence, zero, one);
+    var a: f32 = _bhv_clamp(arousal, zero, one);
+    if (!(x > sure)) { return 0; }
+    if (x > f32_from(0.7) || a > f32_from(0.6)) { return 1; }
+    return 0;
+}

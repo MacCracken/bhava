@@ -275,3 +275,12 @@ fn _bhv_flow_conditions_at(base, i): *BhvFlowConditions {
 fn _bhv_trait_counts_at(base, i): *BhvTraitCounts {
     return base + i * sizeof(BhvTraitCounts);
 }
+
+# BhvExposureCounts: 40 bytes.
+
+# The address of record i of a strided BhvExposureCounts array at base.
+#must_use
+#pure
+fn _bhv_exposure_counts_at(base, i): *BhvExposureCounts {
+    return base + i * sizeof(BhvExposureCounts);
+}

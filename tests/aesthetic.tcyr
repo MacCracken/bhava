@@ -1,0 +1,545 @@
+# bhava — src/aesthetic.cyr: the Rust tests of aesthetic.rs (M7 part 2), dimensions that are none, and every
+# allocation failed
+# Stdlib auto-included via cyrius.cyml
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ae_hdr[3];
+var _ae_buf: u8[16384];
+
+# A fixed time, 2026-03-25T00:00:00Z.
+fn _ae_now(t: *BhvTime): i64 {
+    return bhv_time_new(t, 1774396800, 0);
+}
+
+# 1 when |a - b| < tol.
+fn _ae_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# Rust's exposure(dim, intensity): about "test:<dim>".
+fn _ae_exposure(e: *BhvAestheticExposure, dim, x: f32): i64 {
+    var sb = bhv_sb_on(&_ae_hdr, &_ae_buf, 64);
+    _bhv_sb_cstr(sb, "test:");
+    bhv_aesthetic_dimension_display(sb, dim);
+    return bhv_aesthetic_exposure_new(e, dim, &_ae_buf, bhv_sb_len(sb), x);
+}
+
+# Records n such exposures. The last one's code.
+fn _ae_meet(p: *BhvAestheticProfile, dim, x: f32, n): i64 {
+    var e: BhvAestheticExposure;
+    var t: BhvTime;
+    _ae_now(&t);
+    _ae_exposure(&e, dim, x);
+    var r = BHV_ERR_NONE;
+    while (n > 0) {
+        r = bhv_aesthetic_profile_record_exposure(p, &e, &t);
+        n = n - 1;
+    }
+    bhv_aesthetic_exposure_drop(&e);
+    return r;
+}
+
+# Crystallizes into *bs, the tags into out. Their number, or -1.
+fn _ae_settle(p: *BhvAestheticProfile, bs: *BhvBeliefSystem, out: *i64): i64 {
+    var t: BhvTime;
+    _ae_now(&t);
+    var r, n = bhv_crystallize_beliefs(p, bs, &t, out);
+    if (is_ok(r) == 0) { return 0 - 1; }
+    return n;
+}
+
+# 1 when the C string tag is among the n at tags.
+fn _ae_among(tags: *i64, n, tag): i64 {
+    var k = 0;
+    while (k < n) {
+        if (streq(tags[k], tag) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# rust src/aesthetic.rs: test_dimension_all_count, test_dimension_indices_unique, test_dimension_display
+# rust src/aesthetic.rs: test_dimension_serde
+fn dimensions(): i64 {
+    test_group("aesthetic: test_dimension_*");
+    assert_eq(BHV_AESTHETIC_DIMENSION_COUNT, BHV_AESTHETIC_N_DIMENSIONS, "five");
+    var seen = 0;
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_AESTHETIC_DIMENSION_COUNT) {
+        seen = seen | (1 << bhv_aesthetic_dimension_index(k));
+        var sb = bhv_sb_on(&_ae_hdr, &_ae_buf, 64);
+        var n = bhv_aesthetic_dimension_to_json(sb, k);
+        var t, v = bhv_aesthetic_dimension_from_json(&_ae_buf, n);
+        ok = ok + (is_ok(t) == 1 && bhv_aesthetic_dimension_eq(v, k) == 1);
+        k = k + 1;
+    }
+    assert_eq(seen * 10 + ok, 315, "an index each, and each back from its JSON");
+    ok = streq(bhv_aesthetic_dimension_str(BHV_AESTHETIC_DIMENSION_BEAUTY), "beauty") * 10;
+    ok = ok + streq(bhv_aesthetic_dimension_str(BHV_AESTHETIC_DIMENSION_SUBLIMITY), "sublimity");
+    assert_eq(ok, 11, "their names");
+    return 0;
+}
+
+# rust src/aesthetic.rs: test_new_profile_neutral, test_with_eq_sensitivity, test_record_exposure_positive
+# rust src/aesthetic.rs: test_record_exposure_negative, test_repeated_exposure_strengthens
+# rust src/aesthetic.rs: test_sensitivity_scales_response, test_decay_mere_exposure_effect
+# rust src/aesthetic.rs: test_record_exposure_ignores_non_finite, test_total_exposure_saturates
+fn a_taste(): i64 {
+    test_group("aesthetic: test_new_profile_*, test_with_eq_*, test_record_exposure_*, sensitivity, decay, total");
+    var p: BhvAestheticProfile;
+    var q: BhvAestheticProfile;
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var strong: f32 = f32_from(0.8);
+    bhv_aesthetic_profile_new(&p);
+    var ok = 0;
+    var k = 0;
+    while (k < 5) {
+        var x: f32 = bhv_aesthetic_profile_preference(&p, k);
+        ok = ok + (x == zero && bhv_aesthetic_profile_exposure_count(&p, k) == 0);
+        k = k + 1;
+    }
+    assert_eq(ok * 10 + bhv_aesthetic_profile_total_exposure(&p), 50, "new: neither like nor dislike");
+    var eq: BhvEqProfile;
+    bhv_eq_profile_with_scores(&eq, f32_from(0.9), f32_from(0.7), half, half);
+    bhv_aesthetic_profile_with_eq(&q, &eq);
+    var s: f32 = bhv_aesthetic_profile_sensitivity(&q);
+    assert_eq(_ae_near(s, strong, f32_from(0.01)), 1, "the mean of perception and facilitation");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_BEAUTY, strong, 1);
+    var b: f32 = bhv_aesthetic_profile_preference(&p, BHV_AESTHETIC_DIMENSION_BEAUTY);
+    ok = bhv_aesthetic_profile_exposure_count(&p, BHV_AESTHETIC_DIMENSION_BEAUTY) * 10;
+    ok = ok + bhv_aesthetic_profile_total_exposure(&p);
+    assert_eq((b > zero) * 100 + ok, 111, "beauty met once, and liked");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_NOVELTY, f32_from(-0.6), 1);
+    var n: f32 = bhv_aesthetic_profile_preference(&p, BHV_AESTHETIC_DIMENSION_NOVELTY);
+    assert_eq(n < zero, 1, "novelty disliked");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_HARMONY, f32_from(0.7), 15);
+    var h: f32 = bhv_aesthetic_profile_preference(&p, BHV_AESTHETIC_DIMENSION_HARMONY);
+    assert_eq(h > f32_from(0.4), 1, "harmony met fifteen times, and liked well");
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    p.sensitivity = f32_from(0.1);
+    q.sensitivity = f32_from(0.9);
+    _ae_meet(&p, 0, half, 1);
+    _ae_meet(&q, 0, half, 1);
+    var lo: f32 = bhv_aesthetic_profile_preference(&p, 0);
+    var hi: f32 = bhv_aesthetic_profile_preference(&q, 0);
+    assert_eq(hi > lo, 1, "the more sensitive feel it more");
+    bhv_aesthetic_profile_drop(&q);
+    bhv_aesthetic_profile_drop(&p);
+    # Half the decay of a plain store.
+    var plain: BhvPreferenceStore;
+    var t: BhvTime;
+    _ae_now(&t);
+    bhv_aesthetic_profile_new(&p);
+    bhv_preference_store_new(&plain, 64);
+    _ae_meet(&p, 0, strong, 10);
+    k = 0;
+    while (k < 10) {
+        bhv_preference_store_record_outcome(&plain, "test", 4, strong, &t);
+        k = k + 1;
+    }
+    var v: f32[2];
+    var v1: *f32 = &v + sizeof(f32);
+    var a0: f32 = bhv_aesthetic_profile_preference(&p, 0);
+    bhv_preference_store_preference_for(&plain, "test", 4, &v);
+    bhv_aesthetic_profile_decay(&p, f32_from(0.3));
+    bhv_preference_store_decay(&plain, f32_from(0.3));
+    var a1: f32 = bhv_aesthetic_profile_preference(&p, 0);
+    bhv_preference_store_preference_for(&plain, "test", 4, v1);
+    var lost: f32 = a0 - a1;
+    var b0: f32 = v[0];
+    var b1: f32 = v[1];
+    var gone: f32 = b0 - b1;
+    assert_eq((lost < gone) * 10 + (lost > zero), 11, "what is familiar is kept longer");
+    bhv_preference_store_drop(&plain);
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    var big: f32 = BHV_CORE_MAX;
+    var inf: f32 = big + big;
+    var nan: f32 = _bhv_nan();
+    _ae_meet(&p, 0, nan, 1);
+    _ae_meet(&p, 0, inf, 1);
+    _ae_meet(&p, 0, -inf, 1);
+    var st: *BhvPreferenceStore = _bhv_aesthetic_profile_preferences_at(&p);
+    ok = bhv_preference_store_len(st) + bhv_aesthetic_profile_total_exposure(&p);
+    assert_eq(ok, 0, "an intensity that is not finite is not met");
+    _ae_meet(&p, 5, strong, 1);
+    _ae_meet(&p, 0 - 1, strong, 1);
+    b = bhv_aesthetic_profile_preference(&p, 5);
+    ok = bhv_aesthetic_profile_total_exposure(&p) + bhv_aesthetic_profile_exposure_count(&p, 0 - 1);
+    assert_eq(ok * 10 + (b == zero), 1, "nor a dimension that is none");
+    var c: *i64 = _bhv_aesthetic_profile_exposure_counts_at(&p);
+    k = 0;
+    while (k < 5) {
+        c[k] = 4294967295;
+        k = k + 1;
+    }
+    _ae_meet(&p, 0, strong, 1);
+    assert_eq(bhv_aesthetic_profile_total_exposure(&p), 4294967295, "the total stays a u32");
+    assert_eq(bhv_aesthetic_profile_exposure_count(&p, 0), 4294967295, "and so does a count");
+    bhv_aesthetic_profile_drop(&p);
+    return 0;
+}
+
+# rust src/aesthetic.rs: test_crystallize_below_threshold, test_crystallize_positive_world_belief
+# rust src/aesthetic.rs: test_crystallize_negative_world_belief, test_crystallize_all_zero_valence
+# rust src/aesthetic.rs: test_crystallize_self_beliefs_with_high_exposure
+fn crystals(): i64 {
+    test_group("aesthetic: test_crystallize_*");
+    var p: BhvAestheticProfile;
+    var bs: BhvBeliefSystem;
+    var tags: i64[7];
+    var high: f32 = f32_from(0.9);
+    bhv_belief_system_new(&bs, 32);
+    bhv_aesthetic_profile_new(&p);
+    assert_eq(_ae_settle(&p, &bs, &tags), 0, "no taste, no belief");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_BEAUTY, f32_from(0.3), 1);
+    assert_eq(_ae_settle(&p, &bs, &tags) + bhv_belief_system_len(&bs), 0, "nor from a weak one");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_BEAUTY, high, 20);
+    var b: f32 = bhv_aesthetic_profile_preference(&p, BHV_AESTHETIC_DIMENSION_BEAUTY);
+    assert_eq(b > BHV_AESTHETIC_CRYSTALLIZATION_THRESHOLD, 1, "beauty is past the threshold");
+    var n = _ae_settle(&p, &bs, &tags);
+    var w: *BhvBelief = bhv_belief_system_get(&bs, "world:beautiful", 15);
+    assert_eq(_ae_among(&tags, n, "world:beautiful") * 10 + (w != 0), 11, "the world is beautiful");
+    assert_eq(w.kind, BHV_BELIEF_KIND_WORLD_BELIEF, "a belief about the world");
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_HARMONY, -high, 20);
+    n = _ae_settle(&p, &bs, &tags);
+    assert_eq(_ae_among(&tags, n, "world:chaotic"), 1, "or chaotic");
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_BEAUTY, f32_from(0.8), 15);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_MEANING, f32_from(0.7), 15);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_NOVELTY, f32_from(0.6), 15);
+    n = _ae_settle(&p, &bs, &tags);
+    var ok = _ae_among(&tags, n, "self:appreciative") * 10 + _ae_among(&tags, n, "self:creative");
+    assert_eq(ok, 11, "who has met much of it is appreciative, and creative");
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_HARMONY, high, 15);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_SUBLIMITY, high, 15);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_NOVELTY, high, 15);
+    assert_eq(_ae_settle(&p, &bs, &tags), BHV_AESTHETIC_BELIEFS_MAX, "seven at most");
+    bhv_aesthetic_profile_drop(&p);
+    bhv_belief_system_drop(&bs);
+    return 0;
+}
+
+# The pressure on one trait after dim was met n times at x. Returns the bits.
+fn _ae_press(dim, x: f32, n, trait_kind): i64 {  # f32
+    var p: BhvAestheticProfile;
+    var s: BhvTraitSignals;
+    var f: *f32 = &s;
+    bhv_aesthetic_profile_new(&p);
+    _ae_meet(&p, dim, x, n);
+    bhv_aesthetic_trait_pressure(&s, &p);
+    bhv_aesthetic_profile_drop(&p);
+    var r: f32 = f[trait_kind];
+    return r;
+}
+
+# rust src/aesthetic.rs: test_trait_pressure_beauty_to_creativity, test_trait_pressure_novelty_to_curiosity
+# rust src/aesthetic.rs: test_trait_pressure_meaning_to_empathy, test_trait_pressure_negative_no_effect
+# rust src/aesthetic.rs: test_trait_pressure_neutral_zero
+fn pressures(): i64 {
+    test_group("aesthetic: test_trait_pressure_*");
+    var zero: f32 = f32_from(0.0);
+    var strong: f32 = f32_from(0.8);
+    var x: f32 = _ae_press(BHV_AESTHETIC_DIMENSION_BEAUTY, f32_from(0.9), 15, BHV_TRAIT_KIND_CREATIVITY);
+    assert_eq(x > zero, 1, "beauty makes for creativity");
+    x = _ae_press(BHV_AESTHETIC_DIMENSION_NOVELTY, strong, 15, BHV_TRAIT_KIND_CURIOSITY);
+    assert_eq(x > zero, 1, "novelty for curiosity");
+    x = _ae_press(BHV_AESTHETIC_DIMENSION_MEANING, strong, 15, BHV_TRAIT_KIND_EMPATHY);
+    assert_eq(x > zero, 1, "meaning for empathy");
+    x = _ae_press(BHV_AESTHETIC_DIMENSION_BEAUTY, f32_from(-0.9), 15, BHV_TRAIT_KIND_CREATIVITY);
+    assert_eq(x <= zero, 1, "what is disliked for nothing");
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        x = _ae_press(0, zero, 0, k);
+        ok = ok + (x == zero);
+        k = k + 1;
+    }
+    assert_eq(ok, 15, "no taste, no pressure");
+    return 0;
+}
+
+# One emotion's shift from an exposure to dim at x. Returns the bits.
+fn _ae_shift(dim, x: f32, sensitivity: f32, emotion): i64 {  # f32
+    var e: BhvAestheticExposure;
+    var m: BhvMoodVector;
+    _ae_exposure(&e, dim, x);
+    bhv_aesthetic_mood_shift(&m, &e, sensitivity);
+    bhv_aesthetic_exposure_drop(&e);
+    var r: f32 = bhv_mood_vector_get(&m, emotion);
+    return r;
+}
+
+# rust src/aesthetic.rs: test_mood_shift_beauty_joy, test_mood_shift_novelty_interest, test_mood_shift_harmony_trust
+# rust src/aesthetic.rs: test_mood_shift_sublimity_arousal, test_mood_shift_meaning_blend
+# rust src/aesthetic.rs: test_mood_shift_sensitivity_scales, test_mood_shift_sensitivity_clamped
+# rust src/aesthetic.rs: test_mood_shift_negative_beauty, test_mood_shift_sublimity_negative_still_activating
+fn shifts(): i64 {
+    test_group("aesthetic: test_mood_shift_*");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var one: f32 = f32_from(1.0);
+    var strong: f32 = f32_from(0.8);
+    var a: f32 = _ae_shift(BHV_AESTHETIC_DIMENSION_BEAUTY, strong, half, BHV_EMOTION_JOY);
+    var b: f32 = _ae_shift(BHV_AESTHETIC_DIMENSION_NOVELTY, f32_from(0.7), half, BHV_EMOTION_INTEREST);
+    var c: f32 = _ae_shift(BHV_AESTHETIC_DIMENSION_HARMONY, f32_from(0.6), half, BHV_EMOTION_TRUST);
+    var d: f32 = _ae_shift(BHV_AESTHETIC_DIMENSION_SUBLIMITY, f32_from(0.9), half, BHV_EMOTION_AROUSAL);
+    assert_eq((a > zero) + (b > zero) + (c > zero) + (d > zero), 4, "joy, interest, trust and arousal");
+    a = _ae_shift(BHV_AESTHETIC_DIMENSION_MEANING, strong, half, BHV_EMOTION_JOY);
+    b = _ae_shift(BHV_AESTHETIC_DIMENSION_MEANING, strong, half, BHV_EMOTION_INTEREST);
+    assert_eq((a > zero) + (b > zero), 2, "meaning moves two");
+    a = _ae_shift(0, strong, f32_from(0.1), BHV_EMOTION_JOY);
+    b = _ae_shift(0, strong, f32_from(0.9), BHV_EMOTION_JOY);
+    assert_eq(b > a, 1, "the more sensitive are moved more");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var most: f32 = _ae_shift(0, one, one, BHV_EMOTION_JOY);
+    var huge: f32 = _ae_shift(0, one, f32_from(1000.0), BHV_EMOTION_JOY);
+    assert_eq(_ae_near(most, huge, eps) * 10 + (huge <= f32_from(0.3) + eps), 11, "a sensitivity past 1 is 1");
+    a = _ae_shift(0, one, f32_from(-50.0), BHV_EMOTION_JOY);
+    assert_eq(a >= zero, 1, "one below 0 does not turn it round");
+    var nan: f32 = _bhv_nan();
+    a = _ae_shift(0, one, nan, BHV_EMOTION_JOY);
+    b = _ae_shift(0, one, zero, BHV_EMOTION_JOY);
+    assert_eq(_ae_near(a, b, eps), 1, "a NaN is 0");
+    a = _ae_shift(BHV_AESTHETIC_DIMENSION_MEANING, nan, half, BHV_EMOTION_JOY);
+    b = _ae_shift(BHV_AESTHETIC_DIMENSION_MEANING, nan, half, BHV_EMOTION_INTEREST);
+    assert_eq((a == zero) + (b == zero), 2, "an intensity that is a NaN moves nothing");
+    a = _ae_shift(BHV_AESTHETIC_DIMENSION_BEAUTY, -strong, half, BHV_EMOTION_JOY);
+    b = _ae_shift(BHV_AESTHETIC_DIMENSION_SUBLIMITY, -strong, half, BHV_EMOTION_AROUSAL);
+    assert_eq((a < zero) + (b > zero), 2, "ugliness saddens; the sublime rouses either way");
+    a = _ae_shift(7, strong, half, BHV_EMOTION_JOY);
+    assert_eq(a == zero, 1, "no dimension moves nothing");
+    return 0;
+}
+
+# rust src/aesthetic.rs: test_intuition_signal_none_when_neutral, test_intuition_signal_strong_preference
+# rust src/aesthetic.rs: test_intuition_signal_low_sensitivity_filtered, test_intuition_signal_zero_sensitivity
+fn hints(): i64 {
+    test_group("aesthetic: test_intuition_signal_*");
+    var p: BhvAestheticProfile;
+    var s: f32[1];
+    var high: f32 = f32_from(0.9);
+    bhv_aesthetic_profile_new(&p);
+    assert_eq(bhv_aesthetic_intuition_signal(&p, &s), 0, "no taste, no hint");
+    p.sensitivity = f32_from(0.8);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_SUBLIMITY, high, 20);
+    var tag = bhv_aesthetic_intuition_signal(&p, &s);
+    var x: f32 = s[0];
+    assert_eq(streq(tag, "aesthetic:sublimity") * 10 + (x > f32_from(0.2)), 11, "the sublime");
+    # The hint is what intuition takes.
+    var six: BhvAestheticSignals;
+    bhv_aesthetic_signals_default(&six);
+    assert_eq(bhv_aesthetic_signals_push(&six, tag, strlen(tag), x), BHV_ERR_NONE, "handed on to intuition");
+    bhv_signals_drop(&six);
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    p.sensitivity = f32_from(0.05);
+    _ae_meet(&p, 0, f32_from(0.5), 5);
+    assert_eq(bhv_aesthetic_intuition_signal(&p, &s), 0, "the insensitive get none from a weak taste");
+    p.sensitivity = f32_from(0.0);
+    _ae_meet(&p, 0, high, 20);
+    assert_eq(bhv_aesthetic_intuition_signal(&p, &s), 0, "nor the wholly insensitive from a strong one");
+    bhv_aesthetic_profile_drop(&p);
+    return 0;
+}
+
+# rust src/aesthetic.rs: test_profile_serde, test_exposure_serde
+fn stored(): i64 {
+    test_group("aesthetic: test_profile_serde, test_exposure_serde");
+    var p: BhvAestheticProfile;
+    var q: BhvAestheticProfile;
+    bhv_aesthetic_profile_new(&p);
+    _ae_meet(&p, BHV_AESTHETIC_DIMENSION_MEANING, f32_from(0.9), 1);
+    var sb = bhv_sb_on(&_ae_hdr, &_ae_buf, 4096);
+    var n = bhv_aesthetic_profile_to_json(sb, &p);
+    var t, v = bhv_aesthetic_profile_from_json(&_ae_buf, n, &q);
+    var got = bhv_aesthetic_profile_exposure_count(&q, BHV_AESTHETIC_DIMENSION_MEANING);
+    assert_eq(is_ok(t) * 10 + got, 11, "a profile comes back");
+    bhv_aesthetic_profile_drop(&q);
+    var e: BhvAestheticExposure;
+    var f: BhvAestheticExposure;
+    _ae_exposure(&e, BHV_AESTHETIC_DIMENSION_MEANING, f32_from(0.7));
+    sb = bhv_sb_on(&_ae_hdr, &_ae_buf, 4096);
+    n = bhv_aesthetic_exposure_to_json(sb, &e);
+    var want = "{\"dimension\":\"Meaning\",\"tag\":\"test:meaning\",\"intensity\":0.7}";
+    assert_eq(n == strlen(want) && memeq(&_ae_buf, want, n) == 1, 1, "an exposure's JSON");
+    var r, w = bhv_aesthetic_exposure_from_json(&_ae_buf, n, &f);
+    var x: f32 = f.intensity;
+    assert_eq(is_ok(r) * 10 + (f.dimension == 3 && _ae_near(x, f32_from(0.7), f32_from(0.001)) == 1), 11, "and back");
+    bhv_aesthetic_exposure_drop(&f);
+    bhv_aesthetic_exposure_clone(&f, &e);
+    bhv_aesthetic_exposure_drop(&e);
+    assert_eq(f.tag_len * 10 + memeq(f.tag, "test:meaning", 12), 121, "a clone's tag is its own");
+    bhv_aesthetic_exposure_drop(&f);
+    bhv_aesthetic_profile_drop(&p);
+    return 0;
+}
+
+# Every allocation of every fn that makes one fails in turn: nothing is kept, and what was there stays.
+fn failures(): i64 {
+    test_group("aesthetic: every allocation failed");
+    var p: BhvAestheticProfile;
+    var q: BhvAestheticProfile;
+    var bs: BhvBeliefSystem;
+    var tags: i64[7];
+    var e: BhvAestheticExposure;
+    var t: BhvTime;
+    var high: f32 = f32_from(0.9);
+    _ae_now(&t);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    bhv_aesthetic_profile_new(&p);
+    var k = 0;
+    while (k < 5) {
+        _ae_meet(&p, k, high, 4);
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_ae_hdr, &_ae_buf, 16384);
+    var n = bhv_aesthetic_profile_to_json(sb, &p);
+    var held = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    k = 1;
+    while (k <= 12) {
+        _bhv_alloc_fail_at(k, 1);
+        var c = bhv_aesthetic_profile_clone(&q, &p);
+        _bhv_alloc_disarm();
+        if (c == BHV_ERR_NONE) { bhv_aesthetic_profile_drop(&q); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        var r, v = bhv_aesthetic_profile_from_json(&_ae_buf, n, &q);
+        _bhv_alloc_disarm();
+        if (is_ok(r) == 1) { bhv_aesthetic_profile_drop(&q); } else { oom = oom + 1; }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq((oom >= 12) * 10 + bad, 10, "a profile: a whole copy, or nothing kept");
+    bhv_aesthetic_profile_drop(&p);
+    bhv_aesthetic_profile_new(&p);
+    bhv_aesthetic_exposure_new(&e, 0, "art", 3, high);
+    _bhv_alloc_fail_at(1, 1);
+    var m = bhv_aesthetic_profile_record_exposure(&p, &e, &t);
+    var c2 = bhv_aesthetic_exposure_new(&e, 0, "art", 3, high);
+    var r3, v3 = bhv_aesthetic_exposure_from_json("[\"Beauty\",\"t\",1]", 16, &e);
+    _bhv_alloc_disarm();
+    assert_eq((m != BHV_ERR_NONE) * 10 + bhv_aesthetic_profile_total_exposure(&p), 10, "refused, so not met");
+    assert_eq((c2 == BHV_ERR_OUT_OF_MEMORY) * 10 + (is_ok(r3) == 0 && e.tag_len == 3), 11, "nor made, nor read");
+    bhv_aesthetic_exposure_drop(&e);
+    _ae_meet(&p, 0, high, 12);
+    _ae_meet(&p, 3, high, 12);
+    _ae_meet(&p, 4, high, 12);
+    bhv_belief_system_new(&bs, 8);
+    oom = 0;
+    k = 1;
+    while (k <= 30) {
+        _bhv_alloc_fail_at(k, 1);
+        if (_ae_settle(&p, &bs, &tags) < 0) { oom = oom + 1; }
+        _bhv_alloc_disarm();
+        bhv_belief_system_drop(&bs);
+        k = k + 1;
+    }
+    assert_eq(oom >= 12 && oom < 30, 1, "a belief refused ends the crystallizing");
+    bhv_aesthetic_profile_drop(&p);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    dimensions();
+    a_taste();
+    crystals();
+    pressures();
+    shifts();
+    hints();
+    stored();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

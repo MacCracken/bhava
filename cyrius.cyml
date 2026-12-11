@@ -173,6 +173,10 @@ modules = [
     "src/environment.cyr",
     "src/belief_shared.cyr",
     "src/belief.cyr",
+    "src/intuition_shared.cyr",
+    "src/intuition.cyr",
+    "src/aesthetic_shared.cyr",
+    "src/aesthetic.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]
