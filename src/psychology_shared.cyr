@@ -1,0 +1,19 @@
+# psychology_shared.cyr — the part of 2.1.0's psychology.rs that both precision tiers share, never transformed (ADR 012
+# Decision 5): the reliability of a set of scores, which bodh reads as binary32 in either tier (M10 part 2). In
+# [lib.psychology]; the rest of the bridge is src/psychology.cyr's.
+
+# Rust's `trait_reliability(&items)` (psychology.rs:289): Cronbach's alpha of k items that each of n respondents
+# answered, in [0, 1]; from 0.7 up the items are taken to measure one thing. items is bodh's matrix, k rows of n
+# binary32 scores one after another, so no item can be longer than another, which 2.1.0 answered 0.0 for (ADR 009 row
+# 26). 0.0 for fewer than two items or respondents, a score that is not finite, and totals that do not vary; and where
+# bodh has no memory for the totals of more than 128 respondents.
+#must_use
+fn bhv_trait_reliability(items, k, n): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("trait_reliability", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t, v = bdh_cronbachs_alpha(items, k, n);
+    var alpha: f64 = _bhv64_ok_or(t, v, 0.0);
+    return _bhv64_clamp_or(alpha, 0.0, 1.0, 0.0);
+}

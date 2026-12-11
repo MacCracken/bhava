@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 2, the psychology bridge** (2026-12-11) — `src/psychology.cyr` and `src/psychology_shared.cyr`, the
+  bundle `[lib.psychology]` (`dist/bhava-psychology.cyr`, feature `psychology`): 2.1.0's fourteen functions on bodh
+  2.0.2, `bhv_affect_from_mood` to `bhv_attribution_type`, each with 2.1.0's answer where bodh refuses its arguments.
+  `bhv_trait_reliability` takes bodh's flat matrix of binary32 scores, one form for both tiers (ADR 009 row 26, ADR 012
+  Decision 7). 6,732 rows (305,349 in all); 18,642 of bodh's own recorded rows of these formulas agree with the model.
+  32 unit tests and 14 doc examples (1,309 ported), and the four bench twins: 32, 67, 402 and 31 ns, against 2.1.0's
+  4.18, 18.1, 211 and 5.31. `gen_f64.py --build` now compiles the f64 twin of each bridge whose sibling is binary64
+  alone, with that sibling's bundle.
 - **port: M10 part 1, the instinct bridge** (2026-12-11) — `src/compat.cyr`, the first bridge-only bundle
   `[lib.instinct]` (`dist/bhava-instinct.cyr`, feature `instinct`): 2.1.0's fifteen functions from jantu 2.0.2's
   animal instincts to bhava's moods, stress, energy and traits, `bhv_mood_from_threat_response` to

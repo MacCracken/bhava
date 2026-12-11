@@ -3,6 +3,7 @@
 # Stdlib auto-included via cyrius.cyml; each sibling is the optional dependency of its bridge's feature
 
 include "lib/jantu.cyr"
+include "lib/bodh.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -81,6 +82,8 @@ include "src/store.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "src/compat.cyr"
+include "src/psychology_shared.cyr"
+include "src/psychology.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -225,6 +228,86 @@ fn fb_compat(): i64 {
     return 0;
 }
 
+# An f64 of any bits, one in two of them near [-2, 2].
+fn fb_wide(): f64 {
+    if (fb_below(2) == 0) {
+        var any: f64 = fb_next();
+        return any;
+    }
+    var n: f64 = f64_from(fb_below(4001) - 2000);
+    return n / 1000.0;
+}
+
+# One f64 within bounds.
+fn fb_wide_one(x: f64, lo: f64, hi: f64, what): i64 {
+    var ok = 0;
+    if (x >= lo && x <= hi) { ok = 1; }
+    if (ok == 0) { fb_fail(what); }
+    return 0;
+}
+
+# The bridge to bodh on numbers of any bits: every result is in its range, and only a base that is a NaN gives one.
+fn fb_psychology(): i64 {
+    var m: BhvMoodVector;
+    var f: *f32 = &m;
+    var k = 0;
+    while (k < 6) {
+        f[k] = fb_float();
+        k = k + 1;
+    }
+    var a: BdhAffect;
+    bhv_affect_from_mood(&a, &m);
+    fb_wide_one(a.valence, -1.0, 1.0, "a mood's valence");
+    fb_wide_one(a.arousal, -1.0, 1.0, "a mood's arousal");
+    if (bdh_basic_emotion_name(bhv_classify_mood(&m)) == 0) { fb_fail("a mood of no emotion"); }
+    var base: f64 = fb_wide();
+    var r: f64 = bhv_mood_congruent_bias(base, &m, fb_float());
+    if (_bhv64_is_nan(base) == 1) {
+        if (_bhv64_is_nan(r) == 0) { fb_fail("a bias of a NaN"); }
+    } else {
+        fb_wide_one(r, 0.0, 1.0, "a bias");
+    }
+    a.valence = fb_wide();
+    a.arousal = fb_wide();
+    bhv_mood_from_affect(&m, &a);
+    fb_within(&m, 6, f32_from(-1.0), f32_from(1.0), "an affect's mood");
+    var p: BhvAppraisal;
+    p.is_self = fb_below(2);
+    p.desirability = fb_float();
+    p.praiseworthiness = fb_float();
+    p.likelihood = fb_float();
+    bhv_affect_from_appraisal(&a, &p);
+    fb_wide_one(a.valence, -1.0, 1.0, "an appraisal's valence");
+    fb_wide_one(a.arousal, -1.0, 1.0, "an appraisal's arousal");
+    var v: f32[40];
+    k = 0;
+    while (k < 40) {
+        v[k] = fb_float();
+        k = k + 1;
+    }
+    var o: BhvOceanScores;
+    bhv_ocean_from_big_five(&o, &v);
+    fb_within(&o, 5, f32_from(-1.0), f32_from(1.0), "a score");
+    r = bhv_trait_reliability(&v, fb_below(6), fb_below(9));
+    fb_wide_one(r, 0.0, 1.0, "a reliability");
+    r = bhv_yerkes_dodson_performance(v[0], v[1], v[2]);
+    fb_wide_one(r, 0.0, 1.0, "a performance");
+    var w: f64[8];
+    k = 0;
+    while (k < 8) {
+        w[k] = fb_wide();
+        k = k + 1;
+    }
+    r = bhv_base_level_activation(&w, fb_below(4), w[7]);
+    if (_bhv64_is_finite(r) == 0) { fb_fail("an activation"); }
+    r = bhv_retrieval_probability(w[0], w[1]);
+    fb_wide_one(r, 0.0, 1.0, "a retrieval");
+    r = bhv_cognitive_load(&w, fb_below(4), w[7]);
+    if (_bhv64_is_finite(r) == 0 || r < 0.0) { fb_fail("a load of tasks"); }
+    if (bdh_attribution_type_name(bhv_attribution_type(w[0], w[1], w[2])) == 0) { fb_fail("no attribution"); }
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -273,6 +356,7 @@ fn main(): i64 {
         }
         fuzz_main(&_fb_in, n);
         fb_compat();
+        fb_psychology();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

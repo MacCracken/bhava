@@ -256,6 +256,11 @@ and integer constants are shared by both, and so is every file that holds no sin
    file marks (`# --- instinct.cyr ---`) say which is which. Checked by compiling `compat.cyr`'s generated twin and its
    suite's on jantu's unreleased f64 sources, warning-free, all 51 checks passing. What a twin's suite includes for a
    tiered sibling is M12's, with the f64 bridge bundles; jantu's f64 tier must be released first.
+
+   *As built, M10 part 2 (2026-12-11):* `trait_reliability` is one function for both tiers, `bhv_trait_reliability` in
+   `src/psychology_shared.cyr`, on bodh's binary32 matrix as it is: an f64 twin would narrow every score into a copy, so
+   it would answer no more accurately and could run out of memory. The rest of the bridge is a tier module, and
+   `gen_f64.py --build` compiles the twin of every bridge whose sibling is binary64 alone, with that sibling's bundle.
 8. **Bundles** (D5). 3.0.0's `[lib]`, the bridge-only bundles, `[lib.store]` and `[lib.full]` are the f32 tier. 3.1.0
    adds `[lib.f64]`, the f64 bridge-only bundles and `[lib.dual]`, which links both tiers in one program (plan §4.2;
    §7, M12).

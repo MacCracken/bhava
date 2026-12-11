@@ -205,3 +205,9 @@ modules = [
 modules = [
     "src/compat.cyr",
 ]
+
+[lib.psychology]
+modules = [
+    "src/psychology_shared.cyr",
+    "src/psychology.cyr",
+]

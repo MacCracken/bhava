@@ -10602,6 +10602,261 @@ def compat_rows():
     return m
 
 
+# ── psychology, the bridge to bodh (M10 part 2) ──
+
+# bodh 1.1.0's two tables that 2.1.0 reads through it, transcribed from its emotion.rs: the canonical affects, (valence,
+# arousal), by BasicEmotion's order (Happiness, Sadness, Anger, Fear, Disgust, Surprise), and the effectiveness of the
+# strategies bhava's map to, by RegulationStrategy's own order (Accept, none; Suppress, ResponseModulation; Reappraise,
+# CognitiveChange; Distract, AttentionalDeployment), the last bhava's answer for any other.
+BODH_AFFECTS = ((0.8, 0.3), (-0.7, -0.5), (-0.6, 0.7), (-0.7, 0.8), (-0.8, 0.2), (0.1, 0.9))
+REGULATION_EFFECTIVENESS = (0.0, 0.3, 0.85, 0.45, 0.5)
+
+
+def bodh_affect(v, a):
+    """bodh's `Affect::new(v, a)`, or bhava's neutral affect where it refuses one that is not finite."""
+    if not (math.isfinite(v) and math.isfinite(a)):
+        return 0.0, 0.0
+    return rclamp(v, -1.0, 1.0), rclamp(a, -1.0, 1.0)
+
+
+def psy_affect(mood):
+    """`affect_from_mood` (psychology.rs:79): the mean of joy, trust and no frustration in binary32, then widened."""
+    R = T32.rnd
+    joy, arousal, _, trust, _, frustration = mood
+    return bodh_affect(rclamp(R(R(R(joy - frustration) + trust) / 3.0), -1.0, 1.0), rclamp(R(arousal), -1.0, 1.0))
+
+
+def psy_distance(p, q):
+    dv, da = p[0] - q[0], p[1] - q[1]
+    return rsqrt(T64, dv * dv + da * da)
+
+
+def psy_classify(affect):
+    """bodh's `classify_emotion`: the nearest canonical affect, the first on a tie."""
+    best, least = 0, T64.max
+    for k, c in enumerate(BODH_AFFECTS):
+        d = psy_distance(affect, c)
+        if d < least:
+            best, least = k, d
+    return best
+
+
+def psy_scherer(likelihood, desirability, praise, is_self):
+    """`appraisal_to_scherer` (:159): novelty, pleasantness, goal conduciveness, coping and norm compatibility."""
+    d = rclamp(T32.rnd(desirability), -1.0, 1.0)
+    return [rclamp(T32.rnd(1.0 - likelihood), -1.0, 1.0), d, d, 0.5 if is_self else -0.2,
+            rclamp(T32.rnd(praise), -1.0, 1.0)]
+
+
+def psy_appraise(dims):
+    """bodh's `appraise`, or the neutral affect where a check is not finite (:186)."""
+    nov, pls, goal, cop, _ = dims
+    if not all(math.isfinite(x) for x in dims):
+        return 0.0, 0.0
+    return rclamp(0.5 * pls + 0.5 * goal, -1.0, 1.0), rclamp(0.6 * nov - 0.4 * cop, -1.0, 1.0)
+
+
+def rsum64(vals):
+    """Rust's `Iterator::sum` of f64s: left to right from -0.0."""
+    s = -0.0
+    for x in vals:
+        s += x
+    return s
+
+
+def psy_variance(xs):
+    n = float(len(xs))
+    mean = rsum64(xs) / n
+    return rsum64([(x - mean) * (x - mean) for x in xs]) / (n - 1.0)
+
+
+def psy_alpha(items):
+    """`trait_reliability` (:289) on bodh's `cronbachs_alpha`: alpha in [0, 1], and 0.0 for fewer than two items or
+    respondents, a score that is not finite, totals that do not vary, and a NaN."""
+    k = len(items)
+    if k < 2 or len(items[0]) < 2:
+        return 0.0
+    of_items = 0.0
+    for it in items:
+        of_items += psy_variance(it)
+    totals = [0.0] * len(items[0])
+    for it in items:
+        for j, x in enumerate(it):
+            totals[j] += x
+    if not all(math.isfinite(x) for x in totals):
+        return 0.0
+    of_totals, scale = psy_variance(totals), 0.0
+    for x in totals:
+        scale = rmax(scale, abs(x))
+    tol = 4.0 * sys.float_info.epsilon * scale
+    if of_totals <= tol * tol:
+        return 0.0
+    return rclamp_or(k / (k - 1.0) * (1.0 - of_items / of_totals), 0.0, 1.0, 0.0)
+
+
+def psy_base_level(ages, decay):
+    """`base_level_activation` (:317) on bodh's: ln of the sum of t^-d, in log space where the sum leaves the normal
+    numbers; 0.0 for no age, an age or a decay that is not positive and finite, and a result that is not finite."""
+    if not ages or not math.isfinite(decay) or decay <= 0.0:
+        return 0.0
+    total = 0.0
+    for t in ages:
+        if not math.isfinite(t) or t <= 0.0:
+            return 0.0
+        total += T64.pow(t, -decay)
+    if math.isfinite(total) and total >= T64.tiny:
+        return T64.log(total)
+    terms = [-decay * T64.log(t) for t in ages]
+    m = -INF
+    for x in terms:
+        m = rmax(m, x)
+    r = m + T64.log(rsum64([T64.exp(x - m) for x in terms]))
+    return r if math.isfinite(r) else 0.0
+
+
+def psy_retrieval(activation, threshold):
+    """`retrieval_probability` (:345): bodh's logistic at a noise of 0.4, and its limits at infinities."""
+    diff = threshold - activation
+    if diff != diff:
+        return 0.0
+    if math.isinf(diff):
+        return 1.0 if diff < 0.0 else 0.0
+    return rclamp_or(1.0 / (1.0 + T64.exp(diff / 0.4)), 0.0, 1.0, 0.0)
+
+
+def psy_load(pairs, capacity):
+    """`cognitive_load` (:381) on bodh's: 1.0 for a capacity that is not positive and finite, a load that is negative or
+    not finite, and a ratio that overflows."""
+    if not (math.isfinite(capacity) and capacity > 0.0):
+        return 1.0
+    total = 0.0
+    for a, b in pairs:
+        if not (math.isfinite(a) and a >= 0.0 and math.isfinite(b) and b >= 0.0):
+            return 1.0
+        total += a + b
+    r = total / capacity
+    return rclamp(r, 0.0, T64.max) if math.isfinite(r) else 1.0
+
+
+def psy_yerkes(arousal, optimal, spread):
+    """`yerkes_dodson_performance` (:406) on bodh's, 0.5 where it refuses its arguments."""
+    if not (math.isfinite(arousal) and math.isfinite(optimal) and math.isfinite(spread) and spread > 0.0):
+        return 0.5
+    dev = arousal - optimal
+    return rclamp(rmax(1.0 - dev * dev / (spread * spread), 0.0), 0.0, 1.0)
+
+
+def psy_bias(base, mood, valence):
+    """`mood_congruent_bias` (:431) on bodh's, at a weight of 0.5: the base as it is, held to [0, 1], where that is not
+    finite (a NaN stays one)."""
+    if not math.isfinite(base):
+        return rclamp(base, 0.0, 1.0)
+    far = math.sqrt(2.0) * 2.0
+    like = 1.0 - rmin(psy_distance(psy_affect(mood), bodh_affect(rclamp(valence, -1.0, 1.0), 0.0)) / far, 1.0)
+    return rclamp(rclamp(base * (1.0 + 0.5 * like), 0.0, 1.0), 0.0, 1.0)
+
+
+def psy_attribution(consensus, distinctiveness, consistency):
+    """`attribution_type` (:459), Kelley's: 0 external, 1 internal, 2 circumstantial."""
+    c, d, s = (rclamp(x, 0.0, 1.0) for x in (consensus, distinctiveness, consistency))
+    if s < 0.5:
+        return 2
+    return 0 if c >= 0.5 and d >= 0.5 else 1
+
+
+def psychology_rows():
+    """tests/golden/psychology.tsv: the bridge on bodh 2.0.2, over numbers of every kind. Class A: the emotion a mood is
+    nearest to, a strategy's effectiveness, the Big Five and an attribution. Class C (correctly rounded, 0 ulp): the base
+    level and the retrieval probability. Class B: the rest. A row of `trait_reliability` is its items' and respondents'
+    counts and then the scores, an item's after another's; `base_level_activation`'s the decay and then the ages;
+    `cognitive_load`'s the capacity and then the pairs."""
+    m = g.Module("psychology")
+    rng = Rng(SEED + 5100)
+    R = T32.rnd
+    emos = edge32("1.0", "0.5")
+    xs, ds = list(T32.specials()) + emos + [R(0.3), R(-0.4)], list(T64.specials()) + [1.5, 0.3, -0.7, 1e-300, 1e300]
+    ds += [f(x) for x in (0.5, 1.0, -1.0) for f in (T64.next_up, T64.next_down)]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def vd(v):
+        return [T64.tok(x) for x in v]
+
+    def draw(lo=0.0, hi=1.0, p=0.1):
+        return rng.pick(xs) if rng.unit() < p else R(rng.uniform(lo, hi))
+
+    def num(lo, hi, p=0.1):
+        return rng.pick(ds) if rng.unit() < p else rng.uniform(lo, hi)
+    moods = [[x if k == j else R(0.25) for k in range(6)] for x in xs for j in (0, 1, 3, 5)]
+    moods += [[T32.max, 0.0, 0.0, -T32.max, 0.0, -T32.max], [-T32.max, 0.0, 0.0, 0.0, 0.0, T32.max],
+              [INF, 0.0, 0.0, 0.0, 0.0, INF], [0.0] * 6, [-0.0] * 6]
+    moods += [[R(0.1 * i), R(0.2 * j - 1.0), 0.0, R(0.1 * i), 0.0, R(1.0 - 0.1 * i)] for i in range(11) for j in range(11)]
+    moods += [[draw(-1.0, 1.0, 0.05) for _ in range(6)] for _ in range(500)]
+    for v in moods:
+        a = psy_affect(v)
+        m.row("affect_from_mood", "B", vt(v), vd(a))
+        m.row("classify_mood", "A", vt(v), [g.i(psy_classify(a))])
+    wide = ds + [float(x) for x in xs] + [1.0 + 2.0 ** -25, 1.0 + 2.0 ** -24, -1.0 - 2.0 ** -24, 2.0 ** -150, 1e39, -1e39]
+    for v, a in [(x, 0.25) for x in wide] + [(0.25, x) for x in wide] + [
+            (num(-1.3, 1.3), num(-1.3, 1.3)) for _ in range(400)]:
+        x = rclamp_or(R(v), -1.0, 1.0, 0.0)
+        out = [rmax(x, 0.0), rclamp_or(R(a), -1.0, 1.0, 0.0), 0.0, 0.0, 0.0, rmax(-x, 0.0)]
+        m.row("mood_from_affect", "B", vd([v, a]), vt(out))
+    sides = [[x if k == j else R(0.5) for k in range(3)] for x in xs for j in range(3)]
+    for n, v in enumerate(sides + [[draw(0.0, 1.0), draw(-1.0, 1.0), draw(-1.0, 1.0)] for _ in range(400)]):
+        dims = psy_scherer(*v, n & 1)
+        m.row("appraisal_to_scherer", "B", vt(v) + [g.i(n & 1)], vd(dims))
+        m.row("affect_from_appraisal", "B", vt(v) + [g.i(n & 1)], vd(psy_appraise(dims)))
+    for k, x in enumerate(REGULATION_EFFECTIVENESS):
+        m.row("regulation_effectiveness", "A", [g.i(k)], vd([x]))
+    for v in [[x if k == j else 0.5 for k in range(5)] for x in xs for j in range(5)] + [
+            [draw(-1.4, 1.4) for _ in range(5)] for _ in range(100)]:
+        m.row("ocean_from_big_five", "A", vt(v), vt([rclamp_or(x, -1.0, 1.0, 0.0) for x in v]))
+    likert = [[float(rng.int(1, 5)) for _ in range(7)] for _ in range(6)]
+    mats = [[], [[]], [[], []], [[1.0, 2.0, 3.0]], [[1.0], [2.0]], [[3.0] * 4] * 3, [[R(0.1)] * 5] * 3, likert]
+    mats += [[[x, 2.0, 3.0], [2.0, 3.0, R(4.5)]] for x in xs] + [[[R(v * 1e-30) for v in r] for r in likert]]
+    mats += [[[R(1e7 + k), R(1e7 + k + j)] for k in range(3)] for j in range(3)]
+    for n in range(260):
+        k, w = rng.int(2, 9), rng.int(2, 14) if n % 40 else rng.int(120, 200)
+        own = [rng.uniform(1.0, 5.0) for _ in range(w)]
+        mix = n % 5 / 4.0
+        mats.append([[R(mix * own[j] + (1.0 - mix) * rng.uniform(1.0, 5.0)) for j in range(w)] for _ in range(k)])
+    for it in mats:
+        m.row("trait_reliability", "B", [g.i(len(it)), g.i(len(it[0]) if it else 0)] + vt([x for r in it for x in r]),
+              vd([psy_alpha(it)]))
+    runs = [([], 0.5), ([10.0, 100.0, 1000.0], 0.5), ([1.0, 5.0, 20.0, 100.0, 500.0], 0.5), ([1e-300] * 3, 2.0),
+            ([1e300, 1e301], 2.0), ([1e-300, 1e300], 1.5), ([1e308], 1e308), ([1e-308, 2.0], 1e308), ([1.0, 1.0], 1e300)]
+    runs += [([x, 3.0], 0.5) for x in ds] + [([2.0, 3.0], x) for x in ds]
+    for n in range(420):
+        ages = [10.0 ** rng.uniform(-3, 7) if n % 7 else rng.log_uniform(-307, 307) for _ in range(rng.int(1, 12))]
+        runs.append((ages, 0.5 if n % 3 else num(0.01, 3.0)))
+    for ages, d in runs:
+        m.row("base_level_activation", "C", vd([d] + ages), vd([psy_base_level(ages, d)]))
+    gates = [(x, 0.5) for x in ds] + [(0.5, x) for x in ds] + [(INF, INF), (INF, -INF), (-INF, INF), (-INF, -INF),
+             (T64.max, -T64.max), (-T64.max, T64.max), (300.0, 0.0), (-300.0, 0.0)]
+    for a, t in gates + [(num(-4.0, 4.0), num(-2.0, 2.0)) for _ in range(500)]:
+        m.row("retrieval_probability", "C", vd([a, t]), vd([psy_retrieval(a, t)]))
+    loads = [([], 7.0), ([(0.3, 0.1), (0.2, 0.1)], 7.0), ([(T64.max, T64.max)], 1.0), ([(-0.0, -0.0)], 4.0),
+             ([(T64.max, 0.0)], 0.5)]
+    loads += [([(x, 0.1)], 7.0) for x in ds] + [([(0.3, 0.1), (0.2, x)], 7.0) for x in ds] + [([(0.3, 0.1)], x) for x in ds]
+    loads += [([(num(0.0, 2.0, 0.02), num(0.0, 2.0, 0.02)) for _ in range(rng.int(0, 9))], num(0.5, 9.0, 0.05))
+              for _ in range(300)]
+    for pairs, cap in loads:
+        m.row("cognitive_load", "B", vd([cap] + [x for p in pairs for x in p]), vd([psy_load(pairs, cap)]))
+    for v in sides + [[draw(-1.0, 1.0), draw(-1.0, 1.0), draw(0.05, 1.5)] for _ in range(500)]:
+        m.row("yerkes_dodson_performance", "B", vt(v), vd([psy_yerkes(*v)]))
+    for n in range(700):
+        base = ds[n] if n < len(ds) else num(-0.2, 1.2)
+        v, x = moods[n * 3 % len(moods)], xs[n % len(xs)] if n % 4 == 0 else draw(-1.2, 1.2)
+        m.row("mood_congruent_bias", "B", vd([base]) + vt(v + [x]), vd([psy_bias(base, v, x)]))
+    trios = [[x if k == j else 0.75 for k in range(3)] for x in ds for j in range(3)]
+    trios += [[a, b, c] for a in (0.1, 0.5, 0.9) for b in (0.1, 0.5, 0.9) for c in (0.1, 0.5, 0.9)]
+    for v in trios + [[num(-0.2, 1.2) for _ in range(3)] for _ in range(200)]:
+        m.row("attribution_type", "A", vd(v), [g.i(psy_attribution(*v))])
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11013,7 +11268,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
            ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
            ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows),
-           ("compat", compat_rows)]
+           ("compat", compat_rows), ("psychology", psychology_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

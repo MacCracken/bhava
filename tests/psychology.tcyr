@@ -1,0 +1,360 @@
+# bhava — src/psychology.cyr, the bridge to bodh 2.0.2: Rust 2.1.0's psychology tests, ported (M10 part 2), but for
+# trait_reliability's, tests/psychology_shared.tcyr's. Every formula's rows are tests/golden/psychology.tsv's, which
+# tests/parity_bridges.tcyr replays
+# Stdlib auto-included via cyrius.cyml; bodh is the optional dependency of the feature `psychology`
+
+include "lib/bodh.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/psychology_shared.cyr"
+include "src/psychology.cyr"
+
+# 1 when x and y are less than `within` apart.
+fn _ps_near(x: f32, y: f32, within: f32): i64 {
+    var d: f32 = x - y;
+    var a: f32 = _bhv_abs(d);
+    return a < within;
+}
+
+# 1 when x and y, two f64s, are less than 0.01 apart.
+fn _ps_near_wide(x: f64, y: f64): i64 {
+    var d: f64 = x - y;
+    var a: f64 = _bhv64_abs(d);
+    return a < 0.01;
+}
+
+# 1 when x is y to the bit.
+fn _ps_is(x: f64, y: f64): i64 {
+    return _bhv64_total_key(x) == _bhv64_total_key(y);
+}
+
+# A mood of six numbers into *out. Returns 0.
+fn _ps_mood(out: *BhvMoodVector, joy: f32, arousal: f32, dominance: f32, trust: f32, interest: f32,
+  frustration: f32): i64 {
+    out.joy = joy;
+    out.arousal = arousal;
+    out.dominance = dominance;
+    out.trust = trust;
+    out.interest = interest;
+    out.frustration = frustration;
+    return 0;
+}
+
+# rust src/psychology.rs: affect_from_mood_positive, affect_from_mood_negative, mood_from_affect_positive_valence
+# rust src/psychology.rs: mood_from_affect_negative_valence, mood_from_affect_bounded
+# rust src/psychology.rs: affect_mood_roundtrip_preserves_sign, doc affect_from_mood, doc mood_from_affect
+fn affects(): i64 {
+    test_group("psychology: affect and mood");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var m: BhvMoodVector;
+    var a: BdhAffect;
+    _ps_mood(&m, 0.9, 0.5, 0.3, 0.6, 0.4, 0.0);
+    bhv_affect_from_mood(&a, &m);
+    assert_eq((a.valence > 0.0) + _ps_near_wide(a.arousal, 0.5), 2, "a good mood is pleasant");
+    _ps_mood(&m, 0.0, 0.8, -0.3, 0.0, 0.1, 0.9);
+    bhv_affect_from_mood(&a, &m);
+    assert_eq(a.valence < 0.0, 1, "a frustrated one is not");
+    _ps_mood(&m, 0.8, 0.6, 0.3, 0.5, 0.4, 0.1);
+    bhv_affect_from_mood(&a, &m);
+    assert_eq((a.valence > 0.0) + _ps_near_wide(a.arousal, 0.6), 2, "affect_from_mood's example");
+    m.joy = _bhv_nan();
+    bhv_affect_from_mood(&a, &m);
+    assert_eq(_ps_is(a.valence, 0.0) + _ps_is(a.arousal, 0.0), 2, "a mood of a NaN is neutral");
+    a.valence = 0.7;
+    a.arousal = 0.3;
+    bhv_mood_from_affect(&m, &a);
+    assert_eq((m.joy > zero) + (m.frustration == zero) + _ps_near(m.arousal, 0.3, 0.01), 3, "pleasure is joy");
+    a.valence = -0.6;
+    a.arousal = 0.5;
+    bhv_mood_from_affect(&m, &a);
+    assert_eq((m.joy == zero) + (m.frustration > zero), 2, "displeasure is frustration");
+    a.valence = -3.0;
+    a.arousal = 5.0;
+    bhv_mood_from_affect(&m, &a);
+    assert_eq((m.frustration == one) + (m.arousal == one), 2, "an affect out of range is held to it");
+    a.valence = 3.0;
+    a.arousal = _bhv64_nan();
+    bhv_mood_from_affect(&m, &a);
+    assert_eq((m.joy == one) + (m.arousal == zero), 2, "a NaN arousal is none");
+    a.valence = _bhv64_nan();
+    a.arousal = 0.0;
+    bhv_mood_from_affect(&m, &a);
+    assert_eq((m.joy == zero) + (m.frustration == zero), 2, "a NaN valence is none");
+    _ps_mood(&m, 0.7, 0.4, 0.0, 0.3, 0.0, 0.1);
+    bhv_affect_from_mood(&a, &m);
+    bhv_mood_from_affect(&m, &a);
+    assert_eq(m.joy > m.frustration, 1, "there and back, it is still a good mood");
+    return 0;
+}
+
+# rust src/psychology.rs: classify_mood_happy, classify_mood_sad, doc classify_mood
+fn emotions(): i64 {
+    test_group("psychology: basic emotions");
+    var m: BhvMoodVector;
+    _ps_mood(&m, 0.9, 0.3, 0.2, 0.5, 0.3, 0.0);
+    assert_eq(bhv_classify_mood(&m), BDH_BASIC_EMOTION_HAPPINESS, "happiness");
+    _ps_mood(&m, 0.0, -0.5, -0.3, 0.0, 0.0, 0.7);
+    assert_eq(bhv_classify_mood(&m), BDH_BASIC_EMOTION_SADNESS, "sadness");
+    bhv_mood_vector_neutral(&m);
+    assert_eq(bhv_classify_mood(&m), BDH_BASIC_EMOTION_DISGUST, "nothing at all is nearest to disgust");
+    return 0;
+}
+
+# rust src/psychology.rs: scherer_from_desirable_event, affect_from_desirable_appraisal_positive
+# rust src/psychology.rs: affect_from_undesirable_appraisal_negative, doc appraisal_to_scherer
+# rust src/psychology.rs: doc affect_from_appraisal
+fn appraisals(): i64 {
+    test_group("psychology: appraisal");
+    var p: BhvAppraisal;
+    var d: BdhAppraisalDimensions;
+    var a: BdhAffect;
+    bhv_appraisal_event(&p, "good news", 9, 0.8);
+    bhv_appraisal_with_praise(&p, 0.5);
+    bhv_appraisal_with_likelihood(&p, 0.9);
+    bhv_appraisal_to_scherer(&d, &p);
+    assert_eq((d.goal_conduciveness > 0.0) + (d.norm_compatibility > 0.0) + (d.novelty < 0.2), 3, "good news");
+    assert_eq(_ps_is(d.coping_potential, -0.2), 1, "what another did is harder to cope with");
+    p.is_self = 1;
+    bhv_appraisal_to_scherer(&d, &p);
+    assert_eq(_ps_is(d.coping_potential, 0.5), 1, "than what one did oneself");
+    bhv_appraisal_with_likelihood(&p, 0.7);
+    bhv_appraisal_to_scherer(&d, &p);
+    assert_eq(d.goal_conduciveness > 0.0, 1, "appraisal_to_scherer's example");
+    p.desirability = _bhv_nan();
+    bhv_affect_from_appraisal(&a, &p);
+    assert_eq(_ps_is(a.valence, 0.0) + _ps_is(a.arousal, 0.0), 2, "an appraisal of a NaN is neutral");
+    bhv_appraisal_drop(&p);
+    bhv_appraisal_event(&p, "promotion", 9, 0.9);
+    bhv_affect_from_appraisal(&a, &p);
+    assert_eq(a.valence > 0.0, 1, "a promotion is pleasant");
+    bhv_appraisal_drop(&p);
+    bhv_appraisal_event(&p, "bad news", 8, -0.8);
+    bhv_affect_from_appraisal(&a, &p);
+    assert_eq(a.valence < 0.0, 1, "bad news is not");
+    bhv_appraisal_drop(&p);
+    return 0;
+}
+
+# rust src/psychology.rs: regulation_accept_zero_effectiveness, regulation_suppress_low_effectiveness
+# rust src/psychology.rs: regulation_reappraise_high_effectiveness, doc regulation_effectiveness
+fn regulation(): i64 {
+    test_group("psychology: regulation");
+    var s: BhvRegulationStrategy;
+    bhv_regulation_strategy_accept(&s);
+    var accept: f64 = bhv_regulation_effectiveness(&s);
+    bhv_regulation_strategy_suppress(&s, BHV_EMOTION_FRUSTRATION, 0.8);
+    var suppress: f64 = bhv_regulation_effectiveness(&s);
+    bhv_regulation_strategy_reappraise(&s, BHV_EMOTION_FRUSTRATION, 0.5);
+    var reappraise: f64 = bhv_regulation_effectiveness(&s);
+    bhv_regulation_strategy_distract(&s, 0.5);
+    var distract: f64 = bhv_regulation_effectiveness(&s);
+    assert_eq(_ps_is(accept, 0.0) + (accept < suppress) + (accept < reappraise), 3, "accepting regulates nothing");
+    assert_eq((suppress < 0.5) + _ps_near_wide(suppress, 0.3), 2, "suppressing helps a little");
+    assert_eq(reappraise > 0.7, 1, "reappraising helps most");
+    assert_eq((suppress < distract) + (distract < reappraise), 2, "and a distraction lies between");
+    return 0;
+}
+
+# rust src/psychology.rs: ocean_from_big_five_mapping, ocean_from_big_five_clamps, ocean_from_big_five_nan_neutral
+# rust src/psychology.rs: doc ocean_from_big_five
+fn big_five(): i64 {
+    test_group("psychology: the Big Five");
+    var v: f32[5];
+    v[0] = 0.7;
+    v[1] = 0.5;
+    v[2] = 0.8;
+    v[3] = 0.6;
+    v[4] = 0.3;
+    var o: BhvOceanScores;
+    bhv_ocean_from_big_five(&o, &v);
+    assert_eq(_ps_near(o.openness, 0.7, 0.01) + _ps_near(o.conscientiousness, 0.5, 0.01)
+      + _ps_near(o.extraversion, 0.8, 0.01) + _ps_near(o.agreeableness, 0.6, 0.01)
+      + _ps_near(o.neuroticism, 0.3, 0.01), 5, "each score in its place");
+    v[0] = 2.0;
+    v[1] = -2.0;
+    bhv_ocean_from_big_five(&o, &v);
+    assert_eq(_ps_near(o.openness, 1.0, 0.01) + _ps_near(o.conscientiousness, -1.0, 0.01), 2, "held to [-1, 1]");
+    v[0] = _bhv_nan();
+    bhv_ocean_from_big_five(&o, &v);
+    assert_eq(o.openness == f32_from(0.0), 1, "a NaN is neutral");
+    return 0;
+}
+
+# rust src/psychology.rs: base_level_recent_higher, base_level_empty_ages, retrieval_high_activation_high_prob
+# rust src/psychology.rs: retrieval_low_activation_low_prob, retrieval_non_finite_follows_limits
+# rust src/psychology.rs: doc base_level_activation, doc retrieval_probability
+fn memory(): i64 {
+    test_group("psychology: ACT-R's memory");
+    var ages: f64[3];
+    ages[0] = 1.0;
+    ages[1] = 10.0;
+    var recent: f64 = bhv_base_level_activation(&ages, 2, 0.5);
+    ages[0] = 100.0;
+    ages[1] = 1000.0;
+    var old: f64 = bhv_base_level_activation(&ages, 2, 0.5);
+    assert_eq(recent > old, 1, "what was met lately is nearer to mind");
+    var none: f64 = bhv_base_level_activation(&ages, 0, 0.5);
+    assert_eq(_ps_is(none, 0.0), 1, "nothing met, 0");
+    none = bhv_base_level_activation(0, 3, 0.5);
+    assert_eq(_ps_is(none, 0.0), 1, "nor with no ages to read");
+    ages[0] = 10.0;
+    ages[1] = 100.0;
+    ages[2] = 1000.0;
+    var x: f64 = bhv_base_level_activation(&ages, 3, 0.5);
+    assert_eq(_bhv64_is_finite(x), 1, "base_level_activation's example");
+    var p: f64 = bhv_retrieval_probability(2.0, 0.5);
+    var q: f64 = bhv_retrieval_probability(-2.0, 0.5);
+    var e: f64 = bhv_retrieval_probability(1.0, 0.5);
+    assert_eq((p > 0.5) + (q < 0.5) + (e > 0.5), 3, "above the threshold it is likely, below it is not");
+    var far: f64 = BHV64_CORE_INFINITY;
+    var nan: f64 = _bhv64_nan();
+    var r: f64 = bhv_retrieval_probability(far, 0.5);
+    var s: f64 = bhv_retrieval_probability(-far, 0.5);
+    assert_eq(_ps_is(r, 1.0) + _ps_is(s, 0.0), 2, "an activation without end either way");
+    r = bhv_retrieval_probability(0.0, -far);
+    s = bhv_retrieval_probability(0.0, far);
+    assert_eq(_ps_is(r, 1.0) + _ps_is(s, 0.0), 2, "a threshold without end either way");
+    r = bhv_retrieval_probability(nan, 0.5);
+    s = bhv_retrieval_probability(0.5, nan);
+    assert_eq(_ps_is(r, 0.0) + _ps_is(s, 0.0), 2, "a NaN is not retrievable");
+    r = bhv_retrieval_probability(far, far);
+    s = bhv_retrieval_probability(far, -far);
+    assert_eq(_ps_is(r, 0.0) + _ps_is(s, 1.0), 2, "nor the same infinity twice; opposite ones are");
+    return 0;
+}
+
+# rust src/psychology.rs: cognitive_load_within_capacity, yerkes_dodson_at_optimal, yerkes_dodson_away_from_optimal
+# rust src/psychology.rs: doc cognitive_load, doc yerkes_dodson_performance
+fn cognition(): i64 {
+    test_group("psychology: cognition");
+    var loads: f64[4];
+    loads[0] = 0.3;
+    loads[1] = 0.1;
+    loads[2] = 0.2;
+    loads[3] = 0.1;
+    var x: f64 = bhv_cognitive_load(&loads, 2, 7.0);
+    assert_eq((x > 0.0) + (x < 1.0), 2, "two small tasks leave room");
+    x = bhv_cognitive_load(&loads, 2, 0.0);
+    assert_eq(_ps_is(x, 1.0), 1, "no capacity is full");
+    var best: f64 = bhv_yerkes_dodson_performance(0.5, 0.5, 0.3);
+    var low: f64 = bhv_yerkes_dodson_performance(0.0, 0.5, 0.3);
+    var high: f64 = bhv_yerkes_dodson_performance(1.0, 0.5, 0.3);
+    assert_eq((best > 0.9) + (low < best) + (high < best), 3, "one performs best at the best arousal");
+    x = bhv_yerkes_dodson_performance(0.5, 0.5, 0.0);
+    assert_eq(_ps_is(x, 0.5), 1, "no spread says nothing");
+    return 0;
+}
+
+# rust src/psychology.rs: mood_congruent_bias_positive_mood_positive_memory, mood_congruent_bias_bounded
+# rust src/psychology.rs: attribution_external, attribution_internal, doc mood_congruent_bias, doc attribution_type
+fn social(): i64 {
+    test_group("psychology: bias and attribution");
+    var m: BhvMoodVector;
+    _ps_mood(&m, 0.8, 0.3, 0.2, 0.5, 0.3, 0.0);
+    var x: f64 = bhv_mood_congruent_bias(0.5, &m, 0.7);
+    assert_eq(x >= 0.5, 1, "a good mood recalls the good");
+    var far: f64 = bhv_mood_congruent_bias(0.5, &m, -0.7);
+    assert_eq(x > far, 1, "more than the bad");
+    _ps_mood(&m, 1.0, 1.0, 1.0, 1.0, 1.0, 0.0);
+    x = bhv_mood_congruent_bias(0.5, &m, 1.0);
+    assert_eq((x >= 0.0) + (x <= 1.0), 2, "a probability still");
+    assert_eq(bhv_attribution_type(0.9, 0.9, 0.9), BDH_ATTRIBUTION_TYPE_EXTERNAL, "everyone, only this, always");
+    assert_eq(bhv_attribution_type(0.1, 0.1, 0.9), BDH_ATTRIBUTION_TYPE_INTERNAL, "this one, anything, always");
+    assert_eq(bhv_attribution_type(0.9, 0.9, 0.1), BDH_ATTRIBUTION_TYPE_CIRCUMSTANTIAL, "only now and then");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    affects();
+    emotions();
+    appraisals();
+    regulation();
+    big_five();
+    memory();
+    cognition();
+    social();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

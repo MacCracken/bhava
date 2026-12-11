@@ -58,8 +58,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M7 part 2: `intuition`, `aesthetic` (`intuition_shared.cyr`, `aesthetic_shared.cyr`); M7 done | done 2026-12-11 |
 | M8: `zodiac` (`zodiac_shared.cyr`, `zodiac_data.cyr`); M8 done | done 2026-12-11 |
 | M9: `store` (`store_shared.cyr`), `[lib.store]` (`patra_store_shared.cyr`, `patra_store.cyr`), the `.db` migration; M9 done | done 2026-12-11 |
-| M10 part 1: the instinct bridge, `compat` (`[lib.instinct]`), and what every bridge is tested and bundled with | done 2026-12-11, uncommitted at this writing |
-| M10 parts 2 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 1: the instinct bridge, `compat` (`[lib.instinct]`), and what every bridge is tested and bundled with | done 2026-12-11 |
+| M10 part 2: the psychology bridge (`psychology_shared.cyr`, `[lib.psychology]`) | done 2026-12-11, uncommitted at this writing |
+| M10 parts 3 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -885,15 +886,24 @@ targets) and `p6_drift.py --check --all` (493 lines of 163 cases as recorded). T
 to write for every module since M1a. **Still open for the maintainer:** ADR 009 row 39, ADR 015, and plan §6.2's
 proposal on items not carried, which 5 attributed tests rest on.
 
-**M10 part 1 is done (2026-12-11, uncommitted at this writing):** the instinct bridge, `compat`, on jantu 2.0.2, 298,617
+**M10 part 1 is done (2026-12-11):** the instinct bridge, `compat`, on jantu 2.0.2, 298,617
 rows (compat 5,164); 1,263 Rust tests ported, none waiting; 48 of M10's 208 unit tests and 15 of its 74 doc examples
 (2.1.0 has no bench of it). It sets up what the other six need: `tests/parity_bridges.tcyr` replays the bridges' rows
 (`_par_is_bridge` in `tests/parity_core.cyr` lists their modules, so each is replayed by exactly one harness),
 `tests/bridges.fcyr` fuzzes them, the gate's `consumer` builds and runs `dist/bhava-<feature>.cyr` on the three targets,
 and `gen_f64.py` reads each sibling's bundle for its types and takes jantu's and sharira's f64 names. A trap the rows
 found: in a Cyrius `match`, `A | B => {` is the arm of the two patterns' bitwise or (`0 | 1` is 1's alone), with no
-diagnostic; `gen_f64.py --check` refuses it, and it is not filed upstream. **Still open for the maintainer:** as at M9.
-Next: M10 part 2, `psychology` on bodh 2.0.2 (32 tests, 14 doc examples, 4 benches).
+diagnostic; `gen_f64.py --check` refuses it, and it is not filed upstream.
+
+**M10 part 2 is done (2026-12-11, uncommitted at this writing):** the psychology bridge on bodh 2.0.2, 305,349 rows
+(psychology 6,732); 1,309 Rust tests ported, 5 attributed, 173 not yet due; 80 of M10's 208 unit tests, 29 of its 74
+doc examples and 4 of its 26 benches. A bridge's fallible call into a binary64 sibling is unwrapped by
+`_bhv64_ok_or(t, v, other)` (`src/mathx.cyr`), since a tier module may not read a float out of a word.
+`bhv_trait_reliability` is in `psychology_shared.cyr`, one function for both tiers (ADR 012 Decision 7), so its tests are
+`tests/psychology_shared.tcyr`'s. `gen_f64.py --build` compiles the f64 twin of each bridge whose sibling is binary64
+alone, read from `cyrius.cyml`'s `[features]`; the next five bridges but `physiology` get it with no further work.
+**Still open for the maintainer:** as at M9. Next: M10 part 3, `sociology` on sangha 2.0.2 (31 tests, 12 doc examples,
+4 benches; ADR 009 rows 25 and 35).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -1,0 +1,68 @@
+# bhava — src/psychology_shared.cyr, the reliability of a set of scores on bodh 2.0.2: Rust 2.1.0's trait_reliability
+# tests, ported (M10 part 2). It serves both precision tiers, since bodh's scores are binary32 in either
+# Stdlib auto-included via cyrius.cyml; bodh is the optional dependency of the feature `psychology`
+
+include "lib/bodh.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/psychology_shared.cyr"
+
+# The n scores at digits, a text of one digit each, into a row of bodh's matrix. Returns 0.
+fn _pr_row(m: *f32, row, digits, n): i64 {
+    var k = 0;
+    while (k < n) {
+        var x: f32 = _bhv_of_int(load8(digits + k) - 48);
+        m[row * n + k] = x;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# 1 when x is a number from 0 to 1.
+fn _pr_unit(x: f64): i64 {
+    if (x >= 0.0) { return x <= 1.0; }
+    return 0;
+}
+
+# rust src/psychology.rs: trait_reliability_consistent_data, trait_reliability_empty_returns_zero
+# rust src/psychology.rs: trait_reliability_never_nan, doc trait_reliability
+fn reliability(): i64 {
+    test_group("psychology: reliability");
+    var m: f32[15];
+    _pr_row(&m, 0, "34534", 5);
+    _pr_row(&m, 1, "34534", 5);
+    _pr_row(&m, 2, "34534", 5);
+    var x: f64 = bhv_trait_reliability(&m, 3, 5);
+    assert_eq(_pr_unit(x) + (x > 0.99), 2, "three items that agree are reliable");
+    _pr_row(&m, 1, "23433", 5);
+    _pr_row(&m, 2, "45545", 5);
+    x = bhv_trait_reliability(&m, 3, 5);
+    assert_eq(_pr_unit(x) + (x >= 0.7), 2, "trait_reliability's example");
+    x = bhv_trait_reliability(0, 0, 0);
+    assert_eq(x == 0.0, 1, "no items, 0");
+    x = bhv_trait_reliability(&m, 1, 5);
+    assert_eq(x == 0.0, 1, "nor one item");
+    x = bhv_trait_reliability(&m, 5, 1);
+    assert_eq(x == 0.0, 1, "nor one respondent");
+    _pr_row(&m, 0, "103", 3);
+    _pr_row(&m, 1, "234", 3);
+    m[1] = _bhv_nan();
+    x = bhv_trait_reliability(&m, 2, 3);
+    assert_eq(_pr_unit(x) + (x == 0.0), 2, "a NaN score gives 0, not a NaN");
+    return 0;
+}
+
+# Runs the group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    reliability();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

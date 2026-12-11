@@ -7,6 +7,7 @@
 include "lib/log.cyr"
 include "lib/sakshi.cyr"
 include "lib/vec.cyr"
+include "lib/result.cyr"
 include "lib/str.cyr"
 include "lib/string.cyr"
 include "lib/chrono.cyr"
@@ -15,7 +16,6 @@ include "lib/freelist.cyr"
 include "lib/atomic.cyr"
 include "lib/fmt.cyr"
 include "lib/bayan.cyr"
-include "lib/result.cyr"
 
 # --- constants.cyr ---
 
@@ -2911,6 +2911,15 @@ fn _bhv64_narrow(x: f64): f64 {
 fn _bhv64_nan(): f64 {
     var n: f64 = 0x7FF8000000000000;
     return n;
+}
+
+# Rust's `r.unwrap_or(other)` for a `Result<f64>` of a sibling's, taken apart as `var t, v = f(..);`: the number that v
+# holds the bits of where t says Ok, else other. A tier module may not read a float out of a word itself (M10).
+#must_use
+fn _bhv64_ok_or(t, v, other: f64): f64 {
+    var r: f64 = other;
+    if (is_ok(t) == 1) { store64(&r, v); }
+    return r;
 }
 
 # Rust's `x % y` on f64: "The remainder from the division of two floats. The remainder has the same sign as the

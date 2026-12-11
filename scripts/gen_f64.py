@@ -49,7 +49,8 @@ with bhava's names and these changes:
 - every mode but `--file` (and `--self-test`, on its scratch tree) holds the hand-written shared files to the type-aware
   check (below), which accepts there only their bit idioms, and neither sibling does;
 - `--build` compiles fresh transforms in build/gen-f64/, with the self-test sample, so it proves the island path and
-  the shims before any module exists;
+  the shims before any module exists, and each bridge bundle whose sibling is binary64 alone, its tier modules' twins
+  on the f64 tier and the sibling's bundle (M10);
 - each module's fuzz harness (`.fcyr`) is transformed with its suite and bench, and a `--file` mode (jantu's) serves
   probe P11.
 
@@ -267,7 +268,8 @@ typed pointer but is typed as one: a typed pointer right of `-` (`*(1 - q)`), a 
 code writes them); a const given a chain that holds a float const's name (`const B = A * 2.0;`, `= A + C;`, `= -(A);`:
 unmeasured); a typed pointer stepped inside an operator's operand (`x < q + 1`: a pointer's chain has no type here); an
 `f32[N]` array's name with its subscript forgotten (`x < a`, `var e: f32 = a`: the compiler reads the word at the array;
-a scratch probe); a bridge bundle's modules, which --build lists but does not compile; and in a comment, prose that
+a scratch probe); the modules of a bridge to a sibling of two tiers and of [lib.store], which --build lists but does not
+compile; and in a comment, prose that
 means binary32 in both tiers by the bare word f32 ("Cyrius has no f32 return type"), whose twin says f64 (write
 binary32), a pairing of the precisions worded otherwise (`f32, not f64`, `in f64, then rounded to f32`,
 `into f64 from f32`) or joined by an operator that is no arrow (`f32 >> f64`, `f32 && f64`, `f32 | f64`, `f32 + f64`),
@@ -4719,6 +4721,13 @@ def lib_paths(root):
     return paths
 
 
+def feature_sibling(root, feature):
+    """The one dependency of a feature in cyrius.cyml's [features] (`psychology = ["bodh"]`), or None."""
+    part = read_text(root, "cyrius.cyml").partition("\n[features]\n")[2].partition("\n[")[0]
+    m = re.search(rf'^{re.escape(feature)}\s*=\s*\["(\w+)"\]', part, re.M)
+    return m.group(1) if m else None
+
+
 COMPILE_TIMEOUT = 600   # seconds for one `cyrius build` (the three take about half a second today)
 
 
@@ -4779,8 +4788,12 @@ def build(root):
     tiers = set(tier_modules(root))
     lib = lib_paths(root)
     in_lib = sorted(t for t in tiers if f"src/{t}.cyr" in lib)
-    # A tier module in another bundle only (a bridge-only bundle, M10) needs its sibling's bundle: not compiled here.
-    for t in sorted(tiers - set(in_lib)):
+    # A bridge-only bundle (M10) whose sibling is binary64 alone is compiled after the f64 tier, with that sibling's
+    # bundle, its tier modules' twins included; any other bundle's (the f64 tier of jantu 2.0.2 is unreleased) is not.
+    bridges = [(name[4:], feature_sibling(root, name[4:]), paths) for name, paths in bundles(root).items()]
+    bridges = [x for x in bridges if x[1] in SIBLINGS and x[1] not in SIBLING_TIERED]
+    in_bridge = {t for t in tiers for _, _, paths in bridges if f"src/{t}.cyr" in paths}
+    for t in sorted(tiers - set(in_lib) - in_bridge):
         where = ", ".join(f"[{s}]" for s, paths in bundles(root).items() if f"src/{t}.cyr" in paths)
         print(f"gen_f64 --build: src/{t}.cyr is outside [lib] (in {where}): not compiled here")
     for p in lib:
@@ -4804,12 +4817,15 @@ def build(root):
     dual = lib + [f"{b}/sample_shared.cyr", f"{b}/sample.cyr"] + [f64_of(p) for p in lib if f64_of(p) != p] \
         + [f"{b}/f64/sample.cyr"]
     status = 0
-    for name, includes in (("f32_tier", f32_list), ("f64_tier", f64_list), ("dual", dual)):
+    lists = [("f32_tier", f32_list), ("f64_tier", f64_list), ("dual", dual)]
+    lists += [(f"f64_{feature}", [f64_of(p) for p in lib] + [f"lib/{sibling}.cyr"] + [f64_of(p) for p in paths])
+              for feature, sibling, paths in bridges]
+    for name, includes in lists:
         status = max(status, compile_one(root, name, includes))
     if status:
         return status
-    print(f"gen_f64 --build: ok, both tiers and [lib.dual] compile warning-free ([lib]'s {len(in_lib)} of "
-          f"{len(tiers)} tier modules and the sample, {len(lib)} files in [lib])")
+    print(f"gen_f64 --build: ok, both tiers, [lib.dual] and {len(bridges)} f64 bridge bundle(s) compile warning-free "
+          f"({len(in_lib) + len(in_bridge)} of {len(tiers)} tier modules and the sample, {len(lib)} files in [lib])")
     return 0
 
 

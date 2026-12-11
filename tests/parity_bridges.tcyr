@@ -1,9 +1,11 @@
-# parity_bridges.tcyr — replays the golden rows of the bridges (tests/golden/compat.tsv; M10) against the port, with the
-# siblings' bundles they call. The core's rows are tests/parity.tcyr's; tests/parity_core.cyr, which both include, says
-# what a row is and when a run fails. It is not transformed: scripts/gen_f64.py leaves the harnesses alone.
+# parity_bridges.tcyr — replays the golden rows of the bridges (tests/golden/compat.tsv and psychology.tsv; M10) against
+# the port, with the siblings' bundles they call. The core's rows are tests/parity.tcyr's; tests/parity_core.cyr, which
+# both include, says what a row is and when a run fails. It is not transformed: scripts/gen_f64.py leaves the harnesses
+# alone.
 
 include "tests/ulp.cyr"
 include "lib/jantu.cyr"
+include "lib/bodh.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -82,6 +84,8 @@ include "src/store.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "src/compat.cyr"
+include "src/psychology_shared.cyr"
+include "src/psychology.cyr"
 include "tests/parity_core.cyr"
 
 alloc_init();
@@ -296,10 +300,148 @@ fn _pb_compat(fp, fl): i64 {
     return made;
 }
 
+# ── psychology (the bridge to bodh, M10 part 2) ──
+
+var _pb_f64s: f64[64];
+var _pb_scores: f32[2048];
+
+# The n f64s at p as outputs. 1.
+fn _pb_got_fs(p: *f64, n): i64 {
+    var k = 0;
+    while (k < n) {
+        var x: f64 = p[k];
+        _par_got_f(x);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# One f64 as the output. 1.
+fn _pb_got_f(x: f64): i64 {
+    _par_got_f(x);
+    return 1;
+}
+
+# The inputs from k on at _pb_f64s: how many, or -1 for more than fit.
+fn _pb_in_fs(k): i64 {
+    var n = _par_in_n - k;
+    if (n > 64) { return 0 - 1; }
+    var j = 0;
+    while (j < n) {
+        var x: f64 = _par_in(k + j);
+        _pb_f64s[j] = x;
+        j = j + 1;
+    }
+    return n;
+}
+
+# The rows of `psychology` that take a mood or an appraisal. 1, or 0 for another function.
+fn _pb_psy_records(fp, fl): i64 {
+    var a: BdhAffect;
+    if (_par_eq(fp, fl, "affect_from_mood") + _par_eq(fp, fl, "classify_mood") == 1) {
+        var m: BhvMoodVector;
+        _pb_in(0, &m, 6);
+        if (_par_eq(fp, fl, "classify_mood") == 1) {
+            _par_got_i(bhv_classify_mood(&m));
+            return 1;
+        }
+        bhv_affect_from_mood(&a, &m);
+        return _pb_got_fs(&a, 2);
+    }
+    if (_par_eq(fp, fl, "appraisal_to_scherer") + _par_eq(fp, fl, "affect_from_appraisal") == 1) {
+        var v: f32[3];
+        _pb_in(0, &v, 3);
+        var p: BhvAppraisal;
+        bhv_appraisal_event(&p, "x", 1, f32_from(0.0));
+        p.likelihood = v[0];
+        p.desirability = v[1];
+        p.praiseworthiness = v[2];
+        p.is_self = _par_in(3);
+        var dims: BdhAppraisalDimensions;
+        bhv_appraisal_to_scherer(&dims, &p);
+        bhv_affect_from_appraisal(&a, &p);
+        bhv_appraisal_drop(&p);
+        if (_par_eq(fp, fl, "affect_from_appraisal") == 1) { return _pb_got_fs(&a, 2); }
+        return _pb_got_fs(&dims, 5);
+    }
+    if (_par_eq(fp, fl, "mood_congruent_bias") == 1) {
+        var own: f32[7];
+        _pb_in(1, &own, 7);
+        var r: f64 = bhv_mood_congruent_bias(_par_in(0), &own, own[6]);
+        return _pb_got_f(r);
+    }
+    return 0;
+}
+
+# The rows of `psychology` on f64s alone. 1, 0 for another function, -1 for one too long.
+fn _pb_psy_f64s(fp, fl): i64 {
+    var n = _pb_in_fs(0);
+    if (n < 0) { return 0 - 1; }
+    var x: f64 = _pb_f64s[0];
+    var y: f64 = _pb_f64s[1];
+    var r: f64 = 0.0;
+    if (_par_eq(fp, fl, "mood_from_affect") == 1) {
+        var m: BhvMoodVector;
+        bhv_mood_from_affect(&m, &_pb_f64s);
+        return _pb_got(&m, 6);
+    }
+    if (_par_eq(fp, fl, "base_level_activation") == 1) {
+        r = bhv_base_level_activation(&_pb_f64s + 8, n - 1, x);
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "retrieval_probability") == 1) {
+        r = bhv_retrieval_probability(x, y);
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "cognitive_load") == 1) {
+        r = bhv_cognitive_load(&_pb_f64s + 8, (n - 1) / 2, x);
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "attribution_type") == 1) {
+        _par_got_i(bhv_attribution_type(x, y, _pb_f64s[2]));
+        return 1;
+    }
+    return 0;
+}
+
+# The current row of `psychology`: 1, 0 for a function it does not know, -1 for a row it can't hold.
+fn _pb_psychology(fp, fl): i64 {
+    var r: f64 = 0.0;
+    var v: f32[5];
+    if (_par_eq(fp, fl, "regulation_effectiveness") == 1) {
+        var s: BhvRegulationStrategy;
+        bhv_regulation_strategy_accept(&s);
+        s.kind = _par_in(0);
+        r = bhv_regulation_effectiveness(&s);
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "ocean_from_big_five") == 1) {
+        _pb_in(0, &v, 5);
+        var o: BhvOceanScores;
+        bhv_ocean_from_big_five(&o, &v);
+        return _pb_got(&o, 5);
+    }
+    if (_par_eq(fp, fl, "yerkes_dodson_performance") == 1) {
+        _pb_in(0, &v, 3);
+        r = bhv_yerkes_dodson_performance(v[0], v[1], v[2]);
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "trait_reliability") == 1) {
+        if (_par_in_n - 2 > 2048) { return 0 - 1; }
+        _pb_in(2, &_pb_scores, _par_in_n - 2);
+        r = bhv_trait_reliability(&_pb_scores, _par_in(0), _par_in(1));
+        return _pb_got_f(r);
+    }
+    var made = _pb_psy_records(fp, fl);
+    if (made == 0) { made = _pb_psy_f64s(fp, fl); }
+    return made;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
     if (_par_eq(mp, ml, "compat") == 1) { return _pb_compat(fp, fl); }
+    if (_par_eq(mp, ml, "psychology") == 1) { return _pb_psychology(fp, fl); }
     return 0;
 }
 
@@ -311,6 +453,7 @@ fn _par_shadows(mp, ml, fp, fl, cls) {
 # The class-C bound of a function, in ulps of its precision; -1 for none (a measured row, which fails the run).
 #must_use
 fn _par_c_bound(fp, fl): i64 {
+    if (_par_eq(fp, fl, "base_level_activation") + _par_eq(fp, fl, "retrieval_probability") == 1) { return 0; }
     return 0 - 1;
 }
 

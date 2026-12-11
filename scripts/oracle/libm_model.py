@@ -109,8 +109,10 @@ so many ulps on the ordered-integer line, where +0 and -0 are one point. A class
 these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
 rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5;
 energy.tsv and circadian.tsv from M6 part 1, actr.tsv from part 3, environment.tsv and signal_tick.tsv from part
-4, intuition.tsv from M7 part 2): those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
-builder under `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
+4, intuition.tsv from M7 part 2) or a bridge's in OTHER_LIBM (psychology.tsv from M10 part 2), whose transcendentals
+never were glibc's: the report counts those rows and measures none. The module's are downstream of a transcendental,
+and `module_check` measures them by rerunning the module's gen.py builder under
+`as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
 function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
 reference by the same rule, in its own section. The other rows fall in three parts (`part_of`), each reported apart:
 - **2.1.0's calls**, the headline: every binary32 row but the midpoints (the f32 tier keeps 2.1.0's types), and the
@@ -586,6 +588,11 @@ MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows", "affe
                  "actr.tsv": "actr_rows", "environment.tsv": "environment_rows", "signal_tick.tsv": "signal_tick_rows",
                  "intuition.tsv": "intuition_rows"}
 
+# The golden files of the bridges whose class-C rows glibc never had a part in: 2.1.0 took those transcendentals from the
+# sibling it called, which took them from a library this model does not have (ADR 010, Context). Their class-C rows are
+# counted and named in the report, and not measured.
+OTHER_LIBM = {"psychology.tsv": "bodh 1.1.0's exp, ln and pow, the libm crate 0.2.16's"}
+
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"
 DECAY_FAMILY = "2.0f64.powf(-elapsed / h)"
@@ -732,7 +739,8 @@ def class_c_items(corpus):
     """[Item] of every class-C row: its width, family, input bits and reference bits. Refuses a row whose function
     ROW_FNS does not map (naming each such function and its count) and a row whose tokens are not its width's."""
     unmapped = collections.Counter((r.file, r.fn) for r in corpus
-                                   if r.cls == "C" and r.fn not in ROW_FNS and r.file not in MODULE_MODELS)
+                                   if r.cls == "C" and r.fn not in ROW_FNS and r.file not in MODULE_MODELS
+                                   and r.file not in OTHER_LIBM)
     if unmapped:
         names = ", ".join(f"{fn} in {file} ({n} rows)" for (file, fn), n in sorted(unmapped.items()))
         raise Refusal(f"class-C rows with no glibc mapping: {names}. A row that is one call of a libm function gets a "
@@ -740,7 +748,7 @@ def class_c_items(corpus):
                       f"as_2_1_0(), which this report must add for that module")
     items = []
     for r in corpus:
-        if r.cls != "C" or r.file in MODULE_MODELS:
+        if r.cls != "C" or r.file in MODULE_MODELS or r.file in OTHER_LIBM:
             continue
         w = 32 if r.fn.startswith("f32::") else 64
         args = [token_bits(t, w) for t in r.ins]
@@ -1424,6 +1432,16 @@ def report(root):
     for (fname, fn), t in sorted(mods.items()):
         for line, got_hex, ref_hex in t.first:
             p(f"- {fname}:{line} `{fn}`: glibc's model gives {got_hex}, the reference {ref_hex}")
+    p()
+    p("## Class-C rows not measured")
+    p()
+    unmeasured = 0
+    for name, why in sorted(OTHER_LIBM.items()):
+        count = sum(r.cls == "C" for r in corpus if r.file == name)
+        if not count:
+            raise Refusal(f"{name} is in OTHER_LIBM and the corpus has no class-C row of it")
+        unmeasured += count
+        p(f"- {name}, {count:,} rows: {why}, which this model does not have (ADR 010, Context)")
     mod_rows = sum(t.rows for t in mods.values())
     mod_differ = sum(t.ulp + sum(t.flips.values()) for t in mods.values())
 
@@ -1438,7 +1456,7 @@ def report(root):
       f"{others}{agree}; midpoints {' / '.join(str(r) for r in right)} of {len(mids)} correctly rounded; no 2.1.0 "
       f"counterpart, {n[NO_COUNTERPART]:,} rows: {_cells(other, 'differ')} differ; exact lowerings "
       f"{' / '.join(str(d) for d in exact_differ)} of {len(exact):,} differ; modules' models, {mod_rows:,} "
-      f"class-C rows: {mod_differ:,} differ; the hook check agrees"
+      f"class-C rows: {mod_differ:,} differ; not glibc's, {unmeasured:,} rows; the hook check agrees"
       f"{f' ({nb:,} rows bypassed, all KNOWN_BYPASS)' if nb else ''}")
     print("\n".join(out))
     return 0

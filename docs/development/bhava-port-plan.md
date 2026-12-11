@@ -273,7 +273,8 @@ So `BhvTime`, `bhv_time_now`, `_bhv_utf8_next`, `_bhv64_cr_*` and the `_bhv_km_`
 its twin would declare a `const` again, which cyrius 6.7.18 refuses (`const … is declared twice`), and enum members
 are defined once (D4). Every tier module, its `_shared.cyr` and its `_data.cyr` must be listed in some `[lib…]`
 bundle of `cyrius.cyml`; `gen_f64.py --check` refuses one that no bundle lists, and `--build` compiles `[lib]`'s
-(a module that only a bridge bundle takes is listed, not compiled there: its suite compiles it with its sibling).
+(a module that only a bridge bundle takes is compiled there too when its sibling is binary64 alone, with the
+sibling's bundle, from M10 part 2; another's is listed, and its suite compiles it).
 
 Doc tests are 90 in all, attributed by the ledger at M0 (M1a 6, M4 1, M5 1, M6 5, M8 3, M10 74).
 
@@ -338,7 +339,7 @@ added at M1a part 3, 2026-12-10) is the source of record.
 | 16 | `tracing` spans; 2.1.0 uses no `EnvFilter` and installs no subscriber, so the consumer's subscriber filters (*corrected 2026-12-07*) | `BHAVA_LOG` level names; `-D BHV_TRACING` (D12) | parsing rows, class A |
 | 17 | `neuroscience` on mastishk 1.x (f32 state) | mastishk 2.0.2's `MskBrainMoodEffect` (2.0.1's until the sibling re-pin, 2026-12-09, which changes no public item), the same 28 f64 fields (already f64 in mastishk 1.3.0's `BrainMoodEffect`), computed from an f64 state; nothing is widened, and results are narrowed as 2.1.0 does (*corrected 2026-12-07: the first text said inputs are widened*) | class F (3), listed |
 | 18 | `sociology` slices of `Vec<(usize, f64)>` adjacency | an `SngAdjacency` built and dropped per call, or cached by the caller | class B |
-| 19 | `psychology::trait_reliability(&[Vec<f32>])` (psychology.rs:289), which calls bodh's `cronbachs_alpha` (*corrected 2026-12-07*) | bodh 2.0.2's flat row-major matrix (2.0.1's until the sibling re-pin, 2026-12-09, which changes no public item); whether bhava's form takes rows (refusing ragged ones with 2.1.0's 0.0) or the flat matrix is settled at M10 (ADR 009 row 26; *corrected 2026-12-07: the first text had a flat matrix refuse ragged input*) | class A on the refusal |
+| 19 | `psychology::trait_reliability(&[Vec<f32>])` (psychology.rs:289), which calls bodh's `cronbachs_alpha` (*corrected 2026-12-07*) | bodh 2.0.2's flat row-major matrix (2.0.1's until the sibling re-pin, 2026-12-09, which changes no public item); whether bhava's form takes rows (refusing ragged ones with 2.1.0's 0.0) or the flat matrix is settled at M10 (ADR 009 row 26; *corrected 2026-12-07: the first text had a flat matrix refuse ragged input*; *settled at M10 part 2, 2026-12-11: the flat matrix*) | class A on the refusal |
 | 20 | `atomic_time`'s `tanmatra::bridge::TimeContext` | tanmatra 2.1.0's `TmTimeContext` and `TmSimulationClock` (its ADR 0008; D11; ADR 009 row 27) | class B |
 
 ### 4.4 Not carried
@@ -959,6 +960,6 @@ P7-06.02 (§14.14).*
 | M7 Beliefs and aesthetics | **done 2026-12-11**: part 1 (`belief`: `belief_shared.cyr`, `belief.cyr`) 2026-12-10; part 2 (`intuition`: `intuition_shared.cyr`, `intuition.cyr`; `aesthetic`: `aesthetic_shared.cyr`, `aesthetic.cyr`) 2026-12-11 | belief 6,802; intuition 6,839; aesthetic 2,944 | 140 of 140 | 21 of 21 | |
 | M8 Zodiac | **done 2026-12-11**, in one part: `zodiac_shared.cyr`, the generated `zodiac_data.cyr`, `zodiac.cyr` | zodiac 3,771 | 93 of 93; 3 of 3 doc | 6 of 6 | |
 | M9 Storage | **done 2026-12-11**, in one part: `store_shared.cyr`, `store.cyr` (`[lib]`); `patra_store_shared.cyr`, `patra_store.cyr` (`[lib.store]`); `scripts/migrate_sqlite_v2.py`; `docs/examples/store.cyr` | — (no formulas; error +1) | 16 of 17 and 1 attributed (row 22); 1 of integration.rs's | — (2.1.0 has none; 7 Cyrius-only) | ADR 013 decision 9 accepted 2026-12-11; its "As built" settles what it left to M9 |
-| M10 Bridges | **in progress**: part 1 (`instinct`: `compat.cyr`, `[lib.instinct]`; the bridges' parity and fuzz harnesses, the gate's consumer builds, `gen_f64.py`'s sibling names) 2026-12-11 | compat 5,164 | 48 of 208; 15 of 74 doc | 0 of 26 | tanmatra L8 resolved (2.1.0, pinned 2026-12-09) |
+| M10 Bridges | **in progress**: part 1 (`instinct`: `compat.cyr`, `[lib.instinct]`; the bridges' parity and fuzz harnesses, the gate's consumer builds, `gen_f64.py`'s sibling names) 2026-12-11; part 2 (`psychology`: `psychology_shared.cyr`, `psychology.cyr`, `[lib.psychology]`) 2026-12-11 | compat 5,164; psychology 6,732 | 80 of 208; 29 of 74 doc | 4 of 26 | tanmatra L8 resolved (2.1.0, pinned 2026-12-09) |
 | M11 Release 3.0.0 (f32 tier) | not started | — | 0 of 35 integration | 0 of 6 | |
 | M12 Release 3.1.0 (f64 tier) | not started | — | — | — | |

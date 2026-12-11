@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1263 ported, 5 attributed, 0 due in a later part, 219 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1309 ported, 5 attributed, 0 due in a later part, 173 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 63 | 0 |
+| M10 | 282 | 109 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -813,6 +813,52 @@
 | `src/proximity.rs` | `test_rule_builder` | M5 | ported: `tests/proximity.tcyr:163` |
 | `src/proximity.rs` | `test_serde_system` | M5 | ported: `tests/proximity.tcyr:164` |
 | `src/proximity.rs` | `test_serde_falloff` | M5 | ported: `tests/proximity.tcyr:127` |
+| `src/psychology.rs` | `affect_from_mood_positive` | M10 | ported: `tests/psychology.tcyr:118` |
+| `src/psychology.rs` | `affect_from_mood_negative` | M10 | ported: `tests/psychology.tcyr:118` |
+| `src/psychology.rs` | `mood_from_affect_positive_valence` | M10 | ported: `tests/psychology.tcyr:118` |
+| `src/psychology.rs` | `mood_from_affect_negative_valence` | M10 | ported: `tests/psychology.tcyr:119` |
+| `src/psychology.rs` | `mood_from_affect_bounded` | M10 | ported: `tests/psychology.tcyr:119` |
+| `src/psychology.rs` | `affect_mood_roundtrip_preserves_sign` | M10 | ported: `tests/psychology.tcyr:120` |
+| `src/psychology.rs` | `classify_mood_happy` | M10 | ported: `tests/psychology.tcyr:166` |
+| `src/psychology.rs` | `classify_mood_sad` | M10 | ported: `tests/psychology.tcyr:166` |
+| `src/psychology.rs` | `scherer_from_desirable_event` | M10 | ported: `tests/psychology.tcyr:179` |
+| `src/psychology.rs` | `affect_from_desirable_appraisal_positive` | M10 | ported: `tests/psychology.tcyr:179` |
+| `src/psychology.rs` | `affect_from_undesirable_appraisal_negative` | M10 | ported: `tests/psychology.tcyr:180` |
+| `src/psychology.rs` | `regulation_accept_zero_effectiveness` | M10 | ported: `tests/psychology.tcyr:214` |
+| `src/psychology.rs` | `regulation_suppress_low_effectiveness` | M10 | ported: `tests/psychology.tcyr:214` |
+| `src/psychology.rs` | `regulation_reappraise_high_effectiveness` | M10 | ported: `tests/psychology.tcyr:215` |
+| `src/psychology.rs` | `ocean_from_big_five_mapping` | M10 | ported: `tests/psychology.tcyr:234` |
+| `src/psychology.rs` | `ocean_from_big_five_clamps` | M10 | ported: `tests/psychology.tcyr:234` |
+| `src/psychology.rs` | `trait_reliability_consistent_data` | M10 | ported: `tests/psychology_shared.tcyr:30` |
+| `src/psychology.rs` | `trait_reliability_empty_returns_zero` | M10 | ported: `tests/psychology_shared.tcyr:30` |
+| `src/psychology.rs` | `trait_reliability_never_nan` | M10 | ported: `tests/psychology_shared.tcyr:31` |
+| `src/psychology.rs` | `ocean_from_big_five_nan_neutral` | M10 | ported: `tests/psychology.tcyr:234` |
+| `src/psychology.rs` | `base_level_recent_higher` | M10 | ported: `tests/psychology.tcyr:259` |
+| `src/psychology.rs` | `base_level_empty_ages` | M10 | ported: `tests/psychology.tcyr:259` |
+| `src/psychology.rs` | `retrieval_high_activation_high_prob` | M10 | ported: `tests/psychology.tcyr:259` |
+| `src/psychology.rs` | `retrieval_low_activation_low_prob` | M10 | ported: `tests/psychology.tcyr:260` |
+| `src/psychology.rs` | `retrieval_non_finite_follows_limits` | M10 | ported: `tests/psychology.tcyr:260` |
+| `src/psychology.rs` | `cognitive_load_within_capacity` | M10 | ported: `tests/psychology.tcyr:302` |
+| `src/psychology.rs` | `yerkes_dodson_at_optimal` | M10 | ported: `tests/psychology.tcyr:302` |
+| `src/psychology.rs` | `yerkes_dodson_away_from_optimal` | M10 | ported: `tests/psychology.tcyr:302` |
+| `src/psychology.rs` | `mood_congruent_bias_positive_mood_positive_memory` | M10 | ported: `tests/psychology.tcyr:324` |
+| `src/psychology.rs` | `mood_congruent_bias_bounded` | M10 | ported: `tests/psychology.tcyr:324` |
+| `src/psychology.rs` | `attribution_external` | M10 | ported: `tests/psychology.tcyr:325` |
+| `src/psychology.rs` | `attribution_internal` | M10 | ported: `tests/psychology.tcyr:325` |
+| `src/psychology.rs` | `doc affect_from_mood` | M10 | ported: `tests/psychology.tcyr:120` |
+| `src/psychology.rs` | `doc mood_from_affect` | M10 | ported: `tests/psychology.tcyr:120` |
+| `src/psychology.rs` | `doc classify_mood` | M10 | ported: `tests/psychology.tcyr:166` |
+| `src/psychology.rs` | `doc appraisal_to_scherer` | M10 | ported: `tests/psychology.tcyr:180` |
+| `src/psychology.rs` | `doc affect_from_appraisal` | M10 | ported: `tests/psychology.tcyr:181` |
+| `src/psychology.rs` | `doc regulation_effectiveness` | M10 | ported: `tests/psychology.tcyr:215` |
+| `src/psychology.rs` | `doc ocean_from_big_five` | M10 | ported: `tests/psychology.tcyr:235` |
+| `src/psychology.rs` | `doc trait_reliability` | M10 | ported: `tests/psychology_shared.tcyr:31` |
+| `src/psychology.rs` | `doc base_level_activation` | M10 | ported: `tests/psychology.tcyr:261` |
+| `src/psychology.rs` | `doc retrieval_probability` | M10 | ported: `tests/psychology.tcyr:261` |
+| `src/psychology.rs` | `doc cognitive_load` | M10 | ported: `tests/psychology.tcyr:303` |
+| `src/psychology.rs` | `doc yerkes_dodson_performance` | M10 | ported: `tests/psychology.tcyr:303` |
+| `src/psychology.rs` | `doc mood_congruent_bias` | M10 | ported: `tests/psychology.tcyr:325` |
+| `src/psychology.rs` | `doc attribution_type` | M10 | ported: `tests/psychology.tcyr:325` |
 | `src/reasoning.rs` | `test_analytical` | M5 | ported: `tests/reasoning.tcyr:100` |
 | `src/reasoning.rs` | `test_intuitive` | M5 | ported: `tests/reasoning.tcyr:100` |
 | `src/reasoning.rs` | `test_empathetic` | M5 | ported: `tests/reasoning.tcyr:100` |

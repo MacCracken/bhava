@@ -573,10 +573,13 @@ bench is attributed to ADR 009 row 29.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `psychology/affect_from_mood` | 4.18 | — | — |
-| `psychology/classify_mood` | 18.1 | — | — |
-| `psychology/base_level_activation` | 211 | — | — |
-| `psychology/yerkes_dodson_performance` | 5.31 | — | — |
+| `psychology/affect_from_mood` | 4.18 | 32 | — |
+| `psychology/classify_mood` | 18.1 | 67 | — |
+| `psychology/base_level_activation` | 211 | 402 | — |
+| `psychology/yerkes_dodson_performance` | 5.31 | 31 | — |
+
+*M10 part 2 (2026-12-11), `tests/psychology.bcyr`, the minimum of five runs, x86_64 ELF. Nearly all of each is bodh
+2.0.2's: the base level is five correctly rounded inverse square roots and a logarithm (its `_bdh_cr_rsqrt`).*
 
 ## sociology (4)
 
