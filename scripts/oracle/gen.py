@@ -8979,6 +8979,526 @@ def signal_tick_rows():
     return m
 
 
+# ── belief (M7 part 1) ──
+
+BELIEF_KINDS = ("SelfBelief", "WorldBelief", "OtherBelief", "UniversalBelief")
+BELIEF_FIELDS = ["kind", "tag", "valence", "conviction", "supporting_evidence", "contradicting_evidence",
+                 "source_memories", "formed_at", "last_updated", "suppression_depth"]
+EMOTION_CATEGORIES = ("Personal", "Social")
+# `trait_keyword` (belief.rs:1237), TraitKind's order, and `SELF_TAG_ALIASES` (:1201): (keyword, trait, direction).
+TRAIT_KEYWORDS = ("formal humorous verbose direct warm empathetic patient confident creative brave curious skeptical "
+                  "autonomous pedagogical precise").split()
+SELF_ALIASES = (("capable", 7, 1.0), ("flawed", 7, 1.0), ("vulnerable", 9, 1.0), ("blessed", 4, 1.0),
+                ("suffering", 4, 1.0), ("unlucky", 11, -1.0), ("appreciative", 5, 1.0))
+# belief.rs:604 and :638.
+TRUST_WORDS = ("trust trusted trusting distrust safe unsafe safety danger dangerous threat threatening hostile "
+               "benevolent malevolent survivable trustworthy untrustworthy reliable unreliable secure insecure "
+               "betrayal betrayed loyal disloyal").split()
+MEANING_WORDS = ("meaning meaningful meaningless purpose purposeful purposeless promising disappointing random chaos "
+                 "chaotic order ordered orderly just unjust justice injustice fair unfair absurd").split()
+# `emotion_to_belief_kind` and `_tag` (belief.rs:978, :1025), AppraisedEmotion's order: the kind, the prefix and the
+# word when the emotion is about the agent itself, then when it is not.
+EMOTION_BELIEFS = (((0, "self", "blessed"), (1, "world", "benevolent")),
+                   ((0, "self", "suffering"), (1, "world", "hostile")), ((1, "world", "promising"),) * 2,
+                   ((0, "self", "vulnerable"), (1, "world", "dangerous")),
+                   ((1, "world", "survivable"),) * 2, ((0, "self", "unlucky"), (1, "world", "disappointing")),
+                   ((0, "self", "capable"),) * 2, ((0, "self", "flawed"),) * 2, ((2, "other", "admirable"),) * 2,
+                   ((2, "other", "blameworthy"),) * 2, ((2, "other", "trustworthy"), (2, "other", "generous")),
+                   ((2, "other", "harmful"),) * 2)
+GOOD_EMOTIONS = (0, 2, 4, 6, 8, 10)
+
+
+def ascii_lower(s):
+    return "".join(chr(ord(c) + 32) if "A" <= c <= "Z" else c for c in s)
+
+
+def belief_tag_trait(tag):
+    """`tag_to_trait(tag)` (belief.rs:1218): (trait's index, direction) or None."""
+    w = ascii_lower(tag[5:] if tag.startswith("self:") else tag)
+    if w in TRAIT_KEYWORDS:
+        return TRAIT_KEYWORDS.index(w), 1.0
+    return next(((k, d) for x, k, d in SELF_ALIASES if x == w), None)
+
+
+def belief_tag_in(tag, words):
+    """`tag_matches_keywords(tag, words)` (belief.rs:666): the part after the last colon."""
+    return ascii_lower(tag.rsplit(":", 1)[-1]) in words
+
+
+def belief_emotion_tag(e, is_self, agent):
+    """`emotion_to_belief_tag(emotion, is_self, agent_tag)` (belief.rs:1025)."""
+    _, prefix, word = EMOTION_BELIEFS[e][0 if is_self else 1]
+    return f"other:{'unknown' if agent is None else agent}:{word}" if prefix == "other" else f"{prefix}:{word}"
+
+
+def belief_suppressed(conv, gap):
+    """`suppression_modulated_conviction` (belief.rs:1086)."""
+    R = T32.rnd
+    return rmax(R(conv * R(1.0 - R(rclamp(gap, 0.0, 1.0) * lit32("0.6")))), lit32("0.05"))
+
+
+def belief_depth(gap, x):
+    """`compute_suppression_depth` (belief.rs:1096)."""
+    R = T32.rnd
+    return rclamp(R(R(rclamp(gap, 0.0, 1.0) * rclamp(x, 0.0, 1.0)) * lit32("0.8")), 0.0, 1.0)
+
+
+class Beliefs:
+    """BeliefSystem (belief.rs:224): beliefs [kind, tag, valence, conviction, supporting, contradicting, sources,
+    formed, updated, depth]."""
+
+    def __init__(self, cap):
+        self.bs, self.cap = [], max(cap, 1)
+
+    @staticmethod
+    def remember(b, ev):
+        """`add_source_memory` (belief.rs:204)."""
+        if len(b[6]) >= 16:
+            b[6].pop(0)
+        b[6].append(ev)
+
+    @classmethod
+    def reinforce_one(cls, b, ev, now):
+        """`Belief::reinforce` (belief.rs:155)."""
+        R = T32.rnd
+        b[4] = min(b[4] + 1, 0xFFFFFFFF)
+        b[3] = rclamp(R(b[3] + R(lit32("0.1") * R(1.0 - b[3]))), 0.0, 1.0)
+        b[8] = now
+        cls.remember(b, ev)
+
+    @classmethod
+    def challenge_one(cls, b, ev, now):
+        """`Belief::challenge` (belief.rs:167)."""
+        b[5] = min(b[5] + 1, 0xFFFFFFFF)
+        b[3] = rmax(T32.rnd(b[3] * lit32("0.85")), lit32("0.05"))
+        b[8] = now
+        cls.remember(b, ev)
+
+    def find(self, tag):
+        return next((b for b in self.bs if b[1] == tag), None)
+
+    def push(self, kind, tag, val, conv, ev, now, depth):
+        if len(self.bs) >= self.cap and self.bs:
+            at, least = 0, T32.max
+            for i, b in enumerate(self.bs):
+                if b[3] < least:
+                    at, least = i, b[3]
+            self.bs[at] = self.bs[-1]
+            self.bs.pop()
+        self.bs.append([kind, tag, rclamp(val, -1.0, 1.0), conv, 1, 0, [ev], now, now, depth])
+
+    def reinforce(self, kind, tag, val, ev, now):
+        b = self.find(tag)
+        if b is None:
+            self.push(kind, tag, val, lit32("0.1"), ev, now, 0.0)
+        else:
+            self.reinforce_one(b, ev, now)
+
+    def reinforce_suppressed(self, kind, tag, val, ev, supp, now):
+        """`reinforce_or_create_with_suppression` (belief.rs:1108)."""
+        R, L = T32.rnd, lit32
+        supp, b = rclamp(supp, 0.0, 1.0), self.find(tag)
+        if b is None:
+            self.push(kind, tag, val, belief_suppressed(L("0.1"), supp), ev, now, supp)
+            return
+        self.reinforce_one(b, ev, now)
+        if supp > 0.0:
+            b[3] = belief_suppressed(b[3], supp)
+        b[9] = R(R(b[9] * L("0.7")) + R(supp * L("0.3")))
+
+    def apply_emotion(self, e, x, is_self, agent, gap, now):
+        """`apply_emotion_to_beliefs` (belief.rs:1159)."""
+        kind, tag = EMOTION_BELIEFS[e][0 if is_self else 1][0], belief_emotion_tag(e, is_self, agent)
+        val = T32.rnd((1.0 if e in GOOD_EMOTIONS else -1.0) * rclamp(x, 0.0, 1.0))
+        self.reinforce_suppressed(kind, tag, val, "emotion", belief_depth(gap, x), now)
+
+    def decay(self, rate):
+        """`decay(rate)` (belief.rs:333)."""
+        R = T32.rnd
+        r = rclamp_or(rate, 0.0, 1.0, 0.0)
+        for b in self.bs:
+            k = R(r * R(1.0 - R(rclamp_or(b[9], 0.0, 1.0, 0.0) * 0.5)))
+            b[3] = rclamp_or(R(b[3] * R(1.0 - k)), 0.0, 1.0, 0.0)
+        self.bs = [b for b in self.bs if b[3] >= lit32("0.01") or b[4] >= 2]
+
+    def coherence(self):
+        """`coherence()` (belief.rs:351)."""
+        if len(self.bs) < 2:
+            return 1.0
+        pairs = against = 0
+        for k in range(4):
+            v = [b[2] for b in self.bs if b[0] == k]
+            if len(v) > 1:
+                pairs += len(v) * (len(v) - 1) // 2
+                against += sum(x > 0.0 for x in v) * sum(x < 0.0 for x in v)
+        return T32.rnd(1.0 - T32.rnd(min(against / pairs, 1.0))) if pairs else 1.0
+
+    def traits(self):
+        """(trait, valence times direction, conviction) of each self-belief about a trait, in order."""
+        for b in self.bs:
+            hit = belief_tag_trait(b[1]) if b[0] == 0 else None
+            if hit is not None:
+                yield hit[0], T32.rnd(b[2] * hit[1]), b[3]
+
+    def self_model(self):
+        """`SelfModel::update_from_beliefs` (belief.rs:481): the fifteen signals and the fifteen counts."""
+        R = T32.rnd
+        p, w, n = [0.0] * 15, [0.0] * 15, [0] * 15
+        for k, v, c in self.traits():
+            p[k], w[k], n[k] = R(p[k] + R(v * c)), R(w[k] + c), n[k] + 1
+        return [div32(x, y) if y > 0.0 else x for x, y in zip(p, w)], n
+
+    def pressure(self):
+        """`belief_trait_pressure` (belief.rs:867)."""
+        R, p = T32.rnd, [0.0] * 15
+        for k, v, c in self.traits():
+            p[k] = R(p[k] + R(R(v * c) * lit32("0.2")))
+        return p
+
+    def world_model(self):
+        """`WorldModel::update_from_beliefs` (belief.rs:684): the trust and meaning signals, then their evidence."""
+        R, sig = T32.rnd, []
+        rel = [b for b in self.bs if b[0] == 1] + [b for b in self.bs if b[0] == 2]
+        for words in (TRUST_WORDS, MEANING_WORDS):
+            s = w = 0.0
+            for b in rel:
+                if belief_tag_in(b[1], words):
+                    s, w = R(s + R(b[2] * b[3])), R(w + b[3])
+            sig.append((rclamp(div32(s, w), -1.0, 1.0) if w > 0.0 else 0.0, w))
+        return [sig[0][0], sig[1][0], sig[0][1], sig[1][1]]
+
+    def insight(self, cosmic, th):
+        """`check_insight` (belief.rs:823): (self tag, world tag, depth) or None."""
+        if cosmic < th:
+            return None
+        best, top = None, 0.0
+        for s in self.bs:
+            for w in self.bs if s[0] == 0 else ():
+                if w[0] == 1 and ((s[2] > 0.0 and w[2] > 0.0) or (s[2] < 0.0 and w[2] < 0.0)):
+                    x = T32.rnd(s[3] * w[3])
+                    if x > top:
+                        best, top = (s[1], w[1], cosmic), x
+        return best
+
+
+def self_clarity(n):
+    """`self_clarity()` (belief.rs:510)."""
+    return div32(float(sum(c > 0 for c in n)), 15.0)
+
+
+def self_consistency(p, n, lv):
+    """`self_consistency(profile)` (belief.rs:521), lv the fifteen levels."""
+    R = T32.rnd
+    agree = total = 0.0
+    for x, c, level in zip(p, n, lv):
+        if c == 0:
+            continue
+        a = trait_level_numeric(level) / 2.0
+        w = rmax(abs(x) if x == x else x, lit32("0.01"))
+        total = R(total + w)
+        if (x > 0.0 and a > 0.0) or (x < 0.0 and a < 0.0):
+            agree = R(agree + w)
+        elif not ((x > 0.0 and a < 0.0) or (x < 0.0 and a > 0.0)):
+            agree = R(agree + R(w * 0.5))
+    return 0.0 if total == 0.0 else rclamp(div32(agree, total), 0.0, 1.0)
+
+
+def belief_json(b):
+    R = [json_ref.f32_text(T32.bits(x)) for x in (b[2], b[3], b[9])]
+    return (f'{{"kind":"{BELIEF_KINDS[b[0]]}","tag":{json_ref.serde_string(b[1])},"valence":{R[0]},"conviction":{R[1]},'
+            f'"supporting_evidence":{b[4]},"contradicting_evidence":{b[5]},"source_memories":['
+            + ",".join(json_ref.serde_string(x) for x in b[6]) + f'],"formed_at":"{rfc3339_ref.write(*b[7])}",'
+            f'"last_updated":"{rfc3339_ref.write(*b[8])}","suppression_depth":{R[2]}}}')
+
+
+def beliefs_json(s):
+    return '{"beliefs":[' + ",".join(map(belief_json, s.bs)) + f'],"capacity":{s.cap}}}'
+
+
+def json_time(x):
+    r = rfc3339_ref.read(json_text(x))
+    if isinstance(r, rfc3339_ref.ParseError):
+        raise JsonRefused("no time")
+    return r
+
+
+def json_belief(v):
+    q = json_struct_value(v, BELIEF_FIELDS, 1)
+    return [json_unit(q[0], BELIEF_KINDS), json_text(q[1]), json_f32(q[2]), json_f32(q[3]), json_u32(q[4]),
+            json_u32(q[5]), [json_text(x) for x in json_list(q[6])], json_time(q[7]), json_time(q[8]),
+            0.0 if q[9] is MISSING else json_f32(q[9])]
+
+
+def belief_rows():
+    """tests/golden/belief.tsv. A belief's tokens: its kind `i:`, its tag, its valence and conviction, its two counts,
+    how many sources and each, its two times (seconds, nanoseconds) and its depth. Class T: `conviction`, P6-11.11's
+    session; `session`, what a run of steps leaves, evictions and all (the capacity, how many beliefs it starts with and
+    each; then (0, kind, tag, valence, source, time), (1, tag, source, time), (2, kind, tag, valence, source,
+    suppression, time), (3, rate) and (4, emotion, intensity, about itself, agent, gap, time)). Class B, after a
+    session's beliefs: `coherence`, `self_model`, `self_consistency`, `world_model`, `belief_trait_pressure`, and the
+    understanding's and a belief's own numbers. Class A: `strongest_beliefs`, `beliefs_of_kind`, `shadow_beliefs`, the
+    indices; `check_insight`; the tags' traits and axes; the emotions' kinds and tags; `identity_alignment`; the two
+    enums; the JSON of all five types both ways."""
+    m = g.Module("belief")
+    rng = Rng(SEED + 4600)
+    R, L = T32.rnd, lit32
+    lossy = text_ref.from_utf8_lossy
+    xs = list(T32.specials()) + edge32("0.01", "0.05") + [R(0.3), R(-0.7), R(0.9)]
+    for ty, want in (("BeliefKind", BELIEF_KINDS), ("EmotionCategory", EMOTION_CATEGORIES)):
+        names, disp = transcribed_variants("belief", ty, want), display_table("belief", ty)
+        for i, v in enumerate(names):
+            m.row(f"{ty}::to_string", "A", [g.i(i)], [g.s(disp[v])])
+            m.row(f"{ty}::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+            for j in range(len(names)):
+                m.row(f"{ty}::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+        for d in unit_docs(names):
+            try:
+                out = [g.e(ty, names[json_unit(json_doc(d), names)])]
+            except JsonRefused:
+                out = [g.NONE]
+            m.row(f"{ty}::from_json", "A", [g.sb(d)], out)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def num(lo, hi, p=0.1):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+
+    def tt(t):
+        return [g.i(t[0]), g.i(t[1])]
+
+    def b_toks(b):
+        return ([g.i(b[0]), g.s(b[1])] + vt(b[2:4]) + [g.i(b[4]), g.i(b[5]), g.i(len(b[6]))] + [g.s(x) for x in b[6]]
+                + tt(b[7]) + tt(b[8]) + vt(b[9:]))
+
+    def when():
+        return time_instant(rng, 0, 4 * 10 ** 9)
+    # Tags: every keyword and alias bare, prefixed and in another case; near misses; what the emotions make.
+    words = TRAIT_KEYWORDS + [x for x, _, _ in SELF_ALIASES] + TRUST_WORDS + MEANING_WORDS
+    tags = [w.encode() for w in words] + [b"self:" + w.encode() for w in words] + [b"world:" + w.upper().encode()
+                                                                                  for w in words]
+    tags += [b"other:alice:" + w.title().encode() for w in words[::2]] + [b"self:self:warm", b"Self:warm", b"self:",
+             b"", b":", b"safe:", b"a:b:safe", b"other:justin:harmful", b"self:warmth", "self:wär".encode(),
+             "self:\u212acurious".encode(), b"self:warm\xff", b"\xffsafe", "world:ſafe".encode(), b"world:just ",
+             b"world:purposefulpurpose", b"self:pedagogicalness", b"untrustworthy123", b"untrustworthyunt"]
+    for tg in tags:
+        hit = belief_tag_trait(lossy(tg))
+        m.row("tag_to_trait", "A", [g.sb(tg)], [g.NONE] if hit is None else [g.i(hit[0]), T32.tok(hit[1])])
+        m.row("tag_axes", "A", [g.sb(tg)], [g.b(belief_tag_in(lossy(tg), w)) for w in (TRUST_WORDS, MEANING_WORDS)])
+    for e in range(12):
+        m.row("classify_emotion", "A", [g.i(e)], [g.i(0 if e < 6 else 1)])
+        for s in (0, 1):
+            m.row("emotion_to_belief_kind", "A", [g.i(e), g.i(s)], [g.i(EMOTION_BELIEFS[e][1 - s][0])])
+            for ag in (None, b"alice", b"", "José:x".encode(), b"a\xff"):
+                m.row("emotion_to_belief_tag", "A", [g.i(e), g.i(s), g.NONE if ag is None else g.sb(ag)],
+                      [g.s(belief_emotion_tag(e, s, None if ag is None else lossy(ag)))])
+    for n in range(160):
+        a, b = num(0, 1, 0.5), num(0, 1, 0.5)
+        m.row("suppression", "B", vt([a, b]), vt([belief_suppressed(a, b), belief_depth(a, b)]))
+    v, stop = L("0.1"), 0
+    for i in range(400):
+        w = rclamp(R(v + R(L("0.1") * R(1.0 - v))), 0.0, 1.0)
+        stop, v = i + 1 if not stop and w == v else stop, w
+    top, n = v, 0
+    while v != L("0.05"):
+        v, n = rmax(R(v * L("0.85")), L("0.05")), n + 1
+    m.row("conviction", "T", [g.i(400)], [g.i(stop), T32.tok(top), g.i(n)], "P6-11.11's session on the library")
+
+    def one(tag=None):
+        b = [rng.int(0, 3), lossy(tags[rng.int(0, len(tags) - 1)]) if tag is None else tag, num(-1, 1), num(0, 1),
+             rng.int(0, 9), rng.int(0, 9), [f"ev{k}" for k in range(rng.int(0, 5))], when(), when(), num(0, 1)]
+        if rng.unit() < 0.1:
+            b[4], b[6] = 0xFFFFFFFF, [f"e{k}" for k in range(rng.int(15, 19))]
+        return b
+    for n in range(240):
+        b = one("t")
+        if n % 6 == 0:
+            b[4], b[5] = [(0, 0), (0xFFFFFFFF, 0xFFFFFFFF), (8, 2), (0, 5), (1, 0), (3, 0xFFFFFFFF)][n // 6 % 6]
+        at = when() if n % 3 else (b[7][0] + rng.int(-5, 5), b[7][1] % 1000000000)
+        conf = 0.0 if b[4] + b[5] == 0 else R(b[3] * R(b[4] / (b[4] + b[5])))
+        ages = [max(rfc3339_ref.sub(at, x).num_milliseconds(), 0) / 1000.0 for x in (b[7], b[8])]
+        m.row("Belief::readers", "B", b_toks(b) + tt(at), [T32.tok(conf)] + [T64.tok(x) for x in ages])
+    # The store's steps draw from few tags, so beliefs are reinforced, challenged and evicted.
+    few = [b"self:warm", b"self:Confident", b"self:flawed", b"self:unlucky", b"world:safe", b"world:hostile",
+           b"world:meaningful", b"world:chaos", b"other:bob:loyal", b"x\xffy", b"all:one", b"self:brave",
+           b"self:blessed"]
+    evs = [b"emotion", b"ev", b"", "é".encode(), b"\xff", b"a longer source memory"]
+    ends = []
+    for n in range(330):
+        cap = [1, 2, 3, 5, 8, 0, U64 - 1, 64, 4][n % 9]
+        s = Beliefs(cap)
+        for k in range(rng.int(0, min(s.cap, 6))):
+            b = one(lossy(few[(k * 5 + n) % len(few)]))
+            s.bs.append(b)
+        s.bs = [b for i, b in enumerate(s.bs) if b[1] not in [x[1] for x in s.bs[:i]]]
+        ins = [g.i(word(cap)), g.i(len(s.bs))] + [x for b in s.bs for x in b_toks(b)]
+        for _ in range(rng.int(1, 30)):
+            op, at = rng.int(0, 11), when()
+            k, tg, v = rng.int(0, 3), few[rng.int(0, len(few) - 1)], num(-1.2, 1.2)
+            ev = evs[rng.int(0, len(evs) - 1)] if rng.unit() < 0.5 else b"emotion"
+            if op < 4:
+                s.reinforce(k, lossy(tg), v, lossy(ev), at)
+                ins += [g.i(0), g.i(k), g.sb(tg), T32.tok(v), g.sb(ev)] + tt(at)
+            elif op < 6:
+                b = s.find(lossy(tg))
+                if b is not None:
+                    s.challenge_one(b, lossy(ev), at)
+                ins += [g.i(1), g.sb(tg), g.sb(ev)] + tt(at)
+            elif op < 8:
+                x = num(0, 1, 0.2)
+                s.reinforce_suppressed(k, lossy(tg), v, lossy(ev), x, at)
+                ins += [g.i(2), g.i(k), g.sb(tg), T32.tok(v), g.sb(ev), T32.tok(x)] + tt(at)
+            elif op < 9:
+                x = num(0, 0.9, 0.2)
+                s.decay(x)
+                ins += [g.i(3), T32.tok(x)]
+            else:
+                e, x, own, gap = rng.int(0, 11), num(0, 1, 0.1), rng.int(0, 1), num(0, 1, 0.1)
+                ag = [None, b"bob", b"", b"z\xc0"][rng.int(0, 3)]
+                s.apply_emotion(e, x, own, None if ag is None else lossy(ag), gap, at)
+                ins += [g.i(4), g.i(e), T32.tok(x), g.i(own), g.NONE if ag is None else g.sb(ag), T32.tok(gap)] + tt(at)
+        m.row("BeliefSystem::session", "T", ins, [g.i(len(s.bs))] + [x for b in s.bs for x in b_toks(b)])
+        ends.append(s)
+    # A quarter more systems, of beliefs whose tags mean something, so the models have much to average.
+    for n in range(110):
+        s = Beliefs(64)
+        for k in range(rng.int(2, 24)):
+            b = one()
+            if b[1] not in [x[1] for x in s.bs]:
+                s.bs.append(b)
+        ends.append(s)
+
+    def bs_toks(s):
+        return [g.i(len(s.bs))] + [x for b in s.bs for x in b_toks(b)]
+    souls = [None, b"A warm and creative being", "WARM, Brave and \u212aind".encode(), b"cold", b"",
+             "patıent İ".encode(), b"self-confident\xff, skeptical, precise"]
+    for n, s in enumerate(ends):
+        ins = bs_toks(s)
+        m.row("BeliefSystem::coherence", "B", ins, vt([s.coherence()]))
+        top = [0, 1, 2, 3, 100, U64 - 1][n % 6]
+        conv = [b[3] for b in s.bs]                                                    # a NaN last: ADR 009 row 14
+        order = sorted(range(len(conv)), key=lambda i: (conv[i] != conv[i], 0.0 if conv[i] != conv[i] else -conv[i]))
+        order = order[:top]
+        m.row("BeliefSystem::strongest_beliefs", "A", ins + [g.i(word(top))],
+              [g.v(len(order))] + [g.i(i) for i in order])
+        of = [i for i, b in enumerate(s.bs) if b[0] == n % 4]
+        m.row("BeliefSystem::beliefs_of_kind", "A", ins + [g.i(n % 4)], [g.v(len(of))] + [g.i(i) for i in of])
+        th = [0.0, L("0.3"), NAN, -1.0][n % 4]
+        of = [i for i, b in enumerate(s.bs) if b[9] > th]
+        m.row("shadow_beliefs", "A", ins + [T32.tok(th)], [g.v(len(of))] + [g.i(i) for i in of])
+        p, cnt = s.self_model()
+        m.row("SelfModel::update_from_beliefs", "B", ins, vt(p) + [g.i(c) for c in cnt] + vt([self_clarity(cnt)]))
+        lv = [rng.int(0, 4) for _ in range(15)]
+        m.row("SelfModel::self_consistency", "B", ins + [g.i(x) for x in lv], vt([self_consistency(p, cnt, lv)]))
+        m.row("belief_trait_pressure", "B", ins, vt(s.pressure()))
+        w = s.world_model()
+        m.row("WorldModel::update_from_beliefs", "B", ins, vt(w) + [g.b(w[2] > 0.0), g.b(w[3] > 0.0)]
+              + vt([R(w[0] * L("0.15"))]))
+        eq, coh, su = num(0, 1), num(0, 1, 0.3), num(0, 1, 0.3)
+        un = rclamp(R(R(R(newtype_new(eq, 0.0, 1.0) * L("0.4")) + R(self_clarity(cnt) * L("0.3")))
+                      + R(rclamp(coh, 0.0, 1.0) * L("0.3"))), 0.0, 1.0)
+        co = rclamp(R(R(rclamp(su, 0.0, 1.0) * rclamp(coh, 0.0, 1.0)) * div32(R(1.0 + abs(w[1])), 2.0)), 0.0, 1.0)
+        m.row("understanding", "B", ins + vt([eq, coh, su]), vt([un, co]))
+        cos, th = [(L("0.8"), 0.5), (0.5, 0.5), (L("0.3"), 0.5), (NAN, 0.5), (0.5, NAN)][n % 5]
+        hit = s.insight(cos, th)
+        m.row("check_insight", "A", ins + vt([cos, th]), [g.NONE] if hit is None else [g.s(hit[0]), g.s(hit[1]),
+                                                                                       T32.tok(hit[2])])
+        so = souls[n % len(souls)]
+        if so is None:
+            x = 0.0
+        else:
+            low = text_ref.str_to_lowercase(lossy(so))
+            has = [k for k in range(15) if cnt[k]]
+            x = div32(float(sum(TRAIT_KEYWORDS[k] in low for k in has)), float(len(has))) if has else 0.0
+        m.row("identity_alignment", "B", ins + [g.NONE if so is None else g.sb(so)], vt([x]))
+    docs = []
+    for n, s in enumerate(ends[::9]):
+        m.row("BeliefSystem::to_json", "A", [g.i(word(s.cap))] + bs_toks(s), [g.s(beliefs_json(s))])
+        if all(math.isfinite(x) for b in s.bs for x in (b[2], b[3], b[9])):
+            docs.append(beliefs_json(s))
+    b1 = belief_json([0, "self:warm", 0.5, 0.25, 3, 1, ["a", "b"], (1774396800, 0), (1774396800, 500000000), 0.75])
+
+    def sd(bs, cap="2"):
+        return f'{{"beliefs":[{",".join(bs)}],"capacity":{cap}}}'
+    docs += [sd([b1] * 4, c)
+             for c in ("0", "1", "3", "18446744073709551615", "18446744073709551616", "-1", "2.0", "null")]
+    docs += [sd([b1.replace(',"suppression_depth":0.75', "")]), f"[[{b1}],3]", f"[[{b1}]]", sd([]), "{}", "null", ""]
+    for d in docs:
+        try:
+            q = json_struct_value(json_doc(d.encode()), ["beliefs", "capacity"])
+            bs, cap = [json_belief(x) for x in json_list(q[0])], max(json_usize(q[1]), 1)
+            out = [g.i(word(cap)), g.i(len(bs[:cap]))] + [x for b in bs[:cap] for x in b_toks(b)]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("BeliefSystem::from_json", "A", [g.s(d)], out)
+    many = '["' + '","'.join(f"m{k}" for k in range(20)) + '"]'
+    docs = [b1, b1.replace(',"suppression_depth":0.75', ""), b1.replace("0.75", "null"), b1.replace('["a","b"]', many),
+            b1.replace('["a","b"]', '["a",1]'), b1.replace('["a","b"]', '"a"'), b1.replace('["a","b"]', "[]"),
+            b1.replace("SelfBelief", "self"), b1.replace('"supporting_evidence":3', '"supporting_evidence":4294967296'),
+            b1.replace('"contradicting_evidence":1', '"contradicting_evidence":4294967295'), b1.replace("0.25", "1e39"),
+            b1.replace(":00Z", ":00+00:00"), b1.replace("2026-03-25T00:00:00Z", "x"), b1.replace('"tag"', '"Tag"'),
+            '["OtherBelief","t",1,2,3,4,["s"],"2026-03-25T00:00:00Z","2026-03-25T00:00:00Z",5]',
+            '["OtherBelief","t",1,2,3,4,["s"],"2026-03-25T00:00:00Z","2026-03-25T00:00:00Z"]',
+            '["OtherBelief","t",1,2,3,4,["s"],"2026-03-25T00:00:00Z"]', "{}", "null"]
+    for d in docs:
+        try:
+            out = b_toks(json_belief(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("Belief::from_json", "A", [g.s(d)], out)
+    for n in range(40):
+        b = one()
+        m.row("Belief::to_json", "A", b_toks(b), [g.s(belief_json(b))])
+    sm_docs, wm_docs = [], []
+    for s in ends[::11]:
+        p, cnt = s.self_model()
+        d = ('{"perceived_traits":[' + ",".join(json_ref.f32_text(T32.bits(x)) for x in p) + '],"evidence_counts":['
+             + ",".join(map(str, cnt)) + "]}")
+        m.row("SelfModel::to_json", "A", vt(p) + [g.i(c) for c in cnt], [g.s(d)])
+        sm_docs.append(d)
+        w = s.world_model()
+        d = "{" + ",".join(f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(WORLD_FIELDS, w)) + "}"
+        m.row("WorldModel::to_json", "A", vt(w), [g.s(d)])
+        wm_docs.append(d)
+    z15, c15 = "[" + ",".join(["0.5"] * 15) + "]", "[" + ",".join(["4294967295"] * 15) + "]"
+    sm_docs += [f'{{"evidence_counts":{c15},"perceived_traits":{z15}}}', f"[{z15},{c15}]", f"[{z15},{z15}]",
+                f"[{c15},{c15}]", f'[{z15},{c15.replace("4294967295]", "4294967296]")}]', f'[{z15},{c15[:-12]}]]',
+                f'[{z15[:-1]},1],{c15}]', "{}", "null"]
+    for d in sm_docs:
+        try:
+            q = json_struct_value(json_doc(d.encode()), ["perceived_traits", "evidence_counts"])
+            a, b = json_list(q[0]), json_list(q[1])
+            if len(a) != 15 or len(b) != 15:
+                raise JsonRefused("another length")
+            out = vt([json_f32(x) for x in a]) + [g.i(json_u32(x)) for x in b]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("SelfModel::from_json", "A", [g.s(d)], out)
+    wm_docs += ["[1,2,3,4]", "[1,2,3]", '{"trust_signal":1}', "{}", "null"]
+    for d in wm_docs:
+        try:
+            out = vt([json_f32(x) for x in json_struct_value(json_doc(d.encode()), WORLD_FIELDS)])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("WorldModel::from_json", "A", [g.s(d)], out)
+    for n, x in enumerate(xs):
+        a, b = lossy(tags[(n * 7) % len(tags)]), lossy(evs[n % len(evs)])
+        d = (f'{{"self_belief_tag":{json_ref.serde_string(a)},"world_belief_tag":{json_ref.serde_string(b)},"depth":'
+             + json_ref.f32_text(T32.bits(x)) + "}")
+        m.row("InsightEvent::to_json", "A", [g.s(a), g.s(b), T32.tok(x)], [g.s(d)])
+        for d in [d] + (['["a","b",1]', '["a","b"]', '{"self_belief_tag":"a","depth":1}', "null"] if n == 0 else []):
+            try:
+                q = json_struct_value(json_doc(d.encode()), ["self_belief_tag", "world_belief_tag", "depth"])
+                out = [g.s(json_text(q[0])), g.s(json_text(q[1])), T32.tok(json_f32(q[2]))]
+            except JsonRefused:
+                out = [g.err("Deserialize")]
+            m.row("InsightEvent::from_json", "A", [g.s(d)], out)
+    return m
+
+
+WORLD_FIELDS = ["trust_signal", "meaning_signal", "trust_evidence", "meaning_evidence"]
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -9387,7 +9907,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
            ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
-           ("environment", environment_rows), ("signal_tick", signal_tick_rows)]
+           ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

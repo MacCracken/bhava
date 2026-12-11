@@ -266,3 +266,12 @@ fn _bhv_trait_label_at(base, i): *BhvTraitLabel {
 fn _bhv_flow_conditions_at(base, i): *BhvFlowConditions {
     return base + i * sizeof(BhvFlowConditions);
 }
+
+# BhvTraitCounts: 120 bytes.
+
+# The address of record i of a strided BhvTraitCounts array at base.
+#must_use
+#pure
+fn _bhv_trait_counts_at(base, i): *BhvTraitCounts {
+    return base + i * sizeof(BhvTraitCounts);
+}

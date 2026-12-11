@@ -494,23 +494,30 @@ addresses.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `belief/reinforce_100` | 14,535 | — | — |
-| `belief/coherence_64` | 73.7 | — | — |
-| `belief/coherence_256` | 178 | — | — |
-| `belief/beliefs_of_kind_iterate` | 22.9 | — | — |
-| `belief/self_model_update` | 70.7 | — | — |
-| `belief/world_model_update` | 118 | — | — |
-| `belief/cosmic_understanding` | 2.06 | — | — |
-| `belief/decay_64` | 2,602 | — | — |
+| `belief/reinforce_100` | 14,535 | 57,824 | — |
+| `belief/coherence_64` | 73.7 | 874 | — |
+| `belief/coherence_256` | 178 | 3,596 | — |
+| `belief/beliefs_of_kind_iterate` | 22.9 | 650 | — |
+| `belief/self_model_update` | 70.7 | 540 | — |
+| `belief/world_model_update` | 118 | 617 | — |
+| `belief/cosmic_understanding` | 2.06 | 22 | — |
+| `belief/decay_64` | 2,602 | 9,306 | — |
+
+*M7 part 1 (2026-12-10), `tests/belief.bcyr`, the minimum of seven runs, x86_64 ELF. `reinforce_100` makes a system,
+formats a hundred tags over thirty beliefs and drops the system, as criterion's routine does; `decay_64` drops the
+system it decayed. The models match a tag against their keywords in 16-byte cells, two words at a time.*
 
 ## belief_emotion (4)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `belief_emotion/classify_emotion` | 0.51 | — | — |
-| `belief_emotion/apply_emotion_100` | 16,384 | — | — |
-| `belief_emotion/shadow_beliefs_query` | 515 | — | — |
-| `belief_emotion/decay_with_shadow` | 2,523 | — | — |
+| `belief_emotion/classify_emotion` | 0.51 | 7 | — |
+| `belief_emotion/apply_emotion_100` | 16,384 | 102,169 | — |
+| `belief_emotion/shadow_beliefs_query` | 515 | 343 | — |
+| `belief_emotion/decay_with_shadow` | 2,523 | 9,384 | — |
+
+*M7 part 1 (2026-12-10), `tests/belief.bcyr`, the minimum of seven runs, x86_64 ELF. `shadow_beliefs_query` is under
+Rust's: it writes the beliefs' addresses where 2.1.0 clones each tag.*
 
 ## intuition (4)
 

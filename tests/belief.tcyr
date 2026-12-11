@@ -1,0 +1,1009 @@
+# bhava — src/belief_shared.cyr and src/belief.cyr: Rust 2.1.0's belief tests, ported (M7 part 1)
+# Stdlib auto-included via cyrius.cyml
+#
+# belief.rs's unit tests. tests/golden/belief.tsv holds systems after runs of every kind of step, evictions and all, the
+# two models and the insight of each, every keyword's and every emotion's tag, P6-11.11's conviction, and the JSON; the
+# last groups check a system's bounds over a long run and fail each allocation in turn.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _bl_hdr[3];
+var _bl_buf: u8[16384];
+var _bl_hdr2[3];
+var _bl_buf2: u8[16384];
+
+# A fixed time, 2026-03-25T00:00:00Z.
+fn _bl_now(t: *BhvTime): i64 {
+    return bhv_time_new(t, 1774396800, 0);
+}
+
+# 1 when |a - b| < tol.
+fn _bl_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# Rust's make_belief(tag, kind, valence, conviction): seen once, one memory.
+fn _bl_make(b: *BhvBelief, tag, kind, valence: f32, conviction: f32): i64 {
+    var t: BhvTime;
+    _bl_now(&t);
+    bhv_belief_new(b, kind, tag, strlen(tag), valence, conviction, &t);
+    b.supporting_evidence = 1;
+    return _bhv_belief_source_push(b, "initial", 7);
+}
+
+# Reinforces or makes the belief with the C string tag n times, its evidence "ev".
+fn _bl_add(s: *BhvBeliefSystem, kind, tag, valence: f32, n): i64 {
+    var t: BhvTime;
+    _bl_now(&t);
+    var e = BHV_ERR_NONE;
+    while (n > 0) {
+        e = bhv_belief_system_reinforce_or_create(s, kind, tag, strlen(tag), valence, "ev", 2, &t);
+        n = n - 1;
+    }
+    return e;
+}
+
+# As _bl_add, under a suppression.
+fn _bl_supp(s: *BhvBeliefSystem, tag, valence: f32, supp: f32, n): i64 {
+    var t: BhvTime;
+    _bl_now(&t);
+    var m = strlen(tag);
+    var e = BHV_ERR_NONE;
+    while (n > 0) {
+        e = bhv_belief_system_reinforce_or_create_with_suppression(s, 0, tag, m, valence, "ev", 2, supp, &t);
+        n = n - 1;
+    }
+    return e;
+}
+
+# The belief with the C string tag, or 0.
+fn _bl_get(s: *BhvBeliefSystem, tag): *BhvBelief {
+    return bhv_belief_system_get(s, tag, strlen(tag));
+}
+
+# 1 when the system holds the C string tag.
+fn _bl_has(s: *BhvBeliefSystem, tag): i64 {
+    var b: *BhvBelief = _bl_get(s, tag);
+    if (b != 0) { return 1; }
+    return 0;
+}
+
+# The conviction of the belief with the C string tag. Returns the bits.
+fn _bl_conv(s: *BhvBeliefSystem, tag): i64 {  # f32
+    var b: *BhvBelief = _bl_get(s, tag);
+    var c: f32 = b.conviction;
+    return c;
+}
+
+# Applies an emotion at an intensity, about the agent itself or not, about the C string agent (0 none), at a gap. The
+# belief's address.
+fn _bl_feel(s: *BhvBeliefSystem, emotion, x: f32, is_self, agent, gap: f32): *BhvBelief {
+    var t: BhvTime;
+    _bl_now(&t);
+    var n = 0;
+    if (agent != 0) { n = strlen(agent); }
+    var k, b = bhv_apply_emotion_to_beliefs(s, emotion, x, is_self, agent, n, gap, &t);
+    if (is_ok(k) == 0) { return 0; }
+    return _bhv_belief_at(b, 0);
+}
+
+# 1 when b's tag is the C string.
+fn _bl_is(b: *BhvBelief, tag): i64 {
+    if (b.tag_len != strlen(tag)) { return 0; }
+    return memeq(b.tag, tag, b.tag_len);
+}
+
+# Writes a system's JSON into _bl_buf. Returns its length.
+fn _bl_json(s: *BhvBeliefSystem): i64 {
+    var sb = bhv_sb_on(&_bl_hdr, &_bl_buf, 16384);
+    return bhv_belief_system_to_json(sb, s);
+}
+
+# 1 when the system's JSON is still the n bytes in _bl_buf.
+fn _bl_unchanged(s: *BhvBeliefSystem, n): i64 {
+    var sb = bhv_sb_on(&_bl_hdr2, &_bl_buf2, 16384);
+    if (bhv_belief_system_to_json(sb, s) != n) { return 0; }
+    return memeq(&_bl_buf, &_bl_buf2, n);
+}
+
+# rust src/belief.rs: test_reinforce_increases_conviction, test_challenge_decreases_conviction
+# rust src/belief.rs: test_conviction_approaches_one, test_conviction_floor, test_confidence_ratio
+# rust src/belief.rs: test_confidence_zero_evidence, test_source_memory_cap, test_confidence_no_overflow
+fn one_belief(): i64 {
+    test_group("belief: test_reinforce_increases_*, test_challenge_decreases_*, conviction, confidence, memory_cap");
+    var t: BhvTime;
+    _bl_now(&t);
+    var half: f32 = f32_from(0.5);
+    var b: BhvBelief;
+    _bl_make(&b, "self:confident", BHV_BELIEF_KIND_SELF_BELIEF, f32_from(0.8), f32_from(0.3));
+    var before: f32 = b.conviction;
+    bhv_belief_reinforce(&b, "evidence_1", 10, &t);
+    var c: f32 = b.conviction;
+    assert_eq((c > before) * 10 + b.supporting_evidence, 12, "borne out: surer, twice now");
+    bhv_belief_challenge(&b, "counter_1", 9, &t);
+    var d: f32 = b.conviction;
+    assert_eq((d < c) * 10 + b.contradicting_evidence, 11, "contradicted: less sure");
+    var k = 0;
+    while (k < 100) {
+        bhv_belief_reinforce(&b, "ev", 2, &t);
+        k = k + 1;
+    }
+    c = b.conviction;
+    assert_eq((c > f32_from(0.95)) + (c <= f32_from(1.0)), 2, "a hundred times: all but certain");
+    assert_eq(bhv_belief_source_count(&b), BHV_BELIEF_MAX_SOURCE_MEMORIES, "sixteen memories at most");
+    k = 0;
+    while (k < 100) {
+        bhv_belief_challenge(&b, "counter", 7, &t);
+        k = k + 1;
+    }
+    c = b.conviction;
+    assert_eq(c >= BHV_BELIEF_CONVICTION_FLOOR, 1, "a hundred doubts: never below the floor");
+    b.conviction = f32_from(0.8);
+    b.supporting_evidence = 8;
+    b.contradicting_evidence = 2;
+    var x: f32 = bhv_belief_confidence(&b);
+    assert_eq(_bl_near(x, f32_from(0.64), f32_from(0.001)), 1, "0.8 at eight in ten: 0.64");
+    b.supporting_evidence = 0;
+    b.contradicting_evidence = 0;
+    x = bhv_belief_confidence(&b);
+    assert_eq(x == f32_from(0.0), 1, "no evidence: 0");
+    b.supporting_evidence = 4294967295;
+    b.contradicting_evidence = 4294967295;
+    x = bhv_belief_confidence(&b);
+    assert_eq(_bl_near(x, f32_from(0.4), f32_from(0.0001)), 1, "both counts at their most: a half");
+    bhv_belief_reinforce(&b, "ev", 2, &t);
+    assert_eq(b.supporting_evidence, 4294967295, "where they stay");
+    bhv_belief_drop(&b);
+    _bl_make(&b, "order", 0, half, half);
+    var names = "ABCDEFGHIJKLMNOPQRSTUVWX";
+    k = 0;
+    while (k < 24) {
+        bhv_belief_reinforce(&b, names + k, 1, &t);
+        k = k + 1;
+    }
+    var ok = 0;
+    k = 0;
+    while (k < 16) {
+        var r: *BhvTextRef = bhv_belief_source(&b, k);
+        ok = ok + (r.len == 1 && load8(r.text) == 73 + k);
+        k = k + 1;
+    }
+    assert_eq(ok, 16, "the last sixteen, the oldest first");
+    bhv_belief_drop(&b);
+    return 0;
+}
+
+# rust src/belief.rs: test_new_empty, test_reinforce_or_create_new, test_reinforce_or_create_existing
+# rust src/belief.rs: test_challenge_existing, test_challenge_nonexistent, test_eviction_at_capacity, test_decay
+# rust src/belief.rs: test_strongest_beliefs, test_beliefs_of_kind, test_decay_clamps_suppression_and_conviction
+fn a_system(): i64 {
+    test_group("belief: test_new_empty, test_reinforce_or_create_*, challenge, eviction, decay, strongest, kind");
+    var t: BhvTime;
+    _bl_now(&t);
+    var half: f32 = f32_from(0.5);
+    var most: f32 = f32_from(0.8);
+    var s: BhvBeliefSystem;
+    var ps: i64[8];
+    bhv_belief_system_new(&s, 32);
+    assert_eq(bhv_belief_system_is_empty(&s) * 10 + bhv_belief_system_len(&s), 10, "new: empty");
+    bhv_belief_system_challenge(&s, "nonexistent", 11, "counter1", 8, &t);
+    assert_eq(bhv_belief_system_is_empty(&s), 1, "no such belief to challenge: nothing");
+    _bl_add(&s, BHV_BELIEF_KIND_SELF_BELIEF, "self:warm", most, 1);
+    var b: *BhvBelief = _bl_get(&s, "self:warm");
+    var v: f32 = b.valence;
+    var ok = bhv_belief_system_len(&s) * 100 + b.kind * 10 + _bl_near(v, most, f32_from(0.001));
+    assert_eq(ok, 101, "a first belief, about the self");
+    var c1: f32 = _bl_conv(&s, "self:warm");
+    _bl_add(&s, BHV_BELIEF_KIND_SELF_BELIEF, "self:warm", most, 1);
+    var c2: f32 = _bl_conv(&s, "self:warm");
+    assert_eq(bhv_belief_system_len(&s) * 10 + (c2 > c1), 11, "the same one, surer");
+    bhv_belief_system_challenge(&s, "self:warm", 9, "counter1", 8, &t);
+    c1 = _bl_conv(&s, "self:warm");
+    assert_eq(c1 < c2, 1, "challenged: less sure");
+    bhv_belief_system_drop(&s);
+    bhv_belief_system_new(&s, 3);
+    _bl_add(&s, 0, "a", half, 1);
+    _bl_add(&s, 0, "b", half, 2);
+    _bl_add(&s, 0, "c", half, 2);
+    _bl_add(&s, 0, "d", half, 1);
+    ok = bhv_belief_system_len(&s) * 100 + _bl_has(&s, "a") * 10 + _bl_has(&s, "d");
+    assert_eq(ok, 301, "three held: the least sure gave way");
+    bhv_belief_system_drop(&s);
+    bhv_belief_system_new(&s, 32);
+    _bl_add(&s, 0, "strong", half, 11);
+    _bl_add(&s, 0, "weak", f32_from(0.3), 1);
+    bhv_belief_system_decay(&s, f32_from(0.99));
+    assert_eq(_bl_has(&s, "strong") * 10 + _bl_has(&s, "weak"), 10, "a heavy decay: what was seen once goes");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "weak", half, 1);
+    _bl_add(&s, 0, "strong", half, 21);
+    var k, n = bhv_belief_system_strongest_beliefs(&s, 1, &ps);
+    b = _bhv_belief_at(ps[0], 0);
+    assert_eq(is_ok(k) * 100 + n * 10 + _bl_is(b, "strong"), 111, "the strongest alone");
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:safe", half, 1);
+    ok = bhv_belief_system_beliefs_of_kind(&s, BHV_BELIEF_KIND_SELF_BELIEF, &ps, 8) * 100;
+    ok = ok + bhv_belief_system_beliefs_of_kind(&s, BHV_BELIEF_KIND_WORLD_BELIEF, &ps, 8) * 10;
+    assert_eq(ok + bhv_belief_system_beliefs_of_kind(&s, BHV_BELIEF_KIND_OTHER_BELIEF, &ps, 8), 210, "by kind");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "high", half, 5);
+    _bl_add(&s, 0, "low", half, 5);
+    _bl_add(&s, 0, "nan", half, 5);
+    b = _bl_get(&s, "high");
+    b.conviction = most;
+    b.suppression_depth = f32_from(5.0);
+    b = _bl_get(&s, "low");
+    b.conviction = f32_from(1.0);
+    b.suppression_depth = f32_from(-3.0);
+    b = _bl_get(&s, "nan");
+    b.conviction = most;
+    b.suppression_depth = _bhv_nan();
+    bhv_belief_system_decay(&s, f32_from(0.9));
+    var tol: f32 = f32_from(0.0001);
+    var hi: f32 = _bl_conv(&s, "high");
+    var lo: f32 = _bl_conv(&s, "low");
+    var na: f32 = _bl_conv(&s, "nan");
+    ok = _bl_near(hi, f32_from(0.44), tol) + _bl_near(lo, f32_from(0.1), tol) + _bl_near(na, f32_from(0.08), tol);
+    assert_eq(ok, 3, "a depth past 1 is 1, below 0 and a NaN are 0");
+    bhv_belief_system_decay(&s, _bhv_nan());
+    lo = _bl_conv(&s, "low");
+    assert_eq(_bl_near(lo, f32_from(0.1), tol), 1, "a rate that is a NaN: no decay");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# rust src/belief.rs: test_coherence_consistent, test_coherence_contradictory, test_coherence_single_belief
+# rust src/belief.rs: test_coherence_mixed_kinds, test_coherence_stress_matches_brute_force
+# rust src/belief.rs: test_coherence_large_counts_no_overflow
+fn coherence(): i64 {
+    test_group("belief: test_coherence_*");
+    var one: f32 = f32_from(1.0);
+    var tol: f32 = f32_from(0.001);
+    var most: f32 = f32_from(0.8);
+    var half: f32 = f32_from(0.5);
+    var less: f32 = f32_from(-0.7);
+    var s: BhvBeliefSystem;
+    bhv_belief_system_new(&s, 32);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    var c: f32 = bhv_belief_system_coherence(&s);
+    assert_eq(_bl_near(c, one, tol), 1, "one belief: 1");
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:hostile", less, 1);
+    c = bhv_belief_system_coherence(&s);
+    assert_eq(_bl_near(c, one, tol), 1, "two kinds are not compared");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    _bl_add(&s, 0, "self:confident", most, 1);
+    c = bhv_belief_system_coherence(&s);
+    assert_eq(_bl_near(c, one, tol), 1, "two that agree: 1");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    _bl_add(&s, 0, "self:cold", less, 1);
+    c = bhv_belief_system_coherence(&s);
+    assert_eq(c < f32_from(0.01), 1, "two that do not: 0");
+    bhv_belief_system_drop(&s);
+    bhv_belief_system_new(&s, 256);
+    var k = 0;
+    while (k < 200) {
+        var tag[8];
+        store8(&tag, 65 + k / 16);
+        store8(&tag + 1, 65 + k % 16);
+        store8(&tag + 2, 0);
+        var v: f32 = f32_from(0.0);
+        if (k % 3 == 0) { v = -half; }
+        if (k % 3 == 1) { v = half; }
+        _bl_add(&s, k % 4, &tag, v, 1);
+        k = k + 1;
+    }
+    var pairs = 0;
+    var against = 0;
+    var i = 0;
+    while (i < 200) {
+        var j = i + 1;
+        while (j < 200) {
+            var a: *BhvBelief = _bhv_bs_belief(&s, i);
+            var b: *BhvBelief = _bhv_bs_belief(&s, j);
+            var av: f32 = a.valence;
+            var bv: f32 = b.valence;
+            if (a.kind == b.kind) {
+                pairs = pairs + 1;
+                if (av * bv < f32_from(0.0)) { against = against + 1; }
+            }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    var x: f32 = _bhv_of_int(against);
+    var y: f32 = _bhv_of_int(pairs);
+    c = bhv_belief_system_coherence(&s);
+    assert_eq(_bl_near(c, one - x / y, f32_from(0.0001)), 1, "two hundred: as every pair compared");
+    bhv_belief_system_drop(&s);
+    bhv_belief_system_new(&s, 93000);
+    k = 0;
+    while (k < 93000) {
+        var m: BhvBelief;
+        var mv: f32 = half;
+        if (k % 2 == 1) { mv = -half; }
+        _bl_make(&m, "p", 0, mv, half);
+        if (_bhv_arr_push(_bhv_belief_system_beliefs_at(&s), &m) != BHV_ERR_NONE) { k = 93000; }
+        k = k + 1;
+    }
+    c = bhv_belief_system_coherence(&s);
+    assert_eq(_bl_near(c, half, f32_from(0.01)), 1, "93,000: more pairs than a u32 counts");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# rust src/belief.rs: test_self_clarity_empty, test_self_clarity_partial, test_self_consistency_aligned
+# rust src/belief.rs: test_self_consistency_misaligned, test_update_from_beliefs, test_belief_trait_pressure
+# rust src/belief.rs: test_identity_alignment_match, test_identity_alignment_mismatch, test_identity_alignment_no_soul
+# rust src/belief.rs: test_tag_to_trait_valid, test_tag_to_trait_invalid, test_tag_to_trait_case_insensitive
+fn the_self(): i64 {
+    test_group("belief: test_self_clarity_*, test_self_consistency_*, pressure, identity_alignment, tag_to_trait");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var most: f32 = f32_from(0.8);
+    var s: BhvBeliefSystem;
+    var m: BhvSelfModel;
+    var p: BhvPersonalityProfile;
+    var id: BhvIdentityContent;
+    var x: f32[16];
+    bhv_self_model_new(&m);
+    var c: f32 = bhv_self_model_self_clarity(&m);
+    bhv_identity_content_default(&id);
+    bhv_identity_alignment(&x, &m, &id);
+    var y: f32 = x[0];
+    assert_eq((c == zero) + (y == zero), 2, "no belief: no clarity, no alignment");
+    bhv_belief_system_new(&s, 32);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    bhv_self_model_update_from_beliefs(&m, &s);
+    var w: f32 = bhv_self_model_perceived_trait(&m, BHV_TRAIT_KIND_WARMTH);
+    var n = bhv_self_model_evidence_count(&m, BHV_TRAIT_KIND_WARMTH) * 10;
+    n = n + bhv_self_model_evidence_count(&m, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq((w > zero) * 100 + n, 110, "a belief in its warmth");
+    bhv_personality_profile_new(&p, "test", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_LOWEST);
+    c = bhv_self_model_self_consistency(&m, &p);
+    assert_eq(c < half, 1, "held by a cold one: inconsistent");
+    bhv_identity_content_set(&id, BHV_IDENTITY_LAYER_SOUL, "A cold calculating machine", 26);
+    bhv_identity_alignment(&x, &m, &id);
+    y = x[0];
+    assert_eq(y < half, 1, "a cold soul: not aligned");
+    _bl_add(&s, 0, "self:confident", most, 6);
+    _bl_add(&s, 0, "self:creative", most, 1);
+    bhv_self_model_update_from_beliefs(&m, &s);
+    c = bhv_self_model_self_clarity(&m);
+    assert_eq(_bl_near(c, f32_from(0.2), f32_from(0.001)), 1, "three traits of fifteen");
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGH);
+    c = bhv_self_model_self_consistency(&m, &p);
+    assert_eq(c > half, 1, "held by a warm and confident one: consistent");
+    bhv_identity_content_set(&id, BHV_IDENTITY_LAYER_SOUL, "A warm and creative being", 25);
+    bhv_identity_alignment(&x, &m, &id);
+    y = x[0];
+    assert_eq(y > half, 1, "a warm and creative soul: aligned");
+    bhv_belief_trait_pressure(&x, &s);
+    var push: f32 = x[BHV_TRAIT_KIND_CONFIDENCE];
+    var none: f32 = x[BHV_TRAIT_KIND_HUMOR];
+    assert_eq((push > zero) + (none == zero), 2, "its confidence grows, its humour does not");
+    bhv_identity_content_drop(&id);
+    bhv_personality_profile_drop(&p);
+    bhv_belief_system_drop(&s);
+    var dw[8];
+    store64(&dw, 0);
+    var ok = _bhv_belief_tag_trait("self:confident", 14, &dw) == BHV_TRAIT_KIND_CONFIDENCE;
+    ok = ok + (_bhv_belief_tag_trait("self:warm", 9, &dw) == BHV_TRAIT_KIND_WARMTH);
+    ok = ok + (_bhv_belief_tag_trait("self:brave", 10, &dw) == BHV_TRAIT_KIND_RISK_TOLERANCE);
+    ok = ok + (_bhv_belief_tag_trait("self:Confident", 14, &dw) == BHV_TRAIT_KIND_CONFIDENCE);
+    ok = ok + (_bhv_belief_tag_trait("self:WARM", 9, &dw) == BHV_TRAIT_KIND_WARMTH);
+    assert_eq(ok * 10 + load64(&dw), 51, "five tags, in any case");
+    ok = (_bhv_belief_tag_trait("self:unknown", 12, &dw) < 0) + (_bhv_belief_tag_trait("world:safe", 10, &dw) < 0);
+    assert_eq(ok, 2, "and two that are no trait's");
+    return 0;
+}
+
+# rust src/belief.rs: test_world_trust_no_evidence, test_world_trust_positive, test_world_trust_negative
+# rust src/belief.rs: test_world_meaning_positive, test_appraisal_bias, test_world_model_matches_last_segment_exactly
+fn the_world(): i64 {
+    test_group("belief: test_world_trust_*, test_world_meaning_positive, test_appraisal_bias, last_segment");
+    var zero: f32 = f32_from(0.0);
+    var most: f32 = f32_from(0.8);
+    var s: BhvBeliefSystem;
+    var m: BhvWorldModel;
+    bhv_belief_system_new(&s, 32);
+    bhv_world_model_new(&m);
+    var t: f32 = bhv_world_model_world_trust(&m);
+    assert_eq((t == zero) * 10 + bhv_world_model_has_trust_evidence(&m), 10, "no belief: nothing either way");
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:safe", most, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:trustworthy", most, 1);
+    bhv_world_model_update_from_beliefs(&m, &s);
+    t = bhv_world_model_world_trust(&m);
+    var b: f32 = bhv_appraisal_bias(&m);
+    assert_eq((t > zero) * 100 + bhv_world_model_has_trust_evidence(&m) * 10 + (b > zero), 111, "a safe world");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:danger", -most, 1);
+    bhv_world_model_update_from_beliefs(&m, &s);
+    t = bhv_world_model_world_trust(&m);
+    b = bhv_appraisal_bias(&m);
+    assert_eq((t < zero) + (b < zero), 2, "a dangerous one");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:meaningful", most, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:purpose", most, 1);
+    bhv_world_model_update_from_beliefs(&m, &s);
+    var g: f32 = bhv_world_model_world_meaning(&m);
+    assert_eq((g > zero) * 10 + bhv_world_model_has_meaning_evidence(&m), 11, "a meaningful one");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, BHV_BELIEF_KIND_OTHER_BELIEF, "other:justin:harmful", f32_from(-0.9), 1);
+    bhv_world_model_update_from_beliefs(&m, &s);
+    var ok = bhv_world_model_has_meaning_evidence(&m) + bhv_world_model_has_trust_evidence(&m);
+    assert_eq(ok, 0, "justin is not just");
+    _bl_add(&s, BHV_BELIEF_KIND_OTHER_BELIEF, "other:alice:Trustworthy", most, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:dangerous", f32_from(-0.5), 1);
+    bhv_world_model_update_from_beliefs(&m, &s);
+    assert_eq(bhv_world_model_has_trust_evidence(&m), 1, "alice is Trustworthy");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# rust src/belief.rs: test_self_understanding_high_eq, test_self_understanding_low_eq
+# rust src/belief.rs: test_cosmic_understanding_requires_convergence, test_cosmic_understanding_zero_when_no_self
+# rust src/belief.rs: test_check_insight_below_threshold, test_check_insight_above_threshold
+# rust src/belief.rs: test_check_insight_no_matching_beliefs
+fn understanding(): i64 {
+    test_group("belief: test_self_understanding_*, test_cosmic_understanding_*, test_check_insight_*");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var most: f32 = f32_from(0.8);
+    var low: f32 = f32_from(0.1);
+    var eq: BhvEqProfile;
+    var s: BhvBeliefSystem;
+    var m: BhvSelfModel;
+    var w: BhvWorldModel;
+    var x: BhvInsightEvent;
+    bhv_belief_system_new(&s, 32);
+    bhv_self_model_new(&m);
+    bhv_world_model_new(&w);
+    bhv_eq_profile_with_scores(&eq, low, low, low, low);
+    var u: f32 = bhv_self_understanding(&eq, &m, half);
+    assert_eq(u < f32_from(0.3), 1, "a low EQ and no self: little");
+    var c: f32 = bhv_cosmic_understanding(zero, &w, one);
+    assert_eq(c < f32_from(0.01), 1, "nor anything cosmic");
+    var t0, v0 = bhv_check_insight(&x, &s, f32_from(0.3), half);
+    assert_eq(is_ok(t0) * 10 + v0, 10, "below the threshold: no insight");
+    var k = 0;
+    while (k < 15) {
+        var tag[32];
+        var sb = bhv_sb_on(&_bl_hdr, &tag, 31);
+        _bhv_sb_cstr(sb, "self:");
+        _bhv_sb_cstr(sb, _bhv_trait_keywords() + k * 16);
+        _bhv_sb_byte(sb, 0);
+        _bl_add(&s, 0, &tag, f32_from(0.7), 1);
+        k = k + 1;
+    }
+    bhv_self_model_update_from_beliefs(&m, &s);
+    bhv_eq_profile_with_scores(&eq, most, most, f32_from(0.9), most);
+    u = bhv_self_understanding(&eq, &m, one);
+    assert_eq(u > f32_from(0.7), 1, "a high one and every trait known: much");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:meaningful", f32_from(0.9), 1);
+    bhv_world_model_update_from_beliefs(&w, &s);
+    var hi: f32 = bhv_cosmic_understanding(f32_from(0.9), &w, one);
+    var lo: f32 = bhv_cosmic_understanding(low, &w, one);
+    assert_eq((hi > lo) + (hi > f32_from(0.4)), 2, "the cosmic needs the self");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:safe", f32_from(0.7), 1);
+    var t1, v1 = bhv_check_insight(&x, &s, most, half);
+    var d: f32 = x.depth;
+    var ok = is_ok(t1) * v1 * 1000 + (x.self_belief_tag_len == 9) * 100 + (x.world_belief_tag_len == 10) * 10;
+    ok = ok + _bl_near(d, most, f32_from(0.001));
+    ok = ok + memeq(x.self_belief_tag, "self:warm", 9) * memeq(x.world_belief_tag, "world:safe", 10);
+    assert_eq(ok, 1112, "warm in a safe world: an insight");
+    bhv_insight_event_drop(&x);
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "self:warm", most, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:hostile", f32_from(-0.7), 1);
+    var t2, v2 = bhv_check_insight(&x, &s, most, half);
+    assert_eq(is_ok(t2) * 10 + v2, 10, "in a hostile one: none");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# 1 when an emotion's tag, about itself or not and about the C string agent (0 none), is the C string.
+fn _bl_tag(emotion, is_self, agent, want): i64 {
+    var an = 0;
+    if (agent != 0) { an = strlen(agent); }
+    var sb = bhv_sb_on(&_bl_hdr, &_bl_buf, 256);
+    var n = bhv_emotion_to_belief_tag(sb, emotion, is_self, agent, an);
+    if (n != strlen(want)) { return 0; }
+    return memeq(&_bl_buf, want, n);
+}
+
+# rust src/belief.rs: test_classify_emotion_personal, test_classify_emotion_social
+# rust src/belief.rs: test_emotion_to_belief_kind_pride_self, test_emotion_to_belief_kind_admiration_other
+# rust src/belief.rs: test_emotion_to_belief_kind_distress_world, test_emotion_to_belief_tag_pride
+# rust src/belief.rs: test_emotion_to_belief_tag_admiration_with_agent, test_emotion_to_belief_tag_distress_not_self
+# rust src/belief.rs: test_apply_emotion_creates_belief, test_apply_emotion_with_suppression
+# rust src/belief.rs: test_pride_chain_populates_self_model, test_emotion_self_tags_map_to_trait_directions
+# rust src/belief.rs: test_world_model_positive_emotion_tags
+fn emotions(): i64 {
+    test_group("belief: test_classify_emotion_*, test_emotion_*, test_apply_emotion_*, pride_chain, positive_tags");
+    var zero: f32 = f32_from(0.0);
+    var most: f32 = f32_from(0.8);
+    var s: BhvBeliefSystem;
+    var m: BhvSelfModel;
+    var w: BhvWorldModel;
+    var ok = bhv_classify_emotion(BHV_APPRAISED_EMOTION_JOY) + bhv_classify_emotion(BHV_APPRAISED_EMOTION_DISTRESS);
+    ok = ok + bhv_classify_emotion(BHV_APPRAISED_EMOTION_HOPE) + bhv_classify_emotion(BHV_APPRAISED_EMOTION_FEAR);
+    assert_eq(ok, 4 * BHV_EMOTION_CATEGORY_PERSONAL, "joy, distress, hope, fear: personal");
+    ok = bhv_classify_emotion(BHV_APPRAISED_EMOTION_PRIDE) + bhv_classify_emotion(BHV_APPRAISED_EMOTION_SHAME);
+    ok = ok + bhv_classify_emotion(BHV_APPRAISED_EMOTION_ADMIRATION);
+    ok = ok + bhv_classify_emotion(BHV_APPRAISED_EMOTION_ANGER);
+    assert_eq(ok, 4 * BHV_EMOTION_CATEGORY_SOCIAL, "pride, shame, admiration, anger: social");
+    ok = bhv_emotion_to_belief_kind(BHV_APPRAISED_EMOTION_PRIDE, 1) * 100;
+    ok = ok + bhv_emotion_to_belief_kind(BHV_APPRAISED_EMOTION_ADMIRATION, 0) * 10;
+    ok = ok + bhv_emotion_to_belief_kind(BHV_APPRAISED_EMOTION_DISTRESS, 0);
+    assert_eq(ok, 21, "pride is about oneself, admiration another, distress the world");
+    ok = _bl_tag(BHV_APPRAISED_EMOTION_PRIDE, 1, 0, "self:capable");
+    ok = ok + _bl_tag(BHV_APPRAISED_EMOTION_ADMIRATION, 0, "alice", "other:alice:admirable");
+    assert_eq(ok + _bl_tag(BHV_APPRAISED_EMOTION_DISTRESS, 0, 0, "world:hostile"), 3, "their tags");
+    bhv_belief_system_new(&s, 32);
+    var b: *BhvBelief = _bl_feel(&s, BHV_APPRAISED_EMOTION_JOY, most, 1, 0, zero);
+    var v: f32 = b.valence;
+    var d: f32 = b.suppression_depth;
+    assert_eq(_bl_is(b, "self:blessed") * 100 + (v > zero) * 10 + (d == zero) + b.kind, 111, "joy: blessed");
+    b = _bl_feel(&s, BHV_APPRAISED_EMOTION_ANGER, f32_from(0.9), 0, "bob", most);
+    v = b.valence;
+    d = b.suppression_depth;
+    var c: f32 = b.conviction;
+    ok = _bl_is(b, "other:bob:harmful") * 100 + (v < zero) * 10 + (d > f32_from(0.5));
+    assert_eq(ok * 10 + (c < BHV_BELIEF_INITIAL_CONVICTION), 1111, "anger held back: bob is harmful, deep down");
+    var none, nb = bhv_apply_emotion_to_beliefs(&s, 12, most, 1, 0, 0, zero, 0);
+    assert_eq(is_ok(none) * 100 + nb * 10 + bhv_belief_system_len(&s), 102, "no such emotion: nothing");
+    bhv_belief_system_drop(&s);
+    var k = 0;
+    while (k < 50) {
+        _bl_feel(&s, BHV_APPRAISED_EMOTION_PRIDE, most, 1, 0, zero);
+        k = k + 1;
+    }
+    bhv_self_model_new(&m);
+    bhv_self_model_update_from_beliefs(&m, &s);
+    c = bhv_self_model_self_clarity(&m);
+    v = bhv_self_model_perceived_trait(&m, BHV_TRAIT_KIND_CONFIDENCE);
+    var x: f32[16];
+    bhv_belief_trait_pressure(&x, &s);
+    var push: f32 = x[BHV_TRAIT_KIND_CONFIDENCE];
+    ok = (c > zero) + (v > zero) + (push > zero);
+    ok = ok * 10 + bhv_self_model_evidence_count(&m, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq(ok, 31, "fifty prides: one belief, a confident self");
+    bhv_belief_system_drop(&s);
+    var es: i64[5];
+    var ks: i64[5];
+    es[0] = BHV_APPRAISED_EMOTION_SHAME;
+    ks[0] = BHV_TRAIT_KIND_CONFIDENCE;
+    es[1] = BHV_APPRAISED_EMOTION_FEAR;
+    ks[1] = BHV_TRAIT_KIND_RISK_TOLERANCE;
+    es[2] = BHV_APPRAISED_EMOTION_DISTRESS;
+    ks[2] = BHV_TRAIT_KIND_WARMTH;
+    es[3] = BHV_APPRAISED_EMOTION_JOY;
+    ks[3] = BHV_TRAIT_KIND_WARMTH;
+    es[4] = BHV_APPRAISED_EMOTION_DISAPPOINTMENT;
+    ks[4] = BHV_TRAIT_KIND_SKEPTICISM;
+    ok = 0;
+    k = 0;
+    while (k < 5) {
+        _bl_feel(&s, es[k], f32_from(0.9), 1, 0, zero);
+        bhv_self_model_update_from_beliefs(&m, &s);
+        v = bhv_self_model_perceived_trait(&m, ks[k]);
+        if (k < 3 && v < zero) { ok = ok + 1; }
+        if (k >= 3 && v > zero) { ok = ok + 1; }
+        bhv_belief_system_drop(&s);
+        k = k + 1;
+    }
+    var dw[8];
+    ok = ok * 100 + (_bhv_belief_tag_trait("self:appreciative", 17, &dw) == BHV_TRAIT_KIND_EMPATHY) * 10;
+    assert_eq(ok + load64(&dw), 511, "each the right way: disappointment makes sceptical");
+    bhv_world_model_new(&w);
+    _bl_feel(&s, BHV_APPRAISED_EMOTION_JOY, most, 0, 0, zero);
+    bhv_world_model_update_from_beliefs(&w, &s);
+    v = bhv_world_model_world_trust(&w);
+    bhv_belief_system_drop(&s);
+    _bl_feel(&s, BHV_APPRAISED_EMOTION_RELIEF, most, 0, 0, zero);
+    bhv_world_model_update_from_beliefs(&w, &s);
+    d = bhv_world_model_world_trust(&w);
+    bhv_belief_system_drop(&s);
+    _bl_feel(&s, BHV_APPRAISED_EMOTION_HOPE, most, 0, 0, zero);
+    bhv_world_model_update_from_beliefs(&w, &s);
+    c = bhv_world_model_world_meaning(&w);
+    bhv_belief_system_drop(&s);
+    assert_eq((v > zero) + (d > zero) + (c > zero), 3, "joy and relief make the world safe, hope meaningful");
+    return 0;
+}
+
+# rust src/belief.rs: test_suppression_modulated_conviction, test_shadow_belief_decay_slower, test_shadow_beliefs_query
+# rust src/belief.rs: test_reinforce_with_suppression_blends
+fn suppressed(): i64 {
+    test_group("belief: test_suppression_*, test_shadow_belief*, test_reinforce_with_suppression_blends");
+    var half: f32 = f32_from(0.5);
+    var deep: f32 = f32_from(0.9);
+    var zero: f32 = f32_from(0.0);
+    var a: f32 = _bhv_belief_suppressed(half, zero);
+    var b: f32 = _bhv_belief_suppressed(half, f32_from(1.0));
+    var ok = _bl_near(a, half, f32_from(0.001)) + (b < half) + (b >= f32_from(0.05));
+    assert_eq(ok, 3, "held back wholly: less sure, above the floor");
+    var s: BhvBeliefSystem;
+    bhv_belief_system_new(&s, 32);
+    _bl_add(&s, 0, "conscious", half, 1);
+    _bl_supp(&s, "shadow", half, deep, 1);
+    var c0: f32 = _bl_conv(&s, "conscious");
+    var s0: f32 = _bl_conv(&s, "shadow");
+    assert_eq(c0 > s0, 1, "a shadow starts weaker");
+    _bl_add(&s, 0, "conscious", half, 20);
+    _bl_supp(&s, "shadow", half, deep, 20);
+    c0 = _bl_conv(&s, "conscious");
+    s0 = _bl_conv(&s, "shadow");
+    bhv_belief_system_decay(&s, half);
+    var c1: f32 = _bl_conv(&s, "conscious");
+    var s1: f32 = _bl_conv(&s, "shadow");
+    assert_eq(s1 / s0 > c1 / c0, 1, "and fades slower");
+    bhv_belief_system_drop(&s);
+    _bl_add(&s, 0, "conscious", half, 1);
+    _bl_supp(&s, "shadow", -half, f32_from(0.8), 1);
+    var ps: i64[4];
+    var n = bhv_shadow_beliefs(&s, f32_from(0.3), &ps, 4);
+    var p: *BhvBelief = _bhv_belief_at(ps[0], 0);
+    var d: f32 = p.suppression_depth;
+    assert_eq(n * 100 + _bl_is(p, "shadow") * 10 + (d > f32_from(0.3)), 111, "the shadow alone");
+    ps[0] = 7;
+    assert_eq(bhv_shadow_beliefs(&s, f32_from(-1.0), &ps, 0) * 10 + ps[0], 27, "no room: both counted, none written");
+    bhv_belief_system_drop(&s);
+    _bl_supp(&s, "belief", half, deep, 1);
+    p = _bl_get(&s, "belief");
+    var d1: f32 = p.suppression_depth;
+    _bl_supp(&s, "belief", half, f32_from(0.1), 1);
+    var d2: f32 = p.suppression_depth;
+    assert_eq(d2 < d1, 1, "held back less: nearer the surface");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# rust src/belief.rs: test_serde_belief, test_serde_belief_system, test_serde_self_model, test_serde_world_model
+# rust src/belief.rs: test_serde_belief_kind, test_serde_insight_event, test_serde_emotion_category
+# rust src/belief.rs: test_serde_belief_with_suppression_depth, test_serde_enforces_capacity
+# rust src/belief.rs: test_serde_belief_backward_compat
+fn stored(): i64 {
+    test_group("belief: test_serde_*");
+    var half: f32 = f32_from(0.5);
+    var tol: f32 = f32_from(0.001);
+    var b: BhvBelief;
+    var q: BhvBelief;
+    _bl_make(&b, "self:warm", 0, f32_from(0.8), half);
+    b.suppression_depth = f32_from(0.7);
+    var n = bhv_belief_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 1024), &b);
+    var t, v = bhv_belief_from_json(&_bl_buf, n, &q);
+    var x: f32 = q.valence;
+    var d: f32 = q.suppression_depth;
+    var ok = is_ok(t) * 100 + _bl_is(&q, "self:warm") * 10 + _bl_near(x, f32_from(0.8), tol);
+    assert_eq(ok + _bl_near(d, f32_from(0.7), tol), 112, "a belief, its depth too");
+    bhv_belief_drop(&b);
+    bhv_belief_drop(&q);
+    var sb = bhv_sb_on(&_bl_hdr, &_bl_buf, 1024);
+    n = _bhv_sb_cstr(sb, "{\"kind\":\"SelfBelief\",\"tag\":\"test\",\"valence\":0.5,\"conviction\":0.5,");
+    n = n + _bhv_sb_cstr(sb, "\"supporting_evidence\":1,\"contradicting_evidence\":0,\"source_memories\":[\"ev\"],");
+    n = n + _bhv_sb_cstr(sb, "\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}");
+    var t1, v1 = bhv_belief_from_json(&_bl_buf, n, &q);
+    d = q.suppression_depth;
+    assert_eq(is_ok(t1) + (d == f32_from(0.0)), 2, "one from before depths: 0");
+    bhv_belief_drop(&q);
+    var s: BhvBeliefSystem;
+    var r: BhvBeliefSystem;
+    bhv_belief_system_new(&s, 32);
+    _bl_add(&s, 0, "self:warm", half, 1);
+    _bl_add(&s, BHV_BELIEF_KIND_WORLD_BELIEF, "world:safe", half, 1);
+    _bl_add(&s, 0, "self:t", half, 1);
+    n = _bl_json(&s);
+    var t2, v2 = bhv_belief_system_from_json(&_bl_buf, n, &r);
+    assert_eq(is_ok(t2) * 10 + bhv_belief_system_len(&r), 13, "a system of three");
+    bhv_belief_system_drop(&r);
+    s.capacity = 0;
+    n = _bl_json(&s);
+    var t3, v3 = bhv_belief_system_from_json(&_bl_buf, n, &r);
+    ok = is_ok(t3) * 10 + bhv_belief_system_len(&r);
+    _bl_add(&r, 0, "self:new", half, 1);
+    assert_eq(ok * 10 + bhv_belief_system_len(&r), 111, "a capacity of 0 is 1, then and later");
+    bhv_belief_system_drop(&r);
+    bhv_belief_system_drop(&s);
+    var m: BhvSelfModel;
+    var m2: BhvSelfModel;
+    bhv_self_model_new(&m);
+    n = bhv_self_model_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 1024), &m);
+    var t4, v4 = bhv_self_model_from_json(&_bl_buf, n, &m2);
+    var c: f32 = bhv_self_model_self_clarity(&m2);
+    var w: BhvWorldModel;
+    var w2: BhvWorldModel;
+    bhv_world_model_new(&w);
+    n = bhv_world_model_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 1024), &w);
+    var t5, v5 = bhv_world_model_from_json(&_bl_buf, n, &w2);
+    x = bhv_world_model_world_trust(&w2);
+    ok = is_ok(t4) + is_ok(t5) + (c == f32_from(0.0)) + (x == f32_from(0.0));
+    assert_eq(ok, 4, "the two models");
+    ok = 0;
+    var k = 0;
+    while (k < BHV_BELIEF_KIND_COUNT) {
+        n = bhv_belief_kind_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 64), k);
+        var t6, v6 = bhv_belief_kind_from_json(&_bl_buf, n);
+        ok = ok + (is_ok(t6) == 1 && v6 == k);
+        k = k + 1;
+    }
+    n = bhv_emotion_category_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 64), BHV_EMOTION_CATEGORY_PERSONAL);
+    var t7, v7 = bhv_emotion_category_from_json(&_bl_buf, n);
+    assert_eq(ok * 10 + is_ok(t7) + v7, 41, "the four kinds, and a category");
+    var e: BhvInsightEvent;
+    var e2: BhvInsightEvent;
+    bhv_insight_event_new(&e, "self:warm", 9, "world:safe", 10, f32_from(0.75));
+    n = bhv_insight_event_to_json(bhv_sb_on(&_bl_hdr, &_bl_buf, 256), &e);
+    var t8, v8 = bhv_insight_event_from_json(&_bl_buf, n, &e2);
+    d = e2.depth;
+    ok = is_ok(t8) * 100 + (e2.self_belief_tag_len == 9) * 10 + _bl_near(d, f32_from(0.75), tol);
+    assert_eq(ok, 111, "an insight");
+    bhv_insight_event_drop(&e2);
+    bhv_insight_event_clone(&e2, &e);
+    bhv_insight_event_drop(&e);
+    d = e2.depth;
+    ok = memeq(e2.self_belief_tag, "self:warm", 9) + memeq(e2.world_belief_tag, "world:safe", 10);
+    assert_eq(ok + _bl_near(d, f32_from(0.75), tol), 3, "its clone outlives it");
+    bhv_insight_event_drop(&e2);
+    bhv_belief_system_default(&s);
+    assert_eq(bhv_belief_system_is_empty(&s) * 100 + s.capacity, 164, "the default: empty, room for 64");
+    return 0;
+}
+
+# Cyrius (plan §6.2): 6,000 feelings, doubts and decays on a system of eight: never more than eight beliefs or sixteen
+# memories each, convictions and depths in [0, 1], no two beliefs of one tag, the strongest sorted, and both models and
+# the understanding in their ranges.
+fn bounds(): i64 {
+    test_group("belief: a system's bounds over a long run");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var s: BhvBeliefSystem;
+    var m: BhvSelfModel;
+    var w: BhvWorldModel;
+    var ps: i64[8];
+    var t: BhvTime;
+    _bl_now(&t);
+    bhv_belief_system_new(&s, 8);
+    var seed = 14142;
+    var bad = 0;
+    var i = 0;
+    while (i < 6000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var x: f32 = _bhv_of_int(seed / 256 % 1001);
+        x = x / f32_from(1000.0);
+        var gap: f32 = _bhv_of_int(seed / 2048 % 1001);
+        gap = gap / f32_from(1000.0);
+        _bl_feel(&s, seed / 4096 % 12, x, seed / 128 % 2, "ann\0bob\0" + seed / 8192 % 2 * 4, gap);
+        if (i % 5 == 0) {
+            var d: *BhvBelief = _bhv_bs_belief(&s, 0);
+            bhv_belief_system_challenge(&s, d.tag, d.tag_len, "doubt", 5, &t);
+        }
+        if (i % 11 == 0) { bhv_belief_system_decay(&s, x); }
+        var n = bhv_belief_system_len(&s);
+        if (n > 8) { bad = bad + 1; }
+        var k = 0;
+        while (k < n) {
+            var b: *BhvBelief = _bhv_bs_belief(&s, k);
+            var c: f32 = b.conviction;
+            var v: f32 = b.valence;
+            var dp: f32 = b.suppression_depth;
+            if (c < zero || c > one || dp < zero || dp > one || v < -one || v > one) { bad = bad + 1; }
+            if (bhv_belief_source_count(b) > 16 || _bhv_bs_find(&s, b.tag, b.tag_len) != k) { bad = bad + 1; }
+            k = k + 1;
+        }
+        var ok, top = bhv_belief_system_strongest_beliefs(&s, 8, &ps);
+        if (is_ok(ok) == 0 || top != n) { bad = bad + 1; }
+        var last: f32 = one;
+        k = 0;
+        while (k < top) {
+            var p: *BhvBelief = _bhv_belief_at(ps[k], 0);
+            var pc: f32 = p.conviction;
+            if (pc > last) { bad = bad + 1; }
+            last = pc;
+            k = k + 1;
+        }
+        bhv_self_model_update_from_beliefs(&m, &s);
+        bhv_world_model_update_from_beliefs(&w, &s);
+        var coh: f32 = bhv_belief_system_coherence(&s);
+        var cl: f32 = bhv_self_model_self_clarity(&m);
+        var cosmic: f32 = bhv_cosmic_understanding(cl, &w, coh);
+        var tr: f32 = bhv_world_model_world_trust(&w);
+        if (coh < zero || coh > one || cosmic < zero || cosmic > one || tr < -one || tr > one) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "6,000 steps, none out of bounds");
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
+# Cyrius: each allocation failing in turn: the call says so, the system's JSON is what it was, and every block is given
+# back in the end.
+fn failures(): i64 {
+    test_group("belief: failed allocations");
+    var half: f32 = f32_from(0.5);
+    var t: BhvTime;
+    _bl_now(&t);
+    var s: BhvBeliefSystem;
+    var c: BhvBeliefSystem;
+    var x: BhvInsightEvent;
+    # The pool keeps its buffers: two made now, so the calls under test take no block for them.
+    var pool, slot = _bhv_scratch_take(4096);
+    var pool2, slot2 = _bhv_scratch_take(4096);
+    _bhv_scratch_give(pool2, slot2);
+    _bhv_scratch_give(pool, slot);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    bhv_belief_system_new(&s, 8);
+    var k = 0;
+    while (k < 8) {
+        var tg[8];
+        store8(&tg, 97 + k);
+        store8(&tg + 1, 0);
+        _bl_add(&s, k % 2, &tg, half, 1 + k * 3);
+        k = k + 1;
+    }
+    var n = _bl_json(&s);
+    var held = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    k = 1;
+    while (k <= 130) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_belief_system_clone(&c, &s);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            if (_bl_unchanged(&c, n) == 0) { bad = bad + 1; }
+            bhv_belief_system_drop(&c);
+        } else {
+            oom = oom + 1;
+        }
+        _bhv_alloc_fail_at(k, 1);
+        var r, v = bhv_belief_system_from_json(&_bl_buf, n, &c);
+        _bhv_alloc_disarm();
+        if (is_ok(r) == 1) {
+            if (_bl_unchanged(&c, n) == 0) { bad = bad + 1; }
+            bhv_belief_system_drop(&c);
+        } else {
+            oom = oom + 1;
+        }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(oom > 130, 1, "clone and from_json: the failures were reached");
+    assert_eq(bad, 0, "a whole copy or nothing kept");
+    oom = 0;
+    k = 1;
+    while (k <= 4) {
+        # A new belief in a full system; a memory that is no repeat; an insight's two tags.
+        _bhv_alloc_fail_at(k, 1);
+        if (_bl_add(&s, 0, "new", half, 1) != BHV_ERR_NONE) {
+            oom = oom + 1;
+            if (_bl_unchanged(&s, n) == 0) { bad = bad + 1; }
+        }
+        _bhv_alloc_disarm();
+        bhv_belief_system_drop(&s);
+        bhv_belief_system_from_json(&_bl_buf, n, &s);
+        _bhv_alloc_fail_at(k, 1);
+        if (bhv_belief_system_challenge(&s, "h", 1, "another memory", 14, &t) != BHV_ERR_NONE) {
+            oom = oom + 1;
+            if (_bl_unchanged(&s, n) == 0) { bad = bad + 1; }
+        }
+        _bhv_alloc_disarm();
+        bhv_belief_system_drop(&s);
+        bhv_belief_system_from_json(&_bl_buf, n, &s);
+        _bhv_alloc_fail_at(k, 1);
+        var q, hit = bhv_check_insight(&x, &s, half, half);
+        _bhv_alloc_disarm();
+        if (is_ok(q) == 1) { bhv_insight_event_drop(&x); } else { oom = oom + 1; }
+        k = k + 1;
+    }
+    assert_eq(oom * 10 + bad, 60, "a refused belief, memory or insight changes nothing");
+    _bhv_alloc_fail_at(1, 1);
+    _bl_add(&s, 1, "h", half, 40);
+    _bhv_alloc_disarm();
+    var b: *BhvBelief = _bl_get(&s, "h");
+    assert_eq(b.supporting_evidence, 62, "a repeated memory at the cap takes no block");
+    bhv_belief_system_drop(&s);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    one_belief();
+    a_system();
+    coherence();
+    the_self();
+    the_world();
+    understanding();
+    emotions();
+    suppressed();
+    stored();
+    bounds();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

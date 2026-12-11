@@ -1,0 +1,306 @@
+# belief_shared.cyr — the precision-free part of 2.1.0's belief.rs (M7 part 1): BeliefKind, EmotionCategory, what a
+# belief's tag says (a trait, the world's trust or meaning), what an emotion makes of it, and TraitCounts. Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5); the beliefs and the models are src/belief.cyr's.
+
+# Rust's BeliefKind (belief.rs:89, `#[non_exhaustive]`), in declaration order,
+# which is `BeliefKind::ALL`'s: 0 to BHV_BELIEF_KIND_COUNT - 1. Append-only.
+enum BhvBeliefKind {
+    BHV_BELIEF_KIND_SELF_BELIEF = 0;
+    BHV_BELIEF_KIND_WORLD_BELIEF = 1;
+    BHV_BELIEF_KIND_OTHER_BELIEF = 2;
+    BHV_BELIEF_KIND_UNIVERSAL_BELIEF = 3;
+}
+
+# The number of BeliefKind's variants.
+const BHV_BELIEF_KIND_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_belief_kind_names(): i64 {
+    return "SelfBelief\0WorldBelief\0OtherBelief\0UniversalBelief\0";
+}
+
+# Rust's Display of a BeliefKind (belief.rs:110) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_belief_kind_str(x): i64 {
+    return _bhv_name_at("self\0world\0other\0universal\0", BHV_BELIEF_KIND_COUNT, x);
+}
+
+# Appends Rust's `{}` of a BeliefKind to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_belief_kind_display(sb, x): i64 {
+    var s = bhv_belief_kind_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_belief_kind_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_belief_kind_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<BeliefKind>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_belief_kind_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT);
+}
+
+# Rust's EmotionCategory (belief.rs:940, `#[non_exhaustive]`), in declaration order: about how
+# events go for oneself, or about someone against a standard. Append-only.
+enum BhvEmotionCategory {
+    BHV_EMOTION_CATEGORY_PERSONAL = 0;
+    BHV_EMOTION_CATEGORY_SOCIAL = 1;
+}
+
+# The number of EmotionCategory's variants.
+const BHV_EMOTION_CATEGORY_COUNT = 2;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_emotion_category_names(): i64 {
+    return "Personal\0Social\0";
+}
+
+# Rust's Display of an EmotionCategory (belief.rs:947) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_emotion_category_str(x): i64 {
+    return _bhv_name_at("personal\0social\0", BHV_EMOTION_CATEGORY_COUNT, x);
+}
+
+# Appends Rust's `{}` of an EmotionCategory to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_category_display(sb, x): i64 {
+    var s = bhv_emotion_category_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_emotion_category_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_category_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_emotion_category_names(), BHV_EMOTION_CATEGORY_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EmotionCategory>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_emotion_category_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_emotion_category_names(), BHV_EMOTION_CATEGORY_COUNT);
+}
+
+# ── tags ──
+
+# The index, among the n words at cells, of the one that is the len bytes at p, an ASCII letter's case aside (Rust's
+# `eq_ignore_ascii_case`), or -1. A cell is sixteen bytes: a lowercase ASCII word of at most fifteen, then NULs; so the
+# text, lowercased into one, is compared two words at a time. A text that is longer or holds a NUL is none of them.
+#must_use
+fn _bhv_belief_word(cells, n, p, len): i64 {
+    var w: i64[2];
+    if (len > 15) { return 0 - 1; }
+    w[0] = 0;
+    w[1] = 0;
+    var i = 0;
+    while (i < len) {
+        var c = load8(p + i);
+        if (c == 0) { return 0 - 1; }
+        if (c >= 65 && c <= 90) { c = c + 32; }
+        store8(&w + i, c);
+        i = i + 1;
+    }
+    var a = w[0];
+    var b = w[1];
+    var k = 0;
+    while (k < n) {
+        if (load64(cells + k * 16) == a) {
+            if (load64(cells + k * 16 + 8) == b) { return k; }
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's private `trait_keyword(kind)` (belief.rs:1237) of every kind, in TraitKind's order, a cell each.
+#must_use
+fn _bhv_trait_keywords(): i64 {
+    return "formal\0\0\0\0\0\0\0\0\0\0humorous\0\0\0\0\0\0\0\0verbose\0\0\0\0\0\0\0\0\0direct\0\0\0\0\0\0\0\0\0\0warm\0\0\0\0\0\0\0\0\0\0\0\0empathetic\0\0\0\0\0\0patient\0\0\0\0\0\0\0\0\0confident\0\0\0\0\0\0\0creative\0\0\0\0\0\0\0\0brave\0\0\0\0\0\0\0\0\0\0\0curious\0\0\0\0\0\0\0\0\0skeptical\0\0\0\0\0\0\0autonomous\0\0\0\0\0\0pedagogical\0\0\0\0\0precise\0\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# The words of Rust's SELF_TAG_ALIASES (belief.rs:1201), a cell each.
+#must_use
+fn _bhv_self_aliases(): i64 {
+    return "capable\0\0\0\0\0\0\0\0\0flawed\0\0\0\0\0\0\0\0\0\0vulnerable\0\0\0\0\0\0blessed\0\0\0\0\0\0\0\0\0suffering\0\0\0\0\0\0\0unlucky\0\0\0\0\0\0\0\0\0appreciative\0\0\0\0";  #skip-lint
+}
+
+# Rust's private `tag_to_trait(tag)` (belief.rs:1218): the BHV_TRAIT_KIND_* that the n bytes at tag, "self:" before them
+# or not, are the keyword of, and 1 into *dir; or the one an emotion's own self tag stands for, and 1 or -1, what its
+# valence counts as there (SELF_TAG_ALIASES, belief.rs:1201). -1, *dir untouched, for any other tag.
+fn _bhv_belief_tag_trait(tag, n, dir): i64 {
+    var p = tag;
+    var len = n;
+    if (n >= 5 && _bhv_bytes_eq(tag, "self:", 5) == 1) {
+        p = tag + 5;
+        len = n - 5;
+    }
+    var k = _bhv_belief_word(_bhv_trait_keywords(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, p, len);
+    var d = 1;
+    if (k < 0) {
+        match _bhv_belief_word(_bhv_self_aliases(), 7, p, len) {
+            0 => { k = BHV_TRAIT_KIND_CONFIDENCE; }
+            1 => { k = BHV_TRAIT_KIND_CONFIDENCE; }
+            2 => { k = BHV_TRAIT_KIND_RISK_TOLERANCE; }
+            3 => { k = BHV_TRAIT_KIND_WARMTH; }
+            4 => { k = BHV_TRAIT_KIND_WARMTH; }
+            5 => {
+                k = BHV_TRAIT_KIND_SKEPTICISM;
+                d = 0 - 1;
+            }
+            6 => { k = BHV_TRAIT_KIND_EMPATHY; }
+            _ => { return 0 - 1; }
+        }
+    }
+    store64(dir, d);
+    return k;
+}
+
+# Rust's TRUST_KEYWORDS (belief.rs:604), 25 words, a cell each.
+#must_use
+fn _bhv_trust_keywords(): i64 {
+    return "trust\0\0\0\0\0\0\0\0\0\0\0trusted\0\0\0\0\0\0\0\0\0trusting\0\0\0\0\0\0\0\0distrust\0\0\0\0\0\0\0\0safe\0\0\0\0\0\0\0\0\0\0\0\0unsafe\0\0\0\0\0\0\0\0\0\0safety\0\0\0\0\0\0\0\0\0\0danger\0\0\0\0\0\0\0\0\0\0dangerous\0\0\0\0\0\0\0threat\0\0\0\0\0\0\0\0\0\0threatening\0\0\0\0\0hostile\0\0\0\0\0\0\0\0\0benevolent\0\0\0\0\0\0malevolent\0\0\0\0\0\0survivable\0\0\0\0\0\0trustworthy\0\0\0\0\0untrustworthy\0\0\0reliable\0\0\0\0\0\0\0\0unreliable\0\0\0\0\0\0secure\0\0\0\0\0\0\0\0\0\0insecure\0\0\0\0\0\0\0\0betrayal\0\0\0\0\0\0\0\0betrayed\0\0\0\0\0\0\0\0loyal\0\0\0\0\0\0\0\0\0\0\0disloyal\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# Rust's MEANING_KEYWORDS (belief.rs:638), 21 words, a cell each.
+#must_use
+fn _bhv_meaning_keywords(): i64 {
+    return "meaning\0\0\0\0\0\0\0\0\0meaningful\0\0\0\0\0\0meaningless\0\0\0\0\0purpose\0\0\0\0\0\0\0\0\0purposeful\0\0\0\0\0\0purposeless\0\0\0\0\0promising\0\0\0\0\0\0\0disappointing\0\0\0random\0\0\0\0\0\0\0\0\0\0chaos\0\0\0\0\0\0\0\0\0\0\0chaotic\0\0\0\0\0\0\0\0\0order\0\0\0\0\0\0\0\0\0\0\0ordered\0\0\0\0\0\0\0\0\0orderly\0\0\0\0\0\0\0\0\0just\0\0\0\0\0\0\0\0\0\0\0\0unjust\0\0\0\0\0\0\0\0\0\0justice\0\0\0\0\0\0\0\0\0injustice\0\0\0\0\0\0\0fair\0\0\0\0\0\0\0\0\0\0\0\0unfair\0\0\0\0\0\0\0\0\0\0absurd\0\0\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# Rust's private `tag_matches_keywords(tag, keywords)` (belief.rs:666): whether what follows the last colon of the n
+# bytes at tag is one of the count words, an ASCII letter's case aside. 1 or 0.
+#must_use
+fn _bhv_belief_tag_in(tag, n, words, count): i64 {
+    var at = n;
+    while (at > 0 && load8(tag + at - 1) != 58) { at = at - 1; }
+    if (_bhv_belief_word(words, count, tag + at, n - at) >= 0) { return 1; }
+    return 0;
+}
+
+# 1 when the len bytes at p hold the C string w, else 0.
+#must_use
+fn _bhv_belief_holds(p, len, w): i64 {
+    var m = strlen(w);
+    var i = 0;
+    while (i + m <= len) {
+        if (_bhv_bytes_eq(p + i, w, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── emotions ──
+
+# Rust's `classify_emotion(emotion)` (belief.rs:955) of a BHV_APPRAISED_EMOTION_*: a BHV_EMOTION_CATEGORY_*, or -1 for
+# no member.
+#must_use
+fn bhv_classify_emotion(emotion): i64 {
+    if (emotion < 0 || emotion >= BHV_APPRAISED_EMOTION_COUNT) { return 0 - 1; }
+    if (emotion <= BHV_APPRAISED_EMOTION_DISAPPOINTMENT) { return BHV_EMOTION_CATEGORY_PERSONAL; }
+    return BHV_EMOTION_CATEGORY_SOCIAL;
+}
+
+# Rust's `emotion_to_belief_kind(emotion, is_self)` (belief.rs:978): the BHV_BELIEF_KIND_* an appraised emotion makes,
+# is_self 1 when the agent itself caused what it feels, else 0; -1 for no member.
+#must_use
+fn bhv_emotion_to_belief_kind(emotion, is_self): i64 {
+    match emotion {
+        BHV_APPRAISED_EMOTION_HOPE => { return BHV_BELIEF_KIND_WORLD_BELIEF; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return BHV_BELIEF_KIND_WORLD_BELIEF; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return BHV_BELIEF_KIND_SELF_BELIEF; }
+        BHV_APPRAISED_EMOTION_SHAME => { return BHV_BELIEF_KIND_SELF_BELIEF; }
+        _ => { }
+    }
+    if (emotion < 0 || emotion >= BHV_APPRAISED_EMOTION_COUNT) { return 0 - 1; }
+    if (emotion > BHV_APPRAISED_EMOTION_SHAME) { return BHV_BELIEF_KIND_OTHER_BELIEF; }
+    if (is_self == 1) { return BHV_BELIEF_KIND_SELF_BELIEF; }
+    return BHV_BELIEF_KIND_WORLD_BELIEF;
+}
+
+# The word an appraised emotion's tag ends in (belief.rs:1030), a C string; 0 for no member.
+#must_use
+fn _bhv_emotion_belief_word(emotion, is_self): i64 {
+    var own = "blessed\0suffering\0promising\0vulnerable\0survivable\0unlucky\0capable\0flawed\0admirable\0blameworthy\0trustworthy\0harmful\0";  #skip-lint
+    var not = "benevolent\0hostile\0promising\0dangerous\0survivable\0disappointing\0capable\0flawed\0admirable\0blameworthy\0generous\0harmful\0";  #skip-lint
+    if (is_self == 1) { return _bhv_name_at(own, BHV_APPRAISED_EMOTION_COUNT, emotion); }
+    return _bhv_name_at(not, BHV_APPRAISED_EMOTION_COUNT, emotion);
+}
+
+# Appends Rust's `emotion_to_belief_tag(emotion, is_self, agent_tag)` (belief.rs:1025) to builder sb: `self:capable`,
+# `world:hostile` or `other:alice:trustworthy`, the agent the n bytes at agent read lossily, `unknown` for a null agent
+# (None). Returns the whole length; -1, writing nothing, for no member.
+fn bhv_emotion_to_belief_tag(sb, emotion, is_self, agent, n): i64 {
+    var kind = bhv_emotion_to_belief_kind(emotion, is_self);
+    if (kind < 0) { return 0 - 1; }
+    var w = bhv_belief_kind_display(sb, kind);
+    w = w + _bhv_sb_byte(sb, 58);
+    if (kind == BHV_BELIEF_KIND_OTHER_BELIEF) {
+        if (agent == 0) {
+            w = w + _bhv_sb_fit(sb, "unknown", 7);
+        } else {
+            w = w + _bhv_sb_lossy(sb, agent, n);
+        }
+        w = w + _bhv_sb_byte(sb, 58);
+    }
+    return w + _bhv_sb_cstr(sb, _bhv_emotion_belief_word(emotion, is_self));
+}
+
+# Rust's private `emotion_valence(emotion)` (belief.rs:1063) as an integer: 1 for a good emotion, -1 for a bad one.
+#must_use
+fn _bhv_emotion_belief_sign(emotion): i64 {
+    match emotion {
+        BHV_APPRAISED_EMOTION_JOY => { return 1; }
+        BHV_APPRAISED_EMOTION_HOPE => { return 1; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return 1; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return 1; }
+        BHV_APPRAISED_EMOTION_ADMIRATION => { return 1; }
+        BHV_APPRAISED_EMOTION_GRATITUDE => { return 1; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# ── fields ──
+
+# Belief's fields' names in Rust's order, NUL-separated: the JSON's. Here because one line of a tier module may not be
+# this long.
+#must_use
+fn _bhv_belief_names(): i64 {
+    return "kind\0tag\0valence\0conviction\0supporting_evidence\0contradicting_evidence\0source_memories\0formed_at\0last_updated\0suppression_depth\0";  #skip-lint
+}
+
+# Fifteen u32 counts, one for each trait, in TraitKind's order: `[u32; TraitKind::COUNT]`.
+struct BhvTraitCounts {
+    formality: i64;
+    humor: i64;
+    verbosity: i64;
+    directness: i64;
+    warmth: i64;
+    empathy: i64;
+    patience: i64;
+    confidence: i64;
+    creativity: i64;
+    risk_tolerance: i64;
+    curiosity: i64;
+    skepticism: i64;
+    autonomy: i64;
+    pedagogy: i64;
+    precision: i64;
+}

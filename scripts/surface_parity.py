@@ -45,7 +45,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment"]
+          "environment", "belief"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -151,6 +151,13 @@ TYPES = {
     "Environment": ("BhvEnvironment", "environment"),
     "EnvironmentalEffect": ("BhvEnvironmentalEffect", "environmental_effect"),
     "PersonalitySensitivity": (None, "personality_sensitivity"),
+    "BeliefKind": ("BhvBeliefKind", "belief_kind"),
+    "EmotionCategory": ("BhvEmotionCategory", "emotion_category"),
+    "Belief": ("BhvBelief", "belief"),
+    "BeliefSystem": ("BhvBeliefSystem", "belief_system"),
+    "SelfModel": ("BhvSelfModel", "self_model"),
+    "WorldModel": ("BhvWorldModel", "world_model"),
+    "InsightEvent": ("BhvInsightEvent", "insight_event"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -179,6 +186,8 @@ VARIANT = {
     "FlowPhase": "BHV_FLOW_PHASE_",
     "SalienceLevel": "BHV_SALIENCE_LEVEL_",
     "WeatherCondition": "BHV_WEATHER_CONDITION_",
+    "BeliefKind": "BHV_BELIEF_KIND_",
+    "EmotionCategory": "BHV_EMOTION_CATEGORY_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -240,6 +249,7 @@ MAPPED = {
     ("reasoning", "ALL"): ["const BHV_REASONING_STRATEGY_COUNT"],
     ("eq", "ALL"): ["const BHV_EQ_BRANCH_COUNT"],
     ("circadian", "ALL"): ["const BHV_CHRONOTYPE_COUNT"],
+    ("belief", "ALL"): ["const BHV_BELIEF_KIND_COUNT"],
     # environment.rs's three `impl Default`s, the private PersonalitySensitivity's among them: four zeros for no profile.
     ("environment", "Default"): ["fn bhv_environment_default", "fn bhv_environmental_effect_default",
                                  "fn _bhv_env_sensitivity"],
@@ -285,6 +295,7 @@ MAPPED = {
     # The stores' `From`s of their raw forms: their readers' `capacity.max(1)` and truncation.
     ("actr", "From"): ["fn bhv_activation_store_from_json", "fn _bhv_actr_max_links"],
     ("preference", "From"): ["fn bhv_preference_store_from_json"],
+    ("belief", "From"): ["fn bhv_belief_system_from_json"],
     ("mood/memory", "DEFAULT_MEMORY_CAPACITY"): ["const BHV_MOOD_MEMORY_DEFAULT_MEMORY_CAPACITY"],
     # A private (valence, arousal) pair, trait_mood_modifier's result: the port's two tables hold every arm's.
     ("mood/baseline", "TraitMoodModifier"): ["var _bhv_trait_mood_v", "var _bhv_trait_mood_a"],
@@ -311,6 +322,7 @@ NOT_CARRIED = {
     ("mood/memory", "EmotionalMemoryBankRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("environment", "apply_environment"): "ADR 009 row 29 (D15): deprecated in 2.1.0; environment_adjusted is ported",
     ("actr", "ActivationStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("belief", "BeliefSystemRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("preference", "PreferenceStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",

@@ -25508,6 +25508,1737 @@ fn bhv_environment_adjusted(energy: *BhvEnergyState, stress: *BhvStressState, mo
     return 0;
 }
 
+# --- belief_shared.cyr ---
+
+# belief_shared.cyr — the precision-free part of 2.1.0's belief.rs (M7 part 1): BeliefKind, EmotionCategory, what a
+# belief's tag says (a trait, the world's trust or meaning), what an emotion makes of it, and TraitCounts. Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5); the beliefs and the models are src/belief.cyr's.
+
+# Rust's BeliefKind (belief.rs:89, `#[non_exhaustive]`), in declaration order,
+# which is `BeliefKind::ALL`'s: 0 to BHV_BELIEF_KIND_COUNT - 1. Append-only.
+enum BhvBeliefKind {
+    BHV_BELIEF_KIND_SELF_BELIEF = 0;
+    BHV_BELIEF_KIND_WORLD_BELIEF = 1;
+    BHV_BELIEF_KIND_OTHER_BELIEF = 2;
+    BHV_BELIEF_KIND_UNIVERSAL_BELIEF = 3;
+}
+
+# The number of BeliefKind's variants.
+const BHV_BELIEF_KIND_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_belief_kind_names(): i64 {
+    return "SelfBelief\0WorldBelief\0OtherBelief\0UniversalBelief\0";
+}
+
+# Rust's Display of a BeliefKind (belief.rs:110) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_belief_kind_str(x): i64 {
+    return _bhv_name_at("self\0world\0other\0universal\0", BHV_BELIEF_KIND_COUNT, x);
+}
+
+# Appends Rust's `{}` of a BeliefKind to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_belief_kind_display(sb, x): i64 {
+    var s = bhv_belief_kind_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_belief_kind_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_belief_kind_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<BeliefKind>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_belief_kind_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT);
+}
+
+# Rust's EmotionCategory (belief.rs:940, `#[non_exhaustive]`), in declaration order: about how
+# events go for oneself, or about someone against a standard. Append-only.
+enum BhvEmotionCategory {
+    BHV_EMOTION_CATEGORY_PERSONAL = 0;
+    BHV_EMOTION_CATEGORY_SOCIAL = 1;
+}
+
+# The number of EmotionCategory's variants.
+const BHV_EMOTION_CATEGORY_COUNT = 2;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_emotion_category_names(): i64 {
+    return "Personal\0Social\0";
+}
+
+# Rust's Display of an EmotionCategory (belief.rs:947) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_emotion_category_str(x): i64 {
+    return _bhv_name_at("personal\0social\0", BHV_EMOTION_CATEGORY_COUNT, x);
+}
+
+# Appends Rust's `{}` of an EmotionCategory to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_category_display(sb, x): i64 {
+    var s = bhv_emotion_category_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_emotion_category_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_emotion_category_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_emotion_category_names(), BHV_EMOTION_CATEGORY_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<EmotionCategory>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_emotion_category_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_emotion_category_names(), BHV_EMOTION_CATEGORY_COUNT);
+}
+
+# ── tags ──
+
+# The index, among the n words at cells, of the one that is the len bytes at p, an ASCII letter's case aside (Rust's
+# `eq_ignore_ascii_case`), or -1. A cell is sixteen bytes: a lowercase ASCII word of at most fifteen, then NULs; so the
+# text, lowercased into one, is compared two words at a time. A text that is longer or holds a NUL is none of them.
+#must_use
+fn _bhv_belief_word(cells, n, p, len): i64 {
+    var w: i64[2];
+    if (len > 15) { return 0 - 1; }
+    w[0] = 0;
+    w[1] = 0;
+    var i = 0;
+    while (i < len) {
+        var c = load8(p + i);
+        if (c == 0) { return 0 - 1; }
+        if (c >= 65 && c <= 90) { c = c + 32; }
+        store8(&w + i, c);
+        i = i + 1;
+    }
+    var a = w[0];
+    var b = w[1];
+    var k = 0;
+    while (k < n) {
+        if (load64(cells + k * 16) == a) {
+            if (load64(cells + k * 16 + 8) == b) { return k; }
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's private `trait_keyword(kind)` (belief.rs:1237) of every kind, in TraitKind's order, a cell each.
+#must_use
+fn _bhv_trait_keywords(): i64 {
+    return "formal\0\0\0\0\0\0\0\0\0\0humorous\0\0\0\0\0\0\0\0verbose\0\0\0\0\0\0\0\0\0direct\0\0\0\0\0\0\0\0\0\0warm\0\0\0\0\0\0\0\0\0\0\0\0empathetic\0\0\0\0\0\0patient\0\0\0\0\0\0\0\0\0confident\0\0\0\0\0\0\0creative\0\0\0\0\0\0\0\0brave\0\0\0\0\0\0\0\0\0\0\0curious\0\0\0\0\0\0\0\0\0skeptical\0\0\0\0\0\0\0autonomous\0\0\0\0\0\0pedagogical\0\0\0\0\0precise\0\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# The words of Rust's SELF_TAG_ALIASES (belief.rs:1201), a cell each.
+#must_use
+fn _bhv_self_aliases(): i64 {
+    return "capable\0\0\0\0\0\0\0\0\0flawed\0\0\0\0\0\0\0\0\0\0vulnerable\0\0\0\0\0\0blessed\0\0\0\0\0\0\0\0\0suffering\0\0\0\0\0\0\0unlucky\0\0\0\0\0\0\0\0\0appreciative\0\0\0\0";  #skip-lint
+}
+
+# Rust's private `tag_to_trait(tag)` (belief.rs:1218): the BHV_TRAIT_KIND_* that the n bytes at tag, "self:" before them
+# or not, are the keyword of, and 1 into *dir; or the one an emotion's own self tag stands for, and 1 or -1, what its
+# valence counts as there (SELF_TAG_ALIASES, belief.rs:1201). -1, *dir untouched, for any other tag.
+fn _bhv_belief_tag_trait(tag, n, dir): i64 {
+    var p = tag;
+    var len = n;
+    if (n >= 5 && _bhv_bytes_eq(tag, "self:", 5) == 1) {
+        p = tag + 5;
+        len = n - 5;
+    }
+    var k = _bhv_belief_word(_bhv_trait_keywords(), BHV_TRAITS_KIND_TRAIT_KIND_COUNT, p, len);
+    var d = 1;
+    if (k < 0) {
+        match _bhv_belief_word(_bhv_self_aliases(), 7, p, len) {
+            0 => { k = BHV_TRAIT_KIND_CONFIDENCE; }
+            1 => { k = BHV_TRAIT_KIND_CONFIDENCE; }
+            2 => { k = BHV_TRAIT_KIND_RISK_TOLERANCE; }
+            3 => { k = BHV_TRAIT_KIND_WARMTH; }
+            4 => { k = BHV_TRAIT_KIND_WARMTH; }
+            5 => {
+                k = BHV_TRAIT_KIND_SKEPTICISM;
+                d = 0 - 1;
+            }
+            6 => { k = BHV_TRAIT_KIND_EMPATHY; }
+            _ => { return 0 - 1; }
+        }
+    }
+    store64(dir, d);
+    return k;
+}
+
+# Rust's TRUST_KEYWORDS (belief.rs:604), 25 words, a cell each.
+#must_use
+fn _bhv_trust_keywords(): i64 {
+    return "trust\0\0\0\0\0\0\0\0\0\0\0trusted\0\0\0\0\0\0\0\0\0trusting\0\0\0\0\0\0\0\0distrust\0\0\0\0\0\0\0\0safe\0\0\0\0\0\0\0\0\0\0\0\0unsafe\0\0\0\0\0\0\0\0\0\0safety\0\0\0\0\0\0\0\0\0\0danger\0\0\0\0\0\0\0\0\0\0dangerous\0\0\0\0\0\0\0threat\0\0\0\0\0\0\0\0\0\0threatening\0\0\0\0\0hostile\0\0\0\0\0\0\0\0\0benevolent\0\0\0\0\0\0malevolent\0\0\0\0\0\0survivable\0\0\0\0\0\0trustworthy\0\0\0\0\0untrustworthy\0\0\0reliable\0\0\0\0\0\0\0\0unreliable\0\0\0\0\0\0secure\0\0\0\0\0\0\0\0\0\0insecure\0\0\0\0\0\0\0\0betrayal\0\0\0\0\0\0\0\0betrayed\0\0\0\0\0\0\0\0loyal\0\0\0\0\0\0\0\0\0\0\0disloyal\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# Rust's MEANING_KEYWORDS (belief.rs:638), 21 words, a cell each.
+#must_use
+fn _bhv_meaning_keywords(): i64 {
+    return "meaning\0\0\0\0\0\0\0\0\0meaningful\0\0\0\0\0\0meaningless\0\0\0\0\0purpose\0\0\0\0\0\0\0\0\0purposeful\0\0\0\0\0\0purposeless\0\0\0\0\0promising\0\0\0\0\0\0\0disappointing\0\0\0random\0\0\0\0\0\0\0\0\0\0chaos\0\0\0\0\0\0\0\0\0\0\0chaotic\0\0\0\0\0\0\0\0\0order\0\0\0\0\0\0\0\0\0\0\0ordered\0\0\0\0\0\0\0\0\0orderly\0\0\0\0\0\0\0\0\0just\0\0\0\0\0\0\0\0\0\0\0\0unjust\0\0\0\0\0\0\0\0\0\0justice\0\0\0\0\0\0\0\0\0injustice\0\0\0\0\0\0\0fair\0\0\0\0\0\0\0\0\0\0\0\0unfair\0\0\0\0\0\0\0\0\0\0absurd\0\0\0\0\0\0\0\0\0\0";  #skip-lint
+}
+
+# Rust's private `tag_matches_keywords(tag, keywords)` (belief.rs:666): whether what follows the last colon of the n
+# bytes at tag is one of the count words, an ASCII letter's case aside. 1 or 0.
+#must_use
+fn _bhv_belief_tag_in(tag, n, words, count): i64 {
+    var at = n;
+    while (at > 0 && load8(tag + at - 1) != 58) { at = at - 1; }
+    if (_bhv_belief_word(words, count, tag + at, n - at) >= 0) { return 1; }
+    return 0;
+}
+
+# 1 when the len bytes at p hold the C string w, else 0.
+#must_use
+fn _bhv_belief_holds(p, len, w): i64 {
+    var m = strlen(w);
+    var i = 0;
+    while (i + m <= len) {
+        if (_bhv_bytes_eq(p + i, w, m) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── emotions ──
+
+# Rust's `classify_emotion(emotion)` (belief.rs:955) of a BHV_APPRAISED_EMOTION_*: a BHV_EMOTION_CATEGORY_*, or -1 for
+# no member.
+#must_use
+fn bhv_classify_emotion(emotion): i64 {
+    if (emotion < 0 || emotion >= BHV_APPRAISED_EMOTION_COUNT) { return 0 - 1; }
+    if (emotion <= BHV_APPRAISED_EMOTION_DISAPPOINTMENT) { return BHV_EMOTION_CATEGORY_PERSONAL; }
+    return BHV_EMOTION_CATEGORY_SOCIAL;
+}
+
+# Rust's `emotion_to_belief_kind(emotion, is_self)` (belief.rs:978): the BHV_BELIEF_KIND_* an appraised emotion makes,
+# is_self 1 when the agent itself caused what it feels, else 0; -1 for no member.
+#must_use
+fn bhv_emotion_to_belief_kind(emotion, is_self): i64 {
+    match emotion {
+        BHV_APPRAISED_EMOTION_HOPE => { return BHV_BELIEF_KIND_WORLD_BELIEF; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return BHV_BELIEF_KIND_WORLD_BELIEF; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return BHV_BELIEF_KIND_SELF_BELIEF; }
+        BHV_APPRAISED_EMOTION_SHAME => { return BHV_BELIEF_KIND_SELF_BELIEF; }
+        _ => { }
+    }
+    if (emotion < 0 || emotion >= BHV_APPRAISED_EMOTION_COUNT) { return 0 - 1; }
+    if (emotion > BHV_APPRAISED_EMOTION_SHAME) { return BHV_BELIEF_KIND_OTHER_BELIEF; }
+    if (is_self == 1) { return BHV_BELIEF_KIND_SELF_BELIEF; }
+    return BHV_BELIEF_KIND_WORLD_BELIEF;
+}
+
+# The word an appraised emotion's tag ends in (belief.rs:1030), a C string; 0 for no member.
+#must_use
+fn _bhv_emotion_belief_word(emotion, is_self): i64 {
+    var own = "blessed\0suffering\0promising\0vulnerable\0survivable\0unlucky\0capable\0flawed\0admirable\0blameworthy\0trustworthy\0harmful\0";  #skip-lint
+    var not = "benevolent\0hostile\0promising\0dangerous\0survivable\0disappointing\0capable\0flawed\0admirable\0blameworthy\0generous\0harmful\0";  #skip-lint
+    if (is_self == 1) { return _bhv_name_at(own, BHV_APPRAISED_EMOTION_COUNT, emotion); }
+    return _bhv_name_at(not, BHV_APPRAISED_EMOTION_COUNT, emotion);
+}
+
+# Appends Rust's `emotion_to_belief_tag(emotion, is_self, agent_tag)` (belief.rs:1025) to builder sb: `self:capable`,
+# `world:hostile` or `other:alice:trustworthy`, the agent the n bytes at agent read lossily, `unknown` for a null agent
+# (None). Returns the whole length; -1, writing nothing, for no member.
+fn bhv_emotion_to_belief_tag(sb, emotion, is_self, agent, n): i64 {
+    var kind = bhv_emotion_to_belief_kind(emotion, is_self);
+    if (kind < 0) { return 0 - 1; }
+    var w = bhv_belief_kind_display(sb, kind);
+    w = w + _bhv_sb_byte(sb, 58);
+    if (kind == BHV_BELIEF_KIND_OTHER_BELIEF) {
+        if (agent == 0) {
+            w = w + _bhv_sb_fit(sb, "unknown", 7);
+        } else {
+            w = w + _bhv_sb_lossy(sb, agent, n);
+        }
+        w = w + _bhv_sb_byte(sb, 58);
+    }
+    return w + _bhv_sb_cstr(sb, _bhv_emotion_belief_word(emotion, is_self));
+}
+
+# Rust's private `emotion_valence(emotion)` (belief.rs:1063) as an integer: 1 for a good emotion, -1 for a bad one.
+#must_use
+fn _bhv_emotion_belief_sign(emotion): i64 {
+    match emotion {
+        BHV_APPRAISED_EMOTION_JOY => { return 1; }
+        BHV_APPRAISED_EMOTION_HOPE => { return 1; }
+        BHV_APPRAISED_EMOTION_RELIEF => { return 1; }
+        BHV_APPRAISED_EMOTION_PRIDE => { return 1; }
+        BHV_APPRAISED_EMOTION_ADMIRATION => { return 1; }
+        BHV_APPRAISED_EMOTION_GRATITUDE => { return 1; }
+        _ => { return 0 - 1; }
+    }
+    return 0 - 1;
+}
+
+# ── fields ──
+
+# Belief's fields' names in Rust's order, NUL-separated: the JSON's. Here because one line of a tier module may not be
+# this long.
+#must_use
+fn _bhv_belief_names(): i64 {
+    return "kind\0tag\0valence\0conviction\0supporting_evidence\0contradicting_evidence\0source_memories\0formed_at\0last_updated\0suppression_depth\0";  #skip-lint
+}
+
+# Fifteen u32 counts, one for each trait, in TraitKind's order: `[u32; TraitKind::COUNT]`.
+struct BhvTraitCounts {
+    formality: i64;
+    humor: i64;
+    verbosity: i64;
+    directness: i64;
+    warmth: i64;
+    empathy: i64;
+    patience: i64;
+    confidence: i64;
+    creativity: i64;
+    risk_tolerance: i64;
+    curiosity: i64;
+    skepticism: i64;
+    autonomy: i64;
+    pedagogy: i64;
+    precision: i64;
+}
+
+# --- belief.cyr ---
+
+# belief.cyr — 2.1.0's belief.rs (M7 part 1): what an agent comes to believe. What it feels again and again settles
+# into beliefs about itself, about the world and about others (Beck, Piaget); those about itself add up to a self it
+# has found rather than been given, those about the world to how safe and how meaningful it is, and where the two agree
+# there is insight. The f32 tier's module; scripts/gen_f64.py writes the f64 twin. The kinds, and what a tag or an
+# emotion says, are src/belief_shared.cyr's.
+#
+# Tags: `self:confident`, `world:hostile`, `other:alice:trustworthy`. Evidence's share of the whole, ages and the share
+# of contradicting pairs are computed at binary64 in both tiers, as 2.1.0 does (ADR 012).
+
+# Rust's Belief (belief.rs:123): its BHV_BELIEF_KIND_*, its tag (UTF-8, the belief's own block), how often it was borne
+# out and contradicted (u32s), the tags of the memories behind it, oldest first (BhvTextRef records, each text the
+# belief's own), when it formed and when it last changed; whether it is a good thing (-1 to 1), how sure the agent is
+# (0 to 1), and how deep it is buried (0 known to 1 denied).
+struct BhvBelief {
+    kind: i64;
+    tag: i64;
+    tag_len: i64;
+    supporting_evidence: i64;
+    contradicting_evidence: i64;
+    source_memories: BhvArray;
+    formed_at: BhvTime;
+    last_updated: BhvTime;
+    valence: f32;
+    conviction: f32;
+    suppression_depth: f32;
+}
+
+# Rust's BeliefSystem (belief.rs:224): the beliefs (BhvBelief records) and how many it holds (a usize's word; ADR 009
+# row 39).
+struct BhvBeliefSystem {
+    beliefs: BhvArray;
+    capacity: i64;
+}
+
+# Fifteen numbers, one for each trait, in TraitKind's order: `[f32; TraitKind::COUNT]`.
+struct BhvTraitSignals {
+    formality: f32;
+    humor: f32;
+    verbosity: f32;
+    directness: f32;
+    warmth: f32;
+    empathy: f32;
+    patience: f32;
+    confidence: f32;
+    creativity: f32;
+    risk_tolerance: f32;
+    curiosity: f32;
+    skepticism: f32;
+    autonomy: f32;
+    pedagogy: f32;
+    precision: f32;
+}
+
+# Rust's SelfModel (belief.rs:452): how the agent sees itself in each trait, and from how many beliefs.
+struct BhvSelfModel {
+    perceived_traits: BhvTraitSignals;
+    evidence_counts: BhvTraitCounts;
+}
+
+# Rust's WorldModel (belief.rs:577): how safe and how meaningful the world seems (-1 to 1), and the conviction behind
+# each. Four floats in this order, which the JSON codecs read as an array.
+struct BhvWorldModel {
+    trust_signal: f32;
+    meaning_signal: f32;
+    trust_evidence: f32;
+    meaning_evidence: f32;
+}
+
+# Rust's InsightEvent (belief.rs:764): the tags of a belief about the self and one about the world that answer each
+# other (the event's own blocks), and how deep it goes.
+struct BhvInsightEvent {
+    self_belief_tag: i64;
+    self_belief_tag_len: i64;
+    world_belief_tag: i64;
+    world_belief_tag_len: i64;
+    depth: f32;
+}
+
+# ── Belief ──
+
+# Rust's `Belief { kind, tag, valence, conviction, .. }` into *out, the tag the n bytes at tag read lossily, with no
+# evidence and no memory yet, formed and last changed at *now, not suppressed. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY
+# with *out untouched.
+fn bhv_belief_new(out: *BhvBelief, kind, tag, n, valence: f32, conviction: f32, now: *BhvTime): i64 {
+    var nl[8];
+    var q = _bhv_own_text(tag, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.kind = kind;
+    out.tag = q;
+    out.tag_len = load64(&nl);
+    out.supporting_evidence = 0;
+    out.contradicting_evidence = 0;
+    _bhv_arr_init(_bhv_belief_source_memories_at(out), sizeof(BhvTextRef));
+    _bhv_copy_words(_bhv_belief_formed_at_at(out), now, sizeof(BhvTime));
+    _bhv_copy_words(_bhv_belief_last_updated_at(out), now, sizeof(BhvTime));
+    out.valence = valence;
+    out.conviction = conviction;
+    out.suppression_depth = f32_from(0.0);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `b.source_memories.len()`.
+#must_use
+fn bhv_belief_source_count(b: *BhvBelief): i64 {
+    var a: *BhvArray = _bhv_belief_source_memories_at(b);
+    return a.len;
+}
+
+# Rust's `&b.source_memories[i]`, the oldest first: its address (0 ≤ i < the count), or 0 for any other i. Valid until
+# the belief next changes.
+#must_use
+fn bhv_belief_source(b: *BhvBelief, i): *BhvTextRef {
+    var a: *BhvArray = _bhv_belief_source_memories_at(b);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_text_ref_at(a.data, i);
+}
+
+# Gives back a belief's tag and memories. Returns 0.
+fn bhv_belief_drop(b: *BhvBelief): i64 {
+    var a: *BhvArray = _bhv_belief_source_memories_at(b);
+    var k = 0;
+    while (k < a.len) {
+        var r: *BhvTextRef = _bhv_text_ref_at(a.data, k);
+        _bhv_own_free(r.text);
+        k = k + 1;
+    }
+    _bhv_arr_drop(a);
+    _bhv_own_free(b.tag);
+    b.tag = &_bhv_empty_text;
+    b.tag_len = 0;
+    return 0;
+}
+
+# Appends a copy of the n bytes at p, read lossily, to a belief's memories, whatever their number. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the belief unchanged.
+fn _bhv_belief_source_push(b: *BhvBelief, p, n): i64 {
+    var a: *BhvArray = _bhv_belief_source_memories_at(b);
+    var nl[8];
+    var r: BhvTextRef;
+    r.text = _bhv_own_text(p, n, &nl);
+    if (r.text == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    r.len = load64(&nl);
+    if (_bhv_arr_push(a, &r) != BHV_ERR_NONE) {
+        _bhv_own_free(r.text);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's private `b.add_source_memory(tag)` (belief.rs:204): the newest memory, the oldest given up once there are 16
+# (a document can hold more: their number then stays). A memory that is the oldest one's own text moves instead, with no
+# memory taken. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the belief unchanged.
+fn _bhv_belief_remember(b: *BhvBelief, p, n): i64 {
+    var a: *BhvArray = _bhv_belief_source_memories_at(b);
+    if (a.len < BHV_BELIEF_MAX_SOURCE_MEMORIES) { return _bhv_belief_source_push(b, p, n); }
+    var old: *BhvTextRef = _bhv_text_ref_at(a.data, 0);
+    var text = old.text;
+    var len = old.len;
+    if (_bhv_own_match(p, n, _bhv_utf8_ok(p, n), text, len) == 0) {
+        var nl[8];
+        var q = _bhv_own_text(p, n, &nl);
+        if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+        _bhv_own_free(text);
+        text = q;
+        len = load64(&nl);
+    }
+    _bhv_copy_words(a.data, a.data + a.stride, (a.len - 1) * a.stride);
+    var last: *BhvTextRef = _bhv_text_ref_at(a.data, a.len - 1);
+    last.text = text;
+    last.len = len;
+    return BHV_ERR_NONE;
+}
+
+# Rust's derived `b.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_belief_clone(out: *BhvBelief, b: *BhvBelief): i64 {
+    var c: BhvBelief;
+    var v: f32 = b.valence;
+    var s: f32 = b.conviction;
+    var d: f32 = b.suppression_depth;
+    if (bhv_belief_new(&c, b.kind, b.tag, b.tag_len, v, s, _bhv_belief_formed_at_at(b)) != BHV_ERR_NONE) {
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    c.supporting_evidence = b.supporting_evidence;
+    c.contradicting_evidence = b.contradicting_evidence;
+    c.suppression_depth = d;
+    _bhv_copy_words(_bhv_belief_last_updated_at(&c), _bhv_belief_last_updated_at(b), sizeof(BhvTime));
+    var k = 0;
+    while (k < bhv_belief_source_count(b)) {
+        var r: *BhvTextRef = bhv_belief_source(b, k);
+        if (_bhv_belief_source_push(&c, r.text, r.len) != BHV_ERR_NONE) {
+            bhv_belief_drop(&c);
+            return BHV_ERR_OUT_OF_MEMORY;
+        }
+        k = k + 1;
+    }
+    _bhv_copy_bytes(out, &c, sizeof(BhvBelief));
+    return BHV_ERR_NONE;
+}
+
+# A u32 one more, held at its most.
+#must_use
+fn _bhv_belief_more(n): i64 {
+    if (n < 4294967295) { return n + 1; }
+    return n;
+}
+
+# Rust's `b.reinforce(evidence_tag, now)` (belief.rs:155): borne out once more: a tenth of the doubt left goes, and the
+# memory joins the others. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the belief unchanged.
+fn bhv_belief_reinforce(b: *BhvBelief, evidence, n, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reinforce", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv_belief_remember(b, evidence, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var one: f32 = f32_from(1.0);
+    var c: f32 = b.conviction;
+    var up: f32 = c + BHV_BELIEF_REINFORCE_DELTA * (one - c);
+    b.conviction = _bhv_clamp(up, f32_from(0.0), one);
+    b.supporting_evidence = _bhv_belief_more(b.supporting_evidence);
+    _bhv_copy_words(_bhv_belief_last_updated_at(b), now, sizeof(BhvTime));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `b.challenge(evidence_tag, now)` (belief.rs:167): contradicted once more: 0.85 of the conviction stays, never
+# less than 0.05, and the memory joins the others. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the belief unchanged.
+fn bhv_belief_challenge(b: *BhvBelief, evidence, n, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("challenge", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv_belief_remember(b, evidence, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    var c: f32 = b.conviction;
+    b.conviction = _bhv_max(c * BHV_BELIEF_CHALLENGE_FACTOR, BHV_BELIEF_CONVICTION_FLOOR);
+    b.contradicting_evidence = _bhv_belief_more(b.contradicting_evidence);
+    _bhv_copy_words(_bhv_belief_last_updated_at(b), now, sizeof(BhvTime));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `b.confidence()` (belief.rs:178): the conviction times the share of the evidence that bears it out, 0 without
+# any. Returns the bits.
+#must_use
+fn bhv_belief_confidence(b: *BhvBelief): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("confidence", 10);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var total = b.supporting_evidence + b.contradicting_evidence;
+    if (total == 0) { return f32_from(0.0); }
+    var up: f64 = _bhv64_of_int(b.supporting_evidence);
+    var all: f64 = _bhv64_of_int(total);
+    var share: f32 = _bhv_narrow(up / all);
+    var c: f32 = b.conviction;
+    var r: f32 = c * share;
+    return r;
+}
+
+# The seconds from then to now, whole milliseconds, 0 when then is later; 0 too for two times further apart than a
+# TimeDelta reaches, which chrono's own never are (ADR 009 row 16).
+#must_use
+fn _bhv_belief_since(then: *BhvTime, now: *BhvTime): f64 {
+    var d: BhvTimeDelta;
+    var zero: f64 = 0.0;
+    if (bhv_time_sub(now, then, &d) == 0) { return zero; }
+    var ms = bhv_time_delta_num_milliseconds(&d);
+    if (ms < 0) { ms = 0; }
+    var x: f64 = _bhv64_of_int(ms);
+    return x / 1000.0;
+}
+
+# Rust's `b.age_seconds(now)` (belief.rs:191): the seconds since it formed, 0 before that.
+#must_use
+fn bhv_belief_age_seconds(b: *BhvBelief, now: *BhvTime): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("age_seconds", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_belief_since(_bhv_belief_formed_at_at(b), now);
+}
+
+# Rust's `b.staleness_seconds(now)` (belief.rs:199): the seconds since it last changed, 0 before that.
+#must_use
+fn bhv_belief_staleness_seconds(b: *BhvBelief, now: *BhvTime): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("staleness_seconds", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    return _bhv_belief_since(_bhv_belief_last_updated_at(b), now);
+}
+
+# Rust's `serde_json::to_string(&b)`: the ten fields in Rust's order, a NaN or an infinity `null`. Returns the whole
+# length.
+fn bhv_belief_to_json(sb, b: *BhvBelief): i64 {
+    var v: f32 = b.valence;
+    var c: f32 = b.conviction;
+    var d: f32 = b.suppression_depth;
+    var w = _bhv_sb_fit(sb, "{\"kind\":", 8);
+    w = w + bhv_belief_kind_to_json(sb, b.kind);
+    w = w + _bhv_sb_fit(sb, ",\"tag\":", 7);
+    w = w + _bhv_jw_str(sb, b.tag, b.tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"valence\":", 11);
+    w = w + _bhv_jw_num(sb, v);
+    w = w + _bhv_sb_fit(sb, ",\"conviction\":", 14);
+    w = w + _bhv_jw_num(sb, c);
+    w = w + _bhv_sb_fit(sb, ",\"supporting_evidence\":", 23);
+    w = w + _bhv_jw_u64(sb, b.supporting_evidence);
+    w = w + _bhv_sb_fit(sb, ",\"contradicting_evidence\":", 26);
+    w = w + _bhv_jw_u64(sb, b.contradicting_evidence);
+    w = w + _bhv_sb_fit(sb, ",\"source_memories\":[", 20);
+    var k = 0;
+    while (k < bhv_belief_source_count(b)) {
+        var r: *BhvTextRef = bhv_belief_source(b, k);
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_jw_str(sb, r.text, r.len);
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"formed_at\":\"", 15);
+    w = w + bhv_time_write(sb, _bhv_belief_formed_at_at(b));
+    w = w + _bhv_sb_fit(sb, "\",\"last_updated\":\"", 18);
+    w = w + bhv_time_write(sb, _bhv_belief_last_updated_at(b));
+    w = w + _bhv_sb_fit(sb, "\",\"suppression_depth\":", 22);
+    w = w + _bhv_jw_num(sb, d);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A string node chrono reads as a time into *out: 1, or 0.
+fn _bhv_jr_belief_time(v, out: *BhvTime): i64 {
+    var p[8];
+    var n[8];
+    if (_bhv_jr_str(v, &p, &n) == 0) { return 0; }
+    return bhv_time_read(load64(&p), load64(&n), out);
+}
+
+# A Belief node as serde's derive reads it: every field required but the suppression depth, 0 when it is left out
+# (`#[serde(default)]`: a map's, or a sequence's of nine), the counts u32s, the numbers as they are. Into *out, a new
+# belief: 1; 0 for a node serde refuses and -1 when a block can't be had, *out untouched either way.
+fn _bhv_jr_belief(doc, v, out: *BhvBelief): i64 {
+    var names = _bhv_belief_names();
+    var slots: i64[10];
+    var ki[8];
+    var tp[8];
+    var tn[8];
+    var su[8];
+    var co[8];
+    var x: f32[3];
+    var formed: BhvTime;
+    var last: BhvTime;
+    var b: BhvBelief;
+    var ok = 0;
+    if (v != 0 && bayan_json_v_tag(v) == JTAG_ARR && bayan_json_v_arr_len(v) == 9) {
+        ok = _bhv_jr_struct(v, names, 9, &slots);
+        slots[9] = 0;
+    } else {
+        ok = _bhv_jr_struct_opt(v, names, 10, &slots, 512);
+    }
+    if (ok == 0) { return 0; }
+    if (_bhv_jr_unit(slots[0], _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT, &ki) == 0) { return 0; }
+    if (_bhv_jr_str(slots[1], &tp, &tn) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[2], &x) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[3], &x + sizeof(f32)) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[4], 4294967295, &su) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[5], 4294967295, &co) == 0) { return 0; }
+    var ms = slots[6];
+    var m = _bhv_jr_len(ms);
+    if (m < 0) { return 0; }
+    if (_bhv_jr_belief_time(slots[7], &formed) == 0) { return 0; }
+    if (_bhv_jr_belief_time(slots[8], &last) == 0) { return 0; }
+    x[2] = f32_from(0.0);
+    if (slots[9] != 0) {
+        if (_bhv_jr_num(doc, slots[9], &x + 2 * sizeof(f32)) == 0) { return 0; }
+    }
+    var val: f32 = x[0];
+    var conv: f32 = x[1];
+    var depth: f32 = x[2];
+    var r = 1;
+    var e = bhv_belief_new(&b, load64(&ki), load64(&tp), load64(&tn), val, conv, &formed);
+    if (e != BHV_ERR_NONE) { return 0 - 1; }
+    b.supporting_evidence = load64(&su);
+    b.contradicting_evidence = load64(&co);
+    b.suppression_depth = depth;
+    _bhv_copy_words(_bhv_belief_last_updated_at(&b), &last, sizeof(BhvTime));
+    var k = 0;
+    while (r == 1 && k < m) {
+        r = _bhv_jr_str(bayan_json_v_arr_get(ms, k), &tp, &tn);
+        if (r == 1 && _bhv_belief_source_push(&b, load64(&tp), load64(&tn)) != BHV_ERR_NONE) { r = 0 - 1; }
+        k = k + 1;
+    }
+    if (r != 1) {
+        bhv_belief_drop(&b);
+        return r;
+    }
+    _bhv_copy_bytes(out, &b, sizeof(BhvBelief));
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<Belief>(text)`. Ok(0) with *out a new belief (drop it); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_belief_from_json(text, len, out: *BhvBelief): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_belief(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── BeliefSystem ──
+
+# Rust's `BeliefSystem::new(capacity)` (belief.rs:257): empty, holding at most `capacity.max(1)`. Allocates nothing.
+# Returns 0.
+fn bhv_belief_system_new(out: *BhvBeliefSystem, capacity): i64 {
+    var c = capacity;
+    if (c == 0) { c = 1; }
+    _bhv_arr_init(_bhv_belief_system_beliefs_at(out), sizeof(BhvBelief));
+    out.capacity = c;
+    return 0;
+}
+
+# Rust's `BeliefSystem::default()` (belief.rs:245): `new(64)`. Returns 0.
+fn bhv_belief_system_default(out: *BhvBeliefSystem): i64 {
+    return bhv_belief_system_new(out, 64);
+}
+
+# Rust's `s.len()` (belief.rs:400).
+#must_use
+fn bhv_belief_system_len(s: *BhvBeliefSystem): i64 {
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    return a.len;
+}
+
+# Rust's `s.is_empty()` (belief.rs:407). 1 or 0.
+#must_use
+fn bhv_belief_system_is_empty(s: *BhvBeliefSystem): i64 {
+    if (bhv_belief_system_len(s) == 0) { return 1; }
+    return 0;
+}
+
+# Belief i of the system (0 ≤ i < len; not checked). The beliefs are private in Rust; this reads them for the module
+# and the suites. Valid until the next call that changes the system.
+#must_use
+fn _bhv_bs_belief(s: *BhvBeliefSystem, i): *BhvBelief {
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    return _bhv_belief_at(a.data, i);
+}
+
+# Gives back every belief and leaves the system empty, its capacity kept. Returns 0.
+fn bhv_belief_system_drop(s: *BhvBeliefSystem): i64 {
+    var k = 0;
+    while (k < bhv_belief_system_len(s)) {
+        bhv_belief_drop(_bhv_bs_belief(s, k));
+        k = k + 1;
+    }
+    _bhv_arr_drop(_bhv_belief_system_beliefs_at(s));
+    return 0;
+}
+
+# Rust's derived `s.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_belief_system_clone(out: *BhvBeliefSystem, s: *BhvBeliefSystem): i64 {
+    var c: BhvBeliefSystem;
+    bhv_belief_system_new(&c, s.capacity);
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(&c);
+    var n = bhv_belief_system_len(s);
+    var e = _bhv_arr_reserve(a, n);
+    while (e == BHV_ERR_NONE && a.len < n) {
+        e = bhv_belief_clone(_bhv_belief_at(a.data, a.len), _bhv_bs_belief(s, a.len));
+        if (e == BHV_ERR_NONE) { a.len = a.len + 1; }
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_belief_system_drop(&c);
+        return e;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvBeliefSystem));
+    return BHV_ERR_NONE;
+}
+
+# The index of the belief whose tag is the n bytes at tag read lossily, the first if several (a document's), or -1.
+#must_use
+fn _bhv_bs_find(s: *BhvBeliefSystem, tag, n): i64 {
+    var valid = _bhv_utf8_ok(tag, n);
+    var len = bhv_belief_system_len(s);
+    var k = 0;
+    while (k < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        if (_bhv_own_match(tag, n, valid, b.tag, b.tag_len) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `s.get(tag)` (belief.rs:314): the belief with that tag, or 0 (None). Valid until the next call that changes the
+# system.
+#must_use
+fn bhv_belief_system_get(s: *BhvBeliefSystem, tag, n): *BhvBelief {
+    var at = _bhv_bs_find(s, tag, n);
+    if (at < 0) { return 0; }
+    return _bhv_bs_belief(s, at);
+}
+
+# Rust's private `s.evict_weakest()` (belief.rs:426) on a system with a belief: the least sure one goes (one whose
+# conviction is a NaN never, unless every one is; the first of equals), the last into its place. Returns 0.
+fn _bhv_bs_evict(s: *BhvBeliefSystem): i64 {
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    var at = 0;
+    var least: f32 = BHV_CORE_MAX;
+    var k = 0;
+    while (k < a.len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var c: f32 = b.conviction;
+        if (c < least) {
+            at = k;
+            least = c;
+        }
+        k = k + 1;
+    }
+    var gone: *BhvBelief = _bhv_bs_belief(s, at);
+    bhv_belief_drop(gone);
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_bs_belief(s, a.len - 1), a.stride); }
+    a.len = a.len - 1;
+    return 0;
+}
+
+# A new belief, borne out once, joins the system, a full one first losing its least sure; the valence held to [-1, 1].
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system unchanged.
+fn _bhv_bs_push(s: *BhvBeliefSystem, kind, tag, n, valence: f32, conviction: f32, evidence, en, depth: f32,
+    now: *BhvTime): i64 {
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    var b: BhvBelief;
+    var v: f32 = _bhv_clamp(valence, f32_from(-1.0), f32_from(1.0));
+    if (bhv_belief_new(&b, kind, tag, n, v, conviction, now) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    b.supporting_evidence = 1;
+    b.suppression_depth = depth;
+    var full = _bhv_usize_reached(a.len, s.capacity) == 1 && a.len > 0;
+    var e = _bhv_belief_source_push(&b, evidence, en);
+    if (e == BHV_ERR_NONE && full == 0) { e = _bhv_arr_reserve(a, a.len + 1); }
+    if (e != BHV_ERR_NONE) {
+        bhv_belief_drop(&b);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    if (full == 1) { _bhv_bs_evict(s); }
+    _bhv_copy_bytes(_bhv_bs_belief(s, a.len), &b, a.stride);
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.reinforce_or_create(kind, tag, valence, evidence_tag, now)` (belief.rs:270): the belief with that tag is
+# reinforced, its kind and valence as they were; without one, a new belief of a tenth conviction joins, a full system
+# first losing its least sure. A kind that is no member (Rust's type has none) changes nothing. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the system unchanged.
+fn bhv_belief_system_reinforce_or_create(s: *BhvBeliefSystem, kind, tag, n, valence: f32, evidence, en,
+    now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reinforce_or_create", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (kind < 0 || kind >= BHV_BELIEF_KIND_COUNT) { return BHV_ERR_NONE; }
+    var at = _bhv_bs_find(s, tag, n);
+    if (at >= 0) { return bhv_belief_reinforce(_bhv_bs_belief(s, at), evidence, en, now); }
+    var zero: f32 = f32_from(0.0);
+    return _bhv_bs_push(s, kind, tag, n, valence, BHV_BELIEF_INITIAL_CONVICTION, evidence, en, zero, now);
+}
+
+# Rust's `s.challenge(tag, evidence_tag, now)` (belief.rs:305): the belief with that tag is challenged; without one,
+# nothing. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system unchanged.
+fn bhv_belief_system_challenge(s: *BhvBeliefSystem, tag, n, evidence, en, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("challenge", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var at = _bhv_bs_find(s, tag, n);
+    if (at < 0) { return BHV_ERR_NONE; }
+    return bhv_belief_challenge(_bhv_bs_belief(s, at), evidence, en, now);
+}
+
+# Rust's private `suppression_modulated_conviction(base, gap)` (belief.rs:1086): what is left of a conviction when the
+# feeling behind it is held back, 0.4 of it at a gap of 1, never less than 0.05. Returns the bits.
+#must_use
+fn _bhv_belief_suppressed(base: f32, gap: f32): i64 {  # f32
+    var one: f32 = f32_from(1.0);
+    var g: f32 = _bhv_clamp(gap, f32_from(0.0), one);
+    var c: f32 = base * (one - g * f32_from(0.6));
+    var r: f32 = _bhv_max(c, f32_from(0.05));
+    return r;
+}
+
+# Rust's private `compute_suppression_depth(gap, intensity)` (belief.rs:1096): how deep a belief formed under that gap
+# is buried, 0.8 at most. Returns the bits.
+#must_use
+fn _bhv_belief_depth(gap: f32, intensity: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var g: f32 = _bhv_clamp(gap, zero, one);
+    var x: f32 = _bhv_clamp(intensity, zero, one);
+    var d: f32 = g * x * f32_from(0.8);
+    var r: f32 = _bhv_clamp(d, zero, one);
+    return r;
+}
+
+# Rust's `s.reinforce_or_create_with_suppression(kind, tag, valence, evidence_tag, suppression_depth, now)`
+# (belief.rs:1108): as bhv_belief_system_reinforce_or_create, but a belief formed or borne out while the feeling is
+# held back (a depth of 0 to 1) is less sure and more deeply buried: a new one at that depth, an old one 0.3 of the way
+# to it. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system unchanged.
+fn bhv_belief_system_reinforce_or_create_with_suppression(s: *BhvBeliefSystem, kind, tag, n, valence: f32,
+    evidence, en, suppression_depth: f32, now: *BhvTime): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("reinforce_or_create_with_suppression", 36);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (kind < 0 || kind >= BHV_BELIEF_KIND_COUNT) { return BHV_ERR_NONE; }
+    var zero: f32 = f32_from(0.0);
+    var supp: f32 = _bhv_clamp(suppression_depth, zero, f32_from(1.0));
+    var at = _bhv_bs_find(s, tag, n);
+    if (at < 0) {
+        var first: f32 = _bhv_belief_suppressed(BHV_BELIEF_INITIAL_CONVICTION, supp);
+        return _bhv_bs_push(s, kind, tag, n, valence, first, evidence, en, supp, now);
+    }
+    var b: *BhvBelief = _bhv_bs_belief(s, at);
+    if (bhv_belief_reinforce(b, evidence, en, now) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (supp > zero) {
+        var c: f32 = b.conviction;
+        b.conviction = _bhv_belief_suppressed(c, supp);
+    }
+    var d: f32 = b.suppression_depth;
+    b.suppression_depth = d * f32_from(0.7) + supp * f32_from(0.3);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.beliefs_of_kind(kind)` (belief.rs:320): the addresses of the beliefs of that kind, in order, into out as far
+# as its cap entries go, each valid until the system changes. Returns how many there are (cap 0 only counts them).
+fn bhv_belief_system_beliefs_of_kind(s: *BhvBeliefSystem, kind, out: *i64, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("beliefs_of_kind", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var len = bhv_belief_system_len(s);
+    var n = 0;
+    var k = 0;
+    while (k < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        if (b.kind == kind) {
+            if (n < cap) { out[n] = b; }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `s.decay(rate)` (belief.rs:333): every conviction loses rate of itself (clamped to [0, 1], a NaN 0), half as
+# much the deeper it is buried, and a belief then below 0.01 that was borne out once at most is dropped, the others kept
+# in order. Returns 0.
+fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("decay", 5);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var r: f32 = _bhv_clamp_or(rate, zero, one, zero);
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    var w = 0;
+    var k = 0;
+    while (k < a.len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var d0: f32 = b.suppression_depth;
+        var c: f32 = b.conviction;
+        var d: f32 = _bhv_clamp_or(d0, zero, one, zero);
+        var loss: f32 = r * (one - d * f32_from(0.5));
+        var n: f32 = _bhv_clamp_or(c * (one - loss), zero, one, zero);
+        b.conviction = n;
+        if (n >= f32_from(0.01) || b.supporting_evidence >= 2) {
+            if (w != k) { _bhv_copy_bytes(_bhv_bs_belief(s, w), b, a.stride); }
+            w = w + 1;
+        } else {
+            bhv_belief_drop(b);
+        }
+        k = k + 1;
+    }
+    a.len = w;
+    return 0;
+}
+
+# Rust's `s.coherence()` (belief.rs:351): 1 less the share of the pairs of one kind whose valences have opposite signs;
+# 1 when there is no pair. The pairs are counted in 64 bits, past 92,682 beliefs of a kind too. Returns the bits.
+#must_use
+fn bhv_belief_system_coherence(s: *BhvBeliefSystem): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("coherence", 9);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var all: i64[4];
+    var up: i64[4];
+    var down: i64[4];
+    var k = 0;
+    while (k < 4) {
+        all[k] = 0;
+        up[k] = 0;
+        down[k] = 0;
+        k = k + 1;
+    }
+    var len = bhv_belief_system_len(s);
+    k = 0;
+    while (k < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var v: f32 = b.valence;
+        var i = b.kind;
+        all[i] = all[i] + 1;
+        if (v > zero) { up[i] = up[i] + 1; }
+        if (v < zero) { down[i] = down[i] + 1; }
+        k = k + 1;
+    }
+    var pairs = 0;
+    var against = 0;
+    k = 0;
+    while (k < 4) {
+        var n = all[k];
+        pairs = pairs + n * (n - 1) / 2;
+        if (n >= 2) { against = against + up[k] * down[k]; }
+        k = k + 1;
+    }
+    if (pairs == 0) { return one; }
+    var most: f64 = 1.0;
+    var x: f64 = _bhv64_of_int(against);
+    var y: f64 = _bhv64_of_int(pairs);
+    var share: f32 = _bhv_narrow(_bhv64_min(x / y, most));
+    var r: f32 = one - share;
+    return r;
+}
+
+# Rust's `s.strongest_beliefs(n)` (belief.rs:414): the addresses of the n (a usize's word) surest beliefs, the surest
+# first and equal ones in their order, into out (room for the smaller of n and len), each valid until the system
+# changes. A conviction that is a NaN, which a document's infinite one becomes when it is reinforced, comes last (ADR
+# 009 row 14). Ok(their number); Err(BHV_ERR_OUT_OF_MEMORY) when the sort's scratch can't be had.
+fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("strongest_beliefs", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var len = bhv_belief_system_len(s);
+    if (len == 0 || n == 0) { return Ok(0); }
+    var buf, slot = _bhv_scratch_take(len * 16);
+    if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var idx: *i64 = _bhv_sort_idx_at(buf);
+    var keys: *f64 = _bhv_sort_keys_at(buf + len * 8);
+    var k = 0;
+    while (k < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var c: f32 = b.conviction;
+        keys[k] = _bhv_widen(c);
+        idx[k] = k;
+        k = k + 1;
+    }
+    var e = _bhv_sort_stable(idx, len, keys, 1);
+    var take = len;
+    if (_bhv_usize_reached(len, n) == 1) { take = n; }
+    k = 0;
+    while (e == BHV_ERR_NONE && k < take) {
+        out[k] = _bhv_bs_belief(s, idx[k]);
+        k = k + 1;
+    }
+    _bhv_scratch_give(buf, slot);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(take);
+}
+
+# Rust's `shadow_beliefs(&beliefs, threshold)` (belief.rs:1186): the beliefs buried deeper than threshold, as
+# bhv_belief_system_beliefs_of_kind gives them: 2.1.0's triples are their tags, valences and depths.
+fn bhv_shadow_beliefs(s: *BhvBeliefSystem, threshold: f32, out: *i64, cap): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("shadow_beliefs", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var len = bhv_belief_system_len(s);
+    var n = 0;
+    var k = 0;
+    while (k < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var d: f32 = b.suppression_depth;
+        if (d > threshold) {
+            if (n < cap) { out[n] = b; }
+            n = n + 1;
+        }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `apply_emotion_to_beliefs(&mut beliefs, emotion, intensity, is_self, agent_tag, suppression_gap, now)`
+# (belief.rs:1159): what a BHV_APPRAISED_EMOTION_* does to what the agent believes: the belief the emotion's tag names
+# (bhv_emotion_to_belief_tag; the agent the n bytes at agent, 0 for None) is formed or reinforced, the more buried the
+# more the feeling was held back. Ok(the belief's address, valid until the system changes: 2.1.0 gives its tag);
+# Ok(0), nothing changed, for an emotion that is no member; Err(BHV_ERR_OUT_OF_MEMORY) with the system unchanged.
+fn bhv_apply_emotion_to_beliefs(s: *BhvBeliefSystem, emotion, intensity: f32, is_self, agent, n,
+    suppression_gap: f32, now: *BhvTime): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("apply_emotion_to_beliefs", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var hdr[24];
+    var none[8];
+    var kind = bhv_emotion_to_belief_kind(emotion, is_self);
+    if (kind < 0) { return Ok(0); }
+    # The tag's length first, from a builder without room.
+    var w = bhv_emotion_to_belief_tag(bhv_sb_on(&hdr, &none, 0), emotion, is_self, agent, n);
+    var buf, slot = _bhv_scratch_take(w);
+    if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    bhv_emotion_to_belief_tag(bhv_sb_on(&hdr, buf, w), emotion, is_self, agent, n);
+    var x: f32 = _bhv_clamp(intensity, f32_from(0.0), f32_from(1.0));
+    var sign: f32 = _bhv_of_int(_bhv_emotion_belief_sign(emotion));
+    var depth: f32 = _bhv_belief_depth(suppression_gap, intensity);
+    var val: f32 = sign * x;
+    var e = bhv_belief_system_reinforce_or_create_with_suppression(s, kind, buf, w, val, "emotion", 7, depth, now);
+    var b = 0;
+    if (e == BHV_ERR_NONE) { b = bhv_belief_system_get(s, buf, w); }
+    _bhv_scratch_give(buf, slot);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(b);
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"beliefs":[…],"capacity":…}`. Returns the whole length.
+fn bhv_belief_system_to_json(sb, s: *BhvBeliefSystem): i64 {
+    var w = _bhv_sb_fit(sb, "{\"beliefs\":[", 12);
+    var k = 0;
+    while (k < bhv_belief_system_len(s)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_belief_to_json(sb, _bhv_bs_belief(s, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
+    w = w + _bhv_jw_u64(sb, s.capacity);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A BeliefSystem node as serde reads it (`serde(from = "BeliefSystemRaw")`, belief.rs:236) into *s, empty until now:
+# both fields required, every belief read, then a capacity of at least 1 and the beliefs past it left out.
+# BHV_ERR_NONE, or an error's code with *s part filled, the caller's to drop.
+fn _bhv_jr_belief_system(doc, v, s: *BhvBeliefSystem): i64 {
+    var slots: i64[2];
+    var cw[8];
+    if (_bhv_jr_struct(v, "beliefs\0capacity\0", 2, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    var bs = slots[0];
+    var n = _bhv_jr_len(bs);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_uint(slots[1], 0 - 1, &cw) == 0) { return BHV_ERR_DESERIALIZE; }
+    bhv_belief_system_new(s, load64(&cw));
+    var keep = n;
+    if (_bhv_usize_reached(n, s.capacity) == 1) { keep = s.capacity; }
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    if (_bhv_arr_reserve(a, keep) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    # Each is read into a record of its own: serde reads them all before `From` leaves any out.
+    var k = 0;
+    while (k < n) {
+        var b: BhvBelief;
+        var r = _bhv_jr_belief(doc, bayan_json_v_arr_get(bs, k), &b);
+        if (r != 1) { return _bhv_jr_code(r); }
+        if (k < keep) {
+            _bhv_copy_bytes(_bhv_bs_belief(s, k), &b, a.stride);
+            a.len = k + 1;
+        } else {
+            bhv_belief_drop(&b);
+        }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<BeliefSystem>(text)`. Ok(0) with *out a new system (written whole, never dropped
+# first); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_belief_system_from_json(text, len, out: *BhvBeliefSystem): Result {
+    var doc[_BHV_JSON_DOC];
+    var s: BhvBeliefSystem;
+    bhv_belief_system_new(&s, 1);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_belief_system(&doc, _bhv_json_root(&doc), &s); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_belief_system_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &s, sizeof(BhvBeliefSystem));
+    return Ok(0);
+}
+
+# ── SelfModel ──
+
+# Rust's `SelfModel::default()` (belief.rs:460): no signal and no evidence in any trait. Returns 0.
+fn bhv_self_model_default(out: *BhvSelfModel): i64 {
+    var p: *f32 = _bhv_self_model_perceived_traits_at(out);
+    var c: *i64 = _bhv_self_model_evidence_counts_at(out);
+    var zero: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        p[k] = zero;
+        c[k] = 0;
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `SelfModel::new()` (belief.rs:472): the default. Returns 0.
+fn bhv_self_model_new(out: *BhvSelfModel): i64 {
+    return bhv_self_model_default(out);
+}
+
+# What belief b says of a trait, when it is one about the self whose tag names one: the BHV_TRAIT_KIND_*, and its
+# valence in that trait's direction into *v; else -1, *v untouched.
+fn _bhv_belief_says(b: *BhvBelief, v: *f32): i64 {
+    var dw[8];
+    if (b.kind != BHV_BELIEF_KIND_SELF_BELIEF) { return 0 - 1; }
+    var k = _bhv_belief_tag_trait(b.tag, b.tag_len, &dw);
+    if (k < 0) { return 0 - 1; }
+    var d: f32 = _bhv_of_int(load64(&dw));
+    var x: f32 = b.valence;
+    v[0] = x * d;
+    return k;
+}
+
+# Rust's `m.update_from_beliefs(&beliefs)` (belief.rs:481): how the agent sees itself now: in each trait its beliefs
+# about itself name, their valences averaged, each weighing its conviction. Returns 0.
+fn bhv_self_model_update_from_beliefs(m: *BhvSelfModel, s: *BhvBeliefSystem): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("update_from_beliefs", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var p: *f32 = _bhv_self_model_perceived_traits_at(m);
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    var w: f32[15];
+    var v: f32[2];
+    var zero: f32 = f32_from(0.0);
+    bhv_self_model_default(m);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        w[k] = zero;
+        k = k + 1;
+    }
+    var len = bhv_belief_system_len(s);
+    var i = 0;
+    while (i < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, i);
+        k = _bhv_belief_says(b, &v);
+        if (k >= 0) {
+            var x: f32 = v[0];
+            var c: f32 = b.conviction;
+            var sum: f32 = p[k];
+            var ws: f32 = w[k];
+            p[k] = sum + x * c;
+            w[k] = ws + c;
+            n[k] = _bhv_belief_more(n[k]);
+        }
+        i = i + 1;
+    }
+    k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var t: f32 = p[k];
+        var all: f32 = w[k];
+        if (all > zero) { p[k] = t / all; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `m.self_clarity()` (belief.rs:510): the share of the traits the agent knows itself in. Returns the bits.
+#must_use
+fn bhv_self_model_self_clarity(m: *BhvSelfModel): i64 {  # f32
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    var known = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (n[k] > 0) { known = known + 1; }
+        k = k + 1;
+    }
+    var x: f32 = _bhv_of_int(known);
+    var all: f32 = _bhv_of_int(BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    var r: f32 = x / all;
+    return r;
+}
+
+# Rust's `m.self_consistency(&profile)` (belief.rs:521): how far the self it sees is the one it has: over the traits it
+# knows itself in, each weighing its signal (0.01 at least), whole where both lean the same way, half where either leans
+# neither way; 0 when it knows none. Returns the bits.
+#must_use
+fn bhv_self_model_self_consistency(m: *BhvSelfModel, profile: *BhvPersonalityProfile): i64 {  # f32
+    var p: *f32 = _bhv_self_model_perceived_traits_at(m);
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    var zero: f32 = f32_from(0.0);
+    var agree: f32 = zero;
+    var total: f32 = zero;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (n[k] != 0) {
+            var seen: f32 = p[k];
+            var is: f32 = bhv_trait_level_normalized(bhv_personality_profile_get_trait(profile, k));
+            var size: f32 = _bhv_abs(seen);
+            var w: f32 = _bhv_max(size, f32_from(0.01));
+            total = total + w;
+            var same = (seen > zero && is > zero) || (seen < zero && is < zero);
+            var against = (seen > zero && is < zero) || (seen < zero && is > zero);
+            if (same == 1) { agree = agree + w; }
+            if (same == 0 && against == 0) { agree = agree + w * f32_from(0.5); }
+        }
+        k = k + 1;
+    }
+    if (total == zero) { return zero; }
+    var r: f32 = _bhv_clamp(agree / total, zero, f32_from(1.0));
+    return r;
+}
+
+# Rust's `m.perceived_trait(kind)` (belief.rs:555); 0 for a value that is no TraitKind. Returns the bits.
+#must_use
+fn bhv_self_model_perceived_trait(m: *BhvSelfModel, kind): i64 {  # f32
+    var p: *f32 = _bhv_self_model_perceived_traits_at(m);
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return f32_from(0.0); }
+    var r: f32 = p[kind];
+    return r;
+}
+
+# Rust's `m.evidence_count(kind)` (belief.rs:562); 0 for a value that is no TraitKind.
+#must_use
+fn bhv_self_model_evidence_count(m: *BhvSelfModel, kind): i64 {
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    if (kind < 0 || kind >= BHV_TRAITS_KIND_TRAIT_KIND_COUNT) { return 0; }
+    return n[kind];
+}
+
+# Rust's `serde_json::to_string(&m)`: `{"perceived_traits":[…],"evidence_counts":[…]}`, fifteen of each. Returns the
+# whole length.
+fn bhv_self_model_to_json(sb, m: *BhvSelfModel): i64 {
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    var w = _bhv_sb_fit(sb, "{\"perceived_traits\":", 20);
+    w = w + _bhv_jw_nums(sb, _bhv_self_model_perceived_traits_at(m), BHV_TRAITS_KIND_TRAIT_KIND_COUNT);
+    w = w + _bhv_sb_fit(sb, ",\"evidence_counts\":[", 20);
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + _bhv_jw_u64(sb, n[k]);
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# Rust's `serde_json::from_str::<SelfModel>(text)`: both fields required, fifteen numbers as they are and fifteen u32s.
+# Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_self_model_from_json(text, len, out: *BhvSelfModel): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[2];
+    var m: BhvSelfModel;
+    var n: *i64 = _bhv_self_model_evidence_counts_at(&m);
+    var all = BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), "perceived_traits\0evidence_counts\0", 2, &slots);
+        if (ok == 1) { ok = _bhv_jr_nums(&doc, slots[0], _bhv_self_model_perceived_traits_at(&m), all); }
+        if (ok == 1 && _bhv_jr_len(slots[1]) != all) { ok = 0; }
+        var k = 0;
+        while (ok == 1 && k < all) {
+            ok = _bhv_jr_uint(bayan_json_v_arr_get(slots[1], k), 4294967295, n + k);
+            k = k + 1;
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    _bhv_copy_bytes(out, &m, sizeof(BhvSelfModel));
+    return Ok(0);
+}
+
+# ── WorldModel ──
+
+# Rust's `WorldModel::default()` (belief.rs:588): no signal and no evidence. Returns 0.
+fn bhv_world_model_default(out: *BhvWorldModel): i64 {
+    var zero: f32 = f32_from(0.0);
+    out.trust_signal = zero;
+    out.meaning_signal = zero;
+    out.trust_evidence = zero;
+    out.meaning_evidence = zero;
+    return 0;
+}
+
+# Rust's `WorldModel::new()` (belief.rs:674): the default. Returns 0.
+fn bhv_world_model_new(out: *BhvWorldModel): i64 {
+    return bhv_world_model_default(out);
+}
+
+# The valences of the beliefs about the world, then about others, whose tags end in one of the count words, averaged by
+# conviction, in [-1, 1], into *sig, 0 without any conviction; and the conviction into *ev. Returns 0.
+fn _bhv_world_axis(s: *BhvBeliefSystem, words, count, sig: *f32, ev: *f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var sum: f32 = zero;
+    var w: f32 = zero;
+    var len = bhv_belief_system_len(s);
+    var kind = BHV_BELIEF_KIND_WORLD_BELIEF;
+    while (kind <= BHV_BELIEF_KIND_OTHER_BELIEF) {
+        var k = 0;
+        while (k < len) {
+            var b: *BhvBelief = _bhv_bs_belief(s, k);
+            if (b.kind == kind) {
+                if (_bhv_belief_tag_in(b.tag, b.tag_len, words, count) == 1) {
+                    var v: f32 = b.valence;
+                    var c: f32 = b.conviction;
+                    sum = sum + v * c;
+                    w = w + c;
+                }
+            }
+            k = k + 1;
+        }
+        kind = kind + 1;
+    }
+    var x: f32 = zero;
+    if (w > zero) { x = _bhv_clamp(sum / w, -one, one); }
+    sig[0] = x;
+    ev[0] = w;
+    return 0;
+}
+
+# Rust's `m.update_from_beliefs(&beliefs)` (belief.rs:684): how the world seems now, from the beliefs about it and about
+# others: how safe, by those whose tags speak of trust, and how meaningful, by those whose tags speak of meaning, each
+# weighing its conviction. Returns 0.
+fn bhv_world_model_update_from_beliefs(m: *BhvWorldModel, s: *BhvBeliefSystem): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("update_from_beliefs", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var sig: f32[2];
+    var ev: f32[2];
+    _bhv_world_axis(s, _bhv_trust_keywords(), 25, &sig, &ev);
+    m.trust_signal = sig[0];
+    m.trust_evidence = ev[0];
+    _bhv_world_axis(s, _bhv_meaning_keywords(), 21, &sig, &ev);
+    m.meaning_signal = sig[0];
+    m.meaning_evidence = ev[0];
+    return 0;
+}
+
+# Rust's `m.world_trust()` (belief.rs:725): -1 hostile to 1 safe. Returns the bits.
+#must_use
+fn bhv_world_model_world_trust(m: *BhvWorldModel): i64 {  # f32
+    var r: f32 = m.trust_signal;
+    return r;
+}
+
+# Rust's `m.world_meaning()` (belief.rs:735): -1 random to 1 meaningful. Returns the bits.
+#must_use
+fn bhv_world_model_world_meaning(m: *BhvWorldModel): i64 {  # f32
+    var r: f32 = m.meaning_signal;
+    return r;
+}
+
+# Rust's `m.has_trust_evidence()` (belief.rs:742). 1 or 0.
+#must_use
+fn bhv_world_model_has_trust_evidence(m: *BhvWorldModel): i64 {
+    var x: f32 = m.trust_evidence;
+    if (x > f32_from(0.0)) { return 1; }
+    return 0;
+}
+
+# Rust's `m.has_meaning_evidence()` (belief.rs:749). 1 or 0.
+#must_use
+fn bhv_world_model_has_meaning_evidence(m: *BhvWorldModel): i64 {
+    var x: f32 = m.meaning_evidence;
+    if (x > f32_from(0.0)) { return 1; }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&m)`: the four numbers by name, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_world_model_to_json(sb, m: *BhvWorldModel): i64 {
+    var f: *f32 = m;
+    return _bhv_jw_fields(sb, f, 4, "trust_signal\0meaning_signal\0trust_evidence\0meaning_evidence\0");
+}
+
+# Rust's `serde_json::from_str::<WorldModel>(text)`: every field required, the numbers as they are. Ok(0) with *out
+# filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_world_model_from_json(text, len, out: *BhvWorldModel): Result {
+    var f: *f32 = out;
+    var names = "trust_signal\0meaning_signal\0trust_evidence\0meaning_evidence\0";
+    return _bhv_fields_from_json(text, len, f, 4, names);
+}
+
+# ── InsightEvent ──
+
+# Rust's `InsightEvent { self_belief_tag, world_belief_tag, depth }` into *out, the tags the an bytes at a and the bn at
+# b read lossily. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_insight_event_new(out: *BhvInsightEvent, a, an, b, bn, depth: f32): i64 {
+    var al[8];
+    var bl[8];
+    var qa = _bhv_own_text(a, an, &al);
+    if (qa == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var qb = _bhv_own_text(b, bn, &bl);
+    if (qb == 0) {
+        _bhv_own_free(qa);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.self_belief_tag = qa;
+    out.self_belief_tag_len = load64(&al);
+    out.world_belief_tag = qb;
+    out.world_belief_tag_len = load64(&bl);
+    out.depth = depth;
+    return BHV_ERR_NONE;
+}
+
+# Gives back an event's tags. Returns 0.
+fn bhv_insight_event_drop(x: *BhvInsightEvent): i64 {
+    _bhv_own_free(x.self_belief_tag);
+    _bhv_own_free(x.world_belief_tag);
+    x.self_belief_tag = &_bhv_empty_text;
+    x.self_belief_tag_len = 0;
+    x.world_belief_tag = &_bhv_empty_text;
+    x.world_belief_tag_len = 0;
+    return 0;
+}
+
+# Rust's derived `x.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_insight_event_clone(out: *BhvInsightEvent, x: *BhvInsightEvent): i64 {
+    var d: f32 = x.depth;
+    return bhv_insight_event_new(out, x.self_belief_tag, x.self_belief_tag_len, x.world_belief_tag,
+        x.world_belief_tag_len, d);
+}
+
+# Rust's `serde_json::to_string(&x)`: `{"self_belief_tag":…,"world_belief_tag":…,"depth":…}`. Returns the whole length.
+fn bhv_insight_event_to_json(sb, x: *BhvInsightEvent): i64 {
+    var d: f32 = x.depth;
+    var w = _bhv_sb_fit(sb, "{\"self_belief_tag\":", 19);
+    w = w + _bhv_jw_str(sb, x.self_belief_tag, x.self_belief_tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"world_belief_tag\":", 20);
+    w = w + _bhv_jw_str(sb, x.world_belief_tag, x.world_belief_tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"depth\":", 9);
+    w = w + _bhv_jw_num(sb, d);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<InsightEvent>(text)`: every field required. Ok(0) with *out a new event (drop it);
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_insight_event_from_json(text, len, out: *BhvInsightEvent): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[3];
+    var ap[8];
+    var an[8];
+    var bp[8];
+    var bn[8];
+    var x: f32[2];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), "self_belief_tag\0world_belief_tag\0depth\0", 3, &slots);
+        if (ok == 1) { ok = _bhv_jr_str(slots[0], &ap, &an); }
+        if (ok == 1) { ok = _bhv_jr_str(slots[1], &bp, &bn); }
+        if (ok == 1) { ok = _bhv_jr_num(&doc, slots[2], &x); }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    if (e == BHV_ERR_NONE) {
+        var d: f32 = x[0];
+        e = bhv_insight_event_new(out, load64(&ap), load64(&an), load64(&bp), load64(&bn), d);
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── understanding ──
+
+# Rust's `self_understanding(&eq, &self_model, coherence)` (belief.rs:785): 0.4 of the EQ's understanding, 0.3 of the
+# self's clarity and 0.3 of the beliefs' coherence, in [0, 1]. Returns the bits.
+#must_use
+fn bhv_self_understanding(eq: *BhvEqProfile, m: *BhvSelfModel, coherence: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("self_understanding", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var u: f32 = eq.understanding;
+    var clear: f32 = bhv_self_model_self_clarity(m);
+    var c: f32 = _bhv_clamp(coherence, zero, one);
+    var x: f32 = u * f32_from(0.4) + clear * f32_from(0.3) + c * f32_from(0.3);
+    var r: f32 = _bhv_clamp(x, zero, one);
+    return r;
+}
+
+# Rust's `cosmic_understanding(self_understanding, &world_model, coherence)` (belief.rs:801): the self's understanding
+# times the beliefs' coherence, half of it in a world without meaning either way, whole in one that has it or lacks it
+# wholly. Returns the bits.
+#must_use
+fn bhv_cosmic_understanding(self_understanding: f32, m: *BhvWorldModel, coherence: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("cosmic_understanding", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var u: f32 = _bhv_clamp(self_understanding, zero, one);
+    var c: f32 = _bhv_clamp(coherence, zero, one);
+    var base: f32 = u * c;
+    var meaning: f32 = m.meaning_signal;
+    var size: f32 = _bhv_abs(meaning);
+    var world: f32 = (one + size) / f32_from(2.0);
+    var r: f32 = _bhv_clamp(base * world, zero, one);
+    return r;
+}
+
+# Rust's `check_insight(&beliefs, cosmic, threshold)` (belief.rs:823): with the cosmic understanding at the threshold or
+# past it, the surest pair (the product of the convictions, the first of equals) of a belief about the self and one
+# about the world whose valences have one sign. Ok(1) with *out a new event of that depth (drop it); Ok(0), *out
+# untouched, without one; Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_check_insight(out: *BhvInsightEvent, s: *BhvBeliefSystem, cosmic: f32, threshold: f32): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("check_insight", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (cosmic < threshold) { return Ok(0); }
+    var zero: f32 = f32_from(0.0);
+    var most: f32 = zero;
+    var len = bhv_belief_system_len(s);
+    var ai = 0 - 1;
+    var bi = 0 - 1;
+    var i = 0;
+    while (i < len) {
+        var a: *BhvBelief = _bhv_bs_belief(s, i);
+        var av: f32 = a.valence;
+        var ac: f32 = a.conviction;
+        var k = 0;
+        while (k < len && a.kind == BHV_BELIEF_KIND_SELF_BELIEF) {
+            var b: *BhvBelief = _bhv_bs_belief(s, k);
+            if (b.kind == BHV_BELIEF_KIND_WORLD_BELIEF) {
+                var bv: f32 = b.valence;
+                var bc: f32 = b.conviction;
+                if ((av > zero && bv > zero) || (av < zero && bv < zero)) {
+                    var x: f32 = ac * bc;
+                    if (x > most) {
+                        most = x;
+                        ai = i;
+                        bi = k;
+                    }
+                }
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    if (ai < 0) { return Ok(0); }
+    var sb: *BhvBelief = _bhv_bs_belief(s, ai);
+    var wb: *BhvBelief = _bhv_bs_belief(s, bi);
+    if (bhv_insight_event_new(out, sb.tag, sb.tag_len, wb.tag, wb.tag_len, cosmic) != BHV_ERR_NONE) {
+        return Err(BHV_ERR_OUT_OF_MEMORY);
+    }
+    return Ok(1);
+}
+
+# Rust's `belief_trait_pressure(&beliefs)` (belief.rs:867) into out, fifteen floats in TraitKind's order: how hard what
+# the agent believes of itself pushes each trait, for bhv_growth_ledger_apply_pressure. Returns 0.
+fn bhv_belief_trait_pressure(out: *f32, s: *BhvBeliefSystem): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("belief_trait_pressure", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var v: f32[2];
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        out[k] = f32_from(0.0);
+        k = k + 1;
+    }
+    var len = bhv_belief_system_len(s);
+    var i = 0;
+    while (i < len) {
+        var b: *BhvBelief = _bhv_bs_belief(s, i);
+        k = _bhv_belief_says(b, &v);
+        if (k >= 0) {
+            var x: f32 = v[0];
+            var c: f32 = b.conviction;
+            var sum: f32 = out[k];
+            out[k] = sum + x * c * BHV_BELIEF_TRAIT_PRESSURE_COEFF;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Rust's `appraisal_bias(&world_model)` (belief.rs:889): what to add to how an event is judged: 0.15 of how safe the
+# world seems. Returns the bits.
+#must_use
+fn bhv_appraisal_bias(m: *BhvWorldModel): i64 {  # f32
+    var t: f32 = m.trust_signal;
+    var r: f32 = t * BHV_BELIEF_APPRAISAL_BIAS_COEFF;
+    return r;
+}
+
+# Rust's `identity_alignment(&self_model, &identity)` (belief.rs:902) into *out: the share of the traits the agent knows
+# itself in whose keywords its soul layer, in lowercase, holds; 0 without a soul layer or without such a trait.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched when the lowercase's scratch can't be had.
+fn bhv_identity_alignment(out: *f32, m: *BhvSelfModel, identity: *BhvIdentityContent): i64 {
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    var zero: f32 = f32_from(0.0);
+    var lw[8];
+    var soul = bhv_identity_content_get(identity, BHV_IDENTITY_LAYER_SOUL, &lw);
+    if (soul == 0) {
+        out[0] = zero;
+        return BHV_ERR_NONE;
+    }
+    var p, slot = _bhv_lower_scratch(soul, load64(&lw), &lw);
+    if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var len = load64(&lw);
+    var found = 0;
+    var total = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        if (n[k] != 0) {
+            total = total + 1;
+            found = found + _bhv_belief_holds(p, len, _bhv_trait_keywords() + k * 16);
+        }
+        k = k + 1;
+    }
+    _bhv_scratch_give(p, slot);
+    var r: f32 = zero;
+    if (total > 0) {
+        var x: f32 = _bhv_of_int(found);
+        var y: f32 = _bhv_of_int(total);
+        r = x / y;
+    }
+    out[0] = r;
+    return BHV_ERR_NONE;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -25777,6 +27508,15 @@ fn _bhv_trait_label_at(base, i): *BhvTraitLabel {
 #pure
 fn _bhv_flow_conditions_at(base, i): *BhvFlowConditions {
     return base + i * sizeof(BhvFlowConditions);
+}
+
+# BhvTraitCounts: 120 bytes.
+
+# The address of record i of a strided BhvTraitCounts array at base.
+#must_use
+#pure
+fn _bhv_trait_counts_at(base, i): *BhvTraitCounts {
+    return base + i * sizeof(BhvTraitCounts);
 }
 
 # --- layout.cyr ---
@@ -26690,4 +28430,100 @@ fn _bhv_environment_at(base, i): *BhvEnvironment {
 #pure
 fn _bhv_environmental_effect_at(base, i): *BhvEnvironmentalEffect {
     return base + i * sizeof(BhvEnvironmentalEffect);
+}
+
+# BhvBelief: 116 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBelief array at base.
+#must_use
+#pure
+fn _bhv_belief_at(base, i): *BhvBelief {
+    return base + i * sizeof(BhvBelief);
+}
+
+# The address of `source_memories` (BhvArray) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_source_memories_at(p): *BhvArray {
+    return p + 40;
+}
+
+# The address of `formed_at` (BhvTime) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_formed_at_at(p): *BhvTime {
+    return p + 40 + sizeof(BhvArray);
+}
+
+# The address of `last_updated` (BhvTime) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_last_updated_at(p): *BhvTime {
+    return p + 40 + sizeof(BhvArray) + sizeof(BhvTime);
+}
+
+# BhvBeliefSystem: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBeliefSystem array at base.
+#must_use
+#pure
+fn _bhv_belief_system_at(base, i): *BhvBeliefSystem {
+    return base + i * sizeof(BhvBeliefSystem);
+}
+
+# The address of `beliefs` (BhvArray) in the BhvBeliefSystem at p.
+#must_use
+#pure
+fn _bhv_belief_system_beliefs_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvTraitSignals: 60 bytes in the f32 tier.
+
+# The address of record i of a strided BhvTraitSignals array at base.
+#must_use
+#pure
+fn _bhv_trait_signals_at(base, i): *BhvTraitSignals {
+    return base + i * sizeof(BhvTraitSignals);
+}
+
+# BhvSelfModel: 180 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSelfModel array at base.
+#must_use
+#pure
+fn _bhv_self_model_at(base, i): *BhvSelfModel {
+    return base + i * sizeof(BhvSelfModel);
+}
+
+# The address of `perceived_traits` (BhvTraitSignals) in the BhvSelfModel at p.
+#must_use
+#pure
+fn _bhv_self_model_perceived_traits_at(p): *BhvTraitSignals {
+    return p + 0;
+}
+
+# The address of `evidence_counts` (BhvTraitCounts) in the BhvSelfModel at p.
+#must_use
+#pure
+fn _bhv_self_model_evidence_counts_at(p): *BhvTraitCounts {
+    return p + sizeof(BhvTraitSignals);
+}
+
+# BhvWorldModel: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvWorldModel array at base.
+#must_use
+#pure
+fn _bhv_world_model_at(base, i): *BhvWorldModel {
+    return base + i * sizeof(BhvWorldModel);
+}
+
+# BhvInsightEvent: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvInsightEvent array at base.
+#must_use
+#pure
+fn _bhv_insight_event_at(base, i): *BhvInsightEvent {
+    return base + i * sizeof(BhvInsightEvent);
 }

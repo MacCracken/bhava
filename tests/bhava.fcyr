@@ -88,6 +88,8 @@ include "src/preference.cyr"
 include "src/active_hours.cyr"
 include "src/environment_shared.cyr"
 include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -95,9 +97,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[87];
-const _FZ_READERS = 87;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0";  #skip-lint
+var _fz_seen: i64[94];
+const _FZ_READERS = 94;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0belief_kind\0emotion_category\0belief\0belief_system\0self_model\0world_model\0insight_event\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -117,6 +119,7 @@ var _fz_seeds21 = "\"Moderate\"\0{\"energy\":0.7,\"fitness\":0.5,\"fatigue\":0.9
 var _fz_seeds22 = "\"Disrupted\"\0{\"phase\":\"Building\",\"accumulator\":0.95,\"flow_duration\":7,\"interest_threshold\":0.4,\"frustration_ceiling\":0.3,\"arousal_floor\":0.7,\"arousal_ceiling\":0.1,\"dominance_floor\":0.1,\"energy_threshold\":0.3,\"alertness_threshold\":0.3,\"build_rate\":0.05,\"entry_threshold\":1.0}\0[\"Active\",0,9,0,0,0,0,0,0,0,0,0]\0{\"interest_met\":true,\"frustration_met\":false,\"arousal_met\":true,\"dominance_met\":true,\"energy_met\":true,\"alertness_met\":false}\0[true,true,true,true,true,true]\0\"Significant\"\0{\"urgency\":0.7,\"importance\":0.8}\0[2,-1]\0";  #skip-lint
 var _fz_seeds23 = "{\"tag\":\"a\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25}\0{\"tag_a\":\"a\",\"tag_b\":\"b\",\"strength\":0.5}\0{\"entries\":[{\"tag\":\"a\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25},{\"tag\":\"b\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9.5,\"hebbian_boost\":0.25}],\"links\":[{\"tag_a\":\"a\",\"tag_b\":\"b\",\"strength\":0.5}],\"capacity\":2,\"decay\":0.5,\"recency_half_life\":300.0}\0[[[\"a\",1,2,3,4]],[[\"a\",\"b\",1]],1,0.5,9]\0{\"positive_gain\":1.5,\"negative_gain\":0.5}\0{\"tag\":\"t\",\"valence\":0.5,\"exposure_count\":2,\"last_exposure\":\"2026-06-15T00:00:00Z\"}\0{\"entries\":[{\"tag\":\"t\",\"valence\":0.5,\"exposure_count\":2,\"last_exposure\":\"2026-06-15T00:00:00Z\"}],\"capacity\":3,\"bias\":{\"positive_gain\":1.0,\"negative_gain\":1.3}}\0abcab cbaab bcca aabbcc tags for a store\0";  #skip-lint
 var _fz_seeds24 = "{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8}\0[200,3,-7]\0{\"windows\":[{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8},[9,17,1]],\"timezone_offset_secs\":-18000,\"default_activation\":0.25}\0[[],2147483647,0]\0\"Rain\"\0{\"temperature_c\":-10.0,\"humidity_pct\":30.0,\"pressure_hpa\":980.0,\"light_lux\":0.1,\"noise_db\":75.0,\"wind_speed_ms\":12.0,\"air_quality_aqi\":200.0,\"altitude_m\":3000.0,\"weather\":\"Fog\"}\0[38,70,1010,80000,40,2,60,100,\"Storm\"]\0{\"energy_drain_multiplier\":1.5,\"energy_recovery_multiplier\":0.8,\"stress_accumulation_multiplier\":1.4,\"alertness_offset\":0.15,\"flow_disruption_multiplier\":1.0,\"mood_joy_offset\":0.05,\"mood_arousal_offset\":0.02,\"mood_trust_offset\":0.0,\"salience_range_multiplier\":1.0}\0[1,1,1,0,1,0,0,0,1]\0";  #skip-lint
+var _fz_seeds25 = "\"OtherBelief\"\0\"Social\"\0{\"kind\":\"SelfBelief\",\"tag\":\"self:warm\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[\"a\",\"b\"],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}\0[\"WorldBelief\",\"world:safe\",1,0.5,1,0,[],\"2026-03-25T00:00:00Z\",\"2026-03-25T00:00:00Z\",0.25]\0{\"beliefs\":[{\"kind\":\"SelfBelief\",\"tag\":\"t\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}],\"capacity\":2}\0{\"perceived_traits\":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],\"evidence_counts\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}\0{\"trust_signal\":0.5,\"meaning_signal\":-0.5,\"trust_evidence\":1.5,\"meaning_evidence\":0.25}\0{\"self_belief_tag\":\"self:warm\",\"world_belief_tag\":\"world:safe\",\"depth\":0.75}\0feelings about others, one byte each\0";  #skip-lint
 var _fz_seeds19 = "\"Exponential\"\0{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"}\0{\"location_tag\":\"tavern\",\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"intensity\":0.75}\0{\"rules\":[{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"},{\"location_tag\":\"a\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Step\"}]}\0\"Systematic\"\0aabacadaeafabbcc places and rules\0";  #skip-lint
 var _fz_seeds18 = "{\"emotion\":\"Joy\",\"true_intensity\":0.8,\"expressed_intensity\":0.2,\"duration_ms\":100}\0{\"complexity\":3.0,\"granularity\":1.5,\"inertia\":0.7,\"variability\":0.3}\0Six bytes a mood, felt and shown, then many moods, one by one by one.\0";  #skip-lint
 var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
@@ -310,6 +313,7 @@ fn fuzz_main(data, len): i64 {
     fz_attention(data, len);
     fz_stores(data, len);
     fz_surroundings(data, len);
+    fz_beliefs(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -1939,6 +1943,84 @@ fn fz_surroundings(data, len): i64 {
     return 0;
 }
 
+# belief's readers, BeliefKind, EmotionCategory, Belief, BeliefSystem, SelfModel, WorldModel and InsightEvent: a system
+# read from the input, or a new one, takes feelings, doubts and decays by its bytes, with agents and memories cut from
+# it, and stays within its capacity, its coherence in [0, 1] and its strongest beliefs sorted.
+fn fz_beliefs(data, len): i64 {
+    var t0, v0 = bhv_belief_kind_from_json(data, len);
+    fz_saw(87, t0);
+    var t1, v1 = bhv_emotion_category_from_json(data, len);
+    fz_saw(88, t1);
+    if (is_ok(t0) == 0 && v0 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t1) == 0 && v1 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var b: BhvBelief;
+    var t2, v2 = bhv_belief_from_json(data, len, &b);
+    fz_saw(89, t2);
+    if (is_ok(t2) == 1) { bhv_belief_drop(&b); }
+    if (is_ok(t2) == 0 && v2 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var m: BhvSelfModel;
+    var w: BhvWorldModel;
+    var t3, v3 = bhv_self_model_from_json(data, len, &m);
+    fz_saw(91, t3);
+    var t4, v4 = bhv_world_model_from_json(data, len, &w);
+    fz_saw(92, t4);
+    if (is_ok(t3) == 0 && v3 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t4) == 0 && v4 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var x: BhvInsightEvent;
+    var t5, v5 = bhv_insight_event_from_json(data, len, &x);
+    fz_saw(93, t5);
+    if (is_ok(t5) == 1) { bhv_insight_event_drop(&x); }
+    if (is_ok(t5) == 0 && v5 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    var s: BhvBeliefSystem;
+    var t6, v6 = bhv_belief_system_from_json(data, len, &s);
+    fz_saw(90, t6);
+    if (is_ok(t6) == 0 && v6 != BHV_ERR_DESERIALIZE) { fz_fail("a JSON reader gave another error"); }
+    if (is_ok(t6) == 0) { bhv_belief_system_new(&s, 4); }
+    var now: BhvTime;
+    bhv_time_new(&now, 1781481600, 0);
+    var k = 0;
+    while (k + 6 <= len && k < 60) {
+        var c = load8(data + k);
+        var in01: f32 = _bhv_of_int(load8(data + k + 1));
+        var gap: f32 = _bhv_of_int(load8(data + k + 2) - 60);
+        in01 = in01 / f32_from(128.0);
+        gap = gap / f32_from(64.0);
+        if (c % 4 < 3) {
+            var r, at = bhv_apply_emotion_to_beliefs(&s, c % 12, in01, c / 16 % 2, data + k + 3, 1 + c % 3, gap, &now);
+            if (is_ok(r) == 0 || at == 0) { fz_fail("an emotion made no belief"); }
+        } elif (bhv_belief_system_len(&s) > 0) {
+            var d: *BhvBelief = _bhv_bs_belief(&s, c / 4 % bhv_belief_system_len(&s));
+            bhv_belief_system_challenge(&s, d.tag, d.tag_len, data + k + 3, 3, &now);
+        }
+        if (c % 16 == 15) { bhv_belief_system_decay(&s, in01); }
+        k = k + 6;
+    }
+    var n = bhv_belief_system_len(&s);
+    if (_bhv_usize_reached(n, s.capacity) == 1 && n != s.capacity) { fz_fail("a belief system past its capacity"); }
+    var coh: f32 = bhv_belief_system_coherence(&s);
+    if (!(coh >= f32_from(0.0) && coh <= f32_from(1.0))) { fz_fail("a coherence is out of range"); }
+    bhv_self_model_update_from_beliefs(&m, &s);
+    bhv_world_model_update_from_beliefs(&w, &s);
+    var trust: f32 = bhv_world_model_world_trust(&w);
+    if (trust > f32_from(1.0) || trust < f32_from(-1.0)) { fz_fail("a world's trust is out of range"); }
+    var ps: i64[8];
+    if (n <= 8) {
+        var t7, top = bhv_belief_system_strongest_beliefs(&s, 8, &ps);
+        if (is_ok(t7) == 0 || top != n) { fz_fail("the strongest beliefs are not all of them"); }
+        k = 1;
+        while (is_ok(t7) == 1 && k < top) {
+            var p0: *BhvBelief = _bhv_belief_at(ps[k - 1], 0);
+            var p1: *BhvBelief = _bhv_belief_at(ps[k], 0);
+            var c0: f32 = p0.conviction;
+            var c1: f32 = p1.conviction;
+            if (c1 > c0) { fz_fail("the strongest beliefs are out of order"); }
+            k = k + 1;
+        }
+    }
+    bhv_belief_system_drop(&s);
+    return 0;
+}
+
 # The MoodTrigger reader on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err; an accepted trigger
 # holds a UTF-8 name and member emotions, and writes the text it reads back to the same trigger.
 fn fz_trigger(data, len): i64 {
@@ -2111,6 +2193,7 @@ fn fz_seed_list(j): i64 {
         21 => { return _fz_seeds22; }
         22 => { return _fz_seeds23; }
         23 => { return _fz_seeds24; }
+        24 => { return _fz_seeds25; }
         _ => { return 0; }
     }
     return 0;

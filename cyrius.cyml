@@ -171,6 +171,8 @@ modules = [
     "src/active_hours.cyr",
     "src/environment_shared.cyr",
     "src/environment.cyr",
+    "src/belief_shared.cyr",
+    "src/belief.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

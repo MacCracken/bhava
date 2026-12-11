@@ -120,6 +120,8 @@ include "src/preference.cyr"
 include "src/active_hours.cyr"
 include "src/environment_shared.cyr"
 include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -333,13 +335,13 @@ fn _par_math64(fp, fl): i64 {
 
 # ── text and error rows (M1a) ─────────────────────────────────────────────────────────
 
-# The builder every text row writes into: 4 KiB, which every row's text fits, so a cut text fails its row.
+# The builder every text row writes into: 16 KiB, which every row's text fits, so a cut text fails its row.
 var _par_tx_hdr[3];
-var _par_tx_buf: u8[4096];
+var _par_tx_buf: u8[16384];
 
 # An empty builder over _par_tx_buf.
 fn _par_tx(): i64 {
-    return bhv_sb_on(&_par_tx_hdr, &_par_tx_buf, 4096);
+    return bhv_sb_on(&_par_tx_hdr, &_par_tx_buf, 16384);
 }
 
 # Appends the text in builder sb to the got list as an `s:` token; -1 when the writer's returned length is not the
@@ -875,7 +877,7 @@ fn _par_got_variant(prefix, names, n, k): i64 {
     if (name == 0) { return 0 - 1; }
     var pl = strlen(prefix);
     var nl = strlen(name);
-    var out = alloc(pl + nl + 2);
+    var out = _par_row_alloc(pl + nl + 2);
     memcpy(out, prefix, pl);
     store8(out + pl, 46);
     memcpy(out + pl + 1, name, nl);
@@ -3418,7 +3420,7 @@ fn _par_got_summary(s: *BhvMonitorSummary): i64 {
 fn _par_got_pending(m: *BhvSentimentMonitor): i64 {
     var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
     var n = _bhv_lossy_len(b.data, b.len);
-    var q = alloc(n + 1);
+    var q = _par_row_alloc(n + 1);
     _bhv_lossy_copy(q, b.data, b.len);
     _par_got_text(q, n);
     return 1;
@@ -5405,7 +5407,7 @@ fn _par_got_context(c: *BhvCulturalContext): i64 {
     var t = bhv_sb_on(&hdr, &buf, 512);
     var n = bhv_cultural_context_display(t, &d);
     bhv_cultural_context_drop(&d);
-    var keep = alloc(n + 1);
+    var keep = _par_row_alloc(n + 1);
     memcpy(keep, &buf, n);
     _par_got_text(keep, n);
     return 1;
@@ -6782,6 +6784,511 @@ fn _par_signal_tick(fp, fl): i64 {
     return bhv_emotional_state_drop(&es) + 1;
 }
 
+# ── belief rows (M7 part 1) ──
+
+# Appends a time's two tokens. Returns 1.
+fn _par_got_time(t: *BhvTime): i64 {
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# Appends a belief's tokens. Returns 1.
+fn _par_got_belief(b: *BhvBelief): i64 {
+    var v: f32 = b.valence;
+    var c: f32 = b.conviction;
+    var d: f32 = b.suppression_depth;
+    _par_got_i(b.kind);
+    _par_got_text(b.tag, b.tag_len);
+    _par_got_g(v);
+    _par_got_g(c);
+    _par_got_i(b.supporting_evidence);
+    _par_got_i(b.contradicting_evidence);
+    _par_got_i(bhv_belief_source_count(b));
+    var k = 0;
+    while (k < bhv_belief_source_count(b)) {
+        var r: *BhvTextRef = bhv_belief_source(b, k);
+        _par_got_text(r.text, r.len);
+        k = k + 1;
+    }
+    _par_got_time(_bhv_belief_formed_at_at(b));
+    _par_got_time(_bhv_belief_last_updated_at(b));
+    _par_got_g(d);
+    return 1;
+}
+
+# Reads a belief from token k on into *b, a new belief. Returns the next token, or -1.
+fn _par_belief_in(k, b: *BhvBelief): i64 {
+    var tag = _par_in_cstr(k + 1);
+    if (tag == 0) { return 0 - 1; }
+    var v: f32 = _par_in(k + 2);
+    var c: f32 = _par_in(k + 3);
+    var t: BhvTime;
+    bhv_time_new(&t, 0, 0);
+    if (bhv_belief_new(b, _par_in(k), tag, strlen(tag), v, c, &t) != BHV_ERR_NONE) { return 0 - 1; }
+    b.supporting_evidence = _par_in(k + 4);
+    b.contradicting_evidence = _par_in(k + 5);
+    var n = _par_in(k + 6);
+    k = k + 7;
+    while (n > 0) {
+        var s = _par_in_cstr(k);
+        if (s == 0) { return 0 - 1; }
+        if (_bhv_belief_source_push(b, s, strlen(s)) != BHV_ERR_NONE) { return 0 - 1; }
+        n = n - 1;
+        k = k + 1;
+    }
+    var f: *BhvTime = _bhv_belief_formed_at_at(b);
+    var u: *BhvTime = _bhv_belief_last_updated_at(b);
+    f.secs = _par_in(k);
+    f.nanos = _par_in(k + 1);
+    u.secs = _par_in(k + 2);
+    u.nanos = _par_in(k + 3);
+    var d: f32 = _par_in(k + 4);
+    b.suppression_depth = d;
+    return k + 5;
+}
+
+# Makes a system of that capacity with the beliefs from token k on, their number first. Returns the next token, or -1.
+fn _par_beliefs_in(k, s: *BhvBeliefSystem, capacity): i64 {
+    var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
+    bhv_belief_system_new(s, capacity);
+    var n = _par_in(k);
+    k = k + 1;
+    while (k >= 0 && a.len < n) {
+        var b: BhvBelief;
+        k = _par_belief_in(k, &b);
+        if (k >= 0 && _bhv_arr_push(a, &b) != BHV_ERR_NONE) { return 0 - 1; }
+    }
+    return k;
+}
+
+# Appends a system's beliefs, their number first. Returns 1.
+fn _par_got_beliefs(s: *BhvBeliefSystem): i64 {
+    _par_got_i(bhv_belief_system_len(s));
+    var k = 0;
+    while (k < bhv_belief_system_len(s)) {
+        _par_got_belief(_bhv_bs_belief(s, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads the time at tokens k and k + 1 into *t. Returns k + 2.
+fn _par_when_in(k, t: *BhvTime): i64 {
+    t.secs = _par_in(k);
+    t.nanos = _par_in(k + 1);
+    return k + 2;
+}
+
+# Runs a session's steps from token k to the row's end. 1, or -1.
+fn _par_belief_steps(s: *BhvBeliefSystem, k): i64 {
+    var t: BhvTime;
+    while (k < _par_in_n) {
+        var op = _par_in(k);
+        var e = BHV_ERR_NONE;
+        if (op == 3) {
+            var r: f32 = _par_in(k + 1);
+            bhv_belief_system_decay(s, r);
+            k = k + 2;
+        } elif (op == 1) {
+            var tg = _par_in_cstr(k + 1);
+            var ev = _par_in_cstr(k + 2);
+            if (tg == 0 || ev == 0) { return 0 - 1; }
+            k = _par_when_in(k + 3, &t);
+            e = bhv_belief_system_challenge(s, tg, strlen(tg), ev, strlen(ev), &t);
+        } elif (op == 4) {
+            var x: f32 = _par_in(k + 2);
+            var gap: f32 = _par_in(k + 5);
+            var ag = 0;
+            var an = 0;
+            if (_par_in_none(k + 4) == 0) {
+                ag = _par_in_cstr(k + 4);
+                if (ag == 0) { return 0 - 1; }
+                an = strlen(ag);
+            }
+            var em = _par_in(k + 1);
+            var own = _par_in(k + 3);
+            k = _par_when_in(k + 6, &t);
+            var ok, b = bhv_apply_emotion_to_beliefs(s, em, x, own, ag, an, gap, &t);
+            if (is_ok(ok) == 0 || b == 0) { return 0 - 1; }
+        } else {
+            var kind = _par_in(k + 1);
+            var tag = _par_in_cstr(k + 2);
+            var v: f32 = _par_in(k + 3);
+            var evd = _par_in_cstr(k + 4);
+            if (tag == 0 || evd == 0) { return 0 - 1; }
+            if (op == 0) {
+                k = _par_when_in(k + 5, &t);
+                e = bhv_belief_system_reinforce_or_create(s, kind, tag, strlen(tag), v, evd, strlen(evd), &t);
+            } else {
+                var sup: f32 = _par_in(k + 5);
+                k = _par_when_in(k + 6, &t);
+                e = bhv_belief_system_reinforce_or_create_with_suppression(s, kind, tag, strlen(tag), v, evd,
+                    strlen(evd), sup, &t);
+            }
+        }
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+    }
+    return 1;
+}
+
+# Appends how many addresses there are at ptrs and each as its belief's index. Returns 1.
+fn _par_got_belief_indices(s: *BhvBeliefSystem, ptrs: *i64, n): i64 {
+    _par_got_seq(n);
+    var k = 0;
+    while (k < n) {
+        _par_got_i((ptrs[k] - _bhv_bs_belief(s, 0)) / sizeof(BhvBelief));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends a self-model's signals and counts. Returns 1.
+fn _par_got_self(m: *BhvSelfModel): i64 {
+    var n: *i64 = _bhv_self_model_evidence_counts_at(m);
+    _par_got_floats(_bhv_self_model_perceived_traits_at(m), 15);
+    var k = 0;
+    while (k < 15) {
+        _par_got_i(n[k]);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends an insight's two tags and its depth, and drops it. Returns 1.
+fn _par_got_insight(x: *BhvInsightEvent): i64 {
+    var d: f32 = x.depth;
+    _par_got_text(x.self_belief_tag, x.self_belief_tag_len);
+    _par_got_text(x.world_belief_tag, x.world_belief_tag_len);
+    _par_got_g(d);
+    return bhv_insight_event_drop(x) + 1;
+}
+
+# A row's result on the system its beliefs made, its own inputs from token k. 1, 0 for a function it does not know, or
+# -1.
+fn _par_belief_one(fp, fl, s: *BhvBeliefSystem, k): i64 {
+    var ptrs: i64[64];
+    var x: f32[16];
+    var m: BhvSelfModel;
+    var w: BhvWorldModel;
+    var wf: *f32 = &w;
+    if (_par_eq(fp, fl, "BeliefSystem::coherence") == 1) {
+        var c: f32 = bhv_belief_system_coherence(s);
+        _par_got_g(c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "BeliefSystem::strongest_beliefs") == 1) {
+        var t1, n1 = bhv_belief_system_strongest_beliefs(s, _par_in(k), &ptrs);
+        if (is_ok(t1) == 0) { return 0 - 1; }
+        return _par_got_belief_indices(s, &ptrs, n1);
+    }
+    if (_par_eq(fp, fl, "BeliefSystem::beliefs_of_kind") == 1) {
+        return _par_got_belief_indices(s, &ptrs, bhv_belief_system_beliefs_of_kind(s, _par_in(k), &ptrs, 64));
+    }
+    if (_par_eq(fp, fl, "shadow_beliefs") == 1) {
+        var th: f32 = _par_in(k);
+        return _par_got_belief_indices(s, &ptrs, bhv_shadow_beliefs(s, th, &ptrs, 64));
+    }
+    if (_par_eq(fp, fl, "belief_trait_pressure") == 1) {
+        bhv_belief_trait_pressure(&x, s);
+        return _par_got_floats(&x, 15);
+    }
+    bhv_self_model_new(&m);
+    bhv_self_model_update_from_beliefs(&m, s);
+    bhv_world_model_new(&w);
+    bhv_world_model_update_from_beliefs(&w, s);
+    if (_par_eq(fp, fl, "SelfModel::update_from_beliefs") == 1) {
+        _par_got_self(&m);
+        var cl: f32 = bhv_self_model_self_clarity(&m);
+        _par_got_g(cl);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "SelfModel::self_consistency") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_growth_levels(k, &p);
+        var sc: f32 = bhv_self_model_self_consistency(&m, &p);
+        bhv_personality_profile_drop(&p);
+        _par_got_g(sc);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "WorldModel::update_from_beliefs") == 1) {
+        var bias: f32 = bhv_appraisal_bias(&w);
+        _par_got_floats(wf, 4);
+        _par_got_i(bhv_world_model_has_trust_evidence(&w));
+        _par_got_i(bhv_world_model_has_meaning_evidence(&w));
+        _par_got_g(bias);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "understanding") == 1) {
+        var eq: BhvEqProfile;
+        var u: f32 = _par_in(k);
+        var coh: f32 = _par_in(k + 1);
+        var su: f32 = _par_in(k + 2);
+        bhv_eq_profile_new(&eq);
+        eq.understanding = bhv_normalized01_new(u);
+        var un: f32 = bhv_self_understanding(&eq, &m, coh);
+        var co: f32 = bhv_cosmic_understanding(su, &w, coh);
+        _par_got_g(un);
+        _par_got_g(co);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "check_insight") == 1) {
+        var ev: BhvInsightEvent;
+        var cos: f32 = _par_in(k);
+        var lim: f32 = _par_in(k + 1);
+        var t2, hit = bhv_check_insight(&ev, s, cos, lim);
+        if (is_ok(t2) == 0) { return 0 - 1; }
+        if (hit == 1) { return _par_got_insight(&ev); }
+        _par_got_none();
+        return 1;
+    }
+    if (_par_eq(fp, fl, "identity_alignment") == 1) {
+        var id: BhvIdentityContent;
+        bhv_identity_content_default(&id);
+        if (_par_in_none(k) == 0) {
+            var soul = _par_in_cstr(k);
+            if (soul == 0) { return 0 - 1; }
+            if (bhv_identity_content_set(&id, BHV_IDENTITY_LAYER_SOUL, soul, strlen(soul)) != BHV_ERR_NONE) {
+                return 0 - 1;
+            }
+        }
+        var e = bhv_identity_alignment(&x, &m, &id);
+        bhv_identity_content_drop(&id);
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+        return _par_got_floats(&x, 1);
+    }
+    return 0;
+}
+
+# The rows of `belief` whose input is a document. 1, 0 for another function, or -1.
+fn _par_belief_read(fp, fl): i64 {
+    if (fl < 11 || memeq(fp + fl - 11, "::from_json", 11) == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "BeliefKind::from_json") == 1) {
+        var t1, v1 = bhv_belief_kind_from_json(text, n);
+        return _par_unit_read(t1, v1, "BeliefKind", _bhv_belief_kind_names(), BHV_BELIEF_KIND_COUNT);
+    }
+    if (_par_eq(fp, fl, "EmotionCategory::from_json") == 1) {
+        var t2, v2 = bhv_emotion_category_from_json(text, n);
+        return _par_unit_read(t2, v2, "EmotionCategory", _bhv_emotion_category_names(), BHV_EMOTION_CATEGORY_COUNT);
+    }
+    var err = 0;
+    if (_par_eq(fp, fl, "Belief::from_json") == 1) {
+        var b: BhvBelief;
+        var t3, v3 = bhv_belief_from_json(text, n, &b);
+        if (is_ok(t3) == 1) {
+            _par_got_belief(&b);
+            return bhv_belief_drop(&b) + 1;
+        }
+        err = v3;
+    }
+    if (_par_eq(fp, fl, "BeliefSystem::from_json") == 1) {
+        var s: BhvBeliefSystem;
+        var t4, v4 = bhv_belief_system_from_json(text, n, &s);
+        if (is_ok(t4) == 1) {
+            _par_got_i(s.capacity);
+            _par_got_beliefs(&s);
+            return bhv_belief_system_drop(&s) + 1;
+        }
+        err = v4;
+    }
+    if (_par_eq(fp, fl, "SelfModel::from_json") == 1) {
+        var m: BhvSelfModel;
+        var t5, v5 = bhv_self_model_from_json(text, n, &m);
+        if (is_ok(t5) == 1) { return _par_got_self(&m); }
+        err = v5;
+    }
+    if (_par_eq(fp, fl, "WorldModel::from_json") == 1) {
+        var w: BhvWorldModel;
+        var wf: *f32 = &w;
+        var t6, v6 = bhv_world_model_from_json(text, n, &w);
+        if (is_ok(t6) == 1) { return _par_got_floats(wf, 4); }
+        err = v6;
+    }
+    if (_par_eq(fp, fl, "InsightEvent::from_json") == 1) {
+        var x: BhvInsightEvent;
+        var t7, v7 = bhv_insight_event_from_json(text, n, &x);
+        if (is_ok(t7) == 1) { return _par_got_insight(&x); }
+        err = v7;
+    }
+    if (err == 0) { return 0; }
+    _par_got_err(err);
+    return 1;
+}
+
+# The rows of `belief` that need no belief system: the enums, the tags, the emotions, one belief and the models' JSON.
+# 1, 0 for another function, or -1.
+fn _par_belief_small(fp, fl): i64 {
+    var sb = _par_tx();
+    var b: BhvBelief;
+    var k = 0;
+    if (_par_eq(fp, fl, "BeliefKind::to_string") == 1) {
+        return _par_got_sb(sb, bhv_belief_kind_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "BeliefKind::to_json") == 1) {
+        return _par_got_sb(sb, bhv_belief_kind_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "EmotionCategory::to_string") == 1) {
+        return _par_got_sb(sb, bhv_emotion_category_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "EmotionCategory::to_json") == 1) {
+        return _par_got_sb(sb, bhv_emotion_category_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "BeliefKind::eq") == 1) {
+        _par_got_i(bhv_belief_kind_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "EmotionCategory::eq") == 1) {
+        _par_got_i(bhv_emotion_category_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "classify_emotion") == 1) {
+        _par_got_i(bhv_classify_emotion(_par_in(0)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "emotion_to_belief_kind") == 1) {
+        _par_got_i(bhv_emotion_to_belief_kind(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "emotion_to_belief_tag") == 1) {
+        if (_par_in_none(2) == 1) {
+            return _par_got_sb(sb, bhv_emotion_to_belief_tag(sb, _par_in(0), _par_in(1), 0, 0));
+        }
+        var ag = _par_in_cstr(2);
+        if (ag == 0) { return 0 - 1; }
+        return _par_got_sb(sb, bhv_emotion_to_belief_tag(sb, _par_in(0), _par_in(1), ag, strlen(ag)));
+    }
+    if (_par_eq(fp, fl, "tag_to_trait") + _par_eq(fp, fl, "tag_axes") == 1) {
+        var tag = _par_in_cstr(0);
+        if (tag == 0) { return 0 - 1; }
+        var n = strlen(tag);
+        if (_par_eq(fp, fl, "tag_axes") == 1) {
+            _par_got_i(_bhv_belief_tag_in(tag, n, _bhv_trust_keywords(), 25));
+            _par_got_i(_bhv_belief_tag_in(tag, n, _bhv_meaning_keywords(), 21));
+            return 1;
+        }
+        var dw[8];
+        var tr = _bhv_belief_tag_trait(tag, n, &dw);
+        if (tr < 0) {
+            _par_got_none();
+            return 1;
+        }
+        var d: f32 = _bhv_of_int(load64(&dw));
+        _par_got_i(tr);
+        _par_got_g(d);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "suppression") == 1) {
+        var ga: f32 = _par_in(0);
+        var gb: f32 = _par_in(1);
+        var r1: f32 = _bhv_belief_suppressed(ga, gb);
+        var r2: f32 = _bhv_belief_depth(ga, gb);
+        _par_got_g(r1);
+        _par_got_g(r2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "conviction") == 1) {
+        var t: BhvTime;
+        var stop = 0;
+        bhv_time_new(&t, 0, 0);
+        if (bhv_belief_new(&b, 0, "t", 1, f32_from(1.0), BHV_BELIEF_INITIAL_CONVICTION, &t) != BHV_ERR_NONE) {
+            return 0 - 1;
+        }
+        while (k < _par_in(0)) {
+            var c0: f32 = b.conviction;
+            if (bhv_belief_reinforce(&b, "ev", 2, &t) != BHV_ERR_NONE) { return 0 - 1; }
+            var c1: f32 = b.conviction;
+            k = k + 1;
+            if (stop == 0 && c0 == c1) { stop = k; }
+        }
+        var top: f32 = b.conviction;
+        var cv: f32 = top;
+        k = 0;
+        while (cv != f32_from(0.05) && k < 1000) {
+            if (bhv_belief_challenge(&b, "ev", 2, &t) != BHV_ERR_NONE) { return 0 - 1; }
+            cv = b.conviction;
+            k = k + 1;
+        }
+        _par_got_i(stop);
+        _par_got_g(top);
+        _par_got_i(k);
+        return bhv_belief_drop(&b) + 1;
+    }
+    if (_par_eq(fp, fl, "Belief::readers") + _par_eq(fp, fl, "Belief::to_json") == 1) {
+        k = _par_belief_in(0, &b);
+        if (k < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "Belief::to_json") == 1) {
+            _par_got_sb(sb, bhv_belief_to_json(sb, &b));
+        } else {
+            var now: BhvTime;
+            _par_when_in(k, &now);
+            var conf: f32 = bhv_belief_confidence(&b);
+            var age: f64 = bhv_belief_age_seconds(&b, &now);
+            var old: f64 = bhv_belief_staleness_seconds(&b, &now);
+            _par_got_g(conf);
+            _par_got_f(age);
+            _par_got_f(old);
+        }
+        return bhv_belief_drop(&b) + 1;
+    }
+    if (_par_eq(fp, fl, "SelfModel::to_json") == 1) {
+        var m: BhvSelfModel;
+        var mn: *i64 = _bhv_self_model_evidence_counts_at(&m);
+        _par_floats_in(0, _bhv_self_model_perceived_traits_at(&m), 15);
+        while (k < 15) {
+            mn[k] = _par_in(15 + k);
+            k = k + 1;
+        }
+        return _par_got_sb(sb, bhv_self_model_to_json(sb, &m));
+    }
+    if (_par_eq(fp, fl, "WorldModel::to_json") == 1) {
+        var w: BhvWorldModel;
+        var wf: *f32 = &w;
+        _par_floats_in(0, wf, 4);
+        return _par_got_sb(sb, bhv_world_model_to_json(sb, &w));
+    }
+    if (_par_eq(fp, fl, "InsightEvent::to_json") == 1) {
+        var x: BhvInsightEvent;
+        var a1 = _par_in_cstr(0);
+        var a2 = _par_in_cstr(1);
+        var dp: f32 = _par_in(2);
+        if (a1 == 0 || a2 == 0) { return 0 - 1; }
+        if (bhv_insight_event_new(&x, a1, strlen(a1), a2, strlen(a2), dp) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_sb(sb, bhv_insight_event_to_json(sb, &x));
+        return bhv_insight_event_drop(&x) + 1;
+    }
+    return 0;
+}
+
+# The current row of `belief`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_belief(fp, fl): i64 {
+    var r = _par_belief_read(fp, fl);
+    if (r != 0) { return r; }
+    r = _par_belief_small(fp, fl);
+    if (r != 0) { return r; }
+    if (_par_in_n < 1) { return 0; }
+    var s: BhvBeliefSystem;
+    var sb = _par_tx();
+    var session = _par_eq(fp, fl, "BeliefSystem::session");
+    if (session + _par_eq(fp, fl, "BeliefSystem::to_json") == 1) {
+        r = _par_beliefs_in(1, &s, _par_in(0));
+        if (r >= 0 && session == 1) {
+            r = _par_belief_steps(&s, r);
+            if (r == 1) { _par_got_beliefs(&s); }
+        } elif (r >= 0) {
+            r = _par_got_sb(sb, bhv_belief_system_to_json(sb, &s));
+        }
+    } else {
+        r = _par_beliefs_in(0, &s, 64);
+        if (r >= 0) { r = _par_belief_one(fp, fl, &s, r); }
+    }
+    bhv_belief_system_drop(&s);
+    return r;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -6835,6 +7342,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "active_hours") == 1) { return _par_active_hours(fp, fl); }
     if (_par_eq(mp, ml, "environment") == 1) { return _par_environment(fp, fl); }
     if (_par_eq(mp, ml, "signal_tick") == 1) { return _par_signal_tick(fp, fl); }
+    if (_par_eq(mp, ml, "belief") == 1) { return _par_belief(fp, fl); }
     return 0;
 }
 

@@ -12,6 +12,8 @@
 #   (a long trajectory row can no longer write past the list);
 # - one file buffer is reused across modules (file_read_whole_into), so the harness's memory is the largest golden
 #   file, not their sum (I/2026-10-28: the bump heap frees nothing);
+# - a row's decoded and encoded texts live in one buffer that each row starts again (_par_row_alloc): on PE the bump
+#   heap is 16 MiB, and past it every small alloc is a mapping of its own, too slow to finish in;
 # - a class F row (functional, measured, never gated) and a class D row (iterative, relative 1e-12: none is planned,
 #   and D would widen a row from 0 ulp to about 4,500) are refused when the row is read: this harness replays neither;
 # - classes A and T compare a NaN output's bits exactly (sign and payload) for the functions `_par_nan_exact` names,
@@ -172,6 +174,21 @@ fn _par_hex_upper(c): i64 {
     return 0 - 1;
 }
 
+# A row's texts: 1 MiB, taken once (_par_alloc) and started again by every row.
+var _par_row_buf = 0;
+var _par_row_at = 0;
+const _PAR_ROW_CAP = 1048576;
+
+# n bytes that last until the next row: from the row's buffer, or the bump heap once a row has filled it. 0 when they
+# can't be had.
+fn _par_row_alloc(n): i64 {
+    var at = _par_row_at;
+    var m = (n + 7) & (0 - 8);
+    if (_par_row_buf == 0 || m > _PAR_ROW_CAP - at) { return alloc(n); }
+    _par_row_at = at + m;
+    return _par_row_buf + at;
+}
+
 # Input token k, an `s:` token, as a fresh NUL-terminated C string with its `%XX` escapes
 # decoded. 0 if the token is no `s:` token, an escape is malformed, or the text holds a NUL
 # byte (which a C string can't).
@@ -180,7 +197,7 @@ fn _par_in_cstr(k): i64 {
     if (k >= _par_in_n || load64(_par_in_k + at) != 115) { return 0; }
     var p = load64(_par_in_v + at);
     var len = load64(_par_in_l + at);
-    var out = alloc(len + 1);
+    var out = _par_row_alloc(len + 1);
     if (out == 0) { return 0; }
     var n = 0;
     var j = 0;
@@ -306,7 +323,7 @@ fn _par_got_s(p, len) {
 # Appends text as a golden `s:` token: percent-encoded as scripts/oracle/src/tsv.rs does
 # (every byte outside 0x21..0x7e, and `%`, as %XX), since the harness compares the raw body.
 fn _par_got_text(p, len) {
-    var out = alloc(len * 3 + 8);
+    var out = _par_row_alloc(len * 3 + 8);
     var n = 0;
     var k = 0;
     while (k < len) {
@@ -772,6 +789,7 @@ fn _par_module(mp, ml): i64 {
                 bad = 1;
             }
             if (bad == 0) {
+                _par_row_at = 0;
                 _par_in_n = _par_tokens(buf + t2 + 1, t3 - t2 - 1, _par_in_k, _par_in_v, _par_in_l);
                 _par_want_n = _par_tokens(buf + t3 + 1, t4 - t3 - 1, _par_want_k, _par_want_v, _par_want_l);
                 if (_par_in_n < 0 || _par_want_n < 0) { bad = 1; }
@@ -931,6 +949,8 @@ fn _par_alloc(): i64 {
     if (_par_fn_acc == 0 || _par_fn_diff == 0 || _par_fn_h == 0 || _par_fn_max == 0) { return 1; }
     store64(&_par_buf_rb, 0);
     store64(&_par_buf_rb + 8, 0);
+    _par_row_buf = alloc(_PAR_ROW_CAP);
+    if (_par_row_buf == 0) { return 1; }
     return 0;
 }
 

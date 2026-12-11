@@ -908,3 +908,99 @@ fn _bhv_environment_at(base, i): *BhvEnvironment {
 fn _bhv_environmental_effect_at(base, i): *BhvEnvironmentalEffect {
     return base + i * sizeof(BhvEnvironmentalEffect);
 }
+
+# BhvBelief: 116 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBelief array at base.
+#must_use
+#pure
+fn _bhv_belief_at(base, i): *BhvBelief {
+    return base + i * sizeof(BhvBelief);
+}
+
+# The address of `source_memories` (BhvArray) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_source_memories_at(p): *BhvArray {
+    return p + 40;
+}
+
+# The address of `formed_at` (BhvTime) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_formed_at_at(p): *BhvTime {
+    return p + 40 + sizeof(BhvArray);
+}
+
+# The address of `last_updated` (BhvTime) in the BhvBelief at p.
+#must_use
+#pure
+fn _bhv_belief_last_updated_at(p): *BhvTime {
+    return p + 40 + sizeof(BhvArray) + sizeof(BhvTime);
+}
+
+# BhvBeliefSystem: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvBeliefSystem array at base.
+#must_use
+#pure
+fn _bhv_belief_system_at(base, i): *BhvBeliefSystem {
+    return base + i * sizeof(BhvBeliefSystem);
+}
+
+# The address of `beliefs` (BhvArray) in the BhvBeliefSystem at p.
+#must_use
+#pure
+fn _bhv_belief_system_beliefs_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvTraitSignals: 60 bytes in the f32 tier.
+
+# The address of record i of a strided BhvTraitSignals array at base.
+#must_use
+#pure
+fn _bhv_trait_signals_at(base, i): *BhvTraitSignals {
+    return base + i * sizeof(BhvTraitSignals);
+}
+
+# BhvSelfModel: 180 bytes in the f32 tier.
+
+# The address of record i of a strided BhvSelfModel array at base.
+#must_use
+#pure
+fn _bhv_self_model_at(base, i): *BhvSelfModel {
+    return base + i * sizeof(BhvSelfModel);
+}
+
+# The address of `perceived_traits` (BhvTraitSignals) in the BhvSelfModel at p.
+#must_use
+#pure
+fn _bhv_self_model_perceived_traits_at(p): *BhvTraitSignals {
+    return p + 0;
+}
+
+# The address of `evidence_counts` (BhvTraitCounts) in the BhvSelfModel at p.
+#must_use
+#pure
+fn _bhv_self_model_evidence_counts_at(p): *BhvTraitCounts {
+    return p + sizeof(BhvTraitSignals);
+}
+
+# BhvWorldModel: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvWorldModel array at base.
+#must_use
+#pure
+fn _bhv_world_model_at(base, i): *BhvWorldModel {
+    return base + i * sizeof(BhvWorldModel);
+}
+
+# BhvInsightEvent: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvInsightEvent array at base.
+#must_use
+#pure
+fn _bhv_insight_event_at(base, i): *BhvInsightEvent {
+    return base + i * sizeof(BhvInsightEvent);
+}

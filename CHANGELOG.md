@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M7 part 1, belief** (2026-12-10) — `src/belief_shared.cyr`: `BHV_BELIEF_KIND_*`, `BHV_EMOTION_CATEGORY_*`,
+  the keywords and what an emotion makes of a tag. `src/belief.cyr`: `BhvBelief`, `BhvBeliefSystem`
+  (`reinforce_or_create`, with suppression or not, `challenge`, `decay`, `coherence`, `strongest_beliefs`,
+  `beliefs_of_kind`), `BhvSelfModel`, `BhvWorldModel` and `BhvInsightEvent`; `bhv_apply_emotion_to_beliefs`,
+  `bhv_shadow_beliefs`, the two understandings, `bhv_check_insight`, `bhv_belief_trait_pressure`, `bhv_appraisal_bias`
+  and `bhv_identity_alignment`. Every record that owns text has a clone and a drop, and leaves itself unchanged when an
+  allocation fails. Display and JSON both ways. 6,802 rows (279,898 in all), P6-11.11's conviction on the library among
+  them; 76 unit tests (1,023 ported); the fuzz harness runs each input as feelings and guards 94 readers; 12 bench
+  twins. The parity harness keeps a row's texts in one buffer that each row starts again: on PE the stdlib's bump heap
+  is 16 MiB, and past it each small `alloc` is a mapping of its own, so belief's rows never finished there.
 - **port: M6 part 4, active_hours and environment; M6 done** (2026-12-10) — `src/active_hours.cyr`:
   `BhvActiveWindow`, `BhvActiveHoursSchedule` (`activation_at`, `is_active`, `is_dormant`, Display) and the four
   schedules. `src/environment_shared.cyr`: `BHV_WEATHER_CONDITION_*`. `src/environment.cyr`: `BhvEnvironment` (its six
