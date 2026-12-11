@@ -227,3 +227,8 @@ modules = [
 modules = [
     "src/microbiology.cyr",
 ]
+
+[lib.atomic_time]
+modules = [
+    "src/atomic_time.cyr",
+]

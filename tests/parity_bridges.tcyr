@@ -1,7 +1,7 @@
 # parity_bridges.tcyr — replays the golden rows of the bridges (tests/golden/compat.tsv, psychology.tsv,
-# sociology.tsv, physiology.tsv and microbiology.tsv; M10) against the port, with the siblings' bundles they call. The
-# core's rows are tests/parity.tcyr's; tests/parity_core.cyr, which both include, says what a row is and when a run
-# fails. It is not transformed: scripts/gen_f64.py leaves the harnesses alone.
+# sociology.tsv, physiology.tsv, microbiology.tsv and atomic_time.tsv; M10) against the port, with the siblings' bundles
+# they call. The core's rows are tests/parity.tcyr's; tests/parity_core.cyr, which both include, says what a row is and
+# when a run fails. It is not transformed: scripts/gen_f64.py leaves the harnesses alone.
 
 include "tests/ulp.cyr"
 include "lib/jantu.cyr"
@@ -9,6 +9,7 @@ include "lib/bodh.cyr"
 include "lib/sangha.cyr"
 include "lib/sharira.cyr"
 include "lib/jivanu.cyr"
+include "lib/tanmatra.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -93,6 +94,7 @@ include "src/sociology_shared.cyr"
 include "src/sociology.cyr"
 include "src/physiology.cyr"
 include "src/microbiology.cyr"
+include "src/atomic_time.cyr"
 include "tests/parity_core.cyr"
 
 alloc_init();
@@ -660,6 +662,102 @@ fn _pb_microbiology(fp, fl): i64 {
     return _pb_got_one(r);
 }
 
+# ── atomic_time (the bridge to tanmatra, M10 part 6) ──
+
+# The context whose four tokens start at input k into *out. Returns 0.
+fn _pb_context_in(out: *TmTimeContext, k): i64 {
+    out.kind = _par_in(k);
+    var a: f64 = _par_in(k + 1);
+    var b: f64 = _par_in(k + 2);
+    var c: f64 = _par_in(k + 3);
+    out.tai_seconds = a;
+    out.sim_elapsed_s = b;
+    out.multiplier = c;
+    return 0;
+}
+
+# The current row of `atomic_time`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _pb_atomic_time(fp, fl): i64 {
+    var x: TmTimeContext;
+    var y: TmTimeContext;
+    var r: f64 = 0.0;
+    if (_par_eq(fp, fl, "TimeContext::from_json") + _par_eq(fp, fl, "SimulationClock::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "TimeContext::from_json") == 1) {
+            var t, e = bhv_time_context_from_json(text, strlen(text), &x);
+            if (is_ok(t) == 0) {
+                _par_got_err(e);
+                return 1;
+            }
+            _par_got_i(x.kind);
+            _par_got_f(x.tai_seconds);
+            _par_got_f(x.sim_elapsed_s);
+            _par_got_f(x.multiplier);
+            return 1;
+        }
+        var clock: TmSimulationClock;
+        var t2, e2 = bhv_simulation_clock_from_json(text, strlen(text), &clock);
+        if (is_ok(t2) == 0) {
+            _par_got_err(e2);
+            return 1;
+        }
+        return _pb_got_fs(&clock, 3);
+    }
+    if (_par_eq(fp, fl, "SimulationClock::to_json") == 1) {
+        var c: TmSimulationClock;
+        _pb_wide_in(0);
+        c.origin_tai_s = _pb_wide[0];
+        c.accumulated_s = _pb_wide[1];
+        c.multiplier = _pb_wide[2];
+        var sb = _pb_text();
+        return _pb_got_text(sb, bhv_simulation_clock_to_json(sb, &c));
+    }
+    _pb_context_in(&x, 0);
+    if (_par_eq(fp, fl, "TimeContext::to_json") == 1) {
+        var sb2 = _pb_text();
+        var w = bhv_time_context_to_json(sb2, &x);
+        if (w < 0) {
+            _par_got_i(w);
+            return 1;
+        }
+        return _pb_got_text(sb2, w);
+    }
+    if (_par_eq(fp, fl, "is_paused") == 1) {
+        _par_got_i(bhv_is_paused(&x));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "delta_seconds") + _par_eq(fp, fl, "delta_hours") == 1) {
+        _pb_context_in(&y, 4);
+        if (_par_eq(fp, fl, "delta_seconds") == 1) {
+            r = bhv_delta_seconds(&x, &y);
+        } else {
+            r = bhv_delta_hours(&x, &y);
+        }
+        return _pb_got_f(r);
+    }
+    if (_par_eq(fp, fl, "simulation_seconds") == 1) {
+        r = bhv_simulation_seconds(&x);
+    } elif (_par_eq(fp, fl, "simulation_hours") == 1) {
+        r = bhv_simulation_hours(&x);
+    } elif (_par_eq(fp, fl, "simulation_days") == 1) {
+        r = bhv_simulation_days(&x);
+    } elif (_par_eq(fp, fl, "time_multiplier") == 1) {
+        r = bhv_time_multiplier(&x);
+    } elif (_par_eq(fp, fl, "growth_rate_scale") == 1) {
+        r = bhv_growth_rate_scale(&x);
+    } elif (_par_eq(fp, fl, "decay_rate_scale") == 1) {
+        r = bhv_decay_rate_scale(&x);
+    } elif (_par_eq(fp, fl, "circadian_hour_of_day") == 1) {
+        r = bhv_circadian_hour_of_day(&x);
+    } elif (_par_eq(fp, fl, "circadian_day_fraction") == 1) {
+        r = bhv_circadian_day_fraction(&x);
+    } else {
+        return 0;
+    }
+    return _pb_got_f(r);
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -668,6 +766,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "sociology") == 1) { return _pb_sociology(fp, fl); }
     if (_par_eq(mp, ml, "physiology") == 1) { return _pb_physiology(fp, fl); }
     if (_par_eq(mp, ml, "microbiology") == 1) { return _pb_microbiology(fp, fl); }
+    if (_par_eq(mp, ml, "atomic_time") == 1) { return _pb_atomic_time(fp, fl); }
     return 0;
 }
 

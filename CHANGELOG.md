@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 6, the atomic_time bridge** (2026-12-11) — `src/atomic_time.cyr`, the bundle `[lib.atomic_time]`
+  (`dist/bhava-atomic_time.cyr`, feature `atomic_time`): 2.1.0's eleven functions from tanmatra 2.1.0's time contexts
+  to bhava's time-dependent modules, `bhv_simulation_seconds` to `bhv_delta_hours`, binary64 throughout, and JSON both
+  ways for tanmatra's `TmTimeContext` and `TmSimulationClock`, which tanmatra does not ship (ADR 009 row 27). 6,189
+  rows (327,376 in all). 21 unit tests and 4 doc examples (1,452 ported), and the four bench twins: 7, 25, 12 and
+  21 ns, against 2.1.0's 0.52, 4.35, 2.39 and 4.71. Its f64 twin compiles in `gen_f64.py --build` and its suite's
+  passes.
 - **port: M10 part 5, the microbiology bridge** (2026-12-11) — `src/microbiology.cyr`, the bundle
   `[lib.microbiology]` (`dist/bhava-microbiology.cyr`, feature `microbiology`): 2.1.0's ten functions from jivanu
   2.0.3's microbes and immunity to bhava's moods, energy and cognition, `bhv_sickness_mood` to `bhv_drug_sedation`,

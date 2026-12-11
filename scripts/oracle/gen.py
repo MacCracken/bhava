@@ -11394,6 +11394,148 @@ def microbiology_rows():
     return m
 
 
+# ── atomic_time, the bridge to tanmatra (M10 part 6) ──
+
+# tanmatra 1.2.1's `TimeContext` variants (its bridge.rs:321, unchanged at :357 in 1.3.0) by tanmatra 2.1.0's
+# TmTimeContextKind numbers, each with its fields in serde's order, and `SimulationClock`'s fields (:240, :276).
+TIME_KINDS = ("RealTime", "Simulated", "Paused")
+TIME_FIELDS = (("tai_seconds",), ("tai_seconds", "sim_elapsed_s", "multiplier"), ("tai_seconds", "sim_elapsed_s"))
+CLOCK_FIELDS = ("origin_tai_s", "accumulated_s", "multiplier")
+
+
+def at_elapsed(c):
+    """`TimeContext::effective_elapsed_s` of a context (kind, tai, sim, multiplier): the TAI seconds for RealTime, the
+    simulation seconds for the others; NaN for a kind tanmatra does not have, as tanmatra 2.1.0 answers."""
+    k, tai, sim, _ = c
+    return tai if k == 0 else sim if k in (1, 2) else NAN
+
+
+def at_multiplier(c):
+    """`TimeContext::multiplier`: 1.0 real time, the rate simulated, 0.0 paused; NaN for no kind."""
+    k, _, _, m = c
+    return 1.0 if k == 0 else m if k == 1 else 0.0 if k == 2 else NAN
+
+
+def at_rate(m):
+    """`sanitized_rate` (atomic_time.rs:145): a rate finite and positive, else 0.0."""
+    return m if math.isfinite(m) and m > 0.0 else 0.0
+
+
+def at_hour(c):
+    """`circadian_hour_of_day` (:177): the hours, rem_euclid 24, kept in [0, 24), else 0.0."""
+    h = rem_euclid(at_elapsed(c) / 3600.0, 24.0)
+    return h if math.isfinite(h) and 0.0 <= h < 24.0 else 0.0
+
+
+def at_delta(p, n):
+    """`delta_seconds` (:243): now's elapsed less prev's, 0.0 when both are paused, when one alone is real time, and
+    for a delta that is not finite and positive."""
+    if p[0] == 2 and n[0] == 2 or (p[0] == 0) != (n[0] == 0):
+        return 0.0
+    dt = at_elapsed(n) - at_elapsed(p)
+    return dt if math.isfinite(dt) and dt > 0.0 else 0.0
+
+
+def at_context_json(c):
+    """serde's externally tagged text of a context, or None for a kind tanmatra does not have."""
+    k = c[0]
+    if not 0 <= k < 3:
+        return None
+    body = ",".join(f'"{f}":{json_ref.f64_text(T64.bits(x))}' for f, x in zip(TIME_FIELDS[k], c[1:]))
+    return '{"' + TIME_KINDS[k] + '":{' + body + "}}"
+
+
+def at_context_read(d):
+    """serde_json reading a TimeContext: the one-member object of a variant whose value is its struct (by name or as an
+    array); the context with the fields its kind lacks at +0.0, or JsonRefused."""
+    v = json_doc(d.encode())
+    if not isinstance(v, dict) or len(v) != 1:
+        raise JsonRefused("no one-member object")
+    (name, body), = v.items()
+    if name not in TIME_KINDS:
+        raise JsonRefused("no variant")
+    k = TIME_KINDS.index(name)
+    xs = [json_f64(x) for x in json_struct_value(body, list(TIME_FIELDS[k]))]
+    return [k] + xs + [0.0] * (3 - len(xs))
+
+
+def atomic_time_rows():
+    """tests/golden/atomic_time.tsv: the bridge on tanmatra 2.1.0's TmTimeContext. A context's tokens are its kind and
+    its three numbers, a field its kind lacks +0.0 (kinds 3 and −1 are none of tanmatra's). Class A: what passes through
+    unchanged, the rate scales, and both types' JSON both ways. Class B: the quotients, the hour of day and the deltas."""
+    m = g.Module("atomic_time")
+    rng = Rng(SEED + 5500)
+    ds = list(T64.specials()) + [3600.0, 7200.0, 86400.0, 12345.0, -3600.0, -1e-13, 1e-13, 90000.0, 1e300, -1e300,
+                                 13.0 * 3600.0, 25.0 * 3600.0, 3.5 * 86400.0, 5.0, 10.0, -2.0, 0.5]
+
+    def vd(v):
+        return [T64.tok(x) for x in v]
+
+    def ctx_toks(c):
+        return [g.i(c[0])] + vd(c[1:])
+
+    def num(lo, hi, p=0.1):
+        return rng.pick(ds) if rng.unit() < p else rng.uniform(lo, hi)
+    ctxs = [[0, x, 0.0, 0.0] for x in ds] + [[1, 0.0, x, 2.0] for x in ds] + [[1, 100.0, 50.0, x] for x in ds]
+    ctxs += [[2, x, y, 0.0] for x, y in zip(ds, reversed(ds))] + [[3, 1.0, 2.0, 3.0], [-1, 1.0, 2.0, 3.0]]
+    for _ in range(300):
+        k = rng.int(0, 2)
+        ctxs.append([k, num(-1e6, 1e9), num(-1e5, 1e7) if k else 0.0, num(0.0, 20.0) if k == 1 else 0.0])
+    for c in ctxs:
+        e, mult = at_elapsed(c), at_multiplier(c)
+        m.row("simulation_seconds", "A", ctx_toks(c), vd([e]))
+        m.row("simulation_hours", "B", ctx_toks(c), vd([e / 3600.0]))
+        m.row("simulation_days", "B", ctx_toks(c), vd([e / 86400.0]))
+        m.row("time_multiplier", "A", ctx_toks(c), vd([mult]))
+        m.row("is_paused", "A", ctx_toks(c), [g.b(c[0] == 2)])
+        m.row("growth_rate_scale", "A", ctx_toks(c), vd([at_rate(mult)]))
+        m.row("decay_rate_scale", "A", ctx_toks(c), vd([at_rate(mult)]))
+        h = at_hour(c)
+        m.row("circadian_hour_of_day", "B", ctx_toks(c), vd([h]))
+        m.row("circadian_day_fraction", "B", ctx_toks(c), vd([h / 24.0]))
+    for n in range(700):
+        p, q = ctxs[rng.int(0, len(ctxs) - 1)], ctxs[rng.int(0, len(ctxs) - 1)]
+        if n % 3 == 0:
+            q = [p[0], p[1] + rng.uniform(-10.0, 100.0), p[2] + rng.uniform(-10.0, 100.0), p[3]]
+        dt = at_delta(p, q)
+        m.row("delta_seconds", "B", ctx_toks(p) + ctx_toks(q), vd([dt]))
+        m.row("delta_hours", "B", ctx_toks(p) + ctx_toks(q), vd([dt / 3600.0]))
+    docs = []
+    for c in ctxs[::3]:
+        t = at_context_json(c)
+        m.row("TimeContext::to_json", "A", ctx_toks(c), [g.s(t)] if t is not None else [g.i(-1)])
+        if t is not None and "null" not in t:
+            docs.append(t)
+    clocks = [[x, y, z] for x, y, z in zip(ds, ds[3:] + ds[:3], ds[7:] + ds[:7])]
+    clocks += [[num(-1e6, 1e9), num(-1e5, 1e7), num(0.0, 20.0)] for _ in range(60)]
+    for c in clocks:
+        t = "{" + ",".join(f'"{f}":{json_ref.f64_text(T64.bits(x))}' for f, x in zip(CLOCK_FIELDS, c)) + "}"
+        m.row("SimulationClock::to_json", "A", vd(c), [g.s(t)])
+        if "null" not in t:
+            docs.append(t)
+    rt = '{"RealTime":{"tai_seconds":12345.0}}'
+    docs += [rt, '{"RealTime":[12345]}', '{"Simulated":[1,2,3]}', '{"Simulated":[1,2]}', '{"Paused":{"sim_elapsed_s":2,'
+             '"tai_seconds":1,"multiplier":9}}', '{"Paused":{"tai_seconds":1}}', '"RealTime"', '{"RealTime":null}',
+             '{"Realtime":{"tai_seconds":1}}', '{"RealTime":{"tai_seconds":1},"Paused":{"tai_seconds":1,'
+             '"sim_elapsed_s":2}}', '{"RealTime":{"tai_seconds":null}}', '{"RealTime":{"tai_seconds":1e999}}',
+             '{"RealTime":{"tai_seconds":-0.0}}', '{"RealTime":{"tai_seconds":1,"tai_seconds":2}}', "{}", "[]", "",
+             '{"origin_tai_s":100.0,"accumulated_s":0.0,"multiplier":5.0}', '[100,0,5]', '[100,0]',
+             '{"origin_tai_s":1,"accumulated_s":2}', '{"multiplier":5,"accumulated_s":2,"origin_tai_s":1,"x":[]}',
+             '{"origin_tai_s":"1","accumulated_s":2,"multiplier":3}']
+    for d in docs:
+        try:
+            out = ctx_toks(at_context_read(d))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("TimeContext::from_json", "A", [g.s(d)], out)
+        try:
+            out = vd([json_f64(x) for x in json_struct_value(json_doc(d.encode()), list(CLOCK_FIELDS))])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("SimulationClock::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11808,7 +11950,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("compat", compat_rows), ("psychology", psychology_rows),
            ("sociology", sociology_rows),
            ("physiology", physiology_rows),
-           ("microbiology", microbiology_rows)]
+           ("microbiology", microbiology_rows),
+           ("atomic_time", atomic_time_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

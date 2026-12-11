@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1427 ported, 5 attributed, 0 due in a later part, 55 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology, microbiology.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1452 ported, 5 attributed, 0 due in a later part, 30 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology, microbiology, atomic_time.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 227 | 0 |
+| M10 | 282 | 252 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -201,6 +201,31 @@
 | `src/archetype.rs` | `test_crew_prompt_empty` | M4 | ported: `tests/archetype.tcyr:478` |
 | `src/archetype.rs` | `test_crew_member_serde` | M4 | ported: `tests/archetype.tcyr:479` |
 | `src/archetype.rs` | `audit_validate_counts_characters_not_bytes` | M4 | ported: `tests/archetype.tcyr:307` |
+| `src/atomic_time.rs` | `real_time_basics` | M10 | ported: `tests/atomic_time.tcyr:108` |
+| `src/atomic_time.rs` | `simulated_time_scaling` | M10 | ported: `tests/atomic_time.tcyr:108` |
+| `src/atomic_time.rs` | `paused_freezes` | M10 | ported: `tests/atomic_time.tcyr:108` |
+| `src/atomic_time.rs` | `circadian_wraps_24h` | M10 | ported: `tests/atomic_time.tcyr:166` |
+| `src/atomic_time.rs` | `circadian_noon` | M10 | ported: `tests/atomic_time.tcyr:166` |
+| `src/atomic_time.rs` | `circadian_accelerated` | M10 | ported: `tests/atomic_time.tcyr:166` |
+| `src/atomic_time.rs` | `simulation_days_count` | M10 | ported: `tests/atomic_time.tcyr:109` |
+| `src/atomic_time.rs` | `delta_seconds_basic` | M10 | ported: `tests/atomic_time.tcyr:207` |
+| `src/atomic_time.rs` | `delta_seconds_paused_is_zero` | M10 | ported: `tests/atomic_time.tcyr:207` |
+| `src/atomic_time.rs` | `delta_seconds_accelerated` | M10 | ported: `tests/atomic_time.tcyr:207` |
+| `src/atomic_time.rs` | `delta_hours_basic` | M10 | ported: `tests/atomic_time.tcyr:208` |
+| `src/atomic_time.rs` | `growth_and_decay_match_multiplier` | M10 | ported: `tests/atomic_time.tcyr:108` |
+| `src/atomic_time.rs` | `serde_roundtrip_time_context` | M10 | ported: `tests/atomic_time.tcyr:266` |
+| `src/atomic_time.rs` | `serde_roundtrip_simulation_clock` | M10 | ported: `tests/atomic_time.tcyr:266` |
+| `src/atomic_time.rs` | `negative_elapsed_clamped` | M10 | ported: `tests/atomic_time.tcyr:208` |
+| `src/atomic_time.rs` | `delta_seconds_across_pause_boundary` | M10 | ported: `tests/atomic_time.tcyr:208` |
+| `src/atomic_time.rs` | `delta_seconds_both_paused_zero` | M10 | ported: `tests/atomic_time.tcyr:209` |
+| `src/atomic_time.rs` | `delta_seconds_mixed_realtime_simulated_zero` | M10 | ported: `tests/atomic_time.tcyr:209` |
+| `src/atomic_time.rs` | `delta_seconds_non_finite_zero` | M10 | ported: `tests/atomic_time.tcyr:210` |
+| `src/atomic_time.rs` | `circadian_hour_half_open_and_nan_safe` | M10 | ported: `tests/atomic_time.tcyr:167` |
+| `src/atomic_time.rs` | `rate_scales_reject_negative_and_non_finite` | M10 | ported: `tests/atomic_time.tcyr:109` |
+| `src/atomic_time.rs` | `doc atomic_time` | M10 | ported: `tests/atomic_time.tcyr:110` |
+| `src/atomic_time.rs` | `doc growth_rate_scale` | M10 | ported: `tests/atomic_time.tcyr:110` |
+| `src/atomic_time.rs` | `doc circadian_hour_of_day` | M10 | ported: `tests/atomic_time.tcyr:167` |
+| `src/atomic_time.rs` | `doc delta_seconds` | M10 | ported: `tests/atomic_time.tcyr:210` |
 | `src/belief.rs` | `test_reinforce_increases_conviction` | M7 | ported: `tests/belief.tcyr:188` |
 | `src/belief.rs` | `test_challenge_decreases_conviction` | M7 | ported: `tests/belief.tcyr:188` |
 | `src/belief.rs` | `test_conviction_approaches_one` | M7 | ported: `tests/belief.tcyr:189` |

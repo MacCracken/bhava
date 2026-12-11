@@ -7,6 +7,7 @@ include "lib/bodh.cyr"
 include "lib/sangha.cyr"
 include "lib/sharira.cyr"
 include "lib/jivanu.cyr"
+include "lib/tanmatra.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -91,6 +92,7 @@ include "src/sociology_shared.cyr"
 include "src/sociology.cyr"
 include "src/physiology.cyr"
 include "src/microbiology.cyr"
+include "src/atomic_time.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -451,6 +453,41 @@ fn fb_microbiology(): i64 {
     return 0;
 }
 
+# The bridge to tanmatra on contexts of any kind and bits: each result is in its range, and every context of a kind
+# tanmatra has reads back from its JSON (numbers that are not finite aside, which serde writes as null).
+fn fb_atomic_time(): i64 {
+    var x: TmTimeContext;
+    var y: TmTimeContext;
+    x.kind = fb_below(5) - 1;
+    x.tai_seconds = fb_wide();
+    x.sim_elapsed_s = fb_wide();
+    x.multiplier = fb_wide();
+    y.kind = fb_below(5) - 1;
+    y.tai_seconds = fb_wide();
+    y.sim_elapsed_s = fb_wide();
+    y.multiplier = fb_wide();
+    var big: f64 = BHV64_CORE_MAX;
+    var h: f64 = bhv_circadian_hour_of_day(&x);
+    if (!(h >= 0.0 && h < 24.0)) { fb_fail("an hour of the day"); }
+    var g: f64 = bhv_growth_rate_scale(&x);
+    if (!(g >= 0.0 && g <= big)) { fb_fail("a rate scale"); }
+    var d: f64 = bhv_delta_seconds(&x, &y);
+    if (!(d >= 0.0 && d <= big)) { fb_fail("a delta"); }
+    if (bhv_is_paused(&x) > 1) { fb_fail("a pause"); }
+    var hdr[24];
+    var buf: u8[512];
+    var sb = bhv_sb_on(&hdr, &buf, 511);
+    var n = bhv_time_context_to_json(sb, &x);
+    var back: TmTimeContext;
+    if (n >= 0 && n < 511) {
+        var t, e = bhv_time_context_from_json(&buf, n, &back);
+        var finite = _bhv64_is_finite(x.tai_seconds) + _bhv64_is_finite(x.sim_elapsed_s);
+        finite = finite + _bhv64_is_finite(x.multiplier);
+        if (finite == 3 && (is_ok(t) == 0 || back.kind != x.kind)) { fb_fail("a context's JSON"); }
+    }
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -503,6 +540,7 @@ fn main(): i64 {
         fb_sociology();
         fb_physiology();
         fb_microbiology();
+        fb_atomic_time();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

@@ -624,10 +624,13 @@ correctly rounded binary64 exp (P7-05.09's 40.7 ns), the drug's effect one corre
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `atomic_time/simulation_seconds` | 0.52 | — | — |
-| `atomic_time/circadian_hour_of_day` | 4.35 | — | — |
-| `atomic_time/growth_rate_scale_sim` | 2.39 | — | — |
-| `atomic_time/delta_seconds` | 4.71 | — | — |
+| `atomic_time/simulation_seconds` | 0.52 | 7 | — |
+| `atomic_time/circadian_hour_of_day` | 4.35 | 25 | — |
+| `atomic_time/growth_rate_scale_sim` | 2.39 | 12 | — |
+| `atomic_time/delta_seconds` | 4.71 | 21 | — |
+
+*M10 part 6 (2026-12-11), `tests/atomic_time.bcyr`, the minimum of five runs, x86_64 ELF; each context made before the
+timed loop, as 2.1.0's is. The hour of the day is one exact `rem_euclid` (`_bhv64_rem_euclid`).*
 
 ## neuroscience (6)
 

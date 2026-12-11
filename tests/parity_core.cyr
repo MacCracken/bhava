@@ -959,7 +959,8 @@ fn _par_alloc(): i64 {
 #must_use
 fn _par_is_bridge(mp, ml): i64 {
     var n = _par_eq(mp, ml, "compat") + _par_eq(mp, ml, "psychology") + _par_eq(mp, ml, "sociology");
-    return n + _par_eq(mp, ml, "physiology") + _par_eq(mp, ml, "microbiology");
+    n = n + _par_eq(mp, ml, "physiology") + _par_eq(mp, ml, "microbiology");
+    return n + _par_eq(mp, ml, "atomic_time");
 }
 
 # Replays every module in tests/golden/modules.txt that this harness doesn't skip, and prints the summary. Returns the
