@@ -11191,6 +11191,101 @@ def sociology_rows():
     return m
 
 
+# ── physiology, the bridge to sharira (M10 part 4) ──
+
+# `gait_emotional_valence` (physiology.rs:316) by sharira's GaitType numbers (its gait.rs order: Walk, Run, Trot,
+# Canter, Gallop, Crawl, Slither, Hop, Fly, Swim), and its `_` arm last.
+GAIT_VALENCE = ("0.0", "0.3", "0.1", "0.2", "0.4", "-0.3", "-0.1", "0.2", "0.5", "0.3", "0.0")
+
+
+def phys_fatigue(capacity):
+    """`mood_from_fatigue` (:77): joy, arousal, dominance, trust, interest, frustration, binary32 throughout."""
+    R, L = T32.rnd, lit32
+    c = rclamp_or(capacity, 0.0, 1.0, 1.0)
+    f = R(1.0 - c)
+    lean = rclamp(R(R(c * L("0.2")) - L("0.1")), -1.0, 1.0)
+    return [rclamp(R(c * L("0.3")), 0.0, 1.0), rclamp(R(f * L("-0.3")), -1.0, 1.0), lean, 0.0, lean,
+            rclamp(R(f * L("0.7")), 0.0, 1.0)]
+
+
+def phys_balance(margin):
+    """`anxiety_from_balance` (:182): calm and a little trust for a margin of 0 and up, panic below."""
+    R, L = T32.rnd, lit32
+    m = rclamp_or(margin, -1.0, 1.0, 0.0)
+    if m >= 0.0:
+        return [0.0, rclamp(R(-m * L("0.2")), -1.0, 0.0), rclamp(R(m * L("0.3")), 0.0, 1.0),
+                rclamp(R(m * L("0.5")), 0.0, 1.0), 0.0, 0.0]
+    p = rclamp(-m, 0.0, 1.0)
+    return [0.0, rclamp(R(p * L("0.9")), 0.0, 1.0), rclamp(R(-p * L("0.5")), -1.0, 0.0),
+            rclamp(R(-p * L("0.7")), -1.0, 0.0), 0.0, rclamp(R(p * L("0.4")), 0.0, 1.0)]
+
+
+def phys_saturate(x, k):
+    """`stress_from_violation` (:131, k 0.7) and `arousal_from_gait` (:294, k 0.4): 1 − e^(−x·k) in binary32, x held
+    at 0 and up (a NaN is 0), clamped to [0, 1]."""
+    R = T32.rnd
+    v = rmax(x, 0.0)
+    return rclamp(R(1.0 - T32.exp(R(-v * lit32(k)))), 0.0, 1.0)
+
+
+def phys_pain(x):
+    """`pain_intensity` (:154): ln(1 + v) / ln 6 in binary32, v held at 0 and up (a NaN is 0), capped at 1."""
+    R = T32.rnd
+    v = rmax(x, 0.0)
+    return rmin(R(T32.log(R(1.0 + v)) / T32.log(R(1.0 + 5.0))), 1.0)
+
+
+def phys_bmr(mass):
+    """sharira's `body_mass_to_bmr` (its bridge.rs:113), which `metabolic_load` (:244) returns: 3.5 · m^0.75 in
+    binary64, 0.0 for a mass of 0 or less (a NaN gives NaN)."""
+    if mass <= 0.0:
+        return 0.0
+    return 3.5 * T64.pow(float(mass), 0.75)
+
+
+def phys_heart(bpm):
+    """`arousal_from_heart_rate` (:354): (ln hr − 3) / 4 in binary64, hr held to [20, 1000], narrowed, then clamped to
+    [0, 1] (a NaN is 0)."""
+    hr = rclamp(bpm, 20.0, 1000.0)
+    return rclamp_or(T32.rnd((T64.log(hr) - 3.0) / 4.0), 0.0, 1.0, 0.0)
+
+
+def physiology_rows():
+    """tests/golden/physiology.tsv: the bridge on sharira 2.1.2, over binary32's and binary64's numbers of every kind.
+    Class A: a gait's valence. Class C (correctly rounded exp, ln and pow, 0 ulp): stress, pain, the arousal of a gait
+    and of a heart rate, and the metabolic load. Class B: the rest, binary32 throughout."""
+    m = g.Module("physiology")
+    rng = Rng(SEED + 5300)
+    R, L = T32.rnd, lit32
+    xs = list(T32.specials()) + edge32("1.0", "0.5", "0.01", "0.3", "0.2", "0.1") + [R(1.4), R(0.75), 3.0, 5.0, 6.0]
+    xs += [R(rng.uniform(-1.5, 1.5)) for _ in range(300)] + [R(rng.uniform(-2.0, 60.0)) for _ in range(200)]
+    xs += [R(10.0 ** rng.uniform(-40, 38)) * rng.pick([1.0, -1.0]) for _ in range(100)]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    for x in xs:
+        m.row("mood_from_fatigue", "B", vt([x]), vt(phys_fatigue(x)))
+        m.row("energy_drain_from_fatigue", "B", vt([x]),
+              vt([rclamp(R(1.0 / rclamp_or(x, L("0.01"), 1.0, 1.0)), 1.0, 5.0)]))
+        m.row("stress_from_violation", "C", vt([x]), vt([phys_saturate(x, "0.7")]))
+        m.row("pain_intensity", "C", vt([x]), vt([phys_pain(x)]))
+        m.row("anxiety_from_balance", "B", vt([x]), vt(phys_balance(x)))
+        a = rclamp_or(x, 0.0, 1.0, 0.0)
+        m.row("exertion_from_activation", "B", vt([x]), vt([R(a * a)]))
+        m.row("metabolic_load", "C", vt([x]), [T64.tok(phys_bmr(x))])
+        m.row("confidence_from_morphology", "B", vt([x]),
+              vt([rclamp_or(R(R(x - 1.0) * 0.5), L("-0.3"), L("0.3"), 0.0)]))
+        m.row("arousal_from_gait", "C", vt([x]), vt([phys_saturate(x, "0.4")]))
+    for k, v in enumerate(GAIT_VALENCE):
+        m.row("gait_emotional_valence", "A", [g.i(k)], vt([lit32(v)]))
+    m.row("gait_emotional_valence", "A", [g.i(-1)], vt([0.0]))
+    ds = list(T64.specials()) + [20.0, 1000.0, 60.0, 200.0, 600.0, 70.0, 5.0, 1e9, 19.999999999999996, 20.000000000000004]
+    ds += [float(b) for b in range(15, 1010, 7)] + [rng.uniform(0.0, 1200.0) for _ in range(300)]
+    for b in ds:
+        m.row("arousal_from_heart_rate", "C", [T64.tok(b)], vt([phys_heart(b)]))
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11603,7 +11698,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
            ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows),
            ("compat", compat_rows), ("psychology", psychology_rows),
-           ("sociology", sociology_rows)]
+           ("sociology", sociology_rows),
+           ("physiology", physiology_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

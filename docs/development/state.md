@@ -60,8 +60,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M9: `store` (`store_shared.cyr`), `[lib.store]` (`patra_store_shared.cyr`, `patra_store.cyr`), the `.db` migration; M9 done | done 2026-12-11 |
 | M10 part 1: the instinct bridge, `compat` (`[lib.instinct]`), and what every bridge is tested and bundled with | done 2026-12-11 |
 | M10 part 2: the psychology bridge (`psychology_shared.cyr`, `[lib.psychology]`) | done 2026-12-11 |
-| M10 part 3: the sociology bridge (`sociology_shared.cyr`, `[lib.sociology]`) | done 2026-12-11, uncommitted at this writing |
-| M10 parts 4 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 3: the sociology bridge (`sociology_shared.cyr`, `[lib.sociology]`) | done 2026-12-11 |
+| M10 part 4: the physiology bridge (`[lib.physiology]`) | done 2026-12-11, uncommitted at this writing |
+| M10 parts 5 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -905,14 +906,22 @@ doc examples and 4 of its 26 benches. A bridge's fallible call into a binary64 s
 alone, read from `cyrius.cyml`'s `[features]`; the next five bridges but `physiology` get it with no further work.
 **Still open for the maintainer:** as at M9.
 
-**M10 part 3 is done (2026-12-11, uncommitted at this writing):** the sociology bridge on sangha 2.0.2, 310,388 rows
+**M10 part 3 is done (2026-12-11):** the sociology bridge on sangha 2.0.2, 310,388 rows
 (sociology 5,039); 1,352 Rust tests ported, 5 attributed, 130 not yet due; 111 of M10's 208 unit tests, 41 of its 74
 doc examples and 8 of its 26 benches. ADR 009 row 11 is closed (a method that is no `BHV_AGGREGATION_*` member gives
 the mean), rows 25 and 35 are as built, and two rows are new: 40, counts of 2^63 or more, which sangha 2.0.2 refuses
 and bhava answers as 2.1.0 does, and 41, a pair listed twice in `clustering_coefficient` counted by its first
 listing. sangha's `ln` in 2.1.0 was the libm crate's, so `libm_model.py --report` counts social loafing's class-C rows
-as not measured, as it does psychology's. **Still open for the maintainer:** as at M9. Next: M10 part 4, `physiology`
-on sharira 2.1.2 (31 tests, 11 doc examples, 4 benches).
+as not measured, as it does psychology's. **Still open for the maintainer:** as at M9.
+
+**M10 part 4 is done (2026-12-11, uncommitted at this writing):** the physiology bridge on sharira 2.1.2, 316,822 rows
+(physiology 6,434); 1,394 Rust tests ported, 5 attributed, 88 not yet due; 142 of M10's 208 unit tests, 52 of its 74
+doc examples and 12 of its 26 benches. Its exponentials and logarithms are bhava's own, glibc's in 2.1.0, so
+`libm_model.py` measures its class-C rows by rerunning `physiology_rows` under glibc (MODULE_MODELS): 3 of its 3,117
+differ from the reference by 1 ulp (two `stress_from_violation` rows, one `pain_intensity`), class F (1). sharira has
+bhava's two tiers; bhava vendors its f32 bundle alone, so the twin was checked by hand on sharira's
+`dist/sharira-f64.cyr` (ADR 012 Decision 7, as built). **Still open for the maintainer:** as at M9. Next: M10 part 5,
+`microbiology` on jivanu 2.0.3 (23 tests, 10 doc examples, 4 benches).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

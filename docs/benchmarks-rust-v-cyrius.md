@@ -599,10 +599,14 @@ sangha; the clustering coefficient sorts its pairs twice and builds and drops a 
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `physiology/mood_from_fatigue` | 3.10 | — | — |
-| `physiology/anxiety_from_balance` | 3.92 | — | — |
-| `physiology/arousal_from_gait` | 3.61 | — | — |
-| `physiology/metabolic_load` | 15.5 | — | — |
+| `physiology/mood_from_fatigue` | 3.10 | 36 | — |
+| `physiology/anxiety_from_balance` | 3.92 | 35 | — |
+| `physiology/arousal_from_gait` | 3.61 | 66 | — |
+| `physiology/metabolic_load` | 15.5 | 137 | — |
+
+*M10 part 4 (2026-12-11), `tests/physiology.bcyr`, the minimum of five runs, x86_64 ELF. The gait's arousal is one
+correctly rounded binary32 exp (P7-02.01's 54.9 ns), the metabolic load one correctly rounded binary64 pow inside
+sharira (P7-02.06's 130.6 ns). The f64 twins, run once on sharira 2.1.2's f64 tier: 41, 42, 67 and 160 ns.*
 
 ## microbiology (4)
 

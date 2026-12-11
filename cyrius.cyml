@@ -217,3 +217,8 @@ modules = [
     "src/sociology_shared.cyr",
     "src/sociology.cyr",
 ]
+
+[lib.physiology]
+modules = [
+    "src/physiology.cyr",
+]

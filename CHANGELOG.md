@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 4, the physiology bridge** (2026-12-11) — `src/physiology.cyr`, the bundle `[lib.physiology]`
+  (`dist/bhava-physiology.cyr`, feature `physiology`): 2.1.0's eleven functions from sharira 2.1.2's body to bhava's
+  moods, stress and energy, `bhv_mood_from_fatigue` to `bhv_arousal_from_heart_rate`. Most of it is bhava's own
+  binary32 arithmetic on correctly rounded `exp` and `ln`; the metabolic load is sharira's `shar_body_mass_to_bmr`.
+  6,434 rows (316,822 in all); its class-C rows are measured against glibc by `libm_model.py --report`, as energy's
+  and environment's are. 31 unit tests and 11 doc examples (1,394 ported), and the four bench twins: 36, 35, 66 and
+  137 ns, against 2.1.0's 3.10, 3.92, 3.61 and 15.5. The generated f64 twin and its suite pass on sharira 2.1.2's own
+  f64 tier.
 - **port: M10 part 3, the sociology bridge** (2026-12-11) — `src/sociology.cyr` and `src/sociology_shared.cyr`, the
   bundle `[lib.sociology]` (`dist/bhava-sociology.cyr`, feature `sociology`): 2.1.0's fourteen functions on sangha
   2.0.2, `bhv_hatfield_mood_delta` to `bhv_shapley_values`, each with 2.1.0's fallback where sangha refuses. An

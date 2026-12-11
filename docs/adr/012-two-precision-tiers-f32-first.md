@@ -266,6 +266,12 @@ and integer constants are shared by both, and so is every file that holds no sin
    `bhv_dunbar_layer`, `BhvAggregation`, and the reader of a sangha adjacency's entries, whose binary64 weights it
    reads by their bits (a tier module may not). The rest is a tier module; its twin and its suite's compile and pass on
    sangha's bundle.
+
+   *As built, M10 part 4 (2026-12-11):* `physiology` is a tier module on sharira's two tiers: its twin calls
+   `shar64_body_mass_to_bmr` and keeps the `SHAR_GAIT_TYPE_*` members. bhava vendors sharira's f32 bundle alone, so
+   `--build` does not compile the twin; it was compiled with its suite and bench on sharira 2.1.2's own
+   `dist/sharira-f64.cyr`, warning-free, all 30 checks passing. Vendoring that bundle is M12's, with the f64 bridge
+   bundles.
 8. **Bundles** (D5). 3.0.0's `[lib]`, the bridge-only bundles, `[lib.store]` and `[lib.full]` are the f32 tier. 3.1.0
    adds `[lib.f64]`, the f64 bridge-only bundles and `[lib.dual]`, which links both tiers in one program (plan §4.2;
    §7, M12).

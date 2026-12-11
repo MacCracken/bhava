@@ -5,6 +5,7 @@
 include "lib/jantu.cyr"
 include "lib/bodh.cyr"
 include "lib/sangha.cyr"
+include "lib/sharira.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -87,6 +88,7 @@ include "src/psychology_shared.cyr"
 include "src/psychology.cyr"
 include "src/sociology_shared.cyr"
 include "src/sociology.cyr"
+include "src/physiology.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -384,6 +386,39 @@ fn fb_sociology(): i64 {
     return 0;
 }
 
+# The bridge to sharira on numbers of any bits: every result is in its range, a metabolic load NaN only for a NaN mass.
+fn fb_physiology(): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var low: f32 = f32_from(-1.0);
+    var x: f32 = fb_float();
+    var m: BhvMoodVector;
+    bhv_mood_from_fatigue(&m, x);
+    fb_within(&m, 6, low, one, "a fatigue's mood");
+    bhv_anxiety_from_balance(&m, x);
+    fb_within(&m, 6, low, one, "a balance's mood");
+    var r: f32 = bhv_energy_drain_from_fatigue(x);
+    fb_one(r, one, f32_from(5.0), "a drain");
+    r = bhv_stress_from_violation(x);
+    fb_one(r, zero, one, "a violation's stress");
+    r = bhv_pain_intensity(x);
+    fb_one(r, zero, one, "a pain");
+    r = bhv_exertion_from_activation(x);
+    fb_one(r, zero, one, "an exertion");
+    r = bhv_confidence_from_morphology(x);
+    fb_one(r, f32_from(-0.3), f32_from(0.3), "a build's confidence");
+    r = bhv_arousal_from_gait(x);
+    fb_one(r, zero, one, "a gait's arousal");
+    r = bhv_gait_emotional_valence(fb_below(12) - 1);
+    fb_one(r, f32_from(-0.3), f32_from(0.5), "a gait's valence");
+    r = bhv_arousal_from_heart_rate(fb_wide());
+    fb_one(r, zero, one, "a heart's arousal");
+    var w: f64 = bhv_metabolic_load(x);
+    if (_bhv64_is_nan(w) != _bhv_is_nan(x)) { fb_fail("a metabolic load's NaN"); }
+    if (_bhv64_is_nan(w) == 0 && w < 0.0) { fb_fail("a negative metabolic load"); }
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -434,6 +469,7 @@ fn main(): i64 {
         fb_compat();
         fb_psychology();
         fb_sociology();
+        fb_physiology();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

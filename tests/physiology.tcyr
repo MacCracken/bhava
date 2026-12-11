@@ -1,0 +1,269 @@
+# bhava — src/physiology.cyr, the bridge to sharira 2.1.2: Rust 2.1.0's physiology tests, ported (M10 part 4). Every
+# formula's rows are tests/golden/physiology.tsv's, which tests/parity_bridges.tcyr replays
+# Stdlib auto-included via cyrius.cyml; sharira is the optional dependency of the feature `physiology`
+
+include "lib/sharira.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/physiology.cyr"
+
+# f32::EPSILON, 2^-23, which 2.1.0's tests compare within.
+var _py_eps: f32 = 0.00000011920929;
+
+# 1 when x and y are less than `within` apart.
+fn _py_near(x: f32, y: f32, within: f32): i64 {
+    var d: f32 = x - y;
+    var a: f32 = _bhv_abs(d);
+    return a < within;
+}
+
+# 1 when x is +0.0 or −0.0 to within f32::EPSILON.
+fn _py_none(x: f32): i64 {
+    var a: f32 = _bhv_abs(x);
+    return a < _py_eps;
+}
+
+# rust src/physiology.rs: fatigue_fresh_low_frustration, fatigue_exhausted_high_frustration, fatigue_clamps_input
+# rust src/physiology.rs: energy_drain_increases_with_fatigue, doc mood_from_fatigue, doc energy_drain_from_fatigue
+fn fatigue(): i64 {
+    test_group("physiology: fatigue");
+    var zero: f32 = f32_from(0.0);
+    var m: BhvMoodVector;
+    bhv_mood_from_fatigue(&m, 1.0);
+    assert_eq((m.frustration < f32_from(0.1)) + (m.joy > zero), 2, "fresh: some joy, little frustration");
+    bhv_mood_from_fatigue(&m, 0.1);
+    assert_eq((m.frustration > f32_from(0.5)) + (m.joy < f32_from(0.1)), 2, "spent: frustrated, joyless");
+    bhv_mood_from_fatigue(&m, 2.0);
+    assert_eq(m.frustration < f32_from(0.1), 1, "past fresh is fresh");
+    bhv_mood_from_fatigue(&m, -1.0);
+    assert_eq(m.frustration > f32_from(0.5), 1, "below spent is spent");
+    var fresh: f32 = bhv_energy_drain_from_fatigue(1.0);
+    var tired: f32 = bhv_energy_drain_from_fatigue(0.3);
+    assert_eq((tired > fresh) + (fresh >= f32_from(1.0)), 2, "the tired drain faster");
+    return 0;
+}
+
+# rust src/physiology.rs: no_violation_no_stress, violation_produces_stress, pain_zero_when_no_violation
+# rust src/physiology.rs: pain_increases_with_violation, pain_capped_at_one, violation_doc_values, pain_saturates
+# rust src/physiology.rs: doc stress_from_violation, doc pain_intensity
+fn pain(): i64 {
+    test_group("physiology: pain");
+    var s0: f32 = bhv_stress_from_violation(0.0);
+    var s1: f32 = bhv_stress_from_violation(1.0);
+    var s2: f32 = bhv_stress_from_violation(2.0);
+    assert_eq(_py_near(s0, 0.0, 0.01) + (s1 > f32_from(0.3)) + (s2 > s1), 3, "violation is stress");
+    assert_eq(_py_near(s1, 0.5, 0.01) + _py_near(s2, 0.75, 0.01), 2, "1 rad ≈ 0.50, 2 rad ≈ 0.75");
+    var p0: f32 = bhv_pain_intensity(0.0);
+    var p1: f32 = bhv_pain_intensity(1.0);
+    var p2: f32 = bhv_pain_intensity(2.0);
+    var p3: f32 = bhv_pain_intensity(3.0);
+    var p5: f32 = bhv_pain_intensity(5.0);
+    assert_eq(_py_near(p0, 0.0, 0.01) + (p2 > p1) + (p3 > p1), 3, "more violation hurts more");
+    assert_eq(_py_near(p5, 1.0, 0.000001), 1, "5 rad is the most");
+    var half: f32 = bhv_pain_intensity(0.5);
+    assert_eq(half > f32_from(0.0), 1, "half a radian hurts");
+    var much: f32 = bhv_pain_intensity(100.0);
+    var fifty: f32 = bhv_pain_intensity(50.0);
+    var inf: f32 = bhv_pain_intensity(f32_from(1.0) / f32_from(0.0));
+    var nan: f32 = bhv_pain_intensity(_bhv_nan());
+    assert_eq(_py_near(much, 1.0, _py_eps) + _py_near(fifty, 1.0, _py_eps) + _py_near(inf, 1.0, _py_eps), 3,
+      "capped at 1");
+    assert_eq(_py_none(nan), 1, "a NaN is no pain");
+    var gap: f32 = p5 - p3;
+    assert_eq(gap < p3, 1, "the first radians hurt most");
+    return 0;
+}
+
+# rust src/physiology.rs: stable_balance_calm, falling_balance_panic, zero_balance_neutral, doc anxiety_from_balance
+fn balance(): i64 {
+    test_group("physiology: balance");
+    var zero: f32 = f32_from(0.0);
+    var m: BhvMoodVector;
+    bhv_anxiety_from_balance(&m, 0.3);
+    assert_eq((m.trust > zero) + (m.arousal <= zero) + (m.arousal < f32_from(0.1)), 3, "stable: calm, trusting");
+    bhv_anxiety_from_balance(&m, -0.5);
+    assert_eq((m.arousal > f32_from(0.3)) + (m.trust < zero), 2, "falling: panic");
+    bhv_anxiety_from_balance(&m, 0.0);
+    assert_eq((m.arousal <= zero) + (m.trust >= zero), 2, "balanced: neutral");
+    return 0;
+}
+
+# rust src/physiology.rs: rest_low_exertion, high_activation_high_exertion, metabolic_load_human
+# rust src/physiology.rs: doc exertion_from_activation, doc metabolic_load
+fn exertion(): i64 {
+    test_group("physiology: exertion");
+    var rest: f32 = bhv_exertion_from_activation(0.0);
+    var hard: f32 = bhv_exertion_from_activation(0.9);
+    var more: f32 = bhv_exertion_from_activation(0.8);
+    assert_eq((rest < f32_from(0.01)) + (hard > f32_from(0.5)) + (more > f32_from(0.5)), 3, "effort costs");
+    var bmr: f64 = bhv_metabolic_load(70.0);
+    assert_eq((bmr > 50.0) + (bmr < 150.0), 2, "a 70 kg human's basal rate");
+    var none: f64 = bhv_metabolic_load(0.0);
+    assert_eq(_bhv64_total_key(none) == _bhv64_total_key(0.0), 1, "no mass, no rate");
+    return 0;
+}
+
+# rust src/physiology.rs: heavy_build_positive_confidence, lean_build_negative_confidence, average_build_neutral
+# rust src/physiology.rs: faster_gait_higher_arousal, still_gait_low_arousal, gait_doc_values
+# rust src/physiology.rs: gait_valence_run_positive, gait_valence_crawl_negative, gait_valence_walk_neutral
+# rust src/physiology.rs: doc confidence_from_morphology, doc arousal_from_gait, doc gait_emotional_valence
+fn build_and_gait(): i64 {
+    test_group("physiology: build and gait");
+    var zero: f32 = f32_from(0.0);
+    var heavy: f32 = bhv_confidence_from_morphology(1.4);
+    var lean: f32 = bhv_confidence_from_morphology(0.7);
+    var leaner: f32 = bhv_confidence_from_morphology(0.75);
+    var average: f32 = bhv_confidence_from_morphology(1.0);
+    var built = (heavy > zero) + (lean < zero) + (leaner < zero) + _py_near(average, 0.0, 0.01);
+    assert_eq(built, 4, "build is confidence");
+    var still: f32 = bhv_arousal_from_gait(0.0);
+    var walk: f32 = bhv_arousal_from_gait(1.4);
+    var jog: f32 = bhv_arousal_from_gait(3.0);
+    var run: f32 = bhv_arousal_from_gait(4.0);
+    var sprint: f32 = bhv_arousal_from_gait(6.0);
+    assert_eq((run > walk) + (walk > still) + (still < f32_from(0.05)), 3, "faster is more aroused");
+    assert_eq(_py_near(walk, 0.43, 0.01) + _py_near(jog, 0.7, 0.01) + _py_near(sprint, 0.91, 0.01), 3, "its values");
+    var v: f32 = bhv_gait_emotional_valence(SHAR_GAIT_TYPE_RUN);
+    var c: f32 = bhv_gait_emotional_valence(SHAR_GAIT_TYPE_CRAWL);
+    var w: f32 = bhv_gait_emotional_valence(SHAR_GAIT_TYPE_WALK);
+    var vw: f32 = _bhv_abs(w);
+    var vr: f32 = _bhv_abs(v);
+    var charged = (v > zero) + (c < zero) + _py_near(w, 0.0, 0.01) + (vr > vw);
+    assert_eq(charged, 4, "running is charged, crawling grim");
+    return 0;
+}
+
+# rust src/physiology.rs: human_hr_low_arousal, mouse_hr_high_arousal, higher_hr_higher_arousal
+# rust src/physiology.rs: heart_rate_arousal_bounded, bridges_nan_safe, doc arousal_from_heart_rate
+fn heart_and_nan(): i64 {
+    test_group("physiology: the heart, and NaNs");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var human: f32 = bhv_arousal_from_heart_rate(70.0);
+    var mouse: f32 = bhv_arousal_from_heart_rate(600.0);
+    var sixty: f32 = bhv_arousal_from_heart_rate(60.0);
+    var fast: f32 = bhv_arousal_from_heart_rate(200.0);
+    assert_eq((human > zero) + (human < f32_from(0.4)) + (mouse > f32_from(0.5)) + (fast > sixty), 4, "small is fast");
+    assert_eq(_py_near(sixty, 0.27, 0.01) + _py_near(fast, 0.57, 0.01) + _py_near(mouse, 0.85, 0.01), 3, "its values");
+    var bpm: f64[7];
+    bpm[0] = 0.0;
+    bpm[1] = 5.0;
+    bpm[2] = 20.0;
+    bpm[3] = 1000.0;
+    bpm[4] = 1000000000.0;
+    bpm[5] = BHV64_CORE_INFINITY;
+    bpm[6] = -BHV64_CORE_INFINITY;
+    var inside = 0;
+    var k = 0;
+    while (k < 7) {
+        var a: f32 = bhv_arousal_from_heart_rate(bpm[k]);
+        if (a >= zero && a <= one) { inside = inside + 1; }
+        k = k + 1;
+    }
+    assert_eq(inside, 7, "held to [0, 1] at every rate");
+    var nan: f32 = bhv_arousal_from_heart_rate(_bhv64_nan());
+    assert_eq(_py_none(nan), 1, "a NaN rate is calm");
+    var m: BhvMoodVector;
+    var x: f32 = _bhv_nan();
+    bhv_mood_from_fatigue(&m, x);
+    var drain: f32 = bhv_energy_drain_from_fatigue(x);
+    assert_eq(_py_none(m.frustration) + _py_near(drain, 1.0, _py_eps), 2, "a NaN capacity is fresh");
+    bhv_anxiety_from_balance(&m, x);
+    assert_eq(_py_none(m.arousal) + _py_none(m.trust), 2, "a NaN margin is balance");
+    var e: f32 = bhv_exertion_from_activation(x);
+    var b: f32 = bhv_confidence_from_morphology(x);
+    assert_eq(_py_none(e) + _py_none(b), 2, "a NaN activation is rest, a NaN build average");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    fatigue();
+    pain();
+    balance();
+    exertion();
+    build_and_gait();
+    heart_and_nan();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1352 ported, 5 attributed, 0 due in a later part, 130 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1394 ported, 5 attributed, 0 due in a later part, 88 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 152 | 0 |
+| M10 | 282 | 194 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -752,6 +752,48 @@
 | `src/mood/tests.rs` | `audit_history_deserialize_enforces_capacity` | M3 | ported: `tests/mood.tcyr:1444` |
 | `src/mood/tests.rs` | `audit_state_distribution_is_deterministic` | M3 | ported: `tests/mood.tcyr:1267` |
 | `src/mood/tests.rs` | `audit_damped_response_large_dt_is_stable` | M3 | ported: `tests/mood.tcyr:1737` |
+| `src/physiology.rs` | `fatigue_fresh_low_frustration` | M10 | ported: `tests/physiology.tcyr:101` |
+| `src/physiology.rs` | `fatigue_exhausted_high_frustration` | M10 | ported: `tests/physiology.tcyr:101` |
+| `src/physiology.rs` | `fatigue_clamps_input` | M10 | ported: `tests/physiology.tcyr:101` |
+| `src/physiology.rs` | `energy_drain_increases_with_fatigue` | M10 | ported: `tests/physiology.tcyr:102` |
+| `src/physiology.rs` | `no_violation_no_stress` | M10 | ported: `tests/physiology.tcyr:121` |
+| `src/physiology.rs` | `violation_produces_stress` | M10 | ported: `tests/physiology.tcyr:121` |
+| `src/physiology.rs` | `pain_zero_when_no_violation` | M10 | ported: `tests/physiology.tcyr:121` |
+| `src/physiology.rs` | `pain_increases_with_violation` | M10 | ported: `tests/physiology.tcyr:122` |
+| `src/physiology.rs` | `pain_capped_at_one` | M10 | ported: `tests/physiology.tcyr:122` |
+| `src/physiology.rs` | `violation_doc_values` | M10 | ported: `tests/physiology.tcyr:122` |
+| `src/physiology.rs` | `pain_saturates` | M10 | ported: `tests/physiology.tcyr:122` |
+| `src/physiology.rs` | `stable_balance_calm` | M10 | ported: `tests/physiology.tcyr:152` |
+| `src/physiology.rs` | `falling_balance_panic` | M10 | ported: `tests/physiology.tcyr:152` |
+| `src/physiology.rs` | `zero_balance_neutral` | M10 | ported: `tests/physiology.tcyr:152` |
+| `src/physiology.rs` | `rest_low_exertion` | M10 | ported: `tests/physiology.tcyr:166` |
+| `src/physiology.rs` | `high_activation_high_exertion` | M10 | ported: `tests/physiology.tcyr:166` |
+| `src/physiology.rs` | `metabolic_load_human` | M10 | ported: `tests/physiology.tcyr:166` |
+| `src/physiology.rs` | `heavy_build_positive_confidence` | M10 | ported: `tests/physiology.tcyr:181` |
+| `src/physiology.rs` | `lean_build_negative_confidence` | M10 | ported: `tests/physiology.tcyr:181` |
+| `src/physiology.rs` | `average_build_neutral` | M10 | ported: `tests/physiology.tcyr:181` |
+| `src/physiology.rs` | `faster_gait_higher_arousal` | M10 | ported: `tests/physiology.tcyr:182` |
+| `src/physiology.rs` | `still_gait_low_arousal` | M10 | ported: `tests/physiology.tcyr:182` |
+| `src/physiology.rs` | `gait_doc_values` | M10 | ported: `tests/physiology.tcyr:182` |
+| `src/physiology.rs` | `gait_valence_run_positive` | M10 | ported: `tests/physiology.tcyr:183` |
+| `src/physiology.rs` | `gait_valence_crawl_negative` | M10 | ported: `tests/physiology.tcyr:183` |
+| `src/physiology.rs` | `gait_valence_walk_neutral` | M10 | ported: `tests/physiology.tcyr:183` |
+| `src/physiology.rs` | `human_hr_low_arousal` | M10 | ported: `tests/physiology.tcyr:211` |
+| `src/physiology.rs` | `mouse_hr_high_arousal` | M10 | ported: `tests/physiology.tcyr:211` |
+| `src/physiology.rs` | `higher_hr_higher_arousal` | M10 | ported: `tests/physiology.tcyr:211` |
+| `src/physiology.rs` | `heart_rate_arousal_bounded` | M10 | ported: `tests/physiology.tcyr:212` |
+| `src/physiology.rs` | `bridges_nan_safe` | M10 | ported: `tests/physiology.tcyr:212` |
+| `src/physiology.rs` | `doc mood_from_fatigue` | M10 | ported: `tests/physiology.tcyr:102` |
+| `src/physiology.rs` | `doc energy_drain_from_fatigue` | M10 | ported: `tests/physiology.tcyr:102` |
+| `src/physiology.rs` | `doc stress_from_violation` | M10 | ported: `tests/physiology.tcyr:123` |
+| `src/physiology.rs` | `doc pain_intensity` | M10 | ported: `tests/physiology.tcyr:123` |
+| `src/physiology.rs` | `doc anxiety_from_balance` | M10 | ported: `tests/physiology.tcyr:152` |
+| `src/physiology.rs` | `doc exertion_from_activation` | M10 | ported: `tests/physiology.tcyr:167` |
+| `src/physiology.rs` | `doc metabolic_load` | M10 | ported: `tests/physiology.tcyr:167` |
+| `src/physiology.rs` | `doc confidence_from_morphology` | M10 | ported: `tests/physiology.tcyr:184` |
+| `src/physiology.rs` | `doc arousal_from_gait` | M10 | ported: `tests/physiology.tcyr:184` |
+| `src/physiology.rs` | `doc gait_emotional_valence` | M10 | ported: `tests/physiology.tcyr:184` |
+| `src/physiology.rs` | `doc arousal_from_heart_rate` | M10 | ported: `tests/physiology.tcyr:212` |
 | `src/preference.rs` | `test_new_entry_moves_toward_outcome` | M6 | ported: `tests/preference.tcyr:147` |
 | `src/preference.rs` | `test_alpha_decreases_with_exposure` | M6 | ported: `tests/preference.tcyr:147` |
 | `src/preference.rs` | `test_repeated_positive_converges` | M6 | ported: `tests/preference.tcyr:148` |

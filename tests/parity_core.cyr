@@ -845,7 +845,7 @@ fn _par_module(mp, ml): i64 {
                 # The bit pair only where both first outputs are floats and the ADR asks for it; a mapped Err ↔ NaN
                 # row has no float on the port's side, and some ADR notes name both values already.
                 if (_par_is_float(load64(_par_got_k)) == 1 && load64(_par_want_k) == load64(_par_got_k)
-                    && _par_accepted_bits(adr) == 1) {
+                  && _par_accepted_bits(adr) == 1) {
                     ulp_print_pair(load64(_par_got_v), load64(_par_want_v));
                 }
             }
@@ -958,7 +958,8 @@ fn _par_alloc(): i64 {
 # of the core's, tests/parity.tcyr's. One list for both harnesses, so that a module is replayed by exactly one.
 #must_use
 fn _par_is_bridge(mp, ml): i64 {
-    return _par_eq(mp, ml, "compat") + _par_eq(mp, ml, "psychology") + _par_eq(mp, ml, "sociology");
+    var n = _par_eq(mp, ml, "compat") + _par_eq(mp, ml, "psychology") + _par_eq(mp, ml, "sociology");
+    return n + _par_eq(mp, ml, "physiology");
 }
 
 # Replays every module in tests/golden/modules.txt that this harness doesn't skip, and prints the summary. Returns the
