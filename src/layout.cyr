@@ -1193,3 +1193,116 @@ fn _bhv_aesthetic_profile_preferences_at(p): *BhvPreferenceStore {
 fn _bhv_aesthetic_profile_exposure_counts_at(p): *BhvExposureCounts {
     return p + sizeof(BhvPreferenceStore);
 }
+
+# BhvAspect: 32 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAspect array at base.
+#must_use
+#pure
+fn _bhv_aspect_at(base, i): *BhvAspect {
+    return base + i * sizeof(BhvAspect);
+}
+
+# BhvManifestedProfile: 468 bytes in the f32 tier.
+
+# The address of record i of a strided BhvManifestedProfile array at base.
+#must_use
+#pure
+fn _bhv_manifested_profile_at(base, i): *BhvManifestedProfile {
+    return base + i * sizeof(BhvManifestedProfile);
+}
+
+# The address of `personality` (BhvPersonalityProfile) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_personality_at(p): *BhvPersonalityProfile {
+    return p + 0;
+}
+
+# The address of `mood_baseline` (BhvMoodVector) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_mood_baseline_at(p): *BhvMoodVector {
+    return p + sizeof(BhvPersonalityProfile);
+}
+
+# The address of `spirit` (BhvSpirit) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_spirit_at(p): *BhvSpirit {
+    return p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector);
+}
+
+# The address of `display_context` (BhvCulturalContext) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_display_context_at(p): *BhvCulturalContext {
+    return p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+}
+
+# The address of `energy` (BhvEnergyState) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_energy_at(p): *BhvEnergyState {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext);
+    return at;
+}
+
+# The address of `stress` (BhvStressState) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_stress_at(p): *BhvStressState {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState);
+    return at;
+}
+
+# The address of `growth` (BhvGrowthLedger) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_growth_at(p): *BhvGrowthLedger {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
+    return at;
+}
+
+# The address of `eq` (BhvEqProfile) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_eq_at(p): *BhvEqProfile {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
+    at = at + sizeof(BhvGrowthLedger);
+    return at;
+}
+
+# The address of `flow` (BhvFlowState) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_flow_at(p): *BhvFlowState {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
+    at = at + sizeof(BhvGrowthLedger) + sizeof(BhvEqProfile);
+    return at;
+}
+
+# The address of `preference_bias` (BhvPreferenceBias) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_preference_bias_at(p): *BhvPreferenceBias {
+    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
+    at = at + sizeof(BhvGrowthLedger) + sizeof(BhvEqProfile) + sizeof(BhvFlowState);
+    return at;
+}
+
+# The address of `aspects` (BhvArray) in the BhvManifestedProfile at p.
+#must_use
+#pure
+fn _bhv_manifested_profile_aspects_at(p): *BhvArray {
+    var at = p + 24 + sizeof(BhvPersonalityProfile) + sizeof(BhvMoodVector) + sizeof(BhvSpirit);
+    at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
+    at = at + sizeof(BhvGrowthLedger) + sizeof(BhvEqProfile) + sizeof(BhvFlowState) + sizeof(BhvPreferenceBias);
+    return at;
+}

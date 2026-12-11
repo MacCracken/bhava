@@ -1,0 +1,753 @@
+# bhava — src/zodiac_shared.cyr and src/zodiac.cyr: the Rust tests and doc examples of zodiac.rs (M8), members that are
+# none, and every allocation failed
+# Stdlib auto-included via cyrius.cyml
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _zo_hdr[3];
+var _zo_buf: u8[16384];
+var _zo_hdr2[3];
+var _zo_buf2: u8[16384];
+
+# 1 when |a - b| < tol.
+fn _zo_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The level of a trait in the sign's own profile.
+fn _zo_level(sign, trait_kind): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_sign_profile(&p, sign);
+    var lv = bhv_personality_profile_get_trait(&p, trait_kind);
+    bhv_personality_profile_drop(&p);
+    return lv;
+}
+
+# Manifests a chart of the Sun at sun and one more planet at sign (a planet of -1: no more) into *p. Its code.
+fn _zo_two(p: *BhvManifestedProfile, sun, planet, sign): i64 {
+    var c: BhvNatalChart;
+    bhv_natal_chart_new(&c);
+    bhv_natal_chart_sun(&c, sun);
+    bhv_natal_chart_place(&c, planet, sign);
+    return bhv_natal_chart_manifest(p, &c);
+}
+
+# One emotion of the resting mood of such a chart. Returns the bits.
+fn _zo_mood(sun, planet, sign, emotion): i64 {  # f32
+    var p: BhvManifestedProfile;
+    _zo_two(&p, sun, planet, sign);
+    var x: f32 = bhv_mood_vector_get(_bhv_manifested_profile_mood_baseline_at(&p), emotion);
+    bhv_manifested_profile_drop(&p);
+    return x;
+}
+
+# The strategy Mercury at sign gives.
+fn _zo_strategy(sign): i64 {
+    var p: BhvManifestedProfile;
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_MERCURY, sign);
+    var s = p.reasoning_strategy;
+    bhv_manifested_profile_drop(&p);
+    return s;
+}
+
+# How many rules the Ascendant at sign gives; -1 as the sign for none.
+fn _zo_rules(sign): i64 {
+    var p: BhvManifestedProfile;
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_RISING, sign);
+    var n = bhv_cultural_context_rule_count(_bhv_manifested_profile_display_context_at(&p));
+    bhv_manifested_profile_drop(&p);
+    return n;
+}
+
+# The whole chart of 2.1.0's full_chart test, into *c; without Pluto when pluto is 0. Returns 0.
+fn _zo_full(c: *BhvNatalChart, pluto): i64 {
+    bhv_natal_chart_new(c);
+    bhv_natal_chart_sun(c, BHV_ZODIAC_SIGN_SCORPIO);
+    bhv_natal_chart_moon(c, BHV_ZODIAC_SIGN_CANCER);
+    bhv_natal_chart_rising(c, BHV_ZODIAC_SIGN_GEMINI);
+    bhv_natal_chart_mercury(c, BHV_ZODIAC_SIGN_SAGITTARIUS);
+    bhv_natal_chart_venus(c, BHV_ZODIAC_SIGN_LIBRA);
+    bhv_natal_chart_mars(c, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_jupiter(c, BHV_ZODIAC_SIGN_SAGITTARIUS);
+    bhv_natal_chart_saturn(c, BHV_ZODIAC_SIGN_CAPRICORN);
+    bhv_natal_chart_neptune(c, BHV_ZODIAC_SIGN_PISCES);
+    if (pluto == 1) { bhv_natal_chart_pluto(c, BHV_ZODIAC_SIGN_SCORPIO); }
+    bhv_natal_chart_uranus(c, BHV_ZODIAC_SIGN_AQUARIUS);
+    bhv_natal_chart_north_node(c, BHV_ZODIAC_SIGN_LEO);
+    bhv_natal_chart_south_node(c, BHV_ZODIAC_SIGN_AQUARIUS);
+    return bhv_natal_chart_chiron(c, BHV_ZODIAC_SIGN_VIRGO);
+}
+
+# rust src/zodiac.rs: fire_signs, water_signs, earth_signs, air_signs, cardinal_signs, fixed_signs, mutable_signs
+# rust src/zodiac.rs: all_signs_counted, every_sign_has_element_and_modality, element_distribution
+# rust src/zodiac.rs: modality_distribution, display_formatting, serde_roundtrip, doc zodiac
+fn the_signs(): i64 {
+    test_group("zodiac: *_signs, *_distribution, every_sign_*, display_formatting, serde_roundtrip, its example");
+    var by: i64[4];
+    var mo: i64[3];
+    var k = 0;
+    while (k < 4) {
+        by[k] = 0;
+        k = k + 1;
+    }
+    mo[0] = 0;
+    mo[1] = 0;
+    mo[2] = 0;
+    var ok = 0;
+    k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        by[bhv_sign_element(k)] = by[bhv_sign_element(k)] + (1 << k);
+        mo[bhv_sign_modality(k)] = mo[bhv_sign_modality(k)] + (1 << k);
+        var sb = bhv_sb_on(&_zo_hdr, &_zo_buf, 64);
+        var n = bhv_zodiac_sign_to_json(sb, k);
+        var t, v = bhv_zodiac_sign_from_json(&_zo_buf, n);
+        ok = ok + (is_ok(t) == 1 && bhv_zodiac_sign_eq(v, k) == 1);
+        k = k + 1;
+    }
+    var want = (1 << BHV_ZODIAC_SIGN_ARIES) | (1 << BHV_ZODIAC_SIGN_LEO) | (1 << BHV_ZODIAC_SIGN_SAGITTARIUS);
+    assert_eq(by[BHV_ELEMENT_FIRE], want, "fire: three");
+    want = (1 << BHV_ZODIAC_SIGN_CANCER) | (1 << BHV_ZODIAC_SIGN_SCORPIO) | (1 << BHV_ZODIAC_SIGN_PISCES);
+    assert_eq(by[BHV_ELEMENT_WATER], want, "water: three");
+    want = (1 << BHV_ZODIAC_SIGN_TAURUS) | (1 << BHV_ZODIAC_SIGN_VIRGO) | (1 << BHV_ZODIAC_SIGN_CAPRICORN);
+    assert_eq(by[BHV_ELEMENT_EARTH], want, "earth: three");
+    want = (1 << BHV_ZODIAC_SIGN_GEMINI) | (1 << BHV_ZODIAC_SIGN_LIBRA) | (1 << BHV_ZODIAC_SIGN_AQUARIUS);
+    assert_eq(by[BHV_ELEMENT_AIR], want, "air: three");
+    want = (1 << BHV_ZODIAC_SIGN_ARIES) | (1 << BHV_ZODIAC_SIGN_CANCER) | (1 << BHV_ZODIAC_SIGN_LIBRA);
+    assert_eq(mo[BHV_MODALITY_CARDINAL], want | (1 << BHV_ZODIAC_SIGN_CAPRICORN), "cardinal: four");
+    want = (1 << BHV_ZODIAC_SIGN_TAURUS) | (1 << BHV_ZODIAC_SIGN_LEO) | (1 << BHV_ZODIAC_SIGN_SCORPIO);
+    assert_eq(mo[BHV_MODALITY_FIXED], want | (1 << BHV_ZODIAC_SIGN_AQUARIUS), "fixed: four");
+    want = (1 << BHV_ZODIAC_SIGN_GEMINI) | (1 << BHV_ZODIAC_SIGN_VIRGO) | (1 << BHV_ZODIAC_SIGN_SAGITTARIUS);
+    assert_eq(mo[BHV_MODALITY_MUTABLE], want | (1 << BHV_ZODIAC_SIGN_PISCES), "mutable: four");
+    assert_eq(ok, 12, "each back from its JSON");
+    ok = streq(bhv_zodiac_sign_str(BHV_ZODIAC_SIGN_ARIES), "Aries");
+    ok = ok + streq(bhv_zodiac_sign_str(BHV_ZODIAC_SIGN_SAGITTARIUS), "Sagittarius");
+    ok = ok + streq(bhv_element_str(BHV_ELEMENT_FIRE), "Fire");
+    assert_eq(ok + streq(bhv_modality_str(BHV_MODALITY_CARDINAL), "Cardinal"), 4, "their names");
+    assert_eq(bhv_sign_element(12) + bhv_sign_modality(0 - 1) + bhv_zodiac_sign_index(12), 0 - 3, "no sign, neither");
+    return 0;
+}
+
+# rust src/zodiac.rs: all_signs_produce_non_default_profiles, sign_profiles_named_correctly, aries_is_bold_direct
+# rust src/zodiac.rs: cancer_is_nurturing_empathic, virgo_is_precise_analytical, gemini_is_curious_witty
+# rust src/zodiac.rs: scorpio_is_intense_perceptive, capricorn_is_disciplined_ambitious, fire_signs_share_confidence
+# rust src/zodiac.rs: water_signs_share_empathy, earth_signs_share_patience, doc sign_profile
+# rust src/zodiac.rs: air_signs_share_curiosity_or_independence
+fn the_profiles(): i64 {
+    test_group("zodiac: *_profiles*, aries_*, cancer_*, virgo_*, gemini_*, scorpio_*, capricorn_*, *_signs_share_*");
+    var p: BhvPersonalityProfile;
+    var lo = BHV_TRAIT_LEVEL_LOW;
+    var hi = BHV_TRAIT_LEVEL_HIGH;
+    var top = BHV_TRAIT_LEVEL_HIGHEST;
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        bhv_sign_profile(&p, k);
+        var name = bhv_zodiac_sign_str(k);
+        ok = ok + (p.traits != _BHV_PROFILE_ALL_BALANCED && p.name_len == strlen(name));
+        ok = ok + memeq(p.name, name, p.name_len);
+        bhv_personality_profile_drop(&p);
+        k = k + 1;
+    }
+    assert_eq(ok, 24, "each its own name, and no one's middling");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_ARIES, BHV_TRAIT_KIND_DIRECTNESS) == top);
+    ok = ok + (_zo_level(BHV_ZODIAC_SIGN_ARIES, BHV_TRAIT_KIND_CONFIDENCE) == top);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_ARIES, BHV_TRAIT_KIND_PATIENCE) == lo), 3, "Aries: bold and direct");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_CANCER, BHV_TRAIT_KIND_EMPATHY) == top);
+    ok = ok + (_zo_level(BHV_ZODIAC_SIGN_CANCER, BHV_TRAIT_KIND_WARMTH) == top);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_CANCER, BHV_TRAIT_KIND_RISK_TOLERANCE) == lo), 3, "Cancer: nurturing");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_VIRGO, BHV_TRAIT_KIND_PRECISION) == top);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_VIRGO, BHV_TRAIT_KIND_SKEPTICISM) == hi), 2, "Virgo: precise");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_GEMINI, BHV_TRAIT_KIND_CURIOSITY) == top);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_GEMINI, BHV_TRAIT_KIND_HUMOR) == top), 2, "Gemini: curious and witty");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_SCORPIO, BHV_TRAIT_KIND_SKEPTICISM) == top);
+    ok = ok + (_zo_level(BHV_ZODIAC_SIGN_SCORPIO, BHV_TRAIT_KIND_CONFIDENCE) == hi);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_SCORPIO, BHV_TRAIT_KIND_EMPATHY) == hi), 3, "Scorpio: perceptive");
+    ok = (_zo_level(BHV_ZODIAC_SIGN_CAPRICORN, BHV_TRAIT_KIND_AUTONOMY) == top);
+    ok = ok + (_zo_level(BHV_ZODIAC_SIGN_CAPRICORN, BHV_TRAIT_KIND_PRECISION) == hi);
+    assert_eq(ok + (_zo_level(BHV_ZODIAC_SIGN_CAPRICORN, BHV_TRAIT_KIND_HUMOR) == lo), 3, "Capricorn: disciplined");
+    ok = 0;
+    k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        var e = bhv_sign_element(k);
+        var c = 0;
+        if (e == BHV_ELEMENT_FIRE) { c = _zo_level(k, BHV_TRAIT_KIND_CONFIDENCE) >= hi; }
+        if (e == BHV_ELEMENT_WATER) { c = _zo_level(k, BHV_TRAIT_KIND_EMPATHY) >= hi; }
+        if (e == BHV_ELEMENT_EARTH) { c = _zo_level(k, BHV_TRAIT_KIND_PATIENCE) >= hi; }
+        if (e == BHV_ELEMENT_AIR) {
+            c = _zo_level(k, BHV_TRAIT_KIND_CURIOSITY) >= hi || _zo_level(k, BHV_TRAIT_KIND_AUTONOMY) >= hi;
+            if (c == 0) { c = _zo_level(k, BHV_TRAIT_KIND_WARMTH) >= hi; }
+        }
+        ok = ok + c;
+        k = k + 1;
+    }
+    assert_eq(ok, 12, "the signs of an element share what it is known for");
+    bhv_sign_profile(&p, 12);
+    assert_eq(p.name_len + (p.traits == _BHV_PROFILE_ALL_BALANCED), 1, "no sign: no name, every trait middling");
+    bhv_personality_profile_drop(&p);
+    return 0;
+}
+
+# rust src/zodiac.rs: all_planets_counted, planet_discriminants_are_contiguous, inner_planets, planet_display
+# rust src/zodiac.rs: planet_serde_roundtrip, empty_chart, chart_builder_fluent, chart_generic_place, full_chart
+# rust src/zodiac.rs: chart_serde_roundtrip
+fn the_chart(): i64 {
+    test_group("zodiac: *_planets*, planet_*, empty_chart, chart_*, full_chart");
+    var ok = 0;
+    var inner = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_PLANET_COUNT) {
+        var sb = bhv_sb_on(&_zo_hdr, &_zo_buf, 64);
+        var n = bhv_planet_to_json(sb, k);
+        var t, v = bhv_planet_from_json(&_zo_buf, n);
+        ok = ok + (is_ok(t) == 1 && bhv_planet_eq(v, k) == 1);
+        inner = inner | (bhv_planet_is_inner(k) << k);
+        k = k + 1;
+    }
+    assert_eq(ok * 100 + inner, 1431, "fourteen planets, the first five inner");
+    ok = streq(bhv_planet_str(BHV_PLANET_SUN), "Sun") + streq(bhv_planet_str(BHV_PLANET_NORTH_NODE), "North Node");
+    assert_eq(ok + streq(bhv_planet_str(BHV_PLANET_CHIRON), "Chiron"), 3, "their names");
+    var c: BhvNatalChart;
+    var d: BhvNatalChart;
+    bhv_natal_chart_new(&c);
+    assert_eq(bhv_natal_chart_placement_count(&c) + bhv_natal_chart_get(&c, BHV_PLANET_SUN), 0 - 1, "nothing placed");
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_SCORPIO);
+    bhv_natal_chart_moon(&c, BHV_ZODIAC_SIGN_CANCER);
+    bhv_natal_chart_rising(&c, BHV_ZODIAC_SIGN_GEMINI);
+    ok = (bhv_natal_chart_get(&c, BHV_PLANET_SUN) == BHV_ZODIAC_SIGN_SCORPIO);
+    ok = ok + (bhv_natal_chart_get(&c, BHV_PLANET_MOON) == BHV_ZODIAC_SIGN_CANCER);
+    ok = ok + (bhv_natal_chart_get(&c, BHV_PLANET_RISING) == BHV_ZODIAC_SIGN_GEMINI);
+    assert_eq(ok * 10 + bhv_natal_chart_placement_count(&c), 33, "three placed");
+    bhv_natal_chart_place(&c, BHV_PLANET_MARS, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_place(&c, BHV_PLANET_MARS, 12);
+    bhv_natal_chart_place(&c, 14, BHV_ZODIAC_SIGN_LEO);
+    ok = (bhv_natal_chart_get(&c, BHV_PLANET_MARS) == BHV_ZODIAC_SIGN_ARIES) * 10 + bhv_natal_chart_placement_count(&c);
+    assert_eq(ok, 14, "any planet; no planet and no sign place nothing");
+    assert_eq(bhv_natal_chart_get(&c, 14), 0 - 1, "no planet has no sign");
+    _zo_full(&c, 1);
+    assert_eq(bhv_natal_chart_placement_count(&c), BHV_ZODIAC_PLANET_COUNT, "a full chart");
+    bhv_natal_chart_default(&c);
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_LEO);
+    bhv_natal_chart_moon(&c, BHV_ZODIAC_SIGN_PISCES);
+    var sb2 = bhv_sb_on(&_zo_hdr, &_zo_buf, 256);
+    var m = bhv_natal_chart_to_json(sb2, &c);
+    var r, w = bhv_natal_chart_from_json(&_zo_buf, m, &d);
+    assert_eq(is_ok(r) * 10 + (d.placements == c.placements), 11, "a chart comes back");
+    assert_eq(bhv_natal_chart_get(&d, BHV_PLANET_MARS), 0 - 1, "without Mars");
+    return 0;
+}
+
+# rust src/zodiac.rs: manifest_sun_only, manifest_empty_defaults_to_aries, manifest_moon_modifies_baseline
+# rust src/zodiac.rs: manifest_water_moon_raises_trust, manifest_earth_moon_lowers_arousal
+# rust src/zodiac.rs: manifest_air_moon_raises_interest, doc NatalChart
+fn sun_and_moon(): i64 {
+    test_group("zodiac: manifest_*, the chart's example");
+    var p: BhvManifestedProfile;
+    var c: BhvNatalChart;
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, 0 - 1, 0);
+    var who: *BhvPersonalityProfile = _bhv_manifested_profile_personality_at(&p);
+    var lv = bhv_personality_profile_get_trait(who, BHV_TRAIT_KIND_CONFIDENCE);
+    assert_eq(memeq(who.name, "Aries", 5) * 10 + (lv == BHV_TRAIT_LEVEL_HIGHEST), 11, "the Sun alone");
+    bhv_manifested_profile_drop(&p);
+    bhv_natal_chart_new(&c);
+    bhv_natal_chart_manifest(&p, &c);
+    assert_eq(memeq(who.name, "Aries", 5) * 10 + who.name_len, 15, "no Sun: Aries");
+    bhv_manifested_profile_drop(&p);
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_SCORPIO);
+    bhv_natal_chart_moon(&c, BHV_ZODIAC_SIGN_CANCER);
+    bhv_natal_chart_rising(&c, BHV_ZODIAC_SIGN_GEMINI);
+    bhv_natal_chart_manifest(&p, &c);
+    assert_eq(memeq(who.name, "Scorpio", 7) * 10 + who.name_len, 17, "the example: a Scorpio");
+    bhv_manifested_profile_drop(&p);
+    var a: f32 = _zo_mood(BHV_ZODIAC_SIGN_TAURUS, 0 - 1, 0, BHV_EMOTION_AROUSAL);
+    var b: f32 = _zo_mood(BHV_ZODIAC_SIGN_TAURUS, BHV_PLANET_MOON, BHV_ZODIAC_SIGN_ARIES, BHV_EMOTION_AROUSAL);
+    assert_eq(b > a, 1, "a fire moon rouses");
+    a = _zo_mood(BHV_ZODIAC_SIGN_ARIES, 0 - 1, 0, BHV_EMOTION_TRUST);
+    b = _zo_mood(BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_MOON, BHV_ZODIAC_SIGN_CANCER, BHV_EMOTION_TRUST);
+    assert_eq(b > a, 1, "a water moon trusts");
+    a = _zo_mood(BHV_ZODIAC_SIGN_GEMINI, 0 - 1, 0, BHV_EMOTION_AROUSAL);
+    b = _zo_mood(BHV_ZODIAC_SIGN_GEMINI, BHV_PLANET_MOON, BHV_ZODIAC_SIGN_TAURUS, BHV_EMOTION_AROUSAL);
+    assert_eq(b < a, 1, "an earth moon calms");
+    a = _zo_mood(BHV_ZODIAC_SIGN_CAPRICORN, 0 - 1, 0, BHV_EMOTION_INTEREST);
+    b = _zo_mood(BHV_ZODIAC_SIGN_CAPRICORN, BHV_PLANET_MOON, BHV_ZODIAC_SIGN_GEMINI, BHV_EMOTION_INTEREST);
+    assert_eq(b > a, 1, "an air moon is curious");
+    return 0;
+}
+
+# rust src/zodiac.rs: mercury_cardinal_is_analytical, mercury_fixed_is_systematic, mercury_water_is_empathetic
+# rust src/zodiac.rs: mercury_mutable_air_is_creative, mercury_mutable_fire_is_intuitive
+# rust src/zodiac.rs: no_mercury_derives_from_personality, mercury_all_signs_produce_valid_strategy
+# rust src/zodiac.rs: venus_produces_spirit, venus_elements_produce_different_spirits, no_venus_produces_empty_spirit
+# rust src/zodiac.rs: rising_produces_display_context, fire_rising_amplifies, earth_rising_deamplifies
+# rust src/zodiac.rs: no_rising_produces_empty_context, rising_context_name
+fn mind_and_face(): i64 {
+    test_group("zodiac: mercury_*, no_mercury_*, venus_*, no_venus_*, *rising*");
+    assert_eq(_zo_strategy(BHV_ZODIAC_SIGN_CAPRICORN), BHV_REASONING_STRATEGY_ANALYTICAL, "cardinal: analytical");
+    assert_eq(_zo_strategy(BHV_ZODIAC_SIGN_TAURUS), BHV_REASONING_STRATEGY_SYSTEMATIC, "fixed: systematic");
+    assert_eq(_zo_strategy(BHV_ZODIAC_SIGN_CANCER), BHV_REASONING_STRATEGY_EMPATHETIC, "water: empathetic");
+    assert_eq(_zo_strategy(BHV_ZODIAC_SIGN_GEMINI), BHV_REASONING_STRATEGY_CREATIVE, "mutable air: creative");
+    assert_eq(_zo_strategy(BHV_ZODIAC_SIGN_SAGITTARIUS), BHV_REASONING_STRATEGY_INTUITIVE, "mutable fire: intuitive");
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        var s = _zo_strategy(k);
+        ok = ok + (s >= 0 && s < BHV_REASONING_STRATEGY_COUNT);
+        k = k + 1;
+    }
+    assert_eq(ok, 12, "every sign one of the five");
+    var p: BhvManifestedProfile;
+    var q: BhvManifestedProfile;
+    var who: BhvPersonalityProfile;
+    _zo_two(&p, BHV_ZODIAC_SIGN_VIRGO, 0 - 1, 0);
+    bhv_sign_profile(&who, BHV_ZODIAC_SIGN_VIRGO);
+    assert_eq(p.reasoning_strategy, bhv_select_reasoning_strategy(&who), "no Mercury: the Sun's own");
+    bhv_personality_profile_drop(&who);
+    var sp: *BhvSpirit = _bhv_manifested_profile_spirit_at(&p);
+    assert_eq(bhv_spirit_is_empty(sp), 1, "no Venus: no spirit");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_VENUS, BHV_ZODIAC_SIGN_LIBRA);
+    ok = bhv_spirit_passion_count(sp) * 100 + bhv_spirit_inspiration_count(sp) * 10 + bhv_spirit_pain_count(sp);
+    assert_eq(ok, 111, "Venus: a passion, an inspiration and a pain");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_VENUS, BHV_ZODIAC_SIGN_LEO);
+    _zo_two(&q, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_VENUS, BHV_ZODIAC_SIGN_PISCES);
+    var f: *BhvPassion = bhv_spirit_passion(sp, 0);
+    var w: *BhvPassion = bhv_spirit_passion(_bhv_manifested_profile_spirit_at(&q), 0);
+    assert_eq(f.name_len == w.name_len && memeq(f.name, w.name, f.name_len) == 1, 0, "fire and water differ");
+    bhv_manifested_profile_drop(&p);
+    bhv_manifested_profile_drop(&q);
+    assert_eq(_zo_rules(BHV_ZODIAC_SIGN_LEO) > 0, 1, "an Ascendant has its rules");
+    ok = (_zo_rules(BHV_ZODIAC_SIGN_ARIES) >= 3) * 10 + (_zo_rules(BHV_ZODIAC_SIGN_TAURUS) >= 3);
+    assert_eq(ok, 11, "fire and earth three each");
+    assert_eq(_zo_rules(0 - 1), 0, "none, none");
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_RISING, BHV_ZODIAC_SIGN_SAGITTARIUS);
+    var ctx: *BhvCulturalContext = _bhv_manifested_profile_display_context_at(&p);
+    assert_eq(memeq(ctx.name, "Sagittarius rising", 18) * 100 + ctx.name_len, 118, "named after the sign");
+    bhv_manifested_profile_drop(&p);
+    return 0;
+}
+
+# rust src/zodiac.rs: fire_mars_high_drain_high_recovery, earth_mars_low_drain, no_mars_uses_defaults
+# rust src/zodiac.rs: earth_saturn_high_thresholds, fire_saturn_fast_recovery, water_saturn_slow_recovery
+# rust src/zodiac.rs: fire_jupiter_low_threshold, earth_jupiter_high_threshold, earth_jupiter_slow_decay
+# rust src/zodiac.rs: all_signs_through_mars, all_signs_through_saturn, all_signs_through_jupiter
+fn strength(): i64 {
+    test_group("zodiac: *_mars*, *_saturn*, *_jupiter*");
+    var p: BhvManifestedProfile;
+    var e: *BhvEnergyState = _bhv_manifested_profile_energy_at(&p);
+    var s: *BhvStressState = _bhv_manifested_profile_stress_at(&p);
+    var g: *BhvGrowthLedger = _bhv_manifested_profile_growth_at(&p);
+    var de: BhvEnergyState;
+    var ds: BhvStressState;
+    var dg: BhvGrowthLedger;
+    bhv_energy_state_new(&de);
+    bhv_stress_state_new(&ds);
+    bhv_growth_ledger_new(&dg);
+    var drain0: f32 = de.drain_rate;
+    var rec0: f32 = de.recovery_rate;
+    var burn0: f32 = ds.threshold_burnout;
+    var srec0: f32 = ds.recovery_rate;
+    var th0: f32 = dg.threshold;
+    var dec0: f32 = dg.decay_rate;
+    var sun = BHV_ZODIAC_SIGN_ARIES;
+    _zo_two(&p, sun, BHV_PLANET_MARS, BHV_ZODIAC_SIGN_ARIES);
+    var a: f32 = e.drain_rate;
+    var b: f32 = e.recovery_rate;
+    assert_eq((a > drain0) * 10 + (b > rec0), 11, "fire Mars burns and recovers faster");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_MARS, BHV_ZODIAC_SIGN_TAURUS);
+    a = e.drain_rate;
+    assert_eq(a < drain0, 1, "earth Mars lasts");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, 0 - 1, 0);
+    a = e.drain_rate;
+    assert_eq(a == drain0, 1, "no Mars: as usual");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_SATURN, BHV_ZODIAC_SIGN_CAPRICORN);
+    a = s.threshold_burnout;
+    assert_eq(a > burn0, 1, "earth Saturn bears more");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_SATURN, BHV_ZODIAC_SIGN_ARIES);
+    a = s.recovery_rate;
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_SATURN, BHV_ZODIAC_SIGN_CANCER);
+    b = s.recovery_rate;
+    assert_eq((a > srec0) * 10 + (b < srec0), 11, "fire sheds it faster, water slower");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_JUPITER, BHV_ZODIAC_SIGN_SAGITTARIUS);
+    a = g.threshold;
+    assert_eq(a < th0, 1, "fire Jupiter changes sooner");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_JUPITER, BHV_ZODIAC_SIGN_TAURUS);
+    a = g.threshold;
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_JUPITER, BHV_ZODIAC_SIGN_VIRGO);
+    b = g.decay_rate;
+    assert_eq((a > th0) * 10 + (b < dec0), 11, "earth later, and for longer");
+    bhv_manifested_profile_drop(&p);
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        _zo_two(&p, sun, BHV_PLANET_MARS, k);
+        a = e.drain_rate;
+        bhv_manifested_profile_drop(&p);
+        ok = ok + (a > f32_from(0.0));
+        _zo_two(&p, sun, BHV_PLANET_SATURN, k);
+        a = s.threshold_burnout;
+        b = s.threshold_fatigue;
+        bhv_manifested_profile_drop(&p);
+        ok = ok + (a > b);
+        _zo_two(&p, sun, BHV_PLANET_JUPITER, k);
+        a = g.threshold;
+        bhv_manifested_profile_drop(&p);
+        ok = ok + (a > f32_from(0.0));
+        k = k + 1;
+    }
+    assert_eq(ok, 36, "every sign in each gives something that works");
+    return 0;
+}
+
+# rust src/zodiac.rs: water_neptune_perception_dominant, earth_neptune_management_dominant, all_signs_through_neptune
+# rust src/zodiac.rs: fire_uranus_easy_flow_entry, earth_uranus_hard_flow_entry, all_signs_through_uranus
+# rust src/zodiac.rs: fire_nn_positive_bias, water_nn_negative_bias, earth_sn_slow_decay, fire_sn_fast_decay
+fn the_rest(): i64 {
+    test_group("zodiac: *_neptune*, *_uranus*, *_nn_*, *_sn_*");
+    var p: BhvManifestedProfile;
+    var q: *BhvEqProfile = _bhv_manifested_profile_eq_at(&p);
+    var f: *BhvFlowState = _bhv_manifested_profile_flow_at(&p);
+    var b: *BhvPreferenceBias = _bhv_manifested_profile_preference_bias_at(&p);
+    var sun = BHV_ZODIAC_SIGN_ARIES;
+    var half: f32 = f32_from(0.5);
+    var one: f32 = f32_from(1.0);
+    _zo_two(&p, sun, BHV_PLANET_NEPTUNE, BHV_ZODIAC_SIGN_PISCES);
+    var x: f32 = q.perception;
+    assert_eq(x > half, 1, "water Neptune perceives");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_NEPTUNE, BHV_ZODIAC_SIGN_CAPRICORN);
+    x = q.management;
+    assert_eq(x > half, 1, "earth Neptune manages");
+    bhv_manifested_profile_drop(&p);
+    var df: BhvFlowState;
+    bhv_flow_state_default(&df);
+    var entry0: f32 = df.entry_threshold;
+    _zo_two(&p, sun, BHV_PLANET_URANUS, BHV_ZODIAC_SIGN_ARIES);
+    x = f.entry_threshold;
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_URANUS, BHV_ZODIAC_SIGN_TAURUS);
+    var y: f32 = f.entry_threshold;
+    bhv_manifested_profile_drop(&p);
+    assert_eq((x < entry0) * 10 + (y > entry0), 11, "fire Uranus flows easily, earth does not");
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        _zo_two(&p, sun, BHV_PLANET_NEPTUNE, k);
+        x = bhv_eq_profile_overall(q);
+        bhv_manifested_profile_drop(&p);
+        _zo_two(&p, sun, BHV_PLANET_URANUS, k);
+        y = f.entry_threshold;
+        bhv_manifested_profile_drop(&p);
+        ok = ok + (x > f32_from(0.0)) + (y > f32_from(0.0));
+        k = k + 1;
+    }
+    assert_eq(ok, 24, "every sign in both gives something that works");
+    _zo_two(&p, sun, BHV_PLANET_NORTH_NODE, BHV_ZODIAC_SIGN_LEO);
+    x = b.positive_gain;
+    y = b.negative_gain;
+    assert_eq((x > one) * 10 + (y < one), 11, "a fire node comes to like");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_NORTH_NODE, BHV_ZODIAC_SIGN_CANCER);
+    y = b.negative_gain;
+    assert_eq(y > one, 1, "a water one to avoid");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_SOUTH_NODE, BHV_ZODIAC_SIGN_TAURUS);
+    var d: f64 = p.actr_decay;
+    var h: f64 = p.actr_recency_half_life;
+    assert_eq((d < 0.5) * 10 + (h > 300.0), 11, "an earth node remembers");
+    bhv_manifested_profile_drop(&p);
+    _zo_two(&p, sun, BHV_PLANET_SOUTH_NODE, BHV_ZODIAC_SIGN_ARIES);
+    d = p.actr_decay;
+    h = p.actr_recency_half_life;
+    assert_eq((d > 0.5) * 10 + (h < 300.0), 11, "a fire one forgets");
+    bhv_manifested_profile_drop(&p);
+    return 0;
+}
+
+# The aspect between the Sun in Aries and Mars at sign: its kind, or -1 for none or more than one.
+fn _zo_kind(sign): i64 {
+    var c: BhvNatalChart;
+    var a: BhvAspect;
+    bhv_natal_chart_new(&c);
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_mars(&c, sign);
+    if (bhv_detect_aspects(&c, &a, 1) != 1) { return 0 - 1; }
+    return a.kind;
+}
+
+# An aspect of Mars and Saturn, a trine, of that strength. Returns 0.
+fn _zo_trine(a: *BhvAspect, strength: f32): i64 {
+    a.planet_a = BHV_PLANET_MARS;
+    a.planet_b = BHV_PLANET_SATURN;
+    a.kind = BHV_ASPECT_KIND_TRINE;
+    a.orb = f32_from(0.0);
+    a.strength = strength;
+    return 0;
+}
+
+# The energy's recovery of a profile of no placement after such an aspect. Returns the bits.
+fn _zo_recovery(strength: f32): i64 {  # f32
+    var c: BhvNatalChart;
+    var p: BhvManifestedProfile;
+    var a: BhvAspect;
+    bhv_natal_chart_new(&c);
+    bhv_natal_chart_manifest(&p, &c);
+    _zo_trine(&a, strength);
+    bhv_apply_aspects(&a, 1, &p);
+    var e: *BhvEnergyState = _bhv_manifested_profile_energy_at(&p);
+    var s: *BhvStressState = _bhv_manifested_profile_stress_at(&p);
+    var b: f32 = s.threshold_burnout;
+    assert_eq(_bhv_is_finite(b), 1, "a strength that is not one leaves the stress a number");
+    var r: f32 = e.recovery_rate;
+    bhv_manifested_profile_drop(&p);
+    return r;
+}
+
+# rust src/zodiac.rs: same_sign_is_conjunction, signs_4_apart_is_trine, signs_3_apart_is_square
+# rust src/zodiac.rs: signs_6_apart_is_opposition, signs_2_apart_is_sextile, conjunction_has_max_strength
+# rust src/zodiac.rs: aspects_sorted_by_strength, empty_chart_no_aspects, single_planet_no_aspects
+# rust src/zodiac.rs: aspect_kind_properties, angular_separation_wraps, mars_saturn_square_affects_energy
+# rust src/zodiac.rs: apply_aspects_sanitizes_strength, aspects_in_manifested_profile, full_chart_all_planets
+fn the_angles(): i64 {
+    test_group("zodiac: *aspect*, signs_*_apart_*, *_conjunction, angular_separation_wraps, full_chart_all_planets");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_ARIES), BHV_ASPECT_KIND_CONJUNCTION, "the same sign");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_GEMINI), BHV_ASPECT_KIND_SEXTILE, "two apart");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_CANCER), BHV_ASPECT_KIND_SQUARE, "three");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_LEO), BHV_ASPECT_KIND_TRINE, "four");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_LIBRA), BHV_ASPECT_KIND_OPPOSITION, "six");
+    assert_eq(_zo_kind(BHV_ZODIAC_SIGN_TAURUS), 0 - 1, "one apart: none");
+    assert_eq(30 * _bhv_sign_distance(BHV_ZODIAC_SIGN_ARIES, BHV_ZODIAC_SIGN_PISCES), 30, "round it: 30 degrees");
+    var c: BhvNatalChart;
+    var out: BhvAspect[4];
+    var o: *BhvAspect = _bhv_aspect_at(&out, 0);
+    var o1: *BhvAspect = _bhv_aspect_at(&out, 1);
+    bhv_natal_chart_new(&c);
+    assert_eq(bhv_detect_aspects(&c, &out, 4), 0, "no planets, no aspects");
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_ARIES);
+    assert_eq(bhv_detect_aspects(&c, &out, 4), 0, "nor for one");
+    bhv_natal_chart_moon(&c, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_mars(&c, BHV_ZODIAC_SIGN_CANCER);
+    var n = bhv_detect_aspects(&c, &out, 4);
+    var s0: f32 = o.strength;
+    var s1: f32 = o1.strength;
+    assert_eq(n * 100 + (s0 == f32_from(1.0)) * 10 + (s0 >= s1), 311, "a conjunction as strong as can be, and first");
+    assert_eq(bhv_detect_aspects(&c, &out, 0), 3, "no room: only counted");
+    var good = 0;
+    var k = 0;
+    while (k < BHV_ASPECT_KIND_COUNT) {
+        good = good | (bhv_aspect_kind_is_harmonious(k) << k);
+        k = k + 1;
+    }
+    var want = (1 << BHV_ASPECT_KIND_CONJUNCTION) | (1 << BHV_ASPECT_KIND_SEXTILE) | (1 << BHV_ASPECT_KIND_TRINE);
+    assert_eq(good, want, "three are harmonious");
+    var x: f32 = bhv_aspect_kind_angle(9);
+    var y: f32 = bhv_aspect_kind_default_max_orb(9);
+    assert_eq((x == y) * 10 + bhv_aspect_kind_is_harmonious(9), 10, "no kind: no angle, no orb, no harmony");
+    var p: BhvManifestedProfile;
+    var e: *BhvEnergyState = _bhv_manifested_profile_energy_at(&p);
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_MARS, BHV_ZODIAC_SIGN_ARIES);
+    x = e.drain_rate;
+    bhv_manifested_profile_drop(&p);
+    bhv_natal_chart_new(&c);
+    bhv_natal_chart_sun(&c, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_mars(&c, BHV_ZODIAC_SIGN_ARIES);
+    bhv_natal_chart_saturn(&c, BHV_ZODIAC_SIGN_CANCER);
+    bhv_natal_chart_manifest(&p, &c);
+    y = e.drain_rate;
+    assert_eq(y > x, 1, "Mars square Saturn burns faster");
+    bhv_manifested_profile_drop(&p);
+    var base: f32 = _zo_recovery(f32_from(0.0));
+    var big: f32 = BHV_CORE_MAX;
+    var inf: f32 = big + big;
+    var nan: f32 = _bhv_nan();
+    x = _zo_recovery(nan);
+    y = _zo_recovery(inf);
+    var z: f32 = _zo_recovery(-inf);
+    assert_eq((x == base) + (y == base) + (z == base), 3, "a strength that is not finite does nothing");
+    x = _zo_recovery(f32_from(50.0));
+    y = _zo_recovery(f32_from(-5.0));
+    var most: f32 = base * f32_from(1.15);
+    assert_eq(_zo_near(x, most, f32_from(0.000001)) * 10 + (y == base), 11, "one past 1 is 1, below 0 0");
+    _zo_two(&p, BHV_ZODIAC_SIGN_ARIES, BHV_PLANET_MOON, BHV_ZODIAC_SIGN_ARIES);
+    assert_eq(bhv_manifested_profile_aspect_count(&p), 1, "a profile keeps its aspects");
+    o = bhv_manifested_profile_aspect(&p, 0);
+    assert_eq(o.planet_a * 10 + o.planet_b, 1, "the Sun and the Moon");
+    assert_eq(bhv_manifested_profile_aspect(&p, 1) + bhv_manifested_profile_aspect(&p, 0 - 1), 0, "and no other");
+    bhv_manifested_profile_drop(&p);
+    _zo_full(&c, 0);
+    bhv_natal_chart_manifest(&p, &c);
+    var who: *BhvPersonalityProfile = _bhv_manifested_profile_personality_at(&p);
+    assert_eq(memeq(who.name, "Scorpio", 7) * 10 + who.name_len, 17, "the full chart is a Scorpio's");
+    assert_eq(bhv_manifested_profile_aspect_count(&p) > 0, 1, "a full chart is full of angles");
+    bhv_manifested_profile_drop(&p);
+    return 0;
+}
+
+# Writes p's JSON into the first buffer or the second. Returns its length.
+fn _zo_json(p: *BhvManifestedProfile, second): i64 {
+    if (second == 1) { return bhv_manifested_profile_to_json(bhv_sb_on(&_zo_hdr2, &_zo_buf2, 16384), p); }
+    return bhv_manifested_profile_to_json(bhv_sb_on(&_zo_hdr, &_zo_buf, 16384), p);
+}
+
+# A profile through its JSON and its clone, the same bytes after both, and every allocation failed in turn.
+fn stored(): i64 {
+    test_group("zodiac: a profile's JSON and clone, and failed allocations");
+    var c: BhvNatalChart;
+    var p: BhvManifestedProfile;
+    var q: BhvManifestedProfile;
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    _zo_full(&c, 1);
+    bhv_natal_chart_manifest(&p, &c);
+    var n = _zo_json(&p, 0);
+    bhv_manifested_profile_clone(&q, &p);
+    bhv_manifested_profile_drop(&p);
+    var m = _zo_json(&q, 1);
+    assert_eq(n == m && memeq(&_zo_buf, &_zo_buf2, n) == 1, 1, "a clone is the same, and outlives it");
+    bhv_manifested_profile_drop(&q);
+    bhv_manifested_profile_drop(&q);
+    var r, v = bhv_manifested_profile_from_json(&_zo_buf, n, &p);
+    m = _zo_json(&p, 1);
+    assert_eq(is_ok(r) * 10 + (n == m && memeq(&_zo_buf, &_zo_buf2, n) == 1), 11, "and so is what its JSON gives back");
+    var held = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    var k = 1;
+    while (k <= 40) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_natal_chart_manifest(&q, &c);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_manifested_profile_drop(&q); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_manifested_profile_clone(&q, &p);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_manifested_profile_drop(&q); } else { oom = oom + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        var r2, v2 = bhv_manifested_profile_from_json(&_zo_buf, n, &q);
+        _bhv_alloc_disarm();
+        if (is_ok(r2) == 1) { bhv_manifested_profile_drop(&q); } else { oom = oom + (v2 == BHV_ERR_OUT_OF_MEMORY); }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq((oom >= 39 && oom < 120) * 10 + bad, 10, "a whole profile, or an error and nothing kept");
+    _bhv_alloc_fail_at(1, 1);
+    var who: BhvPersonalityProfile;
+    var e2 = bhv_sign_profile(&who, 0);
+    _bhv_alloc_disarm();
+    assert_eq(e2, BHV_ERR_OUT_OF_MEMORY, "a sign's profile too");
+    var a: BhvAspect;
+    var b: BhvAspect;
+    _zo_trine(&a, f32_from(0.5));
+    _zo_trine(&b, f32_from(0.5));
+    var same = bhv_aspect_eq(&a, &b) * 10;
+    b.orb = _bhv_nan();
+    assert_eq(same + bhv_aspect_eq(&b, &b), 10, "equal aspects; a NaN is not its own equal");
+    bhv_manifested_profile_drop(&p);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    the_signs();
+    the_profiles();
+    the_chart();
+    sun_and_moon();
+    mind_and_face();
+    strength();
+    the_rest();
+    the_angles();
+    stored();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

@@ -284,3 +284,12 @@ fn _bhv_trait_counts_at(base, i): *BhvTraitCounts {
 fn _bhv_exposure_counts_at(base, i): *BhvExposureCounts {
     return base + i * sizeof(BhvExposureCounts);
 }
+
+# BhvNatalChart: 8 bytes.
+
+# The address of record i of a strided BhvNatalChart array at base.
+#must_use
+#pure
+fn _bhv_natal_chart_at(base, i): *BhvNatalChart {
+    return base + i * sizeof(BhvNatalChart);
+}

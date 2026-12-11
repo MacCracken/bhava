@@ -1,0 +1,540 @@
+# zodiac_shared.cyr — the precision-free part of 2.1.0's zodiac.rs (M8): the signs, their elements and modalities, the
+# planets, the kinds of aspect, each sign's personality, and the natal chart. Shared by both precision tiers, never
+# transformed (ADR 012 Decision 5); its tables are src/zodiac_data.cyr's, and what a chart makes of an agent is
+# src/zodiac.cyr's.
+
+# Rust's ZodiacSign (zodiac.rs:44, `#[non_exhaustive]`), in declaration order, which is `ZodiacSign::ALL`'s and
+# `index()`'s: 0 to BHV_ZODIAC_ZODIAC_SIGN_COUNT - 1, each 30 degrees of the ecliptic. Append-only.
+enum BhvZodiacSign {
+    BHV_ZODIAC_SIGN_ARIES = 0;
+    BHV_ZODIAC_SIGN_TAURUS = 1;
+    BHV_ZODIAC_SIGN_GEMINI = 2;
+    BHV_ZODIAC_SIGN_CANCER = 3;
+    BHV_ZODIAC_SIGN_LEO = 4;
+    BHV_ZODIAC_SIGN_VIRGO = 5;
+    BHV_ZODIAC_SIGN_LIBRA = 6;
+    BHV_ZODIAC_SIGN_SCORPIO = 7;
+    BHV_ZODIAC_SIGN_SAGITTARIUS = 8;
+    BHV_ZODIAC_SIGN_CAPRICORN = 9;
+    BHV_ZODIAC_SIGN_AQUARIUS = 10;
+    BHV_ZODIAC_SIGN_PISCES = 11;
+}
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_zodiac_sign_names(): i64 {
+    return "Aries\0Taurus\0Gemini\0Cancer\0Leo\0Virgo\0Libra\0Scorpio\0Sagittarius\0Capricorn\0Aquarius\0Pisces\0";
+}
+
+# Rust's Display of a ZodiacSign (zodiac.rs:97) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_zodiac_sign_str(x): i64 {
+    return _bhv_name_at(_bhv_zodiac_sign_names(), BHV_ZODIAC_ZODIAC_SIGN_COUNT, x);
+}
+
+# Appends Rust's `{}` of a ZodiacSign to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_zodiac_sign_display(sb, x): i64 {
+    var s = bhv_zodiac_sign_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_zodiac_sign_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_zodiac_sign_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_zodiac_sign_names(), BHV_ZODIAC_ZODIAC_SIGN_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<ZodiacSign>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_zodiac_sign_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_zodiac_sign_names(), BHV_ZODIAC_ZODIAC_SIGN_COUNT);
+}
+
+# Rust's `s.index()` (zodiac.rs:82), the member itself; -1 for no member.
+#must_use
+fn bhv_zodiac_sign_index(x): i64 {
+    if (x < 0 || x >= BHV_ZODIAC_ZODIAC_SIGN_COUNT) { return 0 - 1; }
+    return x;
+}
+
+# Rust's Element (zodiac.rs:115, `#[non_exhaustive]`), in declaration order: bold, feeling, patient or curious.
+# Append-only.
+enum BhvElement {
+    BHV_ELEMENT_FIRE = 0;
+    BHV_ELEMENT_WATER = 1;
+    BHV_ELEMENT_EARTH = 2;
+    BHV_ELEMENT_AIR = 3;
+}
+
+# The number of Element's variants.
+const BHV_ELEMENT_COUNT = 4;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_element_names(): i64 {
+    return "Fire\0Water\0Earth\0Air\0";
+}
+
+# Rust's Display of an Element (zodiac.rs:126) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_element_str(x): i64 {
+    return _bhv_name_at(_bhv_element_names(), BHV_ELEMENT_COUNT, x);
+}
+
+# Appends Rust's `{}` of an Element to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_element_display(sb, x): i64 {
+    var s = bhv_element_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_element_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_element_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_element_names(), BHV_ELEMENT_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<Element>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_element_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_element_names(), BHV_ELEMENT_COUNT);
+}
+
+# Rust's Modality (zodiac.rs:136, `#[non_exhaustive]`), in declaration order: who starts, who persists and who adapts.
+# Append-only.
+enum BhvModality {
+    BHV_MODALITY_CARDINAL = 0;
+    BHV_MODALITY_FIXED = 1;
+    BHV_MODALITY_MUTABLE = 2;
+}
+
+# The number of Modality's variants.
+const BHV_MODALITY_COUNT = 3;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_modality_names(): i64 {
+    return "Cardinal\0Fixed\0Mutable\0";
+}
+
+# Rust's Display of a Modality (zodiac.rs:145) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_modality_str(x): i64 {
+    return _bhv_name_at(_bhv_modality_names(), BHV_MODALITY_COUNT, x);
+}
+
+# Appends Rust's `{}` of a Modality to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_modality_display(sb, x): i64 {
+    var s = bhv_modality_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_modality_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_modality_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_modality_names(), BHV_MODALITY_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<Modality>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_modality_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_modality_names(), BHV_MODALITY_COUNT);
+}
+
+# Rust's Planet (zodiac.rs:349, `#[non_exhaustive]`), in declaration order, which is `Planet::ALL`'s and a chart's: 0
+# to BHV_ZODIAC_PLANET_COUNT - 1. Pluto and Chiron can be placed and make aspects, but manifest as nothing yet, as in
+# 2.1.0. Append-only.
+enum BhvPlanet {
+    BHV_PLANET_SUN = 0;
+    BHV_PLANET_MOON = 1;
+    BHV_PLANET_RISING = 2;
+    BHV_PLANET_MERCURY = 3;
+    BHV_PLANET_VENUS = 4;
+    BHV_PLANET_MARS = 5;
+    BHV_PLANET_JUPITER = 6;
+    BHV_PLANET_SATURN = 7;
+    BHV_PLANET_NEPTUNE = 8;
+    BHV_PLANET_PLUTO = 9;
+    BHV_PLANET_URANUS = 10;
+    BHV_PLANET_NORTH_NODE = 11;
+    BHV_PLANET_SOUTH_NODE = 12;
+    BHV_PLANET_CHIRON = 13;
+}
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_planet_names(): i64 {
+    return "Sun\0Moon\0Rising\0Mercury\0Venus\0Mars\0Jupiter\0Saturn\0Neptune\0Pluto\0Uranus\0NorthNode\0SouthNode\0Chiron\0";  #skip-lint
+}
+
+# Rust's Display of a Planet (zodiac.rs:421) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_planet_str(x): i64 {
+    return _bhv_name_at("Sun\0Moon\0Rising\0Mercury\0Venus\0Mars\0Jupiter\0Saturn\0Neptune\0Pluto\0Uranus\0North Node\0South Node\0Chiron\0", BHV_ZODIAC_PLANET_COUNT, x);  #skip-lint
+}
+
+# Appends Rust's `{}` of a Planet to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_planet_display(sb, x): i64 {
+    var s = bhv_planet_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_planet_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_planet_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_planet_names(), BHV_ZODIAC_PLANET_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<Planet>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_planet_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_planet_names(), BHV_ZODIAC_PLANET_COUNT);
+}
+
+# Rust's `p.is_inner()` (zodiac.rs:409): the five from the Sun to Venus, which make the agent itself. 1 or 0.
+#must_use
+fn bhv_planet_is_inner(x): i64 {
+    if (x >= BHV_PLANET_SUN && x <= BHV_PLANET_VENUS) { return 1; }
+    return 0;
+}
+
+# Rust's AspectKind (zodiac.rs:1299, `#[non_exhaustive]`), in declaration order: 0, 60, 90, 120, 150 and 180 degrees
+# apart. Append-only.
+enum BhvAspectKind {
+    BHV_ASPECT_KIND_CONJUNCTION = 0;
+    BHV_ASPECT_KIND_SEXTILE = 1;
+    BHV_ASPECT_KIND_SQUARE = 2;
+    BHV_ASPECT_KIND_TRINE = 3;
+    BHV_ASPECT_KIND_QUINCUNX = 4;
+    BHV_ASPECT_KIND_OPPOSITION = 5;
+}
+
+# The number of AspectKind's variants.
+const BHV_ASPECT_KIND_COUNT = 6;
+
+# The variants' Rust names, NUL-separated in declaration order.
+#must_use
+fn _bhv_aspect_kind_names(): i64 {
+    return "Conjunction\0Sextile\0Square\0Trine\0Quincunx\0Opposition\0";
+}
+
+# Rust's Display of an AspectKind (zodiac.rs:1350) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_aspect_kind_str(x): i64 {
+    return _bhv_name_at("conjunction\0sextile\0square\0trine\0quincunx\0opposition\0", BHV_ASPECT_KIND_COUNT, x);
+}
+
+# Appends Rust's `{}` of an AspectKind to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_aspect_kind_display(sb, x): i64 {
+    var s = bhv_aspect_kind_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_aspect_kind_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_aspect_kind_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_aspect_kind_names(), BHV_ASPECT_KIND_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<AspectKind>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_aspect_kind_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_aspect_kind_names(), BHV_ASPECT_KIND_COUNT);
+}
+
+# Rust's `k.is_harmonious()` (zodiac.rs:1345): a conjunction, a sextile or a trine. 1 or 0.
+#must_use
+fn bhv_aspect_kind_is_harmonious(x): i64 {
+    if (x == BHV_ASPECT_KIND_CONJUNCTION || x == BHV_ASPECT_KIND_SEXTILE || x == BHV_ASPECT_KIND_TRINE) { return 1; }
+    return 0;
+}
+
+# ── the signs ──
+
+# Rust's `sign_element(sign)` (zodiac.rs:156): a BHV_ELEMENT_*; -1 for no member. Round the zodiac they go fire, earth,
+# air, water.
+#must_use
+fn bhv_sign_element(sign): i64 {
+    if (bhv_zodiac_sign_index(sign) < 0) { return 0 - 1; }
+    match (sign & 3) {
+        0 => { return BHV_ELEMENT_FIRE; }
+        1 => { return BHV_ELEMENT_EARTH; }
+        2 => { return BHV_ELEMENT_AIR; }
+        _ => { return BHV_ELEMENT_WATER; }
+    }
+    return 0 - 1;
+}
+
+# Rust's `sign_modality(sign)` (zodiac.rs:168): a BHV_MODALITY_*; -1 for no member. Round the zodiac they go cardinal,
+# fixed, mutable.
+#must_use
+fn bhv_sign_modality(sign): i64 {
+    if (bhv_zodiac_sign_index(sign) < 0) { return 0 - 1; }
+    return sign % 3;
+}
+
+# How many signs apart two members are, the shorter way round the zodiac: 0 to 6.
+#must_use
+fn _bhv_sign_distance(a, b): i64 {
+    var d = a - b;
+    if (d < 0) { d = 0 - d; }
+    if (d > 6) { d = 12 - d; }
+    return d;
+}
+
+# The BHV_ASPECT_KIND_* two signs make, or -1. Whole signs are 30 degrees apart, so 1 sign apart is further from every
+# angle than its orb reaches, and any other distance is exactly an angle (zodiac.rs:1408): the aspect is always exact.
+# The text holds each distance's kind as a digit, `/`, the character before 0, for none.
+#must_use
+fn _bhv_sign_aspect(a, b): i64 {
+    return load8("0/12345" + _bhv_sign_distance(a, b)) - 48;
+}
+
+# The pairs of planets an aspect does something to (zodiac.rs:1467 to :1536), the lower planet 16 times and the higher.
+const _BHV_PAIR_SUN_MOON = 1;
+const _BHV_PAIR_MOON_VENUS = 20;
+const _BHV_PAIR_MERCURY_JUPITER = 54;
+const _BHV_PAIR_MARS_SATURN = 87;
+const _BHV_PAIR_MARS_URANUS = 90;
+const _BHV_PAIR_SATURN_NEPTUNE = 120;
+
+# Two planets as such a pair, either way round; -1 when one is no member.
+#must_use
+fn _bhv_planet_pair(a, b): i64 {
+    if (a < 0 || b < 0 || a >= BHV_ZODIAC_PLANET_COUNT || b >= BHV_ZODIAC_PLANET_COUNT) { return 0 - 1; }
+    if (a < b) { return 16 * a + b; }
+    return 16 * b + a;
+}
+
+# Each sign's packed trait levels (src/traits_shared.cyr), filled once from zodiac_data.cyr before the program's first
+# statement, never written again.
+var _bhv_sign_words: i64[12];
+
+# Fills _bhv_sign_words. Returns 1.
+fn _bhv_sign_fill(): i64 {
+    var k = 0;
+    while (k < BHV_ZODIAC_ZODIAC_SIGN_COUNT) {
+        var d = _bhv_sign_levels_at(k);
+        var w = _BHV_PROFILE_ALL_BALANCED;
+        var j = 0;
+        while (j < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+            w = _bhv_profile_with(w, j, load8(d + j) - 48);
+            j = j + 1;
+        }
+        _bhv_sign_words[k] = w;
+        k = k + 1;
+    }
+    return 1;
+}
+
+var _bhv_sign_ready = _bhv_sign_fill();
+
+# Rust's `sign_profile(sign)` (zodiac.rs:201) into *out, a new profile of the sign's name and traits; for no member, one
+# without a name, every trait Balanced. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_sign_profile(out: *BhvPersonalityProfile, sign): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("sign_profile", 12);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var name = bhv_zodiac_sign_str(sign);
+    if (name == 0) { return bhv_personality_profile_new(out, "", 0); }
+    if (bhv_personality_profile_new(out, name, strlen(name)) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.traits = _bhv_sign_words[sign];
+    return BHV_ERR_NONE;
+}
+
+# ── NatalChart ──
+
+# Rust's NatalChart (zodiac.rs:459), `[Option<ZodiacSign>; Planet::COUNT]`: the planets' signs packed in one word, four
+# bits each from planet 0 up, a sign's index + 1, 0 for None.
+struct BhvNatalChart { placements: i64; }
+
+# Rust's `NatalChart::default()` (zodiac.rs:458): no planet placed. Returns 0.
+fn bhv_natal_chart_default(out: *BhvNatalChart): i64 {
+    out.placements = 0;
+    return 0;
+}
+
+# Rust's `NatalChart::new()` (zodiac.rs:467): the default. Returns 0.
+fn bhv_natal_chart_new(out: *BhvNatalChart): i64 {
+    return bhv_natal_chart_default(out);
+}
+
+# Rust's `chart.place(planet, sign)` (zodiac.rs:474), on the chart itself: the planet's sign, whatever it was. A planet
+# or a sign that is no member changes nothing. Returns 0.
+fn bhv_natal_chart_place(c: *BhvNatalChart, planet, sign): i64 {
+    if (planet < 0 || planet >= BHV_ZODIAC_PLANET_COUNT || bhv_zodiac_sign_index(sign) < 0) { return 0; }
+    c.placements = (c.placements & (~(15 << (4 * planet)))) | ((sign + 1) << (4 * planet));
+    return 0;
+}
+
+# Rust's `chart.get(planet)` (zodiac.rs:485): its sign, or -1 (None).
+#must_use
+fn bhv_natal_chart_get(c: *BhvNatalChart, planet): i64 {
+    if (planet < 0 || planet >= BHV_ZODIAC_PLANET_COUNT) { return 0 - 1; }
+    return ((c.placements >> (4 * planet)) & 15) - 1;
+}
+
+# Rust's `chart.sun(sign)` (zodiac.rs:492): who the agent is. Returns 0.
+fn bhv_natal_chart_sun(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_SUN, sign);
+}
+
+# Rust's `chart.moon(sign)` (zodiac.rs:499): what it feels at rest. Returns 0.
+fn bhv_natal_chart_moon(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_MOON, sign);
+}
+
+# Rust's `chart.rising(sign)` (zodiac.rs:506): how it shows what it feels. Returns 0.
+fn bhv_natal_chart_rising(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_RISING, sign);
+}
+
+# Rust's `chart.mercury(sign)` (zodiac.rs:513): how it reasons. Returns 0.
+fn bhv_natal_chart_mercury(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_MERCURY, sign);
+}
+
+# Rust's `chart.venus(sign)` (zodiac.rs:520): what moves its spirit. Returns 0.
+fn bhv_natal_chart_venus(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_VENUS, sign);
+}
+
+# Rust's `chart.mars(sign)` (zodiac.rs:527): its energy. Returns 0.
+fn bhv_natal_chart_mars(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_MARS, sign);
+}
+
+# Rust's `chart.jupiter(sign)` (zodiac.rs:534): how it grows. Returns 0.
+fn bhv_natal_chart_jupiter(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_JUPITER, sign);
+}
+
+# Rust's `chart.saturn(sign)` (zodiac.rs:541): what stress it bears. Returns 0.
+fn bhv_natal_chart_saturn(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_SATURN, sign);
+}
+
+# Rust's `chart.neptune(sign)` (zodiac.rs:548): its emotional intelligence. Returns 0.
+fn bhv_natal_chart_neptune(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_NEPTUNE, sign);
+}
+
+# Rust's `chart.pluto(sign)` (zodiac.rs:558): kept, and in aspects, but nothing yet. Returns 0.
+fn bhv_natal_chart_pluto(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_PLUTO, sign);
+}
+
+# Rust's `chart.uranus(sign)` (zodiac.rs:565): how it flows. Returns 0.
+fn bhv_natal_chart_uranus(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_URANUS, sign);
+}
+
+# Rust's `chart.north_node(sign)` (zodiac.rs:572): what it comes to prefer. Returns 0.
+fn bhv_natal_chart_north_node(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_NORTH_NODE, sign);
+}
+
+# Rust's `chart.south_node(sign)` (zodiac.rs:579): how it remembers. Returns 0.
+fn bhv_natal_chart_south_node(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_SOUTH_NODE, sign);
+}
+
+# Rust's `chart.chiron(sign)` (zodiac.rs:589): kept, and in aspects, but nothing yet. Returns 0.
+fn bhv_natal_chart_chiron(c: *BhvNatalChart, sign): i64 {
+    return bhv_natal_chart_place(c, BHV_PLANET_CHIRON, sign);
+}
+
+# Rust's `chart.placement_count()` (zodiac.rs:596).
+#must_use
+fn bhv_natal_chart_placement_count(c: *BhvNatalChart): i64 {
+    var n = 0;
+    var k = 0;
+    while (k < BHV_ZODIAC_PLANET_COUNT) {
+        if (bhv_natal_chart_get(c, k) >= 0) { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `serde_json::to_string(&chart)`: `{"placements":["Leo",null,…]}`, fourteen of them. Returns the whole length.
+fn bhv_natal_chart_to_json(sb, c: *BhvNatalChart): i64 {
+    var w = _bhv_sb_fit(sb, "{\"placements\":[", 15);
+    var k = 0;
+    while (k < BHV_ZODIAC_PLANET_COUNT) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        var s = bhv_natal_chart_get(c, k);
+        if (s < 0) { w = w + _bhv_sb_fit(sb, "null", 4); } else { w = w + bhv_zodiac_sign_to_json(sb, s); }
+        k = k + 1;
+    }
+    return w + _bhv_sb_fit(sb, "]}", 2);
+}
+
+# Rust's `serde_json::from_str::<NatalChart>(text)`: the placements required, exactly fourteen signs or nulls. Ok(0)
+# with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_natal_chart_from_json(text, len, out: *BhvNatalChart): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[1];
+    var sw[8];
+    var c: BhvNatalChart;
+    bhv_natal_chart_default(&c);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), "placements\0", 1, &slots);
+        if (ok == 1 && _bhv_jr_len(slots[0]) != BHV_ZODIAC_PLANET_COUNT) { ok = 0; }
+        var k = 0;
+        while (ok == 1 && k < BHV_ZODIAC_PLANET_COUNT) {
+            var v = bayan_json_v_arr_get(slots[0], k);
+            if (bayan_json_v_tag(v) != JTAG_NULL) {
+                ok = _bhv_jr_unit(v, _bhv_zodiac_sign_names(), BHV_ZODIAC_ZODIAC_SIGN_COUNT, &sw);
+                if (ok == 1) { bhv_natal_chart_place(&c, k, load64(&sw)); }
+            }
+            k = k + 1;
+        }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    out.placements = c.placements;
+    return Ok(0);
+}
+
+# ManifestedProfile's field names (zodiac.rs:764) in Rust's order, NUL-separated.
+#must_use
+fn _bhv_manifested_profile_names(): i64 {
+    return "personality\0mood_baseline\0reasoning_strategy\0spirit\0display_context\0energy\0stress\0growth\0eq\0flow\0preference_bias\0actr_decay\0actr_recency_half_life\0aspects\0";  #skip-lint
+}

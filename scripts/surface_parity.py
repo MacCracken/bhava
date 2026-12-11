@@ -45,7 +45,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment", "belief", "intuition", "aesthetic"]
+          "environment", "belief", "intuition", "aesthetic", "zodiac"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -172,6 +172,14 @@ TYPES = {
     "AestheticDimension": ("BhvAestheticDimension", "aesthetic_dimension"),
     "AestheticExposure": ("BhvAestheticExposure", "aesthetic_exposure"),
     "AestheticProfile": ("BhvAestheticProfile", "aesthetic_profile"),
+    "ZodiacSign": ("BhvZodiacSign", "zodiac_sign"),
+    "Element": ("BhvElement", "element"),
+    "Modality": ("BhvModality", "modality"),
+    "Planet": ("BhvPlanet", "planet"),
+    "AspectKind": ("BhvAspectKind", "aspect_kind"),
+    "Aspect": ("BhvAspect", "aspect"),
+    "NatalChart": ("BhvNatalChart", "natal_chart"),
+    "ManifestedProfile": ("BhvManifestedProfile", "manifested_profile"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -205,6 +213,11 @@ VARIANT = {
     "SignalSource": "BHV_SIGNAL_SOURCE_",
     "KnowingLayer": "BHV_KNOWING_LAYER_",
     "AestheticDimension": "BHV_AESTHETIC_DIMENSION_",
+    "ZodiacSign": "BHV_ZODIAC_SIGN_",
+    "Element": "BHV_ELEMENT_",
+    "Modality": "BHV_MODALITY_",
+    "Planet": "BHV_PLANET_",
+    "AspectKind": "BHV_ASPECT_KIND_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -269,6 +282,8 @@ MAPPED = {
     ("belief", "ALL"): ["const BHV_BELIEF_KIND_COUNT"],
     ("intuition", "ALL"): ["const BHV_SIGNAL_SOURCE_COUNT", "const BHV_KNOWING_LAYER_COUNT"],
     ("aesthetic", "ALL"): ["const BHV_AESTHETIC_DIMENSION_COUNT"],
+    ("zodiac", "COUNT"): ["const BHV_ZODIAC_ZODIAC_SIGN_COUNT", "const BHV_ZODIAC_PLANET_COUNT"],
+    ("zodiac", "ALL"): ["const BHV_ZODIAC_ZODIAC_SIGN_COUNT", "const BHV_ZODIAC_PLANET_COUNT"],
     # environment.rs's three `impl Default`s, the private PersonalitySensitivity's among them: four zeros for no profile.
     ("environment", "Default"): ["fn bhv_environment_default", "fn bhv_environmental_effect_default",
                                  "fn _bhv_env_sensitivity"],

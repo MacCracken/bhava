@@ -177,6 +177,9 @@ modules = [
     "src/intuition.cyr",
     "src/aesthetic_shared.cyr",
     "src/aesthetic.cyr",
+    "src/zodiac_data.cyr",
+    "src/zodiac_shared.cyr",
+    "src/zodiac.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

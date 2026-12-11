@@ -94,6 +94,9 @@ include "src/intuition_shared.cyr"
 include "src/intuition.cyr"
 include "src/aesthetic_shared.cyr"
 include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -101,9 +104,9 @@ var _fz_state = 0x2545F4914F6CDD1D;
 var _fz_bad = 0;
 # How many inputs each JSON reader accepted, by its index in _fz_readers; main fails when one accepted none, since its
 # invariants on an accepted value then never ran.
-var _fz_seen: i64[108];
-const _FZ_READERS = 108;
-var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0belief_kind\0emotion_category\0belief\0belief_system\0self_model\0world_model\0insight_event\0signal_source\0knowing_layer\0layer_characteristics\0intuition_profile\0intuitive_signal\0activation_signals\0salience_signals\0micro_expression_signals\0affective_signals\0perception_signals\0aesthetic_signals\0aesthetic_dimension\0aesthetic_exposure\0aesthetic_profile\0";  #skip-lint
+var _fz_seen: i64[116];
+const _FZ_READERS = 116;
+var _fz_readers = "logistic_curve\0normalized01\0i32\0trait_value\0trait_kind\0personality_profile\0ocean_scores\0active_cause\0emotional_state\0compound_emotion\0mood_snapshot\0mood_history\0emotional_memory\0contagion_params\0damped_response\0emotional_memory_bank\0adaptive_baseline\0action_tendency\0mood_trigger\0emotion\0mood_state\0mood_vector\0identity_content\0validation_rules\0crew_member\0identity_layer\0cosmic_archetype\0spirit\0passion\0inspiration\0pain\0sentiment_result\0sentence_result\0document_result\0sentiment_config\0sentiment_monitor\0monitor_summary\0ai_config\0interaction_outcome\0personality_metadata\0relationship_type\0relationship\0relationship_graph\0appraised_emotion\0appraisal\0appraisal_result\0stress_level\0stress_state\0regulation_strategy\0regulated_mood\0growth_ledger\0ultradian_rhythm\0seasonal_rhythm\0biorhythm_cycle\0biorhythm_set\0micro_expression\0affective_metrics\0falloff\0proximity_rule\0proximity_hit\0proximity_system\0reasoning_strategy\0eq_branch\0eq_level\0eq_profile\0display_rule\0cultural_context\0energy_level\0energy_state\0chronotype\0circadian_rhythm\0flow_phase\0flow_state\0flow_conditions\0salience_level\0salience_score\0activation_entry\0hebbian_link\0activation_store\0preference_bias\0preference_entry\0preference_store\0active_window\0active_hours_schedule\0weather_condition\0environment\0environmental_effect\0belief_kind\0emotion_category\0belief\0belief_system\0self_model\0world_model\0insight_event\0signal_source\0knowing_layer\0layer_characteristics\0intuition_profile\0intuitive_signal\0activation_signals\0salience_signals\0micro_expression_signals\0affective_signals\0perception_signals\0aesthetic_signals\0aesthetic_dimension\0aesthetic_exposure\0aesthetic_profile\0zodiac_sign\0element\0modality\0planet\0aspect_kind\0natal_chart\0aspect\0manifested_profile\0";  #skip-lint
 
 # Counts reader k's answer t when it accepted the input. Returns 0.
 fn fz_saw(k, t): i64 {
@@ -125,6 +128,7 @@ var _fz_seeds23 = "{\"tag\":\"a\",\"count\":3,\"first_seen\":1.0,\"last_seen\":9
 var _fz_seeds24 = "{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8}\0[200,3,-7]\0{\"windows\":[{\"start_hour\":22,\"end_hour\":6,\"activation\":0.8},[9,17,1]],\"timezone_offset_secs\":-18000,\"default_activation\":0.25}\0[[],2147483647,0]\0\"Rain\"\0{\"temperature_c\":-10.0,\"humidity_pct\":30.0,\"pressure_hpa\":980.0,\"light_lux\":0.1,\"noise_db\":75.0,\"wind_speed_ms\":12.0,\"air_quality_aqi\":200.0,\"altitude_m\":3000.0,\"weather\":\"Fog\"}\0[38,70,1010,80000,40,2,60,100,\"Storm\"]\0{\"energy_drain_multiplier\":1.5,\"energy_recovery_multiplier\":0.8,\"stress_accumulation_multiplier\":1.4,\"alertness_offset\":0.15,\"flow_disruption_multiplier\":1.0,\"mood_joy_offset\":0.05,\"mood_arousal_offset\":0.02,\"mood_trust_offset\":0.0,\"salience_range_multiplier\":1.0}\0[1,1,1,0,1,0,0,0,1]\0";  #skip-lint
 var _fz_seeds25 = "\"OtherBelief\"\0\"Social\"\0{\"kind\":\"SelfBelief\",\"tag\":\"self:warm\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[\"a\",\"b\"],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}\0[\"WorldBelief\",\"world:safe\",1,0.5,1,0,[],\"2026-03-25T00:00:00Z\",\"2026-03-25T00:00:00Z\",0.25]\0{\"beliefs\":[{\"kind\":\"SelfBelief\",\"tag\":\"t\",\"valence\":0.5,\"conviction\":0.4,\"supporting_evidence\":2,\"contradicting_evidence\":1,\"source_memories\":[],\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}],\"capacity\":2}\0{\"perceived_traits\":[0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5,0.5],\"evidence_counts\":[1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]}\0{\"trust_signal\":0.5,\"meaning_signal\":-0.5,\"trust_evidence\":1.5,\"meaning_evidence\":0.25}\0{\"self_belief_tag\":\"self:warm\",\"world_belief_tag\":\"world:safe\",\"depth\":0.75}\0feelings about others, one byte each\0";  #skip-lint
 var _fz_seeds26 = "\"SomaticMarker\"\0\"Insight\"\0{\"speed\":0.5,\"accuracy\":0.8,\"explainability\":0.9}\0{\"sensitivity\":0.9,\"integration_depth\":1,\"trust_in_intuition\":0.8}\0{\"tag\":\"alice\",\"valence\":-0.5,\"strength\":0.8,\"sources\":[\"SomaticMarker\",\"MemoryActivation\"],\"confidence_gap\":0.15}\0{\"entries\":[[\"liar\",2.0],[\"b\",-1.5],[\"liar\",0.25]]}\0{\"entries\":[[\"liar\",{\"urgency\":0.7,\"importance\":0.6}],[\"b\",[0.1,0.9]]]}\0{\"entries\":[[\"liar\",0.8,\"Frustration\"],[\"b\",0.4,\"Joy\"]]}\0{\"entries\":[[\"liar\",0.9],[\"b\",0.5],[\"\",1]]}\0[[[\"a\",1],[\"b\",0.7],[\"a\",0.2]]]\0\"Sublimity\"\0{\"dimension\":\"Meaning\",\"tag\":\"art\",\"intensity\":0.7}\0{\"preferences\":{\"entries\":[{\"tag\":\"aesthetic:beauty\",\"valence\":0.7,\"exposure_count\":3,\"last_exposure\":\"2026-06-15T00:00:00Z\"}],\"capacity\":64,\"bias\":[1.3,1]},\"exposure_counts\":[3,0,0,0,9],\"sensitivity\":0.5}\0[[[],1,[1,1]],[4294967295,1,2,3,4],1]\0";  #skip-lint
+var _fz_seeds27 = "\"Virgo\"\0\"Earth\"\0\"Fixed\"\0\"NorthNode\"\0\"Quincunx\"\0{\"placements\":[\"Leo\",\"Aries\",\"Leo\",\"Virgo\",\"Libra\",\"Aries\",\"Cancer\",\"Cancer\",\"Leo\",null,\"Leo\",\"Pisces\",null,null]}\0{\"planet_a\":\"Mars\",\"planet_b\":\"Saturn\",\"kind\":\"Trine\",\"orb\":0.5,\"strength\":0.75}\0[[\"n\",null,{\"Humor\":\"Low\"}],[0,0,0,0,0,0],\"Creative\",[[],[],[]],[\"c\",[]],[1,1,1,1,1,1,1,1,1],[0,1,1,0.5,0.9],[[0,0,0,0,0,0,0,0,0,0,0,0,0,0,0],3,1],[1,1,1,1],[\"Active\",0,0,0,0,0,0,0,0,0,0,0],[1,1],0.5,300,[[\"Mars\",\"Saturn\",\"Square\",0,1]]]\0";  #skip-lint
 var _fz_seeds19 = "\"Exponential\"\0{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"}\0{\"location_tag\":\"tavern\",\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"intensity\":0.75}\0{\"rules\":[{\"location_tag\":\"tavern\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Linear\"},{\"location_tag\":\"a\",\"radius\":20.0,\"trigger\":{\"name\":\"warmth\",\"responses\":[[\"Joy\",0.2],[\"Trust\",0.15]]},\"falloff\":\"Step\"}]}\0\"Systematic\"\0aabacadaeafabbcc places and rules\0";  #skip-lint
 var _fz_seeds18 = "{\"emotion\":\"Joy\",\"true_intensity\":0.8,\"expressed_intensity\":0.2,\"duration_ms\":100}\0{\"complexity\":3.0,\"granularity\":1.5,\"inertia\":0.7,\"variability\":0.3}\0Six bytes a mood, felt and shown, then many moods, one by one by one.\0";  #skip-lint
 var _fz_seeds17 = "{\"pressure\":[0,0,1.5,0,-2,0,0,0,0,0,0,0,0,0,4],\"threshold\":3.0,\"decay_rate\":0.05}\0{\"period_secs\":5400.0,\"amplitude\":0.15,\"phase_offset\":0.0}\0{\"year_length_days\":365.25,\"peak_day\":172.0,\"sensitivity\":0.3}\0{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"}\0{\"cycles\":[{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Joy\"},{\"period_secs\":82800.0,\"amplitude\":0.1,\"target\":\"Trust\"}],\"epoch\":\"2026-06-21T12:00:00Z\"}\0Up, down, up: pressed and grown, tick by tick\0";  #skip-lint
@@ -321,6 +325,7 @@ fn fuzz_main(data, len): i64 {
     fz_beliefs(data, len);
     fz_intuitions(data, len);
     fz_tastes(data, len);
+    fz_charts(data, len);
     fz_mood(data, len);
     if (_bhv_alloc_live != before) { fz_fail("a JSON read kept a block"); }
     fz_markdown(data, len);
@@ -2220,6 +2225,79 @@ fn fz_tastes(data, len): i64 {
     return 0;
 }
 
+var _fz_zo_hdr[3];
+var _fz_zo: u8[16384];
+var _fz_zo_hdr2[3];
+var _fz_zo2: u8[16384];
+
+# zodiac's readers, ZodiacSign, Element, Modality, Planet, AspectKind, NatalChart, Aspect and ManifestedProfile: a chart
+# read from the input, or filled by its bytes, manifests; its mood stays in [-1, 1] and its burnout above its fatigue
+# whatever aspects are applied; and one profile in eight goes through its JSON and comes back the same bytes.
+fn fz_charts(data, len): i64 {
+    var t0, v0 = bhv_zodiac_sign_from_json(data, len);
+    fz_read(108, t0, v0);
+    var t1, v1 = bhv_element_from_json(data, len);
+    fz_read(109, t1, v1);
+    var t2, v2 = bhv_modality_from_json(data, len);
+    fz_read(110, t2, v2);
+    var t3, v3 = bhv_planet_from_json(data, len);
+    fz_read(111, t3, v3);
+    var t4, v4 = bhv_aspect_kind_from_json(data, len);
+    fz_read(112, t4, v4);
+    var c: BhvNatalChart;
+    var t5, v5 = bhv_natal_chart_from_json(data, len, &c);
+    var k = 0;
+    if (fz_read(113, t5, v5) == 0) {
+        bhv_natal_chart_new(&c);
+        while (k < len && k < 16) {
+            bhv_natal_chart_place(&c, k, load8(data + k) % 13);
+            k = k + 1;
+        }
+    }
+    var a: BhvAspect;
+    var t6, v6 = bhv_aspect_from_json(data, len, &a);
+    if (fz_read(114, t6, v6) == 0) {
+        a.planet_a = len % 14;
+        a.planet_b = len / 14 % 14;
+        a.kind = len % 7;
+        a.strength = _bhv_of_int(len - 50);
+    }
+    var p: BhvManifestedProfile;
+    var t7, v7 = bhv_manifested_profile_from_json(data, len, &p);
+    if (fz_read(115, t7, v7) == 1) {
+        bhv_apply_aspects(&a, 1, &p);
+        bhv_manifested_profile_drop(&p);
+    }
+    if (bhv_natal_chart_manifest(&p, &c) != BHV_ERR_NONE) { fz_fail("a chart manifests nothing"); }
+    if (bhv_manifested_profile_aspect_count(&p) > 91) { fz_fail("more aspects than pairs"); }
+    bhv_apply_aspects(&a, 1, &p);
+    var m: *f32 = _bhv_manifested_profile_mood_baseline_at(&p);
+    k = 0;
+    while (k < 6) {
+        var x: f32 = m[k];
+        if (!(x >= f32_from(-1.0) && x <= f32_from(1.0))) { fz_fail("a resting mood is out of range"); }
+        k = k + 1;
+    }
+    var s: *BhvStressState = _bhv_manifested_profile_stress_at(&p);
+    var hi: f32 = s.threshold_burnout;
+    var lo: f32 = s.threshold_fatigue;
+    if (!(hi > lo && hi <= f32_from(1.0))) { fz_fail("burnout before tiredness"); }
+    if (len % 8 == 0) {
+        var n = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr, &_fz_zo, 16384), &p);
+        var q: BhvManifestedProfile;
+        var t8, v8 = bhv_manifested_profile_from_json(&_fz_zo, n, &q);
+        if (is_ok(t8) == 0) {
+            fz_fail("a profile's own JSON is refused");
+        } else {
+            var w = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr2, &_fz_zo2, 16384), &q);
+            if (w != n || memeq(&_fz_zo, &_fz_zo2, n) == 0) { fz_fail("a profile reads back changed"); }
+            bhv_manifested_profile_drop(&q);
+        }
+    }
+    bhv_manifested_profile_drop(&p);
+    return 0;
+}
+
 # The mood readers on the input: Ok or Err(BHV_ERR_DESERIALIZE), *out untouched on an Err, every accepted member a
 # member and every accepted vector's dimension in [-1, 1] (no NaN: the reader sanitizes).
 fn fz_mood(data, len): i64 {
@@ -2352,6 +2430,7 @@ fn fz_seed_list(j): i64 {
         23 => { return _fz_seeds24; }
         24 => { return _fz_seeds25; }
         25 => { return _fz_seeds26; }
+        26 => { return _fz_seeds27; }
         _ => { return 0; }
     }
     return 0;

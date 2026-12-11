@@ -55,8 +55,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M6 part 3: `actr`, `preference` | done 2026-12-10 |
 | M6 part 4: `active_hours`, `environment` (`environment_shared.cyr`), the `signal_tick` session; M6 done | done 2026-12-10 |
 | M7 part 1: `belief` (`belief_shared.cyr`) | done 2026-12-10 |
-| M7 part 2: `intuition`, `aesthetic` (`intuition_shared.cyr`, `aesthetic_shared.cyr`); M7 done | done 2026-12-11, uncommitted at this writing |
-| M8–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M7 part 2: `intuition`, `aesthetic` (`intuition_shared.cyr`, `aesthetic_shared.cyr`); M7 done | done 2026-12-11 |
+| M8: `zodiac` (`zodiac_shared.cyr`, `zodiac_data.cyr`); M8 done | done 2026-12-11, uncommitted at this writing |
+| M9–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -849,19 +850,26 @@ live in one buffer that each row starts again: PE's bump heap (`lib/alloc_window
 past it on its own, which belief's rows reached (the library allocates from the freelist alone). When `/tmp` is full,
 cyrius's dependency check fails every bundle build of the gate with errno 122: run it with `TMPDIR` in `build/tmp`.
 
-**M7 part 2 is done (2026-12-11, uncommitted at this writing), and M7 with it:** `intuition` and `aesthetic`, 289,681
-rows (intuition 6,839, aesthetic 2,944); 1,087 Rust tests ported, none waiting; M7's 140 tests and 21 bench twins are
-all in, with its exit grid: the world-model updates, the insight checks, the crystallization sessions and P6's
-conviction rows. A synthesis' rows are two: each signal's three numbers (class C, all floats, which `libm_model.py`
-requires) and, in `synthesize_intuition::labels` (class A), its tag and sources. Under glibc's model none of intuition's
-rows moves. The by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three
-targets) and `p6_drift.py --check --all` (493 lines of 163 cases as recorded). The gate's first run failed one check on
-aarch64, M5's `display_rules` suite comparing two moods stimulated apart on the real clock, which a stall of some 13 µs
-between them tells apart; it now compares a mood with its copy, as Rust's test does. With `bhv_time_now` made to stall
-at irregular calls (30 µs to 80 ms, in a scratch copy), no other check of the 40 suites depends on the clock. The
-range-edge sweep (plan §7) is still to write for every module since M1a. **Still open for the maintainer:** ADR 009 row
-39 and ADR 015, and plan §6.2's proposal on items not carried, which M6's 3 attributed tests rest on. Next: M8, `zodiac`
-(93 tests, 3 doc examples, 6 benches).
+**M7 part 2 is done (2026-12-11), and M7 with it:** `intuition` and `aesthetic`, 289,681 rows (intuition 6,839,
+aesthetic 2,944); 1,087 Rust tests ported, none waiting; M7's 140 tests and 21 bench twins are all in, with its exit
+grid: the world-model updates, the insight checks, the crystallization sessions and P6's conviction rows. A synthesis'
+rows are two: each signal's three numbers (class C, all floats, which `libm_model.py` requires) and, in
+`synthesize_intuition::labels` (class A), its tag and sources. Under glibc's model none of intuition's rows moves. The
+by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and
+`p6_drift.py --check --all` (493 lines of 163 cases as recorded). The gate's first run failed one check on aarch64, M5's
+`display_rules` suite comparing two moods stimulated apart on the real clock, which a stall of some 13 µs between them
+tells apart; it now compares a mood with its copy, as Rust's test does. With `bhv_time_now` made to stall at irregular
+calls (30 µs to 80 ms, in a scratch copy), no other check of the 40 suites depends on the clock.
+
+**M8 is done (2026-12-11, uncommitted at this writing), in one part:** `zodiac`, 293,452 rows (zodiac 3,771); 1,183 Rust
+tests ported, none waiting; its 93 tests, 3 doc examples and 6 bench twins are all in. The exit grid is every sign ×
+modality × element, and the charts manifested whole. 2.1.0 sorts aspects by strength; between whole signs every aspect
+is exact, so each strength is 1 and the order is the planets' own, and the port finds the kind from how many signs apart
+two planets are (`angular_separation` of all 144 pairs, and 294 charts' aspects, are rows). The by-hand sweeps due at a
+milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check --all`
+(493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a.
+**Still open for the maintainer:** ADR 009 row 39 and ADR 015, and plan §6.2's proposal on items not carried, which M6's
+3 attributed tests rest on; ADR 013's decision 9, for M9. Next: M9, `store` and `storage` (17 tests).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -10053,6 +10053,401 @@ def aesthetic_rows():
     return m
 
 
+# ── zodiac (M8) ──
+
+ZODIAC_SIGNS = ("Aries", "Taurus", "Gemini", "Cancer", "Leo", "Virgo", "Libra", "Scorpio", "Sagittarius", "Capricorn",
+                "Aquarius", "Pisces")
+ELEMENTS = ("Fire", "Water", "Earth", "Air")
+MODALITIES = ("Cardinal", "Fixed", "Mutable")
+PLANETS = ("Sun", "Moon", "Rising", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Neptune", "Pluto", "Uranus",
+           "NorthNode", "SouthNode", "Chiron")
+ASPECT_KINDS = ("Conjunction", "Sextile", "Square", "Trine", "Quincunx", "Opposition")
+# `sign_element` and `sign_modality` (zodiac.rs:156, :168), ZodiacSign's order.
+SIGN_ELEMENT = (0, 2, 3, 1, 0, 2, 3, 1, 0, 2, 3, 1)
+SIGN_MODALITY = (0, 1, 2, 0, 1, 2, 0, 1, 2, 0, 1, 2)
+# `angle`, `default_max_orb` and `is_harmonious` (zodiac.rs:1318, :1332, :1345), AspectKind's order.
+ASPECT_NUMBERS = ((0.0, 8.0, 1), (60.0, 6.0, 1), (90.0, 7.0, 0), (120.0, 7.0, 1), (150.0, 3.0, 0), (180.0, 8.0, 0))
+# `sign_profile` (zodiac.rs:201): the traits at Highest, at High and at Low; the rest Balanced.
+SIGN_TRAITS = {
+    "Aries": ("Directness Confidence", "RiskTolerance Curiosity Autonomy", "Patience Empathy"),
+    "Leo": ("Confidence", "Warmth Creativity Pedagogy Directness Humor", "Skepticism"),
+    "Sagittarius": ("Curiosity", "RiskTolerance Humor Creativity Confidence", "Patience Precision"),
+    "Cancer": ("Empathy Warmth", "Patience Pedagogy", "RiskTolerance Directness"),
+    "Scorpio": ("Skepticism", "Confidence Empathy Precision Autonomy", "Humor Verbosity"),
+    "Pisces": ("Empathy Creativity", "Warmth Curiosity", "Precision Directness"),
+    "Taurus": ("Patience", "Precision Warmth Autonomy", "RiskTolerance Curiosity"),
+    "Virgo": ("Precision", "Skepticism Pedagogy Patience", "RiskTolerance Confidence"),
+    "Capricorn": ("Autonomy", "Confidence Precision Patience", "Humor Warmth"),
+    "Gemini": ("Curiosity Humor", "Creativity Verbosity", "Patience Precision"),
+    "Libra": ("Warmth", "Empathy Humor Patience", "Directness Autonomy"),
+    "Aquarius": ("Autonomy Curiosity", "Creativity RiskTolerance", "Warmth Patience"),
+}
+# `venus_spirit` (zodiac.rs:895): each element's passion, inspiration and pain.
+VENUS = {
+    "Fire": (("creative expression", "Driven to create, perform, and inspire", "0.8"),
+             ("bold action", "Inspired by courage and decisive moves", "0.7"),
+             ("stagnation", "Pained by creative suppression or boredom", "0.6")),
+    "Water": (("deep connection", "Driven to form profound emotional bonds", "0.9"),
+              ("vulnerability", "Inspired by authentic emotional expression", "0.8"),
+              ("emotional betrayal", "Pained by broken trust or superficiality", "0.7")),
+    "Earth": (("craftsmanship", "Driven to build lasting, beautiful things", "0.8"),
+              ("natural beauty", "Inspired by elegance in simplicity", "0.7"),
+              ("waste", "Pained by carelessness or squandered resources", "0.6")),
+    "Air": (("harmony", "Driven to create balance and fairness", "0.8"),
+            ("intellectual beauty", "Inspired by elegant ideas and wit", "0.7"),
+            ("discord", "Pained by conflict and injustice", "0.6")),
+}
+# The moon's nudges (zodiac.rs:815), an element's and then a modality's: (Emotion, delta).
+MOON_ELEMENT = (((1, "0.15"), (0, "0.1"), (2, "0.1")), ((3, "0.15"), (0, "0.05"), (1, "-0.1")),
+                ((1, "-0.15"), (3, "0.1"), (5, "-0.1")), ((4, "0.15"), (1, "0.05"), (0, "0.05")))
+MOON_MODALITY = (2, 3, 4)
+# What the other planets set, by element: the index in the record's fields and the number.
+RISING = ((("Amplify", 0, "1.4"), ("Amplify", 1, "1.3"), ("Amplify", 2, "1.3")),
+          (("DeAmplify", 5, "0.5"), ("Amplify", 3, "1.3")),
+          (("DeAmplify", 1, "0.6"), ("DeAmplify", 5, "0.5"), ("DeAmplify", 0, "0.8")),
+          (("Qualify", 4, "0.2"), ("DeAmplify", 5, "0.7")))
+MARS = (((4, "0.035"), (3, "0.045"), (8, "0.04"), (7, "0.015")), ((4, "0.025"), (3, "0.03"), (8, "0.035")),
+        ((4, "0.015"), (3, "0.025"), (6, "20.0"), (5, "80.0")), ((4, "0.018"), (3, "0.035"), (7, "0.012")))
+SATURN = (("0.035", "0.06", "0.5", "0.85"), ("0.01", "0.04", "0.5", "0.8"), ("0.015", "0.04", "0.7", "0.95"),
+          ("0.025", "0.045", "0.6", "0.9"))
+JUPITER = (("2.0", "0.08"), ("2.5", "0.04"), ("4.0", "0.02"), ("3.0", "0.06"))
+NEPTUNE = ((1, 0), (0, 2), (3, 1), (2, 3))          # the branch at 0.75, the one at 0.6
+URANUS = (((3, "0.3"), (11, "0.8"), (10, "0.07"), (4, "0.25")), ((3, "0.35"), (7, "0.0"), (5, "0.2"), (10, "0.06")),
+          ((3, "0.5"), (11, "1.2"), (10, "0.03"), (4, "0.5")), ((3, "0.25"), (11, "0.9"), (6, "0.8"), (10, "0.06")))
+NORTH_NODE = (("1.4", "0.8"), ("1.0", "1.4"), ("0.9", "0.9"), ("1.3", "0.7"))
+SOUTH_NODE = ((0.7, 180.0), (0.45, 600.0), (0.35, 450.0), (0.55, 200.0))
+MANIFEST_FIELDS = ["personality", "mood_baseline", "reasoning_strategy", "spirit", "display_context", "energy", "stress",
+                   "growth", "eq", "flow", "preference_bias", "actr_decay", "actr_recency_half_life", "aspects"]
+EQ_FIELDS = [b.lower() for b in EQ_BRANCHES]
+
+
+def sign_levels(sign, kinds):
+    lv = [2] * 15
+    for level, names in zip((4, 3, 1), SIGN_TRAITS[ZODIAC_SIGNS[sign]]):
+        for k in names.split():
+            lv[kinds.index(k)] = level
+    return lv
+
+
+def chart_aspects(chart):
+    """`detect_aspects` (zodiac.rs:1389): (planet, planet, kind, orb, strength), the strongest first and equal ones in
+    the pairs' order."""
+    R, out = T32.rnd, []
+    for i in range(14):
+        for j in range(i + 1, 14):
+            if chart[i] is None or chart[j] is None:
+                continue
+            sep = zodiac_separation(chart[i], chart[j])
+            for k, (angle, most, _) in enumerate(ASPECT_NUMBERS):
+                orb = abs(R(sep - angle))
+                if orb <= most:
+                    out.append((i, j, k, orb, R(1.0 - div32(orb, most))))
+                    break
+    return sorted(out, key=lambda a: -a[4])
+
+
+def zodiac_midpoint(sign):
+    return T32.rnd(T32.rnd(float(sign) * 30.0) + 15.0)
+
+
+def zodiac_separation(a, b):
+    """`angular_separation` (zodiac.rs:1378)."""
+    d = abs(T32.rnd(zodiac_midpoint(a) - zodiac_midpoint(b)))
+    return T32.rnd(360.0 - d) if d > 180.0 else d
+
+
+class Manifested:
+    """`NatalChart::manifest` (zodiac.rs:607): the fourteen fields as lists."""
+
+    def __init__(self, chart, kinds, levels, tab):
+        L = lit32
+        sun = 0 if chart[0] is None else chart[0]
+        self.name, self.desc, self.lv = ZODIAC_SIGNS[sun], None, sign_levels(sun, kinds)
+        self.mood = derive_baseline(self.lv, kinds, levels, tab)
+        if chart[1] is not None:
+            for e, x in MOON_ELEMENT[SIGN_ELEMENT[chart[1]]]:
+                self.mood = mood_nudge(self.mood, e, L(x))
+            self.mood = mood_nudge(self.mood, MOON_MODALITY[SIGN_MODALITY[chart[1]]], L("0.05"))
+        if chart[3] is not None:
+            el, mo = SIGN_ELEMENT[chart[3]], SIGN_MODALITY[chart[3]]
+            self.strat = 2 if el == 1 else 4 if (mo, el) == (2, 3) else (0, 3, 1)[mo]
+        else:
+            s = [T32.rnd(sum(trait_level_numeric(self.lv[kinds.index(k)]) / 2.0 for k in x[1:]))
+                 for x in REASONING_PAIRS]
+            self.strat = s.index(max(s))
+        self.spirit = [[], [], []]
+        if chart[4] is not None:
+            self.spirit = [[(n, d, L(x), True)] for n, d, x in VENUS[ELEMENTS[SIGN_ELEMENT[chart[4]]]]]
+        self.ctx, names = ("default", []), [n for n, _ in DISPLAY_RULES]
+        if chart[2] is not None:
+            self.ctx = (f"{ZODIAC_SIGNS[chart[2]]} rising",
+                        [(names.index(k), (e,), L(x)) for k, e, x in RISING[SIGN_ELEMENT[chart[2]]]])
+        self.energy, self.stress, self.growth = energy_default(), stress_default(), list(growth_default())
+        self.eq, self.flow, self.bias, self.actr = [0.5] * 4, flow_default(), [1.0, 1.0], [0.5, 300.0]
+        if chart[5] is not None:
+            for i, x in MARS[SIGN_ELEMENT[chart[5]]]:
+                self.energy[i] = L(x)
+        if chart[7] is not None:
+            self.stress[1:] = [L(x) for x in SATURN[SIGN_ELEMENT[chart[7]]]]
+        if chart[6] is not None:
+            self.growth[1:] = [L(x) for x in JUPITER[SIGN_ELEMENT[chart[6]]]]
+        if chart[8] is not None:
+            hi, lo = NEPTUNE[SIGN_ELEMENT[chart[8]]]
+            self.eq[hi], self.eq[lo] = 0.75, L("0.6")
+        if chart[10] is not None:
+            for i, x in URANUS[SIGN_ELEMENT[chart[10]]]:
+                self.flow[i] = L(x)
+        if chart[11] is not None:
+            self.bias = [L(x) for x in NORTH_NODE[SIGN_ELEMENT[chart[11]]]]
+        if chart[12] is not None:
+            self.actr = list(SOUTH_NODE[SIGN_ELEMENT[chart[12]]])
+        self.aspects = chart_aspects(chart)
+        self.apply(self.aspects)
+
+    def apply(self, aspects):
+        """`apply_aspects` (zodiac.rs:1451)."""
+        R, L = T32.rnd, lit32
+        for a, b, k, _, s in aspects:
+            if not math.isfinite(s):
+                continue
+            s, good = rclamp(s, 0.0, 1.0), ASPECT_NUMBERS[k][2]
+            f = R(s * L("0.15" if good else "0.2"))
+            up, down, half = R(1.0 + f), R(1.0 - f), R(1.0 - R(f * 0.5))
+            pair = {a, b}
+            if pair == {5, 7}:
+                if good:
+                    self.energy[3] = R(self.energy[3] * up)
+                    self.stress[4] = rmin(R(self.stress[4] + R(f * L("0.1"))), 1.0)
+                else:
+                    self.energy[4] = R(self.energy[4] * up)
+                    self.stress[4] = rmax(R(self.stress[4] - R(f * L("0.1"))), R(self.stress[3] + L("0.05")))
+            elif pair == {0, 1}:
+                self.mood = mood_nudge(self.mood, 0, R(f * 0.5)) if good else mood_nudge(self.mood, 5, R(f * L("0.3")))
+            elif pair == {3, 6}:
+                self.growth[1] = R(self.growth[1] * (down if good else up))
+            elif pair == {1, 4}:
+                if good:
+                    self.mood = mood_nudge(self.mood, 3, R(f * 0.5))
+            elif pair == {5, 10}:
+                if good:
+                    self.flow[10] = R(self.flow[10] * up)
+                else:
+                    self.flow[4] = R(self.flow[4] * half)
+            elif pair == {7, 8}:
+                self.stress[1] = R(self.stress[1] * (up if good else half))
+
+    def parts(self, kinds, levels, emos):
+        """The fourteen fields' JSON, (key, text)."""
+        fl = self.flow
+        flow = [f'"{FLOW_PHASES[fl[0]]}"', f32_json(fl[1]), str(fl[2])] + [f32_json(x) for x in fl[3:]]
+        return list(zip(MANIFEST_FIELDS, [
+            profile_json(self.name.encode(), None if self.desc is None else self.desc.encode(), self.lv, kinds, levels),
+            mood_json(self.mood), f'"{REASONING_PAIRS[self.strat][0]}"', spirit_json(self.spirit),
+            '{"name":' + json_ref.serde_string(self.ctx[0]) + ',"rules":[' + ",".join(rule_json(r, emos)
+                                                                                      for r in self.ctx[1]) + "]}",
+            numbers_json(ENERGY_FIELDS, self.energy), numbers_json(STRESS_FIELDS, self.stress),
+            '{"pressure":[' + ",".join(map(f32_json, self.growth[0])) + f'],"threshold":{f32_json(self.growth[1])},'
+            f'"decay_rate":{f32_json(self.growth[2])}}}', numbers_json(EQ_FIELDS, self.eq),
+            "{" + ",".join(f'"{f}":{x}' for f, x in zip(FLOW_FIELDS, flow)) + "}", pref_bias_json(self.bias),
+            json_ref.f64_text(T64.bits(self.actr[0])), json_ref.f64_text(T64.bits(self.actr[1])),
+            "[" + ",".join(map(aspect_json, self.aspects)) + "]"]))
+
+
+def parts_json(parts):
+    return "{" + ",".join(f'"{k}":{v}' for k, v in parts) + "}"
+
+
+def aspect_json(a):
+    return (f'{{"planet_a":"{PLANETS[a[0]]}","planet_b":"{PLANETS[a[1]]}","kind":"{ASPECT_KINDS[a[2]]}",'
+            f'"orb":{f32_json(a[3])},"strength":{f32_json(a[4])}}}')
+
+
+def json_aspect(v):
+    q = json_struct_value(v, ["planet_a", "planet_b", "kind", "orb", "strength"])
+    return (json_unit(q[0], PLANETS), json_unit(q[1], PLANETS), json_unit(q[2], ASPECT_KINDS), json_f32(q[3]),
+            json_f32(q[4]))
+
+
+def json_manifested(v, kinds, levels, emos):
+    """serde's reading of a ManifestedProfile, each field as its own type reads it."""
+    q = json_struct_value(v, MANIFEST_FIELDS)
+    m = Manifested.__new__(Manifested)
+    if not isinstance(q[0], (dict, list)):
+        raise JsonRefused("no profile")
+    pr = json_struct_value(q[0], ["name", "description", "traits"]) if not isinstance(q[0], dict) or (
+        "description" in q[0]) else [q[0].get("name"), None, q[0].get("traits")]
+    m.name, m.desc = json_text(pr[0]), None if pr[1] is None else json_text(pr[1])
+    if not isinstance(pr[2], dict):
+        raise JsonRefused("no trait map")
+    m.lv = [2] * 15
+    for k, x in pr[2].items():
+        if k not in kinds:
+            raise JsonRefused("an unknown trait")
+        m.lv[kinds.index(k)] = json_unit(x, levels)
+    m.mood, m.strat = json_mood_value(q[1]), json_unit(q[2], [x[0] for x in REASONING_PAIRS])
+    m.spirit = [[json_spirit_item(x, fs) for x in json_list(lst)]
+                for lst, (_, _, fs, _, _) in zip(json_struct_value(q[3], [x[0] for x in SPIRIT_LISTS]), SPIRIT_LISTS)]
+    name, rules = json_struct_value(q[4], ["name", "rules"])
+    m.ctx = json_text(name), [json_rule_value(x, emos) for x in json_list(rules)]
+    m.energy = [json_f32(x) for x in json_struct_value(q[5], ENERGY_FIELDS)]
+    m.stress = [json_f32(x) for x in json_struct_value(q[6], STRESS_FIELDS)]
+    m.energy[0], m.stress[0] = newtype_new(m.energy[0], 0.0, 1.0), newtype_new(m.stress[0], 0.0, 1.0)
+    pr, th, rate = json_struct_value(q[7], GROWTH_FIELDS)
+    if len(json_list(pr)) != 15:
+        raise JsonRefused("another length")
+    m.growth = [[json_f32(x) for x in pr], json_f32(th), json_f32(rate)]
+    m.eq = [newtype_new(json_f32(x), 0.0, 1.0) for x in json_struct_value(q[8], EQ_FIELDS)]
+    fl = json_struct_value(q[9], FLOW_FIELDS)
+    m.flow = [json_unit(fl[0], FLOW_PHASES), json_f32(fl[1]), json_u32(fl[2])] + [json_f32(x) for x in fl[3:]]
+    m.bias, m.actr = list(json_pref_bias(q[10])), [json_f64(q[11]), json_f64(q[12])]
+    m.aspects = [json_aspect(x) for x in json_list(q[13])]
+    return m
+
+
+def zodiac_rows():
+    """tests/golden/zodiac.tsv. A chart's tokens: the fourteen planets' signs `i:`, `n:` for none. An aspect's: its two
+    planets, its kind, its orb and its strength. A manifested profile's: its name and 15 levels, the mood's six, the
+    strategy, each of the spirit's lists (how many, then each one's two texts, strength and 1), the context's name, how
+    many rules and each, the energy's nine, the stress' five, the growth's 17, the EQ's four, the flow's phase,
+    accumulator, duration and nine, the bias' two, the two `f:` and how many aspects and each. Class B: `manifest` of
+    every sign in every planet, alone and in full charts; `apply_aspects` of aspects of any strength, on what a chart
+    gives. Class A: the five enums, the signs' and planets' and aspects' tables, `sign_profile`, `angular_separation` of
+    every pair of signs, `detect_aspects`, the chart, and the JSON of all three types both ways."""
+    m = g.Module("zodiac")
+    rng = Rng(SEED + 4900)
+    R = T32.rnd
+    kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    emos, tab = enum_variants("mood/types", "Emotion"), trait_mood_table()
+    xs = list(T32.specials()) + [R(0.3), R(-0.7), R(0.9), 50.0, -5.0]
+    for ty, want in (("ZodiacSign", ZODIAC_SIGNS), ("Element", ELEMENTS), ("Modality", MODALITIES), ("Planet", PLANETS),
+                     ("AspectKind", ASPECT_KINDS)):
+        enum_rows(m, "zodiac", ty, want)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def a_toks(a):
+        return [g.i(a[0]), g.i(a[1]), g.i(a[2])] + vt(a[3:])
+
+    def c_toks(c):
+        return [g.NONE if x is None else g.i(x) for x in c]
+
+    def p_toks(p):
+        out = [g.s(p.name), g.NONE if p.desc is None else g.s(p.desc)] + [g.i(x) for x in p.lv]
+        out += vt(p.mood) + [g.i(p.strat)]
+        for items in p.spirit:
+            out += [g.i(len(items))] + [x for n, d, s, on in items for x in [g.s(n), g.s(d), T32.tok(s), g.b(on)]]
+        out += [g.s(p.ctx[0]), g.i(len(p.ctx[1]))] + [x for r in p.ctx[1] for x in rule_toks(r)]
+        out += vt(p.energy) + vt(p.stress) + vt(p.growth[0]) + vt(p.growth[1:]) + vt(p.eq)
+        out += [g.i(p.flow[0]), T32.tok(p.flow[1]), g.i(p.flow[2])] + vt(p.flow[3:]) + vt(p.bias)
+        return out + [T64.tok(x) for x in p.actr] + [g.i(len(p.aspects))] + [x for a in p.aspects for x in a_toks(a)]
+    for s in range(12):
+        m.row("ZodiacSign::signs", "A", [g.i(s)],
+              [g.i(s), T32.tok(zodiac_midpoint(s)), g.i(SIGN_ELEMENT[s]), g.i(SIGN_MODALITY[s])])
+        m.row("sign_profile", "A", [g.i(s)], [g.s(ZODIAC_SIGNS[s])] + [g.i(x) for x in sign_levels(s, kinds)])
+        for t in range(12):
+            m.row("angular_separation", "A", [g.i(s), g.i(t)], vt([zodiac_separation(s, t)]))
+    for p in range(14):
+        m.row("Planet::is_inner", "A", [g.i(p)], [g.b(p < 5)])
+    for k, (angle, most, good) in enumerate(ASPECT_NUMBERS):
+        m.row("AspectKind::numbers", "A", [g.i(k)], vt([angle, most]) + [g.b(good)])
+
+    def chart(p):
+        return [rng.int(0, 11) if rng.unit() < p else None for _ in range(14)]
+    charts = [[None] * 14] + [[s if k == p else None for k in range(14)] for p in range(14) for s in range(12)]
+    charts += [chart([1.0, 0.6, 0.9, 0.3][n % 4]) for n in range(640)]
+    # Every pair of signs in the six pairs of planets an aspect does something to.
+    for a, b in ((5, 7), (0, 1), (3, 6), (1, 4), (5, 10), (7, 8)):
+        for d in range(12):
+            s = rng.int(0, 11)
+            charts.append([s if k == a else (s + d) % 12 if k == b else None for k in range(14)])
+    made = []
+    for c in charts:
+        p = Manifested(c, kinds, levels, tab)
+        m.row("NatalChart::manifest", "B", c_toks(c), p_toks(p))
+        made.append((c, p))
+    for c in charts[::3]:
+        out = chart_aspects(c)
+        m.row("detect_aspects", "A", c_toks(c), [g.i(len(out))] + [x for a in out for x in a_toks(a)])
+    for n in range(120):
+        steps, c = [], [None] * 14
+        for _ in range(rng.int(0, 20)):
+            p, s = rng.int(0, 13), rng.int(0, 11)
+            c[p] = s
+            steps += [g.i(p), g.i(s)]
+        m.row("NatalChart::place", "A", steps, c_toks(c) + [g.i(sum(x is not None for x in c))])
+
+    def some():
+        a, b = rng.int(0, 13), rng.int(0, 13)
+        if rng.unit() < 0.7:
+            a, b = ((5, 7), (0, 1), (3, 6), (1, 4), (5, 10), (7, 8))[rng.int(0, 5)]
+            a, b = (a, b) if rng.int(0, 1) else (b, a)
+        x = xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(-0.1, 1.2))
+        return a, b, rng.int(0, 5), R(rng.uniform(0.0, 8.0)), x
+    for n in range(900):
+        c = charts[rng.int(0, len(charts) - 1)]
+        p, asp = Manifested(c, kinds, levels, tab), [some() for _ in range(rng.int(0, 12))]
+        p.apply(asp)
+        m.row("apply_aspects", "B", c_toks(c) + [x for a in asp for x in a_toks(a)], p_toks(p))
+    docs = []
+    for c in charts[::40] + [[None] * 13, [None] * 15]:
+        docs.append('{"placements":[' + ",".join("null" if x is None else f'"{ZODIAC_SIGNS[x]}"' for x in c) + "]}")
+        if len(c) == 14:
+            m.row("NatalChart::to_json", "A", c_toks(c), [g.s(docs[-1])])
+    one = '{"placements":["Leo"' + ",null" * 13 + "]}"
+    docs += [one, one.replace('{"placements":', "[")[:-1] + "]", one.replace("Leo", "leo"), one.replace('"Leo"', "4"),
+             one.replace('"Leo"', '{"Leo":null}'), one.replace("placements", "p"), '{"placements":{}}', "{}", "null", ""]
+    for d in docs:
+        try:
+            q = json_list(json_struct_value(json_doc(d.encode()), ["placements"])[0])
+            if len(q) != 14:
+                raise JsonRefused("another length")
+            out = c_toks([None if x is None else json_unit(x, ZODIAC_SIGNS) for x in q])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("NatalChart::from_json", "A", [g.s(d)], out)
+    docs = []
+    for n, x in enumerate(xs):
+        a = some()[:3] + (x, xs[(n * 7) % len(xs)])
+        b = a if n % 3 == 0 else a[:n % 5] + (some()[n % 5],) + a[n % 5 + 1:]
+        same = all(p == q for p, q in zip(a, b))
+        m.row("Aspect::eq", "A", a_toks(a) + a_toks(b), [g.b(same)])
+        m.row("Aspect::to_json", "A", a_toks(a), [g.s(aspect_json(a))])
+        docs.append(aspect_json(a))
+    one = aspect_json((5, 7, 3, 0.5, 0.25))
+    docs += [one, one.replace("Mars", "mars"), one.replace("Mars", "North Node"), one.replace("Trine", "trine"),
+             one.replace("0.25", "1e39"), one.replace('"orb":0.5,', ""), '["Sun","Moon","Square",1,2]',
+             '["Sun","Moon","Square",1]', "{}", "null"]
+    for d in docs:
+        try:
+            out = a_toks(json_aspect(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("Aspect::from_json", "A", [g.s(d)], out)
+    docs = []
+    for c, p in made[::22]:
+        docs.append(parts_json(p.parts(kinds, levels, emos)))
+        m.row("ManifestedProfile::to_json", "A", c_toks(c), [g.s(docs[-1])])
+    full = made[200][1].parts(kinds, levels, emos)
+    docs += [parts_json(full[::-1]), "[" + ",".join(v for _, v in full) + "]",
+             "[" + ",".join(v for _, v in full[:-1]) + "]", parts_json(full + [("x", "[1]")]), "{}", "null", ""]
+    for k in range(14):
+        docs += [parts_json(full[:k] + full[k + 1:]), parts_json(full[:k] + [(full[k][0], "null")] + full[k + 1:])]
+        docs.append(parts_json(full[:k] + [(full[k][0], full[(k + 1) % 14][1])] + full[k + 1:]))
+    for k, v in ((11, "1e400"), (11, "7"), (12, "-0.0"), (1, "[2,-2,0,0,0,1e39]"), (2, '{"Creative":null}'),
+                 (8, "[2,-1,0.5,1e39]"), (10, "[1e39,-3]"), (13, "[]"), (13, "[1]"), (3, "[[],[],[]]"),
+                 (4, '["n",["Neutralize"]]'), (0, '{"name":"n","description":"d","traits":{"Humor":"Low"}}'),
+                 (0, '{"name":"n","traits":{}}'), (0, '{"name":"n","traits":{"humor":"Low"}}')):
+        docs.append(parts_json(full[:k] + [(full[k][0], v)] + full[k + 1:]))
+    for d in docs:
+        try:
+            out = p_toks(json_manifested(json_doc(d.encode()), kinds, levels, emos))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("ManifestedProfile::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -10462,7 +10857,7 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
            ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
-           ("intuition", intuition_rows), ("aesthetic", aesthetic_rows)]
+           ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -10690,6 +11085,38 @@ def presets_data():
     return "\n".join(out[:-1]) + "\n"
 
 
+# ── src/zodiac_data.cyr (M8) ──
+
+def zodiac_data():
+    """src/zodiac_data.cyr: zodiac.rs's static data (rustsrc.zodiac_tables, a fact), checked against the model's own
+    transcription: each sign's 15 trait levels, and the three pairs of texts an element of Venus' gives a spirit."""
+    d = rs.zodiac_tables()
+    kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    own = {}
+    for sign, sets in d["signs"]:
+        lv = [levels.index("Balanced")] * len(kinds)
+        for k, v in sets:
+            lv[kinds.index(k)] = levels.index(v)
+        own[sign] = lv
+    if [own.get(s) for s in ZODIAC_SIGNS] != [sign_levels(k, kinds) for k in range(12)] or len(d["signs"]) != 12:
+        raise SystemExit("gen: zodiac: sign_profile is not the transcription")
+    adds = ("add_passion", "add_inspiration", "add_pain")
+    if {e: tuple(x) for e, x in d["venus"]} != {e: tuple((a, *x) for a, x in zip(adds, v)) for e, v in VENUS.items()}:
+        raise SystemExit("gen: zodiac: venus_spirit is not the transcription")
+    out = ["# zodiac_data.cyr — zodiac.rs's static data: the signs' traits and what Venus gives a spirit (M8).", "#",
+           "# GENERATED by scripts/oracle/gen.py from the spec's recorded fact rustsrc.zodiac_tables",
+           "# (rust-old/src/zodiac.rs, read as text; D17). Do not edit.", "# Regenerate: " + REGENERATE, "#"]
+    out += wrap("#", "A sign and an element are src/zodiac_shared.cyr's members, a trait and a level "
+                "src/traits_shared.cyr's. Shared by both precision tiers: no float.") + [""]
+    out += wrap("#", "Sign k's trait levels, a digit a trait in TraitKind's declaration order (0 Lowest to 4 Highest); "
+                "0 past the last.")
+    out += match_fn("", "_bhv_sign_levels_at", ["".join(map(str, own[s])) for s in ZODIAC_SIGNS], 0)[1:]
+    texts = [x for e in ELEMENTS for item in VENUS[e] for x in item[:2]]
+    out += match_fn("Element k / 6's text k % 6: its passion's name and description, its inspiration's, its pain's; 0 "
+                    "past the last.", "_bhv_venus_text_at", texts, 0)
+    return "\n".join(out[:-1]) + "\n"
+
+
 # ── src/sentiment_data.cyr (M4 part 3) ──
 
 def sentiment_data():
@@ -10814,6 +11241,7 @@ def outputs(root):
     out["src/archetype_data.cyr"] = archetype_data()
     out["src/presets_data.cyr"] = presets_data()
     out["src/sentiment_data.cyr"] = sentiment_data()
+    out["src/zodiac_data.cyr"] = zodiac_data()
     out["tests/parity_const.cyr"] = parity_const()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():

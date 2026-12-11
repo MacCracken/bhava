@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M8, zodiac; M8 done** (2026-12-11) — `src/zodiac_shared.cyr`: `BHV_ZODIAC_SIGN_*`, `BHV_ELEMENT_*`,
+  `BHV_MODALITY_*`, `BHV_PLANET_*`, `BHV_ASPECT_KIND_*`, `bhv_sign_element`, `bhv_sign_modality`, `bhv_sign_profile` and
+  `BhvNatalChart`, its fourteen placements packed in one word. `src/zodiac_data.cyr`, generated from the new recorded
+  fact `rustsrc.zodiac_tables`: each sign's traits and what Venus gives a spirit. `src/zodiac.cyr`: `BhvAspect`,
+  `bhv_detect_aspects`, `bhv_apply_aspects`, `BhvManifestedProfile` and `bhv_natal_chart_manifest`, which sets twelve
+  modules' parts of an agent from a chart. Display and JSON both ways for every type; a manifested profile has a clone
+  and a drop, and nothing is kept when an allocation fails. 3,771 rows (293,452 in all), among them 881 charts
+  manifested, every sign in every planet alone, and 900 lists of aspects applied. 93 unit tests and 3 doc examples
+  (1,183 ported); the fuzz harness guards 116 readers and takes one manifested profile in eight through its JSON and
+  back; 6 bench twins. `PersonalityProfile`, `Spirit`, `EnergyState`, `StressState`, `EqProfile` and `FlowState` now
+  read themselves from a node, so that a profile holds them, and `layout.py` writes a long offset in steps.
 - **port: M7 part 2, intuition and aesthetic; M7 done** (2026-12-11) — `src/intuition_shared.cyr`:
   `BHV_SIGNAL_SOURCE_*`, `BHV_KNOWING_LAYER_*`. `src/intuition.cyr`: the six inputs (`BhvActivationSignals` to
   `BhvAestheticSignals`, a push for each and `bhv_signals_*` for what they share), `BhvIntuitionProfile`,

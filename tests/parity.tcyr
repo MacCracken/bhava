@@ -126,6 +126,9 @@ include "src/intuition_shared.cyr"
 include "src/intuition.cyr"
 include "src/aesthetic_shared.cyr"
 include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -7958,6 +7961,309 @@ fn _par_aesthetic(fp, fl): i64 {
     return 0;
 }
 
+# ── zodiac (M8) ───────────────────────────────────────────────────────────────────────
+
+# Reads a chart's fourteen tokens from token 0 on into *c: a sign's index, or `n:` for none. Returns 14.
+fn _par_chart_in(c: *BhvNatalChart): i64 {
+    bhv_natal_chart_new(c);
+    var k = 0;
+    while (k < BHV_ZODIAC_PLANET_COUNT) {
+        if (_par_in_none(k) == 0) { bhv_natal_chart_place(c, k, _par_in(k)); }
+        k = k + 1;
+    }
+    return k;
+}
+
+# Appends a chart's fourteen. Returns 1.
+fn _par_got_chart(c: *BhvNatalChart): i64 {
+    var k = 0;
+    while (k < BHV_ZODIAC_PLANET_COUNT) {
+        var s = bhv_natal_chart_get(c, k);
+        if (s < 0) { _par_got_none(); } else { _par_got_i(s); }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads an aspect's five tokens from token k on. Returns k + 5.
+fn _par_aspect_in(k, a: *BhvAspect): i64 {
+    var o: f32 = _par_in(k + 3);
+    var s: f32 = _par_in(k + 4);
+    a.planet_a = _par_in(k);
+    a.planet_b = _par_in(k + 1);
+    a.kind = _par_in(k + 2);
+    a.orb = o;
+    a.strength = s;
+    return k + 5;
+}
+
+# Appends an aspect's five tokens. Returns 1.
+fn _par_got_aspect(a: *BhvAspect): i64 {
+    var o: f32 = a.orb;
+    var s: f32 = a.strength;
+    _par_got_i(a.planet_a);
+    _par_got_i(a.planet_b);
+    _par_got_i(a.kind);
+    _par_got_g(o);
+    _par_got_g(s);
+    return 1;
+}
+
+# Appends a list of a spirit, how many and each one's two texts, its strength and whether it is active: n records of
+# the passions' form at items. Returns 1.
+fn _par_got_spirit_list(a: *BhvArray): i64 {
+    _par_got_i(a.len);
+    var k = 0;
+    while (k < a.len) {
+        _par_got_item(_bhv_passion_at(a.data, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends a manifested profile's tokens. Returns 1.
+fn _par_got_manifested(p: *BhvManifestedProfile): i64 {
+    var who: *BhvPersonalityProfile = _bhv_manifested_profile_personality_at(p);
+    _par_got_text(who.name, who.name_len);
+    _par_got_opt(who.description, who.description_len);
+    var k = 0;
+    while (k < 15) {
+        _par_got_i(bhv_personality_profile_get_trait(who, k));
+        k = k + 1;
+    }
+    _par_got_mood(_bhv_manifested_profile_mood_baseline_at(p));
+    _par_got_i(p.reasoning_strategy);
+    var sp: *BhvSpirit = _bhv_manifested_profile_spirit_at(p);
+    _par_got_spirit_list(_bhv_spirit_passions_at(sp));
+    _par_got_spirit_list(_bhv_spirit_inspirations_at(sp));
+    _par_got_spirit_list(_bhv_spirit_pains_at(sp));
+    var ctx: *BhvCulturalContext = _bhv_manifested_profile_display_context_at(p);
+    _par_got_text(ctx.name, ctx.name_len);
+    _par_got_i(bhv_cultural_context_rule_count(ctx));
+    k = 0;
+    while (k < bhv_cultural_context_rule_count(ctx)) {
+        _par_got_rule(bhv_cultural_context_rule(ctx, k));
+        k = k + 1;
+    }
+    var en: *f32 = _bhv_manifested_profile_energy_at(p);
+    var st: *f32 = _bhv_manifested_profile_stress_at(p);
+    var gr: *f32 = _bhv_manifested_profile_growth_at(p);
+    var eq: *f32 = _bhv_manifested_profile_eq_at(p);
+    var bi: *f32 = _bhv_manifested_profile_preference_bias_at(p);
+    _par_got_floats(en, 9);
+    _par_got_floats(st, 5);
+    _par_got_floats(gr, 17);
+    _par_got_floats(eq, 4);
+    _par_got_flow(_bhv_manifested_profile_flow_at(p));
+    _par_got_floats(bi, 2);
+    var d: f64 = p.actr_decay;
+    var h: f64 = p.actr_recency_half_life;
+    _par_got_f(d);
+    _par_got_f(h);
+    _par_got_i(bhv_manifested_profile_aspect_count(p));
+    k = 0;
+    while (k < bhv_manifested_profile_aspect_count(p)) {
+        _par_got_aspect(bhv_manifested_profile_aspect(p, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The rows of `zodiac` whose input is a document. 1, 0 for another function, or -1.
+fn _par_zodiac_read(fp, fl): i64 {
+    if (fl < 11 || memeq(fp + fl - 11, "::from_json", 11) == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "ZodiacSign::from_json") == 1) {
+        var t1, v1 = bhv_zodiac_sign_from_json(text, n);
+        return _par_unit_read(t1, v1, "ZodiacSign", _bhv_zodiac_sign_names(), BHV_ZODIAC_ZODIAC_SIGN_COUNT);
+    }
+    if (_par_eq(fp, fl, "Element::from_json") == 1) {
+        var t2, v2 = bhv_element_from_json(text, n);
+        return _par_unit_read(t2, v2, "Element", _bhv_element_names(), BHV_ELEMENT_COUNT);
+    }
+    if (_par_eq(fp, fl, "Modality::from_json") == 1) {
+        var t3, v3 = bhv_modality_from_json(text, n);
+        return _par_unit_read(t3, v3, "Modality", _bhv_modality_names(), BHV_MODALITY_COUNT);
+    }
+    if (_par_eq(fp, fl, "Planet::from_json") == 1) {
+        var t4, v4 = bhv_planet_from_json(text, n);
+        return _par_unit_read(t4, v4, "Planet", _bhv_planet_names(), BHV_ZODIAC_PLANET_COUNT);
+    }
+    if (_par_eq(fp, fl, "AspectKind::from_json") == 1) {
+        var t5, v5 = bhv_aspect_kind_from_json(text, n);
+        return _par_unit_read(t5, v5, "AspectKind", _bhv_aspect_kind_names(), BHV_ASPECT_KIND_COUNT);
+    }
+    var err = 0;
+    if (_par_eq(fp, fl, "NatalChart::from_json") == 1) {
+        var c: BhvNatalChart;
+        var t6, v6 = bhv_natal_chart_from_json(text, n, &c);
+        if (is_ok(t6) == 1) { return _par_got_chart(&c); }
+        err = v6;
+    }
+    if (_par_eq(fp, fl, "Aspect::from_json") == 1) {
+        var a: BhvAspect;
+        var t7, v7 = bhv_aspect_from_json(text, n, &a);
+        if (is_ok(t7) == 1) { return _par_got_aspect(&a); }
+        err = v7;
+    }
+    if (_par_eq(fp, fl, "ManifestedProfile::from_json") == 1) {
+        var p: BhvManifestedProfile;
+        var t8, v8 = bhv_manifested_profile_from_json(text, n, &p);
+        if (is_ok(t8) == 1) {
+            _par_got_manifested(&p);
+            return bhv_manifested_profile_drop(&p) + 1;
+        }
+        err = v8;
+    }
+    if (err == 0) { return 0; }
+    _par_got_err(err);
+    return 1;
+}
+
+# The Display, JSON and `==` rows of the five enums. 1, 0 for another function, or -1.
+fn _par_zodiac_enum(fp, fl): i64 {
+    var sb = _par_tx();
+    var a = 0;
+    var b = 0;
+    if (_par_in_n > 0) { a = _par_in(0); }
+    if (_par_in_n > 1) { b = _par_in(1); }
+    var w = 0 - 1;
+    var e = 0 - 1;
+    if (_par_eq(fp, fl, "ZodiacSign::to_string") == 1) { w = bhv_zodiac_sign_display(sb, a); }
+    if (_par_eq(fp, fl, "ZodiacSign::to_json") == 1) { w = bhv_zodiac_sign_to_json(sb, a); }
+    if (_par_eq(fp, fl, "ZodiacSign::eq") == 1) { e = bhv_zodiac_sign_eq(a, b); }
+    if (_par_eq(fp, fl, "Element::to_string") == 1) { w = bhv_element_display(sb, a); }
+    if (_par_eq(fp, fl, "Element::to_json") == 1) { w = bhv_element_to_json(sb, a); }
+    if (_par_eq(fp, fl, "Element::eq") == 1) { e = bhv_element_eq(a, b); }
+    if (_par_eq(fp, fl, "Modality::to_string") == 1) { w = bhv_modality_display(sb, a); }
+    if (_par_eq(fp, fl, "Modality::to_json") == 1) { w = bhv_modality_to_json(sb, a); }
+    if (_par_eq(fp, fl, "Modality::eq") == 1) { e = bhv_modality_eq(a, b); }
+    if (_par_eq(fp, fl, "Planet::to_string") == 1) { w = bhv_planet_display(sb, a); }
+    if (_par_eq(fp, fl, "Planet::to_json") == 1) { w = bhv_planet_to_json(sb, a); }
+    if (_par_eq(fp, fl, "Planet::eq") == 1) { e = bhv_planet_eq(a, b); }
+    if (_par_eq(fp, fl, "AspectKind::to_string") == 1) { w = bhv_aspect_kind_display(sb, a); }
+    if (_par_eq(fp, fl, "AspectKind::to_json") == 1) { w = bhv_aspect_kind_to_json(sb, a); }
+    if (_par_eq(fp, fl, "AspectKind::eq") == 1) { e = bhv_aspect_kind_eq(a, b); }
+    if (w >= 0) { return _par_got_sb(sb, w); }
+    if (e < 0) { return 0; }
+    _par_got_i(e);
+    return 1;
+}
+
+# The rows of `zodiac` on a chart: what it manifests, its JSON, and aspects applied to it. 1, 0 for another function,
+# or -1.
+fn _par_zodiac_chart(fp, fl): i64 {
+    var apply = _par_eq(fp, fl, "apply_aspects");
+    var json = _par_eq(fp, fl, "ManifestedProfile::to_json");
+    if (apply + json + _par_eq(fp, fl, "NatalChart::manifest") == 0) { return 0; }
+    var c: BhvNatalChart;
+    var p: BhvManifestedProfile;
+    var as: BhvAspect[12];
+    var k = _par_chart_in(&c);
+    if (bhv_natal_chart_manifest(&p, &c) != BHV_ERR_NONE) { return 0 - 1; }
+    var r = 1;
+    if (json == 1) {
+        var sb = _par_tx();
+        r = _par_got_sb(sb, bhv_manifested_profile_to_json(sb, &p));
+    } else {
+        var n = 0;
+        while (apply == 1 && k < _par_in_n) {
+            k = _par_aspect_in(k, _bhv_aspect_at(&as, n));
+            n = n + 1;
+        }
+        bhv_apply_aspects(&as, n, &p);
+        _par_got_manifested(&p);
+    }
+    bhv_manifested_profile_drop(&p);
+    return r;
+}
+
+# The current row of `zodiac`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_zodiac(fp, fl): i64 {
+    var r = _par_zodiac_read(fp, fl);
+    if (r == 0) { r = _par_zodiac_enum(fp, fl); }
+    if (r == 0) { r = _par_zodiac_chart(fp, fl); }
+    if (r != 0) { return r; }
+    var sb = _par_tx();
+    var c: BhvNatalChart;
+    var k = 0;
+    if (_par_eq(fp, fl, "detect_aspects") == 1) {
+        var as: BhvAspect[91];
+        _par_chart_in(&c);
+        var n = bhv_detect_aspects(&c, &as, 91);
+        _par_got_i(n);
+        while (k < n) {
+            _par_got_aspect(_bhv_aspect_at(&as, k));
+            k = k + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "NatalChart::place") == 1) {
+        bhv_natal_chart_new(&c);
+        while (k < _par_in_n) {
+            bhv_natal_chart_place(&c, _par_in(k), _par_in(k + 1));
+            k = k + 2;
+        }
+        _par_got_chart(&c);
+        _par_got_i(bhv_natal_chart_placement_count(&c));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "NatalChart::to_json") == 1) {
+        _par_chart_in(&c);
+        return _par_got_sb(sb, bhv_natal_chart_to_json(sb, &c));
+    }
+    var a: BhvAspect;
+    var b: BhvAspect;
+    if (_par_eq(fp, fl, "Aspect::to_json") == 1) {
+        _par_aspect_in(0, &a);
+        return _par_got_sb(sb, bhv_aspect_to_json(sb, &a));
+    }
+    if (_par_eq(fp, fl, "Aspect::eq") == 1) {
+        _par_aspect_in(_par_aspect_in(0, &a), &b);
+        _par_got_i(bhv_aspect_eq(&a, &b));
+        return 1;
+    }
+    var s = _par_in(0);
+    if (_par_eq(fp, fl, "ZodiacSign::signs") == 1) {
+        var mid: f32 = bhv_zodiac_sign_midpoint_degrees(s);
+        _par_got_i(bhv_zodiac_sign_index(s));
+        _par_got_g(mid);
+        _par_got_i(bhv_sign_element(s));
+        _par_got_i(bhv_sign_modality(s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "sign_profile") == 1) {
+        var who: BhvPersonalityProfile;
+        if (bhv_sign_profile(&who, s) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_text(who.name, who.name_len);
+        while (k < 15) {
+            _par_got_i(bhv_personality_profile_get_trait(&who, k));
+            k = k + 1;
+        }
+        return bhv_personality_profile_drop(&who) + 1;
+    }
+    if (_par_eq(fp, fl, "angular_separation") == 1) {
+        var d: f32 = _bhv_of_int(30 * _bhv_sign_distance(s, _par_in(1)));
+        _par_got_g(d);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Planet::is_inner") == 1) {
+        _par_got_i(bhv_planet_is_inner(s));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AspectKind::numbers") == 1) {
+        var an: f32 = bhv_aspect_kind_angle(s);
+        var mo: f32 = bhv_aspect_kind_default_max_orb(s);
+        _par_got_g(an);
+        _par_got_g(mo);
+        _par_got_i(bhv_aspect_kind_is_harmonious(s));
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -8014,6 +8320,7 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "belief") == 1) { return _par_belief(fp, fl); }
     if (_par_eq(mp, ml, "intuition") == 1) { return _par_intuition(fp, fl); }
     if (_par_eq(mp, ml, "aesthetic") == 1) { return _par_aesthetic(fp, fl); }
+    if (_par_eq(mp, ml, "zodiac") == 1) { return _par_zodiac(fp, fl); }
     return 0;
 }
 

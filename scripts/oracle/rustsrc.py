@@ -1925,6 +1925,40 @@ def preset_tables():
     return {"presets": out, "list": re.findall(r'"([^"\\]*)"', body("pub fn list_presets()")), "get": arms}
 
 
+@fact("rustsrc.zodiac_tables")
+def zodiac_tables():
+    """zodiac.rs's static data (M8; the generated src/zodiac_data.cyr): 'signs', [(sign, [(kind, level)])] as
+    `sign_profile`'s arms call `set_trait`, and 'venus', [(element, [(add fn, name, description, strength)])] as
+    `venus_spirit`'s arms add them, both in source order. An escape in a text is refused, and each body's own count of
+    its calls must equal what was read (ValueError otherwise)."""
+    src = module_src("zodiac")
+
+    def arms(head, pat):
+        at = src.index(head)
+        o = src.index("{", at)
+        b = src[o + 1:matching(src, o)]
+        out = []
+        for m in re.finditer(pat, b):
+            i = m.end() - 1
+            out.append((m.group(1), b[i + 1:matching(b, i)]))
+        if b.count("=> {") != len(out):
+            raise ValueError(f"zodiac {head}: an arm was not read")
+        return out
+    signs = []
+    for sign, b in arms("pub fn sign_profile(", r"ZodiacSign::(\w+) => \{"):
+        got = re.findall(r"p\.set_trait\((\w+), (\w+)\);", b)
+        if b.count("set_trait(") != len(got):
+            raise ValueError(f"zodiac {sign}: a trait was not read")
+        signs.append((sign, got))
+    venus = []
+    for element, b in arms("fn venus_spirit(", r"Element::(\w+) => \{"):
+        got = re.findall(r'spirit\.(add_\w+)\(\s*"([^"\\]*)",\s*"([^"\\]*)",\s*([\d.]+),?\s*\);', b)
+        if b.count("spirit.add_") != len(got):
+            raise ValueError(f"zodiac {element}: an element of the spirit was not read")
+        venus.append((element, got))
+    return {"signs": signs, "venus": venus}
+
+
 @fact("rustsrc.format_placeholders")
 def format_placeholders():
     """[(spec, arg, module, line)] of every placeholder in the library code's format strings (format_spec_sites'

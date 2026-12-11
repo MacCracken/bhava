@@ -471,31 +471,36 @@ fn _bhv_jr_spirit_list(doc, v, names, a: *BhvArray): i64 {
     return BHV_ERR_NONE;
 }
 
+# A Spirit node, its three lists all required, into *out, a new spirit. BHV_ERR_NONE, or an error's code with *out
+# untouched and nothing kept.
+fn _bhv_jr_spirit(doc, v, out: *BhvSpirit): i64 {
+    var slots[24];
+    var r: BhvSpirit;
+    if (_bhv_jr_struct(v, "passions\0inspirations\0pains\0", 3, &slots) == 0) { return BHV_ERR_DESERIALIZE; }
+    bhv_spirit_new(&r);
+    var e = _bhv_jr_spirit_list(doc, load64(&slots), _bhv_passion_fields(), _bhv_spirit_passions_at(&r));
+    if (e == BHV_ERR_NONE) {
+        var ia: *BhvArray = _bhv_spirit_inspirations_at(&r);
+        e = _bhv_jr_spirit_list(doc, load64(&slots + 8), _bhv_inspiration_fields(), ia);
+    }
+    if (e == BHV_ERR_NONE) {
+        e = _bhv_jr_spirit_list(doc, load64(&slots + 16), _bhv_pain_fields(), _bhv_spirit_pains_at(&r));
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_spirit_drop(&r);
+        return e;
+    }
+    _bhv_copy_words(out, &r, sizeof(BhvSpirit));
+    return BHV_ERR_NONE;
+}
+
 # Rust's `serde_json::from_str::<Spirit>(text)`: the three lists, all required. Ok(0) with *out a new spirit;
 # Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
 fn bhv_spirit_from_json(text, len, out: *BhvSpirit): Result {
     var doc[_BHV_JSON_DOC];
-    var slots[24];
-    var r: BhvSpirit;
-    bhv_spirit_new(&r);
-    var names = "passions\0inspirations\0pains\0";
     var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE && _bhv_jr_struct(_bhv_json_root(&doc), names, 3, &slots) == 0) { e = BHV_ERR_DESERIALIZE; }
-    if (e == BHV_ERR_NONE) {
-        e = _bhv_jr_spirit_list(&doc, load64(&slots), _bhv_passion_fields(), _bhv_spirit_passions_at(&r));
-    }
-    if (e == BHV_ERR_NONE) {
-        var ia: *BhvArray = _bhv_spirit_inspirations_at(&r);
-        e = _bhv_jr_spirit_list(&doc, load64(&slots + 8), _bhv_inspiration_fields(), ia);
-    }
-    if (e == BHV_ERR_NONE) {
-        e = _bhv_jr_spirit_list(&doc, load64(&slots + 16), _bhv_pain_fields(), _bhv_spirit_pains_at(&r));
-    }
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_spirit(&doc, _bhv_json_root(&doc), out); }
     _bhv_json_close(&doc);
-    if (e != BHV_ERR_NONE) {
-        bhv_spirit_drop(&r);
-        return Err(e);
-    }
-    _bhv_copy_words(out, &r, sizeof(BhvSpirit));
+    if (e != BHV_ERR_NONE) { return Err(e); }
     return Ok(0);
 }

@@ -128,6 +128,19 @@ def expr(base, rows):
     return " + ".join([base] + parts) if base else " + ".join(parts)
 
 
+def stepped(name, at):
+    """Statements that leave the sum `at` in the local `name`, each within wrap's 120 characters: a struct of many nested
+    ones has offsets no one line holds."""
+    lines, parts = [f"    var {name} = "], at.split(" + ")
+    for k, x in enumerate(parts):
+        more = lines[-1] + ("" if lines[-1].endswith("= ") else " + ") + x
+        if len(more) + 2 * len(RENAMED.findall(more)) > 119:
+            lines[-1] += ";"
+            more = f"    {name} = {name} + {x}"
+        lines[-1 if more.startswith(lines[-1]) else len(lines):] = [more]
+    return lines[:-1] + [lines[-1] + ";"]
+
+
 def snake(name):
     """`BhvMoodVector` → `mood_vector`; `Bhv64Time` → `time`; an acronym ends where a capitalized word starts."""
     base = re.sub(r"^Bhv(64)?", "", name)
@@ -163,7 +176,10 @@ def helpers(lay, names, symbolic):
                 at = expr("p", rows[:k]) if symbolic else (f"p + {off}")
                 lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p.")
                 lines.append("#must_use\n#pure")
-                lines.append(f"fn {field_helper(n, f)}(p): *{t} {{\n    return {at};\n}}")
+                one = f"    return {at};"
+                if len(one) + 2 * len(RENAMED.findall(one)) > 120:
+                    one = "\n".join(stepped("at", at) + ["    return at;"])
+                lines.append(f"fn {field_helper(n, f)}(p): *{t} {{\n{one}\n}}")
     return "\n".join(lines)
 
 
@@ -190,6 +206,9 @@ def layout_test(lay, names, symbolic, includes, title):
         size, rows = lay[n]
         want = expr("", rows) if symbolic.get(n) else str(size)
         out.append(f"    # {n}")
+        if len(want) + 2 * len(RENAMED.findall(want)) > 100:
+            out += stepped(f"w{i}", want)
+            want = f"w{i}"
         out.append(f'    assert_eq(sizeof({n}), {want}, "sizeof({n})");')
         out.append(f"    var m{i} = alloc(sizeof({n}) + 8);")
         out.append(f"    var p{i}: *{n} = {array_helper(lay, n)}(m{i}, 0);")

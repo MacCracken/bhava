@@ -225,16 +225,26 @@ fn bhv_eq_profile_to_json(sb, e: *BhvEqProfile): i64 {
     return _bhv_jw_fields(sb, f, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
 }
 
-# Rust's `serde_json::from_str::<EqProfile>(text)`: every field required, each read as Normalized01 reads one
-# (clamped to [0, 1], past binary32's range 0). Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
-# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
-fn bhv_eq_profile_from_json(text, len, out: *BhvEqProfile): Result {
+# An EqProfile node as serde's derive reads it: every field required, each read as Normalized01 reads one (clamped to
+# [0, 1], past the format's range 0). Into *out: 1, or 0 with *out untouched.
+fn _bhv_jr_eq_profile(doc, v, out: *BhvEqProfile): i64 {
     var x: f32[4];
-    var r, v = _bhv_fields_from_json(text, len, &x, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names());
-    if (is_ok(r) == 0) { return Err(v); }
+    if (_bhv_jr_fields(doc, v, &x, BHV_EQ_BRANCH_COUNT, _bhv_eq_profile_names()) == 0) { return 0; }
     var p: f32 = x[0];
     var f: f32 = x[1];
     var u: f32 = x[2];
     var m: f32 = x[3];
-    return Ok(bhv_eq_profile_with_scores(out, p, f, u, m));
+    bhv_eq_profile_with_scores(out, p, f, u, m);
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<EqProfile>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_eq_profile_from_json(text, len, out: *BhvEqProfile): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_eq_profile(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
 }

@@ -99,12 +99,17 @@ call, `new` making two more (`_bhv_is_finite`, `_bhv_clamp`). `bench` reports wh
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `zodiac/sign_profile` | 22.4 | — | — |
-| `zodiac/sign_element` | 0.51 | — | — |
-| `zodiac/sign_modality` | 0.56 | — | — |
-| `zodiac/detect_aspects` | 1,138 | — | — |
-| `zodiac/manifest_full` | 1,946 | — | — |
-| `zodiac/manifest_sun_only` | 274 | — | — |
+| `zodiac/sign_profile` | 22.4 | 215 | — |
+| `zodiac/sign_element` | 0.51 | 8 | — |
+| `zodiac/sign_modality` | 0.56 | 7 | — |
+| `zodiac/detect_aspects` | 1,138 | 1,231 | — |
+| `zodiac/manifest_full` | 1,946 | 5,614 | — |
+| `zodiac/manifest_sun_only` | 274 | 980 | — |
+
+*M8 (2026-12-11), `tests/zodiac.bcyr`, the minimum of seven runs, x86_64 ELF. `sign_profile` and the two manifestations
+give back what they made, as criterion's routines do. Gathering the placed planets first and matching an aspect's two
+planets as one number took `detect_aspects` from 1,669 to 1,261 ns (−24%) and `manifest_full` from 7,875 to 5,672 ns
+(−28%), interleaved A/B over five rounds.*
 
 ## curves (2)
 

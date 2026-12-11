@@ -142,17 +142,26 @@ fn bhv_stress_state_to_json(sb, s: *BhvStressState): i64 {
     return _bhv_jw_fields(sb, f, 5, _bhv_stress_state_names());
 }
 
-# Rust's `serde_json::from_str::<StressState>(text)`: every field required, the load as Normalized01 reads one (clamped
-# to [0, 1], past binary32's range 0), the others as they are. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
-# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
-fn bhv_stress_state_from_json(text, len, out: *BhvStressState): Result {
+# A StressState node as serde's derive reads it: every field required, the load as Normalized01 reads one (clamped to
+# [0, 1], past the format's range 0), the others as they are. Into *out: 1, or 0 with *out untouched.
+fn _bhv_jr_stress_state(doc, v, out: *BhvStressState): i64 {
     var t: BhvStressState;
     var f: *f32 = &t;
-    var r, v = _bhv_fields_from_json(text, len, f, 5, _bhv_stress_state_names());
-    if (is_ok(r) == 0) { return Err(v); }
+    if (_bhv_jr_fields(doc, v, f, 5, _bhv_stress_state_names()) == 0) { return 0; }
     var l: f32 = t.load;
     var n: f32 = bhv_normalized01_new(l);
     t.load = n;
     _bhv_copy_bytes(out, &t, sizeof(BhvStressState));
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<StressState>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_stress_state_from_json(text, len, out: *BhvStressState): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_stress_state(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
     return Ok(0);
 }

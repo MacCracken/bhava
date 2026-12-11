@@ -265,29 +265,22 @@ fn bhv_flow_state_to_json(sb, s: *BhvFlowState): i64 {
     return w + _bhv_sb_byte(sb, 125);
 }
 
-# Rust's `serde_json::from_str::<FlowState>(text)`: every field required, the duration a u32, the numbers as they are.
-# Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
-fn bhv_flow_state_from_json(text, len, out: *BhvFlowState): Result {
-    var doc[_BHV_JSON_DOC];
+# A FlowState node as serde's derive reads it: every field required, the duration a u32, the numbers as they are. Into
+# *out: 1, or 0 with *out untouched.
+fn _bhv_jr_flow_state(doc, v, out: *BhvFlowState): i64 {
     var slots: i64[12];
     var ph[8];
     var du[8];
     var x: f32[10];
-    var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE) {
-        var ok = _bhv_jr_struct(_bhv_json_root(&doc), _bhv_flow_state_names(), 12, &slots);
-        if (ok == 1) { ok = _bhv_jr_unit(slots[0], _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT, &ph); }
-        if (ok == 1) { ok = _bhv_jr_num(&doc, slots[1], &x); }
-        if (ok == 1) { ok = _bhv_jr_uint(slots[2], 4294967295, &du); }
-        var k = 1;
-        while (ok == 1 && k < 10) {
-            ok = _bhv_jr_num(&doc, slots[2 + k], &x + k * sizeof(f32));
-            k = k + 1;
-        }
-        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_struct(v, _bhv_flow_state_names(), 12, &slots) == 0) { return 0; }
+    if (_bhv_jr_unit(slots[0], _bhv_flow_phase_names(), BHV_FLOW_PHASE_COUNT, &ph) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[1], &x) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[2], 4294967295, &du) == 0) { return 0; }
+    var k = 1;
+    while (k < 10) {
+        if (_bhv_jr_num(doc, slots[2 + k], &x + k * sizeof(f32)) == 0) { return 0; }
+        k = k + 1;
     }
-    _bhv_json_close(&doc);
-    if (e != BHV_ERR_NONE) { return Err(e); }
     out.phase = load64(&ph);
     out.flow_duration = load64(&du);
     out.accumulator = x[0];
@@ -300,5 +293,16 @@ fn bhv_flow_state_from_json(text, len, out: *BhvFlowState): Result {
     out.alertness_threshold = x[7];
     out.build_rate = x[8];
     out.entry_threshold = x[9];
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<FlowState>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_flow_state_from_json(text, len, out: *BhvFlowState): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_flow_state(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
     return Ok(0);
 }

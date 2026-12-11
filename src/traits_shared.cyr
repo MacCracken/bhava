@@ -810,13 +810,11 @@ fn _bhv_jr_trait_map(v, wp): i64 {
     return 1;
 }
 
-# Rust's `serde_json::from_str::<PersonalityProfile>(text)`: the struct as serde's derive reads it (by name in any
-# order, unknown members skipped, `name` and `traits` required, a missing or null `description` None; or the array
-# `[name, description, traits]`), `name` a string, `description` a string or null, `traits` as _bhv_jr_trait_map reads
-# it. Ok(0) with *out filled (written whole, never dropped first: its texts are new blocks); Err(BHV_ERR_DESERIALIZE)
-# or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
-fn bhv_personality_profile_from_json(text, len, out: *BhvPersonalityProfile): Result {
-    var doc[_BHV_JSON_DOC];
+# A PersonalityProfile node as serde's derive reads it (by name in any order, unknown members skipped, `name` and
+# `traits` required, a missing or null `description` None; or the array `[name, description, traits]`), `name` a
+# string, `description` a string or null, `traits` as _bhv_jr_trait_map reads it. BHV_ERR_NONE with *out filled, its
+# texts new blocks; or an error's code with *out untouched and nothing kept.
+fn _bhv_jr_personality_profile(v, out: *BhvPersonalityProfile): i64 {
     var slots[24];
     var np[8];
     var nn[8];
@@ -825,47 +823,44 @@ fn bhv_personality_profile_from_json(text, len, out: *BhvPersonalityProfile): Re
     var tw[8];
     var nl[8];
     var dl[8];
-    var q = 0;
     var d = 0;
+    var has_desc = 0;
     store64(&dl, 0);
-    var e = _bhv_json_open(&doc, text, len);
-    if (e == BHV_ERR_NONE) {
-        var has_desc = 0;
-        if (_bhv_jr_struct_opt(_bhv_json_root(&doc), "name\0description\0traits\0", 3, &slots, 2) == 0) {
-            e = BHV_ERR_DESERIALIZE;
-        } elif (_bhv_jr_str(load64(&slots), &np, &nn) == 0) {
-            e = BHV_ERR_DESERIALIZE;
-        } else {
-            var dv = load64(&slots + 8);
-            if (dv != 0 && bayan_json_v_tag(dv) != JTAG_NULL) {
-                if (_bhv_jr_str(dv, &dp, &dn) == 0) {
-                    e = BHV_ERR_DESERIALIZE;
-                } else {
-                    has_desc = 1;
-                }
-            }
-            if (e == BHV_ERR_NONE && _bhv_jr_trait_map(load64(&slots + 16), &tw) == 0) { e = BHV_ERR_DESERIALIZE; }
-        }
-        # The texts live in the document until it closes: copy them first.
-        if (e == BHV_ERR_NONE) {
-            q = _bhv_own_text(load64(&np), load64(&nn), &nl);
-            if (q == 0) { e = BHV_ERR_OUT_OF_MEMORY; }
-        }
-        if (e == BHV_ERR_NONE && has_desc == 1) {
-            d = _bhv_own_text(load64(&dp), load64(&dn), &dl);
-            if (d == 0) {
-                _bhv_own_free(q);
-                e = BHV_ERR_OUT_OF_MEMORY;
-            }
+    if (_bhv_jr_struct_opt(v, "name\0description\0traits\0", 3, &slots, 2) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_str(load64(&slots), &np, &nn) == 0) { return BHV_ERR_DESERIALIZE; }
+    var dv = load64(&slots + 8);
+    if (dv != 0 && bayan_json_v_tag(dv) != JTAG_NULL) {
+        if (_bhv_jr_str(dv, &dp, &dn) == 0) { return BHV_ERR_DESERIALIZE; }
+        has_desc = 1;
+    }
+    if (_bhv_jr_trait_map(load64(&slots + 16), &tw) == 0) { return BHV_ERR_DESERIALIZE; }
+    # The texts live in the document until it closes: copied here.
+    var q = _bhv_own_text(load64(&np), load64(&nn), &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (has_desc == 1) {
+        d = _bhv_own_text(load64(&dp), load64(&dn), &dl);
+        if (d == 0) {
+            _bhv_own_free(q);
+            return BHV_ERR_OUT_OF_MEMORY;
         }
     }
-    _bhv_json_close(&doc);
-    if (e != BHV_ERR_NONE) { return Err(e); }
     out.name = q;
     out.name_len = load64(&nl);
     out.description = d;
     out.description_len = load64(&dl);
     out.traits = load64(&tw);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<PersonalityProfile>(text)`. Ok(0) with *out filled (written whole, never dropped
+# first: its texts are new blocks); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and
+# nothing kept.
+fn bhv_personality_profile_from_json(text, len, out: *BhvPersonalityProfile): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_personality_profile(_bhv_json_root(&doc), out); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
     return Ok(0);
 }
 
