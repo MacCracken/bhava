@@ -1,0 +1,710 @@
+# actr.cyr — 2.1.0's actr.rs (M6 part 3): Anderson's ACT-R activation (2007): a memory chunk is the easier to recall
+# the more often it was rehearsed, the younger it is and the later it was last touched, and chunks recalled together
+# link up (Hebb) and lend one another some of it. The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+#
+# All of it is an f64 island (ADR 012): its numbers are binary64 in both tiers, its logarithms and its exponential
+# correctly rounded (ADR 010). Times are the caller's own seconds.
+
+# Rust's ActivationEntry (actr.rs:21): a chunk's tag (UTF-8, the entry's own block), how often it was rehearsed (a
+# u32), when first and when last, and what its neighbours have lent it.
+struct BhvActivationEntry {
+    tag: i64;
+    tag_len: i64;
+    count: i64;
+    first_seen: f64;
+    last_seen: f64;
+    hebbian_boost: f64;
+}
+
+# Rust's HebbianLink (actr.rs:70): two chunks' tags (the link's own blocks) and how strongly they are linked, 0 to 1.
+struct BhvHebbianLink {
+    tag_a: i64;
+    tag_a_len: i64;
+    tag_b: i64;
+    tag_b_len: i64;
+    strength: f64;
+}
+
+# Rust's ActivationStore (actr.rs:85): the entries (BhvActivationEntry records), the links (BhvHebbianLink records),
+# how many entries it holds (a usize's word; ADR 009 row 39), four times as many links; the decay ACT-R calls d, and the
+# seconds in which a touch loses half of what it lends.
+struct BhvActivationStore {
+    entries: BhvArray;
+    links: BhvArray;
+    capacity: i64;
+    decay: f64;
+    recency_half_life: f64;
+}
+
+# The pair 2.1.0's `retrieve_above` gives, `(&ActivationEntry, f64)`: the address of a store's BhvActivationEntry, and
+# its activation.
+struct BhvActivatedEntry {
+    entry: i64;
+    activation: f64;
+}
+
+# ── ActivationEntry ──
+
+# Rust's `ActivationEntry { tag, count, first_seen, last_seen, hebbian_boost }` into *out, the tag the n bytes at tag
+# read lossily. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_activation_entry_new(out: *BhvActivationEntry, tag, n, count, first_seen: f64, last_seen: f64,
+    hebbian_boost: f64): i64 {
+    var nl[8];
+    var q = _bhv_own_text(tag, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    out.tag = q;
+    out.tag_len = load64(&nl);
+    out.count = count;
+    out.first_seen = first_seen;
+    out.last_seen = last_seen;
+    out.hebbian_boost = hebbian_boost;
+    return BHV_ERR_NONE;
+}
+
+# Gives back an entry's tag. Returns 0.
+fn bhv_activation_entry_drop(e: *BhvActivationEntry): i64 {
+    _bhv_own_free(e.tag);
+    e.tag = &_bhv_empty_text;
+    e.tag_len = 0;
+    return 0;
+}
+
+# Rust's derived `e.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_activation_entry_clone(out: *BhvActivationEntry, e: *BhvActivationEntry): i64 {
+    var a: f64 = e.first_seen;
+    var b: f64 = e.last_seen;
+    var h: f64 = e.hebbian_boost;
+    return bhv_activation_entry_new(out, e.tag, e.tag_len, e.count, a, b, h);
+}
+
+# Rust's `e.base_level(now, decay)` (actr.rs:41): `ln(n) - d ln(L)`, n the rehearsals and L the age in seconds, each at
+# least 1.
+#must_use
+fn bhv_activation_entry_base_level(e: *BhvActivationEntry, now: f64, decay: f64): f64 {
+    var one: f64 = 1.0;
+    var first: f64 = e.first_seen;
+    var age: f64 = _bhv64_max(now - first, one);
+    var n = e.count;
+    if (n < 1) { n = 1; }
+    var ln_n: f64 = _bhv64_cr_log(_bhv64_of_int(n));
+    var ln_age: f64 = _bhv64_cr_log(age);
+    return ln_n - decay * ln_age;
+}
+
+# Rust's `e.recency_bonus(now, half_life)` (actr.rs:52): 1 when it was last touched, half as much each half-life (at
+# least a second) later.
+#must_use
+fn bhv_activation_entry_recency_bonus(e: *BhvActivationEntry, now: f64, half_life: f64): f64 {
+    var zero: f64 = 0.0;
+    var one: f64 = 1.0;
+    var last: f64 = e.last_seen;
+    var elapsed: f64 = _bhv64_max(now - last, zero);
+    var per: f64 = _bhv64_max(half_life, one);
+    var lambda: f64 = BHV64_CORE_LN_2 / per;
+    var x: f64 = -lambda * elapsed;
+    return _bhv64_cr_exp(x);
+}
+
+# Rust's `e.activation(now, decay, recency_half_life)` (actr.rs:61): the base level, what the neighbours lent, and the
+# recency bonus.
+#must_use
+fn bhv_activation_entry_activation(e: *BhvActivationEntry, now: f64, decay: f64, recency_half_life: f64): f64 {
+    var base: f64 = bhv_activation_entry_base_level(e, now, decay);
+    var boost: f64 = e.hebbian_boost;
+    var recent: f64 = bhv_activation_entry_recency_bonus(e, now, recency_half_life);
+    return base + boost + recent;
+}
+
+# Rust's `serde_json::to_string(&e)`: `{"tag":…,"count":…,"first_seen":…,"last_seen":…,"hebbian_boost":…}`. Returns the
+# whole length.
+fn bhv_activation_entry_to_json(sb, e: *BhvActivationEntry): i64 {
+    var a: f64 = e.first_seen;
+    var b: f64 = e.last_seen;
+    var h: f64 = e.hebbian_boost;
+    var w = _bhv_sb_fit(sb, "{\"tag\":", 7);
+    w = w + _bhv_jw_str(sb, e.tag, e.tag_len);
+    w = w + _bhv_sb_fit(sb, ",\"count\":", 9);
+    w = w + _bhv_jw_u64(sb, e.count);
+    w = w + _bhv_sb_fit(sb, ",\"first_seen\":", 14);
+    w = w + _bhv64_jw_num(sb, a);
+    w = w + _bhv_sb_fit(sb, ",\"last_seen\":", 13);
+    w = w + _bhv64_jw_num(sb, b);
+    w = w + _bhv_sb_fit(sb, ",\"hebbian_boost\":", 17);
+    w = w + _bhv64_jw_num(sb, h);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An ActivationEntry node as serde's derive reads it, every field required, the count a u32. Into *out, with its own
+# tag: 1; 0 for a node serde refuses and -1 when the tag's block can't be had, *out untouched either way.
+fn _bhv_jr_activation_entry(doc, v, out: *BhvActivationEntry): i64 {
+    var slots: i64[5];
+    var tp[8];
+    var tn[8];
+    var cw[8];
+    var x: f64[3];
+    if (_bhv_jr_struct(v, "tag\0count\0first_seen\0last_seen\0hebbian_boost\0", 5, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(slots[0], &tp, &tn) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[1], 4294967295, &cw) == 0) { return 0; }
+    var k = 0;
+    while (k < 3) {
+        if (_bhv64_jr_num(doc, slots[2 + k], &x + k * 8) == 0) { return 0; }
+        k = k + 1;
+    }
+    var a: f64 = x[0];
+    var b: f64 = x[1];
+    var h: f64 = x[2];
+    if (bhv_activation_entry_new(out, load64(&tp), load64(&tn), load64(&cw), a, b, h) != BHV_ERR_NONE) {
+        return 0 - 1;
+    }
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<ActivationEntry>(text)`. Ok(0) with *out a new entry (drop it);
+# Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_activation_entry_from_json(text, len, out: *BhvActivationEntry): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_activation_entry(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── HebbianLink ──
+
+# Rust's `HebbianLink { tag_a, tag_b, strength }` into *out, the tags the an bytes at tag_a and the bn at tag_b read
+# lossily. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_hebbian_link_new(out: *BhvHebbianLink, tag_a, an, tag_b, bn, strength: f64): i64 {
+    var al[8];
+    var bl[8];
+    var a = _bhv_own_text(tag_a, an, &al);
+    if (a == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var b = _bhv_own_text(tag_b, bn, &bl);
+    if (b == 0) {
+        _bhv_own_free(a);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    out.tag_a = a;
+    out.tag_a_len = load64(&al);
+    out.tag_b = b;
+    out.tag_b_len = load64(&bl);
+    out.strength = strength;
+    return BHV_ERR_NONE;
+}
+
+# Gives back a link's tags. Returns 0.
+fn bhv_hebbian_link_drop(l: *BhvHebbianLink): i64 {
+    _bhv_own_free(l.tag_a);
+    _bhv_own_free(l.tag_b);
+    l.tag_a = &_bhv_empty_text;
+    l.tag_a_len = 0;
+    l.tag_b = &_bhv_empty_text;
+    l.tag_b_len = 0;
+    return 0;
+}
+
+# Rust's derived `l.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_hebbian_link_clone(out: *BhvHebbianLink, l: *BhvHebbianLink): i64 {
+    var w: f64 = l.strength;
+    return bhv_hebbian_link_new(out, l.tag_a, l.tag_a_len, l.tag_b, l.tag_b_len, w);
+}
+
+# Rust's `serde_json::to_string(&l)`: `{"tag_a":…,"tag_b":…,"strength":…}`. Returns the whole length.
+fn bhv_hebbian_link_to_json(sb, l: *BhvHebbianLink): i64 {
+    var x: f64 = l.strength;
+    var w = _bhv_sb_fit(sb, "{\"tag_a\":", 9);
+    w = w + _bhv_jw_str(sb, l.tag_a, l.tag_a_len);
+    w = w + _bhv_sb_fit(sb, ",\"tag_b\":", 9);
+    w = w + _bhv_jw_str(sb, l.tag_b, l.tag_b_len);
+    w = w + _bhv_sb_fit(sb, ",\"strength\":", 12);
+    w = w + _bhv64_jw_num(sb, x);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A HebbianLink node as serde's derive reads it, every field required. Into *out, with its own tags: 1; 0 for a node
+# serde refuses and -1 when a tag's block can't be had, *out untouched either way.
+fn _bhv_jr_hebbian_link(doc, v, out: *BhvHebbianLink): i64 {
+    var slots: i64[3];
+    var ap[8];
+    var an[8];
+    var bp[8];
+    var bn[8];
+    var x: f64[1];
+    if (_bhv_jr_struct(v, "tag_a\0tag_b\0strength\0", 3, &slots) == 0) { return 0; }
+    if (_bhv_jr_str(slots[0], &ap, &an) == 0) { return 0; }
+    if (_bhv_jr_str(slots[1], &bp, &bn) == 0) { return 0; }
+    if (_bhv64_jr_num(doc, slots[2], &x) == 0) { return 0; }
+    var w: f64 = x[0];
+    if (bhv_hebbian_link_new(out, load64(&ap), load64(&an), load64(&bp), load64(&bn), w) != BHV_ERR_NONE) {
+        return 0 - 1;
+    }
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<HebbianLink>(text)`. Ok(0) with *out a new link (drop it); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_hebbian_link_from_json(text, len, out: *BhvHebbianLink): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_hebbian_link(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── ActivationStore ──
+
+# Rust's `ActivationStore::new(capacity)` (actr.rs:125): empty, holding at most `capacity.max(1)` entries, a decay of
+# 0.5 and a half-life of five minutes. Allocates nothing. Returns 0.
+fn bhv_activation_store_new(out: *BhvActivationStore, capacity): i64 {
+    var c = capacity;
+    if (c == 0) { c = 1; }
+    _bhv_arr_init(_bhv_activation_store_entries_at(out), sizeof(BhvActivationEntry));
+    _bhv_arr_init(_bhv_activation_store_links_at(out), sizeof(BhvHebbianLink));
+    out.capacity = c;
+    out.decay = 0.5;
+    out.recency_half_life = 300.0;
+    return 0;
+}
+
+# Rust's `s.len()` (actr.rs:292).
+#must_use
+fn bhv_activation_store_len(s: *BhvActivationStore): i64 {
+    var a: *BhvArray = _bhv_activation_store_entries_at(s);
+    return a.len;
+}
+
+# Rust's `s.is_empty()` (actr.rs:298). 1 or 0.
+#must_use
+fn bhv_activation_store_is_empty(s: *BhvActivationStore): i64 {
+    if (bhv_activation_store_len(s) == 0) { return 1; }
+    return 0;
+}
+
+# Rust's `s.link_count()` (actr.rs:304).
+#must_use
+fn bhv_activation_store_link_count(s: *BhvActivationStore): i64 {
+    var a: *BhvArray = _bhv_activation_store_links_at(s);
+    return a.len;
+}
+
+# Entry i of the store (0 ≤ i < len; not checked). The entries are private in Rust; this reads them for the module and
+# the suites. Valid until the next call that changes the store.
+#must_use
+fn _bhv_actr_entry(s: *BhvActivationStore, i): *BhvActivationEntry {
+    var a: *BhvArray = _bhv_activation_store_entries_at(s);
+    return _bhv_activation_entry_at(a.data, i);
+}
+
+# Link i of the store (0 ≤ i < link_count; not checked), as _bhv_actr_entry.
+#must_use
+fn _bhv_actr_link(s: *BhvActivationStore, i): *BhvHebbianLink {
+    var a: *BhvArray = _bhv_activation_store_links_at(s);
+    return _bhv_hebbian_link_at(a.data, i);
+}
+
+# Gives back every entry and link and leaves the store empty, its capacity and settings kept. Returns 0.
+fn bhv_activation_store_drop(s: *BhvActivationStore): i64 {
+    var k = 0;
+    while (k < bhv_activation_store_len(s)) {
+        bhv_activation_entry_drop(_bhv_actr_entry(s, k));
+        k = k + 1;
+    }
+    k = 0;
+    while (k < bhv_activation_store_link_count(s)) {
+        bhv_hebbian_link_drop(_bhv_actr_link(s, k));
+        k = k + 1;
+    }
+    _bhv_arr_drop(_bhv_activation_store_entries_at(s));
+    _bhv_arr_drop(_bhv_activation_store_links_at(s));
+    return 0;
+}
+
+# Rust's derived `s.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_activation_store_clone(out: *BhvActivationStore, s: *BhvActivationStore): i64 {
+    var c: BhvActivationStore;
+    var d: f64 = s.decay;
+    var h: f64 = s.recency_half_life;
+    bhv_activation_store_new(&c, s.capacity);
+    c.decay = d;
+    c.recency_half_life = h;
+    var ea: *BhvArray = _bhv_activation_store_entries_at(&c);
+    var la: *BhvArray = _bhv_activation_store_links_at(&c);
+    var n = bhv_activation_store_len(s);
+    var m = bhv_activation_store_link_count(s);
+    var e = _bhv_arr_reserve(ea, n);
+    if (e == BHV_ERR_NONE) { e = _bhv_arr_reserve(la, m); }
+    while (e == BHV_ERR_NONE && ea.len < n) {
+        e = bhv_activation_entry_clone(_bhv_activation_entry_at(ea.data, ea.len), _bhv_actr_entry(s, ea.len));
+        if (e == BHV_ERR_NONE) { ea.len = ea.len + 1; }
+    }
+    while (e == BHV_ERR_NONE && la.len < m) {
+        e = bhv_hebbian_link_clone(_bhv_hebbian_link_at(la.data, la.len), _bhv_actr_link(s, la.len));
+        if (e == BHV_ERR_NONE) { la.len = la.len + 1; }
+    }
+    if (e != BHV_ERR_NONE) {
+        bhv_activation_store_drop(&c);
+        return e;
+    }
+    _bhv_copy_words(out, &c, sizeof(BhvActivationStore));
+    return BHV_ERR_NONE;
+}
+
+# The index of the entry whose tag is the len bytes at tag read lossily, the first if several (a document's), or -1.
+#must_use
+fn _bhv_actr_find(s: *BhvActivationStore, tag, len): i64 {
+    var valid = _bhv_utf8_ok(tag, len);
+    var n = bhv_activation_store_len(s);
+    var k = 0;
+    while (k < n) {
+        var e: *BhvActivationEntry = _bhv_actr_entry(s, k);
+        if (_bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# `e.activation(now, self.decay, self.recency_half_life)`, entry i's.
+#must_use
+fn _bhv_actr_activation(s: *BhvActivationStore, i, now: f64): f64 {
+    var d: f64 = s.decay;
+    var h: f64 = s.recency_half_life;
+    return bhv_activation_entry_activation(_bhv_actr_entry(s, i), now, d, h);
+}
+
+# Rust's private `s.evict_lowest(now)` (actr.rs:310) on a store with an entry: the one of the least activation goes, as
+# `evict_min` chooses it (types.rs:252: a NaN counts as infinite, the first of equals), the last entry into its place;
+# and every link with its tag, the others kept in order. Returns 0.
+fn _bhv_actr_evict(s: *BhvActivationStore, now: f64): i64 {
+    var a: *BhvArray = _bhv_activation_store_entries_at(s);
+    var la: *BhvArray = _bhv_activation_store_links_at(s);
+    var at = 0;
+    var least: f64 = BHV64_CORE_INFINITY;
+    var k = 0;
+    while (k < a.len) {
+        var x: f64 = _bhv_actr_activation(s, k, now);
+        if (_bhv64_is_nan(x) == 1) { x = BHV64_CORE_INFINITY; }
+        if (k == 0 || x < least) {
+            at = k;
+            least = x;
+        }
+        k = k + 1;
+    }
+    var gone: *BhvActivationEntry = _bhv_actr_entry(s, at);
+    var w = 0;
+    k = 0;
+    while (k < la.len) {
+        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        var ta = _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_a, l.tag_a_len);
+        if (ta + _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_b, l.tag_b_len) > 0) {
+            bhv_hebbian_link_drop(l);
+        } else {
+            if (w != k) { _bhv_copy_bytes(_bhv_actr_link(s, w), l, la.stride); }
+            w = w + 1;
+        }
+        k = k + 1;
+    }
+    la.len = w;
+    bhv_activation_entry_drop(gone);
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_actr_entry(s, a.len - 1), a.stride); }
+    a.len = a.len - 1;
+    return 0;
+}
+
+# Rust's `s.rehearse(tag, now)` (actr.rs:140): the entry whose tag is the len bytes at tag (read lossily) counts one
+# more (a u32, held at its most) and was last touched now; a new tag gets an entry, a full store first losing its
+# least active entry and that one's links. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the store unchanged.
+fn bhv_activation_store_rehearse(s: *BhvActivationStore, tag, len, now: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("rehearse", 8);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var at = _bhv_actr_find(s, tag, len);
+    if (at >= 0) {
+        var ex: *BhvActivationEntry = _bhv_actr_entry(s, at);
+        if (ex.count < 4294967295) { ex.count = ex.count + 1; }
+        ex.last_seen = now;
+        return BHV_ERR_NONE;
+    }
+    var a: *BhvArray = _bhv_activation_store_entries_at(s);
+    var zero: f64 = 0.0;
+    var ne: BhvActivationEntry;
+    if (bhv_activation_entry_new(&ne, tag, len, 1, now, now, zero) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (_bhv_usize_reached(a.len, s.capacity) == 1 && a.len > 0) {
+        _bhv_actr_evict(s, now);
+    } elif (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
+        bhv_activation_entry_drop(&ne);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    _bhv_copy_bytes(_bhv_actr_entry(s, a.len), &ne, a.stride);
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# `capacity.saturating_mul(4)` (actr.rs:111, :196) as a usize's word: 2^64 - 1 for a capacity of 2^62 or more.
+#must_use
+fn _bhv_actr_max_links(capacity): i64 {
+    if ((capacity >> 62) != 0) { return 0 - 1; }
+    return capacity << 2;
+}
+
+# The index of the link between two tags, either way round, or -1. av and bv: each tag's _bhv_utf8_ok.
+#must_use
+fn _bhv_actr_find_link(s: *BhvActivationStore, a, an, av, b, bn, bv): i64 {
+    var n = bhv_activation_store_link_count(s);
+    var k = 0;
+    while (k < n) {
+        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        if (_bhv_own_match(a, an, av, l.tag_a, l.tag_a_len) == 1) {
+            if (_bhv_own_match(b, bn, bv, l.tag_b, l.tag_b_len) == 1) { return k; }
+        }
+        if (_bhv_own_match(a, an, av, l.tag_b, l.tag_b_len) == 1) {
+            if (_bhv_own_match(b, bn, bv, l.tag_a, l.tag_a_len) == 1) { return k; }
+        }
+        k = k + 1;
+    }
+    return 0 - 1;
+}
+
+# Rust's `s.strengthen_link(tag_a, tag_b, delta)` (actr.rs:171): the link between the two, either way round, comes
+# closer to 1 by delta (clamped to [0, 1], a NaN 0) of what it lacks; a new pair gets one as strong as delta, a
+# store with four links for each entry it may hold first losing its weakest, the first of equals. A tag is not linked
+# with itself. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the store unchanged.
+fn bhv_activation_store_strengthen_link(s: *BhvActivationStore, tag_a, an, tag_b, bn, delta: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("strengthen_link", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var av = _bhv_utf8_ok(tag_a, an);
+    var bv = _bhv_utf8_ok(tag_b, bn);
+    var same = _bhv_own_same(tag_a, an, av, tag_b, bn, bv);
+    if (same == 1) { return BHV_ERR_NONE; }
+    if (same < 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var zero: f64 = 0.0;
+    var one: f64 = 1.0;
+    var d: f64 = _bhv64_clamp_or(delta, zero, one, zero);
+    var at = _bhv_actr_find_link(s, tag_a, an, av, tag_b, bn, bv);
+    if (at >= 0) {
+        var ex: *BhvHebbianLink = _bhv_actr_link(s, at);
+        var w: f64 = ex.strength;
+        ex.strength = _bhv64_min(w + d * (one - w), one);
+        return BHV_ERR_NONE;
+    }
+    var a: *BhvArray = _bhv_activation_store_links_at(s);
+    var nl: BhvHebbianLink;
+    if (bhv_hebbian_link_new(&nl, tag_a, an, tag_b, bn, d) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (_bhv_usize_reached(a.len, _bhv_actr_max_links(s.capacity)) == 1 && a.len > 0) {
+        var weak = 0;
+        var k = 1;
+        while (k < a.len) {
+            var lw: *BhvHebbianLink = _bhv_actr_link(s, weak);
+            var lk: *BhvHebbianLink = _bhv_actr_link(s, k);
+            var sw: f64 = lw.strength;
+            var sk: f64 = lk.strength;
+            if (sw > sk) { weak = k; }
+            k = k + 1;
+        }
+        var gone: *BhvHebbianLink = _bhv_actr_link(s, weak);
+        bhv_hebbian_link_drop(gone);
+        if (weak != a.len - 1) { _bhv_copy_bytes(gone, _bhv_actr_link(s, a.len - 1), a.stride); }
+        a.len = a.len - 1;
+    } elif (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
+        bhv_hebbian_link_drop(&nl);
+        return BHV_ERR_OUT_OF_MEMORY;
+    }
+    _bhv_copy_bytes(_bhv_actr_link(s, a.len), &nl, a.stride);
+    a.len = a.len + 1;
+    return BHV_ERR_NONE;
+}
+
+# Rust's `s.retrieve(tag, now)` (actr.rs:221): the activation of the entry with that tag into *out: 1; 0 (None), *out
+# untouched, when there is none.
+fn bhv_activation_store_retrieve(s: *BhvActivationStore, tag, len, now: f64, out: *f64): i64 {
+    var at = _bhv_actr_find(s, tag, len);
+    if (at < 0) { return 0; }
+    var x: f64 = _bhv_actr_activation(s, at, now);
+    out[0] = x;
+    return 1;
+}
+
+# Rust's `s.retrieve_above(threshold, now)` (actr.rs:231): the entries whose activation is at least threshold into out
+# (room for as many as the store holds), the most active first and equal ones in their order, each valid until the
+# store changes. Ok(their number); Err(BHV_ERR_OUT_OF_MEMORY) when the sort's scratch can't be had.
+fn bhv_activation_store_retrieve_above(s: *BhvActivationStore, threshold: f64, now: f64,
+    out: *BhvActivatedEntry): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("retrieve_above", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = bhv_activation_store_len(s);
+    if (n == 0) { return Ok(0); }
+    var buf, slot = _bhv_scratch_take(n * 16);
+    if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var idx: *i64 = _bhv_sort_idx_at(buf);
+    var keys: *f64 = _bhv_sort_keys_at(buf + n * 8);
+    var kept = 0;
+    var k = 0;
+    while (k < n) {
+        var x: f64 = _bhv_actr_activation(s, k, now);
+        if (x >= threshold) {
+            keys[k] = x;
+            idx[kept] = k;
+            kept = kept + 1;
+        }
+        k = k + 1;
+    }
+    var e = _bhv_sort_stable(idx, kept, keys, 1);
+    k = 0;
+    while (e == BHV_ERR_NONE && k < kept) {
+        var r: *BhvActivatedEntry = _bhv_activated_entry_at(out, k);
+        var y: f64 = keys[idx[k]];
+        r.entry = _bhv_actr_entry(s, idx[k]);
+        r.activation = y;
+        k = k + 1;
+    }
+    _bhv_scratch_give(buf, slot);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(kept);
+}
+
+# Rust's `s.spread_activation(source, now)` (actr.rs:252): each chunk linked with source is lent a tenth of source's
+# activation times the link's strength, what it has been lent held in [0, 5]. A source that is not there, or whose
+# activation is not above 0 and finite, lends nothing. Returns 0.
+fn bhv_activation_store_spread_activation(s: *BhvActivationStore, source, len, now: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("spread_activation", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f64 = 0.0;
+    var five: f64 = 5.0;
+    var at = _bhv_actr_find(s, source, len);
+    if (at < 0) { return 0; }
+    var x: f64 = _bhv_actr_activation(s, at, now);
+    var lent: f64 = _bhv64_max(x, zero);
+    if (lent <= zero || _bhv64_is_finite(lent) == 0) { return 0; }
+    var valid = _bhv_utf8_ok(source, len);
+    var n = bhv_activation_store_link_count(s);
+    var k = 0;
+    while (k < n) {
+        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        var to = 0 - 1;
+        if (_bhv_own_match(source, len, valid, l.tag_a, l.tag_a_len) == 1) {
+            to = _bhv_actr_find(s, l.tag_b, l.tag_b_len);
+        } elif (_bhv_own_match(source, len, valid, l.tag_b, l.tag_b_len) == 1) {
+            to = _bhv_actr_find(s, l.tag_a, l.tag_a_len);
+        }
+        var w: f64 = l.strength;
+        var boost: f64 = lent * w * 0.1;
+        if (to >= 0 && _bhv64_is_finite(boost) == 1) {
+            var e: *BhvActivationEntry = _bhv_actr_entry(s, to);
+            var h: f64 = e.hebbian_boost;
+            e.hebbian_boost = _bhv64_clamp(h + boost, zero, five);
+        }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"entries":[…],"links":[…],"capacity":…,"decay":…,"recency_half_life":…}`.
+# Returns the whole length.
+fn bhv_activation_store_to_json(sb, s: *BhvActivationStore): i64 {
+    var d: f64 = s.decay;
+    var h: f64 = s.recency_half_life;
+    var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
+    var k = 0;
+    while (k < bhv_activation_store_len(s)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_activation_entry_to_json(sb, _bhv_actr_entry(s, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"links\":[", 11);
+    k = 0;
+    while (k < bhv_activation_store_link_count(s)) {
+        if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
+        w = w + bhv_hebbian_link_to_json(sb, _bhv_actr_link(s, k));
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
+    w = w + _bhv_jw_u64(sb, s.capacity);
+    w = w + _bhv_sb_fit(sb, ",\"decay\":", 9);
+    w = w + _bhv64_jw_num(sb, d);
+    w = w + _bhv_sb_fit(sb, ",\"recency_half_life\":", 21);
+    w = w + _bhv64_jw_num(sb, h);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# An ActivationStore node as serde reads it (`serde(from = "ActivationStoreRaw")`, actr.rs:105) into *s, empty until
+# now: every field required, every entry and link read, then a capacity of at least 1, the entries past it and the links
+# past four times it left out. BHV_ERR_NONE, or an error's code with *s part filled, the caller's to drop.
+fn _bhv_jr_activation_store(doc, v, s: *BhvActivationStore): i64 {
+    var slots: i64[5];
+    var cw[8];
+    var x: f64[2];
+    if (_bhv_jr_struct(v, "entries\0links\0capacity\0decay\0recency_half_life\0", 5, &slots) == 0) {
+        return BHV_ERR_DESERIALIZE;
+    }
+    var es = slots[0];
+    var ls = slots[1];
+    var n = _bhv_jr_len(es);
+    var m = _bhv_jr_len(ls);
+    if (n < 0 || m < 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_uint(slots[2], 0 - 1, &cw) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv64_jr_num(doc, slots[3], &x) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv64_jr_num(doc, slots[4], &x + 8) == 0) { return BHV_ERR_DESERIALIZE; }
+    bhv_activation_store_new(s, load64(&cw));
+    s.decay = x[0];
+    s.recency_half_life = x[1];
+    var keep = n;
+    var keep_l = m;
+    if (_bhv_usize_reached(n, s.capacity) == 1) { keep = s.capacity; }
+    if (_bhv_usize_reached(m, _bhv_actr_max_links(s.capacity)) == 1) { keep_l = _bhv_actr_max_links(s.capacity); }
+    var ea: *BhvArray = _bhv_activation_store_entries_at(s);
+    var la: *BhvArray = _bhv_activation_store_links_at(s);
+    if (_bhv_arr_reserve(ea, keep) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (_bhv_arr_reserve(la, keep_l) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    # Each is read into a record of its own: serde reads them all before `From` leaves any out.
+    var k = 0;
+    while (k < n) {
+        var te: BhvActivationEntry;
+        var r = _bhv_jr_activation_entry(doc, bayan_json_v_arr_get(es, k), &te);
+        if (r != 1) { return _bhv_jr_code(r); }
+        if (k < keep) {
+            _bhv_copy_bytes(_bhv_actr_entry(s, k), &te, ea.stride);
+            ea.len = k + 1;
+        } else {
+            bhv_activation_entry_drop(&te);
+        }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < m) {
+        var tl: BhvHebbianLink;
+        var q = _bhv_jr_hebbian_link(doc, bayan_json_v_arr_get(ls, k), &tl);
+        if (q != 1) { return _bhv_jr_code(q); }
+        if (k < keep_l) {
+            _bhv_copy_bytes(_bhv_actr_link(s, k), &tl, la.stride);
+            la.len = k + 1;
+        } else {
+            bhv_hebbian_link_drop(&tl);
+        }
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<ActivationStore>(text)`. Ok(0) with *out a new store (written whole, never dropped
+# first); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_activation_store_from_json(text, len, out: *BhvActivationStore): Result {
+    var doc[_BHV_JSON_DOC];
+    var s: BhvActivationStore;
+    bhv_activation_store_new(&s, 1);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_activation_store(&doc, _bhv_json_root(&doc), &s); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_activation_store_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_words(out, &s, sizeof(BhvActivationStore));
+    return Ok(0);
+}

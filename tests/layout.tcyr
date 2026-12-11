@@ -64,6 +64,8 @@ include "src/flow_shared.cyr"
 include "src/flow.cyr"
 include "src/salience_shared.cyr"
 include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1599,6 +1601,122 @@ fn main(): i64 {
     assert_eq(_bhv_total_key(r73_3), _bhv_total_key(v73_3),
       "BhvSalientMemory.score.importance through the helper");
     assert_eq(_bhv_salient_memory_at(m73, 3), m73 + 3 * sizeof(BhvSalientMemory), "BhvSalientMemory record 3");
+    # BhvActivationEntry
+    assert_eq(sizeof(BhvActivationEntry), 48, "sizeof(BhvActivationEntry)");
+    var m74 = alloc(sizeof(BhvActivationEntry) + 8);
+    var p74: *BhvActivationEntry = _bhv_activation_entry_at(m74, 0);
+    p74.tag = 91;
+    p74.tag_len = 92;
+    p74.count = 93;
+    var v74_4: f64 = 4.5;
+    p74.first_seen = v74_4;
+    var v74_5: f64 = 5.5;
+    p74.last_seen = v74_5;
+    var v74_6: f64 = 6.5;
+    p74.hebbian_boost = v74_6;
+    assert_eq(_bhv_activation_entry_at(m74, 3), m74 + 3 * sizeof(BhvActivationEntry),
+      "BhvActivationEntry record 3");
+    # BhvHebbianLink
+    assert_eq(sizeof(BhvHebbianLink), 40, "sizeof(BhvHebbianLink)");
+    var m75 = alloc(sizeof(BhvHebbianLink) + 8);
+    var p75: *BhvHebbianLink = _bhv_hebbian_link_at(m75, 0);
+    p75.tag_a = 91;
+    p75.tag_a_len = 92;
+    p75.tag_b = 93;
+    p75.tag_b_len = 94;
+    var v75_5: f64 = 5.5;
+    p75.strength = v75_5;
+    assert_eq(_bhv_hebbian_link_at(m75, 3), m75 + 3 * sizeof(BhvHebbianLink), "BhvHebbianLink record 3");
+    # BhvActivationStore
+    assert_eq(sizeof(BhvActivationStore), 24 + 2 * sizeof(BhvArray), "sizeof(BhvActivationStore)");
+    var m76 = alloc(sizeof(BhvActivationStore) + 8);
+    var p76: *BhvActivationStore = _bhv_activation_store_at(m76, 0);
+    p76.entries.data = 91;
+    p76.entries.len = 92;
+    p76.entries.cap = 93;
+    p76.entries.stride = 94;
+    p76.links.data = 95;
+    p76.links.len = 96;
+    p76.links.cap = 97;
+    p76.links.stride = 98;
+    p76.capacity = 99;
+    var v76_10: f64 = 10.5;
+    p76.decay = v76_10;
+    var v76_11: f64 = 11.5;
+    p76.recency_half_life = v76_11;
+    var q76_entries: *BhvArray = _bhv_activation_store_entries_at(m76);
+    assert_eq(q76_entries.data, 91, "BhvActivationStore.entries.data through the helper");
+    assert_eq(q76_entries.len, 92, "BhvActivationStore.entries.len through the helper");
+    assert_eq(q76_entries.cap, 93, "BhvActivationStore.entries.cap through the helper");
+    assert_eq(q76_entries.stride, 94, "BhvActivationStore.entries.stride through the helper");
+    var q76_links: *BhvArray = _bhv_activation_store_links_at(m76);
+    assert_eq(q76_links.data, 95, "BhvActivationStore.links.data through the helper");
+    assert_eq(q76_links.len, 96, "BhvActivationStore.links.len through the helper");
+    assert_eq(q76_links.cap, 97, "BhvActivationStore.links.cap through the helper");
+    assert_eq(q76_links.stride, 98, "BhvActivationStore.links.stride through the helper");
+    assert_eq(_bhv_activation_store_at(m76, 3), m76 + 3 * sizeof(BhvActivationStore),
+      "BhvActivationStore record 3");
+    # BhvActivatedEntry
+    assert_eq(sizeof(BhvActivatedEntry), 16, "sizeof(BhvActivatedEntry)");
+    var m77 = alloc(sizeof(BhvActivatedEntry) + 8);
+    var p77: *BhvActivatedEntry = _bhv_activated_entry_at(m77, 0);
+    p77.entry = 91;
+    var v77_2: f64 = 2.5;
+    p77.activation = v77_2;
+    assert_eq(_bhv_activated_entry_at(m77, 3), m77 + 3 * sizeof(BhvActivatedEntry), "BhvActivatedEntry record 3");
+    # BhvPreferenceEntry
+    assert_eq(sizeof(BhvPreferenceEntry), 24 + sizeof(BhvTime) + sizeof(f32), "sizeof(BhvPreferenceEntry)");
+    var m78 = alloc(sizeof(BhvPreferenceEntry) + 8);
+    var p78: *BhvPreferenceEntry = _bhv_preference_entry_at(m78, 0);
+    p78.tag = 91;
+    p78.tag_len = 92;
+    p78.exposure_count = 93;
+    p78.last_exposure.secs = 94;
+    p78.last_exposure.nanos = 95;
+    var v78_6: f32 = f32_from(6.5);
+    p78.valence = v78_6;
+    var q78_last_exposure: *BhvTime = _bhv_preference_entry_last_exposure_at(m78);
+    assert_eq(q78_last_exposure.secs, 94, "BhvPreferenceEntry.last_exposure.secs through the helper");
+    assert_eq(q78_last_exposure.nanos, 95, "BhvPreferenceEntry.last_exposure.nanos through the helper");
+    assert_eq(_bhv_preference_entry_at(m78, 3), m78 + 3 * sizeof(BhvPreferenceEntry),
+      "BhvPreferenceEntry record 3");
+    # BhvPreferenceBias
+    assert_eq(sizeof(BhvPreferenceBias), 2 * sizeof(f32), "sizeof(BhvPreferenceBias)");
+    var m79 = alloc(sizeof(BhvPreferenceBias) + 8);
+    var p79: *BhvPreferenceBias = _bhv_preference_bias_at(m79, 0);
+    var v79_1: f32 = f32_from(1.5);
+    p79.positive_gain = v79_1;
+    var v79_2: f32 = f32_from(2.5);
+    p79.negative_gain = v79_2;
+    assert_eq(_bhv_preference_bias_at(m79, 3), m79 + 3 * sizeof(BhvPreferenceBias), "BhvPreferenceBias record 3");
+    # BhvPreferenceStore
+    assert_eq(sizeof(BhvPreferenceStore), 8 + sizeof(BhvArray) + sizeof(BhvPreferenceBias),
+      "sizeof(BhvPreferenceStore)");
+    var m80 = alloc(sizeof(BhvPreferenceStore) + 8);
+    var p80: *BhvPreferenceStore = _bhv_preference_store_at(m80, 0);
+    p80.entries.data = 91;
+    p80.entries.len = 92;
+    p80.entries.cap = 93;
+    p80.entries.stride = 94;
+    p80.capacity = 95;
+    var v80_6: f32 = f32_from(6.5);
+    p80.bias.positive_gain = v80_6;
+    var v80_7: f32 = f32_from(7.5);
+    p80.bias.negative_gain = v80_7;
+    var q80_entries: *BhvArray = _bhv_preference_store_entries_at(m80);
+    assert_eq(q80_entries.data, 91, "BhvPreferenceStore.entries.data through the helper");
+    assert_eq(q80_entries.len, 92, "BhvPreferenceStore.entries.len through the helper");
+    assert_eq(q80_entries.cap, 93, "BhvPreferenceStore.entries.cap through the helper");
+    assert_eq(q80_entries.stride, 94, "BhvPreferenceStore.entries.stride through the helper");
+    var q80_bias: *BhvPreferenceBias = _bhv_preference_store_bias_at(m80);
+    var r80_6: f32 = q80_bias.positive_gain;
+    assert_eq(_bhv_total_key(r80_6), _bhv_total_key(v80_6),
+      "BhvPreferenceStore.bias.positive_gain through the helper");
+    var r80_7: f32 = q80_bias.negative_gain;
+    assert_eq(_bhv_total_key(r80_7), _bhv_total_key(v80_7),
+      "BhvPreferenceStore.bias.negative_gain through the helper");
+    assert_eq(_bhv_preference_store_at(m80, 3), m80 + 3 * sizeof(BhvPreferenceStore),
+      "BhvPreferenceStore record 3");
     return assert_summary();
 }
 

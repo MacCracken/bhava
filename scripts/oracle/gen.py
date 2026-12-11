@@ -8086,6 +8086,456 @@ def salience_rows():
     return m
 
 
+# ── actr (M6 part 3) ──
+
+LN_2 = 0.6931471805599453           # f64::consts::LN_2 (constants.cyr has it from the spec)
+ACTR_FIELDS = ["entries", "links", "capacity", "decay", "recency_half_life"]
+
+
+def actr_levels(e, now, decay, half):
+    """`base_level`, `recency_bonus` and `activation` (actr.rs:41, :52, :61) of an entry (tag, count, first, last,
+    boost): two correctly rounded logarithms and an exponential, at binary64."""
+    age = rmax(now - e[2], 1.0)
+    base = T64.log(float(max(e[1], 1))) - decay * T64.log(age)
+    lam = LN_2 / rmax(half, 1.0)
+    rec = T64.exp(-lam * rmax(now - e[3], 0.0))
+    return base, rec, base + e[4] + rec
+
+
+class ActrStore:
+    """ActivationStore (actr.rs:85): entries [tag, count, first, last, boost], links [a, b, strength]."""
+
+    def __init__(self, cap, decay=0.5, half=300.0):
+        self.entries, self.links, self.cap, self.decay, self.half = [], [], max(cap, 1), decay, half
+
+    def activation(self, e, now):
+        return actr_levels(e, now, self.decay, self.half)[2]
+
+    def find(self, tag):
+        return next((e for e in self.entries if e[0] == tag), None)
+
+    def rehearse(self, tag, now):
+        e = self.find(tag)
+        if e is not None:
+            e[1], e[3] = min(e[1] + 1, 0xFFFFFFFF), now
+            return
+        if len(self.entries) >= self.cap:
+            at = 0
+            for i, x in enumerate(self.entries):
+                s = self.activation(x, now)
+                s = INF if s != s else s
+                if i == 0 or s < least:
+                    at, least = i, s
+            gone = self.entries[at][0]
+            self.entries[at] = self.entries[-1]
+            self.entries.pop()
+            self.links = [x for x in self.links if gone not in x[:2]]
+        self.entries.append([tag, 1, now, now, 0.0])
+
+    def strengthen(self, a, b, d):
+        if a == b:
+            return
+        d = 0.0 if d != d else rclamp(d, 0.0, 1.0)
+        for x in self.links:
+            if (x[0] == a and x[1] == b) or (x[0] == b and x[1] == a):
+                x[2] = rmin(x[2] + d * (1.0 - x[2]), 1.0)
+                return
+        if len(self.links) >= min(self.cap * 4, U64 - 1):
+            at = 0
+            for i, x in enumerate(self.links):
+                if self.links[at][2] > x[2]:
+                    at = i
+            self.links[at] = self.links[-1]
+            self.links.pop()
+        self.links.append([a, b, rmin(d, 1.0)])
+
+    def spread(self, tag, now):
+        e = self.find(tag)
+        if e is None:
+            return
+        s = rmax(self.activation(e, now), 0.0)
+        if s <= 0.0 or not math.isfinite(s):
+            return
+        for a, b, w in self.links:
+            to = b if a == tag else a if b == tag else None
+            boost = s * w * 0.1
+            x = self.find(to) if to is not None and math.isfinite(boost) else None
+            if x is not None:
+                x[4] = rclamp(x[4] + boost, 0.0, 5.0)
+
+
+def actr_entry_json(e):
+    f = [json_ref.f64_text(T64.bits(x)) for x in e[2:]]
+    return (f'{{"tag":{json_ref.serde_string(e[0])},"count":{e[1]},"first_seen":{f[0]},"last_seen":{f[1]},'
+            f'"hebbian_boost":{f[2]}}}')
+
+
+def actr_link_json(x):
+    return (f'{{"tag_a":{json_ref.serde_string(x[0])},"tag_b":{json_ref.serde_string(x[1])},'
+            f'"strength":{json_ref.f64_text(T64.bits(x[2]))}}}')
+
+
+def actr_json(s):
+    return ('{"entries":[' + ",".join(map(actr_entry_json, s.entries)) + '],"links":['
+            + ",".join(map(actr_link_json, s.links)) + f'],"capacity":{s.cap},"decay":'
+            + json_ref.f64_text(T64.bits(s.decay)) + ',"recency_half_life":' + json_ref.f64_text(T64.bits(s.half)) + "}")
+
+
+def json_f64(x):
+    """A parsed value as serde reads it into an `f64`."""
+    if not (isinstance(x, tuple) and x[0] == "num"):
+        raise JsonRefused("no number")
+    return g.from_bits(nearest_bits(x[1], 64))
+
+
+def json_text(x):
+    if not isinstance(x, str):
+        raise JsonRefused("no string")
+    return x
+
+
+def json_list(x):
+    if not isinstance(x, list):
+        raise JsonRefused("no array")
+    return x
+
+
+def json_actr_entry(v):
+    q = json_struct_value(v, ["tag", "count", "first_seen", "last_seen", "hebbian_boost"])
+    return [json_text(q[0]), json_u32(q[1])] + [json_f64(x) for x in q[2:]]
+
+
+def json_actr_link(v):
+    q = json_struct_value(v, ["tag_a", "tag_b", "strength"])
+    return [json_text(q[0]), json_text(q[1]), json_f64(q[2])]
+
+
+def json_actr(d):
+    """`serde(from = "ActivationStoreRaw")` (actr.rs:85, :106): the capacity at least 1, the entries past it and the
+    links past four times it left out."""
+    q = json_struct_value(json_doc(d), ACTR_FIELDS)
+    es, ls = [json_actr_entry(x) for x in json_list(q[0])], [json_actr_link(x) for x in json_list(q[1])]
+    s = ActrStore(json_usize(q[2]), json_f64(q[3]), json_f64(q[4]))
+    s.entries, s.links = es[:s.cap], ls[:min(s.cap * 4, U64 - 1)]
+    return s
+
+
+def actr_rows():
+    """tests/golden/actr.tsv. An entry's tokens: its tag, its count `i:`, its first and last times and its boost `f:`; a
+    link's: its two tags and its strength. Class C (correctly rounded logarithms and an exponential, 0 ulp): an entry's
+    `levels` over numbers of every kind; after a session, every entry's `activations` at a time and its `boosts`. Class
+    A: `session`, what a run of rehearsals, links and spreading leaves, evictions and all (the store's capacity, decay
+    and half-life, how many entries and links it starts with and each, then (0, tag, time), (1, tag, tag, delta) and
+    (2, tag, time) steps); `retrieve_above`, the indices; the JSON of all three types both ways."""
+    m = g.Module("actr")
+    rng = Rng(SEED + 4200)
+    lossy = text_ref.from_utf8_lossy
+    xs = list(T64.specials()) + [300.0, 1e-9, 1e9, 4.0, 0.1]
+    tags = [b"a", b"b", b"c", b"home", b"", "é".encode(), b"x\xffy", b"\xff", b"\xc0", b"item_7"]
+
+    def vt(v):
+        return [T64.tok(x) for x in v]
+
+    def num(lo, hi, p=0.08):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else rng.uniform(lo, hi)
+    for n in range(900):
+        e = ["t", [0, 1, 2, 10, 0xFFFFFFFF][n % 5] if n % 3 == 0 else rng.int(1, 400)]
+        e += [num(0, 1000, 0.1), num(0, 1000, 0.1), num(0, 5, 0.1)]
+        now = num(0, 4000, 0.1) if n % 4 else e[2 + n % 8 // 4]
+        dc, hl = (0.5, 300.0) if n % 2 else (num(0, 1.2, 0.2), num(0, 900, 0.2))
+        m.row("ActivationEntry::levels", "C", [g.i(e[1])] + vt(e[2:] + [now, dc, hl]), vt(actr_levels(e, now, dc, hl)))
+
+    def e_toks(s):
+        return [x for e in s.entries for x in [g.s(e[0]), g.i(e[1])] + vt(e[2:])]
+
+    def l_toks(s):
+        return [y for x in s.links for y in [g.s(x[0]), g.s(x[1])] + vt(x[2:])]
+
+    def build(n):
+        """A store with entries and links already in it, and the tokens that make it."""
+        cap = [1, 2, 3, 5, 8, 0, U64 - 1, 1 << 61, (1 << 61) - 1, 1 << 62, 64][n % 11]
+        s = ActrStore(cap, *((0.5, 300.0) if n % 3 else (num(0, 1, 0.3), num(0, 600, 0.3))))
+        own = [lossy(x) for x in tags]
+        names = [x for i, x in enumerate(own) if x not in own[:i]]
+        for k in range(rng.int(0, min(s.cap, 5))):
+            s.entries.append([names[(k * 3 + n) % len(names)], rng.int(1, 30), rng.uniform(0, 50), rng.uniform(50, 90),
+                              num(0, 4)])
+        s.entries = [e for i, e in enumerate(s.entries) if e[0] not in [x[0] for x in s.entries[:i]]]
+        for k in range(rng.int(0, min(s.cap * 4, 6))):
+            a, b = names[rng.int(0, len(names) - 1)], names[rng.int(0, len(names) - 1)]
+            if all({a, b} != set(x[:2]) for x in s.links):
+                s.links.append([a, b, rng.uniform(0, 1)])
+        head = [g.i(word(cap))] + vt([s.decay, s.half]) + [g.i(len(s.entries)), g.i(len(s.links))]
+        return s, head + e_toks(s) + l_toks(s)
+    stores = []
+    for n in range(330):
+        s, ins = build(n)
+        now = 90.0
+        for _ in range(rng.int(1, 24)):
+            now += rng.uniform(0, 20)
+            at = now if rng.unit() > 0.04 else xs[rng.int(0, len(xs) - 1)]
+            op, a, b = rng.int(0, 5), tags[rng.int(0, len(tags) - 1)], tags[rng.int(0, len(tags) - 1)]
+            if op < 3:
+                s.rehearse(lossy(a), at)
+                ins += [g.i(0), g.sb(a)] + vt([at])
+            elif op < 5:
+                d = num(0, 1, 0.2)
+                s.strengthen(lossy(a), lossy(b), d)
+                ins += [g.i(1), g.sb(a), g.sb(b)] + vt([d])
+            else:
+                s.spread(lossy(a), at)
+                ins += [g.i(2), g.sb(a)] + vt([at])
+        body = [x for e in s.entries for x in [g.s(e[0]), g.i(e[1])] + vt(e[2:4])]
+        m.row("ActivationStore::session", "A", ins, [g.v(len(s.entries))] + body + [g.v(len(s.links))] + l_toks(s))
+        if s.entries:
+            m.row("ActivationStore::boosts", "C", ins, vt([e[4] for e in s.entries]))
+            end = now + rng.uniform(0, 100)
+            acts = [s.activation(e, end) for e in s.entries]
+            m.row("ActivationStore::activations", "C", ins + [g.i(3)] + vt([end]), vt(acts))
+            th = [-1.0, 0.0, NAN, -INF, 1.0, sorted(acts, key=lambda x: (x != x, x))[len(acts) // 2]][n % 6]
+            kept = sorted((i for i, x in enumerate(acts) if x >= th), key=lambda i: -acts[i])
+            m.row("ActivationStore::retrieve_above", "A", ins + [g.i(3)] + vt([end, th]), [g.v(len(kept))]
+                  + [g.i(i) for i in kept])
+        stores.append((s, ins))
+    docs = []
+    for s, ins in stores[::6]:
+        m.row("ActivationStore::to_json", "A", ins, [g.s(actr_json(s))])
+        if all(math.isfinite(x) for e in s.entries for x in e[2:]) and math.isfinite(s.decay) and math.isfinite(s.half):
+            docs.append(actr_json(s))
+    e1, l1 = actr_entry_json(["t", 5, 1.0, 10.0, 0.3]), actr_link_json(["a", "b", 0.5])
+
+    def sd(es, ls, cap="2", dc="0.5", hl="300.0"):
+        return (f'{{"entries":[{",".join(es)}],"links":[{",".join(ls)}],"capacity":{cap},"decay":{dc},'
+                f'"recency_half_life":{hl}}}')
+    docs += [sd([e1] * 4, [l1] * 9, c) for c in ("0", "1", "2", "3", "18446744073709551615", "4611686018427387904",
+                                                 "18446744073709551616", "-1", "1.0", "null")]
+    docs += [sd([e1], [l1], dc=x) for x in ("null", "1e400", "-0.0", "7", "1e-400")]
+    docs += [sd([e1.replace("5", x)], [l1]) for x in ("4294967295", "4294967296", "-1", "5.0")]
+    docs += [sd([e1], [l1.replace("0.5", x)]) for x in ("1.5", "-3", "null", '"1"')]
+    docs += [sd([e1.replace('"tag":"t",', "")], []), sd([], [l1.replace('"a"', "1")]), f"[[{e1}],[{l1}],3,0.5,300]",
+             f"[[{e1}],[{l1}],3,0.5]", sd([], []), "{}", "null", ""]
+    for d in docs:
+        try:
+            s = json_actr(d.encode())
+            out = [g.i(word(s.cap))] + vt([s.decay, s.half]) + [g.v(len(s.entries))] + e_toks(s) + [g.v(len(s.links))]
+            out += l_toks(s)
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("ActivationStore::from_json", "A", [g.s(d)], out)
+    for n, x in enumerate(xs):
+        e = [lossy(tags[n % len(tags)]), [1, 0xFFFFFFFF, 0][n % 3], x, xs[(n * 7) % len(xs)], 0.25]
+        m.row("ActivationEntry::to_json", "A", [g.s(e[0]), g.i(e[1])] + vt(e[2:]), [g.s(actr_entry_json(e))])
+        x = [lossy(tags[n % len(tags)]), "b", x]
+        m.row("HebbianLink::to_json", "A", [g.s(x[0]), g.s(x[1])] + vt(x[2:]), [g.s(actr_link_json(x))])
+    for d in (e1, '["t",1,2,3,4]', '["t",1,2,3]', e1.replace("5", "1e3"), e1.replace("10.0", "null"), "{}", "null"):
+        try:
+            e = json_actr_entry(json_doc(d.encode()))
+            out = [g.s(e[0]), g.i(e[1])] + vt(e[2:])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("ActivationEntry::from_json", "A", [g.s(d)], out)
+    for d in (l1, '["a","b",2]', '["a","b"]', l1.replace("0.5", "true"), l1.replace('"b"', "null"), "{}", "null"):
+        try:
+            x = json_actr_link(json_doc(d.encode()))
+            out = [g.s(x[0]), g.s(x[1])] + vt(x[2:])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("HebbianLink::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── preference (M6 part 3) ──
+
+class PrefStore:
+    """PreferenceStore (preference.rs:114): entries [tag, valence, exposures, (secs, nanos)] and the two gains."""
+
+    def __init__(self, cap, bias=(1.0, 1.0)):
+        self.entries, self.cap, self.bias = [], max(cap, 1), bias
+
+    def update(self, e, x, now):
+        """`PreferenceEntry::update` (preference.rs:47)."""
+        R = T32.rnd
+        al = div32(1.0, R(1.0 + R(float(e[2]))))
+        k = self.bias[0] if x >= 0.0 else self.bias[1]
+        y = R(x * (k if math.isfinite(k) else 0.0))
+        e[1] = newtype_new(R(R(e[1] * R(1.0 - al)) + R(y * al)), -1.0, 1.0)
+        e[2], e[3] = min(e[2] + 1, 0xFFFFFFFF), now
+
+    def record(self, tag, x, now):
+        if not math.isfinite(x):
+            return
+        x = rclamp(x, -1.0, 1.0)
+        e = next((e for e in self.entries if e[0] == tag), None)
+        if e is None:
+            if len(self.entries) >= self.cap:
+                at = min(range(len(self.entries)), key=lambda i: abs(self.entries[i][1]))
+                self.entries[at] = self.entries[-1]
+                self.entries.pop()
+            e = [tag, 0.0, 0, now]
+            self.entries.append(e)
+        self.update(e, x, now)
+
+    def decay(self, rate):
+        k = T32.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
+        for e in self.entries:
+            e[1] = newtype_new(T32.rnd(e[1] * k), -1.0, 1.0)
+        self.entries = [e for e in self.entries if abs(e[1]) >= lit32("0.01") or e[2] >= 2]
+
+
+def pref_entry_json(e):
+    return (f'{{"tag":{json_ref.serde_string(e[0])},"valence":{json_ref.f32_text(T32.bits(e[1]))},'
+            f'"exposure_count":{e[2]},"last_exposure":"{rfc3339_ref.write(*e[3])}"}}')
+
+
+def pref_bias_json(b):
+    p, n = (json_ref.f32_text(T32.bits(x)) for x in b)
+    return f'{{"positive_gain":{p},"negative_gain":{n}}}'
+
+
+def pref_json(s):
+    return ('{"entries":[' + ",".join(map(pref_entry_json, s.entries)) + f'],"capacity":{s.cap},"bias":'
+            + pref_bias_json(s.bias) + "}")
+
+
+def json_pref_entry(v):
+    q = json_struct_value(v, ["tag", "valence", "exposure_count", "last_exposure"])
+    tag, x, n, at = json_text(q[0]), json_f32(q[1]), json_u32(q[2]), rfc3339_ref.read(json_text(q[3]))
+    if not (isinstance(at, tuple) and len(at) == 2 and isinstance(at[0], int)):
+        raise JsonRefused("no time")
+    return [tag, newtype_new(x, -1.0, 1.0), n, at]
+
+
+def json_pref_bias(v):
+    return tuple(json_f32(x) for x in json_struct_value(v, ["positive_gain", "negative_gain"]))
+
+
+def json_pref(d):
+    """`serde(from = "PreferenceStoreRaw")` (preference.rs:114, :130): the capacity at least 1, the entries past it left
+    out."""
+    q = json_struct_value(json_doc(d), ["entries", "capacity", "bias"])
+    es = [json_pref_entry(x) for x in json_list(q[0])]
+    s = PrefStore(json_usize(q[1]), json_pref_bias(q[2]))
+    s.entries = es[:s.cap]
+    return s
+
+
+def preference_rows():
+    """tests/golden/preference.tsv. An entry's tokens: its tag, its valence `g:`, its exposures `i:` and its time's
+    seconds and nanoseconds. Class T: `learn`, the valence after each outcome for one tag, P6-11's lengths among them; `fade`,
+    P6-11.06 and .07: the decay that drops a preference seen once. Class A: `session`, what a run of outcomes and decays
+    leaves, evictions and all (the capacity, the two gains, how many entries it starts with and each, then (0, tag,
+    outcome, secs, nanos) and (1, rate) steps); `top_preferences` and `bottom_preferences`, the indices; the bias; the
+    JSON of all three types both ways. Class B: `bias_from_personality`."""
+    m = g.Module("preference")
+    rng = Rng(SEED + 4300)
+    R, L = T32.rnd, lit32
+    lossy = text_ref.from_utf8_lossy
+    xs = list(T32.specials()) + edge32("0.01") + [R(0.3), R(-0.7)]
+    tags = [b"agent_a", b"b", b"", "é".encode(), b"x\xffy", b"\xff", b"topic", b"c", b"d"]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def num(lo, hi, p=0.1):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+
+    def e_toks(es):
+        return [x for e in es for x in [g.s(e[0]), T32.tok(e[1]), g.i(e[2]), g.i(e[3][0]), g.i(e[3][1])]]
+    m.row("PreferenceBias::default", "A", [], vt([1.0, 1.0]))
+    now = (1781481600, 0)
+    for n in range(120):
+        s = PrefStore(4, (1.0, 1.0) if n % 2 else (num(0, 2), num(0, 2)))
+        s.entries = [["t", 0.0 if n % 3 else newtype_new(num(-1, 1), -1.0, 1.0), 0 if n % 3 else
+                      [0, 1, 16777215, 0xFFFFFFFE, 0xFFFFFFFF, 7][n // 3 % 6], now]]
+        head, xo, out = e_toks(s.entries)[1:3], [num(-1.2, 1.2) for _ in range(1000 if n == 1 else rng.int(1, 40))], []
+        for x in xo:
+            s.record("t", x, now)
+            out.append(s.entries[0][1])
+        m.row("learn", "T", vt(s.bias) + head + vt(xo), vt(out))
+    for rate in ("0.01", "0.05"):
+        s, n = PrefStore(4), 0
+        s.record("t", 0.5, now)
+        while s.entries:
+            s.decay(L(rate))
+            n += 1
+        m.row("fade", "T", vt([0.5, L(rate)]), [g.i(n)], "P6-11's session on the library")
+    stores = []
+    for n in range(330):
+        cap = [1, 2, 3, 5, 8, 0, U64 - 1, 4][n % 8]
+        s = PrefStore(cap, (1.0, 1.0) if n % 3 else (num(0, 2, 0.3), num(0, 2, 0.3)))
+        own = [lossy(x) for x in tags]
+        for k in range(rng.int(0, min(s.cap, 5))):
+            s.entries.append([own[(k * 2 + n) % len(own)], newtype_new(num(-1, 1), -1.0, 1.0), [1, 2, 9][rng.int(0, 2)],
+                              time_instant(rng, 0, 4 * 10 ** 9)])
+        s.entries = [e for i, e in enumerate(s.entries) if e[0] not in [x[0] for x in s.entries[:i]]]
+        ins = [g.i(word(cap))] + vt(s.bias) + [g.i(len(s.entries))] + e_toks(s.entries)
+        for _ in range(rng.int(1, 24)):
+            if rng.unit() < 0.15:
+                rate = num(0, 0.8, 0.3)
+                s.decay(rate)
+                ins += [g.i(1)] + vt([rate])
+            else:
+                tg, x, at = tags[rng.int(0, len(tags) - 1)], num(-1.1, 1.1), time_instant(rng, 0, 4 * 10 ** 9)
+                s.record(lossy(tg), x, at)
+                ins += [g.i(0), g.sb(tg), T32.tok(x), g.i(at[0]), g.i(at[1])]
+        m.row("PreferenceStore::session", "A", ins, [g.v(len(s.entries))] + e_toks(s.entries))
+        for fn, sg in (("top_preferences", -1.0), ("bottom_preferences", 1.0)):
+            top = [0, 1, 2, 3, 100, U64 - 1][(n + (sg > 0)) % 6]
+            idx = [i for i, e in enumerate(s.entries) if e[1] * sg < 0.0]
+            idx = sorted(idx, key=lambda i: s.entries[i][1] * sg)[:top]
+            m.row(f"PreferenceStore::{fn}", "A", ins + [g.i(2), g.i(word(top))],
+                  [g.v(len(idx))] + [g.i(i) for i in idx])
+        stores.append((s, ins))
+    for n in range(25):
+        wa, sk = (trait_level_numeric(x) / 2.0 for x in (n // 5, n % 5))
+        m.row("bias_from_personality", "B", [g.i(n // 5), g.i(n % 5)],
+              vt([rclamp(R(1.0 + R(x * L("0.3"))), 0.5, 1.5) for x in (wa, sk)]))
+    docs = []
+    for s, ins in stores[::6]:
+        m.row("PreferenceStore::to_json", "A", ins, [g.s(pref_json(s))])
+        if all(math.isfinite(x) for x in s.bias):
+            docs.append(pref_json(s))
+    e1 = pref_entry_json(["t", 0.5, 5, now])
+
+    def sd(es, cap="2", bias='{"positive_gain":1.5,"negative_gain":0.5}'):
+        return f'{{"entries":[{",".join(es)}],"capacity":{cap},"bias":{bias}}}'
+    docs += [sd([e1] * 4, c)
+             for c in ("0", "1", "3", "18446744073709551615", "18446744073709551616", "-1", "2.0", "null")]
+    docs += [sd([e1], bias=x) for x in ("[1,2]", "[1]", "null", '{"positive_gain":1e39,"negative_gain":1}', "{}")]
+    docs += [sd([e1.replace(":0.5", f":{x}")]) for x in ("7.5", "-2", "1e39", "null", "-0.0")]
+    docs += [sd([e1.replace(":5,", f":{x},")]) for x in ("4294967295", "4294967296", "5.0", "-1")]
+    docs += [sd([e1.replace("2026-06-15T00:00:00Z", x)])
+             for x in ("2026-06-15T02:00:00.25+02:00", "2026-06-31T00:00:00Z", "1969-12-31T23:59:60Z", "x")]
+    docs += [sd([e1.replace('"tag":"t",', "")]), f"[[{e1}],3,[1,1]]", f"[[{e1}],3]", sd([]), "{}", "null", ""]
+    for d in docs:
+        try:
+            s = json_pref(d.encode())
+            out = [g.i(word(s.cap))] + vt(s.bias) + [g.v(len(s.entries))] + e_toks(s.entries)
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("PreferenceStore::from_json", "A", [g.s(d)], out)
+    for n, x in enumerate(xs):
+        e = [lossy(tags[n % len(tags)]), newtype_new(x, -1.0, 1.0), [1, 0xFFFFFFFF, 0][n % 3],
+             time_instant(rng, -10 ** 10, 10 ** 10)]
+        m.row("PreferenceEntry::to_json", "A", e_toks([e]), [g.s(pref_entry_json(e))])
+        b = (x, xs[(n * 7) % len(xs)])
+        m.row("PreferenceBias::to_json", "A", vt(b), [g.s(pref_bias_json(b))])
+        d = pref_bias_json(b)
+        try:
+            out = vt(json_pref_bias(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("PreferenceBias::from_json", "A", [g.s(d)], out)
+    for d in (e1, '["t",0.5,1,"2026-06-15T00:00:00Z"]', '["t",0.5,1]', e1.replace("5,", "1e3,"),
+              e1.replace("0.5", "-9"), "{}", "null"):
+        try:
+            out = e_toks([json_pref_entry(json_doc(d.encode()))])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("PreferenceEntry::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -8492,7 +8942,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
            ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows),
            ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
-           ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows)]
+           ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
+           ("actr", actr_rows), ("preference", preference_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

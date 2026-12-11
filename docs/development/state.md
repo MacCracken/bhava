@@ -51,8 +51,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M5 part 5: `proximity`, `reasoning` (`proximity_shared.cyr`, `reasoning_shared.cyr`) | done 2026-12-10 |
 | M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10 |
 | M6 part 1: `energy`, `circadian` (`energy_shared.cyr`, `circadian_shared.cyr`) | done 2026-12-10 |
-| M6 part 2: `flow`, `salience` (`flow_shared.cyr`, `salience_shared.cyr`) | done 2026-12-10, uncommitted at this writing |
-| M6's other four modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M6 part 2: `flow`, `salience` (`flow_shared.cyr`, `salience_shared.cyr`) | done 2026-12-10 |
+| M6 part 3: `actr`, `preference` | done 2026-12-10, uncommitted at this writing |
+| M6's last two modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -816,12 +817,20 @@ library as class-T rows (`session::…` in energy.tsv). A trajectory's floats ar
 class-C row's (`libm_model.py`): a module whose model calls `T32.exp`, `T64.cos` and the like needs its `MODULE_MODELS`
 entry before the gate.
 
-**M6 part 2 is done (2026-12-10, uncommitted at this writing):** `flow` and `salience`. 263,192 rows (flow 2,552,
+**M6 part 2 is done (2026-12-10):** `flow` and `salience`. 263,192 rows (flow 2,552,
 salience 2,470); 852 Rust tests ported, none waiting; 102 of M6's 195 tests and 9 of its 20 bench twins. `filter_salient`
 is the first module on `_bhv_sort_stable`'s float keys (ADR 009 row 14); it holds one scratch slot while the sort takes
 another, so a suite that counts live blocks warms two first. `_bhv_sort_idx_at` and `_bhv_sort_keys_at` (owned.cyr) type
-a scratch buffer's two halves. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 3, `actr`
-and `preference`.
+a scratch buffer's two halves.
+
+**M6 part 3 is done (2026-12-10, uncommitted at this writing):** `actr` and `preference`. 266,974 rows (actr 2,411,
+preference 1,371); 899 Rust tests ported, none waiting; 149 of M6's 195 tests and 13 of its 20 bench twins. The exit
+grid's ACT-R activations (class C) and preference learning (class T) are in. Both stores follow the memory bank (owned
+tags, a usize's word for the capacity, the new record made before anything is evicted). `_bhv_own_same` (owned.cyr)
+compares two of the caller's texts, `_bhv_jr_code` (json.cyr) turns a node reader's 1, 0 or -1 into an error's code, and
+`_bhv_bytes_eq` no longer compares a short text byte by byte. ADR 009 row 34 has no divergence left (row 39's word).
+**Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 4, `active_hours` and `environment`, which
+ends M6.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M6 part 3, actr and preference** (2026-12-10) — `src/actr.cyr`: `BhvActivationEntry` (`base_level`,
+  `recency_bonus`, `activation`), `BhvHebbianLink` and `BhvActivationStore` (`rehearse`, `strengthen_link`, `retrieve`,
+  `retrieve_above`, `spread_activation`), all binary64 in both tiers. `src/preference.cyr`: `BhvPreferenceEntry`,
+  `BhvPreferenceBias` and `BhvPreferenceStore` (`record_outcome`, `preference_for`, `get`, `decay`, `top_preferences`,
+  `bottom_preferences`) and `bhv_bias_from_personality`. Both stores own their tags, leave themselves unchanged when an
+  allocation fails, and have a clone, a drop and JSON both ways, as their entries do. 3,782 rows (266,974 in all),
+  P6-11.06 and .07's fades on the library among them; 47 unit tests (899 ported); the fuzz harness steps a store read
+  from each input and guards 82 readers; 4 bench twins. ADR 009 row 34's link bound is now 2.1.0's at every capacity.
 - **port: M6 part 2, flow and salience** (2026-12-10) — `src/flow_shared.cyr`: `BHV_FLOW_PHASE_*` and
   `BhvFlowConditions`. `src/flow.cyr`: `BhvFlowState` (`check_conditions`, `tick`, `build_progress` and the modifiers),
   its settings checked where they are used, and `bhv_flow_from_personality`. `src/salience_shared.cyr`:
@@ -286,6 +294,10 @@
   the code and the target repositories, and `scripts/gates.sh` runs both.
 
 ### Performance
+- Two equal-length texts of four bytes or more are compared whole words at a time, the last word overlapping
+  (`_bhv_bytes_eq`), where the last one to seven bytes went one by one: `mood/memory_recall` 531 → 411 ns (−23%),
+  `preference/record_100` 77.5 → 67.1 µs (−13%), `actr/rehearse_100` 69.4 → 61.2 µs (−12%), the minimum of seven
+  interleaved runs.
 - `sentiment/neutral_long` 1,457 → 1,092 ns and `sentiment/negation` 996 → 916 ns (Rust 2.1.0: 664, 371): runs of ASCII
   letters are scanned by a byte-class table, and a bit per word length under each first letter stops most words that are
   no keyword before they are hashed. `str::to_lowercase` takes ASCII eight bytes at a time in a text with no Σ.

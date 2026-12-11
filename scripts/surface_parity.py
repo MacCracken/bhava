@@ -44,7 +44,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
-          "circadian", "flow", "salience"]
+          "circadian", "flow", "salience", "actr", "preference"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -138,6 +138,12 @@ TYPES = {
     "EffectiveThresholds": (None, "effective_thresholds"),
     "SalienceScore": ("BhvSalienceScore", "salience_score"),
     "SalienceLevel": ("BhvSalienceLevel", "salience_level"),
+    "ActivationEntry": ("BhvActivationEntry", "activation_entry"),
+    "HebbianLink": ("BhvHebbianLink", "hebbian_link"),
+    "ActivationStore": ("BhvActivationStore", "activation_store"),
+    "PreferenceEntry": ("BhvPreferenceEntry", "preference_entry"),
+    "PreferenceBias": ("BhvPreferenceBias", "preference_bias"),
+    "PreferenceStore": ("BhvPreferenceStore", "preference_store"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -265,6 +271,9 @@ MAPPED = {
     ("mood/history", "iter"): ["fn bhv_mood_history_get"],
     # EmotionalMemoryBankRaw's `From`: the reader's `capacity.max(1)`, truncation and sanitized intensities.
     ("mood/memory", "From"): ["fn bhv_emotional_memory_bank_from_json", "fn _bhv_memory_sanitize"],
+    # The stores' `From`s of their raw forms: their readers' `capacity.max(1)` and truncation.
+    ("actr", "From"): ["fn bhv_activation_store_from_json", "fn _bhv_actr_max_links"],
+    ("preference", "From"): ["fn bhv_preference_store_from_json"],
     ("mood/memory", "DEFAULT_MEMORY_CAPACITY"): ["const BHV_MOOD_MEMORY_DEFAULT_MEMORY_CAPACITY"],
     # A private (valence, arousal) pair, trait_mood_modifier's result: the port's two tables hold every arm's.
     ("mood/baseline", "TraitMoodModifier"): ["var _bhv_trait_mood_v", "var _bhv_trait_mood_a"],
@@ -289,6 +298,8 @@ NOT_CARRIED = {
     ("mood/types", "MoodVectorRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/history", "MoodHistoryRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/memory", "EmotionalMemoryBankRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("actr", "ActivationStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("preference", "PreferenceStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
                    "Eq": "with PartialEq", "Ord": "with PartialOrd", "Hash": "plan §4.4"}

@@ -767,3 +767,101 @@ fn _bhv_salient_memory_at(base, i): *BhvSalientMemory {
 fn _bhv_salient_memory_score_at(p): *BhvSalienceScore {
     return p + 8;
 }
+
+# BhvActivationEntry: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActivationEntry array at base.
+#must_use
+#pure
+fn _bhv_activation_entry_at(base, i): *BhvActivationEntry {
+    return base + i * sizeof(BhvActivationEntry);
+}
+
+# BhvHebbianLink: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvHebbianLink array at base.
+#must_use
+#pure
+fn _bhv_hebbian_link_at(base, i): *BhvHebbianLink {
+    return base + i * sizeof(BhvHebbianLink);
+}
+
+# BhvActivationStore: 88 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActivationStore array at base.
+#must_use
+#pure
+fn _bhv_activation_store_at(base, i): *BhvActivationStore {
+    return base + i * sizeof(BhvActivationStore);
+}
+
+# The address of `entries` (BhvArray) in the BhvActivationStore at p.
+#must_use
+#pure
+fn _bhv_activation_store_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `links` (BhvArray) in the BhvActivationStore at p.
+#must_use
+#pure
+fn _bhv_activation_store_links_at(p): *BhvArray {
+    return p + sizeof(BhvArray);
+}
+
+# BhvActivatedEntry: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActivatedEntry array at base.
+#must_use
+#pure
+fn _bhv_activated_entry_at(base, i): *BhvActivatedEntry {
+    return base + i * sizeof(BhvActivatedEntry);
+}
+
+# BhvPreferenceEntry: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPreferenceEntry array at base.
+#must_use
+#pure
+fn _bhv_preference_entry_at(base, i): *BhvPreferenceEntry {
+    return base + i * sizeof(BhvPreferenceEntry);
+}
+
+# The address of `last_exposure` (BhvTime) in the BhvPreferenceEntry at p.
+#must_use
+#pure
+fn _bhv_preference_entry_last_exposure_at(p): *BhvTime {
+    return p + 24;
+}
+
+# BhvPreferenceBias: 8 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPreferenceBias array at base.
+#must_use
+#pure
+fn _bhv_preference_bias_at(base, i): *BhvPreferenceBias {
+    return base + i * sizeof(BhvPreferenceBias);
+}
+
+# BhvPreferenceStore: 48 bytes in the f32 tier.
+
+# The address of record i of a strided BhvPreferenceStore array at base.
+#must_use
+#pure
+fn _bhv_preference_store_at(base, i): *BhvPreferenceStore {
+    return base + i * sizeof(BhvPreferenceStore);
+}
+
+# The address of `entries` (BhvArray) in the BhvPreferenceStore at p.
+#must_use
+#pure
+fn _bhv_preference_store_entries_at(p): *BhvArray {
+    return p + 0;
+}
+
+# The address of `bias` (BhvPreferenceBias) in the BhvPreferenceStore at p.
+#must_use
+#pure
+fn _bhv_preference_store_bias_at(p): *BhvPreferenceBias {
+    return p + 8 + sizeof(BhvArray);
+}

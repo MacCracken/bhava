@@ -115,6 +115,8 @@ include "src/flow_shared.cyr"
 include "src/flow.cyr"
 include "src/salience_shared.cyr"
 include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -6003,6 +6005,456 @@ fn _par_salience(fp, fl): i64 {
     return 0;
 }
 
+# ── actr and preference rows (M6 part 3) ──
+
+# Appends an entry's tag, count and two times; its boost too when full is 1. Returns 1.
+fn _par_got_act_entry(e: *BhvActivationEntry, full): i64 {
+    var a: f64 = e.first_seen;
+    var b: f64 = e.last_seen;
+    var h: f64 = e.hebbian_boost;
+    _par_got_text(e.tag, e.tag_len);
+    _par_got_i(e.count);
+    _par_got_f(a);
+    _par_got_f(b);
+    if (full == 1) { _par_got_f(h); }
+    return 1;
+}
+
+# Appends a link's three tokens. Returns 1.
+fn _par_got_link(l: *BhvHebbianLink): i64 {
+    var w: f64 = l.strength;
+    _par_got_text(l.tag_a, l.tag_a_len);
+    _par_got_text(l.tag_b, l.tag_b_len);
+    _par_got_f(w);
+    return 1;
+}
+
+# Appends a store's entries (with their boosts when full is 1), how many first, and its links, the same. Returns 1.
+fn _par_got_act_store(s: *BhvActivationStore, full): i64 {
+    _par_got_seq(bhv_activation_store_len(s));
+    var k = 0;
+    while (k < bhv_activation_store_len(s)) {
+        _par_got_act_entry(_bhv_actr_entry(s, k), full);
+        k = k + 1;
+    }
+    _par_got_seq(bhv_activation_store_link_count(s));
+    k = 0;
+    while (k < bhv_activation_store_link_count(s)) {
+        _par_got_link(_bhv_actr_link(s, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads an entry's five tokens from token k on into *e, a new entry. 1, or 0.
+fn _par_act_entry_in(k, e: *BhvActivationEntry): i64 {
+    var tag = _par_in_cstr(k);
+    if (tag == 0) { return 0; }
+    var a: f64 = _par_in(k + 2);
+    var b: f64 = _par_in(k + 3);
+    var h: f64 = _par_in(k + 4);
+    if (bhv_activation_entry_new(e, tag, strlen(tag), _par_in(k + 1), a, b, h) != BHV_ERR_NONE) { return 0; }
+    return 1;
+}
+
+# Makes a session's store from token 0 on: its settings, entries and links. Returns the next token, or -1.
+fn _par_act_store_in(s: *BhvActivationStore): i64 {
+    var d: f64 = _par_in(1);
+    var h: f64 = _par_in(2);
+    var n = _par_in(3);
+    var m = _par_in(4);
+    var ea: *BhvArray = _bhv_activation_store_entries_at(s);
+    var la: *BhvArray = _bhv_activation_store_links_at(s);
+    bhv_activation_store_new(s, _par_in(0));
+    s.decay = d;
+    s.recency_half_life = h;
+    var k = 5;
+    while (ea.len < n) {
+        var e: BhvActivationEntry;
+        if (_par_act_entry_in(k, &e) == 0) { return 0 - 1; }
+        if (_bhv_arr_push(ea, &e) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 5;
+    }
+    while (la.len < m) {
+        var l: BhvHebbianLink;
+        var a = _par_in_cstr(k);
+        var b = _par_in_cstr(k + 1);
+        var w: f64 = _par_in(k + 2);
+        if (a == 0 || b == 0) { return 0 - 1; }
+        if (bhv_hebbian_link_new(&l, a, strlen(a), b, strlen(b), w) != BHV_ERR_NONE) { return 0 - 1; }
+        if (_bhv_arr_push(la, &l) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 3;
+    }
+    return k;
+}
+
+# Runs a session's steps from token k to its end or a step 3, whose place it gives; -1 for a step it can't take.
+fn _par_act_steps(s: *BhvActivationStore, k): i64 {
+    while (k < _par_in_n && _par_in(k) != 3) {
+        var a = _par_in_cstr(k + 1);
+        if (a == 0) { return 0 - 1; }
+        var x: f64 = _par_in(k + 2);
+        var e = BHV_ERR_NONE;
+        if (_par_in(k) == 0) { e = bhv_activation_store_rehearse(s, a, strlen(a), x); }
+        if (_par_in(k) == 2) { bhv_activation_store_spread_activation(s, a, strlen(a), x); }
+        if (_par_in(k) == 1) {
+            var b = _par_in_cstr(k + 2);
+            if (b == 0) { return 0 - 1; }
+            x = _par_in(k + 3);
+            e = bhv_activation_store_strengthen_link(s, a, strlen(a), b, strlen(b), x);
+            k = k + 1;
+        }
+        if (e != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 3;
+    }
+    return k;
+}
+
+# A row's result on a store after its session: 1, 0 for a function it does not know, -1. k is where a step 3 is.
+fn _par_act_one(fp, fl, s: *BhvActivationStore, k): i64 {
+    var sb = _par_tx();
+    var n = bhv_activation_store_len(s);
+    var j = 0;
+    if (_par_eq(fp, fl, "ActivationStore::session") == 1) { return _par_got_act_store(s, 0); }
+    if (_par_eq(fp, fl, "ActivationStore::to_json") == 1) {
+        return _par_got_sb(sb, bhv_activation_store_to_json(sb, s));
+    }
+    if (_par_eq(fp, fl, "ActivationStore::boosts") == 1) {
+        while (j < n) {
+            var e: *BhvActivationEntry = _bhv_actr_entry(s, j);
+            var h: f64 = e.hebbian_boost;
+            _par_got_f(h);
+            j = j + 1;
+        }
+        return 1;
+    }
+    var now: f64 = _par_in(k + 1);
+    if (_par_eq(fp, fl, "ActivationStore::activations") == 1) {
+        var x: f64[1];
+        while (j < n) {
+            var en: *BhvActivationEntry = _bhv_actr_entry(s, j);
+            if (bhv_activation_store_retrieve(s, en.tag, en.tag_len, now, &x) == 0) { return 0 - 1; }
+            var y: f64 = x[0];
+            _par_got_f(y);
+            j = j + 1;
+        }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ActivationStore::retrieve_above") == 1) {
+        var out: BhvActivatedEntry[16];
+        var th: f64 = _par_in(k + 2);
+        if (n > 16) { return 0 - 1; }
+        var t, v = bhv_activation_store_retrieve_above(s, th, now, &out);
+        if (is_ok(t) == 0) { return 0 - 1; }
+        _par_got_seq(v);
+        while (j < v) {
+            var r: *BhvActivatedEntry = _bhv_activated_entry_at(&out, j);
+            _par_got_i((r.entry - _bhv_actr_entry(s, 0)) / sizeof(BhvActivationEntry));
+            j = j + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# The current row of `actr`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_actr(fp, fl): i64 {
+    var sb = _par_tx();
+    var e: BhvActivationEntry;
+    var l: BhvHebbianLink;
+    var s: BhvActivationStore;
+    if (_par_eq(fp, fl, "ActivationEntry::levels") == 1) {
+        var fs: f64 = _par_in(1);
+        var ls: f64 = _par_in(2);
+        var hb: f64 = _par_in(3);
+        var now: f64 = _par_in(4);
+        var dc: f64 = _par_in(5);
+        var hl: f64 = _par_in(6);
+        if (bhv_activation_entry_new(&e, "t", 1, _par_in(0), fs, ls, hb) != BHV_ERR_NONE) { return 0 - 1; }
+        var b: f64 = bhv_activation_entry_base_level(&e, now, dc);
+        var r: f64 = bhv_activation_entry_recency_bonus(&e, now, hl);
+        var a: f64 = bhv_activation_entry_activation(&e, now, dc, hl);
+        _par_got_f(b);
+        _par_got_f(r);
+        _par_got_f(a);
+        return bhv_activation_entry_drop(&e) + 1;
+    }
+    var read = _par_eq(fp, fl, "ActivationEntry::from_json") + _par_eq(fp, fl, "HebbianLink::from_json");
+    if (read + _par_eq(fp, fl, "ActivationStore::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "ActivationEntry::from_json") == 1) {
+            var t1, v1 = bhv_activation_entry_from_json(text, strlen(text), &e);
+            if (is_ok(t1) == 0) {
+                _par_got_err(v1);
+                return 1;
+            }
+            _par_got_act_entry(&e, 1);
+            return bhv_activation_entry_drop(&e) + 1;
+        }
+        if (_par_eq(fp, fl, "HebbianLink::from_json") == 1) {
+            var t2, v2 = bhv_hebbian_link_from_json(text, strlen(text), &l);
+            if (is_ok(t2) == 0) {
+                _par_got_err(v2);
+                return 1;
+            }
+            _par_got_link(&l);
+            return bhv_hebbian_link_drop(&l) + 1;
+        }
+        var t3, v3 = bhv_activation_store_from_json(text, strlen(text), &s);
+        if (is_ok(t3) == 0) {
+            _par_got_err(v3);
+            return 1;
+        }
+        var d: f64 = s.decay;
+        var h: f64 = s.recency_half_life;
+        _par_got_i(s.capacity);
+        _par_got_f(d);
+        _par_got_f(h);
+        _par_got_act_store(&s, 1);
+        return bhv_activation_store_drop(&s) + 1;
+    }
+    if (_par_eq(fp, fl, "ActivationEntry::to_json") == 1) {
+        if (_par_act_entry_in(0, &e) == 0) { return 0 - 1; }
+        _par_got_sb(sb, bhv_activation_entry_to_json(sb, &e));
+        return bhv_activation_entry_drop(&e) + 1;
+    }
+    if (_par_eq(fp, fl, "HebbianLink::to_json") == 1) {
+        var ta = _par_in_cstr(0);
+        var tb = _par_in_cstr(1);
+        var w: f64 = _par_in(2);
+        if (ta == 0 || tb == 0) { return 0 - 1; }
+        if (bhv_hebbian_link_new(&l, ta, strlen(ta), tb, strlen(tb), w) != BHV_ERR_NONE) { return 0 - 1; }
+        _par_got_sb(sb, bhv_hebbian_link_to_json(sb, &l));
+        return bhv_hebbian_link_drop(&l) + 1;
+    }
+    if (_par_in_n < 5) { return 0; }
+    var k = _par_act_store_in(&s);
+    if (k >= 0) { k = _par_act_steps(&s, k); }
+    var res = 0 - 1;
+    if (k >= 0) { res = _par_act_one(fp, fl, &s, k); }
+    bhv_activation_store_drop(&s);
+    return res;
+}
+
+# Appends an entry's five tokens. Returns 1.
+fn _par_got_pref(e: *BhvPreferenceEntry): i64 {
+    var v: f32 = e.valence;
+    var t: *BhvTime = _bhv_preference_entry_last_exposure_at(e);
+    _par_got_text(e.tag, e.tag_len);
+    _par_got_g(v);
+    _par_got_i(e.exposure_count);
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# Appends how many entries a store has, and each. Returns 1.
+fn _par_got_prefs(s: *BhvPreferenceStore): i64 {
+    _par_got_seq(bhv_preference_store_len(s));
+    var k = 0;
+    while (k < bhv_preference_store_len(s)) {
+        _par_got_pref(_bhv_pref_entry(s, k));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Reads an entry's five tokens from token k on into *e, a new entry. 1, or 0.
+fn _par_pref_in(k, e: *BhvPreferenceEntry): i64 {
+    var tag = _par_in_cstr(k);
+    if (tag == 0) { return 0; }
+    var v: f32 = _par_in(k + 1);
+    var t: BhvTime;
+    t.secs = _par_in(k + 3);
+    t.nanos = _par_in(k + 4);
+    if (bhv_preference_entry_new(e, tag, strlen(tag), v, _par_in(k + 2), &t) != BHV_ERR_NONE) { return 0; }
+    return 1;
+}
+
+# Reads the two gains from token k into *b. Returns k + 2.
+fn _par_bias_in(k, b: *BhvPreferenceBias): i64 {
+    var f: *f32 = b;
+    return _par_floats_in(k, f, 2);
+}
+
+# Appends the two gains. Returns 1.
+fn _par_got_bias(b: *BhvPreferenceBias): i64 {
+    var f: *f32 = b;
+    return _par_got_floats(f, 2);
+}
+
+# Makes a session's store from token 0 on, its settings and entries, and runs its steps to the row's end or a step 2,
+# whose place it gives; -1 for a token it can't take.
+fn _par_pref_store_in(s: *BhvPreferenceStore): i64 {
+    var b: BhvPreferenceBias;
+    _par_bias_in(1, &b);
+    bhv_preference_store_with_bias(s, _par_in(0), &b);
+    var a: *BhvArray = _bhv_preference_store_entries_at(s);
+    var n = _par_in(3);
+    var k = 4;
+    while (a.len < n) {
+        var e: BhvPreferenceEntry;
+        if (_par_pref_in(k, &e) == 0) { return 0 - 1; }
+        if (_bhv_arr_push(a, &e) != BHV_ERR_NONE) { return 0 - 1; }
+        k = k + 5;
+    }
+    while (k < _par_in_n && _par_in(k) != 2) {
+        if (_par_in(k) == 1) {
+            var r: f32 = _par_in(k + 1);
+            bhv_preference_store_decay(s, r);
+            k = k + 2;
+        } else {
+            var t: BhvTime;
+            var tag = _par_in_cstr(k + 1);
+            if (tag == 0) { return 0 - 1; }
+            var x: f32 = _par_in(k + 2);
+            t.secs = _par_in(k + 3);
+            t.nanos = _par_in(k + 4);
+            if (bhv_preference_store_record_outcome(s, tag, strlen(tag), x, &t) != BHV_ERR_NONE) { return 0 - 1; }
+            k = k + 5;
+        }
+    }
+    return k;
+}
+
+# `learn` and `fade`, one tag's runs: 1, or -1.
+fn _par_pref_run(learn): i64 {
+    var s: BhvPreferenceStore;
+    var b: BhvPreferenceBias;
+    var t: BhvTime;
+    var k = 0;
+    bhv_time_new(&t, 1781481600, 0);
+    if (learn == 0) {
+        var o: f32 = _par_in(0);
+        var r: f32 = _par_in(1);
+        bhv_preference_store_new(&s, 4);
+        if (bhv_preference_store_record_outcome(&s, "t", 1, o, &t) != BHV_ERR_NONE) { return 0 - 1; }
+        while (bhv_preference_store_is_empty(&s) == 0 && k < 10000) {
+            bhv_preference_store_decay(&s, r);
+            k = k + 1;
+        }
+        _par_got_i(k);
+        return bhv_preference_store_drop(&s) + 1;
+    }
+    _par_bias_in(0, &b);
+    bhv_preference_store_with_bias(&s, 4, &b);
+    var zero: f32 = f32_from(0.0);
+    if (bhv_preference_store_record_outcome(&s, "t", 1, zero, &t) != BHV_ERR_NONE) { return 0 - 1; }
+    var e: *BhvPreferenceEntry = _bhv_pref_entry(&s, 0);
+    var v0: f32 = _par_in(2);
+    e.valence = v0;
+    e.exposure_count = _par_in(3);
+    k = 4;
+    while (k < _par_in_n) {
+        var x: f32 = _par_in(k);
+        var v: f32[2];
+        if (bhv_preference_store_record_outcome(&s, "t", 1, x, &t) != BHV_ERR_NONE) { return 0 - 1; }
+        if (bhv_preference_store_preference_for(&s, "t", 1, &v) == 0) { return 0 - 1; }
+        var y: f32 = v[0];
+        _par_got_g(y);
+        k = k + 1;
+    }
+    return bhv_preference_store_drop(&s) + 1;
+}
+
+# The rows of `preference` whose input is a document. 1, or -1.
+fn _par_pref_read(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "PreferenceBias::from_json") == 1) {
+        var b: BhvPreferenceBias;
+        var t1, v1 = bhv_preference_bias_from_json(text, strlen(text), &b);
+        if (is_ok(t1) == 1) { return _par_got_bias(&b); }
+        _par_got_err(v1);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "PreferenceEntry::from_json") == 1) {
+        var e: BhvPreferenceEntry;
+        var t2, v2 = bhv_preference_entry_from_json(text, strlen(text), &e);
+        if (is_ok(t2) == 0) {
+            _par_got_err(v2);
+            return 1;
+        }
+        _par_got_pref(&e);
+        return bhv_preference_entry_drop(&e) + 1;
+    }
+    var s: BhvPreferenceStore;
+    var t3, v3 = bhv_preference_store_from_json(text, strlen(text), &s);
+    if (is_ok(t3) == 0) {
+        _par_got_err(v3);
+        return 1;
+    }
+    _par_got_i(s.capacity);
+    _par_got_bias(_bhv_preference_store_bias_at(&s));
+    _par_got_prefs(&s);
+    return bhv_preference_store_drop(&s) + 1;
+}
+
+# The current row of `preference`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_preference(fp, fl): i64 {
+    var sb = _par_tx();
+    var b: BhvPreferenceBias;
+    var s: BhvPreferenceStore;
+    if (_par_eq(fp, fl, "learn") == 1) { return _par_pref_run(1); }
+    if (_par_eq(fp, fl, "fade") == 1) { return _par_pref_run(0); }
+    if (_par_eq(fp, fl, "PreferenceBias::default") == 1) {
+        bhv_preference_bias_neutral(&b);
+        return _par_got_bias(&b);
+    }
+    if (_par_eq(fp, fl, "bias_from_personality") == 1) {
+        var p: BhvPersonalityProfile;
+        if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, _par_in(0));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_SKEPTICISM, _par_in(1));
+        bhv_bias_from_personality(&b, &p);
+        bhv_personality_profile_drop(&p);
+        return _par_got_bias(&b);
+    }
+    var read = _par_eq(fp, fl, "PreferenceBias::from_json") + _par_eq(fp, fl, "PreferenceEntry::from_json");
+    if (read + _par_eq(fp, fl, "PreferenceStore::from_json") == 1) { return _par_pref_read(fp, fl); }
+    if (_par_eq(fp, fl, "PreferenceBias::to_json") == 1) {
+        _par_bias_in(0, &b);
+        return _par_got_sb(sb, bhv_preference_bias_to_json(sb, &b));
+    }
+    if (_par_eq(fp, fl, "PreferenceEntry::to_json") == 1) {
+        var e: BhvPreferenceEntry;
+        if (_par_pref_in(0, &e) == 0) { return 0 - 1; }
+        _par_got_sb(sb, bhv_preference_entry_to_json(sb, &e));
+        return bhv_preference_entry_drop(&e) + 1;
+    }
+    if (_par_in_n < 4) { return 0; }
+    var k = _par_pref_store_in(&s);
+    var res = 0;
+    if (k < 0) { res = 0 - 1; }
+    if (k >= 0 && _par_eq(fp, fl, "PreferenceStore::session") == 1) { res = _par_got_prefs(&s); }
+    if (k >= 0 && _par_eq(fp, fl, "PreferenceStore::to_json") == 1) {
+        res = _par_got_sb(sb, bhv_preference_store_to_json(sb, &s));
+    }
+    var top = _par_eq(fp, fl, "PreferenceStore::top_preferences");
+    if (k >= 0 && top + _par_eq(fp, fl, "PreferenceStore::bottom_preferences") == 1) {
+        var out: i64[16];
+        var got = 0 - 1;
+        if (bhv_preference_store_len(&s) <= 16 && top == 1) {
+            var t1, v1 = bhv_preference_store_top_preferences(&s, _par_in(k + 1), &out);
+            if (is_ok(t1) == 1) { got = v1; }
+        } elif (bhv_preference_store_len(&s) <= 16) {
+            var t2, v2 = bhv_preference_store_bottom_preferences(&s, _par_in(k + 1), &out);
+            if (is_ok(t2) == 1) { got = v2; }
+        }
+        res = 1;
+        if (got < 0) { res = 0 - 1; }
+        _par_got_seq(got);
+        var j = 0;
+        while (j < got) {
+            _par_got_i((out[j] - _bhv_pref_entry(&s, 0)) / sizeof(BhvPreferenceEntry));
+            j = j + 1;
+        }
+    }
+    bhv_preference_store_drop(&s);
+    return res;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -6051,6 +6503,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "circadian") == 1) { return _par_circadian(fp, fl); }
     if (_par_eq(mp, ml, "flow") == 1) { return _par_flow(fp, fl); }
     if (_par_eq(mp, ml, "salience") == 1) { return _par_salience(fp, fl); }
+    if (_par_eq(mp, ml, "actr") == 1) { return _par_actr(fp, fl); }
+    if (_par_eq(mp, ml, "preference") == 1) { return _par_preference(fp, fl); }
     return 0;
 }
 
@@ -6080,6 +6534,8 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "ProximitySystem::evaluate_many") == 1) { return 0; }
     if (_par_eq(fp, fl, "EnergyState::performance") + _par_eq(fp, fl, "CircadianRhythm::alertness") == 1) { return 0; }
     if (_par_eq(fp, fl, "CircadianRhythm::mood_modulation") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ActivationEntry::levels") + _par_eq(fp, fl, "ActivationStore::boosts") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ActivationStore::activations") == 1) { return 0; }
     if (_par_eq(fp, fl, "CircadianRhythm::modifiers") + _par_eq(fp, fl, "series::alertness") == 1) { return 0; }
     return 0 - 1;
 }

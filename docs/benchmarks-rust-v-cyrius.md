@@ -175,7 +175,7 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 | `mood/contagion` | 11.0 | 145 | — |
 | `mood/compound_emotions` | 26.6 | 24 | — |
 | `mood/damped_step` | 8.70 | 48 | — |
-| `mood/memory_recall` | 58.9 | 508 | — |
+| `mood/memory_recall` | 58.9 | 411 | — |
 | `mood/adaptive_baseline_adapt` | 19.6 | 88 | — |
 
 *M3 part 6 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: every mood twin is in.
@@ -186,7 +186,8 @@ copies a new baseline in each call (criterion builds it outside the timing), the
 *M3 part 5 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF (another project's suites ran on the
 host meanwhile): `contagion` is six `set` calls on the clamped strength; `damped_step` restores the response each call
 where criterion rebuilds it outside the timing; `memory_recall` finds "tag_25" among 50 memories by length and raw
-bytes (2.29 µs through the lossy decoder per tag), then scales the mood.*
+bytes (2.29 µs through the lossy decoder per tag), then scales the mood; 411 since M6 part 3's whole-word compare, the
+minimum of seven interleaved runs.*
 
 *M3 part 4 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: `snapshot` is `classify` and
 `deviation` (55 and 35 ns) and the copies; `history_record` takes a snapshot and records it into 99 of 100, the newest
@@ -470,15 +471,24 @@ memories, which 2.1.0 has no bench of (`salience/filter_100`), takes 14.7 µs.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `actr/rehearse_100` | 9,658 | — | — |
-| `actr/retrieve_above` | 618 | — | — |
+| `actr/rehearse_100` | 9,658 | 61,387 | — |
+| `actr/retrieve_above` | 618 | 11,265 | — |
+
+*M6 part 3 (2026-12-10), `tests/actr.bcyr`, the minimum of seven runs, x86_64 ELF. `rehearse_100` makes a store,
+formats and rehearses a hundred tags, half of them new, each searched for from the first entry, and drops the store, as
+criterion's routine does. `retrieve_above` takes two correctly rounded logarithms and an exponential (ADR 010) for each
+of fifty entries, then sorts the rest and fills the caller's array.*
 
 ## preference (2)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `preference/record_100` | 12,073 | — | — |
-| `preference/top_preferences` | 181 | — | — |
+| `preference/record_100` | 12,073 | 64,711 | — |
+| `preference/top_preferences` | 181 | 2,272 | — |
+
+*M6 part 3 (2026-12-10), `tests/preference.bcyr`, the minimum of seven runs, x86_64 ELF. `record_100` is
+`rehearse_100`'s shape; `top_preferences` sorts 24 of fifty by binary64 keys through an index array, then writes ten
+addresses.*
 
 ## belief (8)
 

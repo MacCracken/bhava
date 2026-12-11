@@ -67,6 +67,8 @@ include "src/flow_shared.cyr"
 include "src/flow.cyr"
 include "src/salience_shared.cyr"
 include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 

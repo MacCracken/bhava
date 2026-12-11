@@ -1,0 +1,144 @@
+# bhava — the preference benchmarks: the twins of 2.1.0's `preference` group (benches/benchmarks.rs:951)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its two. record_100 makes a store, formats and records a hundred tags, fifty of them new, and gives the store back, as
+# criterion's routine does.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _qb_sink = 0;
+
+# Writes "item_<k>" at out. Returns its length.
+fn _qb_tag(out, k): i64 {
+    memcpy(out, "item_", 5);
+    return 5 + fmt_int_buf(k, out + 5);
+}
+
+# Times n runs of a hundred outcomes.
+fn bench_record(n: i64): i64 {
+    var s: BhvPreferenceStore;
+    var now: BhvTime;
+    var tag[32];
+    var half: f32 = f32_from(0.5);
+    bhv_time_new(&now, 1781000000, 123456789);
+    var t = bench_new("preference/record_100");
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        bhv_preference_store_new(&s, 200);
+        var k = 0;
+        while (k < 100) {
+            var m = _qb_tag(&tag, k % 50);
+            _qb_sink = bhv_preference_store_record_outcome(&s, &tag, m, half, &now);
+            k = k + 1;
+        }
+        bhv_preference_store_drop(&s);
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    return 0;
+}
+
+# Times n lists of the ten best of fifty, half of them liked.
+fn bench_top(n: i64): i64 {
+    var s: BhvPreferenceStore;
+    var now: BhvTime;
+    var out: i64[10];
+    var tag[32];
+    bhv_time_new(&now, 1781000000, 123456789);
+    bhv_preference_store_new(&s, 100);
+    var k = 0;
+    while (k < 50) {
+        var m = _qb_tag(&tag, k);
+        var o: f32 = _bhv_of_int(k);
+        o = (o - f32_from(25.0)) / f32_from(25.0);
+        _qb_sink = bhv_preference_store_record_outcome(&s, &tag, m, o, &now);
+        k = k + 1;
+    }
+    var t = bench_new("preference/top_preferences");
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        var r, kept = bhv_preference_store_top_preferences(&s, 10, &out);
+        _qb_sink = kept;
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_record(3000);
+    bench_top(50000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

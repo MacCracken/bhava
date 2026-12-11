@@ -166,6 +166,8 @@ modules = [
     "src/flow.cyr",
     "src/salience_shared.cyr",
     "src/salience.cyr",
+    "src/actr.cyr",
+    "src/preference.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

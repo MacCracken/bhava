@@ -314,13 +314,23 @@ fn _bhv_own_free(q): i64 {
     return _bhv_free(q);
 }
 
-# 1 when the n bytes at p and at q are the same (n >= 0), compared eight at a time while eight remain, else 0.
+# 1 when the n bytes at p and at q are the same (n >= 0), else 0: eight at a time, then the last eight whatever they
+# overlap; four to seven as the first four and the last four; fewer one by one.
 #must_use
 fn _bhv_bytes_eq(p, q, n): i64 {
     var i = 0;
-    while (i + 8 <= n) {
-        if (load64(p + i) != load64(q + i)) { return 0; }
-        i = i + 8;
+    if (n >= 8) {
+        while (i + 8 < n) {
+            if (load64(p + i) != load64(q + i)) { return 0; }
+            i = i + 8;
+        }
+        if (load64(p + n - 8) != load64(q + n - 8)) { return 0; }
+        return 1;
+    }
+    if (n >= 4) {
+        if (load32(p) != load32(q)) { return 0; }
+        if (load32(p + n - 4) != load32(q + n - 4)) { return 0; }
+        return 1;
     }
     while (i < n) {
         if (load8(p + i) != load8(q + i)) { return 0; }
@@ -339,6 +349,21 @@ fn _bhv_own_match(p, n, valid, q, m): i64 {
         return _bhv_bytes_eq(p, q, n);
     }
     return _bhv_own_eq(p, n, q, m);
+}
+
+# 1 when the n bytes at p and the m bytes at q, two of the caller's texts, are one text once each is read as
+# `String::from_utf8_lossy` reads it, else 0; pv and qv are their _bhv_utf8_ok. -1 when both are ill-formed and the
+# copy that takes can't be had.
+#must_use
+fn _bhv_own_same(p, n, pv, q, m, qv): i64 {
+    if (qv == 1) { return _bhv_own_match(p, n, pv, q, m); }
+    if (pv == 1) { return _bhv_own_eq(q, m, p, n); }
+    var tl[8];
+    var t = _bhv_own_text(q, m, &tl);
+    if (t == 0) { return 0 - 1; }
+    var r = _bhv_own_eq(p, n, t, load64(&tl));
+    _bhv_own_free(t);
+    return r;
 }
 
 # 1 when the n bytes at p, read as `String::from_utf8_lossy` reads them, are the m bytes of UTF-8 at q (an owned text),

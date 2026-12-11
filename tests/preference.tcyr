@@ -1,0 +1,459 @@
+# bhava — src/preference.cyr: Rust 2.1.0's preference tests, ported (M6 part 3)
+# Stdlib auto-included via cyrius.cyml
+#
+# preference.rs's unit tests. tests/golden/preference.tsv holds one tag's learning over runs of outcomes, stores after
+# runs of outcomes and decays, evictions and all, and P6-11's fades; the last groups check the mean against its
+# definition and fail each allocation in turn.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _pf_hdr[3];
+var _pf_buf: u8[4096];
+var _pf_hdr2[3];
+var _pf_buf2: u8[4096];
+
+# Records the C string tag's outcome n times, at a fixed time.
+fn _pf_rec(s: *BhvPreferenceStore, tag, n, outcome: f32): i64 {
+    var t: BhvTime;
+    bhv_time_new(&t, 1781481600, 0);
+    var k = 0;
+    while (k < n) {
+        bhv_preference_store_record_outcome(s, tag, strlen(tag), outcome, &t);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# The C string tag's valence, or 9 when there is no entry. Returns the bits.
+fn _pf_val(s: *BhvPreferenceStore, tag): i64 {  # f32
+    var v: f32[2];
+    v[0] = f32_from(9.0);
+    bhv_preference_store_preference_for(s, tag, strlen(tag), &v);
+    var r: f32 = v[0];
+    return r;
+}
+
+# 1 when the store has an entry about the C string tag.
+fn _pf_has(s: *BhvPreferenceStore, tag): i64 {
+    var e: *BhvPreferenceEntry = bhv_preference_store_get(s, tag, strlen(tag));
+    if (e != 0) { return 1; }
+    return 0;
+}
+
+# 1 when |a - b| < tol.
+fn _pf_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when the entry at address p is about the C string tag.
+fn _pf_is(p, tag): i64 {
+    var e: *BhvPreferenceEntry = _bhv_preference_entry_at(p, 0);
+    if (e.tag_len != strlen(tag)) { return 0; }
+    return memeq(e.tag, tag, e.tag_len);
+}
+
+# Writes the store's JSON into _pf_buf. Returns its length.
+fn _pf_json(s: *BhvPreferenceStore): i64 {
+    var sb = bhv_sb_on(&_pf_hdr, &_pf_buf, 4096);
+    return bhv_preference_store_to_json(sb, s);
+}
+
+# 1 when the store's JSON is still the n bytes in _pf_buf.
+fn _pf_unchanged(s: *BhvPreferenceStore, n): i64 {
+    var sb = bhv_sb_on(&_pf_hdr2, &_pf_buf2, 4096);
+    if (bhv_preference_store_to_json(sb, s) != n) { return 0; }
+    return memeq(&_pf_buf, &_pf_buf2, n);
+}
+
+# rust src/preference.rs: test_new_entry_moves_toward_outcome, test_alpha_decreases_with_exposure
+# rust src/preference.rs: test_repeated_positive_converges, test_repeated_negative_converges
+# rust src/preference.rs: test_mixed_outcomes_near_zero, test_early_experience_dominates, test_valence_clamped
+# rust src/preference.rs: test_get_entry, test_empty_store
+fn learning(): i64 {
+    test_group("preference: test_new_entry_*, test_alpha_*, test_repeated_*, mixed, early, clamped, get, empty");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var good: f32 = f32_from(0.9);
+    var half: f32 = f32_from(0.5);
+    var s: BhvPreferenceStore;
+    var ps: i64[8];
+    bhv_preference_store_new(&s, 10);
+    var t, n = bhv_preference_store_top_preferences(&s, 5, &ps);
+    var ok = bhv_preference_store_is_empty(&s) * 100 + bhv_preference_store_len(&s) * 10 + _pf_has(&s, "anything");
+    assert_eq(ok * 10 + is_ok(t) + n, 1001, "new: empty, no favourites");
+    _pf_rec(&s, "agent_a", 1, f32_from(0.8));
+    var v: f32 = _pf_val(&s, "agent_a");
+    assert_eq(v > zero, 1, "a good outcome: liked");
+    var e: *BhvPreferenceEntry = bhv_preference_store_get(&s, "agent_a", 7);
+    assert_eq(e.exposure_count, 1, "seen once");
+    e.exposure_count = 0;
+    var a0: f32 = _bhv_preference_alpha(e);
+    e.exposure_count = 10;
+    var a10: f32 = _bhv_preference_alpha(e);
+    var eleventh: f32 = one / f32_from(11.0);
+    ok = _pf_near(a0, one, BHV_CORE_EPSILON) + _pf_near(a10, eleventh, f32_from(0.01));
+    assert_eq((a0 > a10) * 10 + ok, 12, "the first counts whole, the eleventh an eleventh");
+    _pf_rec(&s, "liked", 20, good);
+    _pf_rec(&s, "disliked", 20, -good);
+    v = _pf_val(&s, "liked");
+    var w: f32 = _pf_val(&s, "disliked");
+    assert_eq((v > f32_from(0.7)) + (w < f32_from(-0.7)), 2, "twenty alike: past 0.7, either way");
+    var k = 0;
+    while (k < 10) {
+        _pf_rec(&s, "mixed", 1, half);
+        _pf_rec(&s, "mixed", 1, -half);
+        k = k + 1;
+    }
+    v = _pf_val(&s, "mixed");
+    assert_eq(_pf_near(v, zero, f32_from(0.3)), 1, "ten of each: near 0");
+    _pf_rec(&s, "test", 1, one);
+    _pf_rec(&s, "test", 1, -half);
+    v = _pf_val(&s, "test");
+    assert_eq(v > zero, 1, "a good start outlasts a lesser disappointment");
+    var b: *BhvPreferenceBias = _bhv_preference_store_bias_at(&s);
+    b.positive_gain = f32_from(5.0);
+    b.negative_gain = f32_from(5.0);
+    _pf_rec(&s, "extreme", 50, one);
+    v = _pf_val(&s, "extreme");
+    assert_eq(v <= one, 1, "gains of 5: never past 1");
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# rust src/preference.rs: test_decay_toward_neutral, test_decay_removes_weak, test_decay_nan_rate_is_noop
+# rust src/preference.rs: test_top_preferences_sorted, test_bottom_preferences_sorted, test_eviction_weakest
+fn keeping(): i64 {
+    test_group("preference: test_decay_*, test_top_*, test_bottom_*, test_eviction_weakest");
+    var half: f32 = f32_from(0.5);
+    var good: f32 = f32_from(0.9);
+    var s: BhvPreferenceStore;
+    var ps: i64[8];
+    bhv_preference_store_new(&s, 10);
+    _pf_rec(&s, "test", 1, f32_from(0.8));
+    var before: f32 = _pf_val(&s, "test");
+    bhv_preference_store_decay(&s, _bhv_nan());
+    var after: f32 = _pf_val(&s, "test");
+    assert_eq(_pf_near(after, before, BHV_CORE_EPSILON), 1, "a rate that is a NaN: no decay");
+    bhv_preference_store_decay(&s, f32_from(0.3));
+    after = _pf_val(&s, "test");
+    assert_eq((after < before) + (after > f32_from(0.0)), 2, "0.3: nearer to 0");
+    _pf_rec(&s, "weak", 1, f32_from(0.005));
+    bhv_preference_store_decay(&s, half);
+    assert_eq(_pf_has(&s, "weak") * 10 + _pf_has(&s, "test"), 1, "one barely formed is forgotten");
+    _pf_rec(&s, "best", 10, good);
+    _pf_rec(&s, "good", 10, half);
+    _pf_rec(&s, "bad", 10, f32_from(-0.3));
+    _pf_rec(&s, "worst", 10, -good);
+    var t, n = bhv_preference_store_top_preferences(&s, 2, &ps);
+    assert_eq(is_ok(t) * n * 100 + _pf_is(ps[0], "best") * 10 + _pf_is(ps[1], "good"), 211, "the two best, in order");
+    var t2, n2 = bhv_preference_store_bottom_preferences(&s, 2, &ps);
+    assert_eq(is_ok(t2) * n2 * 100 + _pf_is(ps[0], "worst") * 10 + _pf_is(ps[1], "bad"), 211, "the two worst");
+    bhv_preference_store_drop(&s);
+    bhv_preference_store_new(&s, 2);
+    _pf_rec(&s, "strong", 10, good);
+    _pf_rec(&s, "weak", 1, f32_from(0.1));
+    var ok = bhv_preference_store_len(&s);
+    _pf_rec(&s, "medium", 5, half);
+    ok = ok * 10 + bhv_preference_store_len(&s);
+    ok = ok * 10 + _pf_has(&s, "weak");
+    ok = ok * 10 + _pf_has(&s, "strong");
+    assert_eq(ok * 10 + _pf_has(&s, "medium"), 22011, "two held: the weakest gave way");
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# rust src/preference.rs: test_with_bias, test_non_finite_outcome_ignored, test_nan_bias_gain_treated_as_zero
+# rust src/preference.rs: test_bias_from_personality_warm, test_bias_from_personality_skeptical
+# rust src/preference.rs: test_bias_warmth_forms_positive_faster
+fn biased(): i64 {
+    test_group("preference: test_with_bias, test_non_finite_*, test_nan_bias_*, test_bias_*");
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var b: BhvPreferenceBias;
+    var s: BhvPreferenceStore;
+    var w: BhvPreferenceStore;
+    b.positive_gain = f32_from(1.5);
+    b.negative_gain = half;
+    bhv_preference_store_with_bias(&s, 10, &b);
+    var sb: *BhvPreferenceBias = _bhv_preference_store_bias_at(&s);
+    var g: f32 = sb.positive_gain;
+    assert_eq(_pf_near(g, f32_from(1.5), BHV_CORE_EPSILON), 1, "the bias it was given");
+    _pf_rec(&s, "x", 1, f32_from(0.6));
+    var v: f32 = _pf_val(&s, "x");
+    _pf_rec(&s, "x", 1, _bhv_nan());
+    _pf_rec(&s, "x", 1, one / zero);
+    _pf_rec(&s, "fresh", 1, -one / zero);
+    var v2: f32 = _pf_val(&s, "x");
+    var e: *BhvPreferenceEntry = bhv_preference_store_get(&s, "x", 1);
+    var ok = _pf_near(v2, v, BHV_CORE_EPSILON) * 10 + e.exposure_count;
+    assert_eq(ok * 10 + _pf_has(&s, "fresh"), 110, "an outcome that is no number changes nothing");
+    bhv_preference_store_drop(&s);
+    b.positive_gain = _bhv_nan();
+    b.negative_gain = one;
+    bhv_preference_store_with_bias(&s, 10, &b);
+    _pf_rec(&s, "x", 1, f32_from(-0.8));
+    var before: f32 = _pf_val(&s, "x");
+    _pf_rec(&s, "x", 1, f32_from(0.8));
+    var after: f32 = _pf_val(&s, "x");
+    ok = (before < zero) + (after > before) + (after < zero) + _bhv_is_finite(after);
+    assert_eq(ok, 4, "a gain that is a NaN weighs 0: nearer to 0, still below");
+    bhv_preference_store_drop(&s);
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "warm", 4);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_bias_from_personality(&b, &p);
+    bhv_personality_profile_drop(&p);
+    g = b.positive_gain;
+    ok = g > one;
+    bhv_personality_profile_new(&p, "skeptic", 7);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_SKEPTICISM, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_bias_from_personality(&b, &p);
+    bhv_personality_profile_drop(&p);
+    g = b.negative_gain;
+    assert_eq(ok + (g > one), 2, "warm: the good weighs more; sceptical: the bad");
+    b.positive_gain = f32_from(1.3);
+    b.negative_gain = one;
+    bhv_preference_store_with_bias(&w, 10, &b);
+    bhv_preference_store_new(&s, 10);
+    _pf_rec(&w, "agent", 5, half);
+    _pf_rec(&s, "agent", 5, half);
+    v = _pf_val(&w, "agent");
+    v2 = _pf_val(&s, "agent");
+    assert_eq(v > v2, 1, "a warm agent likes faster");
+    bhv_preference_store_drop(&w);
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# rust src/preference.rs: test_serde_store, test_serde_enforces_capacity, test_serde_bias
+fn stored(): i64 {
+    test_group("preference: test_serde_*");
+    var s: BhvPreferenceStore;
+    var q: BhvPreferenceStore;
+    bhv_preference_store_new(&s, 10);
+    _pf_rec(&s, "t0", 1, f32_from(0.7));
+    _pf_rec(&s, "t1", 1, f32_from(0.5));
+    _pf_rec(&s, "t2", 1, f32_from(0.5));
+    var n = _pf_json(&s);
+    var t, v = bhv_preference_store_from_json(&_pf_buf, n, &q);
+    assert_eq(is_ok(t) * 10 + bhv_preference_store_len(&q), 13, "serde: three back");
+    bhv_preference_store_drop(&q);
+    s.capacity = 0;
+    n = _pf_json(&s);
+    var t2, v2 = bhv_preference_store_from_json(&_pf_buf, n, &q);
+    var ok = is_ok(t2) * 10 + bhv_preference_store_len(&q);
+    _pf_rec(&q, "new", 1, f32_from(0.9));
+    assert_eq(ok * 10 + bhv_preference_store_len(&q), 111, "a capacity of 0 is 1, then and later");
+    bhv_preference_store_drop(&q);
+    s.capacity = 10;
+    bhv_preference_store_drop(&s);
+    var b: BhvPreferenceBias;
+    var c: BhvPreferenceBias;
+    b.positive_gain = f32_from(1.3);
+    b.negative_gain = f32_from(0.8);
+    var sb = bhv_sb_on(&_pf_hdr, &_pf_buf, 4096);
+    n = bhv_preference_bias_to_json(sb, &b);
+    var t3, v3 = bhv_preference_bias_from_json(&_pf_buf, n, &c);
+    var g: f32 = c.positive_gain;
+    assert_eq(is_ok(t3) + _pf_near(g, f32_from(1.3), BHV_CORE_EPSILON), 2, "serde: the gain back");
+    return 0;
+}
+
+# Cyrius (plan §6.2): with the neutral bias, a valence is the mean of its outcomes. 64 tags at once over 8,000 random
+# outcomes: each within 2e-5 of its mean, kept beside it in binary64.
+fn a_mean(): i64 {
+    test_group("preference: a valence is its outcomes' mean");
+    var s: BhvPreferenceStore;
+    var sums: f64[64];
+    var ns: i64[64];
+    bhv_preference_store_new(&s, 64);
+    var k = 0;
+    while (k < 64) {
+        sums[k] = 0.0;
+        ns[k] = 0;
+        k = k + 1;
+    }
+    var t: BhvTime;
+    bhv_time_new(&t, 1781481600, 0);
+    var tag[8];
+    var seed = 27182;
+    var i = 0;
+    while (i < 8000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var j = seed / 256 % 64;
+        var u: f32 = _bhv_of_int(seed / 32768 % 2001 - 1000);
+        var o: f32 = u / f32_from(1000.0);
+        store8(&tag, 33 + j);
+        bhv_preference_store_record_outcome(&s, &tag, 1, o, &t);
+        var old: f64 = sums[j];
+        sums[j] = old + _bhv_widen(o);
+        ns[j] = ns[j] + 1;
+        i = i + 1;
+    }
+    var close = 0;
+    k = 0;
+    while (k < 64) {
+        store8(&tag, 33 + k);
+        var v: f32[2];
+        bhv_preference_store_preference_for(&s, &tag, 1, &v);
+        var x: f32 = v[0];
+        var sum: f64 = sums[k];
+        var mean: f64 = sum / _bhv64_of_int(ns[k]);
+        var d: f64 = _bhv_widen(x) - mean;
+        var ad: f64 = _bhv64_abs(d);
+        if (ad < 0.00002) { close = close + 1; }
+        k = k + 1;
+    }
+    assert_eq(close, 64, "all 64");
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# Cyrius: each allocation failing in turn: the call says so, the store's JSON is what it was, and every block is given
+# back in the end.
+fn failures(): i64 {
+    test_group("preference: failed allocations");
+    var half: f32 = f32_from(0.5);
+    var s: BhvPreferenceStore;
+    var c: BhvPreferenceStore;
+    var at: BhvTime;
+    bhv_time_new(&at, 1781481600, 5);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    bhv_preference_store_new(&s, 8);
+    var k = 0;
+    while (k < 8) {
+        var tg[8];
+        store8(&tg, 97 + k);
+        var o: f32 = _bhv_of_int(k + 1);
+        bhv_preference_store_record_outcome(&s, &tg, 1, o / f32_from(10.0), &at);
+        k = k + 1;
+    }
+    var n = _pf_json(&s);
+    var held = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    k = 1;
+    while (k <= 20) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_preference_store_clone(&c, &s);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) {
+            if (_pf_unchanged(&c, n) == 0) { bad = bad + 1; }
+            bhv_preference_store_drop(&c);
+        } else {
+            oom = oom + 1;
+        }
+        _bhv_alloc_fail_at(k, 1);
+        var t, v = bhv_preference_store_from_json(&_pf_buf, n, &c);
+        _bhv_alloc_disarm();
+        if (is_ok(t) == 1) {
+            if (_pf_unchanged(&c, n) == 0) { bad = bad + 1; }
+            bhv_preference_store_drop(&c);
+        } else {
+            oom = oom + 1;
+        }
+        if (_bhv_alloc_live != held) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(oom > 16, 1, "clone and from_json: the failures were reached");
+    assert_eq(bad, 0, "a whole copy or nothing kept");
+    _bhv_alloc_fail_at(1, 1);
+    var r = bhv_preference_store_record_outcome(&s, "new", 3, half, &at);
+    _bhv_alloc_disarm();
+    assert_eq(r, BHV_ERR_OUT_OF_MEMORY, "no room for a tag: out of memory");
+    assert_eq(_pf_unchanged(&s, n), 1, "and nothing evicted");
+    s.capacity = 9;
+    n = _pf_json(&s);
+    _bhv_alloc_fail_at(2, 1);
+    r = bhv_preference_store_record_outcome(&s, "new", 3, half, &at);
+    _bhv_alloc_disarm();
+    assert_eq((r == BHV_ERR_OUT_OF_MEMORY) * 10 + _pf_unchanged(&s, n), 11, "nor for a ninth entry: unchanged");
+    bhv_preference_store_drop(&s);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    learning();
+    keeping();
+    biased();
+    stored();
+    a_mean();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

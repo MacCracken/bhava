@@ -901,6 +901,15 @@ fn _bhv_jr_bool(v, out): i64 {
     return 1;
 }
 
+# A node reader's answer as an error's code: 1 (read) BHV_ERR_NONE, 0 (refused) BHV_ERR_DESERIALIZE, -1 (a block it
+# needed could not be had) BHV_ERR_OUT_OF_MEMORY.
+#must_use
+fn _bhv_jr_code(r): i64 {
+    if (r == 1) { return BHV_ERR_NONE; }
+    if (r == 0) { return BHV_ERR_DESERIALIZE; }
+    return BHV_ERR_OUT_OF_MEMORY;
+}
+
 # The length of an array node (a Vec, before its elements are read into storage of that size), or -1 for any other
 # value.
 #must_use
