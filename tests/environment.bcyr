@@ -1,0 +1,136 @@
+# bhava — the environment benchmarks: the twins of 2.1.0's `environment` group (benches/benchmarks.rs:1663)
+# Stdlib auto-included via cyrius.cyml
+#
+# Six of its seven: `apply_environment`'s subject, deprecated in 2.1.0, is not carried (ADR 009 row 29). The wind chill
+# takes a correctly rounded power (ADR 010), where 2.1.0 calls glibc's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ob_sink = 0;
+
+# Times n effects of *e without a personality and reports them as `name`.
+fn bench_modifiers(name, e: *BhvEnvironment, n: i64): i64 {
+    var x: BhvEnvironmentalEffect;
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        _ob_sink = bhv_environmental_modifiers(&x, e, 0);
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    return 0;
+}
+
+# Times n calls of `which` (0 the three states adjusted, 1 the heat index, 2 the wind chill) and reports them as `name`.
+fn bench_one(name, which, e: *BhvEnvironment, n: i64): i64 {
+    var en: BhvEnergyState;
+    var st: BhvStressState;
+    var mo: BhvMoodVector;
+    var en2: BhvEnergyState;
+    var st2: BhvStressState;
+    var mo2: BhvMoodVector;
+    bhv_energy_state_new(&en);
+    bhv_stress_state_new(&st);
+    bhv_mood_vector_neutral(&mo);
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) { _ob_sink = bhv_environment_adjusted(&en2, &st2, &mo2, e, &en, &st, &mo, 0); }
+        if (which == 1) { _ob_sink = bhv_environment_heat_index(e); }
+        if (which == 2) { _ob_sink = bhv_environment_wind_chill(e); }
+        i = i + 1;
+    }
+    bench_batch_stop(t, n);
+    bench_report(t);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    var e: BhvEnvironment;
+    bhv_environment_comfortable_indoor(&e);
+    bench_modifiers("environment/modifiers_indoor", &e, 500000);
+    bhv_environment_storm(&e);
+    bench_modifiers("environment/modifiers_storm", &e, 500000);
+    _ob_sink = _bhv_environment_set(&e, 50.0, 95.0, 960.0, 0.5, 100.0, 30.0, 400.0, 5000.0,
+        BHV_WEATHER_CONDITION_STORM);
+    bench_modifiers("environment/modifiers_extreme", &e, 500000);
+    bhv_environment_hot_summer_day(&e);
+    bench_one("environment/environment_adjusted", 0, &e, 500000);
+    bench_one("environment/heat_index", 1, &e, 1000000);
+    bhv_environment_cold_winter_night(&e);
+    bench_one("environment/wind_chill", 2, &e, 500000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

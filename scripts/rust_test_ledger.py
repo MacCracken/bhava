@@ -40,7 +40,8 @@ PORTED = ["error", "types", "curves", "macros", "traits", "mood", "archetype", "
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
-          "circadian", "flow", "salience", "actr", "preference"]
+          "circadian", "flow", "salience", "actr", "preference", "active_hours",
+          "environment"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs, and M3's six parts every test of mood/tests.rs and
 # integration.rs's tests on mood, so none waits; M4 adds its own entries here as its parts land.
@@ -49,6 +50,10 @@ LATER = {}
 # awaiting the maintainer's confirmation; until then the M11 count stays "1,487 of 1,487 ported or folded".
 NOT_CARRIED = {
     ("src/error.rs", "test_error_is_send_sync"): "ADR 009 row 30 (Rust's auto traits; plan §4.4)",
+    ("src/environment.rs", "apply_environment_mutates_states"): "ADR 009 row 29 (the deprecated apply_environment)",
+    ("src/environment.rs", "apply_environment_matches_adjusted_once"):
+        "ADR 009 row 29 (the deprecated apply_environment)",
+    ("src/environment.rs", "doc apply_environment"): "ADR 009 row 29 (the deprecated apply_environment)",
 }
 MARK = re.compile(r"^\s*# rust (\S+): (.+)$")
 

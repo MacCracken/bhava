@@ -1,0 +1,478 @@
+# bhava — src/environment_shared.cyr and src/environment.cyr: Rust 2.1.0's environment tests, ported (M6 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# environment.rs's unit tests and documentation examples but three, whose subject is the deprecated `apply_environment`,
+# which the port does not carry (ADR 009 row 29). tests/golden/environment.tsv holds the effect at each threshold and
+# its neighbours, at the extremes, in every weather and for every level of the four traits; the last group checks the
+# effect's ranges over anything a document can hold.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ev_hdr[3];
+var _ev_buf: u8[1024];
+
+# 1 when |a - b| < tol.
+fn _ev_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# The effect of *e without a personality.
+fn _ev_effect(x: *BhvEnvironmentalEffect, e: *BhvEnvironment): i64 {
+    return bhv_environmental_modifiers(x, e, 0);
+}
+
+# A comfortable room in a weather.
+fn _ev_room(e: *BhvEnvironment, weather): i64 {
+    bhv_environment_comfortable_indoor(e);
+    e.weather = weather;
+    return 0;
+}
+
+# A comfortable room at a temperature, a humidity and a wind.
+fn _ev_air(e: *BhvEnvironment, t: f32, hum: f32, wind: f32): i64 {
+    bhv_environment_default(e);
+    e.temperature_c = t;
+    e.humidity_pct = hum;
+    e.wind_speed_ms = wind;
+    return 0;
+}
+
+# rust src/environment.rs: comfortable_indoor_is_neutral, hot_day_increases_drain, cold_night_increases_drain
+# rust src/environment.rs: storm_elevates_stress_and_arousal, forest_is_pleasant, clear_sky_joy_nudge
+fn places(): i64 {
+    test_group("environment: indoor, hot_day, cold_night, storm, forest, clear_sky");
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var tol: f32 = f32_from(0.01);
+    var e: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    bhv_environment_comfortable_indoor(&e);
+    _ev_effect(&x, &e);
+    var drain: f32 = x.energy_drain_multiplier;
+    var rec: f32 = x.energy_recovery_multiplier;
+    var stress: f32 = x.stress_accumulation_multiplier;
+    var flow: f32 = x.flow_disruption_multiplier;
+    var range: f32 = x.salience_range_multiplier;
+    var joy: f32 = x.mood_joy_offset;
+    var ok = _ev_near(drain, one, tol) + _ev_near(rec, one, tol) + _ev_near(stress, one, tol);
+    assert_eq(ok + _ev_near(flow, one, tol) + _ev_near(range, one, tol), 5, "a comfortable room does nothing");
+    assert_eq(joy > zero, 1, "but for a little joy");
+    bhv_environment_hot_summer_day(&e);
+    _ev_effect(&x, &e);
+    drain = x.energy_drain_multiplier;
+    rec = x.energy_recovery_multiplier;
+    stress = x.stress_accumulation_multiplier;
+    assert_eq((drain > one) + (rec < one) + (stress > one), 3, "a hot day drains, slows recovery and strains");
+    bhv_environment_cold_winter_night(&e);
+    _ev_effect(&x, &e);
+    drain = x.energy_drain_multiplier;
+    stress = x.stress_accumulation_multiplier;
+    assert_eq((drain > one) + (stress > one), 2, "a cold night drains and strains");
+    bhv_environment_storm(&e);
+    _ev_effect(&x, &e);
+    stress = x.stress_accumulation_multiplier;
+    flow = x.flow_disruption_multiplier;
+    range = x.salience_range_multiplier;
+    var arousal: f32 = x.mood_arousal_offset;
+    ok = (stress > one) + (arousal > zero) + (flow > one) + (range < one);
+    assert_eq(ok, 4, "a storm strains, rouses, disturbs and hides");
+    bhv_environment_forest(&e);
+    _ev_effect(&x, &e);
+    joy = x.mood_joy_offset;
+    stress = x.stress_accumulation_multiplier;
+    flow = x.flow_disruption_multiplier;
+    var tenth: f32 = f32_from(0.1);
+    assert_eq((joy > zero) + _ev_near(stress, one, tenth) + _ev_near(flow, one, tenth), 3, "a forest is pleasant");
+    return 0;
+}
+
+# rust src/environment.rs: fog_reduces_salience, low_light_causes_drowsiness, bright_light_boosts_alertness
+# rust src/environment.rs: high_noise_disrupts_flow, high_altitude_drains_energy, poor_air_quality_reduces_recovery
+# rust src/environment.rs: low_pressure_anxiety, rain_calms_arousal, snow_mild_novelty, humidity_heat_compound
+# rust src/environment.rs: multipliers_clamped
+fn one_thing(): i64 {
+    test_group("environment: fog, light, noise, altitude, air, pressure, rain, snow, humidity, clamped");
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var e: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    _ev_room(&e, BHV_WEATHER_CONDITION_FOG);
+    _ev_effect(&x, &e);
+    var range: f32 = x.salience_range_multiplier;
+    assert_eq(range < f32_from(0.6), 1, "fog hides");
+    bhv_environment_comfortable_indoor(&e);
+    e.light_lux = f32_from(10.0);
+    _ev_effect(&x, &e);
+    var dim: f32 = x.alertness_offset;
+    e.light_lux = f32_from(50000.0);
+    _ev_effect(&x, &e);
+    var bright: f32 = x.alertness_offset;
+    assert_eq((dim < zero) + (bright > zero), 2, "the dark makes drowsy, the sun alert");
+    bhv_environment_comfortable_indoor(&e);
+    e.noise_db = f32_from(85.0);
+    _ev_effect(&x, &e);
+    var flow: f32 = x.flow_disruption_multiplier;
+    var stress: f32 = x.stress_accumulation_multiplier;
+    assert_eq((flow >= f32_from(1.5)) + (stress > one), 2, "noise disturbs and strains");
+    bhv_environment_comfortable_indoor(&e);
+    e.altitude_m = f32_from(4000.0);
+    _ev_effect(&x, &e);
+    var drain: f32 = x.energy_drain_multiplier;
+    var rec: f32 = x.energy_recovery_multiplier;
+    assert_eq((drain > one) + (rec < one), 2, "height drains");
+    bhv_environment_comfortable_indoor(&e);
+    e.air_quality_aqi = f32_from(300.0);
+    _ev_effect(&x, &e);
+    rec = x.energy_recovery_multiplier;
+    stress = x.stress_accumulation_multiplier;
+    assert_eq((rec < one) + (stress > one), 2, "bad air slows recovery and strains");
+    bhv_environment_comfortable_indoor(&e);
+    e.pressure_hpa = f32_from(980.0);
+    _ev_effect(&x, &e);
+    var trust: f32 = x.mood_trust_offset;
+    var arousal: f32 = x.mood_arousal_offset;
+    assert_eq((trust < zero) + (arousal > zero), 2, "low pressure unsettles");
+    _ev_room(&e, BHV_WEATHER_CONDITION_RAIN);
+    _ev_effect(&x, &e);
+    arousal = x.mood_arousal_offset;
+    assert_eq(arousal < zero, 1, "rain calms");
+    _ev_room(&e, BHV_WEATHER_CONDITION_SNOW);
+    _ev_effect(&x, &e);
+    var joy: f32 = x.mood_joy_offset;
+    range = x.salience_range_multiplier;
+    assert_eq((joy > zero) + (range < one), 2, "snow pleases and hides");
+    _ev_air(&e, f32_from(38.0), f32_from(90.0), zero);
+    _ev_effect(&x, &e);
+    stress = x.stress_accumulation_multiplier;
+    assert_eq(stress > f32_from(1.5), 1, "hot and damp: worse than either");
+    _ev_air(&e, f32_from(55.0), f32_from(100.0), f32_from(40.0));
+    e.pressure_hpa = f32_from(900.0);
+    e.light_lux = zero;
+    e.noise_db = f32_from(120.0);
+    e.air_quality_aqi = f32_from(500.0);
+    e.altitude_m = f32_from(8000.0);
+    e.weather = BHV_WEATHER_CONDITION_STORM;
+    _ev_effect(&x, &e);
+    var three: f32 = f32_from(3.0);
+    drain = x.energy_drain_multiplier;
+    rec = x.energy_recovery_multiplier;
+    stress = x.stress_accumulation_multiplier;
+    flow = x.flow_disruption_multiplier;
+    range = x.salience_range_multiplier;
+    var ok = (drain <= three) + (rec >= f32_from(0.3)) + (stress <= three) + (flow <= three);
+    assert_eq(ok + (range >= f32_from(0.2)), 5, "the worst of everything: within bounds");
+    return 0;
+}
+
+# rust src/environment.rs: heat_index_below_threshold_returns_temp, heat_index_above_threshold
+# rust src/environment.rs: wind_chill_below_threshold, wind_chill_warm_returns_temp, display_weather
+# rust src/environment.rs: serde_roundtrip_environment, serde_roundtrip_effect, serde_roundtrip_weather
+fn felt(): i64 {
+    test_group("environment: heat_index_*, wind_chill_*, display_weather, serde_roundtrip_*");
+    var zero: f32 = f32_from(0.0);
+    var tol: f32 = f32_from(0.01);
+    var ten: f32 = f32_from(10.0);
+    var e: BhvEnvironment;
+    _ev_air(&e, f32_from(20.0), f32_from(80.0), zero);
+    var h: f32 = bhv_environment_heat_index(&e);
+    var ok = _ev_near(h, f32_from(20.0), tol);
+    _ev_air(&e, f32_from(35.0), f32_from(80.0), zero);
+    h = bhv_environment_heat_index(&e);
+    assert_eq(ok * 10 + (h > f32_from(35.0)), 11, "the heat index: 20 is 20, a damp 35 more");
+    _ev_air(&e, f32_from(-5.0), f32_from(45.0), ten);
+    var c: f32 = bhv_environment_wind_chill(&e);
+    ok = c < f32_from(-5.0);
+    _ev_air(&e, f32_from(15.0), f32_from(45.0), ten);
+    c = bhv_environment_wind_chill(&e);
+    assert_eq(ok * 10 + _ev_near(c, f32_from(15.0), tol), 11, "the wind chill: a windy -5 less, 15 is 15");
+    ok = streq(bhv_weather_condition_str(BHV_WEATHER_CONDITION_STORM), "Storm");
+    assert_eq(ok + streq(bhv_weather_condition_str(BHV_WEATHER_CONDITION_CLEAR), "Clear"), 2, "Storm, Clear");
+    bhv_environment_storm(&e);
+    var sb = bhv_sb_on(&_ev_hdr, &_ev_buf, 1024);
+    var n = bhv_environment_to_json(sb, &e);
+    var q: BhvEnvironment;
+    var t, v = bhv_environment_from_json(&_ev_buf, n, &q);
+    var a: f32 = e.temperature_c;
+    var b: f32 = q.temperature_c;
+    ok = is_ok(t) * 100 + _ev_near(a, b, BHV_CORE_EPSILON) * 10 + (q.weather == e.weather);
+    assert_eq(ok, 111, "serde: the storm back");
+    var x: BhvEnvironmentalEffect;
+    var y: BhvEnvironmentalEffect;
+    bhv_environment_hot_summer_day(&e);
+    _ev_effect(&x, &e);
+    sb = bhv_sb_on(&_ev_hdr, &_ev_buf, 1024);
+    n = bhv_environmental_effect_to_json(sb, &x);
+    var t2, v2 = bhv_environmental_effect_from_json(&_ev_buf, n, &y);
+    a = x.energy_drain_multiplier;
+    b = y.energy_drain_multiplier;
+    assert_eq(is_ok(t2) + _ev_near(a, b, BHV_CORE_EPSILON), 2, "serde: the effect back");
+    ok = 0;
+    var k = 0;
+    while (k < BHV_WEATHER_CONDITION_COUNT) {
+        sb = bhv_sb_on(&_ev_hdr, &_ev_buf, 1024);
+        n = bhv_weather_condition_to_json(sb, k);
+        var t3, v3 = bhv_weather_condition_from_json(&_ev_buf, n);
+        if (is_ok(t3) == 1 && bhv_weather_condition_eq(v3, k) == 1) { ok = ok + 1; }
+        k = k + 1;
+    }
+    assert_eq(ok, 6, "serde: each weather back");
+    return 0;
+}
+
+# rust src/environment.rs: environment_adjusted_does_not_compound
+fn adjusted(): i64 {
+    test_group("environment: environment_adjusted_does_not_compound");
+    var eps: f32 = BHV_CORE_EPSILON;
+    var tiny: f32 = f32_from(0.0000001);
+    var env: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    var e0: BhvEnergyState;
+    var s0: BhvStressState;
+    var m0: BhvMoodVector;
+    var e1: BhvEnergyState;
+    var s1: BhvStressState;
+    var m1: BhvMoodVector;
+    var e2: BhvEnergyState;
+    var s2: BhvStressState;
+    var m2: BhvMoodVector;
+    bhv_energy_state_new(&e0);
+    bhv_stress_state_new(&s0);
+    bhv_mood_vector_neutral(&m0);
+    bhv_environment_hot_summer_day(&env);
+    _ev_effect(&x, &env);
+    bhv_environment_adjusted(&e1, &s1, &m1, &env, &e0, &s0, &m0, 0);
+    var k = 0;
+    while (k < 50) {
+        bhv_environment_adjusted(&e2, &s2, &m2, &env, &e0, &s0, &m0, 0);
+        k = k + 1;
+    }
+    var d0: f32 = e0.drain_rate;
+    var a0: f32 = s0.accumulation_rate;
+    var j0: f32 = m0.joy;
+    var ok = _ev_near(d0, f32_from(0.02), eps) + _ev_near(a0, f32_from(0.05), eps);
+    assert_eq(ok + _ev_near(j0, f32_from(0.0), eps), 3, "the bases as they were");
+    var md: f32 = x.energy_drain_multiplier;
+    var ma: f32 = x.stress_accumulation_multiplier;
+    var oj: f32 = x.mood_joy_offset;
+    var d1: f32 = e1.drain_rate;
+    var a1: f32 = s1.accumulation_rate;
+    var j1: f32 = m1.joy;
+    ok = _ev_near(d1, d0 * md, tiny) + _ev_near(a1, a0 * ma, tiny) + _ev_near(j1, oj, tiny);
+    assert_eq(ok, 3, "the effect once");
+    var same = memeq(&e1, &e2, sizeof(BhvEnergyState)) + memeq(&s1, &s2, sizeof(BhvStressState));
+    assert_eq(same + memeq(&m1, &m2, sizeof(BhvMoodVector)), 3, "and the same after fifty more");
+    return 0;
+}
+
+# rust src/environment.rs: doc environment, doc EnvironmentalEffect, doc environmental_modifiers
+# rust src/environment.rs: doc environment_adjusted
+fn examples(): i64 {
+    test_group("environment: the documentation's examples");
+    var one: f32 = f32_from(1.0);
+    var e: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    bhv_environment_comfortable_indoor(&e);
+    _ev_effect(&x, &e);
+    var drain: f32 = x.energy_drain_multiplier;
+    assert_eq(_ev_near(drain, one, f32_from(0.1)), 1, "a room without a personality: neutral");
+    bhv_environment_office(&e);
+    _ev_effect(&x, &e);
+    var base: BhvEnergyState;
+    var live: BhvEnergyState;
+    bhv_energy_state_new(&base);
+    bhv_energy_state_new(&live);
+    drain = x.energy_drain_multiplier;
+    var rate: f32 = base.drain_rate;
+    live.drain_rate = rate * drain;
+    var got: f32 = live.drain_rate;
+    assert_eq(_ev_near(got, rate, f32_from(0.001)), 1, "an office's multiplier on the base rate");
+    bhv_environment_storm(&e);
+    _ev_effect(&x, &e);
+    var stress: f32 = x.stress_accumulation_multiplier;
+    var arousal: f32 = x.mood_arousal_offset;
+    assert_eq((stress > one) + (arousal > f32_from(0.0)), 2, "a storm strains and rouses");
+    var st: BhvStressState;
+    var mo: BhvMoodVector;
+    var en: BhvEnergyState;
+    var st2: BhvStressState;
+    var mo2: BhvMoodVector;
+    bhv_stress_state_new(&st);
+    bhv_mood_vector_neutral(&mo);
+    bhv_environment_hot_summer_day(&e);
+    var k = 0;
+    while (k < 100) {
+        bhv_environment_adjusted(&en, &st2, &mo2, &e, &base, &st, &mo, 0);
+        var dr: f32 = en.drain_rate;
+        var rr: f32 = en.recovery_rate;
+        live.drain_rate = dr;
+        live.recovery_rate = rr;
+        k = k + 1;
+    }
+    got = live.drain_rate;
+    assert_eq((got > rate) + (got <= rate * f32_from(3.0)), 2, "a hot day, a hundred ticks: more drain, once");
+    return 0;
+}
+
+# Cyrius (plan §6.2): the effect's nine numbers stay in their ranges for 20,000 surroundings of any size, infinities and
+# NaNs among them, every weather and any personality; and surroundings that are all NaNs, whose every comparison is
+# false, do what a comfortable room does.
+fn ranges(): i64 {
+    test_group("environment: the effect stays in its ranges");
+    var inf: f32 = f32_from(1.0) / f32_from(0.0);
+    var lo: f32[9];
+    var hi: f32[9];
+    var k = 0;
+    while (k < 9) {
+        lo[k] = f32_from(-0.2);
+        hi[k] = f32_from(0.2);
+        k = k + 1;
+    }
+    lo[0] = f32_from(0.5);
+    hi[0] = f32_from(3.0);
+    lo[1] = f32_from(0.3);
+    hi[1] = f32_from(1.5);
+    lo[2] = f32_from(0.5);
+    hi[2] = f32_from(3.0);
+    lo[3] = f32_from(-0.3);
+    hi[3] = f32_from(0.3);
+    lo[4] = f32_from(0.5);
+    hi[4] = f32_from(3.0);
+    lo[8] = f32_from(0.2);
+    hi[8] = f32_from(1.5);
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "p", 1);
+    var e: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    var f: *f32 = &e;
+    var g: *f32 = &x;
+    var seed = 16180;
+    var bad = 0;
+    var i = 0;
+    while (i < 20000) {
+        k = 0;
+        while (k < 8) {
+            seed = (seed * 1103515245 + 12345) % 2147483648;
+            var u: f32 = _bhv_of_int(seed / 256 % 20001 - 10000);
+            f[k] = u / f32_from(50.0);
+            if (seed / 1048576 % 7 == 0) { f[k] = u * u; }
+            if (seed / 1048576 % 41 == 0) { f[k] = inf; }
+            if (seed / 1048576 % 41 == 1) { f[k] = -inf; }
+            if (seed / 1048576 % 41 == 2) { f[k] = _bhv_nan(); }
+            k = k + 1;
+        }
+        e.weather = i % 6;
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, seed / 512 % 5);
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_EMPATHY, seed / 4096 % 5);
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, seed / 32768 % 5);
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, seed / 262144 % 5);
+        bhv_environmental_modifiers(&x, &e, &p);
+        k = 0;
+        while (k < 9) {
+            var y: f32 = g[k];
+            var a: f32 = lo[k];
+            var b: f32 = hi[k];
+            if (!(y >= a && y <= b)) { bad = bad + 1; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    bhv_personality_profile_drop(&p);
+    assert_eq(bad, 0, "20,000 surroundings, none out of range");
+    bhv_environment_comfortable_indoor(&e);
+    k = 0;
+    while (k < 8) {
+        f[k] = _bhv_nan();
+        k = k + 1;
+    }
+    _ev_effect(&x, &e);
+    var y0: BhvEnvironmentalEffect;
+    bhv_environment_comfortable_indoor(&e);
+    _ev_effect(&y0, &e);
+    assert_eq(memeq(&x, &y0, sizeof(BhvEnvironmentalEffect)), 1, "every number a NaN: a comfortable room's effect");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    places();
+    one_thing();
+    felt();
+    adjusted();
+    examples();
+    ranges();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

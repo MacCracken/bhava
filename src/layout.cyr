@@ -865,3 +865,46 @@ fn _bhv_preference_store_entries_at(p): *BhvArray {
 fn _bhv_preference_store_bias_at(p): *BhvPreferenceBias {
     return p + 8 + sizeof(BhvArray);
 }
+
+# BhvActiveWindow: 20 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActiveWindow array at base.
+#must_use
+#pure
+fn _bhv_active_window_at(base, i): *BhvActiveWindow {
+    return base + i * sizeof(BhvActiveWindow);
+}
+
+# BhvActiveHoursSchedule: 44 bytes in the f32 tier.
+
+# The address of record i of a strided BhvActiveHoursSchedule array at base.
+#must_use
+#pure
+fn _bhv_active_hours_schedule_at(base, i): *BhvActiveHoursSchedule {
+    return base + i * sizeof(BhvActiveHoursSchedule);
+}
+
+# The address of `windows` (BhvArray) in the BhvActiveHoursSchedule at p.
+#must_use
+#pure
+fn _bhv_active_hours_schedule_windows_at(p): *BhvArray {
+    return p + 0;
+}
+
+# BhvEnvironment: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEnvironment array at base.
+#must_use
+#pure
+fn _bhv_environment_at(base, i): *BhvEnvironment {
+    return base + i * sizeof(BhvEnvironment);
+}
+
+# BhvEnvironmentalEffect: 36 bytes in the f32 tier.
+
+# The address of record i of a strided BhvEnvironmentalEffect array at base.
+#must_use
+#pure
+fn _bhv_environmental_effect_at(base, i): *BhvEnvironmentalEffect {
+    return base + i * sizeof(BhvEnvironmentalEffect);
+}

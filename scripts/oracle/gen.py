@@ -8536,6 +8536,449 @@ def preference_rows():
     return m
 
 
+# ── active_hours (M6 part 4) ──
+
+SCHEDULE_FIELDS = ["windows", "timezone_offset_secs", "default_activation"]
+WINDOW_FIELDS = ["start_hour", "end_hour", "activation"]
+
+
+def window_new(a, b, x):
+    """`ActiveWindow::new(start_hour, end_hour, activation)` (active_hours.rs:31)."""
+    return [min(a, 23), min(b, 24), rclamp_or(x, 0.0, 1.0, 0.0)]
+
+
+def window_contains(w, h):
+    """`contains_hour(hour)` (active_hours.rs:42)."""
+    return w[0] <= h < w[1] if w[0] <= w[1] else h >= w[0] or h < w[1]
+
+
+def schedule_activation(ws, off, default, t):
+    """`activation_at(now)` (active_hours.rs:106): the greatest of the default and the windows that hold the local hour
+    (`local_hour`, :91)."""
+    h = (t[0] + off) % 86400 // 3600
+    x = default
+    for w in ws:
+        if window_contains(w, h):
+            x = rmax(x, w[2])
+    return x
+
+
+def json_range(x, lo, hi):
+    """A parsed value as serde reads it into an integer type of that range: an integer token, `-0` no integer."""
+    if not (isinstance(x, tuple) and x[0] == "num" and re.fullmatch(r"-?(0|[1-9][0-9]*)", x[1])) or x[1] == "-0":
+        raise JsonRefused("no integer")
+    if not lo <= int(x[1]) <= hi:
+        raise JsonRefused("an integer out of range")
+    return int(x[1])
+
+
+def json_window(v):
+    q = json_struct_value(v, WINDOW_FIELDS)
+    return [json_range(q[0], 0, 255), json_range(q[1], 0, 255), json_f32(q[2])]
+
+
+def window_json(w):
+    return f'{{"start_hour":{w[0]},"end_hour":{w[1]},"activation":{json_ref.f32_text(T32.bits(w[2]))}}}'
+
+
+def schedule_json(ws, off, default):
+    return ('{"windows":[' + ",".join(map(window_json, ws)) + f'],"timezone_offset_secs":{off},"default_activation":'
+            + json_ref.f32_text(T32.bits(default)) + "}")
+
+
+def schedule_display(ws):
+    """Display (active_hours.rs:134): `09:00–17:00 (100%)`, the windows joined by commas."""
+    if not ws:
+        return "no schedule (always default)"
+    return ", ".join(f"{a:02}:00–{b:02}:00 ({fixed32(T32.rnd(x * 100.0), 0)}%)" for a, b, x in ws)
+
+
+def active_hours_rows():
+    """tests/golden/active_hours.tsv, all class A. A window's tokens: its two hours `i:` and its activation; a
+    schedule's: its offset `i:`, its default and then its windows to the row's end (after a time, where there is one).
+    `ActiveWindow::new` and, for every pair of hours, `hours`: which of 0 to 24 and 255 it holds. `at`: the activation,
+    is_active and is_dormant at any time, offset and windows. Display, the four factories, the JSON both ways."""
+    m = g.Module("active_hours")
+    rng = Rng(SEED + 4400)
+    R, L = T32.rnd, lit32
+    xs = list(T32.specials()) + edge32("0.1", "0.5", "1.0") + [R(x) for x in (0.005, 0.015, 0.025, 0.125, 0.995, 7.5)]
+
+    def wt(w):
+        return [g.i(w[0]), g.i(w[1]), T32.tok(w[2])]
+    for n, x in enumerate(xs):
+        a, b = [0, 9, 22, 23, 24, 25, 255][n % 7], [0, 17, 6, 24, 25, 30, 255, 23][n % 8]
+        m.row("ActiveWindow::new", "A", [g.i(a), g.i(b), T32.tok(x)], wt(window_new(a, b, x)))
+    for a in list(range(25)) + [255]:
+        for b in list(range(26)) + [255]:
+            m.row("ActiveWindow::hours", "A", [g.i(a), g.i(b)],
+                  [g.b(window_contains([a, b], h)) for h in list(range(25)) + [255]])
+
+    def windows(k):
+        ws = []
+        for _ in range(k):
+            x = xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else R(rng.uniform(0, 1))
+            w = [rng.int(0, 26), rng.int(0, 26), x]
+            ws.append(w if rng.unit() < 0.2 else window_new(*w))
+        return ws
+    day = 1781481600                                                                    # 2026-06-15T00:00:00Z
+    for n in range(900):
+        ws = windows(rng.int(0, 4))
+        off = [0, -18000, 19800, 2147483647, -2147483648, rng.int(-50400, 50400)][n % 6]
+        default = 0.0 if n % 3 else xs[(n * 7) % len(xs)]
+        at = (day + 3600 * (n % 24) + [0, 1800, 3599][n % 3], 0) if n % 2 else time_instant(rng, -10 ** 10, 10 ** 10)
+        if n % 50 == 0:
+            at = [(rfc3339_ref.MIN_SECS, 0), (rfc3339_ref.MAX_SECS, 0), (-1, 999_999_999)][n // 50 % 3]
+        x = schedule_activation(ws, off, default, at)
+        m.row("ActiveHoursSchedule::at", "A", [g.i(off), T32.tok(default), g.i(at[0]), g.i(at[1])]
+              + [y for w in ws for y in wt(w)], [T32.tok(x), g.b(x > 0.5), g.b(x < L("0.1"))])
+    made = []
+    for n in range(80):
+        ws = windows(n % 5) if n % 2 else [[n % 24, 24 - n % 3, xs[n % len(xs)]]]
+        made.append((ws, [0, -18000, 2147483647, -2147483648, 3600][n % 5], xs[(n * 3) % len(xs)] if n % 4 else 0.0))
+    docs = []
+    for ws, off, default in made:
+        ins = [g.i(off), T32.tok(default)] + [y for w in ws for y in wt(w)]
+        m.row("ActiveHoursSchedule::to_string", "A", ins, [g.s(schedule_display(ws))])
+        m.row("ActiveHoursSchedule::to_json", "A", ins, [g.s(schedule_json(ws, off, default))])
+        docs.append(schedule_json(ws, off, default))
+    for fn, w, default in (("new", [], 0.0), ("default_schedule", [9, 17, 1.0], 0.0), ("always_on", [], 1.0),
+                           ("night_owl_schedule", [14, 2, 1.0], 0.0), ("early_bird_schedule", [5, 14, 1.0], 0.0)):
+        m.row(fn, "A", [], [g.i(0), T32.tok(default)] + (wt(w) if w else []))
+    w1 = window_json([9, 17, 0.5])
+    d0 = schedule_json([[9, 17, 0.5]], -18000, 0.25)
+    docs += [d0.replace("-18000", x)
+             for x in ("2147483647", "2147483648", "-2147483648", "-2147483649", "-0", "0", "1.0", "-5e3", "null", '"1"',
+                       "18446744073709551616")]
+    docs += [d0.replace('"start_hour":9', f'"start_hour":{x}') for x in ("255", "256", "-1", "9.0", "null")]
+    docs += [d0.replace("0.25", x) for x in ("null", "1e39", "7", "-0.0")]
+    docs += [f"[[[9,17,1],{w1}],-3600,0]", f"[[{w1}],1]", d0.replace('"timezone_offset_secs":-18000,', ""),
+             d0.replace("{", '{"x":-7,"y":[-1,"-2",{"z":-3}],', 1),
+             '{"default_activation":-1,"timezone_offset_secs":-2,"windows":[{"activation":-0.5,"end_hour":3,'
+             '"start_hour":4}]}', "{}", "null", ""]
+    for d in docs:
+        try:
+            q = json_struct_value(json_doc(d.encode()), SCHEDULE_FIELDS)
+            ws = [json_window(v) for v in json_list(q[0])]
+            off, x = json_range(q[1], -2 ** 31, 2 ** 31 - 1), json_f32(q[2])
+            out = [g.i(off), T32.tok(x)] + [y for w in ws for y in wt(w)]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("ActiveHoursSchedule::from_json", "A", [g.s(d)], out)
+    for x in xs:
+        w = [rng.int(0, 255), rng.int(0, 24), x]
+        m.row("ActiveWindow::to_json", "A", wt(w), [g.s(window_json(w))])
+    for d in (w1, "[1,2,3]", "[1,2]", w1.replace("17", "-17"), w1.replace("0.5", "null"), "{}", "null"):
+        try:
+            out = wt(json_window(json_doc(d.encode())))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("ActiveWindow::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── environment (M6 part 4) ──
+
+WEATHER = ("Clear", "Overcast", "Fog", "Rain", "Snow", "Storm")
+ENV_FIELDS = ["temperature_c", "humidity_pct", "pressure_hpa", "light_lux", "noise_db", "wind_speed_ms",
+              "air_quality_aqi", "altitude_m", "weather"]
+EFFECT_FIELDS = ["energy_drain_multiplier", "energy_recovery_multiplier", "stress_accumulation_multiplier",
+                 "alertness_offset", "flow_disruption_multiplier", "mood_joy_offset", "mood_arousal_offset",
+                 "mood_trust_offset", "salience_range_multiplier"]
+# The six places (environment.rs:98-190), ENV_FIELDS' order.
+PLACES = (("comfortable_indoor", "22.0 45.0 1013.25 500.0 30.0 0.0 20.0 100.0", 0),
+          ("hot_summer_day", "38.0 70.0 1010.0 80000.0 40.0 2.0 60.0 100.0", 0),
+          ("cold_winter_night", "-10.0 30.0 1020.0 0.1 20.0 3.0 15.0 100.0", 0),
+          ("storm", "15.0 90.0 990.0 200.0 75.0 15.0 30.0 100.0", 5),
+          ("office", "21.0 40.0 1013.25 400.0 45.0 0.0 25.0 100.0", 0),
+          ("forest", "18.0 60.0 1015.0 2000.0 25.0 1.0 10.0 300.0", 0))
+
+
+def prod32(*xs):
+    """Factors multiplied left to right at binary32; a text is a literal."""
+    out = None
+    for x in xs:
+        x = lit32(x) if isinstance(x, str) else x
+        out = x if out is None else T32.rnd(out * x)
+    return out
+
+
+def env_heat_index(t, rh):
+    """`heat_index()` (environment.rs:202): Rothfusz's regression, each term's products and then the sum left to
+    right."""
+    R = T32.rnd
+    if t < 27.0:
+        return t
+    s = R(lit32("-8.785") + prod32("1.611", t))
+    for sg, term in ((1, prod32("2.339", rh)), (-1, prod32("0.1461", t, rh)), (-1, prod32("0.01231", t, t)),
+                     (-1, prod32("0.01642", rh, rh)), (1, prod32("0.002212", t, t, rh)),
+                     (1, prod32("0.000725", t, rh, rh)), (-1, prod32("0.000003582", t, t, rh, rh))):
+        s = R(s + sg * term)
+    return rmax(s, t)
+
+
+def env_wind_chill(t, wind):
+    """`wind_chill()` (environment.rs:223): one correctly rounded power, the wind in km/h to 0.16."""
+    R = T32.rnd
+    k = prod32(wind, "3.6")
+    if t > 10.0 or k < lit32("4.8"):
+        return t
+    v = T32.pow(k, lit32("0.16"))
+    return R(R(R(lit32("13.12") + prod32("0.6215", t)) - prod32("11.37", v)) + prod32("0.3965", t, v))
+
+
+def env_apparent(v):
+    """`apparent_temperature()` (environment.rs:235)."""
+    return env_heat_index(v[0], v[1]) if v[0] >= 27.0 else env_wind_chill(v[0], v[5]) if v[0] <= 10.0 else v[0]
+
+
+def env_sensitivity(lv):
+    """`extract_sensitivity(profile)` (environment.rs:348) of (patience, empathy, confidence, curiosity)'s levels: the
+    patience, the sensitivity, the resilience and the curiosity; all 0 for no personality."""
+    if lv is None:
+        return 0.0, 0.0, 0.0, 0.0
+    p, e, co, cu = (trait_level_numeric(x) / 2.0 for x in lv)
+    return p, T32.rnd(T32.rnd(-p * 0.5) + T32.rnd(e * 0.5)), co, cu
+
+
+def env_effect(v, weather, lv):
+    """`environmental_modifiers(env, personality)` (environment.rs:383), v the eight numbers: EFFECT_FIELDS' nine."""
+    R, L = T32.rnd, lit32
+    temp, hum, press, lux, noise, wind, aqi, alt = v
+    patience, sens, resilience, curiosity = env_sensitivity(lv)
+
+    def part(x, lo, span):
+        return rclamp(div32(R(x - L(lo)), L(span)), 0.0, 1.0)
+    drain = rec = stress = flow = sal = 1.0
+    alert = joy = arousal = trust = 0.0
+    rf = R(1.0 - prod32(resilience, "0.3"))
+    calm = R(1.0 - prod32(patience, "0.3"))
+    amp = R(1.0 + prod32(sens, "0.5"))
+    ap = env_apparent(v)
+    if ap > 35.0:
+        h = part(ap, "35.0", "15.0")
+        drain = R(drain + prod32("0.5", h, calm, rf))
+        rec = R(rec - prod32("0.3", h, rf))
+        stress = R(stress + prod32("0.4", h, calm, rf))
+        arousal = R(arousal + prod32("0.1", h))
+    elif ap < 0.0:
+        c = rclamp(div32(-ap, 20.0), 0.0, 1.0)
+        drain = R(drain + prod32("0.4", c, rf))
+        stress = R(stress + prod32("0.3", c, rf))
+    if temp > 30.0 and hum > 60.0:
+        k = R(part(hum, "60.0", "40.0") * part(temp, "30.0", "10.0"))
+        stress = R(stress + prod32("0.3", k, rf))
+    dev = div32(R(press - 1013.25), 1013.25)
+    if dev < L("-0.015"):
+        lo = rclamp(div32(R(-dev - L("0.015")), L("0.03")), 0.0, 1.0)
+        trust = R(trust - prod32("0.1", lo, amp, rf))
+        arousal = R(arousal + prod32("0.1", lo, amp, rf))
+        stress = R(stress + prod32("0.2", lo, amp, rf))
+    if lux < 100.0:
+        alert = R(alert - prod32("0.2", rclamp(R(1.0 - div32(lux, 100.0)), 0.0, 1.0)))
+    elif lux > 10000.0:
+        alert = R(alert + prod32("0.15", part(lux, "10000.0", "70000.0")))
+    if noise > 70.0:
+        k = part(noise, "70.0", "30.0")
+        stress = R(stress + prod32("0.3", k, calm, rf))
+        flow = R(flow + prod32("0.6", k))
+    if noise > 55.0:
+        flow = R(flow + prod32("0.2", part(noise, "55.0", "15.0")))
+    if wind > 10.0:
+        drain = R(drain + prod32("0.2", part(wind, "10.0", "20.0"), rf))
+    if aqi > 150.0:
+        k = part(aqi, "150.0", "350.0")
+        rec = R(rec - prod32("0.2", k, rf))
+        stress = R(stress + prod32("0.2", k, rf))
+    if alt > 2500.0:
+        k = part(alt, "2500.0", "5000.0")
+        drain = R(drain + prod32("0.3", k, rf))
+        rec = R(rec - prod32("0.15", k, rf))
+    if weather == 0:
+        joy = R(joy + L("0.05"))
+    elif weather == 1:
+        joy = R(joy - L("0.02"))
+    elif weather == 2:
+        sal = prod32(sal, "0.5")
+        joy = R(joy + R(prod32(curiosity, "0.05") - L("0.03")))
+    elif weather == 3:
+        joy = R(joy + R(prod32(curiosity, "0.05") - prod32(sens, "0.08", rf)))
+        arousal = R(arousal - L("0.05"))
+    elif weather == 4:
+        joy = R(joy + L("0.02"))
+        drain = R(drain + prod32("0.1", rf))
+        sal = prod32(sal, "0.8")
+    else:
+        stress = R(stress + prod32("0.3", amp, rf))
+        arousal = R(arousal + L("0.15"))
+        trust = R(trust - prod32("0.1", amp, rf))
+        flow = R(flow + L("0.4"))
+        sal = prod32(sal, "0.6")
+    lim = (("0.5", "3.0"), ("0.3", "1.5"), ("0.5", "3.0"), ("-0.3", "0.3"), ("0.5", "3.0"), ("-0.2", "0.2"),
+           ("-0.2", "0.2"), ("-0.2", "0.2"), ("0.2", "1.5"))
+    return [rclamp(x, L(a), L(b)) for x, (a, b) in
+            zip((drain, rec, stress, alert, flow, joy, arousal, trust, sal), lim)]
+
+
+def environment_rows():
+    """tests/golden/environment.tsv. An environment's tokens: its eight numbers `g:` and its weather `i:`; a
+    personality's: its patience's, empathy's, confidence's and curiosity's levels, or `n:`. Class B: `heat_index`. Class
+    C (one correctly rounded power, then binary32, 0 ulp): `temperatures`, the wind chill and the apparent temperature;
+    `environmental_modifiers`, the nine, with each number at each threshold and its neighbours and at its extremes,
+    every weather and every level of the four traits; `environment_adjusted`, every number of the three states. Class A:
+    WeatherCondition, the six places and the default, the neutral effect, the JSON of both types both ways."""
+    m = g.Module("environment")
+    rng = Rng(SEED + 4500)
+    R, L = T32.rnd, lit32
+    names = transcribed_variants("environment", "WeatherCondition", WEATHER)
+    disp = display_table("environment", "WeatherCondition")
+    for i, v in enumerate(names):
+        m.row("WeatherCondition::to_string", "A", [g.i(i)], [g.s(disp[v])])
+        m.row("WeatherCondition::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
+        for j in range(6):
+            m.row("WeatherCondition::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
+    m.row("WeatherCondition::default", "A", [], [g.i(0)])
+    for d in unit_docs(names):
+        try:
+            out = [g.e("WeatherCondition", names[json_unit(json_doc(d), names)])]
+        except JsonRefused:
+            out = [g.NONE]
+        m.row("WeatherCondition::from_json", "A", [g.sb(d)], out)
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    places = [[L(x) for x in txt.split()] for _, txt, _ in PLACES]
+    for (fn, _, w), v in zip(PLACES, places):
+        m.row(f"Environment::{fn}", "A", [], vt(v) + [g.i(w)])
+    m.row("Environment::default", "A", [], vt(places[0]) + [g.i(0)])
+    m.row("EnvironmentalEffect::neutral", "A", [], vt([1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]))
+    xs = list(T32.specials()) + [R(x) for x in (1e6, -1e6, 1e30, -1e30)]
+    # Each number's thresholds (the wind's 4.8 km/h, the pressure's deviation of -0.015) and the ends of its ranges.
+    marks = (("-273.15", "-40.0", "-20.0", "0.0", "10.0", "27.0", "30.0", "35.0", "40.0", "50.0", "60.0"),
+             ("0.0", "60.0", "100.0", "200.0"), ("870.0", "967.65375", "998.05125", "1013.25", "1085.0"),
+             ("0.0", "100.0", "10000.0", "80000.0", "120000.0"), ("0.0", "55.0", "70.0", "100.0", "190.0"),
+             ("0.0", "1.3333334", "10.0", "30.0", "113.0"), ("0.0", "150.0", "500.0", "999.0"),
+             ("-430.0", "2500.0", "7500.0", "8849.0"))
+    ranges = ((-45, 55), (0, 100), (940, 1050), (0, 100000), (0, 130), (0, 45), (0, 520), (-400, 9000))
+
+    def draw():
+        return [R(rng.uniform(*r)) if rng.unit() < 0.93 else xs[rng.int(0, len(xs) - 1)] for r in ranges]
+    temps = [y for s in marks[0] for y in near32(L(s), 2)] + xs
+    hums = [y for s in marks[1] for y in near32(L(s), 1)] + [R(x) for x in (45.0, 80.0)] + xs[::4]
+    for n, t in enumerate(temps):
+        for h in hums[n % 3::3]:
+            m.row("Environment::heat_index", "B", vt([t, h]), vt([env_heat_index(t, h)]))
+    winds = [y for s in marks[5] for y in near32(L(s), 3)] + xs
+    for n, t in enumerate(temps):
+        for w in winds[n % 4::4]:
+            v = [t, 45.0, 1013.25, 500.0, 30.0, w, 20.0, 100.0]
+            m.row("Environment::temperatures", "C", vt(v), vt([env_wind_chill(t, w), env_apparent(v)]))
+    cases = [(v, w, None) for v in places for w in range(6)]
+    for k, ms in enumerate(marks):
+        for s in ms:
+            for j, x in enumerate(near32(L(s), 3)):
+                v = list(places[j % 6])
+                v[k] = x
+                if k == 1:
+                    v[0] = 38.0                                                        # humidity counts past 30 degrees
+                cases.append((v, j % 6, None if j % 2 else [rng.int(0, 4) for _ in range(4)]))
+    for k in range(8):
+        cases += [(places[0][:k] + [x] + places[0][k + 1:], k % 6, None) for x in xs]
+    cases += [(draw(), n % 6, [n // 125 % 5, n // 25 % 5, n // 5 % 5, n % 5]) for n in range(1250)]
+    for v, w, lv in cases:
+        ins = vt(v) + [g.i(w)] + ([g.NONE] if lv is None else [g.i(x) for x in lv])
+        m.row("environmental_modifiers", "C", ins, vt(env_effect(v, w, lv)))
+    for n in range(300):
+        v, w, lv = cases[(n * 7) % len(cases)]
+        en, st = energy_default(), stress_default()
+        if n % 3:
+            en = [newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0)] + [R(rng.uniform(0, 5)) for _ in range(8)]
+            st = [newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0)] + [R(rng.uniform(0, 1)) for _ in range(4)]
+        mo = [0.0] * 6 if n % 4 == 0 else [R(rng.uniform(-1, 1)) for _ in range(6)]
+        e = env_effect(v, w, lv)
+        ins = vt(v) + [g.i(w)] + ([g.NONE] if lv is None else [g.i(x) for x in lv]) + vt(en + st + mo)
+        out = en[:3] + [R(en[3] * e[1]), R(en[4] * e[0])] + en[5:] + st[:2] + [R(st[2] * e[2])] + st[3:]
+        for k, x in ((0, e[5]), (1, e[6]), (3, e[7])):
+            mo = mood_nudge(mo, k, x)
+        m.row("environment_adjusted", "C", ins, vt(out + mo))
+
+    def doc(fields, v, w=None):
+        kv = [f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(fields, v)]
+        return "{" + ",".join(kv + ([] if w is None else [f'"weather":"{names[w]}"'])) + "}"
+    docs, edocs = [], []
+    for n in range(50):
+        v = places[n] if n < 6 else draw()
+        w = PLACES[n][2] if n < 6 else n % 6
+        m.row("Environment::to_json", "A", vt(v) + [g.i(w)], [g.s(doc(ENV_FIELDS, v, w))])
+        docs.append(doc(ENV_FIELDS, v, w))
+        e = env_effect(v, w, None)
+        if n % 3 == 0:
+            e[n % 9] = xs[n % len(xs)]
+        m.row("EnvironmentalEffect::to_json", "A", vt(e), [g.s(doc(EFFECT_FIELDS, e))])
+        edocs.append(doc(EFFECT_FIELDS, e))
+    d0 = docs[0]
+    docs += [d0.replace('"Clear"', x) for x in ('"clear"', '{"Storm":null}', "0", "null")]
+    docs += [d0.replace("22.0", x) for x in ("null", "1e39", "-0.0", '"22"', "22")]
+    docs += [d0.replace('"noise_db":30.0,', ""), d0.replace("{", '{"x":1,', 1), '[1,2,3,4,5,6,7,8,"Fog"]',
+             "[1,2,3,4,5,6,7,8]", "{}", "null", ""]
+    for d in docs:
+        try:
+            q = json_struct_value(json_doc(d.encode()), ENV_FIELDS)
+            out = vt([json_f32(x) for x in q[:8]]) + [g.i(json_unit(q[8], names))]
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("Environment::from_json", "A", [g.s(d)], out)
+    d0 = edocs[1]
+    edocs += [d0.replace('"alertness_offset"', '"alertness"'), "[1,2,3,4,5,6,7,8,9]", "[1,2,3,4,5,6,7,8]", "{}", "null",
+              ""]
+    for d in edocs:
+        try:
+            out = vt([json_f32(x) for x in json_struct_value(json_doc(d.encode()), EFFECT_FIELDS)])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("EnvironmentalEffect::from_json", "A", [g.s(d)], out)
+    return m
+
+
+# ── signal_tick: five modules ticked together (M6 part 4) ──
+
+def signal_tick_rows():
+    """tests/golden/signal_tick.tsv: secureyeoman's `signal_tick` (crates/sy-core/src/ecosystem/personality.rs:160), on
+    P6-12.01's plan: 360 ticks at irregular times, a quarter of them after a burst of stimuli a microsecond apart. Each
+    tick: the mood decays to now, stress and energy tick on it, the hour's alertness is read and flow ticks on them all.
+    The input: for each tick its burst, (1, emotion, intensity, secs, nanos) each, then (0, secs, nanos). Class T,
+    `values`: after each tick the mood's six, the load, the energy, its fitness and fatigue, the alertness and flow's
+    accumulator. Class A, `labels`: the MoodState, StressLevel, EnergyLevel and FlowPhase."""
+    m = g.Module("signal_tick")
+    rng = Rng(SEED + 6 + 12001)
+    states = enum_variants("mood/types", "MoodState")
+    us, t0 = 1_000_000, 1782043200
+    now, ins, vals, labs = t0 * us, [], [], []
+    mood = ([0.0] * 6, [0.0] * 6, 300.0, (t0, 0), [])
+    stress, energy, flow = stress_default(), energy_default(), flow_default()
+    circ = (2, lit32("0.3"), lit32("0.1"), 0.0)
+    for _ in range(360):
+        now += rng.int(1, 119) * us + rng.int(0, us - 1)
+        burst = [(rng.int(0, 5), rng.uniform(-0.6, 0.6)) for _ in range(rng.int(1, 3))] if rng.int(0, 3) == 0 else []
+        for e, x in burst:
+            at = (now // us, now % us * 1000)
+            mood = es_stimulate_at(mood, e, T32.rnd(x), at)
+            ins += [g.i(1), g.i(e), T32.tok(T32.rnd(x)), g.i(at[0]), g.i(at[1])]
+            now += 1
+        at = (now // us, now % us * 1000)
+        ins += [g.i(0), g.i(at[0]), g.i(at[1])]
+        mood = es_apply_decay(mood, at)
+        v = mood[0]
+        stress = stress_tick(stress, v[0], v[1], v[5])
+        energy = energy_tick(energy, rclamp(div32(rsqrt(T32, mood_dot(v, v)), rsqrt(T32, 6.0)), 0.0, 1.0))
+        a = circadian_alertness(circ, at)
+        flow = flow_tick(flow, v, energy[0], a)
+        vals += list(v) + [stress[0]] + energy[:3] + [a, flow[1]]
+        labs += [states.index(es_classify(v)), stress_level(stress), energy_level(energy[0]), flow[0]]
+    m.row("values", "T", ins, [T32.tok(x) for x in vals], "P6-12.01's session on the library")
+    m.row("labels", "A", ins, [g.i(x) for x in labs], "P6-12.01's session on the library")
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -8943,7 +9386,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("affective", affective_rows), ("proximity", proximity_rows), ("reasoning", reasoning_rows),
            ("eq", eq_rows), ("display_rules", display_rules_rows), ("energy", energy_rows),
            ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
-           ("actr", actr_rows), ("preference", preference_rows)]
+           ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
+           ("environment", environment_rows), ("signal_tick", signal_tick_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

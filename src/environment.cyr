@@ -1,0 +1,429 @@
+# environment.cyr — 2.1.0's environment.rs (M6 part 4): the physical world pressing on mood, energy and stress: heat and
+# cold, light, noise, air, altitude and weather, each through the agent's temper. The caller gives the surroundings and
+# applies what they do, or has bhv_environment_adjusted do it to copies of the base states. The f32 tier's module;
+# scripts/gen_f64.py writes the f64 twin. WeatherCondition is src/environment_shared.cyr's.
+#
+# 2.1.0's deprecated `apply_environment`, whose effect compounds each time it is called, is not carried (ADR 009 row
+# 29).
+
+# Rust's Environment (environment.rs:62): degrees Celsius, relative humidity in percent, the pressure at sea level in
+# hPa (not the station's: the altitude is counted apart), lux, decibels, the wind in m/s, the air quality index (0 to
+# 500), metres above the sea, and the BHV_WEATHER_CONDITION_*. Eight floats in this order, then the weather.
+struct BhvEnvironment {
+    temperature_c: f32;
+    humidity_pct: f32;
+    pressure_hpa: f32;
+    light_lux: f32;
+    noise_db: f32;
+    wind_speed_ms: f32;
+    air_quality_aqi: f32;
+    altitude_m: f32;
+    weather: i64;
+}
+
+# Rust's EnvironmentalEffect (environment.rs:262): what the surroundings do: a multiplier is 1 and an offset 0 when
+# they do nothing. Multiply the base rates each tick, never the rates already multiplied. Nine floats in this order,
+# which the JSON codecs read as an array.
+struct BhvEnvironmentalEffect {
+    energy_drain_multiplier: f32;
+    energy_recovery_multiplier: f32;
+    stress_accumulation_multiplier: f32;
+    alertness_offset: f32;
+    flow_disruption_multiplier: f32;
+    mood_joy_offset: f32;
+    mood_arousal_offset: f32;
+    mood_trust_offset: f32;
+    salience_range_multiplier: f32;
+}
+
+# ── Environment ──
+
+# The eight numbers and the weather into *out. Returns 0.
+fn _bhv_environment_set(out: *BhvEnvironment, temp: f32, hum: f32, press: f32, lux: f32, noise: f32, wind: f32,
+    aqi: f32, alt: f32, weather): i64 {
+    out.temperature_c = temp;
+    out.humidity_pct = hum;
+    out.pressure_hpa = press;
+    out.light_lux = lux;
+    out.noise_db = noise;
+    out.wind_speed_ms = wind;
+    out.air_quality_aqi = aqi;
+    out.altitude_m = alt;
+    out.weather = weather;
+    return 0;
+}
+
+# Rust's `Environment::comfortable_indoor()` (environment.rs:98) into *out: 22 degrees, quiet and well lit. Returns 0.
+fn bhv_environment_comfortable_indoor(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, 22.0, 45.0, 1013.25, 500.0, 30.0, 0.0, 20.0, 100.0,
+        BHV_WEATHER_CONDITION_CLEAR);
+}
+
+# Rust's `Environment::default()` (environment.rs:89): comfortable_indoor. Returns 0.
+fn bhv_environment_default(out: *BhvEnvironment): i64 {
+    return bhv_environment_comfortable_indoor(out);
+}
+
+# Rust's `Environment::hot_summer_day()` (environment.rs:114) into *out: 38 degrees in the sun. Returns 0.
+fn bhv_environment_hot_summer_day(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, 38.0, 70.0, 1010.0, 80000.0, 40.0, 2.0, 60.0, 100.0,
+        BHV_WEATHER_CONDITION_CLEAR);
+}
+
+# Rust's `Environment::cold_winter_night()` (environment.rs:130) into *out: -10 degrees in the dark. Returns 0.
+fn bhv_environment_cold_winter_night(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, -10.0, 30.0, 1020.0, 0.1, 20.0, 3.0, 15.0, 100.0,
+        BHV_WEATHER_CONDITION_CLEAR);
+}
+
+# Rust's `Environment::storm()` (environment.rs:146) into *out: thunder, wind and low pressure. Returns 0.
+fn bhv_environment_storm(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, 15.0, 90.0, 990.0, 200.0, 75.0, 15.0, 30.0, 100.0,
+        BHV_WEATHER_CONDITION_STORM);
+}
+
+# Rust's `Environment::office()` (environment.rs:162) into *out: 21 degrees and a hum. Returns 0.
+fn bhv_environment_office(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, 21.0, 40.0, 1013.25, 400.0, 45.0, 0.0, 25.0, 100.0,
+        BHV_WEATHER_CONDITION_CLEAR);
+}
+
+# Rust's `Environment::forest()` (environment.rs:178) into *out: 18 degrees, dappled and still. Returns 0.
+fn bhv_environment_forest(out: *BhvEnvironment): i64 {
+    return _bhv_environment_set(out, 18.0, 60.0, 1015.0, 2000.0, 25.0, 1.0, 10.0, 300.0,
+        BHV_WEATHER_CONDITION_CLEAR);
+}
+
+# Rust's `e.heat_index()` (environment.rs:202): how hot it feels, Rothfusz's regression (1990) in Celsius, at least the
+# temperature itself, which it is below 27 degrees. Returns the bits.
+#must_use
+fn bhv_environment_heat_index(e: *BhvEnvironment): i64 {  # f32
+    var t: f32 = e.temperature_c;
+    var rh: f32 = e.humidity_pct;
+    if (t < f32_from(27.0)) { return t; }
+    var s: f32 = f32_from(-8.785) + f32_from(1.611) * t + f32_from(2.339) * rh;
+    s = s - f32_from(0.1461) * t * rh - f32_from(0.01231) * t * t - f32_from(0.01642) * rh * rh;
+    s = s + f32_from(0.002212) * t * t * rh + f32_from(0.000725) * t * rh * rh;
+    s = s - f32_from(0.000003582) * t * t * rh * rh;
+    var r: f32 = _bhv_max(s, t);
+    return r;
+}
+
+# Rust's `e.wind_chill()` (environment.rs:223): how cold it feels, the North American formula (one correctly rounded
+# power, ADR 010); the temperature itself above 10 degrees or in a wind below 4.8 km/h. Returns the bits.
+#must_use
+fn bhv_environment_wind_chill(e: *BhvEnvironment): i64 {  # f32
+    var t: f32 = e.temperature_c;
+    var w: f32 = e.wind_speed_ms;
+    var kmh: f32 = w * f32_from(3.6);
+    if (t > f32_from(10.0) || kmh < f32_from(4.8)) { return t; }
+    var v: f32 = _bhv_cr_powf(kmh, f32_from(0.16));
+    var r: f32 = f32_from(13.12) + f32_from(0.6215) * t - f32_from(11.37) * v + f32_from(0.3965) * t * v;
+    return r;
+}
+
+# Rust's `e.apparent_temperature()` (environment.rs:235): the heat index from 27 degrees, the wind chill to 10, the
+# temperature between. Returns the bits.
+#must_use
+fn bhv_environment_apparent_temperature(e: *BhvEnvironment): i64 {  # f32
+    var t: f32 = e.temperature_c;
+    if (t >= f32_from(27.0)) {
+        var h: f32 = bhv_environment_heat_index(e);
+        return h;
+    }
+    if (t <= f32_from(10.0)) {
+        var c: f32 = bhv_environment_wind_chill(e);
+        return c;
+    }
+    return t;
+}
+
+# Rust's `serde_json::to_string(&e)`: the eight numbers by name, a NaN or an infinity `null`, then the weather. Returns
+# the whole length.
+fn bhv_environment_to_json(sb, e: *BhvEnvironment): i64 {
+    var f: *f32 = e;
+    var w = _bhv_sb_byte(sb, 123);
+    var k = 0;
+    while (k < 8) {
+        var x: f32 = f[k];
+        var first = 0;
+        if (k == 0) { first = 1; }
+        w = w + _bhv_jw_key(sb, _bhv_name_at(_bhv_environment_names(), 9, k), first);
+        w = w + _bhv_jw_num(sb, x);
+        k = k + 1;
+    }
+    w = w + _bhv_sb_fit(sb, ",\"weather\":", 11);
+    w = w + bhv_weather_condition_to_json(sb, e.weather);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# Rust's `serde_json::from_str::<Environment>(text)`: every field required, the numbers as they are. Ok(0) with *out
+# filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_environment_from_json(text, len, out: *BhvEnvironment): Result {
+    var doc[_BHV_JSON_DOC];
+    var slots: i64[9];
+    var wc[8];
+    var t: BhvEnvironment;
+    var f: *f32 = &t;
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) {
+        var ok = _bhv_jr_struct(_bhv_json_root(&doc), _bhv_environment_names(), 9, &slots);
+        var k = 0;
+        while (ok == 1 && k < 8) {
+            ok = _bhv_jr_num(&doc, slots[k], f + k);
+            k = k + 1;
+        }
+        var names = _bhv_weather_condition_names();
+        if (ok == 1) { ok = _bhv_jr_unit(slots[8], names, BHV_WEATHER_CONDITION_COUNT, &wc); }
+        if (ok == 0) { e = BHV_ERR_DESERIALIZE; }
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    t.weather = load64(&wc);
+    _bhv_copy_bytes(out, &t, sizeof(BhvEnvironment));
+    return Ok(0);
+}
+
+# ── EnvironmentalEffect ──
+
+# Rust's `EnvironmentalEffect::default()` (environment.rs:294): nothing changed. Returns 0.
+fn bhv_environmental_effect_default(out: *BhvEnvironmentalEffect): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    out.energy_drain_multiplier = one;
+    out.energy_recovery_multiplier = one;
+    out.stress_accumulation_multiplier = one;
+    out.alertness_offset = zero;
+    out.flow_disruption_multiplier = one;
+    out.mood_joy_offset = zero;
+    out.mood_arousal_offset = zero;
+    out.mood_trust_offset = zero;
+    out.salience_range_multiplier = one;
+    return 0;
+}
+
+# Rust's `EnvironmentalEffect::neutral()` (environment.rs:314): the default. Returns 0.
+fn bhv_environmental_effect_neutral(out: *BhvEnvironmentalEffect): i64 {
+    return bhv_environmental_effect_default(out);
+}
+
+# Rust's `serde_json::to_string(&e)`: the nine numbers by name, a NaN or an infinity `null`. Returns the whole length.
+fn bhv_environmental_effect_to_json(sb, e: *BhvEnvironmentalEffect): i64 {
+    var f: *f32 = e;
+    return _bhv_jw_fields(sb, f, 9, _bhv_environmental_effect_names());
+}
+
+# Rust's `serde_json::from_str::<EnvironmentalEffect>(text)`: every field required, the numbers as they are. Ok(0) with
+# *out filled; Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_environmental_effect_from_json(text, len, out: *BhvEnvironmentalEffect): Result {
+    var f: *f32 = out;
+    return _bhv_fields_from_json(text, len, f, 9, _bhv_environmental_effect_names());
+}
+
+# ── what the surroundings do ──
+
+# How far x is past lo in spans, held to [0, 1] (a NaN stays one). Returns the bits.
+#must_use
+fn _bhv_env_past(x: f32, lo: f32, span: f32): i64 {  # f32
+    var d: f32 = (x - lo) / span;
+    var r: f32 = _bhv_clamp(d, f32_from(0.0), f32_from(1.0));
+    return r;
+}
+
+# Rust's private `extract_sensitivity(&profile)` (environment.rs:348): the patience, the sensitivity (the empathy less
+# the patience, half of each), the resilience and the curiosity into out, four floats; all 0 for a null p. Returns 0.
+fn _bhv_env_sensitivity(p: *BhvPersonalityProfile, out: *f32): i64 {
+    var ks: i64[4];
+    var v: f32[4];
+    var zero: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < 4) {
+        out[k] = zero;
+        k = k + 1;
+    }
+    if (p == 0) { return 0; }
+    ks[0] = BHV_TRAIT_KIND_PATIENCE;
+    ks[1] = BHV_TRAIT_KIND_EMPATHY;
+    ks[2] = BHV_TRAIT_KIND_CONFIDENCE;
+    ks[3] = BHV_TRAIT_KIND_CURIOSITY;
+    _bhv_profile_norms(p, &ks, 4, &v);
+    var half: f32 = f32_from(0.5);
+    var patience: f32 = v[0];
+    var empathy: f32 = v[1];
+    out[0] = patience;
+    out[1] = -patience * half + empathy * half;
+    out[2] = v[2];
+    out[3] = v[3];
+    return 0;
+}
+
+# Rust's `environmental_modifiers(&env, personality)` (environment.rs:383) into *out: each thing that is past what is
+# comfortable adds to the effect, and every multiplier and offset is then held to its range. The personality, 0 for
+# None: patience bears heat and noise, confidence bears everything better, empathy over patience feels pressure and
+# storms more, and curiosity likes fog and rain. Returns 0.
+fn bhv_environmental_modifiers(out: *BhvEnvironmentalEffect, env: *BhvEnvironment,
+    p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("environmental_modifiers", 23);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var s: f32[4];
+    _bhv_env_sensitivity(p, &s);
+    var patience: f32 = s[0];
+    var feels: f32 = s[1];
+    var resilience: f32 = s[2];
+    var curiosity: f32 = s[3];
+    var temp: f32 = env.temperature_c;
+    var hum: f32 = env.humidity_pct;
+    var press: f32 = env.pressure_hpa;
+    var lux: f32 = env.light_lux;
+    var noise: f32 = env.noise_db;
+    var wind: f32 = env.wind_speed_ms;
+    var aqi: f32 = env.air_quality_aqi;
+    var alt: f32 = env.altitude_m;
+    var drain: f32 = one;
+    var rec: f32 = one;
+    var stress: f32 = one;
+    var alert: f32 = zero;
+    var flow: f32 = one;
+    var joy: f32 = zero;
+    var arousal: f32 = zero;
+    var trust: f32 = zero;
+    var range: f32 = one;
+    # How hard the bad lands: 0.7 for a resilient agent to 1.3 for a fragile one; heat and noise on patience, the same.
+    var frail: f32 = one - resilience * f32_from(0.3);
+    var fret: f32 = one - patience * f32_from(0.3);
+    var amp: f32 = one + feels * half;
+    var k: f32 = zero;
+    var feel: f32 = bhv_environment_apparent_temperature(env);
+    if (feel > f32_from(35.0)) {
+        k = _bhv_env_past(feel, f32_from(35.0), f32_from(15.0));
+        drain = drain + half * k * fret * frail;
+        rec = rec - f32_from(0.3) * k * frail;
+        stress = stress + f32_from(0.4) * k * fret * frail;
+        arousal = arousal + f32_from(0.1) * k;
+    } elif (feel < zero) {
+        k = _bhv_clamp(-feel / f32_from(20.0), zero, one);
+        drain = drain + f32_from(0.4) * k * frail;
+        stress = stress + f32_from(0.3) * k * frail;
+    }
+    if (temp > f32_from(30.0) && hum > f32_from(60.0)) {
+        var damp: f32 = _bhv_env_past(hum, f32_from(60.0), f32_from(40.0));
+        var hot: f32 = _bhv_env_past(temp, f32_from(30.0), f32_from(10.0));
+        k = damp * hot;
+        stress = stress + f32_from(0.3) * k * frail;
+    }
+    var level: f32 = f32_from(1013.25);
+    var dev: f32 = (press - level) / level;
+    if (dev < f32_from(-0.015)) {
+        k = _bhv_env_past(-dev, f32_from(0.015), f32_from(0.03));
+        trust = trust - f32_from(0.1) * k * amp * frail;
+        arousal = arousal + f32_from(0.1) * k * amp * frail;
+        stress = stress + f32_from(0.2) * k * amp * frail;
+    }
+    if (lux < f32_from(100.0)) {
+        k = _bhv_clamp(one - lux / f32_from(100.0), zero, one);
+        alert = alert - f32_from(0.2) * k;
+    } elif (lux > f32_from(10000.0)) {
+        k = _bhv_env_past(lux, f32_from(10000.0), f32_from(70000.0));
+        alert = alert + f32_from(0.15) * k;
+    }
+    if (noise > f32_from(70.0)) {
+        k = _bhv_env_past(noise, f32_from(70.0), f32_from(30.0));
+        stress = stress + f32_from(0.3) * k * fret * frail;
+        flow = flow + f32_from(0.6) * k;
+    }
+    if (noise > f32_from(55.0)) {
+        k = _bhv_env_past(noise, f32_from(55.0), f32_from(15.0));
+        flow = flow + f32_from(0.2) * k;
+    }
+    if (wind > f32_from(10.0)) {
+        k = _bhv_env_past(wind, f32_from(10.0), f32_from(20.0));
+        drain = drain + f32_from(0.2) * k * frail;
+    }
+    if (aqi > f32_from(150.0)) {
+        k = _bhv_env_past(aqi, f32_from(150.0), f32_from(350.0));
+        rec = rec - f32_from(0.2) * k * frail;
+        stress = stress + f32_from(0.2) * k * frail;
+    }
+    if (alt > f32_from(2500.0)) {
+        k = _bhv_env_past(alt, f32_from(2500.0), f32_from(5000.0));
+        drain = drain + f32_from(0.3) * k * frail;
+        rec = rec - f32_from(0.15) * k * frail;
+    }
+    match env.weather {
+        BHV_WEATHER_CONDITION_CLEAR => { joy = joy + f32_from(0.05); }
+        BHV_WEATHER_CONDITION_OVERCAST => { joy = joy - f32_from(0.02); }
+        BHV_WEATHER_CONDITION_FOG => {
+            range = range * half;
+            joy = joy + (curiosity * f32_from(0.05) - f32_from(0.03));
+        }
+        BHV_WEATHER_CONDITION_RAIN => {
+            joy = joy + (curiosity * f32_from(0.05) - feels * f32_from(0.08) * frail);
+            arousal = arousal - f32_from(0.05);
+        }
+        BHV_WEATHER_CONDITION_SNOW => {
+            joy = joy + f32_from(0.02);
+            drain = drain + f32_from(0.1) * frail;
+            range = range * f32_from(0.8);
+        }
+        BHV_WEATHER_CONDITION_STORM => {
+            stress = stress + f32_from(0.3) * amp * frail;
+            arousal = arousal + f32_from(0.15);
+            trust = trust - f32_from(0.1) * amp * frail;
+            flow = flow + f32_from(0.4);
+            range = range * f32_from(0.6);
+        }
+        _ => { }
+    }
+    var three: f32 = f32_from(3.0);
+    var fifth: f32 = f32_from(0.2);
+    out.energy_drain_multiplier = _bhv_clamp(drain, half, three);
+    out.energy_recovery_multiplier = _bhv_clamp(rec, f32_from(0.3), f32_from(1.5));
+    out.stress_accumulation_multiplier = _bhv_clamp(stress, half, three);
+    out.alertness_offset = _bhv_clamp(alert, f32_from(-0.3), f32_from(0.3));
+    out.flow_disruption_multiplier = _bhv_clamp(flow, half, three);
+    out.mood_joy_offset = _bhv_clamp(joy, -fifth, fifth);
+    out.mood_arousal_offset = _bhv_clamp(arousal, -fifth, fifth);
+    out.mood_trust_offset = _bhv_clamp(trust, -fifth, fifth);
+    out.salience_range_multiplier = _bhv_clamp(range, fifth, f32_from(1.5));
+    return 0;
+}
+
+# Rust's `environment_adjusted(&env, &base_energy, &base_stress, &base_mood, personality)` (environment.rs:607): copies
+# of the three base states with the surroundings' effect (bhv_environmental_modifiers', the personality 0 for None)
+# applied once: the drain, recovery and accumulation rates multiplied, joy, arousal and trust nudged. Give it the same
+# base states every tick, never what it gave: an out pointer may be its own base, which applies the effect to that
+# state, and compounds. Returns 0.
+fn bhv_environment_adjusted(energy: *BhvEnergyState, stress: *BhvStressState, mood: *BhvMoodVector,
+    env: *BhvEnvironment, base_energy: *BhvEnergyState, base_stress: *BhvStressState, base_mood: *BhvMoodVector,
+    p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("environment_adjusted", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var e: BhvEnvironmentalEffect;
+    bhv_environmental_modifiers(&e, env, p);
+    _bhv_copy_bytes(energy, base_energy, sizeof(BhvEnergyState));
+    _bhv_copy_bytes(stress, base_stress, sizeof(BhvStressState));
+    _bhv_copy_bytes(mood, base_mood, sizeof(BhvMoodVector));
+    var drain: f32 = energy.drain_rate;
+    var rec: f32 = energy.recovery_rate;
+    var acc: f32 = stress.accumulation_rate;
+    var md: f32 = e.energy_drain_multiplier;
+    var mr: f32 = e.energy_recovery_multiplier;
+    var ma: f32 = e.stress_accumulation_multiplier;
+    var joy: f32 = e.mood_joy_offset;
+    var arousal: f32 = e.mood_arousal_offset;
+    var trust: f32 = e.mood_trust_offset;
+    energy.drain_rate = drain * md;
+    energy.recovery_rate = rec * mr;
+    stress.accumulation_rate = acc * ma;
+    bhv_mood_vector_nudge(mood, BHV_EMOTION_JOY, joy);
+    bhv_mood_vector_nudge(mood, BHV_EMOTION_AROUSAL, arousal);
+    bhv_mood_vector_nudge(mood, BHV_EMOTION_TRUST, trust);
+    return 0;
+}

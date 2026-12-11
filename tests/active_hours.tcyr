@@ -1,0 +1,320 @@
+# bhava — src/active_hours.cyr: Rust 2.1.0's active_hours tests, ported (M6 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# active_hours.rs's unit tests. tests/golden/active_hours.tsv holds every pair of hours, the level at any time, offset
+# and windows, the Display and the JSON; the last groups check the hour against a day counted by hand, the u8 hours,
+# and fail each allocation in turn.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _ah_hdr[3];
+var _ah_buf: u8[1024];
+
+# Rust's utc_at_hour(hour): half past that hour on 2026-06-15.
+fn _ah_time(t: *BhvTime, hour): i64 {
+    return bhv_time_new(t, 1781481600 + hour * 3600 + 1800, 0);
+}
+
+# 1 when s is active at half past hour, UTC.
+fn _ah_active(s: *BhvActiveHoursSchedule, hour): i64 {
+    var t: BhvTime;
+    _ah_time(&t, hour);
+    return bhv_active_hours_schedule_is_active(s, &t);
+}
+
+# 1 when |a - b| < f32::EPSILON.
+fn _ah_is(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# How many of the hours from a up to b the window holds.
+fn _ah_held(w: *BhvActiveWindow, a, b): i64 {
+    var n = 0;
+    while (a < b) {
+        n = n + bhv_active_window_contains_hour(w, a);
+        a = a + 1;
+    }
+    return n;
+}
+
+# 1 when the n bytes in _ah_buf hold the C string.
+fn _ah_says(n, what): i64 {
+    var m = strlen(what);
+    var k = 0;
+    while (k + m <= n) {
+        if (memeq(&_ah_buf + k, what, m) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# rust src/active_hours.rs: test_window_normal_range, test_window_wraps_midnight, test_window_clamps
+# rust src/active_hours.rs: test_window_end_24_includes_hour_23, test_window_nan_activation
+# rust src/active_hours.rs: test_window_same_start_end, test_serde_window
+fn windows(): i64 {
+    test_group("active_hours: test_window_*, test_serde_window");
+    var one: f32 = f32_from(1.0);
+    var w: BhvActiveWindow;
+    bhv_active_window_new(&w, 9, 17, one);
+    assert_eq(_ah_held(&w, 9, 17) * 10 + _ah_held(&w, 0, 9) + _ah_held(&w, 17, 24), 80, "9 to 17: those eight");
+    bhv_active_window_new(&w, 22, 6, one);
+    var held = _ah_held(&w, 22, 24) + _ah_held(&w, 0, 6);
+    assert_eq(held * 10 + _ah_held(&w, 6, 22), 80, "22 to 6: over midnight");
+    bhv_active_window_new(&w, 25, 30, f32_from(2.0));
+    var x: f32 = w.activation;
+    assert_eq(w.start_hour * 1000 + w.end_hour * 10 + _ah_is(x, one), 23241, "25 to 30 at 2: 23 to 24 at 1");
+    bhv_active_window_new(&w, 18, 24, one);
+    assert_eq(w.end_hour * 100 + _ah_held(&w, 18, 24) * 10 + _ah_held(&w, 0, 18), 2460, "18 to 24: hour 23 too");
+    bhv_active_window_new(&w, 0, 24, one);
+    assert_eq(_ah_held(&w, 0, 24), 24, "0 to 24: all day");
+    bhv_active_window_new(&w, 9, 17, _bhv_nan());
+    x = w.activation;
+    assert_eq(_ah_is(x, f32_from(0.0)), 1, "a level that is a NaN: 0");
+    bhv_active_window_new(&w, 12, 12, one);
+    assert_eq(_ah_held(&w, 0, 24), 0, "12 to 12: never");
+    bhv_active_window_new(&w, 9, 17, f32_from(0.8));
+    var sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    var n = bhv_active_window_to_json(sb, &w);
+    var q: BhvActiveWindow;
+    var t, v = bhv_active_window_from_json(&_ah_buf, n, &q);
+    assert_eq(is_ok(t) * 10 + q.start_hour, 19, "serde: the hour back");
+    return 0;
+}
+
+# rust src/active_hours.rs: test_default_schedule, test_night_owl, test_early_bird, test_always_on
+# rust src/active_hours.rs: test_empty_schedule_dormant, test_timezone_offset, test_multiple_windows_max
+# rust src/active_hours.rs: test_display, test_display_empty, test_window_count, test_serde_schedule
+fn schedules(): i64 {
+    test_group("active_hours: the four schedules, empty, timezone, max, display, count, serde");
+    var one: f32 = f32_from(1.0);
+    var half: f32 = f32_from(0.5);
+    var s: BhvActiveHoursSchedule;
+    var w: BhvActiveWindow;
+    var at: BhvTime;
+    bhv_default_schedule(&s);
+    assert_eq(_ah_active(&s, 12) * 10 + _ah_active(&s, 3), 10, "nine to five: at noon, not at three");
+    var sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    var n = bhv_active_hours_schedule_display(sb, &s);
+    assert_eq(_ah_says(n, "09:00") + _ah_says(n, "17:00"), 2, "display: 09:00 and 17:00");
+    sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    n = bhv_active_hours_schedule_to_json(sb, &s);
+    var q: BhvActiveHoursSchedule;
+    var t, v = bhv_active_hours_schedule_from_json(&_ah_buf, n, &q);
+    assert_eq(is_ok(t) * 10 + bhv_active_hours_schedule_window_count(&q), 11, "serde: its window back");
+    bhv_active_hours_schedule_drop(&q);
+    s.timezone_offset_secs = -18000;
+    assert_eq(_ah_active(&s, 14) * 10 + _ah_active(&s, 12), 10, "five hours behind: 14:00 UTC is nine");
+    bhv_active_hours_schedule_drop(&s);
+    bhv_night_owl_schedule(&s);
+    var ok = _ah_active(&s, 20) * 100 + _ah_active(&s, 0) * 10 + _ah_active(&s, 8);
+    assert_eq(ok, 110, "the night owl: at 20 and at midnight, not at 8");
+    bhv_active_hours_schedule_drop(&s);
+    bhv_early_bird_schedule(&s);
+    assert_eq(_ah_active(&s, 6) * 10 + _ah_active(&s, 20), 10, "the early bird: at 6, not at 20");
+    bhv_active_hours_schedule_drop(&s);
+    bhv_always_on(&s);
+    ok = 0;
+    var h = 0;
+    while (h < 24) {
+        ok = ok + _ah_active(&s, h);
+        h = h + 1;
+    }
+    assert_eq(ok, 24, "always on");
+    bhv_active_hours_schedule_drop(&s);
+    bhv_active_hours_schedule_new(&s);
+    _ah_time(&at, 12);
+    ok = bhv_active_hours_schedule_is_dormant(&s, &at) * 10 + bhv_active_hours_schedule_window_count(&s);
+    assert_eq(ok, 10, "no window: dormant");
+    sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    n = bhv_active_hours_schedule_display(sb, &s);
+    assert_eq(_ah_says(n, "no schedule"), 1, "display: no schedule");
+    bhv_active_window_new(&w, 9, 17, half);
+    bhv_active_hours_schedule_add_window(&s, &w);
+    ok = bhv_active_hours_schedule_window_count(&s);
+    bhv_active_window_new(&w, 12, 14, one);
+    bhv_active_hours_schedule_add_window(&s, &w);
+    _ah_time(&at, 13);
+    var both: f32 = bhv_active_hours_schedule_activation_at(&s, &at);
+    _ah_time(&at, 10);
+    var alone: f32 = bhv_active_hours_schedule_activation_at(&s, &at);
+    assert_eq(ok * 100 + _ah_is(both, one) * 10 + _ah_is(alone, half), 111, "two windows: the greater level");
+    bhv_active_hours_schedule_drop(&s);
+    return 0;
+}
+
+# Cyrius (plan §6.2): the hour of the agent's day moves by one with each hour of time or of offset, and a window's
+# complement (end to start) is active exactly when it is not; over 4,000 times before and after 1970. An hour is a u8:
+# its word's low eight bits (ADR 009 row 39).
+fn clocks(): i64 {
+    test_group("active_hours: the local hour, a window and its complement, the u8 hours");
+    var one: f32 = f32_from(1.0);
+    var s: BhvActiveHoursSchedule;
+    var c: BhvActiveHoursSchedule;
+    var w: BhvActiveWindow;
+    var t: BhvTime;
+    var seed = 24601;
+    var bad = 0;
+    var i = 0;
+    while (i < 4000) {
+        seed = (seed * 1103515245 + 12345) % 2147483648;
+        var day = seed / 1024 % 40000 - 20000;
+        var hour = seed / 64 % 24;
+        var off = seed / 4096 % 49 - 24;
+        var a = seed / 131072 % 24;
+        var b = (a + 1 + seed / 8192 % 23) % 24;
+        bhv_active_hours_schedule_new(&s);
+        bhv_active_hours_schedule_new(&c);
+        bhv_active_window_new(&w, a, b, one);
+        bhv_active_hours_schedule_add_window(&s, &w);
+        bhv_active_window_new(&w, b, a, one);
+        bhv_active_hours_schedule_add_window(&c, &w);
+        s.timezone_offset_secs = off * 3600;
+        c.timezone_offset_secs = off * 3600;
+        bhv_time_new(&t, day * 86400 + hour * 3600 + seed % 3600, 0);
+        if (_bhv_active_hours_local(&s, &t) != (hour + off + 48) % 24) { bad = bad + 1; }
+        if (bhv_active_hours_schedule_is_active(&s, &t) == bhv_active_hours_schedule_is_active(&c, &t)) {
+            bad = bad + 1;
+        }
+        bhv_active_hours_schedule_drop(&s);
+        bhv_active_hours_schedule_drop(&c);
+        i = i + 1;
+    }
+    assert_eq(bad, 0, "4,000 times, each in one of the two");
+    bhv_active_window_new(&w, 256 + 9, 0 - 239, one);
+    assert_eq(w.start_hour * 100 + w.end_hour, 917, "265 as u8 is 9, and -239 is 17");
+    bhv_active_window_new(&w, 0 - 1, 0 - 1, one);
+    assert_eq(w.start_hour * 100 + w.end_hour, 2324, "-1 as u8 is 255: the greatest of each");
+    bhv_active_window_new(&w, 9, 17, one);
+    assert_eq(bhv_active_window_contains_hour(&w, 256 + 10), 1, "266 as u8 is 10");
+    return 0;
+}
+
+# Cyrius: each allocation failing in turn changes nothing and keeps no block.
+fn failures(): i64 {
+    test_group("active_hours: failed allocations");
+    var s: BhvActiveHoursSchedule;
+    var c: BhvActiveHoursSchedule;
+    var w: BhvActiveWindow;
+    bhv_active_window_new(&w, 1, 2, f32_from(1.0));
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    bhv_active_hours_schedule_new(&s);
+    var k = 0;
+    while (k < 8) {
+        bhv_active_hours_schedule_add_window(&s, &w);
+        k = k + 1;
+    }
+    var sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    var n = bhv_active_hours_schedule_to_json(sb, &s);
+    var oom = 0;
+    c.timezone_offset_secs = 77;
+    _bhv_alloc_fail_at(1, 1);
+    if (bhv_active_hours_schedule_add_window(&s, &w) == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+    if (bhv_active_hours_schedule_clone(&c, &s) == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+    if (bhv_default_schedule(&c) == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+    if (bhv_night_owl_schedule(&c) == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+    if (bhv_early_bird_schedule(&c) == BHV_ERR_OUT_OF_MEMORY) { oom = oom + 1; }
+    _bhv_alloc_disarm();
+    assert_eq(oom * 100 + bhv_active_hours_schedule_window_count(&s), 508, "five calls out of memory, eight windows");
+    assert_eq(c.timezone_offset_secs, 77, "and nothing written");
+    var reached = 0;
+    k = 1;
+    while (k < 6) {
+        _bhv_alloc_fail_at(k, 1);
+        var t, v = bhv_active_hours_schedule_from_json(&_ah_buf, n, &c);
+        _bhv_alloc_disarm();
+        if (is_ok(t) == 1) { bhv_active_hours_schedule_drop(&c); } else { reached = reached + 1; }
+        k = k + 1;
+    }
+    assert_eq(reached > 0, 1, "a document's failures were reached");
+    bhv_active_hours_schedule_clone(&c, &s);
+    bhv_active_hours_schedule_drop(&s);
+    assert_eq(bhv_active_hours_schedule_window_count(&c), 8, "a clone outlives its source");
+    bhv_active_hours_schedule_drop(&c);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    windows();
+    schedules();
+    clocks();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

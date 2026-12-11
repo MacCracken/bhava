@@ -535,13 +535,17 @@ addresses.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `environment/modifiers_indoor` | 17.4 | — | — |
-| `environment/modifiers_storm` | 24.1 | — | — |
-| `environment/modifiers_extreme` | 25.3 | — | — |
-| `environment/apply_environment` | 19.9 | — | — |
-| `environment/environment_adjusted` | 22.8 | — | — |
-| `environment/heat_index` | 2.92 | — | — |
-| `environment/wind_chill` | 6.63 | — | — |
+| `environment/modifiers_indoor` | 17.4 | 79 | — |
+| `environment/modifiers_storm` | 24.1 | 131 | — |
+| `environment/modifiers_extreme` | 25.3 | 229 | — |
+| `environment/apply_environment` | 19.9 | not carried | — |
+| `environment/environment_adjusted` | 22.8 | 245 | — |
+| `environment/heat_index` | 2.92 | 25 | — |
+| `environment/wind_chill` | 6.63 | 147 | — |
+
+*M6 part 4 (2026-12-10), `tests/environment.bcyr`, the minimum of seven runs, x86_64 ELF. The wind chill is nearly all
+one correctly rounded power (ADR 010; 137.3 ns, P7-05.15). `apply_environment`, deprecated in 2.1.0, is not carried: its
+bench is attributed to ADR 009 row 29.*
 
 ## psychology (4)
 

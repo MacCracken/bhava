@@ -66,6 +66,9 @@ include "src/salience_shared.cyr"
 include "src/salience.cyr"
 include "src/actr.cyr"
 include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 
@@ -1717,6 +1720,80 @@ fn main(): i64 {
       "BhvPreferenceStore.bias.negative_gain through the helper");
     assert_eq(_bhv_preference_store_at(m80, 3), m80 + 3 * sizeof(BhvPreferenceStore),
       "BhvPreferenceStore record 3");
+    # BhvActiveWindow
+    assert_eq(sizeof(BhvActiveWindow), 16 + sizeof(f32), "sizeof(BhvActiveWindow)");
+    var m81 = alloc(sizeof(BhvActiveWindow) + 8);
+    var p81: *BhvActiveWindow = _bhv_active_window_at(m81, 0);
+    p81.start_hour = 91;
+    p81.end_hour = 92;
+    var v81_3: f32 = f32_from(3.5);
+    p81.activation = v81_3;
+    assert_eq(_bhv_active_window_at(m81, 3), m81 + 3 * sizeof(BhvActiveWindow), "BhvActiveWindow record 3");
+    # BhvActiveHoursSchedule
+    assert_eq(sizeof(BhvActiveHoursSchedule), 8 + sizeof(BhvArray) + sizeof(f32),
+      "sizeof(BhvActiveHoursSchedule)");
+    var m82 = alloc(sizeof(BhvActiveHoursSchedule) + 8);
+    var p82: *BhvActiveHoursSchedule = _bhv_active_hours_schedule_at(m82, 0);
+    p82.windows.data = 91;
+    p82.windows.len = 92;
+    p82.windows.cap = 93;
+    p82.windows.stride = 94;
+    p82.timezone_offset_secs = 95;
+    var v82_6: f32 = f32_from(6.5);
+    p82.default_activation = v82_6;
+    var q82_windows: *BhvArray = _bhv_active_hours_schedule_windows_at(m82);
+    assert_eq(q82_windows.data, 91, "BhvActiveHoursSchedule.windows.data through the helper");
+    assert_eq(q82_windows.len, 92, "BhvActiveHoursSchedule.windows.len through the helper");
+    assert_eq(q82_windows.cap, 93, "BhvActiveHoursSchedule.windows.cap through the helper");
+    assert_eq(q82_windows.stride, 94, "BhvActiveHoursSchedule.windows.stride through the helper");
+    assert_eq(_bhv_active_hours_schedule_at(m82, 3), m82 + 3 * sizeof(BhvActiveHoursSchedule),
+      "BhvActiveHoursSchedule record 3");
+    # BhvEnvironment
+    assert_eq(sizeof(BhvEnvironment), 8 + 8 * sizeof(f32), "sizeof(BhvEnvironment)");
+    var m83 = alloc(sizeof(BhvEnvironment) + 8);
+    var p83: *BhvEnvironment = _bhv_environment_at(m83, 0);
+    var v83_1: f32 = f32_from(1.5);
+    p83.temperature_c = v83_1;
+    var v83_2: f32 = f32_from(2.5);
+    p83.humidity_pct = v83_2;
+    var v83_3: f32 = f32_from(3.5);
+    p83.pressure_hpa = v83_3;
+    var v83_4: f32 = f32_from(4.5);
+    p83.light_lux = v83_4;
+    var v83_5: f32 = f32_from(5.5);
+    p83.noise_db = v83_5;
+    var v83_6: f32 = f32_from(6.5);
+    p83.wind_speed_ms = v83_6;
+    var v83_7: f32 = f32_from(7.5);
+    p83.air_quality_aqi = v83_7;
+    var v83_8: f32 = f32_from(8.5);
+    p83.altitude_m = v83_8;
+    p83.weather = 99;
+    assert_eq(_bhv_environment_at(m83, 3), m83 + 3 * sizeof(BhvEnvironment), "BhvEnvironment record 3");
+    # BhvEnvironmentalEffect
+    assert_eq(sizeof(BhvEnvironmentalEffect), 9 * sizeof(f32), "sizeof(BhvEnvironmentalEffect)");
+    var m84 = alloc(sizeof(BhvEnvironmentalEffect) + 8);
+    var p84: *BhvEnvironmentalEffect = _bhv_environmental_effect_at(m84, 0);
+    var v84_1: f32 = f32_from(1.5);
+    p84.energy_drain_multiplier = v84_1;
+    var v84_2: f32 = f32_from(2.5);
+    p84.energy_recovery_multiplier = v84_2;
+    var v84_3: f32 = f32_from(3.5);
+    p84.stress_accumulation_multiplier = v84_3;
+    var v84_4: f32 = f32_from(4.5);
+    p84.alertness_offset = v84_4;
+    var v84_5: f32 = f32_from(5.5);
+    p84.flow_disruption_multiplier = v84_5;
+    var v84_6: f32 = f32_from(6.5);
+    p84.mood_joy_offset = v84_6;
+    var v84_7: f32 = f32_from(7.5);
+    p84.mood_arousal_offset = v84_7;
+    var v84_8: f32 = f32_from(8.5);
+    p84.mood_trust_offset = v84_8;
+    var v84_9: f32 = f32_from(9.5);
+    p84.salience_range_multiplier = v84_9;
+    assert_eq(_bhv_environmental_effect_at(m84, 3), m84 + 3 * sizeof(BhvEnvironmentalEffect),
+      "BhvEnvironmentalEffect record 3");
     return assert_summary();
 }
 

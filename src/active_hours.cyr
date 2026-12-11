@@ -1,0 +1,320 @@
+# active_hours.cyr — 2.1.0's active_hours.rs (M6 part 4): when in its own day an agent is active, and how much: windows
+# of hours, each with a level, and a level for the rest of the day. The f32 tier's module; scripts/gen_f64.py writes
+# the f64 twin.
+
+# Rust's ActiveWindow (active_hours.rs:14): the first hour (0 to 23), the hour it ends at (0 to 24, not in it; less
+# than the first when it runs past midnight), each a u8, and the level (0 dormant to 1 fully active).
+struct BhvActiveWindow {
+    start_hour: i64;
+    end_hour: i64;
+    activation: f32;
+}
+
+# Rust's ActiveHoursSchedule (active_hours.rs:58): the windows (BhvActiveWindow records), how many seconds the agent's
+# clock is ahead of UTC (an i32), and the level outside every window.
+struct BhvActiveHoursSchedule {
+    windows: BhvArray;
+    timezone_offset_secs: i64;
+    default_activation: f32;
+}
+
+# ── ActiveWindow ──
+
+# Rust's `ActiveWindow::new(start_hour, end_hour, activation)` (active_hours.rs:31) into *out: the hours at most 23 and
+# 24, the level held to [0, 1] and a NaN 0. An hour is a u8, its word's low eight bits (ADR 009 row 39). Returns 0.
+fn bhv_active_window_new(out: *BhvActiveWindow, start_hour, end_hour, activation: f32): i64 {
+    var zero: f32 = f32_from(0.0);
+    var a = start_hour & 255;
+    var b = end_hour & 255;
+    if (a > 23) { a = 23; }
+    if (b > 24) { b = 24; }
+    out.start_hour = a;
+    out.end_hour = b;
+    out.activation = _bhv_clamp_or(activation, zero, f32_from(1.0), zero);
+    return 0;
+}
+
+# Rust's `w.contains_hour(hour)` (active_hours.rs:42), hour a u8. 1 or 0.
+#must_use
+fn bhv_active_window_contains_hour(w: *BhvActiveWindow, hour): i64 {
+    var h = hour & 255;
+    var in_start = h >= w.start_hour;
+    var in_end = h < w.end_hour;
+    if (w.start_hour <= w.end_hour) { return in_start & in_end; }
+    return in_start | in_end;
+}
+
+# Rust's `serde_json::to_string(&w)`: `{"start_hour":9,"end_hour":17,"activation":1.0}`. Returns the whole length.
+fn bhv_active_window_to_json(sb, w: *BhvActiveWindow): i64 {
+    var x: f32 = w.activation;
+    var n = _bhv_sb_fit(sb, "{\"start_hour\":", 14);
+    n = n + _bhv_jw_u64(sb, w.start_hour);
+    n = n + _bhv_sb_fit(sb, ",\"end_hour\":", 12);
+    n = n + _bhv_jw_u64(sb, w.end_hour);
+    n = n + _bhv_sb_fit(sb, ",\"activation\":", 14);
+    n = n + _bhv_jw_num(sb, x);
+    return n + _bhv_sb_byte(sb, 125);
+}
+
+# An ActiveWindow node as serde's derive reads it, every field required: each hour any u8 and the level as it is, what
+# `new` would clamp among them. Into *out: 1, or 0 with *out untouched.
+fn _bhv_jr_active_window(doc, v, out: *BhvActiveWindow): i64 {
+    var slots: i64[3];
+    var a[8];
+    var b[8];
+    var x: f32[2];
+    if (_bhv_jr_struct(v, "start_hour\0end_hour\0activation\0", 3, &slots) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[0], 255, &a) == 0) { return 0; }
+    if (_bhv_jr_uint(slots[1], 255, &b) == 0) { return 0; }
+    if (_bhv_jr_num(doc, slots[2], &x) == 0) { return 0; }
+    out.start_hour = load64(&a);
+    out.end_hour = load64(&b);
+    out.activation = x[0];
+    return 1;
+}
+
+# Rust's `serde_json::from_str::<ActiveWindow>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_active_window_from_json(text, len, out: *BhvActiveWindow): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_code(_bhv_jr_active_window(&doc, _bhv_json_root(&doc), out)); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}
+
+# ── ActiveHoursSchedule ──
+
+# Rust's `ActiveHoursSchedule::default()` (active_hours.rs:67): no window, UTC, dormant. Allocates nothing. Returns 0.
+fn bhv_active_hours_schedule_default(out: *BhvActiveHoursSchedule): i64 {
+    _bhv_arr_init(_bhv_active_hours_schedule_windows_at(out), sizeof(BhvActiveWindow));
+    out.timezone_offset_secs = 0;
+    out.default_activation = f32_from(0.0);
+    return 0;
+}
+
+# Rust's `ActiveHoursSchedule::new()` (active_hours.rs:80): the default. Returns 0.
+fn bhv_active_hours_schedule_new(out: *BhvActiveHoursSchedule): i64 {
+    return bhv_active_hours_schedule_default(out);
+}
+
+# Gives back the windows; the offset and the default level stay, and the schedule can be used or dropped again.
+# Returns 0.
+fn bhv_active_hours_schedule_drop(s: *BhvActiveHoursSchedule): i64 {
+    return _bhv_arr_drop(_bhv_active_hours_schedule_windows_at(s));
+}
+
+# Rust's `s.window_count()` (active_hours.rs:129).
+#must_use
+fn bhv_active_hours_schedule_window_count(s: *BhvActiveHoursSchedule): i64 {
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    return a.len;
+}
+
+# Rust's `&s.windows[i]`: its address (0 ≤ i < the count), or 0 for any other i. Valid until the next add_window or
+# drop.
+#must_use
+fn bhv_active_hours_schedule_window(s: *BhvActiveHoursSchedule, i): *BhvActiveWindow {
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_active_window_at(a.data, i);
+}
+
+# Rust's `s.add_window(window)` (active_hours.rs:85): a copy of *w after the others. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with the schedule unchanged.
+fn bhv_active_hours_schedule_add_window(s: *BhvActiveHoursSchedule, w: *BhvActiveWindow): i64 {
+    return _bhv_arr_push(_bhv_active_hours_schedule_windows_at(s), w);
+}
+
+# Rust's derived `s.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
+fn bhv_active_hours_schedule_clone(out: *BhvActiveHoursSchedule, s: *BhvActiveHoursSchedule): i64 {
+    var c: BhvActiveHoursSchedule;
+    var x: f32 = s.default_activation;
+    bhv_active_hours_schedule_default(&c);
+    c.timezone_offset_secs = s.timezone_offset_secs;
+    c.default_activation = x;
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    var ca: *BhvArray = _bhv_active_hours_schedule_windows_at(&c);
+    if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+    ca.len = a.len;
+    _bhv_copy_bytes(out, &c, sizeof(BhvActiveHoursSchedule));
+    return BHV_ERR_NONE;
+}
+
+# Rust's private `s.local_hour(now)` (active_hours.rs:91): the hour of the agent's day, 0 to 23, before 1970 too.
+#must_use
+fn _bhv_active_hours_local(s: *BhvActiveHoursSchedule, now: *BhvTime): i64 {
+    var secs = bhv_time_timestamp(now) + s.timezone_offset_secs;
+    return (secs % 86400 + 86400) % 86400 / 3600;
+}
+
+# Rust's `s.activation_at(now)` (active_hours.rs:106): the greatest level of the windows that hold the hour and of the
+# default, a NaN among them passed over. Returns the bits.
+#must_use
+fn bhv_active_hours_schedule_activation_at(s: *BhvActiveHoursSchedule, now: *BhvTime): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("activation_at", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    var hour = _bhv_active_hours_local(s, now);
+    var r: f32 = s.default_activation;
+    var k = 0;
+    while (k < a.len) {
+        var w: *BhvActiveWindow = _bhv_active_window_at(a.data, k);
+        var x: f32 = w.activation;
+        if (bhv_active_window_contains_hour(w, hour) == 1) { r = _bhv_max(r, x); }
+        k = k + 1;
+    }
+    return r;
+}
+
+# Rust's `s.is_active(now)` (active_hours.rs:117): a level past 0.5. 1 or 0.
+#must_use
+fn bhv_active_hours_schedule_is_active(s: *BhvActiveHoursSchedule, now: *BhvTime): i64 {
+    var x: f32 = bhv_active_hours_schedule_activation_at(s, now);
+    if (x > f32_from(0.5)) { return 1; }
+    return 0;
+}
+
+# Rust's `s.is_dormant(now)` (active_hours.rs:123): a level below 0.1. 1 or 0.
+#must_use
+fn bhv_active_hours_schedule_is_dormant(s: *BhvActiveHoursSchedule, now: *BhvTime): i64 {
+    var x: f32 = bhv_active_hours_schedule_activation_at(s, now);
+    if (x < f32_from(0.1)) { return 1; }
+    return 0;
+}
+
+# Appends a u8 as Rust's `{:02}`. Returns its length.
+fn _bhv_active_hours_two(sb, h): i64 {
+    var w = 0;
+    if (h < 10) { w = _bhv_sb_byte(sb, 48); }
+    return w + _bhv_jw_u64(sb, h);
+}
+
+# Appends Rust's `{}` of a schedule (active_hours.rs:134): `09:00–17:00 (100%)`, its windows joined by commas, or that
+# it has none. Returns the whole length.
+fn bhv_active_hours_schedule_display(sb, s: *BhvActiveHoursSchedule): i64 {
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    if (a.len == 0) { return _bhv_sb_cstr(sb, "no schedule (always default)"); }
+    var n = 0;
+    var k = 0;
+    while (k < a.len) {
+        var w: *BhvActiveWindow = _bhv_active_window_at(a.data, k);
+        var x: f32 = w.activation;
+        if (k > 0) { n = n + _bhv_sb_fit(sb, ", ", 2); }
+        n = n + _bhv_active_hours_two(sb, w.start_hour);
+        n = n + _bhv_sb_cstr(sb, ":00–");
+        n = n + _bhv_active_hours_two(sb, w.end_hour);
+        n = n + _bhv_sb_fit(sb, ":00 (", 5);
+        n = n + _bhv_text_fixed(sb, x * f32_from(100.0), 0);
+        n = n + _bhv_sb_fit(sb, "%)", 2);
+        k = k + 1;
+    }
+    return n;
+}
+
+# Rust's `serde_json::to_string(&s)`: `{"windows":[…],"timezone_offset_secs":0,"default_activation":0.0}`. Returns the
+# whole length.
+fn bhv_active_hours_schedule_to_json(sb, s: *BhvActiveHoursSchedule): i64 {
+    var x: f32 = s.default_activation;
+    var off = s.timezone_offset_secs;
+    var n = _bhv_sb_fit(sb, "{\"windows\":[", 12);
+    var k = 0;
+    while (k < bhv_active_hours_schedule_window_count(s)) {
+        if (k > 0) { n = n + _bhv_sb_byte(sb, 44); }
+        n = n + bhv_active_window_to_json(sb, bhv_active_hours_schedule_window(s, k));
+        k = k + 1;
+    }
+    n = n + _bhv_sb_fit(sb, "],\"timezone_offset_secs\":", 25);
+    if (off < 0) {
+        n = n + _bhv_sb_byte(sb, 45);
+        off = 0 - off;
+    }
+    n = n + _bhv_jw_u64(sb, off);
+    n = n + _bhv_sb_fit(sb, ",\"default_activation\":", 22);
+    n = n + _bhv_jw_num(sb, x);
+    return n + _bhv_sb_byte(sb, 125);
+}
+
+# An ActiveHoursSchedule node as serde's derive reads it into *s, empty until now: every field required, the offset an
+# i32. BHV_ERR_NONE, or an error's code with *s part filled, the caller's to drop.
+fn _bhv_jr_active_hours(doc, v, s: *BhvActiveHoursSchedule): i64 {
+    var slots: i64[3];
+    var off[8];
+    var x: f32[2];
+    if (_bhv_jr_struct(v, "windows\0timezone_offset_secs\0default_activation\0", 3, &slots) == 0) {
+        return BHV_ERR_DESERIALIZE;
+    }
+    var ws = slots[0];
+    var n = _bhv_jr_len(ws);
+    if (n < 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_i32(doc, slots[1], &off) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_num(doc, slots[2], &x) == 0) { return BHV_ERR_DESERIALIZE; }
+    s.timezone_offset_secs = load64(&off);
+    s.default_activation = x[0];
+    var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
+    if (_bhv_arr_reserve(a, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    while (a.len < n) {
+        var at: *BhvActiveWindow = _bhv_active_window_at(a.data, a.len);
+        if (_bhv_jr_active_window(doc, bayan_json_v_arr_get(ws, a.len), at) == 0) { return BHV_ERR_DESERIALIZE; }
+        a.len = a.len + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `serde_json::from_str::<ActiveHoursSchedule>(text)`. Ok(0) with *out a new schedule (written whole, never
+# dropped first); Err(BHV_ERR_DESERIALIZE) or Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched and nothing kept.
+fn bhv_active_hours_schedule_from_json(text, len, out: *BhvActiveHoursSchedule): Result {
+    var doc[_BHV_JSON_DOC];
+    var s: BhvActiveHoursSchedule;
+    bhv_active_hours_schedule_default(&s);
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE) { e = _bhv_jr_active_hours(&doc, _bhv_json_root(&doc), &s); }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) {
+        bhv_active_hours_schedule_drop(&s);
+        return Err(e);
+    }
+    _bhv_copy_bytes(out, &s, sizeof(BhvActiveHoursSchedule));
+    return Ok(0);
+}
+
+# ── the factories ──
+
+# A schedule of one window, fully active from hour a to hour b and dormant outside, into *out. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn _bhv_active_hours_one(out: *BhvActiveHoursSchedule, a, b): i64 {
+    var s: BhvActiveHoursSchedule;
+    var w: BhvActiveWindow;
+    bhv_active_hours_schedule_default(&s);
+    bhv_active_window_new(&w, a, b, f32_from(1.0));
+    if (bhv_active_hours_schedule_add_window(&s, &w) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    _bhv_copy_bytes(out, &s, sizeof(BhvActiveHoursSchedule));
+    return BHV_ERR_NONE;
+}
+
+# Rust's `default_schedule()` (active_hours.rs:160) into *out, a new schedule: active from 9 to 17. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with *out untouched.
+fn bhv_default_schedule(out: *BhvActiveHoursSchedule): i64 {
+    return _bhv_active_hours_one(out, 9, 17);
+}
+
+# Rust's `night_owl_schedule()` (active_hours.rs:170): as bhv_default_schedule, from 14 past midnight to 2.
+fn bhv_night_owl_schedule(out: *BhvActiveHoursSchedule): i64 {
+    return _bhv_active_hours_one(out, 14, 2);
+}
+
+# Rust's `early_bird_schedule()` (active_hours.rs:180): as bhv_default_schedule, from 5 to 14.
+fn bhv_early_bird_schedule(out: *BhvActiveHoursSchedule): i64 {
+    return _bhv_active_hours_one(out, 5, 14);
+}
+
+# Rust's `always_on()` (active_hours.rs:190) into *out: no window, fully active all day. Allocates nothing. Returns 0.
+fn bhv_always_on(out: *BhvActiveHoursSchedule): i64 {
+    bhv_active_hours_schedule_default(out);
+    out.default_activation = f32_from(1.0);
+    return 0;
+}

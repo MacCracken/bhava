@@ -1,0 +1,71 @@
+# environment_shared.cyr — the precision-free part of 2.1.0's environment.rs (M6 part 4): WeatherCondition. Shared by
+# both precision tiers, never transformed (ADR 012 Decision 5); Environment is src/environment.cyr's.
+
+# Rust's WeatherCondition (environment.rs:31, `#[non_exhaustive]`), in declaration order. Append-only.
+enum BhvWeatherCondition {
+    BHV_WEATHER_CONDITION_CLEAR = 0;
+    BHV_WEATHER_CONDITION_OVERCAST = 1;
+    BHV_WEATHER_CONDITION_FOG = 2;
+    BHV_WEATHER_CONDITION_RAIN = 3;
+    BHV_WEATHER_CONDITION_SNOW = 4;
+    BHV_WEATHER_CONDITION_STORM = 5;
+}
+
+# The number of WeatherCondition's variants.
+const BHV_WEATHER_CONDITION_COUNT = 6;
+
+# The variants' Rust names, NUL-separated in declaration order: its Display too (environment.rs:47).
+#must_use
+fn _bhv_weather_condition_names(): i64 {
+    return "Clear\0Overcast\0Fog\0Rain\0Snow\0Storm\0";
+}
+
+# Rust's `WeatherCondition::default()`: Clear.
+#must_use
+fn bhv_weather_condition_default(): i64 {
+    return BHV_WEATHER_CONDITION_CLEAR;
+}
+
+# Rust's Display of a WeatherCondition (environment.rs:47) as a C string; 0 for a value that is no member.
+#must_use
+fn bhv_weather_condition_str(x): i64 {
+    return _bhv_name_at(_bhv_weather_condition_names(), BHV_WEATHER_CONDITION_COUNT, x);
+}
+
+# Appends Rust's `{}` of a WeatherCondition to builder sb. Returns its length; -1, writing nothing, for no member.
+fn bhv_weather_condition_display(sb, x): i64 {
+    var s = bhv_weather_condition_str(x);
+    if (s == 0) { return 0 - 1; }
+    return _bhv_sb_cstr(sb, s);
+}
+
+# Rust's derived `a == b`. 1 or 0.
+#must_use
+fn bhv_weather_condition_eq(a, b): i64 {
+    if (a == b) { return 1; }
+    return 0;
+}
+
+# Appends the variant's JSON, its Rust name in quotes. Returns its length; -1, writing nothing, for no member.
+fn bhv_weather_condition_to_json(sb, x): i64 {
+    return _bhv_jw_variant(sb, _bhv_weather_condition_names(), BHV_WEATHER_CONDITION_COUNT, x);
+}
+
+# Rust's `serde_json::from_str::<WeatherCondition>(text)`: Ok(the member); Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY).
+fn bhv_weather_condition_from_json(text, len): Result {
+    return _bhv_variant_from_json(text, len, _bhv_weather_condition_names(), BHV_WEATHER_CONDITION_COUNT);
+}
+
+# Environment's fields' names in their order, NUL-separated. Here, with EnvironmentalEffect's, because one line of a
+# tier module may not be this long.
+#must_use
+fn _bhv_environment_names(): i64 {
+    return "temperature_c\0humidity_pct\0pressure_hpa\0light_lux\0noise_db\0wind_speed_ms\0air_quality_aqi\0altitude_m\0weather\0";  #skip-lint
+}
+
+# EnvironmentalEffect's fields' names in their order, NUL-separated.
+#must_use
+fn _bhv_environmental_effect_names(): i64 {
+    return "energy_drain_multiplier\0energy_recovery_multiplier\0stress_accumulation_multiplier\0alertness_offset\0flow_disruption_multiplier\0mood_joy_offset\0mood_arousal_offset\0mood_trust_offset\0salience_range_multiplier\0";  #skip-lint
+}

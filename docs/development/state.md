@@ -52,8 +52,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M5 part 6: `eq`, `display_rules` (`eq_shared.cyr`, `display_rules_shared.cyr`); M5 done | done 2026-12-10 |
 | M6 part 1: `energy`, `circadian` (`energy_shared.cyr`, `circadian_shared.cyr`) | done 2026-12-10 |
 | M6 part 2: `flow`, `salience` (`flow_shared.cyr`, `salience_shared.cyr`) | done 2026-12-10 |
-| M6 part 3: `actr`, `preference` | done 2026-12-10, uncommitted at this writing |
-| M6's last two modules; M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M6 part 3: `actr`, `preference` | done 2026-12-10 |
+| M6 part 4: `active_hours`, `environment` (`environment_shared.cyr`), the `signal_tick` session; M6 done | done 2026-12-10, uncommitted at this writing |
+| M7–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -823,14 +824,22 @@ is the first module on `_bhv_sort_stable`'s float keys (ADR 009 row 14); it hold
 another, so a suite that counts live blocks warms two first. `_bhv_sort_idx_at` and `_bhv_sort_keys_at` (owned.cyr) type
 a scratch buffer's two halves.
 
-**M6 part 3 is done (2026-12-10, uncommitted at this writing):** `actr` and `preference`. 266,974 rows (actr 2,411,
+**M6 part 3 is done (2026-12-10):** `actr` and `preference`. 266,974 rows (actr 2,411,
 preference 1,371); 899 Rust tests ported, none waiting; 149 of M6's 195 tests and 13 of its 20 bench twins. The exit
 grid's ACT-R activations (class C) and preference learning (class T) are in. Both stores follow the memory bank (owned
 tags, a usize's word for the capacity, the new record made before anything is evicted). `_bhv_own_same` (owned.cyr)
 compares two of the caller's texts, `_bhv_jr_code` (json.cyr) turns a node reader's 1, 0 or -1 into an error's code, and
 `_bhv_bytes_eq` no longer compares a short text byte by byte. ADR 009 row 34 has no divergence left (row 39's word).
-**Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M6 part 4, `active_hours` and `environment`, which
-ends M6.
+
+**M6 is done (2026-12-10; part 4 uncommitted at this writing):** `active_hours` and `environment`. 273,096 rows
+(active_hours 1,970, environment 4,150, signal_tick 2); 947 Rust tests ported, none waiting, and 4 attributed: of M6's
+200, 197 ported and 3 attributed to ADR 009 row 29 (the deprecated `apply_environment`), as is one of its 20 benches.
+`tests/golden/signal_tick.tsv` is the exit grid's `signal_tick`: five modules ticked together on P6-12.01's plan, 4,320
+values bit for bit (P6 numbers two MoodStates the other way round, so the hashes differ and the values do not). The
+by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and
+`p6_drift.py --check --all` (493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still to write for
+every module since M1a. **Still open for the maintainer:** ADR 009 row 39 and ADR 015, and plan §6.2's proposal on items
+not carried, which M6's 3 attributed tests now rest on. Next: M7 (plan §7).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M6 part 4, active_hours and environment; M6 done** (2026-12-10) — `src/active_hours.cyr`:
+  `BhvActiveWindow`, `BhvActiveHoursSchedule` (`activation_at`, `is_active`, `is_dormant`, Display) and the four
+  schedules. `src/environment_shared.cyr`: `BHV_WEATHER_CONDITION_*`. `src/environment.cyr`: `BhvEnvironment` (its six
+  places, `heat_index`, `wind_chill`, `apparent_temperature`), `BhvEnvironmentalEffect`,
+  `bhv_environmental_modifiers` and `bhv_environment_adjusted`. JSON both ways for every type. The deprecated
+  `apply_environment` is not carried (ADR 009 row 29), so its two unit tests, its doc example and its bench are
+  attributed to that row. 6,122 rows (273,096 in all), among them `signal_tick`: the mood, stress, energy, circadian and
+  flow modules ticked together 360 times as secureyeoman ticks them, on P6-12.01's plan and equal to its binary32
+  session in every value. 48 tests (947 ported); the fuzz harness guards 87 readers; 6 bench twins. M6's eight modules,
+  195 unit tests, 5 doc examples and 20 benches are all ported or attributed.
 - **port: M6 part 3, actr and preference** (2026-12-10) — `src/actr.cyr`: `BhvActivationEntry` (`base_level`,
   `recency_bonus`, `activation`), `BhvHebbianLink` and `BhvActivationStore` (`rehearse`, `strengthen_link`, `retrieve`,
   `retrieve_above`, `spread_activation`), all binary64 in both tiers. `src/preference.cyr`: `BhvPreferenceEntry`,

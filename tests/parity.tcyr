@@ -117,6 +117,9 @@ include "src/salience_shared.cyr"
 include "src/salience.cyr"
 include "src/actr.cyr"
 include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -6455,6 +6458,330 @@ fn _par_preference(fp, fl): i64 {
     return res;
 }
 
+# ── active_hours, environment and signal_tick rows (M6 part 4) ──
+
+# Appends a window's three tokens. Returns 1.
+fn _par_got_window(w: *BhvActiveWindow): i64 {
+    var x: f32 = w.activation;
+    _par_got_i(w.start_hour);
+    _par_got_i(w.end_hour);
+    _par_got_g(x);
+    return 1;
+}
+
+# Appends a schedule's offset, default and windows, and drops it. Returns 1.
+fn _par_got_schedule(s: *BhvActiveHoursSchedule): i64 {
+    var x: f32 = s.default_activation;
+    _par_got_i(s.timezone_offset_secs);
+    _par_got_g(x);
+    var k = 0;
+    while (k < bhv_active_hours_schedule_window_count(s)) {
+        _par_got_window(bhv_active_hours_schedule_window(s, k));
+        k = k + 1;
+    }
+    return bhv_active_hours_schedule_drop(s) + 1;
+}
+
+# Reads a window from token k on, its hours as they are. Returns k + 3.
+fn _par_window_in(k, w: *BhvActiveWindow): i64 {
+    var x: f32 = _par_in(k + 2);
+    w.start_hour = _par_in(k);
+    w.end_hour = _par_in(k + 1);
+    w.activation = x;
+    return k + 3;
+}
+
+# Makes a schedule of the offset and default at tokens 0 and 1 and the windows from token k to the row's end. 1, or 0.
+fn _par_schedule_in(k, s: *BhvActiveHoursSchedule): i64 {
+    var x: f32 = _par_in(1);
+    bhv_active_hours_schedule_new(s);
+    s.timezone_offset_secs = _par_in(0);
+    s.default_activation = x;
+    while (k < _par_in_n) {
+        var w: BhvActiveWindow;
+        k = _par_window_in(k, &w);
+        if (bhv_active_hours_schedule_add_window(s, &w) != BHV_ERR_NONE) { return 0; }
+    }
+    return 1;
+}
+
+# The current row of `active_hours`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_active_hours(fp, fl): i64 {
+    var sb = _par_tx();
+    var w: BhvActiveWindow;
+    var s: BhvActiveHoursSchedule;
+    var h = 0;
+    if (_par_eq(fp, fl, "ActiveWindow::new") == 1) {
+        var x: f32 = _par_in(2);
+        bhv_active_window_new(&w, _par_in(0), _par_in(1), x);
+        return _par_got_window(&w);
+    }
+    if (_par_eq(fp, fl, "ActiveWindow::hours") == 1) {
+        w.start_hour = _par_in(0);
+        w.end_hour = _par_in(1);
+        while (h < 25) {
+            _par_got_i(bhv_active_window_contains_hour(&w, h));
+            h = h + 1;
+        }
+        _par_got_i(bhv_active_window_contains_hour(&w, 255));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "ActiveWindow::to_json") == 1) {
+        _par_window_in(0, &w);
+        return _par_got_sb(sb, bhv_active_window_to_json(sb, &w));
+    }
+    if (_par_eq(fp, fl, "ActiveWindow::from_json") + _par_eq(fp, fl, "ActiveHoursSchedule::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "ActiveWindow::from_json") == 1) {
+            var t1, v1 = bhv_active_window_from_json(text, strlen(text), &w);
+            if (is_ok(t1) == 1) { return _par_got_window(&w); }
+            _par_got_err(v1);
+            return 1;
+        }
+        var t2, v2 = bhv_active_hours_schedule_from_json(text, strlen(text), &s);
+        if (is_ok(t2) == 1) { return _par_got_schedule(&s); }
+        _par_got_err(v2);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "new") == 1) {
+        bhv_active_hours_schedule_new(&s);
+        return _par_got_schedule(&s);
+    }
+    if (_par_eq(fp, fl, "always_on") == 1) {
+        bhv_always_on(&s);
+        return _par_got_schedule(&s);
+    }
+    var e = 0 - 1;
+    if (_par_eq(fp, fl, "default_schedule") == 1) { e = bhv_default_schedule(&s); }
+    if (_par_eq(fp, fl, "night_owl_schedule") == 1) { e = bhv_night_owl_schedule(&s); }
+    if (_par_eq(fp, fl, "early_bird_schedule") == 1) { e = bhv_early_bird_schedule(&s); }
+    if (e == BHV_ERR_NONE) { return _par_got_schedule(&s); }
+    if (_par_in_n < 2) { return 0; }
+    if (_par_eq(fp, fl, "ActiveHoursSchedule::at") == 1) {
+        var now: BhvTime;
+        now.secs = _par_in(2);
+        now.nanos = _par_in(3);
+        if (_par_schedule_in(4, &s) == 0) { return 0 - 1; }
+        var y: f32 = bhv_active_hours_schedule_activation_at(&s, &now);
+        _par_got_g(y);
+        _par_got_i(bhv_active_hours_schedule_is_active(&s, &now));
+        _par_got_i(bhv_active_hours_schedule_is_dormant(&s, &now));
+        return bhv_active_hours_schedule_drop(&s) + 1;
+    }
+    if (_par_schedule_in(2, &s) == 0) { return 0 - 1; }
+    var res = 0;
+    if (_par_eq(fp, fl, "ActiveHoursSchedule::to_string") == 1) {
+        res = _par_got_sb(sb, bhv_active_hours_schedule_display(sb, &s));
+    }
+    if (_par_eq(fp, fl, "ActiveHoursSchedule::to_json") == 1) {
+        res = _par_got_sb(sb, bhv_active_hours_schedule_to_json(sb, &s));
+    }
+    bhv_active_hours_schedule_drop(&s);
+    return res;
+}
+
+# Appends an environment's nine tokens. Returns 1.
+fn _par_got_env(e: *BhvEnvironment): i64 {
+    var f: *f32 = e;
+    _par_got_floats(f, 8);
+    _par_got_i(e.weather);
+    return 1;
+}
+
+# Appends an effect's nine numbers. Returns 1.
+fn _par_got_effect(e: *BhvEnvironmentalEffect): i64 {
+    var f: *f32 = e;
+    return _par_got_floats(f, 9);
+}
+
+# The rows of `environment` whose input is a document. 1, or -1.
+fn _par_env_read(fp, fl): i64 {
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    if (_par_eq(fp, fl, "WeatherCondition::from_json") == 1) {
+        var t1, v1 = bhv_weather_condition_from_json(text, strlen(text));
+        var names = _bhv_weather_condition_names();
+        return _par_unit_read(t1, v1, "WeatherCondition", names, BHV_WEATHER_CONDITION_COUNT);
+    }
+    if (_par_eq(fp, fl, "Environment::from_json") == 1) {
+        var e: BhvEnvironment;
+        var t2, v2 = bhv_environment_from_json(text, strlen(text), &e);
+        if (is_ok(t2) == 1) { return _par_got_env(&e); }
+        _par_got_err(v2);
+        return 1;
+    }
+    var x: BhvEnvironmentalEffect;
+    var t3, v3 = bhv_environmental_effect_from_json(text, strlen(text), &x);
+    if (is_ok(t3) == 1) { return _par_got_effect(&x); }
+    _par_got_err(v3);
+    return 1;
+}
+
+# environmental_modifiers' and environment_adjusted's rows: the environment at token 0, the personality's levels or
+# none at token 9. 1, or -1.
+fn _par_env_effect(adjusted, e: *BhvEnvironment): i64 {
+    var p: BhvPersonalityProfile;
+    var pp: *BhvPersonalityProfile = 0;
+    var k = 10;
+    if (bhv_personality_profile_new(&p, "p", 1) != BHV_ERR_NONE) { return 0 - 1; }
+    if (_par_in_none(9) == 0) {
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_PATIENCE, _par_in(9));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_EMPATHY, _par_in(10));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(11));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CURIOSITY, _par_in(12));
+        pp = &p;
+        k = 13;
+    }
+    if (adjusted == 0) {
+        var x: BhvEnvironmentalEffect;
+        bhv_environmental_modifiers(&x, e, pp);
+        _par_got_effect(&x);
+    } else {
+        var en: BhvEnergyState;
+        var st: BhvStressState;
+        var mo: BhvMoodVector;
+        var en2: BhvEnergyState;
+        var st2: BhvStressState;
+        var mo2: BhvMoodVector;
+        var fe: *f32 = &en;
+        var fs: *f32 = &st;
+        var fm: *f32 = &mo;
+        _par_floats_in(k, fe, 9);
+        _par_floats_in(k + 9, fs, 5);
+        _par_floats_in(k + 14, fm, 6);
+        bhv_environment_adjusted(&en2, &st2, &mo2, e, &en, &st, &mo, pp);
+        fe = &en2;
+        fs = &st2;
+        fm = &mo2;
+        _par_got_floats(fe, 9);
+        _par_got_floats(fs, 5);
+        _par_got_floats(fm, 6);
+    }
+    return bhv_personality_profile_drop(&p) + 1;
+}
+
+# The current row of `environment`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_environment(fp, fl): i64 {
+    var sb = _par_tx();
+    var e: BhvEnvironment;
+    var x: BhvEnvironmentalEffect;
+    var f: *f32 = &e;
+    var made = 0;
+    if (_par_eq(fp, fl, "WeatherCondition::to_string") == 1) {
+        return _par_got_sb(sb, bhv_weather_condition_display(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "WeatherCondition::to_json") == 1) {
+        return _par_got_sb(sb, bhv_weather_condition_to_json(sb, _par_in(0)));
+    }
+    if (_par_eq(fp, fl, "WeatherCondition::eq") == 1) {
+        _par_got_i(bhv_weather_condition_eq(_par_in(0), _par_in(1)));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "WeatherCondition::default") == 1) {
+        _par_got_i(bhv_weather_condition_default());
+        return 1;
+    }
+    var read = _par_eq(fp, fl, "WeatherCondition::from_json") + _par_eq(fp, fl, "Environment::from_json");
+    if (read + _par_eq(fp, fl, "EnvironmentalEffect::from_json") == 1) { return _par_env_read(fp, fl); }
+    if (_par_eq(fp, fl, "Environment::comfortable_indoor") == 1) {
+        made = bhv_environment_comfortable_indoor(&e) + 1;
+    }
+    if (_par_eq(fp, fl, "Environment::hot_summer_day") == 1) { made = bhv_environment_hot_summer_day(&e) + 1; }
+    if (_par_eq(fp, fl, "Environment::cold_winter_night") == 1) { made = bhv_environment_cold_winter_night(&e) + 1; }
+    if (_par_eq(fp, fl, "Environment::storm") == 1) { made = bhv_environment_storm(&e) + 1; }
+    if (_par_eq(fp, fl, "Environment::office") == 1) { made = bhv_environment_office(&e) + 1; }
+    if (_par_eq(fp, fl, "Environment::forest") == 1) { made = bhv_environment_forest(&e) + 1; }
+    if (_par_eq(fp, fl, "Environment::default") == 1) { made = bhv_environment_default(&e) + 1; }
+    if (made == 1) { return _par_got_env(&e); }
+    if (_par_eq(fp, fl, "EnvironmentalEffect::neutral") == 1) {
+        bhv_environmental_effect_neutral(&x);
+        return _par_got_effect(&x);
+    }
+    if (_par_eq(fp, fl, "EnvironmentalEffect::to_json") == 1) {
+        var fx: *f32 = &x;
+        _par_floats_in(0, fx, 9);
+        return _par_got_sb(sb, bhv_environmental_effect_to_json(sb, &x));
+    }
+    if (_par_eq(fp, fl, "Environment::heat_index") == 1) {
+        _par_floats_in(0, f, 2);
+        var hi: f32 = bhv_environment_heat_index(&e);
+        _par_got_g(hi);
+        return 1;
+    }
+    if (_par_in_n < 8) { return 0; }
+    _par_floats_in(0, f, 8);
+    e.weather = _par_in(8);
+    if (_par_eq(fp, fl, "Environment::temperatures") == 1) {
+        var wc: f32 = bhv_environment_wind_chill(&e);
+        var ap: f32 = bhv_environment_apparent_temperature(&e);
+        _par_got_g(wc);
+        _par_got_g(ap);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "Environment::to_json") == 1) { return _par_got_sb(sb, bhv_environment_to_json(sb, &e)); }
+    if (_par_eq(fp, fl, "environmental_modifiers") == 1) { return _par_env_effect(0, &e); }
+    if (_par_eq(fp, fl, "environment_adjusted") == 1) { return _par_env_effect(1, &e); }
+    return 0;
+}
+
+# signal_tick's two rows: 360 ticks of a mood, its stress and energy, the hour and flow together, as secureyeoman ticks
+# them. 1, 0 for another function, or -1.
+fn _par_signal_tick(fp, fl): i64 {
+    var labels = _par_eq(fp, fl, "labels");
+    if (labels + _par_eq(fp, fl, "values") != 1) { return 0; }
+    var es: BhvEmotionalState;
+    var st: BhvStressState;
+    var en: BhvEnergyState;
+    var ci: BhvCircadianRhythm;
+    var fs: BhvFlowState;
+    var now: BhvTime;
+    bhv_time_new(&now, 1782043200, 0);
+    bhv_emotional_state_new(&es);
+    _bhv_copy_words(_bhv_emotional_state_last_updated_at(&es), &now, sizeof(BhvTime));
+    bhv_stress_state_new(&st);
+    bhv_energy_state_new(&en);
+    bhv_circadian_rhythm_new(&ci);
+    bhv_flow_state_new(&fs);
+    var m: *BhvMoodVector = _bhv_emotional_state_mood_at(&es);
+    var k = 0;
+    while (k < _par_in_n) {
+        if (_par_in(k) == 1) {
+            var x: f32 = _par_in(k + 2);
+            now.secs = _par_in(k + 3);
+            now.nanos = _par_in(k + 4);
+            bhv_emotional_state_stimulate_at(&es, _par_in(k + 1), x, &now);
+            k = k + 5;
+        } else {
+            now.secs = _par_in(k + 1);
+            now.nanos = _par_in(k + 2);
+            bhv_emotional_state_apply_decay(&es, &now);
+            bhv_stress_state_tick(&st, m);
+            var ex: f32 = bhv_exertion_from_mood(m);
+            bhv_energy_state_tick(&en, ex);
+            var al: f32 = bhv_circadian_rhythm_alertness(&ci, &now);
+            var e: f32 = en.energy;
+            bhv_flow_state_tick(&fs, m, e, al);
+            if (labels == 1) {
+                _par_got_i(bhv_emotional_state_classify(&es));
+                _par_got_i(bhv_stress_state_level(&st));
+                _par_got_i(bhv_energy_state_level(&en));
+                _par_got_i(fs.phase);
+            } else {
+                var ld: f32 = st.load;
+                var ac: f32 = fs.accumulator;
+                _par_got_mood(m);
+                _par_got_g(ld);
+                _par_got_energy3(&en);
+                _par_got_g(al);
+                _par_got_g(ac);
+            }
+            k = k + 3;
+        }
+    }
+    return bhv_emotional_state_drop(&es) + 1;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -6505,6 +6832,9 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "salience") == 1) { return _par_salience(fp, fl); }
     if (_par_eq(mp, ml, "actr") == 1) { return _par_actr(fp, fl); }
     if (_par_eq(mp, ml, "preference") == 1) { return _par_preference(fp, fl); }
+    if (_par_eq(mp, ml, "active_hours") == 1) { return _par_active_hours(fp, fl); }
+    if (_par_eq(mp, ml, "environment") == 1) { return _par_environment(fp, fl); }
+    if (_par_eq(mp, ml, "signal_tick") == 1) { return _par_signal_tick(fp, fl); }
     return 0;
 }
 
@@ -6536,6 +6866,8 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "CircadianRhythm::mood_modulation") == 1) { return 0; }
     if (_par_eq(fp, fl, "ActivationEntry::levels") + _par_eq(fp, fl, "ActivationStore::boosts") == 1) { return 0; }
     if (_par_eq(fp, fl, "ActivationStore::activations") == 1) { return 0; }
+    if (_par_eq(fp, fl, "Environment::temperatures") + _par_eq(fp, fl, "environmental_modifiers") == 1) { return 0; }
+    if (_par_eq(fp, fl, "environment_adjusted") == 1) { return 0; }
     if (_par_eq(fp, fl, "CircadianRhythm::modifiers") + _par_eq(fp, fl, "series::alertness") == 1) { return 0; }
     return 0 - 1;
 }

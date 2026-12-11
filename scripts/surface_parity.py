@@ -44,7 +44,8 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "sentiment", "monitor", "ai",
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
-          "circadian", "flow", "salience", "actr", "preference"]
+          "circadian", "flow", "salience", "actr", "preference", "active_hours",
+          "environment"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -144,6 +145,12 @@ TYPES = {
     "PreferenceEntry": ("BhvPreferenceEntry", "preference_entry"),
     "PreferenceBias": ("BhvPreferenceBias", "preference_bias"),
     "PreferenceStore": ("BhvPreferenceStore", "preference_store"),
+    "ActiveWindow": ("BhvActiveWindow", "active_window"),
+    "ActiveHoursSchedule": ("BhvActiveHoursSchedule", "active_hours_schedule"),
+    "WeatherCondition": ("BhvWeatherCondition", "weather_condition"),
+    "Environment": ("BhvEnvironment", "environment"),
+    "EnvironmentalEffect": ("BhvEnvironmentalEffect", "environmental_effect"),
+    "PersonalitySensitivity": (None, "personality_sensitivity"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -171,6 +178,7 @@ VARIANT = {
     "Chronotype": "BHV_CHRONOTYPE_",
     "FlowPhase": "BHV_FLOW_PHASE_",
     "SalienceLevel": "BHV_SALIENCE_LEVEL_",
+    "WeatherCondition": "BHV_WEATHER_CONDITION_",
     "DisplayRule": "BHV_DISPLAY_RULE_",
 }
 # (module, Rust item) -> the Cyrius names that carry it, where D4's rules give no single name.
@@ -232,6 +240,9 @@ MAPPED = {
     ("reasoning", "ALL"): ["const BHV_REASONING_STRATEGY_COUNT"],
     ("eq", "ALL"): ["const BHV_EQ_BRANCH_COUNT"],
     ("circadian", "ALL"): ["const BHV_CHRONOTYPE_COUNT"],
+    # environment.rs's three `impl Default`s, the private PersonalitySensitivity's among them: four zeros for no profile.
+    ("environment", "Default"): ["fn bhv_environment_default", "fn bhv_environmental_effect_default",
+                                 "fn _bhv_env_sensitivity"],
     # Private: the seven thresholds checked for one use, locals of that use.
     ("flow", "EffectiveThresholds"): ["fn bhv_flow_state_check_conditions"],
     ("display_rules", "DisplayRule"): ["struct BhvDisplayRule", "enum BhvDisplayRuleKind"],
@@ -298,6 +309,7 @@ NOT_CARRIED = {
     ("mood/types", "MoodVectorRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/history", "MoodHistoryRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("mood/memory", "EmotionalMemoryBankRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("environment", "apply_environment"): "ADR 009 row 29 (D15): deprecated in 2.1.0; environment_adjusted is ported",
     ("actr", "ActivationStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("preference", "PreferenceStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }

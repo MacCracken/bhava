@@ -108,7 +108,8 @@ by the harness's rule (tests/ulp.cyr): identical bits; else a NaN against a NaN 
 so many ulps on the ordered-integer line, where +0 and -0 are one point. A class-C row whose function is not one of
 these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
 rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5;
-energy.tsv and circadian.tsv from M6 part 1, actr.tsv from part 3): those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
+energy.tsv and circadian.tsv from M6 part 1, actr.tsv from part 3, environment.tsv and signal_tick.tsv from part
+4): those rows are downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py
 builder under `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
 function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
 reference by the same rule, in its own section. The other rows fall in three parts (`part_of`), each reported apart:
@@ -582,7 +583,7 @@ ROW_FNS = {"f32::exp": ("expf", 1), "f32::ln": ("logf", 1), "f32::powf": ("powf"
 # builder that writes them. module_check measures each by rerunning that builder under as_2_1_0('release').
 MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows", "affective.tsv": "affective_rows",
                  "proximity.tsv": "proximity_rows", "energy.tsv": "energy_rows", "circadian.tsv": "circadian_rows",
-                 "actr.tsv": "actr_rows"}
+                 "actr.tsv": "actr_rows", "environment.tsv": "environment_rows", "signal_tick.tsv": "signal_tick_rows"}
 
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"

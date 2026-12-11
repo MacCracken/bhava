@@ -168,6 +168,9 @@ modules = [
     "src/salience.cyr",
     "src/actr.cyr",
     "src/preference.cyr",
+    "src/active_hours.cyr",
+    "src/environment_shared.cyr",
+    "src/environment.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]
