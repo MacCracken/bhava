@@ -11286,6 +11286,114 @@ def physiology_rows():
     return m
 
 
+# ── microbiology, the bridge to jivanu (M10 part 5) ──
+
+def micro_mood(x, ks, signs):
+    """A mood of six binary32 coefficients times x held to [0, 1] (a NaN is 0), each product clamped to its sign's
+    side: `sickness_mood` (microbiology.rs:71) and `recovery_mood_boost` (:122)."""
+    R = T32.rnd
+    v = rclamp_or(x, 0.0, 1.0, 0.0)
+    out = []
+    for k, s in zip(ks, signs):
+        if k is None:
+            out.append(0.0)
+        elif s < 0:
+            out.append(rclamp(R(-v * lit32(k)), -1.0, 0.0))
+        else:
+            out.append(rclamp(R(v * lit32(k)), 0.0, 1.0))
+    return out
+
+
+def micro_positive(x):
+    return math.isfinite(x) and x > 0.0
+
+
+def micro_cardinal(t, lo, opt, hi):
+    """jivanu 1.1.0's `cardinal_temperature` (its growth.rs:380): None where it refuses."""
+    if not all(math.isfinite(x) for x in (t, lo, opt, hi)) or lo >= opt or opt >= hi:
+        return None
+    if t <= lo or t >= hi:
+        return 0.0
+    num = (t - hi) * ((t - lo) * (t - lo))
+    den = (opt - lo) * ((opt - lo) * (t - opt) - (opt - hi) * (opt + lo - 2.0 * t))
+    return rclamp(num / den, 0.0, 1.0)
+
+
+def micro_emax(c, e_max, ec50, n):
+    """jivanu 1.1.0's `emax_model` (its metabolism.rs:576): E_max / (1 + (EC50 / C)^n), 0 for no concentration; None
+    where it refuses."""
+    if not (math.isfinite(c) and c >= 0.0) or not all(micro_positive(x) for x in (e_max, ec50, n)):
+        return None
+    return e_max * (0.0 if c <= 0.0 else 1.0 / (1.0 + T64.pow(ec50 / c, n)))
+
+
+def microbiology_rows():
+    """tests/golden/microbiology.tsv: the bridge on jivanu 2.0.3, over numbers of every kind. Class C (correctly rounded
+    exp and pow, 0 ulp): contagion avoidance, the drug's effect and sedation. Class B: the rest; the moods, severity,
+    drain and efficiency are binary32 throughout."""
+    m = g.Module("microbiology")
+    rng = Rng(SEED + 5400)
+    R, L = T32.rnd, lit32
+    xs = list(T32.specials()) + edge32("1.0", "0.5", "0.1") + [R(rng.uniform(-0.3, 1.3)) for _ in range(300)]
+    ds = list(T64.specials()) + [0.2, 1.5, 3.0, 5.0, 37.0, 1e-300, 1e300, 2.0 / 3.0, 0.8, -1.0]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def vd(v):
+        return [T64.tok(x) for x in v]
+
+    def num(lo, hi, p=0.08):
+        return rng.pick(ds) if rng.unit() < p else rng.uniform(lo, hi)
+    sick = (("0.6", -1), ("0.4", -1), ("0.3", -1), ("0.5", -1), ("0.5", -1), ("0.5", 1))
+    well = (("0.4", 1), ("0.2", 1), ("0.2", 1), ("0.3", 1), ("0.3", 1), (None, 1))
+    for x in xs:
+        m.row("sickness_mood", "B", vt([x]), vt(micro_mood(x, *zip(*sick))))
+        m.row("recovery_mood_boost", "B", vt([x]), vt(micro_mood(x, *zip(*well))))
+        i = rclamp_or(x, 0.0, 1.0, 0.0)
+        m.row("immune_energy_drain", "B", vt([x]), vt([R(1.0 + R(i * 2.0))]))
+        m.row("metabolic_efficiency", "B", vt([x]), vt([R(0.5 + R(i * 0.5))]))
+        y = xs[rng.int(0, len(xs) - 1)]
+        e = rclamp_or(y, 0.0, 1.0, 0.0)
+        m.row("sickness_severity", "B", vt([y, x]), vt([rclamp(R(R(e * L("0.3")) + R(i * L("0.7"))), 0.0, 1.0)]))
+    pairs = [(b, 0.2) for b in ds] + [(0.6, gm) for gm in ds] + [(1e308, 1e-308), (1e-300, 1e300), (0.2, 0.2)]
+    for b, gm in pairs + [(num(0.0, 3.0), num(0.01, 1.0)) for _ in range(400)]:
+        r0 = b / gm if micro_positive(b) and micro_positive(gm) else 1.0
+        p = 1.0 - T64.exp(-0.3 * (r0 - 1.0))
+        m.row("contagion_avoidance", "C", vd([b, gm]), vt([rclamp(R(p), 0.0, 1.0)]))
+    for cov, r0 in [(c, r) for c in ds[:20] for r in (3.0, 2.0, 0.8)] + [(0.5, r) for r in ds] + [
+            (num(-0.2, 1.4), num(0.5, 6.0)) for _ in range(400)]:
+        if not micro_positive(r0):
+            out = 0.0
+        elif 1.0 - 1.0 / r0 <= 0.0:
+            out = L("0.3")
+        else:
+            ratio = rclamp_or(cov / (1.0 - 1.0 / r0), 0.0, 2.0, 1.0)
+            out = rclamp_or(R((ratio - 1.0) * 0.3), L("-0.3"), L("0.3"), 0.0)
+        m.row("herd_safety", "B", vd([cov, r0]), vt([out]))
+    temps = [(t, 15.0, 37.0, 45.0) for t in ds + [15.0, 45.0, 37.0, 20.0, 50.0, 25.0, 44.999999, 15.000001]]
+    temps += [(37.0, 45.0, 37.0, 15.0), (37.0, 15.0, 15.0, 45.0), (37.0, 15.0, 45.0, 45.0), (37.0, NAN, 37.0, 45.0)]
+    temps += [(num(-10, 60), num(-10, 20), num(15, 40), num(35, 70)) for _ in range(500)]
+    temps += [(rng.uniform(1e300, 1e308) * rng.pick([1, -1]), -1e308, 0.0, 1e308) for _ in range(20)]
+    for t in temps:
+        gr = micro_cardinal(*t)
+        out = 0.5 if gr is None or gr != gr else R(1.0 - rclamp(gr, 0.0, 1.0))
+        m.row("temperature_stress", "B", vd(t), vt([out]))
+    for _ in range(600):
+        args = [num(0.0, 20.0), num(0.1, 2.0), num(0.5, 10.0), num(0.2, 4.0)]
+        e = micro_emax(*args)
+        m.row("drug_cognitive_effect", "C", vd(args), vt([0.0 if e is None else rclamp_or(R(e), 0.0, 1.0, 0.0)]))
+    for c, ec50 in [(c, 5.0) for c in ds] + [(5.0, x) for x in ds] + [(num(-1.0, 60.0), num(-0.5, 10.0))
+                                                                    for _ in range(500)]:
+        if ec50 != ec50 or ec50 <= 0.0:
+            out = 0.0
+        else:
+            ratio = rclamp_or(c / ec50, 0.0, 10.0, 0.0)
+            out = rclamp(R(1.0 - T64.exp(-0.3 * (ratio - 0.5))), 0.0, 1.0)
+        m.row("drug_sedation", "C", vd([c, ec50]), vt([out]))
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11699,7 +11807,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows),
            ("compat", compat_rows), ("psychology", psychology_rows),
            ("sociology", sociology_rows),
-           ("physiology", physiology_rows)]
+           ("physiology", physiology_rows),
+           ("microbiology", microbiology_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

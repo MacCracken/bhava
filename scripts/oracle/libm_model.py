@@ -109,7 +109,7 @@ so many ulps on the ordered-integer line, where +0 and -0 are one point. A class
 these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
 rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5;
 energy.tsv and circadian.tsv from M6 part 1, actr.tsv from part 3, environment.tsv and signal_tick.tsv from part
-4, intuition.tsv from M7 part 2, physiology.tsv from M10 part 4) or a bridge's in OTHER_LIBM (psychology.tsv from M10 part 2, sociology.tsv from
+4, intuition.tsv from M7 part 2, physiology.tsv from M10 part 4, microbiology.tsv from part 5) or a bridge's in OTHER_LIBM (psychology.tsv from M10 part 2, sociology.tsv from
 part 3), whose transcendentals never were glibc's: the report counts those rows and measures none. The module's are
 downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py builder under
 `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
@@ -586,7 +586,8 @@ ROW_FNS = {"f32::exp": ("expf", 1), "f32::ln": ("logf", 1), "f32::powf": ("powf"
 MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows", "affective.tsv": "affective_rows",
                  "proximity.tsv": "proximity_rows", "energy.tsv": "energy_rows", "circadian.tsv": "circadian_rows",
                  "actr.tsv": "actr_rows", "environment.tsv": "environment_rows", "signal_tick.tsv": "signal_tick_rows",
-                 "intuition.tsv": "intuition_rows", "physiology.tsv": "physiology_rows"}
+                 "intuition.tsv": "intuition_rows", "physiology.tsv": "physiology_rows",
+                 "microbiology.tsv": "microbiology_rows"}
 
 # The golden files of the bridges whose class-C rows glibc never had a part in: 2.1.0 took those transcendentals from the
 # sibling it called, which took them from a library this model does not have (ADR 010, Context). Their class-C rows are

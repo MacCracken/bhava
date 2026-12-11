@@ -1,0 +1,278 @@
+# bhava — src/microbiology.cyr, the bridge to jivanu 2.0.3: Rust 2.1.0's microbiology tests, ported (M10 part 5). Every
+# formula's rows are tests/golden/microbiology.tsv's, which tests/parity_bridges.tcyr replays
+# Stdlib auto-included via cyrius.cyml; jivanu is the optional dependency of the feature `microbiology`
+
+include "lib/jivanu.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/microbiology.cyr"
+
+# f32::EPSILON, 2^-23, which 2.1.0's tests compare within.
+var _mb_eps: f32 = 0.00000011920929;
+
+# About 10^200, a concentration and an EC50 whose squares overflow, made by multiplying (the pin has no exponent
+# literal).
+fn _mb_huge(): f64 {
+    var x: f64 = 1.0;
+    var k = 0;
+    while (k < 200) {
+        x = x * 10.0;
+        k = k + 1;
+    }
+    return x;
+}
+
+# 1 when x and y are less than `within` apart.
+fn _mb_near(x: f32, y: f32, within: f32): i64 {
+    var d: f32 = x - y;
+    var a: f32 = _bhv_abs(d);
+    return a < within;
+}
+
+# rust src/microbiology.rs: healthy_no_sickness, sick_depressed_mood, severity_zero_when_healthy
+# rust src/microbiology.rs: severity_infected_worse_than_exposed, doc sickness_mood, doc sickness_severity
+fn infection(): i64 {
+    test_group("microbiology: infection");
+    var zero: f32 = f32_from(0.0);
+    var m: BhvMoodVector;
+    bhv_sickness_mood(&m, 0.0);
+    assert_eq((m.frustration < f32_from(0.01)) + _mb_near(m.joy, 0.0, 0.01), 2, "healthy: no sickness");
+    bhv_sickness_mood(&m, 0.6);
+    var low = (m.joy < zero) + (m.trust < zero) + (m.interest < zero);
+    assert_eq(low + (m.frustration > f32_from(0.2)), 4, "sick: joyless, withdrawn, irritable");
+    bhv_sickness_mood(&m, 0.5);
+    assert_eq((m.frustration > f32_from(0.2)) + (m.joy < zero), 2, "sickness_mood's example");
+    var none: f32 = bhv_sickness_severity(0.0, 0.0);
+    var exposed: f32 = bhv_sickness_severity(0.5, 0.0);
+    var infected: f32 = bhv_sickness_severity(0.0, 0.5);
+    var both: f32 = bhv_sickness_severity(0.1, 0.3);
+    assert_eq(_mb_near(none, 0.0, 0.01) + (infected > exposed) + (both > f32_from(0.2)), 3, "the infected count more");
+    return 0;
+}
+
+# rust src/microbiology.rs: recovery_boosts_joy, immune_drain_at_rest, immune_drain_increases
+# rust src/microbiology.rs: doc recovery_mood_boost, doc immune_energy_drain
+fn recovery(): i64 {
+    test_group("microbiology: recovery");
+    var early: BhvMoodVector;
+    var late: BhvMoodVector;
+    bhv_recovery_mood_boost(&early, 0.1);
+    bhv_recovery_mood_boost(&late, 0.9);
+    assert_eq((late.joy > early.joy) + (late.trust > early.trust), 2, "getting well lifts the mood");
+    bhv_recovery_mood_boost(&late, 0.8);
+    assert_eq(late.joy > early.joy, 1, "recovery_mood_boost's example");
+    var rest: f32 = bhv_immune_energy_drain(0.0);
+    var half: f32 = bhv_immune_energy_drain(0.5);
+    var all: f32 = bhv_immune_energy_drain(1.0);
+    assert_eq(_mb_near(rest, 1.0, 0.01) + (half > f32_from(1.5)) + (all > f32_from(2.5)), 3, "fighting costs energy");
+    return 0;
+}
+
+# rust src/microbiology.rs: low_r0_low_avoidance, high_r0_high_avoidance, high_coverage_more_safety
+# rust src/microbiology.rs: herd_safety_documented_range, doc contagion_avoidance, doc herd_safety
+fn epidemiology(): i64 {
+    test_group("microbiology: epidemiology");
+    var low: f32 = bhv_contagion_avoidance(0.5, 0.3);
+    var high: f32 = bhv_contagion_avoidance(5.0, 0.2);
+    var mild: f32 = bhv_contagion_avoidance(1.5, 0.2);
+    var severe: f32 = bhv_contagion_avoidance(5.0, 0.2);
+    var apart = (low < f32_from(0.3)) + (high > f32_from(0.3)) + (severe > mild);
+    assert_eq(apart, 3, "the more contagious, the more apart");
+    var few: f32 = bhv_herd_safety(0.2, 3.0);
+    var many: f32 = bhv_herd_safety(0.8, 3.0);
+    assert_eq(many > few, 1, "coverage is safety");
+    var cov: f64[6];
+    cov[0] = 0.0;
+    cov[1] = 0.3;
+    cov[2] = 0.67;
+    cov[3] = 1.0;
+    cov[4] = 5.0;
+    cov[5] = BHV64_CORE_INFINITY;
+    var inside = 0;
+    var k = 0;
+    while (k < 6) {
+        var v: f32 = bhv_herd_safety(cov[k], 3.0);
+        if (v >= f32_from(-0.3) && v <= f32_from(0.3)) { inside = inside + 1; }
+        k = k + 1;
+    }
+    assert_eq(inside, 6, "within [-0.3, 0.3] at every coverage");
+    var none: f32 = bhv_herd_safety(0.0, 3.0);
+    var twice: f32 = bhv_herd_safety(1.0, 2.0);
+    var at: f32 = bhv_herd_safety(0.5, 2.0);
+    var safe: f32 = bhv_herd_safety(0.0, 0.8);
+    var exact = _mb_near(none, -0.3, 0.000001) + _mb_near(twice, 0.3, 0.000001) + _mb_near(at, 0.0, 0.000001);
+    assert_eq(exact + _mb_near(safe, 0.3, 0.000001), 4, "-0.3 with none, 0 at the threshold, 0.3 at twice it");
+    var third: f32 = bhv_herd_safety(2.0 / 3.0, 3.0);
+    assert_eq(_mb_near(third, 0.0, 0.001), 1, "herd_safety's example");
+    var bad: f64[4];
+    bad[0] = 0.0;
+    bad[1] = -2.0;
+    bad[2] = _bhv64_nan();
+    bad[3] = BHV64_CORE_INFINITY;
+    var zeros = 0;
+    k = 0;
+    while (k < 4) {
+        var b: f32 = bhv_herd_safety(0.9, bad[k]);
+        zeros = zeros + _mb_near(b, 0.0, _mb_eps);
+        k = k + 1;
+    }
+    var nan: f32 = bhv_herd_safety(_bhv64_nan(), 3.0);
+    var minus: f32 = bhv_herd_safety(0.5, -1.0);
+    assert_eq(zeros + _mb_near(nan, 0.0, _mb_eps) + _mb_near(minus, 0.0, _mb_eps), 6, "an R0 refused, or a NaN, is 0");
+    return 0;
+}
+
+# rust src/microbiology.rs: optimal_growth_high_efficiency, stressed_growth_low_efficiency
+# rust src/microbiology.rs: optimal_temperature_low_stress, extreme_temperature_high_stress
+# rust src/microbiology.rs: temperature_stress_error_fallback, doc metabolic_efficiency, doc temperature_stress
+fn metabolism(): i64 {
+    test_group("microbiology: metabolism");
+    var best: f32 = bhv_metabolic_efficiency(1.0);
+    var worst: f32 = bhv_metabolic_efficiency(0.0);
+    var some: f32 = bhv_metabolic_efficiency(0.2);
+    assert_eq((best > f32_from(0.9)) + (worst < f32_from(0.6)) + (best > some), 3, "growth is energy");
+    var optimal: f32 = bhv_temperature_stress(37.0, 15.0, 37.0, 45.0);
+    var cold: f32 = bhv_temperature_stress(18.0, 15.0, 37.0, 45.0);
+    var cool: f32 = bhv_temperature_stress(20.0, 15.0, 37.0, 45.0);
+    assert_eq((optimal < f32_from(0.1)) + (cold > f32_from(0.5)) + (cool > optimal), 3, "far from the optimum hurts");
+    var backwards: f32 = bhv_temperature_stress(37.0, 45.0, 37.0, 15.0);
+    var nan: f32 = bhv_temperature_stress(_bhv64_nan(), 15.0, 37.0, 45.0);
+    var hot: f32 = bhv_temperature_stress(50.0, 15.0, 37.0, 45.0);
+    var fell = _mb_near(backwards, 0.5, _mb_eps) + _mb_near(nan, 0.5, _mb_eps);
+    assert_eq(fell + _mb_near(hot, 1.0, _mb_eps), 3, "refused: 0.5; past the range: 1");
+    return 0;
+}
+
+# rust src/microbiology.rs: sub_therapeutic_low_effect, therapeutic_moderate_effect, low_concentration_low_sedation
+# rust src/microbiology.rs: high_concentration_high_sedation, zero_ec50_no_sedation, drug_nan_safe
+# rust src/microbiology.rs: doc drug_cognitive_effect, doc drug_sedation
+fn pharmacology(): i64 {
+    test_group("microbiology: pharmacology");
+    var sub: f32 = bhv_drug_cognitive_effect(0.5, 1.0, 5.0, 1.0);
+    var ther: f32 = bhv_drug_cognitive_effect(5.0, 1.0, 5.0, 1.0);
+    var curve = (sub < f32_from(0.2)) + (ther > f32_from(0.3)) + (ther < f32_from(0.7)) + (ther > sub);
+    assert_eq(curve, 4, "the Emax curve");
+    var low: f32 = bhv_drug_sedation(1.0, 5.0);
+    var high: f32 = bhv_drug_sedation(15.0, 5.0);
+    var none: f32 = bhv_drug_sedation(5.0, 0.0);
+    var dose = (low < f32_from(0.2)) + (low < f32_from(0.3)) + (high > f32_from(0.5));
+    assert_eq(dose + _mb_near(none, 0.0, 0.01), 4, "a higher dose is drowsier; no ec50, no sedation");
+    var nan: f64 = _bhv64_nan();
+    var a: f32 = bhv_drug_sedation(5.0, nan);
+    var b: f32 = bhv_drug_sedation(nan, 5.0);
+    var big: f64 = _mb_huge();
+    var huge: f32 = bhv_drug_cognitive_effect(big, 1.0, big, 2.0);
+    var c: f32 = bhv_drug_cognitive_effect(5.0, 1.0, nan, 1.0);
+    var ok = _mb_near(a, 0.0, _mb_eps) + _mb_near(b, 0.0, _mb_eps) + _mb_near(c, 0.0, _mb_eps);
+    var held = (_bhv_is_finite(huge) == 1) + (huge >= f32_from(0.0)) + (huge <= f32_from(1.0));
+    assert_eq(ok + held, 6, "NaNs are no drug, and overflowing powers stay in range");
+    return 0;
+}
+
+# rust src/microbiology.rs: bridges_nan_safe
+fn nans(): i64 {
+    test_group("microbiology: NaNs");
+    var x: f32 = _bhv_nan();
+    var m: BhvMoodVector;
+    bhv_sickness_mood(&m, x);
+    var sick = _mb_near(m.joy, 0.0, _mb_eps) + _mb_near(m.frustration, 0.0, _mb_eps);
+    var s: f32 = bhv_sickness_severity(x, x);
+    bhv_recovery_mood_boost(&m, x);
+    var d: f32 = bhv_immune_energy_drain(x);
+    var e: f32 = bhv_metabolic_efficiency(x);
+    var rest = _mb_near(s, 0.0, _mb_eps) + _mb_near(m.joy, 0.0, _mb_eps) + _mb_near(d, 1.0, _mb_eps);
+    assert_eq(sick + rest + _mb_near(e, 0.5, _mb_eps), 6, "a NaN fraction is healthy");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    infection();
+    recovery();
+    epidemiology();
+    metabolism();
+    pharmacology();
+    nans();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

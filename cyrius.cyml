@@ -222,3 +222,8 @@ modules = [
 modules = [
     "src/physiology.cyr",
 ]
+
+[lib.microbiology]
+modules = [
+    "src/microbiology.cyr",
+]

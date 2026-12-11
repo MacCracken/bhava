@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1394 ported, 5 attributed, 0 due in a later part, 88 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1427 ported, 5 attributed, 0 due in a later part, 55 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology, physiology, microbiology.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 194 | 0 |
+| M10 | 282 | 227 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -571,6 +571,39 @@
 | `src/intuition.rs` | `test_non_finite_and_oversized_inputs` | M7 | ported: `tests/intuition.tcyr:347` |
 | `src/intuition.rs` | `test_nan_profile_fields_clamped` | M7 | ported: `tests/intuition.tcyr:348` |
 | `src/intuition.rs` | `test_knowing_layer_serde` | M7 | ported: `tests/intuition.tcyr:189` |
+| `src/microbiology.rs` | `healthy_no_sickness` | M10 | ported: `tests/microbiology.tcyr:107` |
+| `src/microbiology.rs` | `sick_depressed_mood` | M10 | ported: `tests/microbiology.tcyr:107` |
+| `src/microbiology.rs` | `severity_zero_when_healthy` | M10 | ported: `tests/microbiology.tcyr:107` |
+| `src/microbiology.rs` | `severity_infected_worse_than_exposed` | M10 | ported: `tests/microbiology.tcyr:108` |
+| `src/microbiology.rs` | `recovery_boosts_joy` | M10 | ported: `tests/microbiology.tcyr:128` |
+| `src/microbiology.rs` | `immune_drain_at_rest` | M10 | ported: `tests/microbiology.tcyr:128` |
+| `src/microbiology.rs` | `immune_drain_increases` | M10 | ported: `tests/microbiology.tcyr:128` |
+| `src/microbiology.rs` | `low_r0_low_avoidance` | M10 | ported: `tests/microbiology.tcyr:146` |
+| `src/microbiology.rs` | `high_r0_high_avoidance` | M10 | ported: `tests/microbiology.tcyr:146` |
+| `src/microbiology.rs` | `high_coverage_more_safety` | M10 | ported: `tests/microbiology.tcyr:146` |
+| `src/microbiology.rs` | `herd_safety_documented_range` | M10 | ported: `tests/microbiology.tcyr:147` |
+| `src/microbiology.rs` | `optimal_growth_high_efficiency` | M10 | ported: `tests/microbiology.tcyr:200` |
+| `src/microbiology.rs` | `stressed_growth_low_efficiency` | M10 | ported: `tests/microbiology.tcyr:200` |
+| `src/microbiology.rs` | `optimal_temperature_low_stress` | M10 | ported: `tests/microbiology.tcyr:201` |
+| `src/microbiology.rs` | `extreme_temperature_high_stress` | M10 | ported: `tests/microbiology.tcyr:201` |
+| `src/microbiology.rs` | `temperature_stress_error_fallback` | M10 | ported: `tests/microbiology.tcyr:202` |
+| `src/microbiology.rs` | `sub_therapeutic_low_effect` | M10 | ported: `tests/microbiology.tcyr:221` |
+| `src/microbiology.rs` | `therapeutic_moderate_effect` | M10 | ported: `tests/microbiology.tcyr:221` |
+| `src/microbiology.rs` | `low_concentration_low_sedation` | M10 | ported: `tests/microbiology.tcyr:221` |
+| `src/microbiology.rs` | `high_concentration_high_sedation` | M10 | ported: `tests/microbiology.tcyr:222` |
+| `src/microbiology.rs` | `zero_ec50_no_sedation` | M10 | ported: `tests/microbiology.tcyr:222` |
+| `src/microbiology.rs` | `drug_nan_safe` | M10 | ported: `tests/microbiology.tcyr:222` |
+| `src/microbiology.rs` | `bridges_nan_safe` | M10 | ported: `tests/microbiology.tcyr:247` |
+| `src/microbiology.rs` | `doc sickness_mood` | M10 | ported: `tests/microbiology.tcyr:108` |
+| `src/microbiology.rs` | `doc sickness_severity` | M10 | ported: `tests/microbiology.tcyr:108` |
+| `src/microbiology.rs` | `doc recovery_mood_boost` | M10 | ported: `tests/microbiology.tcyr:129` |
+| `src/microbiology.rs` | `doc immune_energy_drain` | M10 | ported: `tests/microbiology.tcyr:129` |
+| `src/microbiology.rs` | `doc contagion_avoidance` | M10 | ported: `tests/microbiology.tcyr:147` |
+| `src/microbiology.rs` | `doc herd_safety` | M10 | ported: `tests/microbiology.tcyr:147` |
+| `src/microbiology.rs` | `doc metabolic_efficiency` | M10 | ported: `tests/microbiology.tcyr:202` |
+| `src/microbiology.rs` | `doc temperature_stress` | M10 | ported: `tests/microbiology.tcyr:202` |
+| `src/microbiology.rs` | `doc drug_cognitive_effect` | M10 | ported: `tests/microbiology.tcyr:223` |
+| `src/microbiology.rs` | `doc drug_sedation` | M10 | ported: `tests/microbiology.tcyr:223` |
 | `src/microexpr.rs` | `test_no_leak_when_not_suppressing` | M5 | ported: `tests/microexpr.tcyr:130` |
 | `src/microexpr.rs` | `test_leak_when_suppressing` | M5 | ported: `tests/microexpr.tcyr:130` |
 | `src/microexpr.rs` | `test_leak_intensity_bounded` | M5 | ported: `tests/microexpr.tcyr:130` |

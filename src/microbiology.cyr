@@ -1,0 +1,222 @@
+# microbiology.cyr — 2.1.0's microbiology.rs (M10 part 5): the bridge from jivanu 2.0.3's microbes and immunity to
+# bhava's moods, energy and cognition: sickness behaviour, recovery, contagion and herd immunity, a microbe's growth
+# and temperature, and a drug's effect. The f32 tier's module, in [lib.microbiology]: a program includes it after the
+# core and jivanu (D5). scripts/gen_f64.py writes the f64 twin.
+#
+# jivanu is binary64 throughout: what this bridge takes from it is narrowed on the way out, as 2.1.0 does. Where jivanu
+# refuses its arguments, the answer is 2.1.0's fallback, which each function names.
+
+# ── infection ──
+
+# Rust's `sickness_mood(infected_fraction)` (microbiology.rs:71) into *out: sickness behaviour, as the infected
+# fraction rises from 0 to 1: less joy, arousal, dominance, trust and interest, and more frustration; a NaN fraction is
+# healthy. Returns 0.
+fn bhv_sickness_mood(out: *BhvMoodVector, infected_fraction: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("sickness_mood", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var low: f32 = f32_from(-1.0);
+    var i: f32 = _bhv_clamp_or(infected_fraction, zero, one, zero);
+    var ni: f32 = -i;
+    var joy: f32 = ni * f32_from(0.6);
+    var arousal: f32 = ni * f32_from(0.4);
+    var dominance: f32 = ni * f32_from(0.3);
+    var withdrawn: f32 = ni * f32_from(0.5);
+    var frustration: f32 = i * f32_from(0.5);
+    out.joy = _bhv_clamp(joy, low, zero);
+    out.arousal = _bhv_clamp(arousal, low, zero);
+    out.dominance = _bhv_clamp(dominance, low, zero);
+    out.trust = _bhv_clamp(withdrawn, low, zero);
+    out.interest = _bhv_clamp(withdrawn, low, zero);
+    out.frustration = _bhv_clamp(frustration, zero, one);
+    return 0;
+}
+
+# Rust's `sickness_severity(exposed_fraction, infected_fraction)` (microbiology.rs:97): how ill a population is, the
+# infected counting 0.7 and the exposed 0.3, in [0, 1]; a NaN fraction is none. Returns the bits.
+#must_use
+fn bhv_sickness_severity(exposed_fraction: f32, infected_fraction: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("sickness_severity", 17);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var e: f32 = _bhv_clamp_or(exposed_fraction, zero, one, zero);
+    var i: f32 = _bhv_clamp_or(infected_fraction, zero, one, zero);
+    var a: f32 = e * f32_from(0.3);
+    var b: f32 = i * f32_from(0.7);
+    var s: f32 = a + b;
+    var r: f32 = _bhv_clamp(s, zero, one);
+    return r;
+}
+
+# ── recovery ──
+
+# Rust's `recovery_mood_boost(recovered_fraction)` (microbiology.rs:122) into *out: the relief of getting well, more
+# joy, arousal, dominance, trust and interest as the recovered fraction rises; a NaN fraction is none. Returns 0.
+fn bhv_recovery_mood_boost(out: *BhvMoodVector, recovered_fraction: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("recovery_mood_boost", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var r: f32 = _bhv_clamp_or(recovered_fraction, zero, one, zero);
+    var joy: f32 = r * f32_from(0.4);
+    var lift: f32 = r * f32_from(0.2);
+    var warmth: f32 = r * f32_from(0.3);
+    out.joy = _bhv_clamp(joy, zero, one);
+    out.arousal = _bhv_clamp(lift, zero, one);
+    out.dominance = _bhv_clamp(lift, zero, one);
+    out.trust = _bhv_clamp(warmth, zero, one);
+    out.interest = _bhv_clamp(warmth, zero, one);
+    out.frustration = zero;
+    return 0;
+}
+
+# Rust's `immune_energy_drain(infected_fraction)` (microbiology.rs:148): how much faster energy drains while the body
+# fights an infection, from 1 healthy to 3 fully infected; a NaN fraction is healthy. Returns the bits.
+#must_use
+fn bhv_immune_energy_drain(infected_fraction: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("immune_energy_drain", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var i: f32 = _bhv_clamp_or(infected_fraction, zero, one, zero);
+    var d: f32 = i * f32_from(2.0);
+    var r: f32 = one + d;
+    return r;
+}
+
+# ── epidemiology ──
+
+# Rust's `contagion_avoidance(beta, gamma)` (microbiology.rs:171): the urge to keep away from others, 1 − e^(−0.3·(R₀ −
+# 1)) in [0, 1], R₀ = β / γ by jivanu: none at R₀ 1, about 0.45 at 3, 0.93 at 10. An R₀ of 1 where jivanu refuses a
+# beta or gamma that is not positive and finite. Returns the bits.
+#must_use
+fn bhv_contagion_avoidance(beta: f64, gamma: f64): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("contagion_avoidance", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t, v = jvn_r_naught(beta, gamma);
+    var r0: f64 = _bhv64_ok_or(t, v, 1.0);
+    var d: f64 = r0 - 1.0;
+    var k: f64 = -0.3;
+    var a: f64 = k * d;
+    var e: f64 = _bhv64_cr_exp(a);
+    var p: f64 = 1.0 - e;
+    var n: f32 = _bhv_narrow(p);
+    var r: f32 = _bhv_clamp(n, f32_from(0.0), f32_from(1.0));
+    return r;
+}
+
+# Rust's `herd_safety(vaccination_coverage, r0)` (microbiology.rs:200): how safe a coverage feels against jivanu's herd
+# immunity threshold H = 1 − 1/R₀, (coverage / H − 1) · 0.3 in [−0.3, 0.3]: 0 at the threshold, −0.3 with none, 0.3 at
+# twice it; 0.3 for an R₀ of 1 or less, where nothing spreads. 0.0 for an R₀ jivanu refuses (not positive and finite)
+# and for a NaN coverage. Returns the bits.
+#must_use
+fn bhv_herd_safety(vaccination_coverage: f64, r0: f64): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("herd_safety", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var t, v = jvn_herd_immunity_threshold(r0);
+    if (is_ok(t) == 0) { return zero; }
+    var threshold: f64 = _bhv64_ok_or(t, v, 0.0);
+    if (threshold <= 0.0) { return f32_from(0.3); }
+    var q: f64 = vaccination_coverage / threshold;
+    var ratio: f64 = _bhv64_clamp_or(q, 0.0, 2.0, 1.0);
+    var d: f64 = ratio - 1.0;
+    var x: f64 = d * 0.3;
+    var n: f32 = _bhv_narrow(x);
+    var r: f32 = _bhv_clamp_or(n, f32_from(-0.3), f32_from(0.3), zero);
+    return r;
+}
+
+# ── metabolism ──
+
+# Rust's `metabolic_efficiency(growth_rate_fraction)` (microbiology.rs:233): the energy a gut flora growing at that
+# fraction of its best makes available, 0.5 to 1; a NaN fraction is 0.5. Returns the bits.
+#must_use
+fn bhv_metabolic_efficiency(growth_rate_fraction: f32): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("metabolic_efficiency", 20);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var g: f32 = _bhv_clamp_or(growth_rate_fraction, zero, f32_from(1.0), zero);
+    var d: f32 = g * half;
+    var r: f32 = half + d;
+    return r;
+}
+
+# Rust's `temperature_stress(temp_c, t_min, t_opt, t_max)` (microbiology.rs:259): the discomfort of a temperature, 1
+# less jivanu's cardinal growth modifier (Rosso): 0 at the optimum, 1 at or past either end. 0.5 where jivanu refuses
+# (a temperature that is not finite, or ends not in order t_min < t_opt < t_max) or gives a NaN. Returns the bits.
+#must_use
+fn bhv_temperature_stress(temp_c: f64, t_min: f64, t_opt: f64, t_max: f64): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("temperature_stress", 18);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var fallback: f32 = f32_from(0.5);
+    var t, v = jvn_cardinal_temperature(temp_c, t_min, t_opt, t_max);
+    if (is_ok(t) == 0) { return fallback; }
+    var g: f64 = _bhv64_ok_or(t, v, 0.0);
+    if (_bhv64_is_nan(g) == 1) { return fallback; }
+    var c: f64 = _bhv64_clamp(g, 0.0, 1.0);
+    var s: f64 = 1.0 - c;
+    var r: f32 = _bhv_narrow(s);
+    return r;
+}
+
+# ── pharmacology ──
+
+# Rust's `drug_cognitive_effect(concentration, e_max, ec50, hill_n)` (microbiology.rs:287): a drug's effect on thought
+# by jivanu's Emax model, E_max / (1 + (EC50 / C)^n), held to [0, 1]. 0.0 where jivanu refuses (a concentration that is
+# negative or not finite, or an e_max, ec50 or hill_n that is not positive and finite). Returns the bits.
+#must_use
+fn bhv_drug_cognitive_effect(concentration: f64, e_max: f64, ec50: f64, hill_n: f64): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("drug_cognitive_effect", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t, v = jvn_emax_model(concentration, e_max, ec50, hill_n);
+    var e: f64 = _bhv64_ok_or(t, v, 0.0);
+    var n: f32 = _bhv_narrow(e);
+    var zero: f32 = f32_from(0.0);
+    var r: f32 = _bhv_clamp_or(n, zero, f32_from(1.0), zero);
+    return r;
+}
+
+# Rust's `drug_sedation(concentration, ec50)` (microbiology.rs:307): the drowsiness of a concentration ec50 times over,
+# 1 − e^(−0.3·(ratio − 0.5)), the ratio held to [0, 10], in [0, 1]: about 0.14 at 1 and 0.53 at 3. 0.0 for an ec50
+# that is not positive and for a NaN concentration. Returns the bits.
+#must_use
+fn bhv_drug_sedation(concentration: f64, ec50: f64): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("drug_sedation", 13);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var zero: f32 = f32_from(0.0);
+    if (_bhv64_is_nan(ec50) == 1 || ec50 <= 0.0) { return zero; }
+    var q: f64 = concentration / ec50;
+    var ratio: f64 = _bhv64_clamp_or(q, 0.0, 10.0, 0.0);
+    var d: f64 = ratio - 0.5;
+    var k: f64 = -0.3;
+    var a: f64 = k * d;
+    var e: f64 = _bhv64_cr_exp(a);
+    var s: f64 = 1.0 - e;
+    var n: f32 = _bhv_narrow(s);
+    var r: f32 = _bhv_clamp(n, zero, f32_from(1.0));
+    return r;
+}

@@ -6,6 +6,7 @@ include "lib/jantu.cyr"
 include "lib/bodh.cyr"
 include "lib/sangha.cyr"
 include "lib/sharira.cyr"
+include "lib/jivanu.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -89,6 +90,7 @@ include "src/psychology.cyr"
 include "src/sociology_shared.cyr"
 include "src/sociology.cyr"
 include "src/physiology.cyr"
+include "src/microbiology.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -419,6 +421,36 @@ fn fb_physiology(): i64 {
     return 0;
 }
 
+# The bridge to jivanu on numbers of any bits: every result is a number in its range.
+fn fb_microbiology(): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var low: f32 = f32_from(-1.0);
+    var x: f32 = fb_float();
+    var m: BhvMoodVector;
+    bhv_sickness_mood(&m, x);
+    fb_within(&m, 6, low, one, "a sickness's mood");
+    bhv_recovery_mood_boost(&m, x);
+    fb_within(&m, 6, low, one, "a recovery's mood");
+    var r: f32 = bhv_sickness_severity(x, fb_float());
+    fb_one(r, zero, one, "a severity");
+    r = bhv_immune_energy_drain(x);
+    fb_one(r, one, f32_from(3.0), "an immune drain");
+    r = bhv_metabolic_efficiency(x);
+    fb_one(r, f32_from(0.5), one, "an efficiency");
+    r = bhv_contagion_avoidance(fb_wide(), fb_wide());
+    fb_one(r, zero, one, "an avoidance");
+    r = bhv_herd_safety(fb_wide(), fb_wide());
+    fb_one(r, f32_from(-0.3), f32_from(0.3), "a herd's safety");
+    r = bhv_temperature_stress(fb_wide(), fb_wide(), fb_wide(), fb_wide());
+    fb_one(r, zero, one, "a temperature's stress");
+    r = bhv_drug_cognitive_effect(fb_wide(), fb_wide(), fb_wide(), fb_wide());
+    fb_one(r, zero, one, "a drug's effect");
+    r = bhv_drug_sedation(fb_wide(), fb_wide());
+    fb_one(r, zero, one, "a sedation");
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -470,6 +502,7 @@ fn main(): i64 {
         fb_psychology();
         fb_sociology();
         fb_physiology();
+        fb_microbiology();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

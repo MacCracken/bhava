@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 5, the microbiology bridge** (2026-12-11) — `src/microbiology.cyr`, the bundle
+  `[lib.microbiology]` (`dist/bhava-microbiology.cyr`, feature `microbiology`): 2.1.0's ten functions from jivanu
+  2.0.3's microbes and immunity to bhava's moods, energy and cognition, `bhv_sickness_mood` to `bhv_drug_sedation`,
+  each with 2.1.0's fallback where jivanu refuses. 4,365 rows (321,187 in all); jivanu's own 1,033 recorded rows of
+  the four formulas it is called for agree with the model, and its class-C rows are measured against glibc by
+  `libm_model.py --report` (jivanu 1.1.0 took its `pow` from std). 23 unit tests and 10 doc examples (1,427 ported),
+  and the four bench twins: 45, 86, 199 and 69 ns, against 2.1.0's 2.59, 10.2, 18.3 and 7.55. Its f64 twin compiles in
+  `gen_f64.py --build` and its suite's passes.
 - **port: M10 part 4, the physiology bridge** (2026-12-11) — `src/physiology.cyr`, the bundle `[lib.physiology]`
   (`dist/bhava-physiology.cyr`, feature `physiology`): 2.1.0's eleven functions from sharira 2.1.2's body to bhava's
   moods, stress and energy, `bhv_mood_from_fatigue` to `bhv_arousal_from_heart_rate`. Most of it is bhava's own

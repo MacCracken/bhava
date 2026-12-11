@@ -612,10 +612,13 @@ sharira (P7-02.06's 130.6 ns). The f64 twins, run once on sharira 2.1.2's f64 ti
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `microbiology/sickness_mood` | 2.59 | — | — |
-| `microbiology/contagion_avoidance` | 10.2 | — | — |
-| `microbiology/drug_cognitive_effect` | 18.3 | — | — |
-| `microbiology/temperature_stress` | 7.55 | — | — |
+| `microbiology/sickness_mood` | 2.59 | 45 | — |
+| `microbiology/contagion_avoidance` | 10.2 | 86 | — |
+| `microbiology/drug_cognitive_effect` | 18.3 | 199 | — |
+| `microbiology/temperature_stress` | 7.55 | 69 | — |
+
+*M10 part 5 (2026-12-11), `tests/microbiology.bcyr`, the minimum of five runs, x86_64 ELF. Contagion avoidance is one
+correctly rounded binary64 exp (P7-05.09's 40.7 ns), the drug's effect one correctly rounded pow inside jivanu.*
 
 ## atomic_time (4)
 

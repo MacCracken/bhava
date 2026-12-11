@@ -61,8 +61,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 1: the instinct bridge, `compat` (`[lib.instinct]`), and what every bridge is tested and bundled with | done 2026-12-11 |
 | M10 part 2: the psychology bridge (`psychology_shared.cyr`, `[lib.psychology]`) | done 2026-12-11 |
 | M10 part 3: the sociology bridge (`sociology_shared.cyr`, `[lib.sociology]`) | done 2026-12-11 |
-| M10 part 4: the physiology bridge (`[lib.physiology]`) | done 2026-12-11, uncommitted at this writing |
-| M10 parts 5 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 4: the physiology bridge (`[lib.physiology]`) | done 2026-12-11 |
+| M10 part 5: the microbiology bridge (`[lib.microbiology]`) | done 2026-12-11, uncommitted at this writing |
+| M10 parts 6 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -914,14 +915,20 @@ and bhava answers as 2.1.0 does, and 41, a pair listed twice in `clustering_coef
 listing. sangha's `ln` in 2.1.0 was the libm crate's, so `libm_model.py --report` counts social loafing's class-C rows
 as not measured, as it does psychology's. **Still open for the maintainer:** as at M9.
 
-**M10 part 4 is done (2026-12-11, uncommitted at this writing):** the physiology bridge on sharira 2.1.2, 316,822 rows
+**M10 part 4 is done (2026-12-11):** the physiology bridge on sharira 2.1.2, 316,822 rows
 (physiology 6,434); 1,394 Rust tests ported, 5 attributed, 88 not yet due; 142 of M10's 208 unit tests, 52 of its 74
 doc examples and 12 of its 26 benches. Its exponentials and logarithms are bhava's own, glibc's in 2.1.0, so
 `libm_model.py` measures its class-C rows by rerunning `physiology_rows` under glibc (MODULE_MODELS): 3 of its 3,117
 differ from the reference by 1 ulp (two `stress_from_violation` rows, one `pain_intensity`), class F (1). sharira has
 bhava's two tiers; bhava vendors its f32 bundle alone, so the twin was checked by hand on sharira's
-`dist/sharira-f64.cyr` (ADR 012 Decision 7, as built). **Still open for the maintainer:** as at M9. Next: M10 part 5,
-`microbiology` on jivanu 2.0.3 (23 tests, 10 doc examples, 4 benches).
+`dist/sharira-f64.cyr` (ADR 012 Decision 7, as built). **Still open for the maintainer:** as at M9.
+
+**M10 part 5 is done (2026-12-11, uncommitted at this writing):** the microbiology bridge on jivanu 2.0.3, 321,187
+rows (microbiology 4,365); 1,427 Rust tests ported, 5 attributed, 55 not yet due; 165 of M10's 208 unit tests, 62 of
+its 74 doc examples and 16 of its 26 benches. jivanu 1.1.0, which 2.1.0 built, has the formulas jivanu 2.0.3 ports and
+took its `pow` from std, so `libm_model.py` measures this module under glibc too (MODULE_MODELS). **Still open for the
+maintainer:** as at M9. Next: M10 part 6, `atomic_time` on tanmatra 2.1.0 (21 tests, 4 doc examples, 4 benches; ADR
+009 row 27: the JSON codecs of `TmTimeContext` and `TmSimulationClock`).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
