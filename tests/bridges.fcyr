@@ -1,0 +1,285 @@
+# bhava — fuzz harness of the bridges (M10): what they read of a document, and what they make of a record of a
+# sibling whose numbers are any bits at all, as its public fields allow. The core's readers are tests/bhava.fcyr's
+# Stdlib auto-included via cyrius.cyml; each sibling is the optional dependency of its bridge's feature
+
+include "lib/jantu.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/compat.cyr"
+
+var _fb_state = 0x2545F4914F6CDD1D;
+var _fb_bad = 0;
+var _fb_read = 0;
+var _fb_in: u8[320];
+
+# The next pseudo-random word (xorshift64).
+fn fb_next(): i64 {
+    var x = _fb_state;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    _fb_state = x;
+    return x;
+}
+
+# A pseudo-random integer, 0 to n - 1.
+fn fb_below(n): i64 {
+    return (fb_next() >> 1) % n;
+}
+
+# Counts a broken invariant, the first few by name. Returns 0.
+fn fb_fail(what): i64 {
+    if (_fb_bad < 10) { println(what); }
+    _fb_bad = _fb_bad + 1;
+    return 0;
+}
+
+# A binary32 of any bits, one in two of them near [-2, 2]. Returns the bits.
+fn fb_float(): i64 {  # f32
+    if (fb_below(2) == 0) {
+        var any: f32 = fb_next() & 0xFFFFFFFF;
+        return any;
+    }
+    var n: f32 = _bhv_of_int(fb_below(4001) - 2000);
+    var r: f32 = n / f32_from(1000.0);
+    return r;
+}
+
+# The n floats at p must each be a number from lo to hi.
+fn fb_within(p: *f32, n, lo: f32, hi: f32, what): i64 {
+    var k = 0;
+    while (k < n) {
+        var x: f32 = p[k];
+        var ok = 0;
+        if (x >= lo && x <= hi) { ok = 1; }
+        if (ok == 0) { fb_fail(what); }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# One float within bounds.
+fn fb_one(x: f32, lo: f32, hi: f32, what): i64 {
+    var v: f32[1];
+    v[0] = x;
+    return fb_within(&v, 1, lo, hi, what);
+}
+
+# The instinct bridge on jantu records of any bits: every result is a number in its range.
+fn fb_compat(): i64 {
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var low: f32 = f32_from(-1.0);
+    var m: BhvMoodVector;
+    var x: f32 = fb_float();
+    bhv_mood_from_contagion(&m, fb_below(6), x);
+    fb_within(&m, 6, low, one, "a contagion's mood");
+    bhv_mood_from_territorial(&m, x);
+    fb_within(&m, 6, low, one, "a territory's mood");
+    bhv_mood_from_threat_response(&m, fb_below(6));
+    fb_within(&m, 6, low, one, "a threat's mood");
+    var s: JntSignal;
+    s.modality = 0;
+    s.function = fb_below(10);
+    s.intensity = fb_float();
+    s.honesty = fb_float();
+    bhv_mood_from_signal(&m, &s);
+    fb_within(&m, 6, low, one, "a signal's mood");
+    var st: JntStressState;
+    st.acute = fb_float();
+    st.chronic = fb_float();
+    st.resilience = fb_float();
+    var r: f32 = bhv_load_from_stress(&st);
+    fb_one(r, zero, one, "a load");
+    var h: JntHierarchyPosition;
+    h.value = x;
+    r = bhv_dominance_from_rank(&h);
+    fb_one(r, low, one, "a dominance");
+    r = bhv_trust_from_cohesion(x);
+    fb_one(r, f32_from(-0.5), f32_from(0.5), "a trust");
+    r = bhv_stress_from_landscape(x);
+    fb_one(r, zero, one, "a landscape's stress");
+    r = bhv_alertness_from_activity(x);
+    fb_one(r, zero, one, "an alertness");
+    var sr: JntStimulusResponse;
+    sr.habituation = fb_float();
+    sr.sensitization = fb_float();
+    sr.exposure_count = 1;
+    r = bhv_reactivity_from_habituation(&sr);
+    fb_one(r, zero, f32_from(2.0), "a reactivity");
+    var tr: JntMemoryTrace;
+    var seed: f32[2];
+    tr.memory_type = 0;
+    tr.reinforcement_count = 1;
+    tr.strength = fb_float();
+    tr.valence = fb_float();
+    bhv_actr_seed_from_memory(&seed, &tr);
+    fb_within(&seed, 2, low, one, "a memory's seed");
+    var g: JntBehavioralGenome;
+    var gene: *f32 = &g;
+    var k = 0;
+    while (k < 10) {
+        gene[k] = fb_float();
+        k = k + 1;
+    }
+    var seeds: BhvTraitSeeds;
+    bhv_trait_seeds_from_genome(&seeds, &g);
+    fb_within(&seeds, 7, low, one, "a trait's seed");
+    var buf: u8[256];
+    var p: *JntInstinct = &buf;
+    var n = fb_below(9);
+    k = 0;
+    while (k < n) {
+        var i: JntInstinct;
+        jnt_instinct_new(&i, fb_below(11));
+        i.priority = fb_float();
+        *p = i;
+        p = p + 1;
+        k = k + 1;
+    }
+    r = bhv_instinct_layer_score(&buf, n);
+    fb_one(r, zero, one, "an instinct's score");
+    r = bhv_energy_drain_from_drives(&buf, n);
+    fb_one(r, zero, one, "a drain");
+    if (n > 0) {
+        var by: f32[1];
+        var e = bhv_mood_shift_from_instinct(&buf, &by);
+        if (bhv_emotion_str(e) == 0) { fb_fail("a shift of no emotion"); }
+        fb_within(&by, 1, low, one, "a shift");
+    }
+    return 0;
+}
+
+# The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
+fn fuzz_main(p, n): i64 {
+    var live = _bhv_alloc_live;
+    var s: BhvTraitSeeds;
+    s.warmth = f32_from(0.25);
+    s.directness = f32_from(0.5);
+    var t, v = bhv_trait_seeds_from_json(p, n, &s);
+    if (is_ok(t) == 1) {
+        _fb_read = _fb_read + 1;
+    } elif (v != BHV_ERR_DESERIALIZE) {
+        fb_fail("a reader gave another error");
+    } elif (s.warmth != f32_from(0.25) || s.directness != f32_from(0.5)) {
+        fb_fail("a refused read changed *out");
+    }
+    if (_bhv_alloc_live != live) { fb_fail("a reader kept a block"); }
+    return 0;
+}
+
+# Runs both over 60,000 inputs: a document as it is or edited one to four times, and records of any bits.
+fn main(): i64 {
+    alloc_init();
+    _bhv_alloc_track(1);
+    # The scratch pool's buffers, made now, are no blocks that an input keeps.
+    var pool, slot = _bhv_scratch_take(32768);
+    _bhv_scratch_give(pool, slot);
+    var seed = "{\"warmth\":0.5,\"empathy\":-0.25,\"patience\":0,\"confidence\":1,\"curiosity\":1e-3,\"risk_tolerance\":-1,\"directness\":0.125}";  #skip-lint
+    var row = "[0.5,1,2,3,4,5,6]";
+    var round = 0;
+    while (round < 60000) {
+        var doc = seed;
+        if (fb_below(3) == 0) { doc = row; }
+        var n = strlen(doc);
+        memcpy(&_fb_in, doc, n);
+        var edits = fb_below(5);
+        while (edits > 0) {
+            var at = fb_below(n);
+            var op = fb_below(4);
+            if (op == 0) { store8(&_fb_in + at, fb_below(256)); }
+            if (op == 1) { store8(&_fb_in + at, load8("0123456789,:e-.[]{}\"" + fb_below(20))); }
+            if (op == 2 && n > 1) {
+                memcpy(&_fb_in + at, &_fb_in + at + 1, n - at - 1);
+                n = n - 1;
+            }
+            if (op == 3) { n = at + 1; }
+            edits = edits - 1;
+        }
+        fuzz_main(&_fb_in, n);
+        fb_compat();
+        round = round + 1;
+    }
+    if (_fb_read == 0) { fb_fail("no document was read"); }
+    if (_fb_bad > 0) { return 1; }
+    println("fuzz: ok");
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

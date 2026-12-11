@@ -304,31 +304,45 @@ PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/bhava
 bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
 echo "bhava warning lines (build): $bw"
 [ "$bw" -eq 0 ] || fail "cyrius build ($bw warning lines)"
-skip "cyrius build of the bridge-only bundles and [lib.full] (M10): until then probe P9 (section 5) builds their" \
-    "stand-in"
 # The binary runs (src/main.cyr's smoke line).
 PAT='.' TAILN=1 run ./build/bhava
 grep -q 'bhava ready' "$STEP" || fail "./build/bhava (no 'bhava ready' line)"
 # --check compares every bundle distlib --all writes (the base and each [lib.*] profile) byte for byte; --all would
 # rewrite them and hide a stale one, so the gate verifies and the developer repairs.
 PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
-# [lib.store] (M9) as a consumer takes it: docs/examples/store.cyr on the two shipped bundles and patra, warning-free
-# (the static-data advisory included, plan §1.2 row 14) and run on each target. `cyrius distlib --all` compiles each
-# bundle alone, and refuses this one for the core's names it needs; this build is what proves it.
-for t in ${PROBE_TARGETS//,/ }; do
-    case $t in
-    elf) flag=() how=() ;;
-    aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
-    win) flag=(--win) how=(wine) ;;
-    esac
-    ex=./build/store-example-$t
-    PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features store docs/examples/store.cyr "$ex"
-    bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
-    [ "$bw" -eq 0 ] || fail "cyrius build --features store, $t ($bw warning lines)"
-    PAT='.' TAILN=2 run "${how[@]}" "$ex"
-    [ "$(tr -d '\r' < "$STEP" | grep -E '^(Scorpio is back|no such agent)$' | paste -sd'|')" = \
-        'Scorpio is back|no such agent' ] || fail "docs/examples/store.cyr on $t (not its two lines)"
+# The bundles beside the core's, as a consumer takes them (D5): the core's, the feature's dependency and then bhava's own,
+# warning-free (the static-data advisory included, plan §1.2 row 14) and run on each target. `cyrius distlib --all`
+# compiles each bundle alone, and refuses these for the names of the core's they need; this build is what proves them.
+consumer() { # consumer <feature> <entry> <the lines it prints, joined by |>
+    local t flag how ex bw
+    for t in ${PROBE_TARGETS//,/ }; do
+        case $t in
+        elf) flag=() how=() ;;
+        aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
+        win) flag=(--win) how=(wine) ;;
+        esac
+        ex=./build/consumer-$1-$t
+        PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features "$1" "$2" "$ex"
+        bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+        [ "$bw" -eq 0 ] || fail "cyrius build --features $1, $t ($bw warning lines)"
+        PAT='.' TAILN=2 run "${how[@]}" "$ex"
+        [ "$(tr -d '\r' < "$STEP" | grep -vE '^[0-9a-f]{4}:fixme:' | paste -sd'|')" = "$3" ] ||
+            fail "$2 on $t (it did not print: $3)"
+    done
+}
+# [lib.store] (M9) has an example; each bridge-only bundle (M10) is compiled whole behind a main that only says so.
+consumer store docs/examples/store.cyr 'Scorpio is back|no such agent'
+for f in ${ALL_FEATURES//,/ }; do
+    [ "$f" = store ] && continue
+    if [ ! -f "dist/bhava-$f.cyr" ]; then
+        skip "dist/bhava-$f.cyr (M10): until then probe P9 (section 5) builds its stand-in"
+        continue
+    fi
+    printf '%s\n' 'include "dist/bhava.cyr"' "include \"dist/bhava-$f.cyr\"" 'alloc_init();' \
+        "println(\"bhava-$f ready\");" 'sys_exit_group(0);' > "$OUT/consumer-$f.cyr"
+    consumer "$f" "$OUT/consumer-$f.cyr" "bhava-$f ready"
 done
+skip "cyrius build of [lib.full] (M10's last part): until then probe P9 builds its stand-in"
 skip "the example (rust-old/examples/npc_personality.rs, M11)"
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
@@ -336,8 +350,9 @@ skip "the example (rust-old/examples/npc_personality.rs, M11)"
 nsuites=$(count "$SUITES")
 # Each parity harness (tests/parity*.tcyr) prints one summary line.
 nharness=$(count "$(files tests -name 'parity*.tcyr')")
-# A target's log less the compiler's notes (its unreachable-fn counts differ by target) must equal ELF's.
-gated() { grep -vE '^note:|^warning:lib/' "$1"; }
+# A target's log less the compiler's notes (its unreachable-fn counts differ by target) must equal ELF's. wine's own
+# notes of what it has not implemented (`0024:fixme:file:NtLockFile …`, at patra's first lock) are no output of ours.
+gated() { grep -vE '^note:|^warning:lib/|^[0-9a-f]{4}:fixme:' "$1"; }
 for t in "${TESTS[@]}"; do
     log="$OUT/test${t:-_elf}.log"
     STEP=$log

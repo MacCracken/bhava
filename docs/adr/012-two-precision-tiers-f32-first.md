@@ -249,6 +249,13 @@ and integer constants are shared by both, and so is every file that holds no sin
    second is the f64 tier's one remaining crossing: `bhv64_trait_reliability` either takes bodh's f32 matrix as it is
    or narrows an f64 one. That is settled with the bridges (M10), as is how `gen_f64.py` renames a sibling's f32-tier
    names in a bridge (`jnt_` → `jnt64_`, `shar_` → `shar64_`).
+
+   *As built, M10 part 1 (2026-12-11):* the script reads each sibling's vendored bundle. A name of jantu's or sharira's
+   that one of their tier modules defines takes the 64, and so does a shared one whose f64 twin the bundle defines
+   (`_jnt_clamp`, a float constant); a precision-free one (an enum member) stays; any other is refused. The bundle's own
+   file marks (`# --- instinct.cyr ---`) say which is which. Checked by compiling `compat.cyr`'s generated twin and its
+   suite's on jantu's unreleased f64 sources, warning-free, all 51 checks passing. What a twin's suite includes for a
+   tiered sibling is M12's, with the f64 bridge bundles; jantu's f64 tier must be released first.
 8. **Bundles** (D5). 3.0.0's `[lib]`, the bridge-only bundles, `[lib.store]` and `[lib.full]` are the f32 tier. 3.1.0
    adds `[lib.f64]`, the f64 bridge-only bundles and `[lib.dual]`, which links both tiers in one program (plan §4.2;
    §7, M12).

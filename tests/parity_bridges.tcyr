@@ -1,0 +1,354 @@
+# parity_bridges.tcyr — replays the golden rows of the bridges (tests/golden/compat.tsv; M10) against the port, with the
+# siblings' bundles they call. The core's rows are tests/parity.tcyr's; tests/parity_core.cyr, which both include, says
+# what a row is and when a run fails. It is not transformed: scripts/gen_f64.py leaves the harnesses alone.
+
+include "tests/ulp.cyr"
+include "lib/jantu.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/compat.cyr"
+include "tests/parity_core.cyr"
+
+alloc_init();
+
+# The Rust variant name of an error code (src/error.cyr).
+#must_use
+fn _par_error_name(code): i64 {
+    return bhv_error_name(code);
+}
+
+var _pb_hdr[3];
+var _pb_buf: u8[16384];
+
+# An empty builder of 16 KiB for a row's text.
+fn _pb_text(): i64 {
+    return bhv_sb_on(&_pb_hdr, &_pb_buf, 16384);
+}
+
+# The text in sb, whose whole length is w, as the row's output. 1, or -1 for one that did not fit.
+fn _pb_got_text(sb, w): i64 {
+    if (w != bhv_sb_len(sb)) { return 0 - 1; }
+    _par_got_text(load64(sb), bhv_sb_len(sb));
+    return 1;
+}
+
+# The n floats at p as outputs. 1.
+fn _pb_got(p: *f32, n): i64 {
+    var k = 0;
+    while (k < n) {
+        var x: f32 = p[k];
+        _par_got_g(x);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# One float as the output. 1.
+fn _pb_got_one(x: f32): i64 {
+    _par_got_g(x);
+    return 1;
+}
+
+# The n floats from input k on, into p. Returns 0.
+fn _pb_in(k, p: *f32, n): i64 {
+    var j = 0;
+    while (j < n) {
+        var x: f32 = _par_in(k + j);
+        p[j] = x;
+        j = j + 1;
+    }
+    return 0;
+}
+
+# ── compat (the instinct bridge, M10 part 1) ──
+
+var _pb_instincts: u8[1024];
+
+# The row's instincts, a type and a priority each, at _pb_instincts: how many, or -1 for more than fit.
+fn _pb_instincts_in(): i64 {
+    var n = _par_in_n / 2;
+    if (n * sizeof(JntInstinct) > 1024) { return 0 - 1; }
+    var p: *JntInstinct = &_pb_instincts;
+    var k = 0;
+    while (k < n) {
+        var i: JntInstinct;
+        var x: f32 = _par_in(2 * k + 1);
+        jnt_instinct_new(&i, _par_in(2 * k));
+        i.priority = x;
+        *p = i;
+        p = p + 1;
+        k = k + 1;
+    }
+    return n;
+}
+
+# The rows of `compat` that take only floats, the first x. 1, or 0 for another function.
+fn _pb_compat_floats(fp, fl): i64 {
+    var v: f32[7];
+    _pb_in(0, &v, 1);
+    var x: f32 = v[0];
+    var r: f32 = f32_from(0.0);
+    if (_par_eq(fp, fl, "load_from_stress") == 1) {
+        _pb_in(0, &v, 3);
+        var s: JntStressState;
+        s.acute = v[0];
+        s.chronic = v[1];
+        s.resilience = v[2];
+        r = bhv_load_from_stress(&s);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "dominance_from_rank") == 1) {
+        var h: JntHierarchyPosition;
+        h.value = x;
+        r = bhv_dominance_from_rank(&h);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "trust_from_cohesion") == 1) {
+        r = bhv_trust_from_cohesion(x);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "stress_from_landscape") == 1) {
+        r = bhv_stress_from_landscape(x);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "alertness_from_activity") == 1) {
+        r = bhv_alertness_from_activity(x);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "reactivity_from_habituation") == 1) {
+        _pb_in(0, &v, 2);
+        var sr: JntStimulusResponse;
+        jnt_stimulus_response_new(&sr);
+        sr.habituation = v[0];
+        sr.sensitization = v[1];
+        r = bhv_reactivity_from_habituation(&sr);
+        return _pb_got_one(r);
+    }
+    if (_par_eq(fp, fl, "actr_seed_from_memory") == 1) {
+        _pb_in(0, &v, 2);
+        var tr: JntMemoryTrace;
+        jnt_memory_trace_new(&tr, JNT_MEMORY_TYPE_THREAT, r, r);
+        tr.valence = v[0];
+        tr.strength = v[1];
+        var seed: f32[2];
+        bhv_actr_seed_from_memory(&seed, &tr);
+        return _pb_got(&seed, 2);
+    }
+    if (_par_eq(fp, fl, "trait_seeds_from_genome") == 1) {
+        _pb_in(0, &v, 5);
+        var g: JntBehavioralGenome;
+        jnt_behavioral_genome_default_genome(&g);
+        var gene: *JntHeritableTrait = &g;
+        var k = 0;
+        while (k < 5) {
+            gene.genotype = v[k];
+            gene = gene + 1;
+            k = k + 1;
+        }
+        var seeds: BhvTraitSeeds;
+        bhv_trait_seeds_from_genome(&seeds, &g);
+        return _pb_got(&seeds, 7);
+    }
+    return 0;
+}
+
+# The rows of `compat` that make a mood. 1, or 0 for another function.
+fn _pb_compat_mood(fp, fl): i64 {
+    var m: BhvMoodVector;
+    var kind = _par_in(0);
+    var v: f32[2];
+    if (_par_eq(fp, fl, "mood_from_threat_response") == 1) {
+        bhv_mood_from_threat_response(&m, kind);
+        return _pb_got(&m, 6);
+    }
+    if (_par_eq(fp, fl, "mood_from_territorial") == 1) {
+        _pb_in(0, &v, 1);
+        bhv_mood_from_territorial(&m, v[0]);
+        return _pb_got(&m, 6);
+    }
+    if (_par_eq(fp, fl, "mood_from_contagion") == 1) {
+        _pb_in(1, &v, 1);
+        bhv_mood_from_contagion(&m, kind, v[0]);
+        return _pb_got(&m, 6);
+    }
+    if (_par_eq(fp, fl, "mood_from_signal") == 1) {
+        _pb_in(1, &v, 2);
+        var s: JntSignal;
+        jnt_signal_new(&s, JNT_SIGNAL_MODALITY_VISUAL, kind, v[0]);
+        s.intensity = v[0];
+        s.honesty = v[1];
+        bhv_mood_from_signal(&m, &s);
+        return _pb_got(&m, 6);
+    }
+    return 0;
+}
+
+# The current row of `compat`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _pb_compat(fp, fl): i64 {
+    var r: f32 = f32_from(0.0);
+    if (_par_eq(fp, fl, "TraitSeeds::to_json") + _par_eq(fp, fl, "TraitSeeds::from_json") == 1) {
+        var seeds: BhvTraitSeeds;
+        if (_par_eq(fp, fl, "TraitSeeds::to_json") == 1) {
+            _pb_in(0, &seeds, 7);
+            var sb = _pb_text();
+            return _pb_got_text(sb, bhv_trait_seeds_to_json(sb, &seeds));
+        }
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t, e = bhv_trait_seeds_from_json(text, strlen(text), &seeds);
+        if (is_ok(t) == 1) { return _pb_got(&seeds, 7); }
+        _par_got_err(e);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "mood_shift_from_instinct") == 1) {
+        if (_pb_instincts_in() != 1) { return 0 - 1; }
+        var by: f32[1];
+        _par_got_i(bhv_mood_shift_from_instinct(&_pb_instincts, &by));
+        return _pb_got(&by, 1);
+    }
+    if (_par_eq(fp, fl, "instinct_layer_score") + _par_eq(fp, fl, "energy_drain_from_drives") == 1) {
+        var n = _pb_instincts_in();
+        if (n < 0) { return 0 - 1; }
+        if (_par_eq(fp, fl, "instinct_layer_score") == 1) {
+            r = bhv_instinct_layer_score(&_pb_instincts, n);
+        } else {
+            r = bhv_energy_drain_from_drives(&_pb_instincts, n);
+        }
+        return _pb_got_one(r);
+    }
+    var made = _pb_compat_mood(fp, fl);
+    if (made == 0) { made = _pb_compat_floats(fp, fl); }
+    return made;
+}
+
+# Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
+fn _par_dispatch(mp, ml, fp, fl): i64 {
+    _par_got_n = 0;
+    if (_par_eq(mp, ml, "compat") == 1) { return _pb_compat(fp, fl); }
+    return 0;
+}
+
+# No shadow comparisons.
+fn _par_shadows(mp, ml, fp, fl, cls) {
+    return 0;
+}
+
+# The class-C bound of a function, in ulps of its precision; -1 for none (a measured row, which fails the run).
+#must_use
+fn _par_c_bound(fp, fl): i64 {
+    return 0 - 1;
+}
+
+# No class-A row here compares a NaN output's bits.
+#must_use
+fn _par_nan_exact(fp, fl): i64 {
+    return 0;
+}
+
+# No ADR accepts a divergent row.
+#must_use
+fn _par_accepted(fp, fl, ip, il): i64 {
+    return 0;
+}
+
+# No accepted row is summed quietly.
+#must_use
+fn _par_accepted_quiet(adr): i64 {
+    return 0;
+}
+
+# Every printed accepted row gets its bit pair.
+#must_use
+fn _par_accepted_bits(adr): i64 {
+    return 1;
+}
+
+# No module-specific summary lines.
+fn _par_module_done(mp, ml) {
+    return 0;
+}
+
+# 1 for every module but the bridges', which tests/parity.tcyr replays.
+#must_use
+fn _par_skip(mp, ml): i64 {
+    return _par_is_bridge(mp, ml) == 0;
+}
+
+# 0 when every row of every bridge is ok, else 1 (_par_main).
+var exit_code = _par_main();
+sys_exit_group(exit_code);

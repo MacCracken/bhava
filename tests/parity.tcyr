@@ -8401,10 +8401,10 @@ fn _par_module_done(mp, ml) {
     return 0;
 }
 
-# bhava has one harness so far: no module is skipped (the bridge bundles get their own from M10).
+# 1 for a bridge's module, which tests/parity_bridges.tcyr replays.
 #must_use
 fn _par_skip(mp, ml): i64 {
-    return 0;
+    return _par_is_bridge(mp, ml);
 }
 
 # 0 when every row of every module is ok, else 1 (_par_main).

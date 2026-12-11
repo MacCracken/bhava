@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 1, the instinct bridge** (2026-12-11) — `src/compat.cyr`, the first bridge-only bundle
+  `[lib.instinct]` (`dist/bhava-instinct.cyr`, feature `instinct`): 2.1.0's fifteen functions from jantu 2.0.2's
+  animal instincts to bhava's moods, stress, energy and traits, `bhv_mood_from_threat_response` to
+  `bhv_mood_from_signal`, and `BhvTraitSeeds` with its JSON both ways. 5,164 rows (298,617 in all), a NaN priority at
+  every place among them (ADR 009 row 36); jantu's own 1,859 recorded rows of these functions agree with the model. 48
+  unit tests and 15 doc examples (1,263 ported). What every later bridge uses lands with it: `tests/parity_bridges.tcyr`,
+  a second parity harness with the siblings' bundles; `tests/bridges.fcyr`, a fuzz harness that hands each bridge
+  records of any bits; the gate builds and runs each shipped bundle as a consumer takes it, on the three targets; and
+  `gen_f64.py` reads the siblings' signatures and renames jantu's and sharira's names for the f64 tier, settling ADR 012
+  Decision 7 (the generated twin passes the suite on jantu's unreleased f64 sources).
 - **port: M9, storage; M9 done** (2026-12-11) — `src/store.cyr`: `trait BhvStore`, 2.1.0's 14 members, each returning a
   code, so that nothing found is never taken for a failure, and any backend can implement it. `src/store_shared.cyr`:
   what an id is (at most 255 bytes of UTF-8 without a NUL; `BHV_ERR_INVALID_ID`, new) and the list of ids.
@@ -15,6 +25,8 @@
   harness; 7 Cyrius-only benches, since 2.1.0 has none of its storage. ADR 013's decision 9 (no busy timeout, no
   in-memory store) is accepted, and its "As built" settles what it left open. Found on the way: at patra 1.16.6 an
   append after a refused import could answer success and be lost; bhava stands in for patra 1.17.1's fix (L39).
+  Fixed after the commit: the suite let patra log two refused opens with their times, which no two targets' logs share,
+  so the gate could not pass; it quiets patra there, and the gate leaves wine's own notes out of its comparison.
 - **port: M8, zodiac; M8 done** (2026-12-11) — `src/zodiac_shared.cyr`: `BHV_ZODIAC_SIGN_*`, `BHV_ELEMENT_*`,
   `BHV_MODALITY_*`, `BHV_PLANET_*`, `BHV_ASPECT_KIND_*`, `bhv_sign_element`, `bhv_sign_modality`, `bhv_sign_profile` and
   `BhvNatalChart`, its fourteen placements packed in one word. `src/zodiac_data.cyr`, generated from the new recorded

@@ -47,7 +47,8 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage"]
+          "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage",
+          "compat"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -185,6 +186,7 @@ TYPES = {
     # The store on SQLite is the store on patra (ADR 013).
     "BhavaStore": ("BhvStore", "store"),
     "SqliteStore": ("BhvPatraStore", "patra_store"),
+    "TraitSeeds": ("BhvTraitSeeds", "trait_seeds"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -409,7 +411,7 @@ def wanted(module, it):
             need.append(f"{kind} {cy}")
         for attr in it.get("attrs", []):
             m = re.match(r"derive\((.*)\)$", attr)
-            for d in (x.strip() for x in m.group(1).split(",")) if m else ():
+            for d in (x.strip().removeprefix("serde::") for x in m.group(1).split(",")) if m else ():
                 if (module, it["name"], d) in NOT_DERIVED:
                     continue
                 if d == "PartialEq":

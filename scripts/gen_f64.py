@@ -81,8 +81,18 @@ error, logging, json and owned as they land; src/main.cyr, whose include block i
 `src/<module>_data.cyr`, and every `src/<module>_shared.cyr`, a module's precision-free part (its enums, their codecs,
 its field-name lists), which jantu and sharira keep the same way. Each tier module's `tests/<module>.tcyr`,
 `.bcyr` and `.fcyr` are transformed into tests/f64/ (cyrius test, bench and fuzz descend into it). Never transformed:
-the parity harness (tests/parity.tcyr, parity_core.cyr, parity_const.cyr, ulp.cyr: they replay both tiers' rows
+the parity harnesses (tests/parity.tcyr, parity_bridges.tcyr, parity_core.cyr, parity_const.cyr, ulp.cyr: they replay both tiers' rows
 themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free smoke, bench floor and fuzz entry).
+
+**The siblings** (M10, the bridges; ADR 012 Decision 7). The check reads the vendored bundle of each sibling a bridge
+calls (SIBLINGS, lib/<name>.cyr), so a sibling's field or call has its type as bhava's own does. jantu and sharira have
+the two tiers bhava has, by the same rule of names, so a bridge's twin calls their f64 tier: a name one of their tier
+modules defines, and a shared one whose twin the bundle defines too (`_jnt_clamp`, a float constant), takes the 64
+(`jnt_dominant_instinct` -> `jnt64_dominant_instinct`, `JntInstinct` -> `Jnt64Instinct`); a precision-free one (an enum
+member, a codec of one) stays. The bundle names each file it holds (`# --- instinct.cyr ---`), which says which is
+which (sibling_map). A name the bundle does not define, one of its f64 tier's, and a shared one that holds f32 and has
+no twin are refused. The other five compute in binary64 in both of bhava's tiers, so their names stay. What the twin's
+suite includes for a tiered sibling (its f64 bundle) is M12's, with the f64 bridge bundles.
 
 **What it refuses** (each as `<file>:<line>: <what>`), in a tier module and in its suite, bench and fuzz harness:
 - a closure literal (`|x| x * k`, `|| 42`, `|a, b| { … }`: a `|` or `||` where an operand starts), whose body no other
@@ -102,10 +112,13 @@ themselves) and the scaffold's tests/bhava.tcyr, .bcyr and .fcyr (precision-free
 - names: a vendored internal (`_bhv_km_`, `_BHV_KM_`, and fmtf.cyr's `_bhv_ff_`, `_BHV_FF_`); a crf32.cyr internal (its fns but the `_bhv_cr_*f` /
   `_bhv64_cr_*` wrappers); a shared name the transform keeps as it is that holds or takes f32: a global of f32, *f32
   or an f32 array (a `BHV_` one outside src/constants.cyr and the _data.cyr files included), a struct with an f32
-  field (or a field of such a struct), a fn whose parameter or return is either; a name of jantu's or sharira's tiers
-  (their renaming is the bridges', M10: ADR 012 Decision 7);
+  field (or a field of such a struct), a fn whose parameter or return is either; a name of jantu's or sharira's that
+  no twin can use (below);
 - the conventions' accuracy rules: a stdlib transcendental (`f64_exp`, `f64_ln`, `f64_pow`, `f64_sin`, …: not correctly
   rounded, ADR 010) and `f64_min` / `f64_max` / `f64_round` (NaN and ties differ from Rust: the port's helpers);
+- a `match` arm of two patterns (`A | B => {`): Cyrius 6.7.18 reads the bitwise or of the two, silently, so on the
+  members 0 and 1 it is the arm of 1 alone (measured at M10 part 1, not pinned); each gets an arm. In a hand-written
+  shared file too;
 - in a tier module only, a module-level definition both tiers would make: a `const` (declared twice is a compile
   error), an `enum` (defined once, D4), a `#define`, a `BHV_` / `_BHV_` global (a float constant is gen.py's), a name
   without `bhv_` / `_bhv_` / `Bhv`, an f64-tier name, a shared file's name, or a name whose twin a shared file defines;
@@ -343,7 +356,7 @@ SHARED = ("constants", "crmath_data", "crmath", "crf32", "mathx",
 # tables ucd.cyr): the type-aware check reads the hand-written ones only (hand_written_shared), whose fix is here.
 GENERATED_SHARED = ("src/constants.cyr", "src/crmath_data.cyr", "src/crmath.cyr", "src/fmtf.cyr", "src/ucd.cyr")
 # tests/ files that serve both tiers or neither: the parity harness and the scaffold's smoke test, bench and fuzz.
-SHARED_TESTS = ("bhava", "parity", "parity_core", "parity_const", "ulp")
+SHARED_TESTS = ("bhava", "parity", "parity_bridges", "parity_core", "parity_const", "ulp")
 # A tier module may not take one of these names: its suite would be a shared file, or the self-test sample's name.
 RESERVED_STEMS = SHARED_TESTS + ("sample",)
 TEST_EXTS = (".tcyr", ".bcyr", ".fcyr")
@@ -354,9 +367,20 @@ TEST_EXTS = (".tcyr", ".bcyr", ".fcyr")
 # module here when its twin is committed with it (at M12, every tier module).
 TWINS_REQUIRED = frozenset()
 
-# The siblings with a tiered f32 surface (ADR 012 Decision 7): how a bridge's twin renames their names is settled at
-# M10, so until then any of their names in a tier file is refused rather than kept in the f64 tier.
-SIBLING_TIERED = {"jantu": ("jnt", "Jnt", "JNT"), "sharira": ("shar", "Shar", "SHAR")}
+# The siblings a bridge calls (plan §4.1, M10): the check reads each one's vendored bundle, lib/<name>.cyr.
+SIBLINGS = ("bodh", "jantu", "jivanu", "mastishk", "sangha", "sharira", "tanmatra")
+# Those with bhava's two tiers (ADR 012 Decision 7): the prefixes of their names, and the files of theirs that both
+# tiers share besides every _shared and _data one (SHARED in their own scripts/gen_f64.py at the pinned tags).
+SIBLING_TIERED = {
+    "jantu": (("jnt", "Jnt", "JNT"), {"constants", "crmath", "crf32", "mathx", "ucd", "error", "logging", "json",
+                                      "debug", "fmtf"}),
+    "sharira": (("shar", "Shar", "SHAR"), {"constants", "crmath", "crf32", "mathx", "error", "logging", "json", "fmtf",
+                                           "debug", "owned", "preset"}),
+}
+SIBLING_TIER_DATA = {"layout_data"}         # sharira's address helpers, which each of its tiers has its own of
+SIBLING_NAME = re.compile("|".join(rf"\b_?{a}(?:64)?_\w+|\b{b}(?:64)?[A-Z]\w*|\b_?{c}(?:64)?_\w+"
+                                   for (a, b, c), _ in SIBLING_TIERED.values()))
+MATCH_OR = re.compile(r"\b\w+\s*\|\s*\w+\s*=>")
 
 BUILD_DIR = os.path.join("build", "gen-f64")
 REGENERATE = "python3 -I -B scripts/gen_f64.py ."
@@ -543,6 +567,17 @@ def twin(name):
     if name.startswith("Bhv"):
         return "Bhv64" + name[len("Bhv"):]
     return "bhv64_" + name[len("bhv_"):]
+
+
+def sibling_twin(name):
+    """The f64 tier's name for a name of a tiered sibling's, or None when it carries none of their prefixes."""
+    for (low, camel, up), _ in SIBLING_TIERED.values():
+        for pre in (f"_{low}", low, f"_{up}", up):
+            if name.startswith(pre + "_"):
+                return f"{pre}64_{name[len(pre) + 1:]}"
+        if re.match(rf"{camel}[A-Z]", name):
+            return f"{camel}64{name[len(camel):]}"
+    return None
 
 
 def is_f64_name(name):
@@ -835,6 +870,55 @@ def code_names(text):
     return _CODE_NAMES[text]
 
 
+_SIBLING_SCANS = {}
+
+
+def sibling_scan(text):
+    """(fns, structs, globals, {name: what both tiers may call it}) of a sibling's bundle, cached by text: the self-test
+    makes a Context for each scratch step."""
+    if text not in _SIBLING_SCANS:
+        fns, structs, globals_, _, _, _, _ = scan(text)
+        _SIBLING_SCANS[text] = fns, structs, globals_, sibling_map(text, structs)
+    return _SIBLING_SCANS[text]
+
+
+def sibling_map(text, structs):
+    """{name: its twin's, or itself} of a tiered sibling's bundle: every name a bridge may use in both tiers (the module
+    docstring, "The siblings"). {} for a sibling of one precision, whose names stay without it."""
+    shared_stems = next((stems for (low, _, _), stems in SIBLING_TIERED.values()
+                         if re.search(rf"^fn _?{low}_", text, re.M)), None)
+    if shared_stems is None:
+        return {}
+    parts = re.split(r"^# --- (\w+)\.cyr ---$", text, flags=re.M)
+    f32_structs = set()
+    while True:
+        more = {s for s, fields in structs.items() if s not in f32_structs
+                and any(Context.holds_f32(ty, f32_structs) for ty in fields.values())}
+        if not more:
+            break
+        f32_structs |= more
+    tier, shared, holds = set(), set(), set()
+    for stem, body in zip(parts[1::2], parts[2::2]):
+        fns, _, globals_, defs, _, _, _ = scan(body)
+        names = {name for _, _, name, _ in defs} | set(globals_)
+        is_shared = stem not in SIBLING_TIER_DATA and (stem in shared_stems or stem.endswith(("_shared", "_data")))
+        (shared if is_shared else tier).update(names)
+        holds |= {f.name for f in fns if f.ret == "f32" or Context.holds_f32(f.ptr, f32_structs)
+                  or any(Context.holds_f32(ty, f32_structs) for _, ty in f.params)}
+        holds |= {name for name, ty in globals_.items() if Context.holds_f32(ty, f32_structs)}
+    holds |= f32_structs
+    out = {}
+    for name in tier | shared:
+        new = sibling_twin(name)
+        if new is None or sibling_twin(name.replace("64", "", 1)) == name:     # not theirs, or their f64 tier's
+            continue
+        if name in tier or new in shared:
+            out[name] = new
+        elif name not in holds:
+            out[name] = name
+    return out
+
+
 class Context:
     """What every check and the transform need from the shared files and the tier modules: the float constants, the
     shared files' definitions and which of their names the transform keeps or a module may not use, and the
@@ -866,6 +950,17 @@ class Context:
             self.globals.update(globals_)
             if (rel, text) in shared:
                 shared_scans.append((rel, fns, structs, defs))
+        # The siblings' own, after bhava's (P12: no bundle shares a name with bhava or another).
+        self.siblings = {}
+        for name in SIBLINGS:
+            if os.path.isfile(os.path.join(root, "lib", f"{name}.cyr")):
+                fns, structs, globals_, names = sibling_scan(read_text(root, f"lib/{name}.cyr"))
+                for f in fns:
+                    self.sigs.setdefault(f.name, f)
+                for mine, theirs in ((self.structs, structs), (self.globals, globals_)):
+                    for k, v in theirs.items():
+                        mine.setdefault(k, v)
+                self.siblings.update(names)
         # The shared names that hold or take f32: a struct with an f32 field (or a field of such a struct), a global,
         # a fn's parameter or return of f32, *f32, an f32 array or such a struct.
         f32_structs = set()
@@ -978,9 +1073,9 @@ def comment_f32(comment, to="f64"):
     return PROSE_F32.sub(to, comment)
 
 
-def transform(text, consts, keep, tiers=None):
+def transform(text, consts, keep, tiers=None, siblings=None):
     """The f64 twin of one f32-tier file's text (the module docstring's table): consts are the float constants' base
-    names, keep the shared names kept as they are. A suite's text (tiers given: the tier modules' names) also has its
+    names, keep the shared names kept as they are, siblings the tiered siblings' names and their twins'. A suite's text (tiers given: the tier modules' names) also has its
     includes of tier modules pointed at their twins."""
 
     def rename(m):
@@ -988,6 +1083,9 @@ def transform(text, consts, keep, tiers=None):
 
     def const(m):
         return f"BHV64_{m.group(1)}" if m.group(1) in consts else m.group(0)
+
+    def sibling(m):
+        return (siblings or {}).get(m.group(0), m.group(0))
 
     if tiers is not None:
         text = INCLUDE.sub(lambda m: f'include "src/f64/{m.group(1)}.cyr"' if m.group(1) in tiers else m.group(0), text)
@@ -1001,12 +1099,14 @@ def transform(text, consts, keep, tiers=None):
         code = CR_CALL.sub(r"_bhv64_cr_\1(", code)
         code = BHAVA_NAME.sub(rename, code)
         code = re.sub(r"\bBHV_(\w+)", const, code)
+        code = SIBLING_NAME.sub(sibling, code)
         code = re.sub(r"\bf32\b", "f64", code)
         line = unmask(code, strings)
         if comment is not None:
             comment = re.sub(r"\b_bhv_cr_(\w+?)f\b", r"_bhv64_cr_\1", comment)
             comment = BHAVA_NAME.sub(rename, comment)
             comment = re.sub(r"\bBHV_(\w+)", const, comment)
+            comment = SIBLING_NAME.sub(sibling, comment)
             line = line + "#" + comment_f32(comment)
         ends_in_string = bool(segs) and segs[-1][0] == "str" and comment is None and not segs[-1][1].endswith('"')
         out.append(line if ends_in_string else line.rstrip())
@@ -1034,10 +1134,9 @@ LINE_RULES = [
     ("ff", re.compile(r"\b_?(?:bhv|BHV)_(?:ff|FF)_\w*"),
      "{m}, a vendored internal: a module prints a float only through _bhv_text_float and _bhv64_text_float "
      "(src/text.cyr)"),
-    ("sibling", re.compile("|".join(rf"\b_?{a}(?:64)?_\w+|\b{b}(?:64)?[A-Z]\w*|\b_?{c}(?:64)?_\w+"
-                                    for a, b, c in SIBLING_TIERED.values())),
-     "{m}, a name of jantu's or sharira's tiers: how the f64 tier renames a sibling's names is settled with the "
-     "bridges at M10 (ADR 012 Decision 7)"),
+    ("match-or", MATCH_OR,
+     "{m}: a match arm of two patterns is the arm of their bitwise or at 6.7.18 (`0 | 1 =>` is 1's alone), silently: "
+     "write an arm for each"),
     ("stdlib-cr", re.compile(r"\bf64_(?:exp2?|ln|log2|log10|pow|sin|cos|tan|asin|acos|atan2?|sinh|cosh|tanh|asinh"
                              r"|acosh|atanh|hypot|log_exp_polyfill|expm1|log1p|cbrt)\b"),
      "{m}, the stdlib's transcendental, is not correctly rounded: call _bhv_cr_*f or _bhv64_cr_* (ADR 010)"),
@@ -1068,6 +1167,11 @@ def line_violations(lines, raw_lines, ctx, module, out):
         for key, pat, msg in LINE_RULES:
             for m in pat.finditer(code):
                 out.add(n, key, msg.format(m=m.group(0)))
+        for m in SIBLING_NAME.finditer(code):
+            if m.group(0) not in ctx.siblings:
+                out.add(n, "sibling", f"{m.group(0)}, no name of jantu's or sharira's bundle that both tiers can use: "
+                                      "one it does not define, one of its f64 tier, or a shared one that holds f32 "
+                                      "and has no twin (ADR 012 Decision 7)")
         for m in re.finditer(r"(?<![\w.])[A-Za-z_]\w*", code):      # every name but a field's
             name = m.group(0)
             if name in ctx.crf32_internal:
@@ -2442,7 +2546,7 @@ def violations(text, ctx, module=True, tiers=None):
     if module:
         module_definitions(defs, ctx, out)
     Typer(ctx, fns, structs, globals_, toks, pairs, out).run()
-    for n, line in enumerate(transform(text, ctx.consts, ctx.keep, tiers).split("\n"), 1):
+    for n, line in enumerate(transform(text, ctx.consts, ctx.keep, tiers, ctx.siblings).split("\n"), 1):
         if len(line) > LINT_WIDTH:
             out.add(n, "width", f"its twin's line is {len(line)} columns, past cyrius lint's {LINT_WIDTH} (each "
                                 "rename adds 2): wrap this line")
@@ -2456,6 +2560,9 @@ def shared_violations(text, ctx, rel=None):
     out = Problems()
     fns, structs, globals_, _, toks, _, pairs = scan(text)
     Typer(ctx, fns, structs, globals_, toks, pairs, out, shared=True, rel=rel).run()
+    for n, (segs, _) in enumerate(lex(text), 1):
+        for m in MATCH_OR.finditer(masked(segs)[0]):
+            out.add(n, "match-or", next(msg for key, _, msg in LINE_RULES if key == "match-or").format(m=m.group(0)))
     return out.sorted()
 
 
@@ -2477,7 +2584,8 @@ def generate(root, ctx):
             bad.append(f"{rel}:1: a tier module named {name}: tests/{name}.* or the self-test sample has that name")
         text = read_text(root, rel)
         bad += [f"{rel}:{n}: {msg}" for n, _, msg in violations(text, ctx)]
-        files[f"src/f64/{name}.cyr"] = HEADER.format(name=name) + transform(text, ctx.consts, ctx.keep)
+        files[f"src/f64/{name}.cyr"] = HEADER.format(name=name) \
+            + transform(text, ctx.consts, ctx.keep, None, ctx.siblings)
         for ext in TEST_EXTS:
             trel = f"tests/{name}{ext}"
             if not os.path.isfile(os.path.join(root, trel)):
@@ -2485,7 +2593,7 @@ def generate(root, ctx):
             ttext = read_text(root, trel)
             bad += [f"{trel}:{n}: {msg}" for n, _, msg in violations(ttext, ctx, False, set(tiers))]
             files[f"tests/f64/{name}{ext}"] = (TEST_HEADER.format(name=name, ext=ext, what=WHAT[ext])
-                                               + transform(ttext, ctx.consts, ctx.keep, set(tiers)))
+                                               + transform(ttext, ctx.consts, ctx.keep, set(tiers), ctx.siblings))
     for path, text in sorted(files.items()):
         for n, line in enumerate(text.split("\n")[:2], 1):  # the header: violations() checks the rest
             if len(line) > LINT_WIDTH:
@@ -2644,7 +2752,7 @@ def one_file(root, src, dst, quiet=False):
     if wide:
         say(f"gen_f64 --file: {dst}'s header is too wide:\n  " + "\n  ".join(wide))
         return 1
-    write_bytes(os.path.join(root, dst), head + transform(text, ctx.consts, ctx.keep))
+    write_bytes(os.path.join(root, dst), head + transform(text, ctx.consts, ctx.keep, None, ctx.siblings))
     say(f"gen_f64 --file: wrote {dst}")
     return 0
 
@@ -3068,8 +3176,14 @@ REFUSED = [
      [(2, "banned")]),
     ("a crf32.cyr internal that takes bits", "fn bhv_t(y: f64): i64 {\n    return _bhv_f32_is_mid(y);\n}",
      [(2, "crf32-internal")]),
-    ("a sibling's name", "fn bhv_t(x: f32): i64 {  # f32\n    var r: f32 = shar_muscle_x(x);\n    return r;\n}",
+    ("a name no sibling has", "fn bhv_t(x: f32): i64 {  # f32\n    var r: f32 = shar_muscle_x(x);\n    return r;\n}",
      [(2, "sibling")]),
+    ("a sibling's f64-tier name", "fn bhv_t(x: f64): f64 {\n    var r: f64 = _jnt64_clamp(x, 0.0, 1.0);\n"
+                                  "    return r;\n}", [(2, "sibling")]),
+    ("a sibling's f32 field beside an f64", "fn bhv_t(p: *JntInstinct, d: f64): i64 {\n    return p.priority < d;\n}",
+     [(2, "mix")]),
+    ("a match arm of two patterns", "fn bhv_t(k): i64 {\n    match k {\n        BHV_A | BHV_B => { return 1; }\n"
+                                    "        _ => { return 0; }\n    }\n    return 0;\n}", [(3, "match-or")]),
     ("a stdlib transcendental", "fn bhv_t(d: f64): f64 {\n    var e: f64 = f64_exp(d);\n    return e;\n}",
      [(2, "stdlib-cr")]),
     ("the stdlib's max", "fn bhv_t(a: f64, b: f64): f64 {\n    var m: f64 = f64_max(a, b);\n    return m;\n}",
@@ -4102,6 +4216,13 @@ def self_test(root):
     got = transform('    println("a \\\nbhv_x f32 # y");\n    var v: f32 = f32_from(2.5);', set(), set())
     if got != '    println("a \\\nbhv_x f32 # y");\n    var v: f64 = 2.5;':
         fails.append(f"a string across lines was rewritten: {got!r}")
+    # A tiered sibling's names take its f64 tier's, but a precision-free one's; one of another sibling's stays.
+    got = transform("fn bhv_t(p: *JntInstinct): i64 {  # f32\n    var v: f32 = _jnt_clamp(p.priority, a, b);  # jnt_x\n"
+                    "    if (p.instinct_type == JNT_INSTINCT_TYPE_REST) { return bdh_n(v); }\n    return v;\n}",
+                    set(), set(), None, ctx.siblings)
+    if got != ("fn bhv64_t(p: *Jnt64Instinct): f64 {\n    var v: f64 = _jnt64_clamp(p.priority, a, b);  # jnt_x\n"
+               "    if (p.instinct_type == JNT_INSTINCT_TYPE_REST) { return bdh_n(v); }\n    return v;\n}"):
+        fails.append(f"a sibling's names: {got!r}")
     # A suite's includes of tier modules point at their twins; the shared files' stay.
     got = transform('include "src/mathx.cyr"\ninclude "src/sample.cyr"\n', set(), set(), {"sample"})
     if got != 'include "src/mathx.cyr"\ninclude "src/f64/sample.cyr"\n':

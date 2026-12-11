@@ -436,9 +436,13 @@ fn refused(): i64 {
     bhv_patra_store_error(&s, &err);
     assert_eq(err.code * 100 + (err.alen > 0), 801, "and says why");
     assert_eq(bhv_patra_store_close(&s), BHV_ERR_NONE, "closed twice is closed");
+    # patra logs an open it refuses, each line with its time, which no two runs share: quiet here.
+    var level = sakshi_get_level();
+    sakshi_set_level(SK_FATAL - 1);
     file_write_all(&_ps_path, "this is no database, only some text that is long enough to be read as one", 73);
     assert_eq(bhv_patra_store_open(&s, &_ps_path), BHV_ERR_STORAGE, "another file is no store");
     assert_eq(bhv_patra_store_open(&s, "build/no/such/place.db"), BHV_ERR_STORAGE, "nor a place that is none");
+    sakshi_set_level(level);
     n = streq(bhv_patra_error_str(PATRA_ERR_FULL), "the database is full");
     n = n + streq(bhv_patra_error_str(PATRA_OK), "no error");
     n = n + streq(bhv_patra_error_str(PATRA_ERR_MAGIC), "the file is no patra database");

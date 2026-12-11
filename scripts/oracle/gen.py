@@ -10448,6 +10448,160 @@ def zodiac_rows():
     return m
 
 
+# ── compat, the instinct bridge (M10 part 1) ──
+
+# compat.rs's moods, (joy, arousal, dominance, trust, interest, frustration) by jantu's variant numbers, the last of
+# each its `_` arm: a threat response's (:72; Fight, Flight, Freeze, Fawn), a group feeling's (:253; Fear, Aggression,
+# Calm, Excitement), a territory's (:343) and a signal's (:613; Alarm, MatingCall, TerritorialDisplay, Begging, Contact,
+# Submission, Threat, FoodCall). None is 2.1.0's bare `0.0`, +0 and no product.
+THREAT_MOODS = (("-0.3", "0.9", "0.6", "-0.4", "-0.2", "0.5"), ("-0.5", "0.8", "-0.6", "-0.5", "-0.3", "0.3"),
+                ("-0.4", "0.3", "-0.8", "-0.3", "-0.5", "0.2"), ("-0.2", "0.4", "-0.7", "0.2", "0.1", "0.1"),
+                ("-0.3", "0.5", "-0.3", "-0.2", "-0.2", "0.3"))
+CONTAGION_MOODS = (("-0.3", "0.7", "-0.4", "-0.3", "-0.2", "0.2"), ("-0.2", "0.6", "0.3", "-0.4", "-0.1", "0.6"),
+                   ("0.2", "-0.4", "0.1", "0.3", "0.1", "-0.3"), ("0.4", "0.6", "0.1", "0.2", "0.5", "-0.1"),
+                   (None, "0.1", None, None, None, None))
+TERRITORIAL_MOOD = ("-0.1", "0.5", "0.6", "-0.2", "0.2", "0.4")
+SIGNAL_MOODS = (("-0.3", "0.8", "-0.2", "-0.2", "0.3", "0.1"), ("0.3", "0.4", None, "0.2", "0.5", "-0.1"),
+                ("-0.1", "0.5", "0.4", "-0.3", "0.2", "0.3"), ("-0.1", "0.2", "0.2", "0.1", "0.1", "0.1"),
+                ("0.2", "0.1", None, "0.3", "0.2", "-0.1"), ("0.1", "-0.2", "0.5", "0.3", None, "-0.2"),
+                ("-0.4", "0.7", "-0.3", "-0.5", "0.1", "0.4"), ("0.3", "0.2", None, "0.2", "0.4", "-0.2"),
+                (None, "0.1", None, None, "0.1", None))
+# `mood_shift_from_instinct` (:165) by InstinctType's numbers, the last its `_` arm: the emotion and what the priority
+# is multiplied by (None: nothing). Rest negates the priority first.
+INSTINCT_SHIFTS = (("Frustration", "0.5"), ("Frustration", "0.5"), ("Arousal", None), ("Frustration", None),
+                   ("Arousal", "0.4"), ("Joy", "0.6"), ("Interest", None), ("Trust", None), ("Arousal", "0.5"),
+                   ("Interest", "0.2"))
+INSTINCT_REST = 8
+TRAIT_SEEDS = ("warmth", "empathy", "patience", "confidence", "curiosity", "risk_tolerance", "directness")
+
+
+def compat_mood(row, k):
+    """A mood's six coefficients times k, each product rounded to binary32."""
+    return [0.0 if c is None else T32.rnd(lit32(c) * k) for c in row]
+
+
+def compat_seeds(genes):
+    """`trait_seeds_from_genome` (:575) of the five genotypes, in the genome's order."""
+    R, L = T32.rnd, lit32
+
+    def axis(x):
+        return R(R(rclamp_or(x, 0.0, 1.0, 0.5) * 2.0) - 1.0)
+
+    def seed(x):
+        return rclamp(x, -1.0, 1.0)
+    agg, bold, soc, expl = axis(genes[0]), axis(genes[1]), axis(genes[2]), axis(genes[4])
+    return [seed(R(soc * L("0.8"))), seed(R(R(soc * L("0.6")) + R(R(1.0 - abs(agg)) * L("0.4")))),
+            seed(R(-agg * L("0.7"))), seed(R(bold * L("0.8"))), seed(R(expl * L("0.9"))),
+            seed(R(R(bold * L("0.6")) + R(agg * L("0.3")))), seed(R(R(agg * 0.5) + R(bold * L("0.3"))))]
+
+
+def jnt_dominant(ps):
+    """The index of jantu 2.0.2's dominant instinct among the priorities ps (its src/instinct.cyr, its ADR 002 row 10):
+    the highest, the last of equals, a NaN below every number and equal to another. None for none."""
+    best = None
+    for k, p in enumerate(ps):
+        if best is None or not (ps[best] == ps[best] and (p != p or ps[best] > p)):
+            best = k
+    return best
+
+
+def compat_rows():
+    """tests/golden/compat.tsv: the instinct bridge on jantu 2.0.2's records, each given by its fields, whatever its
+    constructor would allow: an instinct's tokens are its type and its priority. Class A: what a threat response makes,
+    the instinct layer (a NaN priority at every place of lists of one to four, ADR 009 row 36) and TraitSeeds' JSON both
+    ways. Class B, every operation rounded to binary32: the rest, over numbers of every kind."""
+    m = g.Module("compat")
+    rng = Rng(SEED + 5000)
+    R, L = T32.rnd, lit32
+    emos = enum_variants("mood/types", "Emotion")
+    xs = list(T32.specials()) + edge32("1.0", "0.5") + [R(0.3), R(-0.4), R(1.7)]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def unit(x, d=0.0):
+        return rclamp_or(x, 0.0, 1.0, d)
+
+    def draw(lo=0.0, hi=1.0, p=0.12):
+        return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
+    for k in range(5):
+        m.row("mood_from_threat_response", "A", [g.i(k)], vt(compat_mood(THREAT_MOODS[k], 1.0)))
+    for n in range(500):
+        a, c, r = (xs[n % len(xs)], R(0.4), xs[n // len(xs) % len(xs)]) if n < 200 else (draw(), draw(), draw())
+        s = R(R(R(a * R(1.0 - r)) * L("0.3")) + R(c * L("0.7")))
+        m.row("load_from_stress", "B", vt([a, c, r]), vt([unit(s)]))
+    for k, (emo, share) in enumerate(INSTINCT_SHIFTS):
+        for x in xs + [R(rng.unit()) for _ in range(12)]:
+            p = unit(x)
+            p = -p if k == INSTINCT_REST else p
+            m.row("mood_shift_from_instinct", "B", [g.i(k), T32.tok(x)],
+                  [g.i(emos.index(emo)), T32.tok(p if share is None else R(p * L(share)))])
+    singles = xs + [R(rng.uniform(-0.2, 1.2)) for _ in range(120)]
+    for x in singles:
+        m.row("dominance_from_rank", "B", vt([x]), vt([R(R(unit(x, 0.5) * 2.0) - 1.0)]))
+        m.row("trust_from_cohesion", "B", vt([x]), vt([R(unit(x, 0.5) - 0.5)]))
+        m.row("mood_from_territorial", "B", vt([x]), vt(compat_mood(TERRITORIAL_MOOD, unit(x))))
+        m.row("stress_from_landscape", "B", vt([x]), vt([R(unit(x) * unit(x))]))
+        a = unit(x)
+        m.row("alertness_from_activity", "B", vt([x]), vt([R(R(a * a) * R(3.0 - R(2.0 * a)))]))
+        for k in range(5):
+            m.row("mood_from_contagion", "B", [g.i(k), T32.tok(x)], vt(compat_mood(CONTAGION_MOODS[k], unit(x))))
+    for _ in range(400):
+        h, s = draw(), draw(0.0, 1.5)
+        x = R(R(1.0 - h) * R(1.0 + s))
+        m.row("reactivity_from_habituation", "B", vt([h, s]), vt([rclamp_or(x, 0.0, 2.0, 1.0)]))
+        v, t = draw(-1.2, 1.2), draw(-0.2, 1.2)
+        m.row("actr_seed_from_memory", "B", vt([v, t]), vt([rclamp_or(v, -1.0, 1.0, 0.0), unit(t)]))
+
+    def instincts(ks, ps):
+        return [t for k, p in zip(ks, ps) for t in (g.i(k), T32.tok(p))]
+    nan = T32.qnan
+    lists = [[]] + [[nan] * n for n in (1, 2, 3)]
+    for ps in ([R(0.8)], [R(0.8), R(0.1)], [R(0.9), R(0.1), R(0.9)], [R(0.2), R(0.7), R(0.7), R(0.4)], [INF, 1.0],
+               [-INF, R(-0.2)], [0.0, -0.0], [-0.0, 0.0]):
+        lists += [ps] + [ps[:k] + [nan] + ps[k:] for k in range(len(ps) + 1)]
+        lists += [[nan] + ps[:k] + [nan] + ps[k:] for k in range(len(ps) + 1)]
+    lists += [[draw(-0.1, 1.1, 0.2) for _ in range(rng.int(1, 9))] for _ in range(300)]
+    for ps in lists:
+        ks = [rng.int(0, 9) for _ in ps]
+        k = jnt_dominant(ps)
+        m.row("instinct_layer_score", "A", instincts(ks, ps), vt([0.0 if k is None else unit(ps[k])]))
+        total = 0.0
+        for j, p in zip(ks, ps):
+            total = R(total - R(unit(p) * L("0.3"))) if j == INSTINCT_REST else R(total + unit(p))
+        m.row("energy_drain_from_drives", "B", instincts(ks, ps),
+              vt([rclamp(R(total / len(ps)), 0.0, 1.0) if ps else 0.0]))
+    genes = [[x if k == j else 0.5 for k in range(5)] for x in xs for j in range(5)]
+    genes += [[float(b >> k & 1) for k in range(5)] for b in range(32)]
+    genes += [[draw() for _ in range(5)] for _ in range(300)]
+    for gs in genes:
+        m.row("trait_seeds_from_genome", "B", vt(gs), vt(compat_seeds(gs)))
+    for k in range(9):
+        for n in range(60):
+            i, h = (xs[n], 1.0) if n < len(xs) else (draw(), draw())
+            eff = unit(R(i * R(0.5 + R(h * 0.5))))
+            m.row("mood_from_signal", "B", [g.i(k), T32.tok(i), T32.tok(h)], vt(compat_mood(SIGNAL_MOODS[k], eff)))
+    docs = []
+    for n in range(24):
+        v = [xs[(n * 7 + k) % len(xs)] for k in range(7)] if n % 2 else [R(rng.uniform(-1, 1)) for _ in range(7)]
+        d = "{" + ",".join(f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(TRAIT_SEEDS, v)) + "}"
+        m.row("TraitSeeds::to_json", "A", vt(v), [g.s(d)])
+        docs.append(d)
+    one = "{" + ",".join(f'"{f}":0.5' for f in TRAIT_SEEDS) + "}"
+    docs += [one, one.replace("0.5", "2.5", 1), one.replace("0.5", "null", 1), one.replace("0.5", '"1"', 1),
+             one.replace("0.5", "1e39", 1), one.replace("0.5", "-0.0", 1), one.replace('"warmth":0.5,', ""),
+             one[:-1] + ',"humor":1}', one[:-1] + ',"warmth":1}', "[1,2,3,4,5,6,7]", "[1,2,3,4,5,6]",
+             "[1,2,3,4,5,6,7,8]", "{}", "null", ""]
+    docs.append("{" + ",".join(f'"{f}":{k}' for k, f in reversed(list(enumerate(TRAIT_SEEDS)))) + "}")
+    for d in docs:
+        try:
+            out = vt([json_f32(x) for x in json_struct_value(json_doc(d.encode()), list(TRAIT_SEEDS))])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("TraitSeeds::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -10858,7 +11012,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("circadian", circadian_rows), ("flow", flow_rows), ("salience", salience_rows),
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
            ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
-           ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows)]
+           ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows),
+           ("compat", compat_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -11234,7 +11389,7 @@ def outputs(root):
     for name, build in MODULES:
         out[f"tests/golden/{name}.tsv"] = build().render(REGENERATE)
     out["tests/golden/modules.txt"] = (
-        "# bhava golden corpus: one module per line; tests/parity.tcyr replays each\n"
+        "# bhava golden corpus: one module per line; tests/parity.tcyr replays the core's, parity_bridges.tcyr the bridges'\n"
         + "".join(f"{name}\n" for name, _ in MODULES))
     out["src/constants.cyr"] = constants_data()
     out["src/ucd.cyr"] = ucd_data(root)

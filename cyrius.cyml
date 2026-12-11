@@ -197,3 +197,11 @@ modules = [
     "src/patra_store_shared.cyr",
     "src/patra_store.cyr",
 ]
+
+# The bridge-only bundles (D5; M10), one a feature: bhava's own files alone, as [lib.store]'s. A program declares the
+# sibling at its tag above and includes the core's bundle, the sibling's and then the bridge's; the gate builds each so,
+# on the three targets.
+[lib.instinct]
+modules = [
+    "src/compat.cyr",
+]

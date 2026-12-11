@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1200 ported, 5 attributed, 0 due in a later part, 282 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1263 ported, 5 attributed, 0 due in a later part, 219 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 0 | 0 |
+| M10 | 282 | 63 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -300,6 +300,69 @@
 | `src/circadian.rs` | `test_circadian_from_personality_precise` | M6 | ported: `tests/circadian.tcyr:287` |
 | `src/circadian.rs` | `test_circadian_from_personality_creative` | M6 | ported: `tests/circadian.tcyr:287` |
 | `src/circadian.rs` | `test_circadian_from_personality_balanced` | M6 | ported: `tests/circadian.tcyr:288` |
+| `src/compat.rs` | `fight_response_high_arousal` | M10 | ported: `tests/compat.tcyr:108` |
+| `src/compat.rs` | `flight_response_low_dominance` | M10 | ported: `tests/compat.tcyr:108` |
+| `src/compat.rs` | `freeze_response_lowest_dominance` | M10 | ported: `tests/compat.tcyr:108` |
+| `src/compat.rs` | `fawn_response_slight_trust` | M10 | ported: `tests/compat.tcyr:109` |
+| `src/compat.rs` | `unstressed_low_load` | M10 | ported: `tests/compat.tcyr:134` |
+| `src/compat.rs` | `chronic_stress_high_load` | M10 | ported: `tests/compat.tcyr:134` |
+| `src/compat.rs` | `fear_instinct_maps_to_arousal` | M10 | ported: `tests/compat.tcyr:159` |
+| `src/compat.rs` | `curiosity_instinct_maps_to_interest` | M10 | ported: `tests/compat.tcyr:159` |
+| `src/compat.rs` | `alpha_positive_dominance` | M10 | ported: `tests/compat.tcyr:182` |
+| `src/compat.rs` | `omega_negative_dominance` | M10 | ported: `tests/compat.tcyr:182` |
+| `src/compat.rs` | `dominance_from_rank_clamped_and_nan_safe` | M10 | ported: `tests/compat.tcyr:182` |
+| `src/compat.rs` | `bridges_map_nan_to_neutral` | M10 | ported: `tests/compat.tcyr:183` |
+| `src/compat.rs` | `instinct_layer_score_high_fear` | M10 | ported: `tests/compat.tcyr:159` |
+| `src/compat.rs` | `instinct_layer_score_empty` | M10 | ported: `tests/compat.tcyr:160` |
+| `src/compat.rs` | `serde_roundtrip_mood_from_threat` | M10 | ported: `tests/compat.tcyr:109` |
+| `src/compat.rs` | `fear_contagion_raises_arousal` | M10 | ported: `tests/compat.tcyr:230` |
+| `src/compat.rs` | `calm_contagion_positive_trust` | M10 | ported: `tests/compat.tcyr:230` |
+| `src/compat.rs` | `excitement_contagion_joy_and_interest` | M10 | ported: `tests/compat.tcyr:231` |
+| `src/compat.rs` | `aggression_contagion_high_frustration` | M10 | ported: `tests/compat.tcyr:231` |
+| `src/compat.rs` | `zero_magnitude_contagion_is_neutral` | M10 | ported: `tests/compat.tcyr:232` |
+| `src/compat.rs` | `high_cohesion_positive_trust` | M10 | ported: `tests/compat.tcyr:232` |
+| `src/compat.rs` | `low_cohesion_negative_trust` | M10 | ported: `tests/compat.tcyr:232` |
+| `src/compat.rs` | `mid_cohesion_neutral_trust` | M10 | ported: `tests/compat.tcyr:233` |
+| `src/compat.rs` | `strong_territorial_high_dominance` | M10 | ported: `tests/compat.tcyr:233` |
+| `src/compat.rs` | `weak_territorial_low_effect` | M10 | ported: `tests/compat.tcyr:233` |
+| `src/compat.rs` | `fresh_stimulus_neutral_reactivity` | M10 | ported: `tests/compat.tcyr:263` |
+| `src/compat.rs` | `habituated_stimulus_reduced_reactivity` | M10 | ported: `tests/compat.tcyr:263` |
+| `src/compat.rs` | `threat_memory_negative_valence` | M10 | ported: `tests/compat.tcyr:264` |
+| `src/compat.rs` | `food_memory_positive_valence` | M10 | ported: `tests/compat.tcyr:264` |
+| `src/compat.rs` | `high_risk_high_stress` | M10 | ported: `tests/compat.tcyr:296` |
+| `src/compat.rs` | `low_risk_low_stress` | M10 | ported: `tests/compat.tcyr:296` |
+| `src/compat.rs` | `stress_from_landscape_quadratic` | M10 | ported: `tests/compat.tcyr:296` |
+| `src/compat.rs` | `fear_drive_high_exertion` | M10 | ported: `tests/compat.tcyr:297` |
+| `src/compat.rs` | `rest_drive_low_exertion` | M10 | ported: `tests/compat.tcyr:297` |
+| `src/compat.rs` | `empty_drives_zero_exertion` | M10 | ported: `tests/compat.tcyr:297` |
+| `src/compat.rs` | `diurnal_midday_more_alert_than_midnight` | M10 | ported: `tests/compat.tcyr:298` |
+| `src/compat.rs` | `alertness_smoothstep_bounds` | M10 | ported: `tests/compat.tcyr:298` |
+| `src/compat.rs` | `social_genome_warm_personality` | M10 | ported: `tests/compat.tcyr:350` |
+| `src/compat.rs` | `aggressive_genome_low_patience` | M10 | ported: `tests/compat.tcyr:350` |
+| `src/compat.rs` | `bold_explorer_curious_confident` | M10 | ported: `tests/compat.tcyr:350` |
+| `src/compat.rs` | `trait_seeds_bounded` | M10 | ported: `tests/compat.tcyr:351` |
+| `src/compat.rs` | `alarm_signal_raises_arousal` | M10 | ported: `tests/compat.tcyr:400` |
+| `src/compat.rs` | `submission_signal_raises_receiver_dominance` | M10 | ported: `tests/compat.tcyr:400` |
+| `src/compat.rs` | `threat_signal_negative_trust` | M10 | ported: `tests/compat.tcyr:401` |
+| `src/compat.rs` | `contact_signal_positive_trust` | M10 | ported: `tests/compat.tcyr:401` |
+| `src/compat.rs` | `food_call_positive_mood` | M10 | ported: `tests/compat.tcyr:401` |
+| `src/compat.rs` | `dishonest_signal_reduced_effect` | M10 | ported: `tests/compat.tcyr:402` |
+| `src/compat.rs` | `serde_roundtrip_trait_seeds` | M10 | ported: `tests/compat.tcyr:351` |
+| `src/compat.rs` | `doc mood_from_threat_response` | M10 | ported: `tests/compat.tcyr:109` |
+| `src/compat.rs` | `doc load_from_stress` | M10 | ported: `tests/compat.tcyr:134` |
+| `src/compat.rs` | `doc mood_shift_from_instinct` | M10 | ported: `tests/compat.tcyr:160` |
+| `src/compat.rs` | `doc dominance_from_rank` | M10 | ported: `tests/compat.tcyr:183` |
+| `src/compat.rs` | `doc instinct_layer_score` | M10 | ported: `tests/compat.tcyr:160` |
+| `src/compat.rs` | `doc mood_from_contagion` | M10 | ported: `tests/compat.tcyr:234` |
+| `src/compat.rs` | `doc trust_from_cohesion` | M10 | ported: `tests/compat.tcyr:234` |
+| `src/compat.rs` | `doc mood_from_territorial` | M10 | ported: `tests/compat.tcyr:234` |
+| `src/compat.rs` | `doc reactivity_from_habituation` | M10 | ported: `tests/compat.tcyr:264` |
+| `src/compat.rs` | `doc actr_seed_from_memory` | M10 | ported: `tests/compat.tcyr:265` |
+| `src/compat.rs` | `doc stress_from_landscape` | M10 | ported: `tests/compat.tcyr:299` |
+| `src/compat.rs` | `doc energy_drain_from_drives` | M10 | ported: `tests/compat.tcyr:299` |
+| `src/compat.rs` | `doc alertness_from_activity` | M10 | ported: `tests/compat.tcyr:299` |
+| `src/compat.rs` | `doc trait_seeds_from_genome` | M10 | ported: `tests/compat.tcyr:351` |
+| `src/compat.rs` | `doc mood_from_signal` | M10 | ported: `tests/compat.tcyr:402` |
 | `src/curves.rs` | `exponential_no_elapsed` | M1a | ported: `tests/curves.tcyr:37` |
 | `src/curves.rs` | `exponential_half_life` | M1a | ported: `tests/curves.tcyr:37` |
 | `src/curves.rs` | `exponential_two_half_lives` | M1a | ported: `tests/curves.tcyr:37` |

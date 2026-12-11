@@ -57,8 +57,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M7 part 1: `belief` (`belief_shared.cyr`) | done 2026-12-10 |
 | M7 part 2: `intuition`, `aesthetic` (`intuition_shared.cyr`, `aesthetic_shared.cyr`); M7 done | done 2026-12-11 |
 | M8: `zodiac` (`zodiac_shared.cyr`, `zodiac_data.cyr`); M8 done | done 2026-12-11 |
-| M9: `store` (`store_shared.cyr`), `[lib.store]` (`patra_store_shared.cyr`, `patra_store.cyr`), the `.db` migration; M9 done | done 2026-12-11, uncommitted at this writing |
-| M10–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M9: `store` (`store_shared.cyr`), `[lib.store]` (`patra_store_shared.cyr`, `patra_store.cyr`), the `.db` migration; M9 done | done 2026-12-11 |
+| M10 part 1: the instinct bridge, `compat` (`[lib.instinct]`), and what every bridge is tested and bundled with | done 2026-12-11, uncommitted at this writing |
+| M10 parts 2 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -870,7 +871,7 @@ two planets are (`angular_separation` of all 144 pairs, and 294 charts' aspects,
 milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check --all`
 (493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a.
 
-**M9 is done (2026-12-11, uncommitted at this writing), in one part:** the store trait in the core and `BhvPatraStore` in
+**M9 is done (2026-12-11), in one part:** the store trait in the core and `BhvPatraStore` in
 the first bundle beside it, `[lib.store]`. 293,453 rows (the new error code is the one added; storage has no formulas);
 1,200 Rust tests ported and 5 attributed, none waiting. ADR 013's decision 9 was accepted on 2026-12-11, and its "As
 built" holds what M9 decided. `tests/patra_store.tcyr` runs on scratch files under `build/`, on four threads for the
@@ -882,8 +883,17 @@ reach at the pin's 1.16.6; it is stood in for (L39), and `dependency-watch.md` l
 after it. The by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three
 targets) and `p6_drift.py --check --all` (493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still
 to write for every module since M1a. **Still open for the maintainer:** ADR 009 row 39, ADR 015, and plan §6.2's
-proposal on items not carried, which 5 attributed tests rest on. Next: M10, the seven bridges and `compat` (208 tests, 74
-doc examples, 26 benches).
+proposal on items not carried, which 5 attributed tests rest on.
+
+**M10 part 1 is done (2026-12-11, uncommitted at this writing):** the instinct bridge, `compat`, on jantu 2.0.2, 298,617
+rows (compat 5,164); 1,263 Rust tests ported, none waiting; 48 of M10's 208 unit tests and 15 of its 74 doc examples
+(2.1.0 has no bench of it). It sets up what the other six need: `tests/parity_bridges.tcyr` replays the bridges' rows
+(`_par_is_bridge` in `tests/parity_core.cyr` lists their modules, so each is replayed by exactly one harness),
+`tests/bridges.fcyr` fuzzes them, the gate's `consumer` builds and runs `dist/bhava-<feature>.cyr` on the three targets,
+and `gen_f64.py` reads each sibling's bundle for its types and takes jantu's and sharira's f64 names. A trap the rows
+found: in a Cyrius `match`, `A | B => {` is the arm of the two patterns' bitwise or (`0 | 1` is 1's alone), with no
+diagnostic; `gen_f64.py --check` refuses it, and it is not filed upstream. **Still open for the maintainer:** as at M9.
+Next: M10 part 2, `psychology` on bodh 2.0.2 (32 tests, 14 doc examples, 4 benches).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
