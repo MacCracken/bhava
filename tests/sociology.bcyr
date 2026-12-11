@@ -1,0 +1,195 @@
+# bhava — twins of 2.1.0's four sociology benches (benches/benchmarks.rs, the group `sociology`; M10 part 3). Each
+# adjacency is built before the timed loop, as 2.1.0's is
+# Stdlib auto-included via cyrius.cyml; sangha is the optional dependency of the feature `sociology`
+
+include "lib/sangha.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/sociology_shared.cyr"
+include "src/sociology.cyr"
+
+var _sg_sink: f64 = 0.0;
+var _sg_out: f32[10];
+var _sg_rate: f64 = 1.0;
+var _sg_fb: f64 = 0.5;
+var _sg_dt: f64 = 0.1;
+var _sg_c: f64 = 0.8;
+var _sg_i: f64 = 0.7;
+var _sg_l: f64 = 0.6;
+
+# sociology/hatfield_contagion_10: ten agents at 0.0, 0.1, … 0.9, each linked to the other nine at 0.3.
+fn bench_hatfield(n: i64): i64 {
+    var a: SngAdjacency;
+    var c = sng_adjacency_new(&a, 10);
+    var st: f32[10];
+    var i = 0;
+    while (i < 10) {
+        var x: f32 = _bhv_of_int(i);
+        st[i] = x / f32_from(10.0);
+        var j = 0;
+        while (j < 10) {
+            if (j != i) { c = c + sng_adjacency_push(&a, i, j, 0.3); }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    if (c != SNG_ERR_NONE) { return 1; }
+    var b = bench_new("sociology/hatfield_contagion_10");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        bhv_hatfield_mood_delta(&_sg_out, &st, 10, &a, _sg_rate, _sg_fb, _sg_dt);
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# sociology/shapley_4_players: a game of four players whose sixteen coalitions are all worth 0.
+fn bench_shapley(n: i64): i64 {
+    var v: f64[16];
+    var i = 0;
+    while (i < 16) {
+        v[i] = 0.0;
+        i = i + 1;
+    }
+    var phi: f64[4];
+    var b = bench_new("sociology/shapley_4_players");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        var t, made = bhv_shapley_values(&phi, 4, &v, 16);
+        _sg_sink = phi[0];
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# sociology/clustering_coefficient: node 0 of four nodes, 0 linked to 1, 2 and 3, and 2 to 1 and 3, both ways.
+fn bench_clustering(n: i64): i64 {
+    var a: SngAdjacency;
+    var c = sng_adjacency_new(&a, 4) + sng_adjacency_push(&a, 0, 1, 1.0) + sng_adjacency_push(&a, 0, 2, 1.0);
+    c = c + sng_adjacency_push(&a, 0, 3, 1.0) + sng_adjacency_push(&a, 1, 0, 1.0) + sng_adjacency_push(&a, 1, 2, 1.0);
+    c = c + sng_adjacency_push(&a, 2, 0, 1.0) + sng_adjacency_push(&a, 2, 1, 1.0) + sng_adjacency_push(&a, 2, 3, 1.0);
+    c = c + sng_adjacency_push(&a, 3, 0, 1.0) + sng_adjacency_push(&a, 3, 2, 1.0);
+    if (c != SNG_ERR_NONE) { return 1; }
+    var b = bench_new("sociology/clustering_coefficient");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        var r: f64 = bhv_clustering_coefficient(&a, 0);
+        _sg_sink = r;
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# sociology/groupthink_risk: (0.8, 0.7, 0.6).
+fn bench_groupthink(n: i64): i64 {
+    var b = bench_new("sociology/groupthink_risk");
+    bench_batch_start(b);
+    var k = 0;
+    while (k < n) {
+        var r: f64 = bhv_groupthink_risk(_sg_c, _sg_i, _sg_l);
+        _sg_sink = r;
+        k = k + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    return 0;
+}
+
+# Runs the four twins.
+fn main(): i64 {
+    alloc_init();
+    var bad = bench_hatfield(200000);
+    bad = bad + bench_shapley(500000);
+    bad = bad + bench_clustering(200000);
+    bad = bad + bench_groupthink(1000000);
+    return bad;
+}
+
+var r = main();
+sys_exit_group(r);

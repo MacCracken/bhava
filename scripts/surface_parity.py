@@ -48,7 +48,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
           "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage",
-          "compat", "psychology"]
+          "compat", "psychology", "sociology"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {

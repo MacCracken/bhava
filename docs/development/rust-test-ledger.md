@@ -8,7 +8,7 @@
 > confirmation).
 > The golden corpus (`tests/golden/`) checks every ported function on its grid besides.
 
-**1487 Rust tests** (1397 unit and integration, 90 doc): 1309 ported, 5 attributed, 0 due in a later part, 173 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology.
+**1487 Rust tests** (1397 unit and integration, 90 doc): 1352 ported, 5 attributed, 0 due in a later part, 130 not yet due. Ported modules: error, types, curves, macros, traits, mood, archetype, spirit, presets, sentiment, monitor, ai, relationship, appraisal, stress, regulation, growth, rhythm, microexpr, affective, proximity, reasoning, eq, display_rules, energy, circadian, flow, salience, actr, preference, active_hours, environment, belief, intuition, aesthetic, zodiac, store, storage, compat, psychology, sociology.
 
 | Milestone | Tests | Ported | Attributed |
 |---|---|---|---|
@@ -21,7 +21,7 @@
 | M7 | 140 | 140 | 0 |
 | M8 | 96 | 96 | 0 |
 | M9 | 17 | 16 | 1 |
-| M10 | 282 | 109 | 0 |
+| M10 | 282 | 152 | 0 |
 | M11 | 35 | 35 | 0 |
 
 ## Accounted for
@@ -1028,6 +1028,49 @@
 | `src/sentiment.rs` | `test_split_sentences_basic` | M4 | ported: `tests/sentiment.tcyr:514` |
 | `src/sentiment.rs` | `test_split_sentences_trailing` | M4 | ported: `tests/sentiment.tcyr:514` |
 | `src/sentiment.rs` | `test_split_sentences_empty_segments` | M4 | ported: `tests/sentiment.tcyr:514` |
+| `src/sociology.rs` | `hatfield_converges_moods` | M10 | ported: `tests/sociology.tcyr:109` |
+| `src/sociology.rs` | `hatfield_empty_network` | M10 | ported: `tests/sociology.tcyr:109` |
+| `src/sociology.rs` | `convergence_true_when_close` | M10 | ported: `tests/sociology.tcyr:146` |
+| `src/sociology.rs` | `convergence_false_when_spread` | M10 | ported: `tests/sociology.tcyr:146` |
+| `src/sociology.rs` | `convergence_does_not_clamp_inputs` | M10 | ported: `tests/sociology.tcyr:146` |
+| `src/sociology.rs` | `convergence_rejects_non_finite` | M10 | ported: `tests/sociology.tcyr:147` |
+| `src/sociology.rs` | `propagation_returns_correct_length` | M10 | ported: `tests/sociology.tcyr:181` |
+| `src/sociology.rs` | `propagation_empty` | M10 | ported: `tests/sociology.tcyr:181` |
+| `src/sociology.rs` | `threshold_positive_for_connected` | M10 | ported: `tests/sociology.tcyr:181` |
+| `src/sociology.rs` | `clustering_triangle_is_one` | M10 | ported: `tests/sociology.tcyr:208` |
+| `src/sociology.rs` | `clustering_star_is_zero` | M10 | ported: `tests/sociology.tcyr:208` |
+| `src/sociology.rs` | `clustering_one_sided_edges_counted` | M10 | ported: `tests/sociology.tcyr:208` |
+| `src/sociology.rs` | `clustering_ignores_self_loops_and_duplicates` | M10 | ported: `tests/sociology.tcyr:209` |
+| `src/sociology.rs` | `dunbar_layer_intimate` | M10 | ported: `tests/sociology.tcyr:234` |
+| `src/sociology.rs` | `dunbar_layer_sympathy` | M10 | ported: `tests/sociology.tcyr:234` |
+| `src/sociology.rs` | `dunbar_layer_casual` | M10 | ported: `tests/sociology.tcyr:234` |
+| `src/sociology.rs` | `dunbar_layer_acquaintance` | M10 | ported: `tests/sociology.tcyr:234` |
+| `src/sociology.rs` | `conformity_low_conviction_conforms` | M10 | ported: `tests/sociology.tcyr:246` |
+| `src/sociology.rs` | `conformity_high_conviction_resists` | M10 | ported: `tests/sociology.tcyr:246` |
+| `src/sociology.rs` | `social_proof_fraction` | M10 | ported: `tests/sociology.tcyr:247` |
+| `src/sociology.rs` | `social_proof_zero_population` | M10 | ported: `tests/sociology.tcyr:247` |
+| `src/sociology.rs` | `loafing_group_less_than_solo` | M10 | ported: `tests/sociology.tcyr:263` |
+| `src/sociology.rs` | `loafing_never_zero` | M10 | ported: `tests/sociology.tcyr:263` |
+| `src/sociology.rs` | `groupthink_high_risk` | M10 | ported: `tests/sociology.tcyr:263` |
+| `src/sociology.rs` | `groupthink_low_risk` | M10 | ported: `tests/sociology.tcyr:263` |
+| `src/sociology.rs` | `wisdom_mean` | M10 | ported: `tests/sociology.tcyr:284` |
+| `src/sociology.rs` | `wisdom_empty` | M10 | ported: `tests/sociology.tcyr:284` |
+| `src/sociology.rs` | `shapley_symmetric_game` | M10 | ported: `tests/sociology.tcyr:284` |
+| `src/sociology.rs` | `shapley_empty_game` | M10 | ported: `tests/sociology.tcyr:284` |
+| `src/sociology.rs` | `shapley_invalid_input_returns_empty` | M10 | ported: `tests/sociology.tcyr:285` |
+| `src/sociology.rs` | `shapley_non_finite_values_equal_split` | M10 | ported: `tests/sociology.tcyr:285` |
+| `src/sociology.rs` | `doc hatfield_mood_delta` | M10 | ported: `tests/sociology.tcyr:109` |
+| `src/sociology.rs` | `doc emotional_convergence` | M10 | ported: `tests/sociology.tcyr:147` |
+| `src/sociology.rs` | `doc mood_propagation` | M10 | ported: `tests/sociology.tcyr:182` |
+| `src/sociology.rs` | `doc contagion_threshold` | M10 | ported: `tests/sociology.tcyr:182` |
+| `src/sociology.rs` | `doc clustering_coefficient` | M10 | ported: `tests/sociology.tcyr:209` |
+| `src/sociology.rs` | `doc dunbar_layer` | M10 | ported: `tests/sociology.tcyr:235` |
+| `src/sociology.rs` | `doc conformity_pressure` | M10 | ported: `tests/sociology.tcyr:248` |
+| `src/sociology.rs` | `doc social_proof_weight` | M10 | ported: `tests/sociology.tcyr:248` |
+| `src/sociology.rs` | `doc social_loafing` | M10 | ported: `tests/sociology.tcyr:264` |
+| `src/sociology.rs` | `doc groupthink_risk` | M10 | ported: `tests/sociology.tcyr:264` |
+| `src/sociology.rs` | `doc wisdom_of_crowds` | M10 | ported: `tests/sociology.tcyr:286` |
+| `src/sociology.rs` | `doc shapley_values` | M10 | ported: `tests/sociology.tcyr:286` |
 | `src/spirit.rs` | `test_spirit_new` | M4 | ported: `tests/spirit.tcyr:136` |
 | `src/spirit.rs` | `test_add_passion` | M4 | ported: `tests/spirit.tcyr:136` |
 | `src/spirit.rs` | `test_add_inspiration` | M4 | ported: `tests/spirit.tcyr:136` |

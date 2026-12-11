@@ -3,6 +3,16 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 3, the sociology bridge** (2026-12-11) — `src/sociology.cyr` and `src/sociology_shared.cyr`, the
+  bundle `[lib.sociology]` (`dist/bhava-sociology.cyr`, feature `sociology`): 2.1.0's fourteen functions on sangha
+  2.0.2, `bhv_hatfield_mood_delta` to `bhv_shapley_values`, each with 2.1.0's fallback where sangha refuses. An
+  adjacency is sangha's `SngAdjacency`, built once by the caller (ADR 009 row 25); `bhv_wisdom_of_crowds` takes a
+  `BHV_AGGREGATION_*` member, and an integer that is no member gives the mean (row 11). Two new rows: counts of 2^63 or
+  more keep 2.1.0's answers, which sangha 2.0.2 refuses (ADR 009 row 40), and a pair listed twice is a link by its
+  first listing's weight (row 41). 5,039 rows (310,388 in all); of sangha's own recorded rows for these formulas,
+  2,553 agree with the model and 6 differ only where 2.1.0 clamps an infinity before calling sangha. 31 unit tests
+  and 12 doc examples (1,352 ported), and the four bench twins: 1,406, 447, 1,761 and 53 ns against 2.1.0's 354, 164,
+  406 and 5.62.
 - **port: M10 part 2, the psychology bridge** (2026-12-11) — `src/psychology.cyr` and `src/psychology_shared.cyr`, the
   bundle `[lib.psychology]` (`dist/bhava-psychology.cyr`, feature `psychology`): 2.1.0's fourteen functions on bodh
   2.0.2, `bhv_affect_from_mood` to `bhv_attribution_type`, each with 2.1.0's answer where bodh refuses its arguments.

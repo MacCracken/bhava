@@ -10857,6 +10857,340 @@ def psychology_rows():
     return m
 
 
+# ── sociology, the bridge to sangha (M10 part 3) ──
+
+# sangha 1.1.0's `DUNBAR_LAYERS` (its network.rs) and its power iteration's two constants (contagion.rs).
+DUNBAR_LAYERS = (5, 15, 50, 150)
+POWER_MAX_ITER, POWER_TOL = 1000, 1e-10
+
+
+def soc_hatfield(states, adj, rate, strength, dt):
+    """`hatfield_mood_delta` (sociology.rs:78) on sangha 1.1.0's `hatfield_contagion_step`: the new valences, or the
+    states as they were where sangha refuses (a NaN state, a config or dt it does not take, an adjacency that is not the
+    states', a neighbour past them, a weight that is not finite, a valence that overflows)."""
+    if any(x != x for x in states):
+        return list(states)
+    v = [rclamp(x, 0.0, 1.0) for x in states]
+    r, s = rmax(rate, 0.0), rmax(strength, 0.0)
+    if not (math.isfinite(r) and math.isfinite(s) and math.isfinite(dt) and dt > 0.0) or len(adj) != len(v):
+        return list(states)
+    out = []
+    for i, nbrs in enumerate(adj):
+        ws, wv = 0.0, 0.0
+        for j, w in nbrs:
+            if not 0 <= j < len(v) or not math.isfinite(w):
+                return list(states)
+            ws += w
+            wv += w * v[j]
+        influence = wv - v[i] * ws
+        mimicry = 0.8 * r * influence
+        expressed = wv / ws if ws > 0.0 else v[i]
+        moved = v[i] + dt * (mimicry + s * (expressed - v[i]))
+        if not math.isfinite(moved):
+            return list(states)
+        out.append(T32.rnd(rclamp_or(rclamp(moved, 0.0, 1.0), 0.0, 1.0, 0.5)))
+    return out
+
+
+def soc_convergence(states, eps):
+    """`emotional_convergence` (:131): every value strictly within eps of the mean, summed from -0 as Iterator::sum."""
+    if not (math.isfinite(eps) and eps > 0.0) or not all(math.isfinite(x) for x in states):
+        return False
+    if len(states) <= 1:
+        return True
+    mean = rsum64(states) / float(len(states))
+    return all(abs(x - mean) < eps for x in states)
+
+
+def soc_propagation(moods, adj, decay, dt):
+    """`mood_propagation` (:169) on sangha's: each mood diffused toward its neighbours and decayed toward 0.5, held to
+    [0, 1]; the moods as they were where sangha refuses."""
+    if not (math.isfinite(decay) and decay >= 0.0 and math.isfinite(dt) and dt > 0.0) or len(adj) != len(moods):
+        return list(moods)
+    if not all(math.isfinite(x) for x in moods):
+        return list(moods)
+    out = []
+    for i, nbrs in enumerate(adj):
+        diffusion = 0.0
+        for j, w in nbrs:
+            if not 0 <= j < len(moods) or not math.isfinite(w):
+                return list(moods)
+            diffusion += w * (moods[j] - moods[i])
+        moved = moods[i] + dt * diffusion - dt * (decay * (moods[i] - 0.5))
+        if not math.isfinite(moved):
+            return list(moods)
+        out.append(rclamp(moved, 0.0, 1.0))
+    return out
+
+
+def soc_power(adj, shift, v):
+    """sangha 1.1.0's `power_iteration`: (the norm it settles at, or None after 1,000 steps), or an exception."""
+    n, lam = len(adj), 0.0
+    for _ in range(POWER_MAX_ITER):
+        w = [shift * v[i] + rsum64([wt * v[j] for j, wt in adj[i]]) for i in range(n)]
+        norm = rsqrt(T64, rsum64([x * x for x in w]))
+        if norm == 0.0 or not math.isfinite(norm):
+            raise ValueError("no spectral radius")
+        w = [x / norm for x in w]
+        if abs(norm - lam) <= POWER_TOL * norm:
+            return norm
+        lam, v = norm, w
+    return None
+
+
+def soc_threshold(adj):
+    """`contagion_threshold` (:198): 1/λ of the adjacency's largest eigenvalue, by sangha's power iteration (shifted
+    for a periodic matrix), held to [0, f64::MAX]; 1.0 where sangha refuses."""
+    n = len(adj)
+    if n == 0:
+        return 1.0
+    top = 0.0
+    for nbrs in adj:
+        row = 0.0
+        for j, w in nbrs:
+            if not 0 <= j < n or not (math.isfinite(w) and w >= 0.0):
+                return 1.0
+            row += w
+        top = rmax(top, row)
+    if top == 0.0 or not math.isfinite(top):
+        return 1.0
+    start = [1.0 / rsqrt(T64, float(n))] * n
+    try:
+        lam = soc_power(adj, 0.0, start)
+        if lam is None:
+            shifted = soc_power(adj, top, start)
+            if shifted is None:
+                return 1.0
+            lam = shifted - top
+    except ValueError:
+        return 1.0
+    if lam <= 0.0:
+        return 1.0
+    return rclamp(1.0 / lam, 0.0, T64.max)
+
+
+def soc_clustering(edges, node):
+    """`clustering_coefficient` (:229): the pairs of the lists, either way round, self-loops and indices past the lists
+    dropped, each pair once with its first listing's weight (ADR 009 row 41), added to a sangha network where that
+    weight is finite; then sangha's coefficient of node, 0.0 for a node past the lists."""
+    n = len(edges)
+    first = {}
+    for i, nbrs in enumerate(edges):
+        for j, w in nbrs:
+            if i != j and 0 <= j < n:
+                first.setdefault((min(i, j), max(i, j)), w)
+    linked = {p for p, w in first.items() if math.isfinite(w)}
+    if not 0 <= node < n:
+        return 0.0
+    near = sorted({b if a == node else a for a, b in linked if node in (a, b)})
+    k = len(near)
+    if k < 2:
+        return 0.0
+    links = sum((a, b) in linked for x, a in enumerate(near) for b in near[x + 1:])
+    return rclamp_or(links / (float(k) * (float(k) - 1.0) / 2.0), 0.0, 1.0, 0.0)
+
+
+def soc_dunbar(c):
+    """`dunbar_layer` (:280): the first of sangha's layers the count c (a usize) fits, else 4."""
+    return next((k for k, lim in enumerate(DUNBAR_LAYERS) if c <= lim), len(DUNBAR_LAYERS))
+
+
+def soc_conform(conviction, pressure, size):
+    """`conformity_pressure` (:307): Asch's p · (1 − e^(−size/2)) > c, each held to [0, 1]; false for a NaN."""
+    c, p = rclamp(conviction, 0.0, 1.0), rclamp(pressure, 0.0, 1.0)
+    if c != c or p != p:
+        return False
+    return p * (1.0 - T64.exp(-0.5 * float(size))) > c
+
+
+def soc_proof(adopters, population):
+    """`social_proof_weight` (:330): adopters / population for two usizes, 0.0 for no population or more adopters."""
+    if population == 0 or adopters > population:
+        return 0.0
+    return rclamp(float(adopters) / float(population), 0.0, 1.0)
+
+
+def soc_loafing(size, effort, loss):
+    """`social_loafing` (:355): the Ringelmann effect, effort · max(1 − loss · ln size, 0.1), 0.0 for no group; the
+    effort as it is for an effort that is not finite or a loss that is negative or not."""
+    if not math.isfinite(effort) or not (math.isfinite(loss) and loss >= 0.0):
+        return effort
+    if size == 0:
+        return 0.0
+    return effort * rmax(1.0 - loss * T64.log(float(size)), 0.1)
+
+
+def soc_groupthink(cohesion, insulation, bias):
+    """`groupthink_risk` (:379): Janis's 0.4c + 0.3i + 0.3b, each held to [0, 1]; 0.0 for a NaN."""
+    c, i, b = (rclamp(x, 0.0, 1.0) for x in (cohesion, insulation, bias))
+    if c != c or i != i or b != b:
+        return 0.0
+    return rclamp(rclamp(0.4 * c + 0.3 * i + 0.3 * b, 0.0, 1.0), 0.0, 1.0)
+
+
+def soc_mean(xs):
+    """sangha 1.1.0's `mean`: the sum from -0 over n, or where that overflows the sum of each over n."""
+    n = float(len(xs))
+    s = rsum64(xs)
+    return s / n if math.isfinite(s) else rsum64([x / n for x in xs])
+
+
+def soc_midpoint(a, b):
+    """`a.midpoint(b)`, correctly rounded: the exact mean of two finite f64s rounded once (a zero keeps IEEE's sign)."""
+    if a + b == 0.0 and Fraction(a) + Fraction(b) == 0:
+        return (a + b) / 2.0
+    return float((Fraction(a) + Fraction(b)) / 2)
+
+
+def soc_wisdom(xs, method):
+    """`wisdom_of_crowds` (:406) by a BHV_AGGREGATION_* member (ADR 009 row 11): 1 the median, 2 the trimmed mean (ADR
+    009 row 35: the kept ones summed in ascending total order), 0 or no member the mean, 2.1.0's answer for a method it
+    does not know; 0.0 for none or an estimate that is not finite."""
+    if not xs or not all(math.isfinite(x) for x in xs):
+        return 0.0
+    n = len(xs)
+    order = sorted(xs, key=lambda x: total_key(T64, x))
+    if method == 1:
+        upper = order[n // 2]
+        return upper if n % 2 else soc_midpoint(order[n // 2 - 1], upper)
+    trim = n // 10 if method == 2 else 0
+    return soc_mean(order[trim:n - trim]) if trim else soc_mean(xs)
+
+
+def soc_shapley(players, values):
+    """`shapley_values` (:443): each player's Shapley value by sangha's recurrence; none for more than 20 players or
+    values not 2^players long; an equal split of the last value (0.0 where it is not finite) for a value that is not."""
+    if players > 20 or len(values) != 1 << players:
+        return []
+    if not all(math.isfinite(x) for x in values):
+        total = values[-1] if math.isfinite(values[-1]) else 0.0
+        return [total / float(players)] * players if players else []
+    weight = [1.0 / float(players)] if players else []
+    for size in range(1, players):
+        weight.append(weight[-1] * float(size) / float(players - size))
+    full, phi = (1 << players) - 1, []
+    for i in range(players):
+        bit = 1 << i
+        rest, s, acc = full ^ bit, 0, 0.0
+        while True:
+            acc += weight[bin(s).count("1")] * (values[s | bit] - values[s])
+            if s == rest:
+                break
+            s = (s - rest) & rest
+        phi.append(acc)
+    return phi
+
+
+def sociology_rows():
+    """tests/golden/sociology.tsv: the bridge on sangha 2.0.2. An adjacency's tokens are its node count and then each
+    node's list, its length and its (neighbour, weight) pairs; a count is a usize's word (ADR 009 row 39: -1 is
+    usize::MAX). Class A: convergence, the Dunbar layer, conformity, clustering and the Shapley values' shape. Class C
+    (a correctly rounded logarithm): social loafing. Class B: the rest, the trimmed mean naming ADR 009 row 35."""
+    m = g.Module("sociology")
+    rng = Rng(SEED + 5200)
+    R = T32.rnd
+    big = [(1 << 63) - 1, 1 << 63, U64 - 1, 1 << 62, (1 << 53) + 1, 1490, 1491, 2000]
+    ds = list(T64.specials()) + [0.3, -0.4, 1.5, 1e-300, 1e300, 0.1, 10.0]
+
+    def num(lo, hi, p=0.08):
+        return rng.pick(ds) if rng.unit() < p else rng.uniform(lo, hi)
+
+    def adj_toks(adj):
+        return [g.i(len(adj))] + [t for nbrs in adj for t in [g.i(len(nbrs))] + [x for j, w in nbrs
+                                                                                for x in (g.i(word(j)), T64.tok(w))]]
+
+    def graph(n, p=0.4, bad=0.0, w=(0.0, 1.0), loops=True):
+        adj = []
+        for i in range(n):
+            nbrs = [(j, rng.uniform(*w)) for j in range(n) if (j != i or loops) and rng.unit() < p]
+            if rng.unit() < bad:
+                nbrs.append(rng.pick([(n, 0.5), (U64 - 1, 0.5), (0, NAN), (0, INF), (0, -0.5)]))
+            adj.append(nbrs)
+        return adj
+    full10 = [[(j, 0.3) for j in range(10) if j != i] for i in range(10)]
+    tri = [[(1, 1.0), (2, 1.0)], [(0, 1.0), (2, 1.0)], [(0, 1.0), (1, 1.0)]]
+    graphs = [[], [[]], [[(0, 1.0)]], [[(1, 0.5)], [(0, 0.5)], []], tri, full10, [[(1, 1.0)], [(0, 1.0)]],
+              [[(1, 1.0)], [(2, 1.0)], [(0, 1.0)]], [[(1, 1.0)], []], [[(1, 1e308)], [(0, 1e308)]],
+              [[(1, T64.max), (1, T64.max)], [(0, 1.0)]], [[(1, 5e-324)], [(0, 5e-324)]]]
+    graphs += [graph(rng.int(1, 9), rng.uniform(0.1, 0.8), 0.04) for _ in range(160)]
+    for adj in graphs:
+        n = len(adj)
+        for k in range(3):
+            states = [R(rng.unit()) for _ in range(n)] if k else [R(i / 10.0) for i in range(n)]
+            if k == 2 and n:
+                states[rng.int(0, n - 1)] = rng.pick([NAN, INF, -INF, R(1.5), R(-0.5), -0.0, T32.max])
+            rate, fb, dt = [(1.0, 0.5, 0.1), (num(0, 2), num(0, 2), num(0, 1)), (num(-1, 2), num(-1, 2), num(-1, 1))][k]
+            m.row("hatfield_mood_delta", "B", adj_toks(adj) + [T32.tok(x) for x in states] + [T64.tok(rate), T64.tok(fb),
+                  T64.tok(dt)], [g.v(n)] + [T32.tok(x) for x in soc_hatfield(states, adj, rate, fb, dt)])
+            moods = [rng.unit() for _ in range(n)]
+            if k == 2 and n:
+                moods[rng.int(0, n - 1)] = rng.pick([NAN, INF, 1.5, -0.5, -0.0, 1e300])
+            decay, dt2 = [(0.1, 0.1), (num(0, 1), num(0, 1)), (num(-0.5, 1), num(-0.5, 1))][k]
+            m.row("mood_propagation", "B", adj_toks(adj) + [T64.tok(x) for x in moods + [decay, dt2]],
+                  [g.v(n)] + [T64.tok(x) for x in soc_propagation(moods, adj, decay, dt2)])
+        m.row("contagion_threshold", "B", adj_toks(adj), [T64.tok(soc_threshold(adj))])
+        for node in sorted({0, n - 1, n, -1, rng.int(0, max(n - 1, 0))}):
+            m.row("clustering_coefficient", "A", adj_toks(adj) + [g.i(node)], [T64.tok(soc_clustering(adj, node))])
+    dup = [[(1, NAN), (2, 1.0), (1, 1.0)], [(2, 1.0)], [(1, 1.0), (0, 1.0)]]
+    for adj in (dup, [[(1, 1.0), (1, NAN), (2, 1.0)], [], [(1, 1.0)]], [[(1, 1.0), (2, 1.0)], [(0, NAN), (2, 1.0)], [(0, 1.0)]],
+                [[(1, NAN), (2, 1.0)], [(0, 1.0), (2, 1.0)], [(0, 1.0), (1, 1.0)]]):
+        for node in range(3):
+            m.row("clustering_coefficient", "A", adj_toks(adj) + [g.i(node)], [T64.tok(soc_clustering(adj, node))],
+                  extra="ADR 009 row 41")
+    for adj in ([[(1, 1.0), (2, 1.0), (3, 1.0)], [(0, 1.0)], [(0, 1.0)], [(0, 1.0)]],
+                [[(1, 1.0), (2, 1.0)], [], [(1, 1.0)]],
+                [[(0, 1.0), (1, 1.0), (2, 1.0), (1, 1.0)], [(0, 1.0), (2, 1.0)], [(0, 1.0), (1, 1.0), (9, 1.0)]],
+                [[(j, 1.0) for j in range(1, 20)]] + [[(j, 1.0) for j in range(1, 20) if j != i] for i in range(1, 20)],
+                graph(24, 0.5), graph(40, 0.3, 0.1)):
+        for node in range(min(len(adj), 6)):
+            m.row("clustering_coefficient", "A", adj_toks(adj) + [g.i(node)], [T64.tok(soc_clustering(adj, node))])
+    for adj in ([[(1, 1.0)], [(0, 1.0)]], [[(1, 1.0)], [(2, 1.0)], [(3, 1.0)], [(0, 1.0)]], [[(1, 1.0)], [(0, 2.0)]]):
+        m.row("contagion_threshold", "B", adj_toks(adj), [T64.tok(soc_threshold(adj))])
+    xs32 = list(T32.specials()) + [R(0.5), R(0.51), R(0.49), R(-0.9), R(-0.1), R(1.5), R(3.0)]
+    for n in range(300):
+        st = [rng.pick(xs32) if rng.unit() < 0.05 else R(0.5 + rng.uniform(-0.03, 0.03)) for _ in range(rng.int(0, 7))]
+        eps = [0.05, 0.02, rng.pick(ds), num(0, 0.1)][n % 4]
+        m.row("emotional_convergence", "A", [T32.tok(x) for x in st] + [T64.tok(eps)], [g.b(soc_convergence(st, eps))])
+    for c in list(range(0, 160)) + [200, 151, 0] + big:
+        m.row("dunbar_layer", "A", [g.i(word(c))], [g.i(word(soc_dunbar(c)))])
+    for n in range(500):
+        c, p = (num(-0.2, 1.2), num(-0.2, 1.2)) if n % 5 else (rng.pick(ds), rng.pick(ds))
+        size = rng.pick(big) if n % 7 == 0 else rng.int(0, 12)
+        m.row("conformity_pressure", "A", [T64.tok(c), T64.tok(p), g.i(word(size))], [g.b(soc_conform(c, p, size))])
+    pairs = [(30, 100), (0, 0), (5, 0), (7, 3), (3, 7), (U64 - 1, U64 - 1), (1 << 63, U64 - 1), (U64 - 1, 1 << 63),
+             (1, U64 - 1), ((1 << 53) + 1, (1 << 53) + 3), (0, U64 - 1)]
+    for a, p in pairs + [(rng.int(0, 1000), rng.int(0, 1000)) for _ in range(200)]:
+        m.row("social_proof_weight", "B", [g.i(word(a)), g.i(word(p))], [T64.tok(soc_proof(a, p))])
+    for n in range(500):
+        size = rng.pick(big + [0, 1, 2, 100]) if n % 6 == 0 else rng.int(0, 60)
+        effort, loss = (rng.pick(ds), num(0, 0.5)) if n % 9 == 0 else (num(0, 2), rng.pick(ds) if n % 11 == 0 else num(0, 0.4))
+        m.row("social_loafing", "C", [g.i(word(size)), T64.tok(effort), T64.tok(loss)],
+              [T64.tok(soc_loafing(size, effort, loss))])
+    for n in range(400):
+        v = [rng.pick(ds) if rng.unit() < 0.1 else rng.uniform(-0.2, 1.2) for _ in range(3)]
+        m.row("groupthink_risk", "B", [T64.tok(x) for x in v], [T64.tok(soc_groupthink(*v))])
+    sets = [[], [42.0, 45.0, 38.0, 50.0, 40.0], [1e308, 1e308], [T64.max, -T64.max, T64.max], [0.0, -0.0],
+            [-0.0, -0.0], [-0.0, 0.0, 0.0, 1.0], [5e-324, 5e-324 * 3], [1.0, NAN], [INF, 1.0], [T64.max] * 12,
+            [float(k) for k in range(10)], [float(k) for k in range(20, 0, -1)]]
+    sets += [[rng.uniform(-100, 100) if rng.unit() > 0.05 else rng.pick(ds) for _ in range(rng.int(1, 40))]
+             for _ in range(150)]
+    for xs in sets:
+        for method in (0, 1, 2, 3, -1):
+            out = soc_wisdom(xs, method)
+            note = "ADR 009 row 35" if method == 2 and len(xs) >= 10 else None
+            m.row("wisdom_of_crowds", "B", [g.i(method)] + [T64.tok(x) for x in xs], [T64.tok(out)], extra=note)
+    games = [(2, [0.0, 1.0, 1.0, 3.0]), (0, []), (0, [5.0]), (1, [0.0, 2.0]), (3, [0.0, 1.0, 1.0, 3.0]), (21, []),
+             (-1, [0.0, 1.0]), (2, [0.0, NAN, 1.0, 4.0]), (2, [0.0, 1.0, 1.0, INF]), (4, [0.0] * 16),
+             (3, [float(bin(s).count("1")) ** 2 for s in range(8)]), (2, [T64.max, -T64.max, T64.max, T64.max])]
+    games += [(p, [rng.uniform(-5, 20) if rng.unit() > 0.03 else rng.pick(ds) for _ in range(1 << p)])
+              for p in [rng.int(0, 7) for _ in range(120)]]
+    games += [(10, [rng.uniform(0, 10) for _ in range(1024)])]
+    for p, vals in games:
+        sv = soc_shapley(p if p >= 0 else U64 - 1, vals)
+        m.row("shapley_values", "B", [g.i(p)] + [T64.tok(x) for x in vals], [g.v(len(sv))] + [T64.tok(x) for x in sv])
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -11268,7 +11602,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("actr", actr_rows), ("preference", preference_rows), ("active_hours", active_hours_rows),
            ("environment", environment_rows), ("signal_tick", signal_tick_rows), ("belief", belief_rows),
            ("intuition", intuition_rows), ("aesthetic", aesthetic_rows), ("zodiac", zodiac_rows),
-           ("compat", compat_rows), ("psychology", psychology_rows)]
+           ("compat", compat_rows), ("psychology", psychology_rows),
+           ("sociology", sociology_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

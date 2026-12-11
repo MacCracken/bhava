@@ -585,10 +585,15 @@ bench is attributed to ADR 009 row 29.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `sociology/hatfield_contagion_10` | 354 | — | — |
-| `sociology/shapley_4_players` | 164 | — | — |
-| `sociology/clustering_coefficient` | 406 | — | — |
-| `sociology/groupthink_risk` | 5.62 | — | — |
+| `sociology/hatfield_contagion_10` | 354 | 1,406 | — |
+| `sociology/shapley_4_players` | 164 | 447 | — |
+| `sociology/clustering_coefficient` | 406 | 1,761 | — |
+| `sociology/groupthink_risk` | 5.62 | 53 | — |
+
+*M10 part 3 (2026-12-11), `tests/sociology.bcyr`, the minimum of five runs, x86_64 ELF; each adjacency is built
+before the timed loop, as 2.1.0's is. The Hatfield step copies its ten states into scratch and validates them in
+sangha; the clustering coefficient sorts its pairs twice and builds and drops a sangha network, as 2.1.0 builds a
+`SocialNetwork`; the Shapley values come back in a block sangha allocates and bhava frees.*
 
 ## physiology (4)
 

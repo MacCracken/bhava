@@ -1,0 +1,347 @@
+# bhava — src/sociology.cyr, the bridge to sangha 2.0.2: Rust 2.1.0's sociology tests, ported (M10 part 3). Every
+# formula's rows are tests/golden/sociology.tsv's, which tests/parity_bridges.tcyr replays
+# Stdlib auto-included via cyrius.cyml; sangha is the optional dependency of the feature `sociology`
+
+include "lib/sangha.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/sociology_shared.cyr"
+include "src/sociology.cyr"
+
+# An adjacency of n nodes into *a, and its links: each of the k (from, to) pairs at links, weight w, one way. Returns 0.
+fn _ss_adj(a: *SngAdjacency, n, links, k, w: f64): i64 {
+    var c = sng_adjacency_new(a, n);
+    var i = 0;
+    while (i < k) {
+        c = c + sng_adjacency_push(a, load8(links + 2 * i) - 48, load8(links + 2 * i + 1) - 48, w);
+        i = i + 1;
+    }
+    return c;
+}
+
+# The triangle of three nodes, each linked both ways to the other two, at weight w, into *a. Returns 0.
+fn _ss_triangle(a: *SngAdjacency, w: f64): i64 {
+    return _ss_adj(a, 3, "010210122021", 6, w);
+}
+
+# 1 when x is y to within 0.01.
+fn _ss_near(x: f64, y: f64): i64 {
+    var d: f64 = x - y;
+    var a: f64 = _bhv64_abs(d);
+    return a < 0.01;
+}
+
+# rust src/sociology.rs: hatfield_converges_moods, hatfield_empty_network, doc hatfield_mood_delta
+fn contagion(): i64 {
+    test_group("sociology: emotional contagion");
+    var a: SngAdjacency;
+    var b: SngAdjacency;
+    _ss_triangle(&a, 1.0);
+    var st: f32[3];
+    st[0] = 0.9;
+    st[1] = 0.1;
+    st[2] = 0.5;
+    var out: f32[3];
+    var c = sng_adjacency_new(&b, 3) + sng_adjacency_push(&b, 0, 1, 0.5) + sng_adjacency_push(&b, 0, 2, 0.3);
+    c = c + sng_adjacency_push(&b, 1, 0, 0.5) + sng_adjacency_push(&b, 1, 2, 0.4);
+    c = c + sng_adjacency_push(&b, 2, 0, 0.3) + sng_adjacency_push(&b, 2, 1, 0.4);
+    assert_eq(c, SNG_ERR_NONE, "the example's adjacency");
+    var e = bhv_hatfield_mood_delta(&out, &st, 3, &b, 1.0, 0.5, 0.1);
+    assert_eq((e == BHV_ERR_NONE) + (out[1] > f32_from(0.1)), 2, "the low agent rises toward its neighbours");
+    st[0] = 0.8;
+    st[1] = 0.2;
+    bhv_hatfield_mood_delta(&st, &st, 3, &b, 1.0, 0.5, 0.1);
+    assert_eq(st[1] > f32_from(0.2), 1, "hatfield_mood_delta's example, in place");
+    st[1] = _bhv_nan();
+    bhv_hatfield_mood_delta(&out, &st, 3, &a, 1.0, 0.5, 0.1);
+    var nan: f32 = out[1];
+    assert_eq((_bhv_is_nan(nan) == 1) + (out[0] == st[0]), 2, "a NaN state leaves the states as they were");
+    st[1] = 0.2;
+    bhv_hatfield_mood_delta(&out, &st, 3, &a, 1.0, 0.5, 0.0);
+    assert_eq(out[1] == f32_from(0.2), 1, "so does no time");
+    var empty: SngAdjacency;
+    assert_eq(sng_adjacency_new(&empty, 0), SNG_ERR_NONE, "an empty adjacency");
+    assert_eq(bhv_hatfield_mood_delta(&out, &st, 0, &empty, 1.0, 0.5, 0.1), BHV_ERR_NONE, "no agents, nothing");
+    sng_adjacency_drop(&a);
+    sng_adjacency_drop(&b);
+    sng_adjacency_drop(&empty);
+    return 0;
+}
+
+# rust src/sociology.rs: convergence_true_when_close, convergence_false_when_spread, convergence_does_not_clamp_inputs
+# rust src/sociology.rs: convergence_rejects_non_finite, doc emotional_convergence
+fn convergence(): i64 {
+    test_group("sociology: convergence");
+    var v: f32[3];
+    v[0] = 0.5;
+    v[1] = 0.51;
+    v[2] = 0.49;
+    assert_eq(bhv_emotional_convergence(&v, 3, 0.05), 1, "close together");
+    v[0] = 0.1;
+    v[1] = 0.9;
+    assert_eq(bhv_emotional_convergence(&v, 2, 0.05), 0, "far apart");
+    v[0] = -0.9;
+    v[1] = -0.1;
+    assert_eq(bhv_emotional_convergence(&v, 2, 0.05), 0, "negatives are not held to 0");
+    v[0] = 1.5;
+    v[1] = 3.0;
+    assert_eq(bhv_emotional_convergence(&v, 2, 0.05), 0, "nor values past 1");
+    v[0] = -0.5;
+    v[1] = -0.51;
+    v[2] = -0.49;
+    assert_eq(bhv_emotional_convergence(&v, 3, 0.05), 1, "close negatives converge");
+    v[0] = 0.5;
+    v[1] = _bhv_nan();
+    assert_eq(bhv_emotional_convergence(&v, 2, 0.05), 0, "a NaN does not");
+    v[1] = f32_from(1.0) / f32_from(0.0);
+    assert_eq(bhv_emotional_convergence(&v, 2, 0.05), 0, "nor an infinity");
+    v[1] = 0.5;
+    var nan: f64 = _bhv64_nan();
+    var none = bhv_emotional_convergence(&v, 2, nan) + bhv_emotional_convergence(&v, 2, 0.0);
+    assert_eq(none, 0, "nor a NaN epsilon or 0");
+    assert_eq(bhv_emotional_convergence(&v, 0, 0.05) + bhv_emotional_convergence(&v, 1, 0.05), 2, "none or one");
+    return 0;
+}
+
+# rust src/sociology.rs: propagation_returns_correct_length, propagation_empty, threshold_positive_for_connected
+# rust src/sociology.rs: doc mood_propagation, doc contagion_threshold
+fn propagation(): i64 {
+    test_group("sociology: mood propagation");
+    var a: SngAdjacency;
+    _ss_adj(&a, 3, "0110", 2, 0.5);
+    var m: f64[3];
+    m[0] = 0.9;
+    m[1] = 0.1;
+    m[2] = 0.5;
+    var out: f64[3];
+    assert_eq(bhv_mood_propagation(&out, &m, 3, &a, 0.1, 0.1), BHV_ERR_NONE, "three moods, three back");
+    assert_eq((out[0] < 0.9) + (out[1] > 0.1) + _ss_near(out[2], 0.5), 3, "the two linked move together");
+    sng_adjacency_drop(&a);
+    var empty: SngAdjacency;
+    assert_eq(sng_adjacency_new(&empty, 0), SNG_ERR_NONE, "an empty adjacency");
+    assert_eq(bhv_mood_propagation(&out, &m, 0, &empty, 0.1, 0.1), BHV_ERR_NONE, "none, none");
+    var t: f64 = bhv_contagion_threshold(&empty);
+    assert_eq(_bhv64_total_key(t) == _bhv64_total_key(1.0), 1, "no network: 1.0, hard to spread");
+    sng_adjacency_drop(&empty);
+    _ss_triangle(&a, 1.0);
+    t = bhv_contagion_threshold(&a);
+    assert_eq((t > 0.0) + (t <= 1.0) + _ss_near(t, 0.5), 3, "a triangle's threshold is 1/2");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/sociology.rs: clustering_triangle_is_one, clustering_star_is_zero, clustering_one_sided_edges_counted
+# rust src/sociology.rs: clustering_ignores_self_loops_and_duplicates, doc clustering_coefficient
+fn clustering(): i64 {
+    test_group("sociology: clustering");
+    var a: SngAdjacency;
+    _ss_triangle(&a, 1.0);
+    var c: f64 = bhv_clustering_coefficient(&a, 0);
+    assert_eq(_ss_near(c, 1.0), 1, "a triangle clusters");
+    sng_adjacency_drop(&a);
+    _ss_adj(&a, 4, "010203102030", 6, 1.0);
+    c = bhv_clustering_coefficient(&a, 0);
+    assert_eq(_ss_near(c, 0.0), 1, "a star does not");
+    sng_adjacency_drop(&a);
+    _ss_adj(&a, 3, "010221", 3, 1.0);
+    c = bhv_clustering_coefficient(&a, 0);
+    assert_eq(_ss_near(c, 1.0), 1, "a link listed at one end counts");
+    sng_adjacency_drop(&a);
+    _ss_adj(&a, 3, "00010201101220212229", 10, 1.0);
+    c = bhv_clustering_coefficient(&a, 0);
+    assert_eq(_ss_near(c, 1.0), 1, "self-loops, doubles and strangers do not");
+    c = bhv_clustering_coefficient(&a, 3);
+    assert_eq(_ss_near(c, 0.0), 1, "a node past the lists is 0");
+    sng_adjacency_drop(&a);
+    return 0;
+}
+
+# rust src/sociology.rs: dunbar_layer_intimate, dunbar_layer_sympathy, dunbar_layer_casual, dunbar_layer_acquaintance
+# rust src/sociology.rs: doc dunbar_layer
+fn dunbar(): i64 {
+    test_group("sociology: Dunbar's layers");
+    assert_eq(bhv_dunbar_layer(3) + bhv_dunbar_layer(5), 0, "the support group");
+    assert_eq(bhv_dunbar_layer(10) + bhv_dunbar_layer(15), 2, "the sympathy group");
+    assert_eq(bhv_dunbar_layer(100) + bhv_dunbar_layer(150), 6, "casual friends");
+    assert_eq(bhv_dunbar_layer(200), 4, "acquaintances");
+    assert_eq(bhv_dunbar_layer(0 - 1), 4, "usize::MAX");
+    return 0;
+}
+
+# rust src/sociology.rs: conformity_low_conviction_conforms, conformity_high_conviction_resists
+# rust src/sociology.rs: social_proof_fraction, social_proof_zero_population
+# rust src/sociology.rs: doc conformity_pressure, doc social_proof_weight
+fn influence(): i64 {
+    test_group("sociology: influence");
+    assert_eq(bhv_conformity_pressure(0.2, 0.9, 5), 1, "little conviction gives in");
+    assert_eq(bhv_conformity_pressure(0.9, 0.5, 3), 0, "much holds out");
+    assert_eq(bhv_conformity_pressure(0.2, 0.9, 0 - 1), 1, "a group of usize::MAX");
+    var w: f64 = bhv_social_proof_weight(30, 100);
+    assert_eq(_ss_near(w, 0.3), 1, "30 of 100");
+    w = bhv_social_proof_weight(0, 0);
+    assert_eq(_bhv64_total_key(w) == _bhv64_total_key(0.0), 1, "no population, 0.0");
+    w = bhv_social_proof_weight(0 - 1, 0 - 1);
+    assert_eq(_bhv64_total_key(w) == _bhv64_total_key(1.0), 1, "all of usize::MAX");
+    return 0;
+}
+
+# rust src/sociology.rs: loafing_group_less_than_solo, loafing_never_zero, groupthink_high_risk, groupthink_low_risk
+# rust src/sociology.rs: doc social_loafing, doc groupthink_risk
+fn groups(): i64 {
+    test_group("sociology: groups");
+    var solo: f64 = bhv_social_loafing(1, 1.0, 0.1);
+    var five: f64 = bhv_social_loafing(5, 1.0, 0.1);
+    var many: f64 = bhv_social_loafing(100, 1.0, 0.1);
+    assert_eq((five < solo) + (five > 0.0) + (many > 0.0), 3, "a group loafs, never to nothing");
+    var huge: f64 = bhv_social_loafing(0 - 1, 1.0, 0.1);
+    assert_eq(_ss_near(huge, 0.1), 1, "a group of usize::MAX still gives a tenth");
+    var nan: f64 = _bhv64_nan();
+    var x: f64 = bhv_social_loafing(5, nan, 0.1);
+    assert_eq(_bhv64_is_nan(x), 1, "an effort sangha refuses is kept");
+    var high: f64 = bhv_groupthink_risk(0.9, 0.8, 0.9);
+    var low: f64 = bhv_groupthink_risk(0.1, 0.1, 0.1);
+    assert_eq((high > 0.7) + (low < 0.3), 2, "a close, closed, led group is at risk");
+    x = bhv_groupthink_risk(nan, 0.5, 0.5);
+    assert_eq(_bhv64_total_key(x) == _bhv64_total_key(0.0), 1, "a NaN is no risk");
+    return 0;
+}
+
+# rust src/sociology.rs: wisdom_mean, wisdom_empty, shapley_symmetric_game, shapley_empty_game
+# rust src/sociology.rs: shapley_invalid_input_returns_empty, shapley_non_finite_values_equal_split
+# rust src/sociology.rs: doc wisdom_of_crowds, doc shapley_values
+fn decisions(): i64 {
+    test_group("sociology: collective decisions");
+    var e: f64[5];
+    e[0] = 42.0;
+    e[1] = 45.0;
+    e[2] = 38.0;
+    e[3] = 50.0;
+    e[4] = 40.0;
+    var x: f64 = bhv_wisdom_of_crowds(&e, 5, BHV_AGGREGATION_MEAN);
+    assert_eq(_ss_near(x, 43.0), 1, "the mean");
+    x = bhv_wisdom_of_crowds(&e, 5, BHV_AGGREGATION_MEDIAN);
+    assert_eq(_ss_near(x, 42.0), 1, "the median");
+    x = bhv_wisdom_of_crowds(&e, 5, BHV_AGGREGATION_TRIMMED_MEAN);
+    assert_eq(_ss_near(x, 43.0), 1, "under ten estimates, the trimmed mean is the mean");
+    x = bhv_wisdom_of_crowds(&e, 5, 9);
+    assert_eq(_ss_near(x, 43.0), 1, "and so is a method that is no member");
+    x = bhv_wisdom_of_crowds(&e, 0, BHV_AGGREGATION_MEAN);
+    assert_eq(_bhv64_total_key(x) == _bhv64_total_key(0.0), 1, "none, 0.0");
+    var v: f64[4];
+    v[0] = 0.0;
+    v[1] = 1.0;
+    v[2] = 1.0;
+    v[3] = 3.0;
+    var phi: f64[4];
+    var t, n = bhv_shapley_values(&phi, 2, &v, 4);
+    assert_eq(is_ok(t) + (n == 2) + _ss_near(phi[0], 1.5) + _ss_near(phi[1], 1.5), 4, "each earns 1.5");
+    t, n = bhv_shapley_values(&phi, 0, &v, 1);
+    assert_eq(is_ok(t) + (n == 0), 2, "no players, no shares");
+    t, n = bhv_shapley_values(&phi, 0 - 1, &v, 2);
+    var t2, n2 = bhv_shapley_values(&phi, 21, &v, 0);
+    var t3, n3 = bhv_shapley_values(&phi, 3, &v, 4);
+    assert_eq(n + n2 + n3, 0, "a game of the wrong shape has none");
+    v[1] = _bhv64_nan();
+    v[3] = 4.0;
+    t, n = bhv_shapley_values(&phi, 2, &v, 4);
+    assert_eq((n == 2) + (phi[0] == 2.0) + (phi[1] == 2.0), 3, "a NaN value: an equal split");
+    v[1] = 1.0;
+    v[3] = BHV64_CORE_INFINITY;
+    t, n = bhv_shapley_values(&phi, 2, &v, 4);
+    assert_eq((n == 2) + (phi[0] == 0.0) + (phi[1] == 0.0), 3, "of nothing, when the last is not finite");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    contagion();
+    convergence();
+    propagation();
+    clustering();
+    dunbar();
+    influence();
+    groups();
+    decisions();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

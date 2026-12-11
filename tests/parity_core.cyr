@@ -958,7 +958,7 @@ fn _par_alloc(): i64 {
 # of the core's, tests/parity.tcyr's. One list for both harnesses, so that a module is replayed by exactly one.
 #must_use
 fn _par_is_bridge(mp, ml): i64 {
-    return _par_eq(mp, ml, "compat") + _par_eq(mp, ml, "psychology");
+    return _par_eq(mp, ml, "compat") + _par_eq(mp, ml, "psychology") + _par_eq(mp, ml, "sociology");
 }
 
 # Replays every module in tests/golden/modules.txt that this harness doesn't skip, and prints the summary. Returns the

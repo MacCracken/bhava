@@ -4,6 +4,7 @@
 
 include "lib/jantu.cyr"
 include "lib/bodh.cyr"
+include "lib/sangha.cyr"
 include "src/constants.cyr"
 include "src/crmath_data.cyr"
 include "src/crmath.cyr"
@@ -84,6 +85,8 @@ include "src/layout.cyr"
 include "src/compat.cyr"
 include "src/psychology_shared.cyr"
 include "src/psychology.cyr"
+include "src/sociology_shared.cyr"
+include "src/sociology.cyr"
 
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
@@ -308,6 +311,79 @@ fn fb_psychology(): i64 {
     return 0;
 }
 
+# The bridge to sangha on an adjacency and numbers of any bits: every result is in its range, and a step's output is
+# either its input or in [0, 1].
+fn fb_sociology(): i64 {
+    var n = fb_below(7);
+    var a: SngAdjacency;
+    if (sng_adjacency_new(&a, n) != SNG_ERR_NONE) { return fb_fail("an adjacency"); }
+    var i = 0;
+    while (i < n) {
+        var k = fb_below(4);
+        while (k > 0) {
+            var j = fb_below(n + 1);
+            if (fb_below(9) == 0) { j = 0 - 1; }
+            if (sng_adjacency_push(&a, i, j, fb_wide()) != SNG_ERR_NONE) { fb_fail("a link"); }
+            k = k - 1;
+        }
+        i = i + 1;
+    }
+    var st: f32[8];
+    var out: f32[8];
+    var m: f64[8];
+    var mo: f64[8];
+    var k2 = 0;
+    while (k2 < 8) {
+        st[k2] = fb_float();
+        m[k2] = fb_wide();
+        k2 = k2 + 1;
+    }
+    bhv_hatfield_mood_delta(&out, &st, n, &a, fb_wide(), fb_wide(), fb_wide());
+    var same = 1;
+    k2 = 0;
+    while (k2 < n) {
+        if (_bhv_total_key(out[k2]) != _bhv_total_key(st[k2])) { same = 0; }
+        k2 = k2 + 1;
+    }
+    if (same == 0) { fb_within(&out, n, f32_from(0.0), f32_from(1.0), "a contagion step"); }
+    bhv_mood_propagation(&mo, &m, n, &a, fb_wide(), fb_wide());
+    k2 = 0;
+    while (k2 < n) {
+        var y: f64 = mo[k2];
+        var x: f64 = m[k2];
+        if (_bhv64_total_key(y) != _bhv64_total_key(x)) { fb_wide_one(y, 0.0, 1.0, "a propagated mood"); }
+        k2 = k2 + 1;
+    }
+    var r: f64 = bhv_contagion_threshold(&a);
+    fb_wide_one(r, 0.0, BHV64_CORE_MAX, "a threshold");
+    r = bhv_clustering_coefficient(&a, fb_below(n + 2) - 1);
+    fb_wide_one(r, 0.0, 1.0, "a clustering");
+    sng_adjacency_drop(&a);
+    if (bhv_dunbar_layer(fb_next()) > 4) { fb_fail("a layer"); }
+    if (bhv_emotional_convergence(&st, fb_below(9), fb_wide()) > 1) { fb_fail("a convergence"); }
+    if (bhv_conformity_pressure(fb_wide(), fb_wide(), fb_next()) > 1) { fb_fail("a conformity"); }
+    r = bhv_social_proof_weight(fb_next() >> fb_below(64), fb_next() >> fb_below(64));
+    fb_wide_one(r, 0.0, 1.0, "a social proof");
+    r = bhv_groupthink_risk(fb_wide(), fb_wide(), fb_wide());
+    fb_wide_one(r, 0.0, 1.0, "a groupthink risk");
+    var effort: f64 = fb_wide();
+    r = bhv_social_loafing(fb_next() >> fb_below(64), effort, fb_wide());
+    if (_bhv64_is_nan(r) == 1 && _bhv64_is_nan(effort) == 0) { fb_fail("a loafing of no NaN"); }
+    r = bhv_wisdom_of_crowds(&m, fb_below(9), fb_below(5) - 1);
+    if (_bhv64_is_finite(r) == 0) { fb_fail("a crowd's estimate"); }
+    var v: f64[8];
+    var phi: f64[8];
+    k2 = 0;
+    while (k2 < 8) {
+        v[k2] = fb_wide();
+        k2 = k2 + 1;
+    }
+    var players = fb_below(4);
+    var t, made = bhv_shapley_values(&phi, players, &v, 1 << players);
+    if (is_ok(t) == 0 || made != players) { fb_fail("a game's shares"); }
+    return 0;
+}
+
 # The bridges' readers on the n bytes at p: a document read, or an error with the value untouched and no block kept.
 fn fuzz_main(p, n): i64 {
     var live = _bhv_alloc_live;
@@ -357,6 +433,7 @@ fn main(): i64 {
         fuzz_main(&_fb_in, n);
         fb_compat();
         fb_psychology();
+        fb_sociology();
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }

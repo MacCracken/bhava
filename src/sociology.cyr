@@ -1,0 +1,378 @@
+# sociology.cyr — 2.1.0's sociology.rs (M10 part 3): the bridge to sangha 2.0.2's sociology: emotional contagion and
+# mood diffusion over a network, the network's clustering and epidemic threshold, conformity, social proof, loafing,
+# groupthink, the wisdom of crowds and fair shares. The f32 tier's module, in [lib.sociology]: a program includes it
+# after the core and sangha (D5). scripts/gen_f64.py writes the f64 twin.
+#
+# sangha is binary64 throughout: a bhava number is widened on the way in and narrowed on the way out, as 2.1.0 does. An
+# adjacency is sangha's SngAdjacency, which the caller builds once and keeps (ADR 009 row 25). Where sangha refuses its
+# arguments, the answer is 2.1.0's fallback, which each function names; a count is a usize's word (ADR 009 row 39).
+
+# ── emotional contagion ──
+
+# The n values at from into *to, unless the two are one array. Returns BHV_ERR_NONE.
+fn _bhv_sociology_keep(to: *f32, from: *f32, n): i64 {
+    if (to == from) { return BHV_ERR_NONE; }
+    var k = 0;
+    while (k < n) {
+        to[k] = from[k];
+        k = k + 1;
+    }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `hatfield_mood_delta(&states, &adjacency, (mimicry_rate, feedback_strength), dt)` (sociology.rs:78) into
+# out[0, n): one step of Hatfield's emotional contagion over the adjacency, each of the n valences at states, in [0, 1],
+# drawn toward its neighbours' at a susceptibility of 0.8. A negative rate or strength, or a NaN one, is 0. The states
+# as they were, where one is a NaN or sangha refuses the rest (an infinite rate, a dt that is not positive and finite,
+# an adjacency of another size, a neighbour past the states, a weight that is not finite, a valence that overflows).
+# out may be states. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with out untouched.
+fn bhv_hatfield_mood_delta(out: *f32, states: *f32, n, adjacency: *SngAdjacency, mimicry_rate: f64,
+  feedback_strength: f64, dt: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("hatfield_mood_delta", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (n <= 0) { return BHV_ERR_NONE; }
+    var k = 0;
+    while (k < n) {
+        var x: f32 = states[k];
+        if (_bhv_is_nan(x) == 1) { return _bhv_sociology_keep(out, states, n); }
+        k = k + 1;
+    }
+    var cfg: SngHatfieldConfig;
+    var rate: f64 = _bhv64_max(mimicry_rate, 0.0);
+    var strength: f64 = _bhv64_max(feedback_strength, 0.0);
+    if (sng_hatfield_config_new(&cfg, rate, strength) != SNG_ERR_NONE) { return _bhv_sociology_keep(out, states, n); }
+    var buf, slot = _bhv_scratch_take(n * 2 * sizeof(SngEmotionalState));
+    if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var now: *SngEmotionalState = _bhv_sociology_states_at(buf);
+    var next: *SngEmotionalState = now + n;
+    k = 0;
+    while (k < n) {
+        var s: *SngEmotionalState = now + k;
+        var v: f64 = _bhv_widen(states[k]);
+        s.valence = _bhv64_clamp(v, 0.0, 1.0);
+        s.susceptibility = 0.8;
+        k = k + 1;
+    }
+    var t, made = sng_hatfield_contagion_step(now, n, adjacency, &cfg, dt, next, n);
+    if (is_ok(t) == 1) {
+        k = 0;
+        while (k < n) {
+            var r: *SngEmotionalState = next + k;
+            var y: f64 = _bhv64_clamp_or(r.valence, 0.0, 1.0, 0.5);
+            out[k] = _bhv_narrow(y);
+            k = k + 1;
+        }
+    } else {
+        _bhv_sociology_keep(out, states, n);
+    }
+    _bhv_scratch_give(buf, slot);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `emotional_convergence(&states, epsilon)` (sociology.rs:131): 1 when each of the n values at states lies
+# strictly within epsilon of their mean, as they are (any range, none clamped); 1 for none or one. 0 for a value that
+# is not finite and an epsilon that is not positive and finite.
+#must_use
+fn bhv_emotional_convergence(states: *f32, n, epsilon: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("emotional_convergence", 21);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (_bhv64_is_finite(epsilon) == 0 || epsilon <= 0.0) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var x: f32 = states[k];
+        if (_bhv_is_finite(x) == 0) { return 0; }
+        k = k + 1;
+    }
+    if (n <= 1) { return 1; }
+    var sum: f64 = -0.0;
+    k = 0;
+    while (k < n) {
+        var y: f64 = _bhv_widen(states[k]);
+        sum = sum + y;
+        k = k + 1;
+    }
+    var count: f64 = _bhv64_of_int(n);
+    var mean: f64 = sum / count;
+    k = 0;
+    while (k < n) {
+        var z: f64 = _bhv_widen(states[k]);
+        var d: f64 = z - mean;
+        var a: f64 = _bhv64_abs(d);
+        if (a >= epsilon) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# ── mood propagation ──
+
+# Rust's `mood_propagation(&moods, &adjacency, decay, dt)` (sociology.rs:169) into out[0, n): the n moods at moods
+# diffused toward their neighbours' and decayed toward 0.5, held to [0, 1]. The moods as they were where sangha refuses
+# (a decay that is negative or not finite, a dt that is not positive and finite, an adjacency of another size, a mood
+# or weight that is not finite, a neighbour past the moods, a mood that overflows). out may be moods. BHV_ERR_NONE, or
+# BHV_ERR_OUT_OF_MEMORY with out untouched.
+fn bhv_mood_propagation(out: *f64, moods: *f64, n, adjacency: *SngAdjacency, decay: f64, dt: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("mood_propagation", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (n <= 0) { return BHV_ERR_NONE; }
+    var buf, slot = _bhv_scratch_take(n * 8);
+    if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var next: *f64 = _bhv_sort_keys_at(buf);
+    var t, made = sng_mood_propagation(moods, n, adjacency, decay, dt, next, n);
+    var from: *f64 = moods;
+    if (is_ok(t) == 1) { from = next; }
+    if (from != out) {
+        var k = 0;
+        while (k < n) {
+            out[k] = from[k];
+            k = k + 1;
+        }
+    }
+    _bhv_scratch_give(buf, slot);
+    return BHV_ERR_NONE;
+}
+
+# Rust's `contagion_threshold(&adjacency)` (sociology.rs:198): the rate of passing a feeling on below which it dies
+# out, 1/λ of the adjacency's largest eigenvalue, by sangha's power iteration; f64::MAX where that is infinite. 1.0,
+# hard to spread, where sangha refuses (no nodes, a neighbour past them, a weight that is negative or not finite, no
+# spectral radius, no convergence).
+#must_use
+fn bhv_contagion_threshold(adjacency: *SngAdjacency): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("contagion_threshold", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var t, v = sng_contagion_threshold(adjacency);
+    var r: f64 = _bhv64_ok_or(t, v, 1.0);
+    return _bhv64_clamp(r, 0.0, BHV64_CORE_MAX);
+}
+
+# ── the network ──
+
+# Rust's `clustering_coefficient(&edges, node)` (sociology.rs:229): how many of node's pairs of neighbours are linked
+# themselves, in [0, 1]. The adjacency is taken as undirected: a pair listed at either end, or both, is one link, and
+# a self-loop or a neighbour past the lists is dropped. A pair whose first listing has a weight that is not finite is
+# no link, as sangha does not add it (ADR 009 row 41). 0.0 for fewer than two neighbours, a node past the lists, and
+# where there is no memory for the pairs.
+#must_use
+fn bhv_clustering_coefficient(edges: *SngAdjacency, node): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("clustering_coefficient", 22);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var n = sng_adjacency_nodes(edges);
+    if (node < 0 || node >= n) { return 0.0; }
+    var m = 0;
+    var i = 0;
+    while (i < n) {
+        var tl, len = sng_adjacency_len(edges, i);
+        m = m + len;
+        i = i + 1;
+    }
+    # The scratch: each pair's ends, whether its weight is finite, and their order.
+    var buf, slot = _bhv_scratch_take(m * 32 + 8);
+    if (buf == 0) { return 0.0; }
+    var lo: *i64 = _bhv_sort_idx_at(buf);
+    var hi: *i64 = lo + m;
+    var ok: *i64 = hi + m;
+    var idx: *i64 = ok + m;
+    var pairs = 0;
+    i = 0;
+    while (i < n) {
+        var tl2, len2 = sng_adjacency_len(edges, i);
+        var k = 0;
+        while (k < len2) {
+            var j, finite = _bhv_sociology_entry(edges, i, k);
+            if (j != i && j >= 0 && j < n) {
+                lo[pairs] = i;
+                hi[pairs] = j;
+                if (j < i) {
+                    lo[pairs] = j;
+                    hi[pairs] = i;
+                }
+                ok[pairs] = finite;
+                idx[pairs] = pairs;
+                pairs = pairs + 1;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    # By the far end and then, stably, by the near one: each pair's listings in a run, its first listing first.
+    var e = _bhv_sort_stable_words(idx, pairs, hi, 0);
+    if (e == BHV_ERR_NONE) { e = _bhv_sort_stable_words(idx, pairs, lo, 0); }
+    var net: SngSocialNetwork;
+    if (e == BHV_ERR_NONE && sng_network_new(&net, n) != SNG_ERR_NONE) { e = BHV_ERR_OUT_OF_MEMORY; }
+    var r: f64 = 0.0;
+    if (e == BHV_ERR_NONE) {
+        var a = 0 - 1;
+        var b = 0 - 1;
+        var p = 0;
+        while (p < pairs && e == BHV_ERR_NONE) {
+            var q = idx[p];
+            if (lo[q] != a || hi[q] != b) {
+                a = lo[q];
+                b = hi[q];
+                # The weight is a link's only: the coefficient counts links.
+                if (ok[q] == 1 && sng_network_add_edge(&net, a, b, 1.0) != SNG_ERR_NONE) {
+                    e = BHV_ERR_OUT_OF_MEMORY;
+                }
+            }
+            p = p + 1;
+        }
+        if (e == BHV_ERR_NONE) {
+            var t, v = sng_clustering_coefficient(&net, node);
+            r = _bhv64_ok_or(t, v, 0.0);
+        }
+        sng_network_drop(&net);
+    }
+    _bhv_scratch_give(buf, slot);
+    return _bhv64_clamp_or(r, 0.0, 1.0, 0.0);
+}
+
+# ── social influence ──
+
+# Rust's `conformity_pressure(conviction, group_pressure, group_size)` (sociology.rs:307): 1 when one gives in to the
+# group, Asch's pressure · (1 − e^(−size/2)) above one's conviction, both held to [0, 1]; 0 for a NaN.
+#must_use
+fn bhv_conformity_pressure(conviction: f64, group_pressure: f64, group_size): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("conformity_pressure", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var c: f64 = _bhv64_clamp(conviction, 0.0, 1.0);
+    var p: f64 = _bhv64_clamp(group_pressure, 0.0, 1.0);
+    var t, v = sng_conformity_threshold(c, p, _bhv_usize_capped(group_size));
+    if (is_ok(t) == 1) { return v; }
+    return 0;
+}
+
+# Rust's `social_proof_weight(adopters, population)` (sociology.rs:330): the share of a population that has adopted,
+# in [0, 1]; 0.0 for no population and for more adopters than people.
+#must_use
+fn bhv_social_proof_weight(adopters, population): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("social_proof_weight", 19);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var r: f64 = 0.0;
+    if (adopters >= 0 && population >= 0) {
+        var t, v = sng_social_proof_weight(adopters, population);
+        r = _bhv64_ok_or(t, v, 0.0);
+    } elif (_bhv_usize_less(population, adopters) == 0) {
+        # A count at or past 2^63, which sangha refuses (ADR 009 row 40): 1.1.0's quotient.
+        var a: f64 = _bhv64_of_u64(adopters);
+        var b: f64 = _bhv64_of_u64(population);
+        r = a / b;
+    }
+    return _bhv64_clamp(r, 0.0, 1.0);
+}
+
+# ── group dynamics ──
+
+# Rust's `social_loafing(group_size, individual_effort, loss_factor)` (sociology.rs:355): what each member of a group
+# puts in, by Ringelmann: effort · max(1 − loss · ln size, 0.1), so never under a tenth; 0.0 for no group. The effort
+# as it is for an effort that is not finite and a loss that is negative or not finite.
+#must_use
+fn bhv_social_loafing(group_size, individual_effort: f64, loss_factor: f64): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("social_loafing", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (group_size >= 0) {
+        var t, v = sng_social_loafing(group_size, individual_effort, loss_factor);
+        return _bhv64_ok_or(t, v, individual_effort);
+    }
+    # A group of 2^63 or more, which sangha refuses (ADR 009 row 40): 1.1.0's formula on the correctly rounded ln.
+    if (_bhv64_is_finite(individual_effort) == 0) { return individual_effort; }
+    if (_bhv64_is_finite(loss_factor) == 0 || loss_factor < 0.0) { return individual_effort; }
+    var size: f64 = _bhv64_of_u64(group_size);
+    var l: f64 = _bhv64_cr_log(size);
+    var ll: f64 = loss_factor * l;
+    var reduction: f64 = 1.0 - ll;
+    var kept: f64 = _bhv64_max(reduction, 0.1);
+    return individual_effort * kept;
+}
+
+# Rust's `groupthink_risk(cohesion, insulation, leader_bias)` (sociology.rs:379): Janis's risk of groupthink,
+# 0.4 · cohesion + 0.3 · insulation + 0.3 · leader bias, each held to [0, 1]; 0.0 for a NaN.
+#must_use
+fn bhv_groupthink_risk(cohesion: f64, insulation: f64, leader_bias: f64): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("groupthink_risk", 15);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var c: f64 = _bhv64_clamp(cohesion, 0.0, 1.0);
+    var ins: f64 = _bhv64_clamp(insulation, 0.0, 1.0);
+    var lb: f64 = _bhv64_clamp(leader_bias, 0.0, 1.0);
+    var t, v = sng_groupthink_risk(c, ins, lb);
+    var r: f64 = _bhv64_ok_or(t, v, 0.0);
+    return _bhv64_clamp(r, 0.0, 1.0);
+}
+
+# ── collective decisions ──
+
+# Rust's `wisdom_of_crowds(&estimates, method)` (sociology.rs:406): the n estimates at estimates as one, by a
+# BHV_AGGREGATION_* member in place of 2.1.0's text (ADR 009 row 11): the mean, the median, or the trimmed mean, the
+# mean once the tenth at each end is dropped, its terms summed in ascending order (ADR 009 row 35). An integer that is
+# no member gives the mean, 2.1.0's answer for a method it does not know. 0.0 for none and an estimate that is not
+# finite.
+#must_use
+fn bhv_wisdom_of_crowds(estimates: *f64, n, method): f64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("wisdom_of_crowds", 16);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var how = SNG_AGGREGATION_METHOD_MEAN;
+    if (method == BHV_AGGREGATION_MEDIAN) { how = SNG_AGGREGATION_METHOD_MEDIAN; }
+    if (method == BHV_AGGREGATION_TRIMMED_MEAN) { how = SNG_AGGREGATION_METHOD_TRIMMED_MEAN; }
+    var t, v = sng_wisdom_of_crowds(estimates, n, how);
+    return _bhv64_ok_or(t, v, 0.0);
+}
+
+# Rust's `shapley_values(player_count, &values)` (sociology.rs:443) into out[0, player_count): each player's fair share
+# of a cooperative game whose count values are v of each coalition by bitmask, 2^player_count of them. Ok(0) with
+# nothing written for more than 20 players or values of another count; an equal split of the last value (0.0 where it
+# is not finite) for a value that is not finite; else Ok(player_count). out may be values. Err(BHV_ERR_OUT_OF_MEMORY)
+# with out untouched.
+#must_use
+fn bhv_shapley_values(out: *f64, player_count, values: *f64, count): Result {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("shapley_values", 14);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (player_count < 0 || player_count > 20 || count != 1 << player_count) { return Ok(0); }
+    var g: SngCoalitionGame;
+    g.player_count = player_count;
+    g.values = values;
+    g.count = count;
+    var k = 0;
+    if (sng_coalition_game_validate(&g) != SNG_ERR_NONE) {
+        if (player_count == 0) { return Ok(0); }
+        var total: f64 = values[count - 1];
+        if (_bhv64_is_finite(total) == 0) { total = 0.0; }
+        var players: f64 = _bhv64_of_int(player_count);
+        var share: f64 = total / players;
+        while (k < player_count) {
+            out[k] = share;
+            k = k + 1;
+        }
+        return Ok(player_count);
+    }
+    var sv: SngShapleyValues;
+    if (sng_shapley_value(&g, &sv) != SNG_ERR_NONE) { return Err(BHV_ERR_OUT_OF_MEMORY); }
+    var phi: *f64 = _bhv_sort_keys_at(sv.values);
+    var made = sv.count;
+    while (k < made) {
+        out[k] = phi[k];
+        k = k + 1;
+    }
+    sng_shapley_values_drop(&sv);
+    return Ok(made);
+}

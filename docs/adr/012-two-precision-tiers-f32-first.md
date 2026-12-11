@@ -261,6 +261,11 @@ and integer constants are shared by both, and so is every file that holds no sin
    `src/psychology_shared.cyr`, on bodh's binary32 matrix as it is: an f64 twin would narrow every score into a copy, so
    it would answer no more accurately and could run out of memory. The rest of the bridge is a tier module, and
    `gen_f64.py --build` compiles the twin of every bridge whose sibling is binary64 alone, with that sibling's bundle.
+
+   *As built, M10 part 3 (2026-12-11):* `src/sociology_shared.cyr` holds what is one for both tiers: the integer-only
+   `bhv_dunbar_layer`, `BhvAggregation`, and the reader of a sangha adjacency's entries, whose binary64 weights it
+   reads by their bits (a tier module may not). The rest is a tier module; its twin and its suite's compile and pass on
+   sangha's bundle.
 8. **Bundles** (D5). 3.0.0's `[lib]`, the bridge-only bundles, `[lib.store]` and `[lib.full]` are the f32 tier. 3.1.0
    adds `[lib.f64]`, the f64 bridge-only bundles and `[lib.dual]`, which links both tiers in one program (plan §4.2;
    §7, M12).

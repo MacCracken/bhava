@@ -1,0 +1,69 @@
+# sociology_shared.cyr — the part of 2.1.0's sociology.rs that both precision tiers share, never transformed (ADR 012
+# Decision 5): its integer-only function, the Dunbar layer, and what the bridge reads of sangha 2.0.2's records (M10
+# part 3). In [lib.sociology]; the rest of the bridge is src/sociology.cyr's.
+#
+# A count is a usize's word (ADR 009 row 39): −1 is usize::MAX, and a count is compared unsigned.
+
+# How bhv_wisdom_of_crowds aggregates, in place of 2.1.0's method text (ADR 009 row 11, D15), so that a misspelt method
+# is no silent mean. Append-only.
+enum BhvAggregation {
+    BHV_AGGREGATION_MEAN = 0;
+    BHV_AGGREGATION_MEDIAN = 1;
+    BHV_AGGREGATION_TRIMMED_MEAN = 2;
+}
+
+# The number of BhvAggregation's members.
+const BHV_AGGREGATION_COUNT = 3;
+
+# 1 when the usize whose word is a is less than the one whose word is b, compared unsigned; else 0.
+#must_use
+#pure
+fn _bhv_usize_less(a, b): i64 {
+    if ((a < 0) == (b < 0)) { return a < b; }
+    return b < 0;
+}
+
+# A usize's word as a count sangha 2.0.2 takes: the word itself up to 2^63 − 1, and 2^63 − 1 for one at or past 2^63,
+# which sangha refuses (its ADR-005 row 5) and 2.1.0 does not (ADR 009 row 40).
+#must_use
+#pure
+fn _bhv_usize_capped(n): i64 {
+    if (n < 0) { return 0x7FFF_FFFF_FFFF_FFFF; }
+    return n;
+}
+
+# Rust's `dunbar_layer(connections)` (sociology.rs:280): the Dunbar circle a number of connections falls in, the first
+# of sangha's layers (5, 15, 50, 150) that holds it: 0, the support group, to 3, Dunbar's number, and 4 past it.
+#must_use
+fn bhv_dunbar_layer(connections): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("dunbar_layer", 12);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var k = 0;
+    while (k < SNG_DUNBAR_LAYERS_LEN) {
+        if (_bhv_usize_less(SNG_DUNBAR_LAYERS[k], connections) == 0) { return k; }
+        k = k + 1;
+    }
+    return SNG_DUNBAR_LAYERS_LEN;
+}
+
+# Entry k of node i's list in a sangha adjacency, (its neighbour, 1 when its weight is finite or 0), as
+# sng_adjacency_entry gives it; (−1, 0) for no entry. The weight is a binary64 in both tiers, read here by its bits.
+#must_use
+fn _bhv_sociology_entry(edges, i, k): (i64, i64) {
+    var e, j, w = sng_adjacency_entry(edges, i, k);
+    if (e != SNG_ERR_NONE) { return (0 - 1, 0); }
+    var x: f64 = w;
+    var bits = load64(&x);
+    var finite = 0;
+    if (((bits >> 52) & 0x7FF) != 0x7FF) { finite = 1; }
+    return (j, finite);
+}
+
+# The address p, a scratch buffer of the bridge's, as sangha's emotional states.
+#must_use
+#pure
+fn _bhv_sociology_states_at(p): *SngEmotionalState {
+    return p;
+}

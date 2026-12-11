@@ -109,9 +109,9 @@ so many ulps on the ordered-integer line, where +0 and -0 are one point. A class
 these stops the report (exit 1), unless its golden file is a module's in MODULE_MODELS (curves.tsv from M1a part 4,
 rhythm.tsv from M5 part 3, affective.tsv from part 4, proximity.tsv from part 5;
 energy.tsv and circadian.tsv from M6 part 1, actr.tsv from part 3, environment.tsv and signal_tick.tsv from part
-4, intuition.tsv from M7 part 2) or a bridge's in OTHER_LIBM (psychology.tsv from M10 part 2), whose transcendentals
-never were glibc's: the report counts those rows and measures none. The module's are downstream of a transcendental,
-and `module_check` measures them by rerunning the module's gen.py builder under
+4, intuition.tsv from M7 part 2) or a bridge's in OTHER_LIBM (psychology.tsv from M10 part 2, sociology.tsv from
+part 3), whose transcendentals never were glibc's: the report counts those rows and measures none. The module's are
+downstream of a transcendental, and `module_check` measures them by rerunning the module's gen.py builder under
 `as_2_1_0()` (it must write the file exactly with gen's own hooks; the rerun must keep every row's
 function, class and inputs, and call MPFR only through the tier's hooks), each class-C output compared with the
 reference by the same rule, in its own section. The other rows fall in three parts (`part_of`), each reported apart:
@@ -591,7 +591,8 @@ MODULE_MODELS = {"curves.tsv": "curves_rows", "rhythm.tsv": "rhythm_rows", "affe
 # The golden files of the bridges whose class-C rows glibc never had a part in: 2.1.0 took those transcendentals from the
 # sibling it called, which took them from a library this model does not have (ADR 010, Context). Their class-C rows are
 # counted and named in the report, and not measured.
-OTHER_LIBM = {"psychology.tsv": "bodh 1.1.0's exp, ln and pow, the libm crate 0.2.16's"}
+OTHER_LIBM = {"psychology.tsv": "bodh 1.1.0's exp, ln and pow, the libm crate 0.2.16's",
+              "sociology.tsv": "sangha 1.1.0's ln, the libm crate 0.2.16's"}
 
 # Row families: the note's bracketed text (gen.py's `extra`) → (family, the site it names).
 GRID = "grid: specials, ranges, draws"
