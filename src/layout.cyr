@@ -1306,3 +1306,19 @@ fn _bhv_manifested_profile_aspects_at(p): *BhvArray {
     at = at + sizeof(BhvGrowthLedger) + sizeof(BhvEqProfile) + sizeof(BhvFlowState) + sizeof(BhvPreferenceBias);
     return at;
 }
+
+# BhvStoreSnapshots: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvStoreSnapshots array at base.
+#must_use
+#pure
+fn _bhv_store_snapshots_at(base, i): *BhvStoreSnapshots {
+    return base + i * sizeof(BhvStoreSnapshots);
+}
+
+# The address of `snapshots` (BhvArray) in the BhvStoreSnapshots at p.
+#must_use
+#pure
+fn _bhv_store_snapshots_snapshots_at(p): *BhvArray {
+    return p + 0;
+}

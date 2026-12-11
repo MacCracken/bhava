@@ -1,0 +1,81 @@
+# store.cyr — 2.1.0's store.rs (M9; ADR 013): where an agent is kept between runs. `trait BhvStore` is what bhava asks
+# of a store, and any backend may implement it; src/patra_store.cyr's does on patra. The f32 tier's module;
+# scripts/gen_f64.py writes the f64 twin. What an id is, and a list of them, are src/store_shared.cyr's.
+#
+# Every member returns a BHV_ERR_* code and writes what it found through out-pointers, so that nothing found is never
+# taken for a failure, as 2.1.0's `Option` is: BHV_ERR_NONE with *found 0 for an id that has nothing, BHV_ERR_STORAGE
+# when the store could not be read or written, BHV_ERR_DESERIALIZE when what is stored is no such document,
+# BHV_ERR_INVALID_ID for an id no store takes (bhv_store_id_check) and BHV_ERR_OUT_OF_MEMORY. A save that fails
+# leaves what was saved before; a load that does not find leaves *out untouched. An id is n bytes of text, the
+# caller's to choose.
+
+# Rust's `Vec<MoodSnapshot>` from a store: BhvMoodSnapshot records, the oldest first, and how many stored ones could
+# not be read and were left out.
+struct BhvStoreSnapshots {
+    snapshots: BhvArray;
+    skipped: i64;
+}
+
+# An empty list. Returns 0.
+fn bhv_store_snapshots_new(out: *BhvStoreSnapshots): i64 {
+    out.skipped = 0;
+    return _bhv_arr_init(_bhv_store_snapshots_snapshots_at(out), sizeof(BhvMoodSnapshot));
+}
+
+# How many snapshots there are.
+#must_use
+fn bhv_store_snapshots_len(l: *BhvStoreSnapshots): i64 {
+    var a: *BhvArray = _bhv_store_snapshots_snapshots_at(l);
+    return a.len;
+}
+
+# Snapshot i, the oldest 0: its address (0 ≤ i < the count), or 0 for any other i. Valid until the list changes.
+#must_use
+fn bhv_store_snapshots_get(l: *BhvStoreSnapshots, i): *BhvMoodSnapshot {
+    var a: *BhvArray = _bhv_store_snapshots_snapshots_at(l);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_snapshot_at(a.data, i);
+}
+
+# Appends a copy of *s. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn bhv_store_snapshots_push(l: *BhvStoreSnapshots, s: *BhvMoodSnapshot): i64 {
+    return _bhv_arr_push(_bhv_store_snapshots_snapshots_at(l), s);
+}
+
+# Gives back the list's records and leaves it empty. Returns 0.
+fn bhv_store_snapshots_drop(l: *BhvStoreSnapshots): i64 {
+    l.skipped = 0;
+    return _bhv_arr_drop(_bhv_store_snapshots_snapshots_at(l));
+}
+
+# Rust's `trait BhavaStore` (store.rs:19), its fourteen methods in order.
+trait BhvStore {
+    # Saves the profile under the id, in place of any there.
+    fn save_profile(self, id, n, p: *BhvPersonalityProfile): i64;
+    # Loads the id's profile into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_profile(self, id, n, out: *BhvPersonalityProfile, found: *i64): i64;
+    # Deletes the id's profile; *existed 1 when there was one, else 0.
+    fn delete_profile(self, id, n, existed: *i64): i64;
+    # The ids of every profile into *out, a new list (drop it), in the order of their bytes.
+    fn list_profile_ids(self, out: *BhvStoreIds): i64;
+    # Saves the emotional state under the id, in place of any there.
+    fn save_emotional_state(self, id, n, s: *BhvEmotionalState): i64;
+    # Loads the id's emotional state into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_emotional_state(self, id, n, out: *BhvEmotionalState, found: *i64): i64;
+    # Saves the mood history under the id, in place of any there.
+    fn save_mood_history(self, id, n, h: *BhvMoodHistory): i64;
+    # Loads the id's mood history into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_mood_history(self, id, n, out: *BhvMoodHistory, found: *i64): i64;
+    # Adds the snapshot after the id's others.
+    fn append_snapshot(self, id, n, s: *BhvMoodSnapshot): i64;
+    # The id's newest snapshots, as many as limit (a usize's word), into *out, a new list (drop it), the oldest first.
+    fn load_snapshots(self, id, n, limit, out: *BhvStoreSnapshots): i64;
+    # Saves the relationship graph under the id, in place of any there.
+    fn save_relationships(self, id, n, g: *BhvRelationshipGraph): i64;
+    # Loads the id's relationship graph into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_relationships(self, id, n, out: *BhvRelationshipGraph, found: *i64): i64;
+    # Saves the spirit under the id, in place of any there.
+    fn save_spirit(self, id, n, s: *BhvSpirit): i64;
+    # Loads the id's spirit into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_spirit(self, id, n, out: *BhvSpirit, found: *i64): i64;
+}

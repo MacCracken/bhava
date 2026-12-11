@@ -1,0 +1,30 @@
+bhava-export 1
+personality_profiles 0 388
+{"name":"nobody","description":null,"traits":{"Formality":"Balanced","Humor":"Balanced","Verbosity":"Balanced","Directness":"Balanced","Warmth":"Balanced","Empathy":"Balanced","Patience":"Balanced","Confidence":"Balanced","Creativity":"Balanced","RiskTolerance":"Balanced","Curiosity":"Balanced","Skepticism":"Balanced","Autonomy":"Balanced","Pedagogy":"Balanced","Precision":"Balanced"}}
+personality_profiles 7 383
+agent42{"name":"Agent42","description":null,"traits":{"Formality":"Balanced","Humor":"Low","Verbosity":"Balanced","Directness":"Balanced","Warmth":"Highest","Empathy":"Balanced","Patience":"Balanced","Confidence":"Balanced","Creativity":"Balanced","RiskTolerance":"Balanced","Curiosity":"Balanced","Skepticism":"Balanced","Autonomy":"Balanced","Pedagogy":"Balanced","Precision":"Balanced"}}
+personality_profiles 3 9
+bad{not json
+personality_profiles 256 390
+kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk{"name":"too long","description":null,"traits":{"Formality":"Balanced","Humor":"Balanced","Verbosity":"Balanced","Directness":"Balanced","Warmth":"Balanced","Empathy":"Balanced","Patience":"Balanced","Confidence":"Balanced","Creativity":"Balanced","RiskTolerance":"Balanced","Curiosity":"Balanced","Skepticism":"Balanced","Autonomy":"Balanced","Pedagogy":"Balanced","Precision":"Balanced"}}
+personality_profiles 5 387
+été{"name":"Été","description":null,"traits":{"Formality":"Balanced","Humor":"Balanced","Verbosity":"Balanced","Directness":"Balanced","Warmth":"Balanced","Empathy":"Balanced","Patience":"Balanced","Confidence":"Balanced","Creativity":"Balanced","RiskTolerance":"Balanced","Curiosity":"Balanced","Skepticism":"Balanced","Autonomy":"Balanced","Pedagogy":"Balanced","Precision":"Balanced"}}
+emotional_states 7 279
+agent42{"mood":{"joy":0.5,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"baseline":{"joy":0.0,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"decay_half_life_secs":300.0,"last_updated":"2026-03-25T00:00:00Z","active_causes":[]}
+mood_histories 7 193
+agent42{"snapshots":[{"mood":{"joy":0.25,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"state":"Calm","deviation":0.25,"timestamp":"2026-03-25T00:00:01Z"}],"capacity":10}
+relationship_graphs 6 141
+world1{"relationships":[{"source":"alice","target":"bob","rel_type":"Neutral","affinity":0.5,"trust":0.2,"interaction_count":1,"decay_rate":0.05}]}
+spirits 7 131
+agent42{"passions":[{"name":"coding","description":"Writing elegant code","intensity":0.9,"is_active":true}],"inspirations":[],"pains":[]}
+mood_snapshots 1 161
+a{"mood":{"joy":0.1,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"state":"Calm","deviation":0.1,"timestamp":"2026-03-25T00:00:11Z"}
+mood_snapshots 1 161
+a{"mood":{"joy":0.2,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"state":"Calm","deviation":0.2,"timestamp":"2026-03-25T00:00:12Z"}
+mood_snapshots 1 7
+agarbage
+mood_snapshots 1 161
+a{"mood":{"joy":0.3,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"state":"Calm","deviation":0.3,"timestamp":"2026-03-25T00:00:13Z"}
+mood_snapshots 1 161
+b{"mood":{"joy":0.5,"arousal":0.0,"dominance":0.0,"trust":0.0,"interest":0.0,"frustration":0.0},"state":"Calm","deviation":0.5,"timestamp":"2026-03-25T00:00:30Z"}
+end 14

@@ -645,6 +645,13 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | `owned/push_1000` | 77,219 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
 | `stress/tick` | 31 | `StressState::tick` on one stressed mood (M5 part 2) |
 | `regulation/regulate_at_cap` | 90 | `RegulatedMood::regulate`, a suppression, the history at its cap of 256 |
+| `patra_store/save_profile` | 10,261,000 | one profile saved over the last, brought to the disk (M9); ext4 on a SATA drive, the minimum of five runs, as the six below |
+| `patra_store/load_profile_10` | 64,200 | loaded, among 10 |
+| `patra_store/load_profile_1000` | 662,000 | loaded, among 1,000: no index, so the whole table is read (ADR 013) |
+| `patra_store/append_snapshot_100` | 12,237,000 | a snapshot appended, the store holding 100, and brought to the disk |
+| `patra_store/append_snapshot_10000` | 19,214,000 | the same, holding 10,000 |
+| `patra_store/load_snapshots_100` | 437,200 | an id's ten newest of 100 |
+| `patra_store/load_snapshots_10000` | 6,009,000 | the same, of 10,000 |
 
 *M1b part 1 (2026-12-10): reading Final_Sigma's context only in a text that holds a Σ took `text/to_lowercase_64` from
 8,540 to 3,306 ns (−61%), interleaved A/B over three rounds; the Σ text stayed at 8,564 → 8,582 ns.*

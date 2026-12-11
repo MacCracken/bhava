@@ -5166,14 +5166,15 @@ enum BhvErrorCode {
     BHV_ERR_TOO_LONG = 10;
     BHV_ERR_TOO_SHORT = 11;
     # Cyrius only, from here: a refused allocation (where Rust aborts the process), the JSON readers' refusal (ADR 011),
-    # and a caller buffer too small for a result Rust returns as an owned value.
+    # a caller buffer too small for a result Rust returns as an owned value, and an id a store does not take (ADR 013).
     BHV_ERR_OUT_OF_MEMORY = 12;
     BHV_ERR_DESERIALIZE = 13;
     BHV_ERR_BUFFER_TOO_SMALL = 14;
+    BHV_ERR_INVALID_ID = 15;
 }
 
 # The number of codes, BHV_ERR_NONE included: every code is in 0 .. BHV_ERR_COUNT - 1.
-const BHV_ERR_COUNT = 15;
+const BHV_ERR_COUNT = 16;
 
 # An error's value: its code, its texts `a` (`alen` bytes) and `b` (`blen` bytes), its float `value` of precision
 # `width` (32 or 64; 0 when it has none) and its integers `n1` and `n2`. Which fields a code uses:
@@ -5196,8 +5197,8 @@ struct BhvError {
 }
 
 # The name of an error code: 2.1.0's variant name (`"InvalidConfig"`) for the codes that mirror one, `"OutOfMemory"`,
-# `"Deserialize"` and `"BufferTooSmall"` for the Cyrius-only codes, `"None"` for BHV_ERR_NONE and `"Unknown"` for a
-# value that is no code.
+# `"Deserialize"`, `"BufferTooSmall"` and `"InvalidId"` for the Cyrius-only codes, `"None"` for BHV_ERR_NONE and
+# `"Unknown"` for a value that is no code.
 #must_use
 #pure
 fn bhv_error_name(code): cstring {
@@ -5217,6 +5218,7 @@ fn bhv_error_name(code): cstring {
         BHV_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
         BHV_ERR_DESERIALIZE => { return "Deserialize"; }
         BHV_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        BHV_ERR_INVALID_ID => { return "InvalidId"; }
         _ => { return "Unknown"; }
     }
     return "Unknown";
@@ -5425,6 +5427,7 @@ fn bhv_error_display(sb, p: *BhvError): i64 {
     if (c == BHV_ERR_OUT_OF_MEMORY) { return _bhv_sb_cstr(sb, "an allocation was refused"); }
     if (c == BHV_ERR_DESERIALIZE) { return _bhv_sb_cstr(sb, "malformed JSON document"); }
     if (c == BHV_ERR_BUFFER_TOO_SMALL) { return _bhv_sb_cstr(sb, "the result buffer is too small"); }
+    if (c == BHV_ERR_INVALID_ID) { return _bhv_sb_cstr(sb, "an id is at most 255 bytes of UTF-8 without a NUL"); }
     if (c == BHV_ERR_NONE) { return _bhv_sb_cstr(sb, "no error"); }
     return _bhv_sb_cstr(sb, "unknown error");
 }
@@ -30488,6 +30491,166 @@ fn bhv_manifested_profile_from_json(text, len, out: *BhvManifestedProfile): Resu
     return Ok(0);
 }
 
+# --- store_shared.cyr ---
+
+# store_shared.cyr — the precision-free part of 2.1.0's store.rs (M9; ADR 013): what an id is, and the list of ids a
+# store gives. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the trait is src/store.cyr's.
+
+# The longest id, in bytes.
+# UPSTREAM(L9): patra:CHANGELOG.md [1.17.0]
+#   patra 1.16.6 answers a query for a longer id as no match, not as an error; at 1.17.0 it refuses one itself; parity:
+#   every member refuses such an id.
+const BHV_STORE_ID_MAX = 255;
+
+# UPSTREAM(L32): patra:CHANGELOG.md [1.17.1]
+#   patra 1.16.6 reads an id up to its first NUL, so one that holds a NUL is found by its prefix and never by itself; at
+#   1.17.1 it refuses one; parity: every member refuses such an id.
+#
+# BHV_ERR_NONE when the n bytes at id can name something in a store, else BHV_ERR_INVALID_ID: at most BHV_STORE_ID_MAX
+# bytes, UTF-8 as Rust's `&str` is, and no NUL, which patra's ids end at (ADR 013). An empty id is one, as in 2.1.0. Any
+# BhvStore should hold its ids to this.
+#must_use
+fn bhv_store_id_check(id, n): i64 {
+    if (n < 0 || n > BHV_STORE_ID_MAX) { return BHV_ERR_INVALID_ID; }
+    var k = 0;
+    while (k < n) {
+        if (load8(id + k) == 0) { return BHV_ERR_INVALID_ID; }
+        k = k + 1;
+    }
+    if (_bhv_utf8_ok(id, n) == 0) { return BHV_ERR_INVALID_ID; }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `Vec<String>` of ids (store.rs:31): BhvTextRef records, each text the list's own.
+struct BhvStoreIds { ids: BhvArray; }
+
+# An empty list. Returns 0.
+fn bhv_store_ids_new(out: *BhvStoreIds): i64 {
+    return _bhv_arr_init(_bhv_store_ids_ids_at(out), sizeof(BhvTextRef));
+}
+
+# How many ids there are.
+#must_use
+fn bhv_store_ids_len(l: *BhvStoreIds): i64 {
+    var a: *BhvArray = _bhv_store_ids_ids_at(l);
+    return a.len;
+}
+
+# Id i: its address (0 ≤ i < the count), or 0 for any other i. Valid until the list changes.
+#must_use
+fn bhv_store_ids_get(l: *BhvStoreIds, i): *BhvTextRef {
+    var a: *BhvArray = _bhv_store_ids_ids_at(l);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_text_ref_at(a.data, i);
+}
+
+# Appends a copy of the n bytes at id. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn bhv_store_ids_push(l: *BhvStoreIds, id, n): i64 {
+    var nl[8];
+    var r: BhvTextRef;
+    r.text = _bhv_own_text(id, n, &nl);
+    if (r.text == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    r.len = load64(&nl);
+    var e = _bhv_arr_push(_bhv_store_ids_ids_at(l), &r);
+    if (e != BHV_ERR_NONE) { _bhv_own_free(r.text); }
+    return e;
+}
+
+# Gives back every id and leaves the list empty. Returns 0.
+fn bhv_store_ids_drop(l: *BhvStoreIds): i64 {
+    var k = 0;
+    while (k < bhv_store_ids_len(l)) {
+        var r: *BhvTextRef = bhv_store_ids_get(l, k);
+        _bhv_own_free(r.text);
+        k = k + 1;
+    }
+    return _bhv_arr_drop(_bhv_store_ids_ids_at(l));
+}
+
+# --- store.cyr ---
+
+# store.cyr — 2.1.0's store.rs (M9; ADR 013): where an agent is kept between runs. `trait BhvStore` is what bhava asks
+# of a store, and any backend may implement it; src/patra_store.cyr's does on patra. The f32 tier's module;
+# scripts/gen_f64.py writes the f64 twin. What an id is, and a list of them, are src/store_shared.cyr's.
+#
+# Every member returns a BHV_ERR_* code and writes what it found through out-pointers, so that nothing found is never
+# taken for a failure, as 2.1.0's `Option` is: BHV_ERR_NONE with *found 0 for an id that has nothing, BHV_ERR_STORAGE
+# when the store could not be read or written, BHV_ERR_DESERIALIZE when what is stored is no such document,
+# BHV_ERR_INVALID_ID for an id no store takes (bhv_store_id_check) and BHV_ERR_OUT_OF_MEMORY. A save that fails
+# leaves what was saved before; a load that does not find leaves *out untouched. An id is n bytes of text, the
+# caller's to choose.
+
+# Rust's `Vec<MoodSnapshot>` from a store: BhvMoodSnapshot records, the oldest first, and how many stored ones could
+# not be read and were left out.
+struct BhvStoreSnapshots {
+    snapshots: BhvArray;
+    skipped: i64;
+}
+
+# An empty list. Returns 0.
+fn bhv_store_snapshots_new(out: *BhvStoreSnapshots): i64 {
+    out.skipped = 0;
+    return _bhv_arr_init(_bhv_store_snapshots_snapshots_at(out), sizeof(BhvMoodSnapshot));
+}
+
+# How many snapshots there are.
+#must_use
+fn bhv_store_snapshots_len(l: *BhvStoreSnapshots): i64 {
+    var a: *BhvArray = _bhv_store_snapshots_snapshots_at(l);
+    return a.len;
+}
+
+# Snapshot i, the oldest 0: its address (0 ≤ i < the count), or 0 for any other i. Valid until the list changes.
+#must_use
+fn bhv_store_snapshots_get(l: *BhvStoreSnapshots, i): *BhvMoodSnapshot {
+    var a: *BhvArray = _bhv_store_snapshots_snapshots_at(l);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_mood_snapshot_at(a.data, i);
+}
+
+# Appends a copy of *s. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn bhv_store_snapshots_push(l: *BhvStoreSnapshots, s: *BhvMoodSnapshot): i64 {
+    return _bhv_arr_push(_bhv_store_snapshots_snapshots_at(l), s);
+}
+
+# Gives back the list's records and leaves it empty. Returns 0.
+fn bhv_store_snapshots_drop(l: *BhvStoreSnapshots): i64 {
+    l.skipped = 0;
+    return _bhv_arr_drop(_bhv_store_snapshots_snapshots_at(l));
+}
+
+# Rust's `trait BhavaStore` (store.rs:19), its fourteen methods in order.
+trait BhvStore {
+    # Saves the profile under the id, in place of any there.
+    fn save_profile(self, id, n, p: *BhvPersonalityProfile): i64;
+    # Loads the id's profile into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_profile(self, id, n, out: *BhvPersonalityProfile, found: *i64): i64;
+    # Deletes the id's profile; *existed 1 when there was one, else 0.
+    fn delete_profile(self, id, n, existed: *i64): i64;
+    # The ids of every profile into *out, a new list (drop it), in the order of their bytes.
+    fn list_profile_ids(self, out: *BhvStoreIds): i64;
+    # Saves the emotional state under the id, in place of any there.
+    fn save_emotional_state(self, id, n, s: *BhvEmotionalState): i64;
+    # Loads the id's emotional state into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_emotional_state(self, id, n, out: *BhvEmotionalState, found: *i64): i64;
+    # Saves the mood history under the id, in place of any there.
+    fn save_mood_history(self, id, n, h: *BhvMoodHistory): i64;
+    # Loads the id's mood history into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_mood_history(self, id, n, out: *BhvMoodHistory, found: *i64): i64;
+    # Adds the snapshot after the id's others.
+    fn append_snapshot(self, id, n, s: *BhvMoodSnapshot): i64;
+    # The id's newest snapshots, as many as limit (a usize's word), into *out, a new list (drop it), the oldest first.
+    fn load_snapshots(self, id, n, limit, out: *BhvStoreSnapshots): i64;
+    # Saves the relationship graph under the id, in place of any there.
+    fn save_relationships(self, id, n, g: *BhvRelationshipGraph): i64;
+    # Loads the id's relationship graph into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_relationships(self, id, n, out: *BhvRelationshipGraph, found: *i64): i64;
+    # Saves the spirit under the id, in place of any there.
+    fn save_spirit(self, id, n, s: *BhvSpirit): i64;
+    # Loads the id's spirit into *out, a new one, *found 1; *found 0 when there is none.
+    fn load_spirit(self, id, n, out: *BhvSpirit, found: *i64): i64;
+}
+
 # --- layout_shared_data.cyr ---
 
 # layout_shared_data.cyr — the field-address and record-address helpers of the structs both tiers share.
@@ -30784,6 +30947,22 @@ fn _bhv_exposure_counts_at(base, i): *BhvExposureCounts {
 #pure
 fn _bhv_natal_chart_at(base, i): *BhvNatalChart {
     return base + i * sizeof(BhvNatalChart);
+}
+
+# BhvStoreIds: 32 bytes.
+
+# The address of record i of a strided BhvStoreIds array at base.
+#must_use
+#pure
+fn _bhv_store_ids_at(base, i): *BhvStoreIds {
+    return base + i * sizeof(BhvStoreIds);
+}
+
+# The address of `ids` (BhvArray) in the BhvStoreIds at p.
+#must_use
+#pure
+fn _bhv_store_ids_ids_at(p): *BhvArray {
+    return p + 0;
 }
 
 # --- layout.cyr ---
@@ -32095,4 +32274,20 @@ fn _bhv_manifested_profile_aspects_at(p): *BhvArray {
     at = at + sizeof(BhvCulturalContext) + sizeof(BhvEnergyState) + sizeof(BhvStressState);
     at = at + sizeof(BhvGrowthLedger) + sizeof(BhvEqProfile) + sizeof(BhvFlowState) + sizeof(BhvPreferenceBias);
     return at;
+}
+
+# BhvStoreSnapshots: 40 bytes in the f32 tier.
+
+# The address of record i of a strided BhvStoreSnapshots array at base.
+#must_use
+#pure
+fn _bhv_store_snapshots_at(base, i): *BhvStoreSnapshots {
+    return base + i * sizeof(BhvStoreSnapshots);
+}
+
+# The address of `snapshots` (BhvArray) in the BhvStoreSnapshots at p.
+#must_use
+#pure
+fn _bhv_store_snapshots_snapshots_at(p): *BhvArray {
+    return p + 0;
 }

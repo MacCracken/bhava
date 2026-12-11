@@ -38,7 +38,7 @@ would reasonably ask *"why did we do it this way?"*
 | [010](010-correct-rounding-at-both-precisions.md) | Correct rounding at both precisions | Accepted |
 | [011](011-json-byte-compatible-with-2x.md) | JSON: hand-written codecs, byte-compatible with 2.x | Accepted |
 | [012](012-two-precision-tiers-f32-first.md) | Two precision tiers, f32 first | Accepted; Decision 3's M1a twin timing awaits the maintainer |
-| [013](013-storage-on-patra.md) | Storage: `trait BhvStore` and `BhvPatraStore` on patra | Accepted; decision 9 (no in-memory store, no busy timeout) awaits the maintainer |
+| [013](013-storage-on-patra.md) | Storage: `trait BhvStore` and `BhvPatraStore` on patra | Accepted |
 | [014](014-time-and-text.md) | Time and text: `BhvTime`, RFC 3339, generated Unicode tables | Accepted |
 | [015](015-generated-field-address-helpers.md) | Generated field-address helpers, symbolic in the f32 tier | Proposed (M3 part 2) |
 

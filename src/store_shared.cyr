@@ -1,0 +1,73 @@
+# store_shared.cyr — the precision-free part of 2.1.0's store.rs (M9; ADR 013): what an id is, and the list of ids a
+# store gives. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the trait is src/store.cyr's.
+
+# The longest id, in bytes.
+# UPSTREAM(L9): patra:CHANGELOG.md [1.17.0]
+#   patra 1.16.6 answers a query for a longer id as no match, not as an error; at 1.17.0 it refuses one itself; parity:
+#   every member refuses such an id.
+const BHV_STORE_ID_MAX = 255;
+
+# UPSTREAM(L32): patra:CHANGELOG.md [1.17.1]
+#   patra 1.16.6 reads an id up to its first NUL, so one that holds a NUL is found by its prefix and never by itself; at
+#   1.17.1 it refuses one; parity: every member refuses such an id.
+#
+# BHV_ERR_NONE when the n bytes at id can name something in a store, else BHV_ERR_INVALID_ID: at most BHV_STORE_ID_MAX
+# bytes, UTF-8 as Rust's `&str` is, and no NUL, which patra's ids end at (ADR 013). An empty id is one, as in 2.1.0. Any
+# BhvStore should hold its ids to this.
+#must_use
+fn bhv_store_id_check(id, n): i64 {
+    if (n < 0 || n > BHV_STORE_ID_MAX) { return BHV_ERR_INVALID_ID; }
+    var k = 0;
+    while (k < n) {
+        if (load8(id + k) == 0) { return BHV_ERR_INVALID_ID; }
+        k = k + 1;
+    }
+    if (_bhv_utf8_ok(id, n) == 0) { return BHV_ERR_INVALID_ID; }
+    return BHV_ERR_NONE;
+}
+
+# Rust's `Vec<String>` of ids (store.rs:31): BhvTextRef records, each text the list's own.
+struct BhvStoreIds { ids: BhvArray; }
+
+# An empty list. Returns 0.
+fn bhv_store_ids_new(out: *BhvStoreIds): i64 {
+    return _bhv_arr_init(_bhv_store_ids_ids_at(out), sizeof(BhvTextRef));
+}
+
+# How many ids there are.
+#must_use
+fn bhv_store_ids_len(l: *BhvStoreIds): i64 {
+    var a: *BhvArray = _bhv_store_ids_ids_at(l);
+    return a.len;
+}
+
+# Id i: its address (0 ≤ i < the count), or 0 for any other i. Valid until the list changes.
+#must_use
+fn bhv_store_ids_get(l: *BhvStoreIds, i): *BhvTextRef {
+    var a: *BhvArray = _bhv_store_ids_ids_at(l);
+    if (i < 0 || i >= a.len) { return 0; }
+    return _bhv_text_ref_at(a.data, i);
+}
+
+# Appends a copy of the n bytes at id. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the list unchanged.
+fn bhv_store_ids_push(l: *BhvStoreIds, id, n): i64 {
+    var nl[8];
+    var r: BhvTextRef;
+    r.text = _bhv_own_text(id, n, &nl);
+    if (r.text == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    r.len = load64(&nl);
+    var e = _bhv_arr_push(_bhv_store_ids_ids_at(l), &r);
+    if (e != BHV_ERR_NONE) { _bhv_own_free(r.text); }
+    return e;
+}
+
+# Gives back every id and leaves the list empty. Returns 0.
+fn bhv_store_ids_drop(l: *BhvStoreIds): i64 {
+    var k = 0;
+    while (k < bhv_store_ids_len(l)) {
+        var r: *BhvTextRef = bhv_store_ids_get(l, k);
+        _bhv_own_free(r.text);
+        k = k + 1;
+    }
+    return _bhv_arr_drop(_bhv_store_ids_ids_at(l));
+}

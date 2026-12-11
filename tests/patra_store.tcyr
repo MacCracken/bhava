@@ -1,0 +1,640 @@
+# bhava — src/patra_store_shared.cyr and src/patra_store.cyr (M9; ADR 013): the Rust tests of storage.rs on scratch
+# files, what a reopened file holds, ids no store takes, the import of a 2.x store's export, a transaction undone, and
+# every failed allocation
+# Stdlib auto-included via cyrius.cyml; patra is the optional dependency of the feature `store`
+
+include "lib/patra.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/patra_store_shared.cyr"
+include "src/patra_store.cyr"
+
+# A path of this suite's, build/ps-<name>.db, in _ps_path.
+var _ps_path: u8[128];
+
+# Makes _ps_path and takes away any file there. The path.
+fn _ps_at(name): cstring {
+    sys_mkdir("build", 493);
+    var n = strlen(name);
+    memcpy(&_ps_path, "build/ps-", 9);
+    memcpy(&_ps_path + 9, name, n);
+    memcpy(&_ps_path + 9 + n, ".db\0", 4);
+    sys_unlink(&_ps_path);
+    return &_ps_path;
+}
+
+# Rust's test_store(): a new store at such a path. Its code.
+fn _ps_new(s: *BhvPatraStore, name): i64 {
+    return bhv_patra_store_open(s, _ps_at(name));
+}
+
+# Closes the store and takes its file away. The close's code.
+fn _ps_gone(s: *BhvPatraStore): i64 {
+    var e = bhv_patra_store_close(s);
+    sys_unlink(&_ps_path);
+    return e;
+}
+
+# Saves a profile of that name, its humor at that level, under the C string id. Its code.
+fn _ps_put(s: *BhvPatraStore, id, name, level): i64 {
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, name, strlen(name));
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, level);
+    var e = bhv_patra_store_save_profile(s, id, strlen(id), &p);
+    bhv_personality_profile_drop(&p);
+    return e;
+}
+
+# 100 when the C string id has a profile, and that name, and 10 times its humor's level and 1 when it has; else the
+# load's code.
+fn _ps_seen(s: *BhvPatraStore, id, name): i64 {
+    var p: BhvPersonalityProfile;
+    var found: i64[1];
+    var e = bhv_patra_store_load_profile(s, id, strlen(id), &p, &found);
+    if (e != BHV_ERR_NONE || found[0] == 0) { return e; }
+    var same = p.name_len == strlen(name) && memeq(p.name, name, p.name_len) == 1;
+    var r = 100 + 10 * bhv_personality_profile_get_trait(&p, BHV_TRAIT_KIND_HUMOR) + same;
+    bhv_personality_profile_drop(&p);
+    return r;
+}
+
+# A state of one feeling, stimulated at a fixed time, and its snapshot. Returns 0.
+fn _ps_feel(st: *BhvEmotionalState, sn: *BhvMoodSnapshot, emotion, x: f32): i64 {
+    var t: BhvTime;
+    bhv_time_new(&t, 1774396800, 0);
+    bhv_emotional_state_stimulate_at(st, emotion, x, &t);
+    return bhv_emotional_state_snapshot(sn, st);
+}
+
+# How many rows of the snapshots' table the id has, numbered 0 on without a gap; -1 for a gap.
+fn _ps_numbers(s: *BhvPatraStore, id, n): i64 {
+    var st = patra_prepare(s.db, "SELECT seq FROM mood_snapshots WHERE id = ? ORDER BY seq");
+    patra_bind_text(st, 0, id, n);
+    var rs = patra_query_prepared(s.db, st);
+    patra_finalize(st);
+    var rows = patra_result_count(rs);
+    var k = 0;
+    while (k < rows) {
+        if (patra_result_get_int(rs, k, 0) != k) { rows = 0 - 1; }
+        k = k + 1;
+    }
+    patra_result_free(rs);
+    return rows;
+}
+
+# Runs one statement of the suite's own, for what no store would write. Its code.
+fn _ps_sql(s: *BhvPatraStore, sql): i64 {
+    return patra_exec(s.db, sql);
+}
+
+# rust src/storage.rs: test_save_load_profile, test_load_missing_profile, test_delete_profile, test_list_profile_ids
+# rust src/storage.rs: test_overwrite_profile
+fn the_profiles(): i64 {
+    test_group("patra_store: test_*_profile, test_list_profile_ids");
+    var s: BhvPatraStore;
+    assert_eq(_ps_new(&s, "profiles"), BHV_ERR_NONE, "a store opens");
+    assert_eq(_ps_put(&s, "bot1", "TestBot", BHV_TRAIT_LEVEL_HIGHEST), BHV_ERR_NONE, "saved");
+    assert_eq(_ps_seen(&s, "bot1", "TestBot"), 141, "loaded, as it was");
+    assert_eq(_ps_seen(&s, "nonexistent", ""), 0, "nothing there is no error");
+    var was: i64[1];
+    _ps_put(&s, "x", "test", BHV_TRAIT_LEVEL_LOW);
+    assert_eq(bhv_patra_store_delete_profile(&s, "x", 1, &was) * 10 + was[0], 1, "deleted");
+    assert_eq(_ps_seen(&s, "x", "test"), 0, "gone");
+    assert_eq(bhv_patra_store_delete_profile(&s, "x", 1, &was) * 10 + was[0], 0, "and deleted only once");
+    _ps_put(&s, "x", "v1", BHV_TRAIT_LEVEL_LOW);
+    _ps_put(&s, "x", "v2", BHV_TRAIT_LEVEL_HIGHEST);
+    assert_eq(_ps_seen(&s, "x", "v2"), 141, "the later in place of the earlier");
+    bhv_patra_store_delete_profile(&s, "x", 1, &was);
+    bhv_patra_store_delete_profile(&s, "bot1", 4, &was);
+    _ps_put(&s, "b", "B", BHV_TRAIT_LEVEL_LOW);
+    _ps_put(&s, "a", "A", BHV_TRAIT_LEVEL_LOW);
+    _ps_put(&s, "été", "E", BHV_TRAIT_LEVEL_LOW);
+    _ps_put(&s, "", "0", BHV_TRAIT_LEVEL_LOW);
+    _ps_put(&s, "B", "B", BHV_TRAIT_LEVEL_LOW);
+    var l: BhvStoreIds;
+    var e = bhv_patra_store_list_profile_ids(&s, &l);
+    var ok = 0;
+    var want = "\0B\0a\0b\0été\0";
+    var k = 0;
+    while (k < bhv_store_ids_len(&l)) {
+        var r: *BhvTextRef = bhv_store_ids_get(&l, k);
+        ok = ok + (r.len == strlen(want) && _bhv_bytes_eq(r.text, want, r.len) == 1);
+        want = want + strlen(want) + 1;
+        k = k + 1;
+    }
+    assert_eq(e * 100 + bhv_store_ids_len(&l) * 10 + ok, 55, "listed by their bytes");
+    bhv_store_ids_drop(&l);
+    assert_eq(_ps_gone(&s), BHV_ERR_NONE, "closed");
+    return 0;
+}
+
+# rust src/storage.rs: test_save_load_emotional_state, test_save_load_mood_history, test_save_load_relationships
+# rust src/storage.rs: test_save_load_spirit, test_full_agent_persistence
+fn the_rest(): i64 {
+    test_group("patra_store: test_save_load_*, test_full_agent_persistence");
+    var s: BhvPatraStore;
+    var st: BhvEmotionalState;
+    var st2: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    var h: BhvMoodHistory;
+    var h2: BhvMoodHistory;
+    var g: BhvRelationshipGraph;
+    var g2: BhvRelationshipGraph;
+    var sp: BhvSpirit;
+    var sp2: BhvSpirit;
+    var f: i64[1];
+    var id = "agent42";
+    var half: f32 = f32_from(0.5);
+    _ps_new(&s, "rest");
+    _ps_put(&s, id, "Agent42", BHV_TRAIT_LEVEL_HIGH);
+    bhv_emotional_state_new(&st);
+    _ps_feel(&st, &sn, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_history_new(&h, 10);
+    bhv_mood_history_record(&h, &sn);
+    bhv_mood_history_record(&h, &sn);
+    bhv_relationship_graph_new(&g);
+    bhv_relationship_graph_record_interaction(&g, "alice", 5, "bob", 3, half, f32_from(0.2));
+    bhv_spirit_new(&sp);
+    bhv_spirit_add_passion(&sp, "coding", 6, "Writing elegant code", 20, f32_from(0.9));
+    var e = bhv_patra_store_save_emotional_state(&s, id, 7, &st) + bhv_patra_store_save_mood_history(&s, id, 7, &h);
+    e = e + bhv_patra_store_save_relationships(&s, id, 7, &g) + bhv_patra_store_save_spirit(&s, id, 7, &sp);
+    assert_eq(e, 0, "each saved under one id");
+    # Closed and opened again: what a file keeps.
+    bhv_patra_store_close(&s);
+    assert_eq(bhv_patra_store_open(&s, &_ps_path), BHV_ERR_NONE, "its file opens again");
+    assert_eq(_ps_seen(&s, id, "Agent42"), 131, "the profile");
+    e = bhv_patra_store_load_emotional_state(&s, id, 7, &st2, &f);
+    var a: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&st), BHV_EMOTION_JOY);
+    var b: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&st2), BHV_EMOTION_JOY);
+    assert_eq(e * 100 + f[0] * 10 + (a == b), 11, "the state, its joy bit for bit");
+    e = bhv_patra_store_load_mood_history(&s, id, 7, &h2, &f);
+    assert_eq(e * 100 + f[0] * 10 + bhv_mood_history_len(&h2), 12, "the history");
+    e = bhv_patra_store_load_relationships(&s, id, 7, &g2, &f);
+    var r = bhv_relationship_graph_get(&g2, "alice", 5, "bob", 3) != 0;
+    assert_eq(e * 100 + f[0] * 10 + bhv_relationship_graph_len(&g2) + r, 12, "the relationships");
+    e = bhv_patra_store_load_spirit(&s, id, 7, &sp2, &f);
+    var pa: *BhvPassion = bhv_spirit_passion(&sp2, 0);
+    assert_eq(e * 100 + f[0] * 10 + memeq(pa.name, "coding", 6), 11, "and the spirit");
+    bhv_emotional_state_drop(&st2);
+    bhv_mood_history_drop(&h2);
+    bhv_relationship_graph_drop(&g2);
+    bhv_spirit_drop(&sp2);
+    e = bhv_patra_store_load_spirit(&s, "no", 2, &sp2, &f) * 10 + f[0];
+    e = e + bhv_patra_store_load_relationships(&s, "no", 2, &g2, &f) * 10 + f[0];
+    e = e + bhv_patra_store_load_mood_history(&s, "no", 2, &h2, &f) * 10 + f[0];
+    assert_eq(e + bhv_patra_store_load_emotional_state(&s, "no", 2, &st2, &f) * 10 + f[0], 0, "another id has none");
+    # A document past the buffer it is first written to.
+    var k = 0;
+    while (k < 60) {
+        bhv_spirit_add_pain(&sp, "a longer trigger", 16, "a description of some length, again and again", 45, half);
+        k = k + 1;
+    }
+    bhv_patra_store_save_spirit(&s, id, 7, &sp);
+    e = bhv_patra_store_load_spirit(&s, id, 7, &sp2, &f);
+    assert_eq(e * 100 + bhv_spirit_pain_count(&sp2), 60, "a long document whole");
+    bhv_spirit_drop(&sp2);
+    bhv_spirit_drop(&sp);
+    bhv_relationship_graph_drop(&g);
+    bhv_mood_history_drop(&h);
+    bhv_emotional_state_drop(&st);
+    _ps_gone(&s);
+    return 0;
+}
+
+# rust src/storage.rs: test_append_and_load_snapshots, test_load_snapshots_with_limit, test_append_snapshot_seq_per_id
+# rust src/storage.rs: test_load_snapshots_huge_limit, test_corrupt_rows_return_none
+fn the_snapshots(): i64 {
+    test_group("patra_store: test_*_snapshot*, test_corrupt_rows_return_none");
+    var s: BhvPatraStore;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    var l: BhvStoreSnapshots;
+    var zero: f32 = f32_from(0.0);
+    _ps_new(&s, "snapshots");
+    bhv_emotional_state_new(&st);
+    _ps_feel(&st, &sn, BHV_EMOTION_JOY, zero);
+    bhv_patra_store_append_snapshot(&s, "a", 1, &sn);
+    _ps_feel(&st, &sn, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_patra_store_append_snapshot(&s, "a", 1, &sn);
+    _ps_feel(&st, &sn, BHV_EMOTION_FRUSTRATION, f32_from(0.3));
+    bhv_patra_store_append_snapshot(&s, "a", 1, &sn);
+    var e = bhv_patra_store_load_snapshots(&s, "a", 1, 10, &l);
+    var first: *BhvMoodSnapshot = bhv_store_snapshots_get(&l, 0);
+    var last: *BhvMoodSnapshot = bhv_store_snapshots_get(&l, 2);
+    var a: f32 = first.deviation;
+    var b: f32 = last.deviation;
+    assert_eq(e * 100 + bhv_store_snapshots_len(&l) * 10 + (b > a), 31, "three, the calm one first");
+    bhv_store_snapshots_drop(&l);
+    bhv_patra_store_load_snapshots(&s, "a", 1, 2, &l);
+    first = bhv_store_snapshots_get(&l, 0);
+    a = first.deviation;
+    assert_eq(bhv_store_snapshots_len(&l) * 10 + (a > zero), 21, "the two newest, the older first");
+    bhv_store_snapshots_drop(&l);
+    var k = 0;
+    while (k < 10) {
+        bhv_patra_store_append_snapshot(&s, "ten", 3, &sn);
+        k = k + 1;
+    }
+    bhv_patra_store_load_snapshots(&s, "ten", 3, 3, &l);
+    assert_eq(bhv_store_snapshots_len(&l), 3, "as many as asked for");
+    bhv_store_snapshots_drop(&l);
+    bhv_patra_store_load_snapshots(&s, "ten", 3, 0 - 1, &l);
+    assert_eq(bhv_store_snapshots_len(&l), 10, "usize::MAX of them: all there are");
+    bhv_store_snapshots_drop(&l);
+    e = bhv_patra_store_load_snapshots(&s, "ten", 3, 0, &l);
+    assert_eq(e * 10 + bhv_store_snapshots_len(&l), 0, "none of them: none");
+    bhv_store_snapshots_drop(&l);
+    k = 0;
+    while (k < 5) {
+        if (k % 2 == 0) { bhv_patra_store_append_snapshot(&s, "p", 1, &sn); }
+        if (k % 2 == 1) { bhv_patra_store_append_snapshot(&s, "q", 1, &sn); }
+        k = k + 1;
+    }
+    assert_eq(_ps_numbers(&s, "p", 1) * 10 + _ps_numbers(&s, "q", 1), 32, "each id counts its own, from 0");
+    # Rows no store writes.
+    _ps_sql(&s, "INSERT INTO personality_profiles VALUES ('bad', '{not json')");
+    assert_eq(_ps_seen(&s, "bad", ""), BHV_ERR_DESERIALIZE, "a damaged profile is an error, not a missing one");
+    bhv_patra_store_append_snapshot(&s, "s", 1, &sn);
+    _ps_sql(&s, "INSERT INTO mood_snapshots VALUES ('s', 1, 'garbage')");
+    bhv_patra_store_append_snapshot(&s, "s", 1, &sn);
+    e = bhv_patra_store_load_snapshots(&s, "s", 1, 10, &l);
+    assert_eq(e * 100 + bhv_store_snapshots_len(&l) * 10 + l.skipped, 21, "a damaged snapshot left out, and said so");
+    bhv_store_snapshots_drop(&l);
+    bhv_emotional_state_drop(&st);
+    _ps_gone(&s);
+    return 0;
+}
+
+# Set by a thread of _ps_writer's that fails.
+var _ps_failed = 0;
+
+# A thread: 25 snapshots through a store of its own. Returns 0.
+fn _ps_writer(arg): i64 {
+    var s: BhvPatraStore;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_snapshot(&sn, &st);
+    if (bhv_patra_store_open(&s, &_ps_path) != BHV_ERR_NONE) {
+        atomic_fetch_add(&_ps_failed, 1);
+        return 0;
+    }
+    var k = 0;
+    while (k < 25) {
+        var e = bhv_patra_store_append_snapshot(&s, "shared", 6, &sn);
+        if (e != BHV_ERR_NONE) { atomic_fetch_add(&_ps_failed, 1); }
+        k = k + 1;
+    }
+    bhv_patra_store_close(&s);
+    bhv_emotional_state_drop(&st);
+    return 0;
+}
+
+# rust src/storage.rs: test_append_snapshot_concurrent_connections
+fn together(): i64 {
+    test_group("patra_store: test_append_snapshot_concurrent_connections");
+    var s: BhvPatraStore;
+    var th: i64[4];
+    _ps_new(&s, "together");
+    var k = 0;
+    while (k < 4) {
+        th[k] = thread_create(&_ps_writer, 0);
+        if (th[k] == 0) { _ps_failed = _ps_failed + 100; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < 4) {
+        thread_join(th[k]);
+        k = k + 1;
+    }
+    assert_eq(_ps_failed, 0, "four threads append, each through its own store");
+    assert_eq(_ps_numbers(&s, "shared", 6), 100, "a hundred, numbered 0 to 99 with no gap and no double");
+    _ps_gone(&s);
+    return 0;
+}
+
+# What ADR 013 adds: ids no store takes, a closed store, a file that is no database, and the trait.
+fn refused(): i64 {
+    test_group("patra_store: refusals, and the trait");
+    var s: BhvPatraStore;
+    var f: i64[1];
+    var p: BhvPersonalityProfile;
+    var l: BhvStoreIds;
+    var sl: BhvStoreSnapshots;
+    var sn: BhvMoodSnapshot;
+    var st: BhvEmotionalState;
+    var id: u8[256];
+    memset(&id, 107, 256);
+    _ps_new(&s, "refused");
+    bhv_personality_profile_new(&p, "P", 1);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_snapshot(&sn, &st);
+    var bad = BHV_ERR_INVALID_ID;
+    var n = (bhv_patra_store_save_profile(&s, &id, 256, &p) == bad);
+    n = n + (bhv_patra_store_load_profile(&s, &id, 256, &p, &f) == bad && f[0] == 0);
+    n = n + (bhv_patra_store_delete_profile(&s, &id, 256, &f) == bad && f[0] == 0);
+    n = n + (bhv_patra_store_append_snapshot(&s, &id, 256, &sn) == bad);
+    n = n + (bhv_patra_store_load_snapshots(&s, &id, 256, 1, &sl) == bad);
+    n = n + (bhv_patra_store_save_emotional_state(&s, "a\0b", 3, &st) == bad);
+    assert_eq(n, 6, "an id no store takes is refused by every member that takes one");
+    assert_eq(bhv_patra_store_save_profile(&s, &id, 255, &p), BHV_ERR_NONE, "255 bytes are an id");
+    bhv_patra_store_list_profile_ids(&s, &l);
+    var r: *BhvTextRef = bhv_store_ids_get(&l, 0);
+    assert_eq(bhv_store_ids_len(&l) * 1000 + r.len, 1255, "and nothing else was written");
+    bhv_store_ids_drop(&l);
+    # Its values are bound, never read as SQL.
+    var sly = "x'; DROP TABLE spirits; --";
+    _ps_put(&s, sly, sly, BHV_TRAIT_LEVEL_LOW);
+    assert_eq(_ps_seen(&s, sly, sly), 111, "an id is only ever a value");
+    var o: dyn BhvStore = &s;
+    var q: BhvPersonalityProfile;
+    var e = o.load_profile(&id, 255, &q, &f);
+    assert_eq(e * 10 + f[0], 1, "through the trait");
+    bhv_personality_profile_drop(&q);
+    bhv_patra_store_close(&s);
+    var err: BhvError;
+    n = (o.save_profile("a", 1, &p) == BHV_ERR_STORAGE) + (o.load_profile("a", 1, &q, &f) == BHV_ERR_STORAGE);
+    n = n + (o.delete_profile("a", 1, &f) == BHV_ERR_STORAGE) + (o.list_profile_ids(&l) == BHV_ERR_STORAGE);
+    n = n + (o.append_snapshot("a", 1, &sn) == BHV_ERR_STORAGE);
+    n = n + (o.load_snapshots("a", 1, 5, &sl) == BHV_ERR_STORAGE);
+    assert_eq(n, 6, "a closed store answers nothing, and is no empty one");
+    bhv_patra_store_error(&s, &err);
+    assert_eq(err.code * 100 + (err.alen > 0), 801, "and says why");
+    assert_eq(bhv_patra_store_close(&s), BHV_ERR_NONE, "closed twice is closed");
+    file_write_all(&_ps_path, "this is no database, only some text that is long enough to be read as one", 73);
+    assert_eq(bhv_patra_store_open(&s, &_ps_path), BHV_ERR_STORAGE, "another file is no store");
+    assert_eq(bhv_patra_store_open(&s, "build/no/such/place.db"), BHV_ERR_STORAGE, "nor a place that is none");
+    n = streq(bhv_patra_error_str(PATRA_ERR_FULL), "the database is full");
+    n = n + streq(bhv_patra_error_str(PATRA_OK), "no error");
+    n = n + streq(bhv_patra_error_str(PATRA_ERR_MAGIC), "the file is no patra database");
+    n = n + streq(bhv_patra_error_str(PATRA_ERR_EXISTS), "the table already exists");
+    n = n + streq(bhv_patra_error_str(PATRA_ERR_NOTFOUND), "a table is missing");
+    n = n + streq(bhv_patra_error_str(PATRA_ERR_PAGE), "a page of the database is damaged");
+    assert_eq(n + streq(bhv_patra_error_str(PATRA_ERR_SYNTAX), "patra refused a statement"), 7, "patra's codes told");
+    sys_unlink(&_ps_path);
+    bhv_personality_profile_drop(&p);
+    bhv_emotional_state_drop(&st);
+    return 0;
+}
+
+# The committed export of a 2.x store (scripts/migrate_sqlite_v2.py made it from a database of 2.1.0's tables), then
+# exports that are not whole.
+fn moved(): i64 {
+    test_group("patra_store: the import of a 2.x store");
+    var s: BhvPatraStore;
+    var rep: BhvImportReport;
+    var l: BhvStoreIds;
+    var sl: BhvStoreSnapshots;
+    _ps_new(&s, "moved");
+    _ps_put(&s, "agent42", "before", BHV_TRAIT_LEVEL_HIGH);
+    assert_eq(bhv_patra_store_import(&s, "tests/fixtures/export_v2.txt", &rep), BHV_ERR_NONE, "imported");
+    assert_eq(rep.imported * 100 + rep.snapshots, 1104, "eleven of the fourteen documents, four of them snapshots");
+    assert_eq(rep.refused_ids * 10 + rep.unreadable, 12, "one id too long, two that are no document");
+    assert_eq(_ps_seen(&s, "agent42", "Agent42"), 111, "the 2.x profile in place of the one there");
+    bhv_patra_store_list_profile_ids(&s, &l);
+    assert_eq(bhv_store_ids_len(&l), 3, "the three profiles");
+    bhv_store_ids_drop(&l);
+    bhv_patra_store_load_snapshots(&s, "a", 1, 10, &sl);
+    var x: *BhvMoodSnapshot = bhv_store_snapshots_get(&sl, 0);
+    var y: *BhvMoodSnapshot = bhv_store_snapshots_get(&sl, 2);
+    var a: f32 = x.deviation;
+    var b: f32 = y.deviation;
+    var ok = a == f32_from(0.1) && b == f32_from(0.3);
+    assert_eq(bhv_store_snapshots_len(&sl) * 10 + ok, 31, "an id's snapshots in their order");
+    bhv_store_snapshots_drop(&sl);
+    assert_eq(_ps_numbers(&s, "a", 1) * 10 + _ps_numbers(&s, "b", 1), 31, "numbered afresh");
+    var e: BhvEmotionalState;
+    var h: BhvMoodHistory;
+    var g: BhvRelationshipGraph;
+    var sp: BhvSpirit;
+    var f: i64[4];
+    bhv_patra_store_load_emotional_state(&s, "agent42", 7, &e, &f);
+    bhv_patra_store_load_mood_history(&s, "agent42", 7, &h, &f + 8);
+    bhv_patra_store_load_relationships(&s, "world1", 6, &g, &f + 16);
+    bhv_patra_store_load_spirit(&s, "agent42", 7, &sp, &f + 24);
+    assert_eq(f[0] + f[1] + f[2] + f[3], 4, "and the rest of the agent");
+    bhv_emotional_state_drop(&e);
+    bhv_mood_history_drop(&h);
+    bhv_relationship_graph_drop(&g);
+    bhv_spirit_drop(&sp);
+    # Again: documents replaced, snapshots added.
+    bhv_patra_store_import(&s, "tests/fixtures/export_v2.txt", &rep);
+    assert_eq(_ps_numbers(&s, "a", 1), 6, "a second import adds its snapshots after the first's");
+    # A file cut short, one with more after its end, one that is none, and none at all: nothing changes.
+    var n: i64[1];
+    var oom: i64[1];
+    var text = _bhv_export_file("tests/fixtures/export_v2.txt", &n, &oom);
+    rep.imported = 77;
+    var cut = "build/ps-cut.txt";
+    file_write_all(cut, text, n[0] - 8);
+    ok = (bhv_patra_store_import(&s, cut, &rep) == BHV_ERR_DESERIALIZE);
+    file_write_all(cut, text, 700);
+    ok = ok + (bhv_patra_store_import(&s, cut, &rep) == BHV_ERR_DESERIALIZE);
+    file_write_all(cut, "bhava-export 2\nend 0\n", 21);
+    ok = ok + (bhv_patra_store_import(&s, cut, &rep) == BHV_ERR_DESERIALIZE);
+    file_write_all(cut, "bhava-export 1\nend 0\n", 21);
+    ok = ok + (bhv_patra_store_import(&s, cut, &rep) == BHV_ERR_NONE && rep.imported == 0);
+    rep.imported = 77;
+    sys_unlink(cut);
+    ok = ok + (bhv_patra_store_import(&s, cut, &rep) == BHV_ERR_STORAGE && rep.imported == 77);
+    assert_eq(ok * 10 + _ps_numbers(&s, "a", 1), 56, "a file that is no whole export changes nothing");
+    _bhv_free(text);
+    _ps_gone(&s);
+    return 0;
+}
+
+# A refused import, then another writer, then an append (UPSTREAM(L39)'s case): patra 1.16.6 remembers the page its
+# rolled-back transaction added, and takes it for the table's last once the file's generation is the one it had then.
+fn rolled_back(): i64 {
+    test_group("patra_store: an append after a refused import");
+    var s: BhvPatraStore;
+    var t: BhvPatraStore;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    var rep: BhvImportReport;
+    var n: i64[1];
+    var oom: i64[1];
+    var cut = "build/ps-cut.txt";
+    var text = _bhv_export_file("tests/fixtures/export_v2.txt", &n, &oom);
+    file_write_all(cut, text, n[0] - 8);
+    _bhv_free(text);
+    _ps_new(&s, "rolled");
+    bhv_patra_store_open(&t, &_ps_path);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_snapshot(&sn, &st);
+    # Twelve, so that the import's four begin a page.
+    var k = 0;
+    while (k < 12) {
+        bhv_patra_store_append_snapshot(&s, "x", 1, &sn);
+        k = k + 1;
+    }
+    var e = bhv_patra_store_import(&s, cut, &rep);
+    assert_eq(e * 100 + _ps_numbers(&t, "x", 1), BHV_ERR_DESERIALIZE * 100 + 12, "refused, and undone");
+    k = 0;
+    while (k < 5) {
+        _ps_put(&t, "p", "P", BHV_TRAIT_LEVEL_LOW);
+        k = k + 1;
+    }
+    bhv_patra_store_append_snapshot(&t, "y", 1, &sn);
+    var now = load64(_db_hdr(t.db) + HDR_COMMITGEN);
+    assert_eq(load64(s.db + DB_LP_GEN), now, "premise: the file is at the generation the transaction had");
+    assert_eq(bhv_patra_store_append_snapshot(&s, "x", 1, &sn), BHV_ERR_NONE, "then one more");
+    assert_eq(_ps_numbers(&t, "x", 1) * 10 + _ps_numbers(&t, "y", 1), 131, "is in its table, as every other is");
+    assert_eq(_ps_seen(&t, "p", "P"), 111, "and so is the other writer's profile");
+    bhv_patra_store_close(&t);
+    bhv_emotional_state_drop(&st);
+    sys_unlink(cut);
+    _ps_gone(&s);
+    return 0;
+}
+
+# Every allocation of bhava's own fails in turn: an error, nothing kept, and the store as it was.
+fn failures(): i64 {
+    test_group("patra_store: every allocation failed");
+    var s: BhvPatraStore;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    var p: BhvPersonalityProfile;
+    var l: BhvStoreIds;
+    var sl: BhvStoreSnapshots;
+    var rep: BhvImportReport;
+    var f: i64[1];
+    var b0, s0 = _bhv_scratch_take(8192);
+    _bhv_scratch_give(b0, s0);
+    _ps_new(&s, "failures");
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_snapshot(&sn, &st);
+    _ps_put(&s, "a", "A", BHV_TRAIT_LEVEL_HIGH);
+    bhv_patra_store_append_snapshot(&s, "a", 1, &sn);
+    bhv_patra_store_append_snapshot(&s, "a", 1, &sn);
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    var oom = 0;
+    var bad = 0;
+    var k = 1;
+    while (k <= 8) {
+        _bhv_alloc_fail_at(k, 1);
+        var e = bhv_patra_store_load_profile(&s, "a", 1, &p, &f);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_personality_profile_drop(&p); } else { oom = oom + (e == BHV_ERR_OUT_OF_MEMORY); }
+        if (e != BHV_ERR_NONE && f[0] == 1) { bad = bad + 1; }
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_patra_store_list_profile_ids(&s, &l);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_store_ids_drop(&l); } else { oom = oom + (e == BHV_ERR_OUT_OF_MEMORY); }
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_patra_store_load_snapshots(&s, "a", 1, 5, &sl);
+        _bhv_alloc_disarm();
+        if (e == BHV_ERR_NONE) { bhv_store_snapshots_drop(&sl); } else { oom = oom + (e == BHV_ERR_OUT_OF_MEMORY); }
+        _bhv_alloc_fail_at(k, 1);
+        e = bhv_patra_store_import(&s, "tests/fixtures/export_v2.txt", &rep);
+        _bhv_alloc_disarm();
+        oom = oom + (e == BHV_ERR_OUT_OF_MEMORY);
+        if (e == BHV_ERR_OUT_OF_MEMORY && _ps_numbers(&s, "a", 1) != 2) { bad = bad + 1; }
+        if (_bhv_alloc_live != live) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq((oom >= 12) * 10 + bad, 10, "an error, nothing kept, and nothing half done");
+    _bhv_alloc_track(0);
+    bhv_emotional_state_drop(&st);
+    _ps_gone(&s);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    var s: BhvPatraStore;
+    test_group("patra_store: before patra_init()");
+    assert_eq(_ps_new(&s, "early"), BHV_ERR_STORAGE, "no store opens before patra_init()");
+    assert_eq(patra_init(), PATRA_OK, "patra_init()");
+    the_profiles();
+    the_rest();
+    the_snapshots();
+    together();
+    refused();
+    moved();
+    rolled_back();
+    failures();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

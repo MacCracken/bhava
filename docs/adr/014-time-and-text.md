@@ -195,9 +195,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
    for `ai`'s two and `monitor`'s two and at M5 for `appraisal`'s: each has one, and the structural tests above hold its
    wall-clock form to it.*
 
-   ADR 013 leaves to M9 whether `BhvPatraStore` carries `updated_at` / `created_at`. If it does and fills them from
-   `bhv_time_now()`, its saves read the clock and fall under this rule: those columns get no golden rows, only a
-   structural test.
+   ADR 013 left to M9 whether `BhvPatraStore` carries `updated_at` / `created_at`. *Decided at M9: it does not, so no
+   store member reads the clock.*
 
 ### Text (D10)
 

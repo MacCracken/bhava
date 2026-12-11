@@ -183,8 +183,8 @@ fn error_codes(): i64 {
     assert_eq(BHV_ERR_UNKNOWN_TRAIT, 1, "UnknownTrait first");
     assert_eq(BHV_ERR_STORAGE, 8, "Storage follows InvalidDecayRate: Network is not carried");
     assert_eq(BHV_ERR_MISSING_REQUIRED, 9, "ValidationError's after BhavaError's");
-    assert_eq(BHV_ERR_BUFFER_TOO_SMALL, 14, "the Cyrius-only codes last");
-    assert_eq(BHV_ERR_COUNT, 15, "15 codes, NONE included");
+    assert_eq(BHV_ERR_INVALID_ID, 15, "the Cyrius-only codes last");
+    assert_eq(BHV_ERR_COUNT, 16, "16 codes, NONE included");
     assert_streq(bhv_error_name(BHV_ERR_INVALID_DECAY_RATE), "InvalidDecayRate", "a variant's name");
     assert_streq(bhv_error_name(BHV_ERR_OUT_OF_MEMORY), "OutOfMemory", "a Cyrius-only name");
     assert_streq(bhv_error_name(BHV_ERR_COUNT), "Unknown", "past the last code");
@@ -202,6 +202,8 @@ fn error_other_texts(): i64 {
     assert_eq(_tx_is(_shown(&e), "malformed JSON document"), 1, "Deserialize");
     bhv_error_new(&e, BHV_ERR_BUFFER_TOO_SMALL);
     assert_eq(_tx_is(_shown(&e), "the result buffer is too small"), 1, "BufferTooSmall");
+    bhv_error_new(&e, BHV_ERR_INVALID_ID);
+    assert_eq(_tx_is(_shown(&e), "an id is at most 255 bytes of UTF-8 without a NUL"), 1, "InvalidId");
     bhv_error_new(&e, BHV_ERR_NONE);
     assert_eq(_tx_is(_shown(&e), "no error"), 1, "NONE");
     bhv_error_new(&e, 99);

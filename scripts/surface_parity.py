@@ -19,6 +19,8 @@ gives each public item in the f32 tier:
 - `impl Default for T`, `#[derive(Default)]` -> `fn bhv_<t>_default(`
 - `impl From<f32> for T`                     -> `fn bhv_<t>_from(`
 - `impl T { pub const X }`                   -> `var BHV_<MODULE>_<T>_X` (src/constants.cyr)
+- `pub trait T` and each `fn m` of it        -> `trait <TYPES[T]>` and its `fn m(`
+- `impl T for U`, T a trait of the spec's    -> `impl <TYPES[T]> for <TYPES[U]>`
 - `#[derive(Debug)]`                         -> not carried (D13; ADR 009 row 30)
 
 Where the rules give no single name, MAPPED lists the Cyrius names that carry the item, and they are checked too; an
@@ -45,7 +47,7 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment", "belief", "intuition", "aesthetic", "zodiac"]
+          "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -180,6 +182,9 @@ TYPES = {
     "Aspect": ("BhvAspect", "aspect"),
     "NatalChart": ("BhvNatalChart", "natal_chart"),
     "ManifestedProfile": ("BhvManifestedProfile", "manifested_profile"),
+    # The store on SQLite is the store on patra (ADR 013).
+    "BhavaStore": ("BhvStore", "store"),
+    "SqliteStore": ("BhvPatraStore", "patra_store"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
@@ -357,6 +362,7 @@ NOT_CARRIED = {
     ("environment", "apply_environment"): "ADR 009 row 29 (D15): deprecated in 2.1.0; environment_adjusted is ported",
     ("actr", "ActivationStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
     ("belief", "BeliefSystemRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
+    ("storage", "open_in_memory"): "ADR 009 row 23 (ADR 013: a test's store is a scratch file)",
     ("preference", "PreferenceStoreRaw"): "serde mechanics (D6): the raw wire form is the reader's, never a type",
 }
 DROPPED_DERIVES = {"Debug": "D13", "Clone": "a struct copy", "Copy": "a struct copy", "thiserror::Error": "Display",
@@ -374,7 +380,7 @@ def snake(name):
 
 def defined():
     """The names src/*.cyr defines (src/f64/ left out), as `fn n`, `struct n`, `enum n`, `const n`, `var n` and, for
-    an enum's members, `member n`."""
+    an enum's members, `member n`; a trait's `trait n` and `trait n.<member>`, and an impl's `impl n for t`."""
     names = set()
     for path in sorted((root / "src").glob("*.cyr")):
         text = path.read_text(encoding="utf-8")
@@ -382,6 +388,9 @@ def defined():
             names |= {f"{kind} {n}" for n in re.findall(rf"^\s*(?:public\s+)?{kind}\s+(\w+)", text, re.M)}
         for body in re.findall(r"^enum\s+\w+\s*\{(.*?)^\}", text, re.M | re.S):
             names |= {f"member {n}" for n in re.findall(r"^\s*(\w+)\s*=", body, re.M)}
+        for name, body in re.findall(r"^trait\s+(\w+)\s*\{(.*?)^\}", text, re.M | re.S):
+            names |= {f"trait {name}"} | {f"trait {name}.{n}" for n in re.findall(r"^\s*fn\s+(\w+)\(", body, re.M)}
+        names |= {f"impl {a} for {b}" for a, b in re.findall(r"^impl\s+(\w+)\s+for\s+(\w+)\s*\{", text, re.M)}
     return names
 
 
@@ -425,6 +434,10 @@ def wanted(module, it):
         need.append(f"var BHV_{module.upper()}_{snake(it['owner'])}_{it['name']}")
     elif kind == "fn":
         need.append(f"fn bhv_{it['name']}")
+    elif kind == "trait":
+        need.append(f"trait {TYPES[it['name']][0]}")
+    elif kind == "trait_fn":
+        need.append(f"trait {TYPES[it['owner']][0]}.{it['name']}")
     elif kind == "impl":
         t = TYPES[it["owner"]][1]
         trait = it["name"]
@@ -438,6 +451,8 @@ def wanted(module, it):
             need.append(f"fn bhv_{t}_to_json")
         elif trait == "From":
             need.append(f"fn bhv_{t}_from")
+        elif trait in TYPES:
+            need.append(f"impl {TYPES[trait][0]} for {TYPES[it['owner']][0]}")
         elif key not in MAPPED:
             raise KeyError(f"impl {trait}")
     elif kind == "field":

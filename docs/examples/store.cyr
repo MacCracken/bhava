@@ -1,0 +1,58 @@
+# store.cyr — an agent kept between runs: bhava's store on patra, used through `trait BhvStore` as any backend would be
+#
+#   cyrius build --features store docs/examples/store.cyr build/store-example && ./build/store-example
+#
+# A consumer's cyrius.cyml declares bhava with `modules = ["dist/bhava.cyr", "dist/bhava-store.cyr"]` and patra at tag
+# 1.16.6; here `--features store` brings patra, and the two bundles are this repository's own.
+
+include "dist/bhava.cyr"
+include "dist/bhava-store.cyr"
+
+# Saves what the agent is under its id, whatever the store is. BHV_ERR_NONE, or an error's code.
+fn remember(o: dyn BhvStore, id, p: *BhvPersonalityProfile): i64 {
+    return o.save_profile(id, strlen(id), p);
+}
+
+# Greets the agent of that id, or says there is none. BHV_ERR_NONE, or an error's code.
+fn greet(o: dyn BhvStore, id): i64 {
+    var p: BhvPersonalityProfile;
+    var found: i64[1];
+    var e = o.load_profile(id, strlen(id), &p, &found);
+    if (e != BHV_ERR_NONE) { return e; }
+    if (found[0] == 0) {
+        println("no such agent");
+        return BHV_ERR_NONE;
+    }
+    print(p.name, p.name_len);
+    println(" is back");
+    bhv_personality_profile_drop(&p);
+    return BHV_ERR_NONE;
+}
+
+# Makes a Scorpio, keeps it, closes the store, and finds it again. The process' exit status.
+fn main(): i64 {
+    alloc_init();
+    # Once, on the main thread, before any store is opened.
+    patra_init();
+    var path = "build/store-example.db";
+    sys_mkdir("build", 493);
+    sys_unlink(path);
+    var s: BhvPatraStore;
+    if (bhv_patra_store_open(&s, path) != BHV_ERR_NONE) { return 1; }
+    var p: BhvPersonalityProfile;
+    if (bhv_sign_profile(&p, BHV_ZODIAC_SIGN_SCORPIO) != BHV_ERR_NONE) { return 1; }
+    var o: dyn BhvStore = &s;
+    var e = remember(o, "npc-1", &p);
+    bhv_personality_profile_drop(&p);
+    bhv_patra_store_close(&s);
+    if (e == BHV_ERR_NONE) { e = bhv_patra_store_open(&s, path); }
+    if (e == BHV_ERR_NONE) { e = greet(o, "npc-1"); }
+    if (e == BHV_ERR_NONE) { e = greet(o, "npc-2"); }
+    bhv_patra_store_close(&s);
+    sys_unlink(path);
+    if (e != BHV_ERR_NONE) { return 1; }
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

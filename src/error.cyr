@@ -37,14 +37,15 @@ enum BhvErrorCode {
     BHV_ERR_TOO_LONG = 10;
     BHV_ERR_TOO_SHORT = 11;
     # Cyrius only, from here: a refused allocation (where Rust aborts the process), the JSON readers' refusal (ADR 011),
-    # and a caller buffer too small for a result Rust returns as an owned value.
+    # a caller buffer too small for a result Rust returns as an owned value, and an id a store does not take (ADR 013).
     BHV_ERR_OUT_OF_MEMORY = 12;
     BHV_ERR_DESERIALIZE = 13;
     BHV_ERR_BUFFER_TOO_SMALL = 14;
+    BHV_ERR_INVALID_ID = 15;
 }
 
 # The number of codes, BHV_ERR_NONE included: every code is in 0 .. BHV_ERR_COUNT - 1.
-const BHV_ERR_COUNT = 15;
+const BHV_ERR_COUNT = 16;
 
 # An error's value: its code, its texts `a` (`alen` bytes) and `b` (`blen` bytes), its float `value` of precision
 # `width` (32 or 64; 0 when it has none) and its integers `n1` and `n2`. Which fields a code uses:
@@ -67,8 +68,8 @@ struct BhvError {
 }
 
 # The name of an error code: 2.1.0's variant name (`"InvalidConfig"`) for the codes that mirror one, `"OutOfMemory"`,
-# `"Deserialize"` and `"BufferTooSmall"` for the Cyrius-only codes, `"None"` for BHV_ERR_NONE and `"Unknown"` for a
-# value that is no code.
+# `"Deserialize"`, `"BufferTooSmall"` and `"InvalidId"` for the Cyrius-only codes, `"None"` for BHV_ERR_NONE and
+# `"Unknown"` for a value that is no code.
 #must_use
 #pure
 fn bhv_error_name(code): cstring {
@@ -88,6 +89,7 @@ fn bhv_error_name(code): cstring {
         BHV_ERR_OUT_OF_MEMORY => { return "OutOfMemory"; }
         BHV_ERR_DESERIALIZE => { return "Deserialize"; }
         BHV_ERR_BUFFER_TOO_SMALL => { return "BufferTooSmall"; }
+        BHV_ERR_INVALID_ID => { return "InvalidId"; }
         _ => { return "Unknown"; }
     }
     return "Unknown";
@@ -296,6 +298,7 @@ fn bhv_error_display(sb, p: *BhvError): i64 {
     if (c == BHV_ERR_OUT_OF_MEMORY) { return _bhv_sb_cstr(sb, "an allocation was refused"); }
     if (c == BHV_ERR_DESERIALIZE) { return _bhv_sb_cstr(sb, "malformed JSON document"); }
     if (c == BHV_ERR_BUFFER_TOO_SMALL) { return _bhv_sb_cstr(sb, "the result buffer is too small"); }
+    if (c == BHV_ERR_INVALID_ID) { return _bhv_sb_cstr(sb, "an id is at most 255 bytes of UTF-8 without a NUL"); }
     if (c == BHV_ERR_NONE) { return _bhv_sb_cstr(sb, "no error"); }
     return _bhv_sb_cstr(sb, "unknown error");
 }

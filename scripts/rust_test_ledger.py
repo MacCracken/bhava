@@ -41,7 +41,7 @@ PORTED = ["error", "types", "curves", "macros", "traits", "mood", "archetype", "
           "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
           "microexpr", "affective", "proximity", "reasoning", "eq", "display_rules", "energy",
           "circadian", "flow", "salience", "actr", "preference", "active_hours",
-          "environment", "belief", "intuition", "aesthetic", "zodiac"]
+          "environment", "belief", "intuition", "aesthetic", "zodiac", "store", "storage"]
 # Due tests that need a later part (its milestone named): listed, never passed silently, and an error once ported.
 # M2's three parts ported every test of traits/mod.rs, and M3's six parts every test of mood/tests.rs and
 # integration.rs's tests on mood, so none waits; M4 adds its own entries here as its parts land.
@@ -54,6 +54,7 @@ NOT_CARRIED = {
     ("src/environment.rs", "apply_environment_matches_adjusted_once"):
         "ADR 009 row 29 (the deprecated apply_environment)",
     ("src/environment.rs", "doc apply_environment"): "ADR 009 row 29 (the deprecated apply_environment)",
+    ("src/storage.rs", "test_busy_timeout_set"): "ADR 009 row 22 (SQLite's busy timeout; ADR 013)",
 }
 MARK = re.compile(r"^\s*# rust (\S+): (.+)$")
 

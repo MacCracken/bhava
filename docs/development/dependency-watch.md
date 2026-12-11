@@ -26,11 +26,17 @@ port carries a stand-in for (port plan §10), so a pin move is the moment to ret
 |---|---|---|---|---|
 | bayan | 1.11.1 | 1.11.2 | JSON (D6), from M1b | L7: `JSON_OPT_KEEP_DUPLICATES`; invalid UTF-8 and raw control bytes refused in strings. 1.11.2 also changes what P4 pins at 1.11.1 (port-parity.md §14.11): an integer's range, `-0`, `1e400` |
 | sakshi | 2.5.10 | 2.6.2 (2.7.0 unreleased) | logging (D12), from M1a | L6: `sakshi_span_enter_at(level, …)`, a level-gated span |
-| patra | 1.16.6 | 1.17.0 | `BhvPatraStore` (D8), M9 | L9 (first half): an over-length `STR` literal refused; L18 |
+| patra | 1.16.6 | 1.17.1 (2026-12-11) | `BhvPatraStore` (D8), M9 | L9 (first half): an over-length `STR` literal refused; L18; L32 (an id holding a NUL); **L39** (an INSERT lost after a rollback) |
 | ganita | 1.2.15 | 1.3.0 | not used | L1: an opt-in correctly rounded tier (kimiya's set is vendored meanwhile) |
 
 patra 1.17.0 also frees in `patra_close` the WAL path each `patra_open` of 1.16.6 keeps on the bump heap (L18; probe
 P3, port-parity.md §14.9). patra is an optional dependency too (below).
+
+patra 1.17.1 (2026-12-11, a deep audit) is the reason to move that pin soon. bhava stands in for what its own calls can
+reach (L39). It can't stand in for these, which 1.16.6 has and a store would meet only when something else fails: a
+write-ahead log cut short by a full disk restores fewer pages than it should; a page that can't be read is taken for the
+one read before it; a lock wait that a signal interrupts goes ahead without the lock; and a commit can be undone by the
+next statement when the directory turns read-only during a transaction.
 
 ganita's correctly rounded tier, read at its tag 1.5.0 (not run), vendors kimiya 2.0.1 (its `src/crmath.cyr` names
 2.0.1, 9cb3936), whose kernels return a NaN argument unchanged (`src/crmath.cyr:539` for exp, for example). Since ganita

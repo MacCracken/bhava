@@ -1,0 +1,174 @@
+# bhava — benchmarks of the store on patra (M9). 2.1.0 has none of its storage, so these have no Rust twin: what a
+# save, a load and an append cost on this disk, each save and append brought to it, and how the last two grow with what
+# the store holds (a table has no index: src/patra_store_shared.cyr)
+# Stdlib auto-included via cyrius.cyml; patra is the optional dependency of the feature `store`
+
+include "lib/patra.cyr"
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/patra_store_shared.cyr"
+include "src/patra_store.cyr"
+
+var _vp_sink = 0;
+
+# Fills the table with n documents of the text doc under agent-0, agent-1, … in one transaction (an agent has ten when
+# it is the snapshots'). Returns 0.
+fn _vp_fill(s: *BhvPatraStore, table, n, doc): i64 {
+    var id[24];
+    memcpy(&id, "agent-", 6);
+    var len = strlen(doc);
+    patra_begin(s.db);
+    var k = 0;
+    while (k < n) {
+        if (table == BHV_STORE_TABLE_SNAPSHOTS) {
+            var m = 6 + fmt_int_buf(k / 10, &id + 6);
+            _vp_sink = _bhv_ps_insert_snapshot(s.db, &id, m, k % 10, doc, len);
+        } else {
+            var q = 6 + fmt_int_buf(k, &id + 6);
+            _vp_sink = _bhv_ps_replace(s.db, table, &id, q, doc, len);
+        }
+        k = k + 1;
+    }
+    return patra_commit(s.db);
+}
+
+# Times n calls of `which` on *s for agent-7: 0 a profile saved, 1 loaded, 2 a snapshot appended, 3 the ten newest
+# loaded.
+fn bench_store(name, which, s: *BhvPatraStore, p: *BhvPersonalityProfile, sn: *BhvMoodSnapshot, n: i64): i64 {
+    var q: BhvPersonalityProfile;
+    var l: BhvStoreSnapshots;
+    var f: i64[1];
+    var t = bench_new(name);
+    bench_batch_start(t);
+    var k = 0;
+    while (k < n) {
+        if (which == 0) { _vp_sink = bhv_patra_store_save_profile(s, "agent-7", 7, p); }
+        if (which == 1) {
+            _vp_sink = bhv_patra_store_load_profile(s, "agent-7", 7, &q, &f);
+            bhv_personality_profile_drop(&q);
+        }
+        if (which == 2) { _vp_sink = bhv_patra_store_append_snapshot(s, "agent-7", 7, sn); }
+        if (which == 3) {
+            _vp_sink = bhv_patra_store_load_snapshots(s, "agent-7", 7, 10, &l);
+            bhv_store_snapshots_drop(&l);
+        }
+        k = k + 1;
+    }
+    bench_batch_stop(t, n);
+    return bench_report(t);
+}
+
+# Runs them on a store of ten agents, then of a thousand, with a hundred and ten thousand snapshots.
+fn main(): i64 {
+    alloc_init();
+    patra_init();
+    sys_mkdir("build", 493);
+    var path = "build/ps-bench.db";
+    sys_unlink(path);
+    var s: BhvPatraStore;
+    var p: BhvPersonalityProfile;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    if (bhv_patra_store_open(&s, path) != BHV_ERR_NONE) { return 1; }
+    bhv_personality_profile_new(&p, "Agent", 5);
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_snapshot(&sn, &st);
+    var hdr[24];
+    var pj: u8[1024];
+    var sj: u8[1024];
+    store8(&pj + bhv_personality_profile_to_json(bhv_sb_on(&hdr, &pj, 1023), &p), 0);
+    store8(&sj + bhv_mood_snapshot_to_json(bhv_sb_on(&hdr, &sj, 1023), &sn), 0);
+    _vp_fill(&s, BHV_STORE_TABLE_PROFILES, 10, &pj);
+    _vp_fill(&s, BHV_STORE_TABLE_SNAPSHOTS, 100, &sj);
+    bench_store("patra_store/save_profile", 0, &s, &p, &sn, 100);
+    bench_store("patra_store/load_profile_10", 1, &s, &p, &sn, 5000);
+    bench_store("patra_store/append_snapshot_100", 2, &s, &p, &sn, 100);
+    bench_store("patra_store/load_snapshots_100", 3, &s, &p, &sn, 2000);
+    _vp_fill(&s, BHV_STORE_TABLE_PROFILES, 1000, &pj);
+    _vp_fill(&s, BHV_STORE_TABLE_SNAPSHOTS, 10000, &sj);
+    bench_store("patra_store/load_profile_1000", 1, &s, &p, &sn, 500);
+    bench_store("patra_store/append_snapshot_10000", 2, &s, &p, &sn, 50);
+    bench_store("patra_store/load_snapshots_10000", 3, &s, &p, &sn, 100);
+    bhv_patra_store_close(&s);
+    sys_unlink(path);
+    bhv_personality_profile_drop(&p);
+    return bhv_emotional_state_drop(&st);
+}
+
+var r = main();
+sys_exit_group(r);

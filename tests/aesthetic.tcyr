@@ -75,6 +75,8 @@ include "src/aesthetic.cyr"
 include "src/zodiac_data.cyr"
 include "src/zodiac_shared.cyr"
 include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 

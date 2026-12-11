@@ -35,7 +35,7 @@ Each milestone splits into verified parts of about one module each, and ends wit
 | M6 | energy, circadian, flow, salience, ACT-R, preference, active hours, environment |
 | M7 | belief, intuition, aesthetic |
 | M8 | zodiac |
-| M9 | storage: `trait BhvStore`, `BhvPatraStore`, the `.db` migration (ADR 013; its proposals to carry no busy timeout and no `open_in_memory` await the maintainer's confirmation) |
+| M9 | storage: `trait BhvStore`, `BhvPatraStore`, the `.db` migration (ADR 013; no busy timeout and no `open_in_memory`, accepted 2026-12-11) |
 | M10 | the bridges, each a bridge-only bundle: instinct, psychology, sociology, physiology, microbiology, neuroscience, atomic_time |
 | M11 | release 3.0.0 |
 

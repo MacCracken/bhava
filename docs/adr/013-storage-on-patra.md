@@ -3,8 +3,9 @@
 ## Status: Accepted
 
 **Date:** 2026-12-07. It records D8, which the maintainer accepted with the port plan on 2026-12-05 ("Accept all"; see
-[ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). M9 implements it. One decision goes beyond D8's text and
-awaits the maintainer's confirmation: decision 9, no busy timeout and no in-memory store.
+[ADR 008](008-cyrius-port-rust-spec-accuracy-reference.md)). M9 implements it. One decision goes beyond D8's text:
+decision 9, no busy timeout and no in-memory store, which the maintainer accepted on 2026-12-11. M9 landed the same day;
+"As built" below settles what this ADR left to it.
 
 ## Context
 
@@ -120,8 +121,7 @@ take the four default features (`agnosai/rust-old/Cargo.toml:99`, `dhvani/rust-o
 **`trait BhvStore`** in the core bundle (`src/store.cyr`, `[lib]`, D5), and **`BhvPatraStore`** on patra 1.16.6 in
 `[lib.store]` (`src/patra_store.cyr`), under the feature name `store`. Old `.db` files move over once, through
 `scripts/migrate_sqlite_v2.py` and `bhv_patra_store_import`. ADR 009 records what changes from 2.1.0: row 21 (the
-store), and, as proposals awaiting the maintainer's confirmation (decision 9), row 22 (the busy timeout) and row 23
-(the in-memory database).
+store), row 22 (the busy timeout) and row 23 (the in-memory database), the last two by decision 9.
 
 1. **The trait has 2.1.0's 14 methods**, in order and with the same meaning, as `BhvStore` members.
    - Each member returns a `BHV_ERR_*` code (D7) and writes its result through out-pointers (plan §1.2 row 4).
@@ -186,7 +186,7 @@ store), and, as proposals awaiting the maintainer's confirmation (decision 9), r
    too, patra's connection-per-thread model rules out sharing a handle, even between readers: concurrent `SELECT`s
    on one handle race its header and file offset (`patra.cyr:8608-8614`), and a prepared statement's binds are not
    per-thread (:9498-9499).
-9. **No busy timeout, and no in-memory store** *(awaits the maintainer's confirmation)*. D8's text decides neither,
+9. **No busy timeout, and no in-memory store** *(a proposal until the maintainer accepted it, 2026-12-11)*. D8's text decides neither,
    and the first text of plan §4.4 said nothing observable is dropped except `BhavaError::Network` and the two
    deprecated functions. Both drops follow from what patra 1.16.6 lacks (the table above), and ADR 008 lets a feature
    leave 3.0's scope only for a reason written against the language review (plan §1.2). Plan §1.2 row 6 and §4.4 were
@@ -197,7 +197,7 @@ store), and, as proposals awaiting the maintainer's confirmation (decision 9), r
    - `open_in_memory` is not carried: opening a `BhvPatraStore` takes a path, and a caller that wants a throwaway
      store, the ported tests included, opens a scratch file. ADR 009 row 23.
    - `test_busy_timeout_set` has no counterpart. The test ledger attributes it to ADR 009 row 22, under ADR 009's rule
-     on items not carried, only if the maintainer accepts both that rule and this decision.
+     on items not carried, which still awaits the maintainer.
 10. **The one-time migration.** `scripts/migrate_sqlite_v2.py` reads a 2.x `.db` with Python's standard-library
     `sqlite3` (no packages and no Rust, ADR 008) and exports its six tables; `bhv_patra_store_import` reads the export
     into a `BhvPatraStore`. An id over 255 bytes is reported, not imported. M11's `docs/guides/migration-3.0.md`
@@ -210,7 +210,7 @@ store), and, as proposals awaiting the maintainer's confirmation (decision 9), r
     (I/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it; only the dependency's implicit feature would),
     the shape D5 rules out for the bridges.
 
-**Left to M9**, because D8 does not decide them:
+**Left to M9**, because D8 does not decide them (*each settled at M9: "As built" below*):
 
 - the export format of `migrate_sqlite_v2.py`;
 - whether the tables keep `updated_at` and `created_at`, which 2.1.0 writes with SQLite's `datetime('now')` on every
@@ -275,6 +275,42 @@ stored type, refused ids, and a migration from a 2.x `.db` fixture (plan §7). P
 at M9 (P10's run times are no benchmark). 2.1.0 has no storage benchmarks, so there is no Rust column to compare
 against.
 
+## As built (M9, 2026-12-11)
+
+`src/store_shared.cyr` and `src/store.cyr` are in `[lib]`; `src/patra_store_shared.cyr` and `src/patra_store.cyr` are
+`[lib.store]`, `dist/bhava-store.cyr`, which a program includes after the core and patra (D5). What was left to M9:
+
+| Left open | As built |
+|---|---|
+| the export's format | a line `bhava-export 1`; for each document a line `<table> <bytes of the id> <bytes of the document>`, then the id and the document with nothing between them and a newline; a line `end <documents>`. Lengths, not quoting, so every byte passes as it is, and a file cut short is known |
+| `updated_at`, `created_at` | dropped. Nothing in 2.1.0 reads them, and without them no store member reads the clock (ADR 014, Time 6) |
+| the code of a refused id | `BHV_ERR_INVALID_ID` (15, appended to the error codes), also for an id holding a NUL (`UPSTREAM(L32)`) or no UTF-8, which Rust's `&str` excludes. An empty id is one, as in 2.1.0 |
+| `limit` | a `usize`'s word (ADR 009 row 39): 0 gives an empty list, and from 10⁹ up there is no `LIMIT` |
+| transactions | every write runs in one: saves, appends, `delete_profile`, the tables' creation and the whole import, so none holds patra's statement mutex while it waits for the file. Opening a store that has its tables only reads |
+| a store closed with a transaction open | can't be by bhava: each member ends its own. A closed store answers `BHV_ERR_STORAGE`, and a second close does nothing |
+| the import | one transaction, all or nothing. Each document is read once to see that bhava can, then kept as its own text. `BhvImportReport` counts the documents taken, those under a refused id and those that can't be read. Snapshots go after any the id has, numbered afresh |
+| rows that can't be read | a snapshot that fails to decode is left out, as in 2.1.0, and counted in `BhvStoreSnapshots.skipped`; a read that fails is an error's code |
+| a schema version | no table for one: a store without one is version 1, and the first schema to differ adds it |
+| an index on `id` | none (below) |
+| the 17 tests | 16 ported onto scratch files in `tests/patra_store.tcyr`; `test_busy_timeout_set` is row 22's |
+| the f64 twins | `gen_f64.py` transforms `store.cyr` and `patra_store.cyr` as it does every tier module; their bundle, and whether one file holds both tiers' documents, stay with M12 |
+| a transaction undone | patra 1.16.6's handle remembers each table's last page and a rollback does not clear it, so an append after a refused import could answer success and be lost, or land in another table's page, when a second writer had brought the file to the same generation. bhava clears it, as patra 1.17.1 does (`UPSTREAM(L39)`) |
+| L17's stand-in | `scripts/gates.sh` lints `src/patra_store.cyr` behind an `include` of `src/store.cyr`. `cyrius distlib --all` has the same limit one level up: it compiles each bundle alone, so it writes `dist/bhava-store.cyr` and then exits 1 on the core's and patra's names. `distlib --check` passes, and the gate builds and runs a consumer of the shipped bundles, `docs/examples/store.cyr`, on the three targets |
+
+**No index.** Measured on x86_64 ELF, scratch, not pinned, in µs a call:
+
+| | no index | an index on `id` |
+|---|---:|---:|
+| a load, among 2,000 ids | 1,321 | 51 |
+| the ten newest snapshots of an id that has 500 of 5,000 | 4,153 | 1,787 |
+| a save | 12,847 | 27,755 |
+
+A save is nearly all waiting for the disk, and an index doubles it; it also makes the file grow without end where one id
+is saved again and again, which is what keeping an agent's mood does (above). Without one, a load's and an append's cost
+grow with the whole table: `tests/patra_store.bcyr` (the minimum of five runs) has a load at 64 µs among 10 profiles and
+662 µs among 1,000, and an append at 12.2 ms with 100 snapshots stored and 19.2 ms with 10,000, whatever their id. Nothing
+removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends for months should keep that in view.
+
 ## Consequences
 
 - **Positive**
@@ -287,16 +323,15 @@ against.
 - **Negative**
   - A 2.x `.db` cannot be opened. It needs the one-time migration.
   - Ids over 255 bytes, which SQLite stored, are refused, so a 2.x `.db` holding one cannot be imported whole.
-  - There is no busy timeout (decision 9, awaiting confirmation): a statement that finds the file locked waits as long
+  - There is no busy timeout (decision 9): a statement that finds the file locked waits as long
     as the lock is held, instead of failing after 5 s. bhava's loads and lists are `SELECT`s, and its saves and
-    appends start with `patra_begin`, so none of them holds patra's process-wide statement mutex while it waits;
-    `delete_profile` and the table creation on open, single statements outside a transaction unless M9 runs them in
-    one, do. A
-    write statement outside a transaction does: while it waits, every other call in the process that takes the mutex,
+    appends start with `patra_begin`, so none of them holds patra's process-wide statement mutex while it waits, and
+    since M9 neither do `delete_profile`, the table creation on open and the import. A write statement outside a
+    transaction would: while it waits, every other call in the process that takes the mutex,
     on any patra file, waits behind it, among them another such write and any `patra_prepare` outside a transaction,
     which a bhava load runs to bind its id (decision 7; the table above; the lock-order comment,
     `patra.cyr:8227-8247`).
-  - There is no in-memory store (decision 9, awaiting confirmation); tests use scratch files.
+  - There is no in-memory store (decision 9); tests use scratch files.
   - The one-thread rule is a contract, not a check. Rust refuses to share a `SqliteStore` between threads at compile
     time; nothing stops a Cyrius caller from sharing a handle.
   - An append is two statements in a transaction instead of one statement. The ported concurrent-append test is what

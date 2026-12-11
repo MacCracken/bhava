@@ -92,9 +92,10 @@ atomic_time = ["tanmatra"]
 store = ["patra"]
 
 # Test / bench / fuzz compiles only. `bench` is here by hand: the port template leaves it out (I/2026-11-08). `overflow`
-# gives the parity harness's ulp distance its saturating subtraction (tests/ulp.cyr).
+# gives the parity harness's ulp distance its saturating subtraction (tests/ulp.cyr); `thread` runs the stores of 2.1.0's
+# concurrent-append test (tests/patra_store.tcyr, M9).
 [test]
-stdlib = ["assert", "bench", "overflow"]
+stdlib = ["assert", "bench", "overflow", "thread"]
 
 # The core bundle (`cyrius distlib` writes dist/bhava.cyr), in dependency order; no src/ file includes another. Since M0
 # part 2a it holds the generated constants and the math layer both tiers share: the vendored correctly rounded binary64
@@ -180,6 +181,19 @@ modules = [
     "src/zodiac_data.cyr",
     "src/zodiac_shared.cyr",
     "src/zodiac.cyr",
+    "src/store_shared.cyr",
+    "src/store.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
+]
+
+# [lib.store] (D8, ADR 013; M9): BhvPatraStore, `trait BhvStore` on patra, as dist/bhava-store.cyr. It holds only its own
+# two files: a program declares patra (`[deps.patra]` at tag 1.16.6, as above) and includes the core's bundle, patra's
+# and then this one; bhava's own suite includes lib/patra.cyr first. `cyrius distlib --all` writes it and then says that
+# it does not compile, since it checks a bundle by itself, without the core (exit 1); `--check` holds its bytes, and
+# the gate builds docs/examples/store.cyr on the three bundles, which is how it is used.
+[lib.store]
+modules = [
+    "src/patra_store_shared.cyr",
+    "src/patra_store.cyr",
 ]

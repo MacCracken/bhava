@@ -56,8 +56,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M6 part 4: `active_hours`, `environment` (`environment_shared.cyr`), the `signal_tick` session; M6 done | done 2026-12-10 |
 | M7 part 1: `belief` (`belief_shared.cyr`) | done 2026-12-10 |
 | M7 part 2: `intuition`, `aesthetic` (`intuition_shared.cyr`, `aesthetic_shared.cyr`); M7 done | done 2026-12-11 |
-| M8: `zodiac` (`zodiac_shared.cyr`, `zodiac_data.cyr`); M8 done | done 2026-12-11, uncommitted at this writing |
-| M9–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M8: `zodiac` (`zodiac_shared.cyr`, `zodiac_data.cyr`); M8 done | done 2026-12-11 |
+| M9: `store` (`store_shared.cyr`), `[lib.store]` (`patra_store_shared.cyr`, `patra_store.cyr`), the `.db` migration; M9 done | done 2026-12-11, uncommitted at this writing |
+| M10–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -861,15 +862,28 @@ by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to i
 tells apart; it now compares a mood with its copy, as Rust's test does. With `bhv_time_now` made to stall at irregular
 calls (30 µs to 80 ms, in a scratch copy), no other check of the 40 suites depends on the clock.
 
-**M8 is done (2026-12-11, uncommitted at this writing), in one part:** `zodiac`, 293,452 rows (zodiac 3,771); 1,183 Rust
+**M8 is done (2026-12-11), in one part:** `zodiac`, 293,452 rows (zodiac 3,771); 1,183 Rust
 tests ported, none waiting; its 93 tests, 3 doc examples and 6 bench twins are all in. The exit grid is every sign ×
 modality × element, and the charts manifested whole. 2.1.0 sorts aspects by strength; between whole signs every aspect
 is exact, so each strength is 1 and the order is the planets' own, and the port finds the kind from how many signs apart
 two planets are (`angular_separation` of all 144 pairs, and 294 charts' aspects, are rows). The by-hand sweeps due at a
 milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check --all`
 (493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still to write for every module since M1a.
-**Still open for the maintainer:** ADR 009 row 39 and ADR 015, and plan §6.2's proposal on items not carried, which M6's
-3 attributed tests rest on; ADR 013's decision 9, for M9. Next: M9, `store` and `storage` (17 tests).
+
+**M9 is done (2026-12-11, uncommitted at this writing), in one part:** the store trait in the core and `BhvPatraStore` in
+the first bundle beside it, `[lib.store]`. 293,453 rows (the new error code is the one added; storage has no formulas);
+1,200 Rust tests ported and 5 attributed, none waiting. ADR 013's decision 9 was accepted on 2026-12-11, and its "As
+built" holds what M9 decided. `tests/patra_store.tcyr` runs on scratch files under `build/`, on four threads for the
+concurrent appends; `thread` joined `[test]`'s stdlib leaves for it (four files in `lib/`). What an append costs grows
+with every snapshot in the store (12.2 ms with 100, 19.2 ms with 10,000: no index, ADR 013), and nothing removes old ones
+before 3.3. patra 1.17.1 came out the same day with a fix for a lost INSERT after a rollback, which bhava's calls could
+reach at the pin's 1.16.6; it is stood in for (L39), and `dependency-watch.md` lists what can't be. `cyrius distlib
+--all` writes both bundles and then exits 1, because it compiles `dist/bhava-store.cyr` without the core; run `--check`
+after it. The by-hand sweeps due at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three
+targets) and `p6_drift.py --check --all` (493 lines of 163 cases as recorded). The range-edge sweep (plan §7) is still
+to write for every module since M1a. **Still open for the maintainer:** ADR 009 row 39, ADR 015, and plan §6.2's
+proposal on items not carried, which 5 attributed tests rest on. Next: M10, the seven bridges and `compat` (208 tests, 74
+doc examples, 26 benches).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

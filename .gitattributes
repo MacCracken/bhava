@@ -5,3 +5,5 @@ lib/** -text
 scripts/oracle/ucd/** -text
 # Probe P0's line-end facts (P0-13) live in this file's lone CR bytes: a conversion would change what it measures.
 scripts/probes/p0_lang_cr.cyr -text
+# The export of a 2.x store counts its bytes (tests/patra_store.tcyr, scripts/migrate_sqlite_v2.py).
+tests/fixtures/** -text

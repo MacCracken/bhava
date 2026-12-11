@@ -247,6 +247,10 @@ grep -qE "^json_ref --xcheck: (selah's [0-9]+ rows: |unverified)" "$STEP" ||
     fail "json_ref.py --xcheck (no summary line: a row it cannot read?)"
 # Every literal-plus-length call's length (M0 part 2a: two eprints wrote a NUL).
 PAT='litlen' run python3 -I -B scripts/litlen.py src tests scripts/probes
+# The 2.x store's export (M9, ADR 013 Decision 10): the script against a database of 2.1.0's tables it makes itself, and
+# against tests/fixtures/export_v2.txt, which tests/patra_store.tcyr imports.
+PAT='migrate_sqlite_v2|FAILED' run python3 -I -B scripts/migrate_sqlite_v2.py --self-test .
+grep -q '^migrate_sqlite_v2 --self-test: ok ' "$STEP" || fail "migrate_sqlite_v2.py --self-test (no 'ok' verdict)"
 # P12's name check (M0 part 3b, port-parity.md §14.6): no top-level name (or fn in a top-level block) of a vendored
 # bundle (the seven bridges' siblings and patra) is also bhava's, another bundle's or a stdlib leaf's unless the two are
 # the same text (a global `var` never: two copies share one storage), no bundle or leaf name is in bhava's namespace,
@@ -300,14 +304,31 @@ PAT='OK|error|warn|FAIL' run cyrius build src/main.cyr build/bhava
 bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
 echo "bhava warning lines (build): $bw"
 [ "$bw" -eq 0 ] || fail "cyrius build ($bw warning lines)"
-skip "cyrius build of [lib.store] (M9), the bridge-only bundles and [lib.full] (M10): until then probe P9" \
-    "(section 5) builds their stand-in"
+skip "cyrius build of the bridge-only bundles and [lib.full] (M10): until then probe P9 (section 5) builds their" \
+    "stand-in"
 # The binary runs (src/main.cyr's smoke line).
 PAT='.' TAILN=1 run ./build/bhava
 grep -q 'bhava ready' "$STEP" || fail "./build/bhava (no 'bhava ready' line)"
 # --check compares every bundle distlib --all writes (the base and each [lib.*] profile) byte for byte; --all would
 # rewrite them and hide a stale one, so the gate verifies and the developer repairs.
 PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
+# [lib.store] (M9) as a consumer takes it: docs/examples/store.cyr on the two shipped bundles and patra, warning-free
+# (the static-data advisory included, plan §1.2 row 14) and run on each target. `cyrius distlib --all` compiles each
+# bundle alone, and refuses this one for the core's names it needs; this build is what proves it.
+for t in ${PROBE_TARGETS//,/ }; do
+    case $t in
+    elf) flag=() how=() ;;
+    aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
+    win) flag=(--win) how=(wine) ;;
+    esac
+    ex=./build/store-example-$t
+    PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features store docs/examples/store.cyr "$ex"
+    bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+    [ "$bw" -eq 0 ] || fail "cyrius build --features store, $t ($bw warning lines)"
+    PAT='.' TAILN=2 run "${how[@]}" "$ex"
+    [ "$(tr -d '\r' < "$STEP" | grep -E '^(Scorpio is back|no such agent)$' | paste -sd'|')" = \
+        'Scorpio is back|no such agent' ] || fail "docs/examples/store.cyr on $t (not its two lines)"
+done
 skip "the example (rust-old/examples/npc_personality.rs, M11)"
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
@@ -396,8 +417,14 @@ for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*
     -o -name '*.bcyr' -o -name '*.fcyr' \)); do
     nfiles=$((nfiles + 1))
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f" | tee -a "$STEP"; fails=$((fails + 1)); }
-    # Lint is read by its exit status as well as its warning lines (L17: a refusal must never be skipped silently).
-    lout=$(cyrius lint "$f" 2>&1)
+    # Lint is read by its exit status as well as its warning lines (L17: a refusal must never be skipped silently). It
+    # refuses an impl whose trait another file declares, so src/patra_store.cyr is linted behind src/store.cyr's.
+    lf=$f
+    if [ "$f" = src/patra_store.cyr ]; then
+        lf=$OUT/lint-patra_store.cyr
+        { echo 'include "src/store.cyr"'; cat "$f"; } > "$lf"
+    fi
+    lout=$(cyrius lint "$lf" 2>&1)
     lrc=$?
     if [ "$lrc" -ne 0 ] || echo "$lout" | grep -qE '^[1-9][0-9]* warnings?$|: warning|^ *warn '; then
         echo "$lout" | grep -E 'warn|error' | head -3 | tee -a "$STEP"

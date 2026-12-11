@@ -3,6 +3,18 @@
 ## [Unreleased]
 
 ### Added
+- **port: M9, storage; M9 done** (2026-12-11) — `src/store.cyr`: `trait BhvStore`, 2.1.0's 14 members, each returning a
+  code, so that nothing found is never taken for a failure, and any backend can implement it. `src/store_shared.cyr`:
+  what an id is (at most 255 bytes of UTF-8 without a NUL; `BHV_ERR_INVALID_ID`, new) and the list of ids.
+  `src/patra_store_shared.cyr` and `src/patra_store.cyr`, the new bundle `[lib.store]` (`dist/bhava-store.cyr`, feature
+  `store`): `BhvPatraStore` on patra 1.16.6, in place of 2.1.0's SQLite store, every write one transaction, each thread
+  with its own store on the file. `scripts/migrate_sqlite_v2.py` exports a 2.x `.db`, read-only, and
+  `bhv_patra_store_import` takes the export whole or not at all. `docs/examples/store.cyr` is a consumer of the shipped
+  bundles, and the gate builds and runs it on the three targets. 16 of storage.rs's 17 unit tests and integration.rs's
+  trait test (1,200 ported); `test_busy_timeout_set` is attributed to ADR 009 row 22. The export's reader has a fuzz
+  harness; 7 Cyrius-only benches, since 2.1.0 has none of its storage. ADR 013's decision 9 (no busy timeout, no
+  in-memory store) is accepted, and its "As built" settles what it left open. Found on the way: at patra 1.16.6 an
+  append after a refused import could answer success and be lost; bhava stands in for patra 1.17.1's fix (L39).
 - **port: M8, zodiac; M8 done** (2026-12-11) — `src/zodiac_shared.cyr`: `BHV_ZODIAC_SIGN_*`, `BHV_ELEMENT_*`,
   `BHV_MODALITY_*`, `BHV_PLANET_*`, `BHV_ASPECT_KIND_*`, `bhv_sign_element`, `bhv_sign_modality`, `bhv_sign_profile` and
   `BhvNatalChart`, its fourteen placements packed in one word. `src/zodiac_data.cyr`, generated from the new recorded

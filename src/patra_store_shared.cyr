@@ -1,0 +1,338 @@
+# patra_store_shared.cyr — the precision-free part of bhava's store on patra (M9; ADR 013), in place of 2.1.0's
+# storage.rs: the tables, the documents as patra keeps them, and the export of a 2.x database. Shared by both precision
+# tiers, never transformed (ADR 012 Decision 5); BhvPatraStore is src/patra_store.cyr's. Both are in [lib.store], after
+# the core and patra 1.16.6.
+#
+# The six tables have 2.1.0's names (storage.rs:130) and keep one document an id, or one a snapshot, each the same JSON
+# text as in 2.x. Its `updated_at` and `created_at`, which nothing read, are not kept. A table has no index: an index on
+# the id makes a load faster where there are thousands of ids, but doubles a save's time, and one that saves the same id
+# again and again, as an agent's mood is saved, grows the file without end (ADR 013).
+
+# The tables, in 2.1.0's order.
+enum BhvStoreTable {
+    BHV_STORE_TABLE_PROFILES = 0;
+    BHV_STORE_TABLE_STATES = 1;
+    BHV_STORE_TABLE_HISTORIES = 2;
+    BHV_STORE_TABLE_RELATIONSHIPS = 3;
+    BHV_STORE_TABLE_SPIRITS = 4;
+    BHV_STORE_TABLE_SNAPSHOTS = 5;
+}
+
+# The number of tables.
+const BHV_STORE_TABLE_COUNT = 6;
+
+# What patra answers when it refuses a statement or a query without a code of its own.
+const _BHV_PATRA_NO_CODE = 0 - 1;
+
+# No code of patra's: a block of bhava's own could not be had.
+const _BHV_PATRA_NO_MEMORY = 0 - 2;
+
+# The tables' names, NUL-separated.
+#must_use
+fn _bhv_ps_names(): i64 {
+    return "personality_profiles\0emotional_states\0mood_histories\0relationship_graphs\0spirits\0mood_snapshots\0";
+}
+
+# What a patra code means, for the text after `storage error: `: a C string.
+#must_use
+fn bhv_patra_error_str(code): i64 {
+    match code {
+        PATRA_OK => { return "no error"; }
+        PATRA_ERR_IO => { return "the file could not be read or written"; }
+        PATRA_ERR_MAGIC => { return "the file is no patra database"; }
+        PATRA_ERR_FULL => { return "the database is full"; }
+        PATRA_ERR_EXISTS => { return "the table already exists"; }
+        PATRA_ERR_NOTFOUND => { return "a table is missing"; }
+        PATRA_ERR_PAGE => { return "a page of the database is damaged"; }
+        _ => { return "patra refused a statement"; }
+    }
+    return 0;
+}
+
+# ── statements ──
+
+# Prepares `head`, the table's name and `tail` as one statement: its handle, or 0. The texts are bhava's own, never a
+# caller's: every value is bound.
+fn _bhv_ps_prepare(db, head, table, tail): i64 {
+    var hdr[24];
+    var sql[200];
+    var sb = bhv_sb_on(&hdr, &sql, 199);
+    _bhv_sb_cstr(sb, head);
+    _bhv_sb_cstr(sb, _bhv_name_at(_bhv_ps_names(), BHV_STORE_TABLE_COUNT, table));
+    _bhv_sb_cstr(sb, tail);
+    store8(&sql + bhv_sb_len(sb), 0);
+    return patra_prepare(db, &sql);
+}
+
+# Runs the statement st, which changes something, and gives it back. Its code.
+fn _bhv_ps_run(db, st, affected: *i64): i64 {
+    if (st == 0) { return _BHV_PATRA_NO_CODE; }
+    var r = patra_exec_returning(db, st, affected);
+    patra_finalize(st);
+    return r;
+}
+
+# Runs the query st and gives it back. Its result set, or 0.
+fn _bhv_ps_query(db, st): i64 {
+    if (st == 0) { return 0; }
+    var rs = patra_query_prepared(db, st);
+    patra_finalize(st);
+    return rs;
+}
+
+# UPSTREAM(L39): patra:CHANGELOG.md [1.17.1]
+#   a handle of patra 1.16.6 remembers each table's last page, and a rollback takes the page back and not the memory:
+#   once other writers bring the file to the generation the transaction had reached, the handle's next INSERT goes to a
+#   page that is free or another table's, and answers PATRA_OK. So the memory is cleared here, as 1.17.1's
+#   patra_rollback does; parity: an append after a refused import is kept.
+#
+# Ends the transaction that answered r so far: committed when that is PATRA_OK, else rolled back, as patra itself does
+# when a commit fails. Its code.
+fn _bhv_ps_end(db, r): i64 {
+    var e = r;
+    if (e == PATRA_OK) {
+        e = patra_commit(db);
+    } else {
+        patra_rollback(db);
+    }
+    if (e != PATRA_OK && db != 0) { store64(db + DB_LP_IDX, 0 - 1); }
+    return e;
+}
+
+# 1 when the table is there.
+fn _bhv_ps_has(db, table): i64 {
+    var rs = _bhv_ps_query(db, _bhv_ps_prepare(db, "SELECT id FROM ", table, " LIMIT 1"));
+    if (rs == 0) { return 0; }
+    patra_result_free(rs);
+    return 1;
+}
+
+# Makes the tables that are missing, all or none, in one transaction; a database that has them is only read. Its code.
+fn _bhv_ps_tables(db): i64 {
+    var missing = 0;
+    var t = 0;
+    while (t < BHV_STORE_TABLE_COUNT) {
+        missing = missing + 1 - _bhv_ps_has(db, t);
+        t = t + 1;
+    }
+    if (missing == 0) { return PATRA_OK; }
+    var r = patra_begin(db);
+    if (r != PATRA_OK) { return r; }
+    var n[8];
+    t = 0;
+    while (t < BHV_STORE_TABLE_COUNT && r == PATRA_OK) {
+        var tail = " (id STR, data TEXT)";
+        if (t == BHV_STORE_TABLE_SNAPSHOTS) { tail = " (id STR, seq INT, data TEXT)"; }
+        r = _bhv_ps_run(db, _bhv_ps_prepare(db, "CREATE TABLE ", t, tail), &n);
+        # There already, or made by another opener meanwhile.
+        if (r == PATRA_ERR_EXISTS) { r = PATRA_OK; }
+        t = t + 1;
+    }
+    return _bhv_ps_end(db, r);
+}
+
+# ── documents ──
+
+# Deletes the id's document from the table; *existed 1 when there was one. Its code.
+fn _bhv_ps_remove(db, table, id, n, existed: *i64): i64 {
+    var count[8];
+    var st = _bhv_ps_prepare(db, "DELETE FROM ", table, " WHERE id = ?");
+    patra_bind_text(st, 0, id, n);
+    var r = _bhv_ps_run(db, st, &count);
+    existed[0] = load64(&count) > 0;
+    return r;
+}
+
+# Inside a transaction: the document in place of any the id has (ADR 013 Decision 5). Its code.
+fn _bhv_ps_replace(db, table, id, n, doc, len): i64 {
+    var x[8];
+    var r = _bhv_ps_remove(db, table, id, n, &x);
+    if (r != PATRA_OK) { return r; }
+    var st = _bhv_ps_prepare(db, "INSERT INTO ", table, " VALUES (?, ?)");
+    patra_bind_text(st, 0, id, n);
+    patra_bind_text(st, 1, doc, len);
+    return _bhv_ps_run(db, st, &x);
+}
+
+# The number the id's next snapshot takes, 0 for its first, into *seq. Its code.
+fn _bhv_ps_next_seq(db, id, n, seq: *i64): i64 {
+    var tail = " WHERE id = ? ORDER BY seq DESC LIMIT 1";
+    var st = _bhv_ps_prepare(db, "SELECT seq FROM ", BHV_STORE_TABLE_SNAPSHOTS, tail);
+    patra_bind_text(st, 0, id, n);
+    var rs = _bhv_ps_query(db, st);
+    if (rs == 0) { return _BHV_PATRA_NO_CODE; }
+    seq[0] = 0;
+    if (patra_result_count(rs) > 0) { seq[0] = patra_result_get_int(rs, 0, 0) + 1; }
+    patra_result_free(rs);
+    return PATRA_OK;
+}
+
+# Inside a transaction: the document as the id's snapshot number seq. Its code.
+fn _bhv_ps_insert_snapshot(db, id, n, seq, doc, len): i64 {
+    var x[8];
+    var st = _bhv_ps_prepare(db, "INSERT INTO ", BHV_STORE_TABLE_SNAPSHOTS, " VALUES (?, ?, ?)");
+    patra_bind_text(st, 0, id, n);
+    patra_bind_int(st, 1, seq);
+    patra_bind_text(st, 2, doc, len);
+    return _bhv_ps_run(db, st, &x);
+}
+
+# Writes the document under the id, in place of any there, or, in the snapshots' table, after the id's others: in one
+# transaction, whose lock keeps two writers from one number (ADR 013 Decision 6). Its code.
+fn _bhv_ps_write(db, table, id, n, doc, len): i64 {
+    var r = patra_begin(db);
+    if (r != PATRA_OK) { return r; }
+    if (table != BHV_STORE_TABLE_SNAPSHOTS) { return _bhv_ps_end(db, _bhv_ps_replace(db, table, id, n, doc, len)); }
+    var seq[8];
+    r = _bhv_ps_next_seq(db, id, n, &seq);
+    if (r == PATRA_OK) { r = _bhv_ps_insert_snapshot(db, id, n, load64(&seq), doc, len); }
+    return _bhv_ps_end(db, r);
+}
+
+# The result set of the id's document, or, in the snapshots' table, of its newest, the newest first, as many as limit (a
+# usize's word, above 0). 0 when the query fails.
+fn _bhv_ps_select(db, table, id, n, limit): i64 {
+    var hdr[24];
+    var tail[64];
+    var sb = bhv_sb_on(&hdr, &tail, 63);
+    _bhv_sb_cstr(sb, " WHERE id = ?");
+    if (table == BHV_STORE_TABLE_SNAPSHOTS) { _bhv_sb_cstr(sb, " ORDER BY seq DESC"); }
+    # A limit no table reaches is none, which keeps the number within what patra reads.
+    if (limit > 0 && limit < 1000000000) {
+        _bhv_sb_cstr(sb, " LIMIT ");
+        _bhv_sb_uint(sb, limit);
+    }
+    store8(&tail + bhv_sb_len(sb), 0);
+    var st = _bhv_ps_prepare(db, "SELECT data FROM ", table, &tail);
+    patra_bind_text(st, 0, id, n);
+    return _bhv_ps_query(db, st);
+}
+
+# Row `row`'s document of a _bhv_ps_select, in a block of its own (_bhv_free gives it back; of at least a byte) and its
+# length into *lenp: PATRA_OK; patra's code; or _BHV_PATRA_NO_MEMORY, no block.
+fn _bhv_ps_document(db, rs, row, docp: *i64, lenp: *i64): i64 {
+    var len = patra_result_get_text_len(rs, row, 0);
+    if (len < 0) { return PATRA_ERR_PAGE; }
+    var doc = _bhv_alloc(len + 1);
+    if (doc == 0) { return _BHV_PATRA_NO_MEMORY; }
+    var r = patra_result_read_text(db, rs, row, 0, doc);
+    if (r != PATRA_OK) {
+        _bhv_free(doc);
+        return r;
+    }
+    docp[0] = doc;
+    lenp[0] = len;
+    return PATRA_OK;
+}
+
+# ── the export of a 2.x database ──
+#
+# scripts/migrate_sqlite_v2.py writes one, from a `.db` of bhava 2.x: a line `bhava-export 1`; for each document a line
+# of its table, its id's length and its own, in bytes, then the id and the document with nothing between them, then a
+# newline; the snapshots of an id in their order; and last a line `end` and how many documents there were, so that a
+# file cut short is known.
+
+# One document of an export: its table, its id and its text (in the export), and where the next begins.
+struct BhvExportRow {
+    table: i64;
+    id: i64;
+    id_len: i64;
+    data: i64;
+    data_len: i64;
+    next: i64;
+}
+
+# The decimal number that the byte `stop` ends, at *at of the n bytes at p, at most 15 digits, *at then past the byte;
+# -1 when there is none.
+fn _bhv_export_number(p, n, at: *i64, stop): i64 {
+    var k = at[0];
+    var v = 0;
+    var digits = 0;
+    while (k < n && digits < 16) {
+        var c = load8(p + k);
+        k = k + 1;
+        if (c == stop && digits > 0) {
+            at[0] = k;
+            return v;
+        }
+        if (c < 48 || c > 57) { return 0 - 1; }
+        v = v * 10 + c - 48;
+        digits = digits + 1;
+    }
+    return 0 - 1;
+}
+
+# The length of an export's first line, or 0 when the n bytes at p do not begin with it.
+#must_use
+fn _bhv_export_start(p, n): i64 {
+    if (n < 15) { return 0; }
+    if (_bhv_bytes_eq(p, "bhava-export 1\n", 15) == 0) { return 0; }
+    return 15;
+}
+
+# Reads what is at `at` of an export, the n bytes at p, after `count` documents: 1 and a document into *r; 2 at the end,
+# which says count and has nothing after it; 0 for anything else.
+fn _bhv_export_next(p, n, at, count, r: *BhvExportRow): i64 {
+    var pos: i64[1];
+    if (at + 4 <= n) {
+        if (_bhv_bytes_eq(p + at, "end ", 4) == 1) {
+            pos[0] = at + 4;
+            if (_bhv_export_number(p, n, &pos, 10) != count || pos[0] != n) { return 0; }
+            return 2;
+        }
+    }
+    var t = 0;
+    while (t < BHV_STORE_TABLE_COUNT) {
+        var name = _bhv_name_at(_bhv_ps_names(), BHV_STORE_TABLE_COUNT, t);
+        var m = strlen(name);
+        if (at + m < n) {
+            if (_bhv_bytes_eq(p + at, name, m) == 1 && load8(p + at + m) == 32) {
+                pos[0] = at + m + 1;
+                var il = _bhv_export_number(p, n, &pos, 32);
+                if (il < 0) { return 0; }
+                var dl = _bhv_export_number(p, n, &pos, 10);
+                if (dl < 0) { return 0; }
+                # The two, and the newline after them, must be there.
+                var from = pos[0];
+                if (il + dl >= n - from) { return 0; }
+                if (load8(p + from + il + dl) != 10) { return 0; }
+                r.table = t;
+                r.id = p + from;
+                r.id_len = il;
+                r.data = p + from + il;
+                r.data_len = dl;
+                r.next = from + il + dl + 1;
+                return 1;
+            }
+        }
+        t = t + 1;
+    }
+    return 0;
+}
+
+# The whole of the file at path, in a block of its own (_bhv_free gives it back), and its length into *lenp: its
+# address; 0 when it can't be read, *oom 1 when that is for want of memory.
+fn _bhv_export_file(path: cstring, lenp: *i64, oom: *i64): i64 {
+    oom[0] = 0;
+    var fd = file_open(path, O_RDONLY, 0);
+    if (fd < 0) { return 0; }
+    var a: BhvArray;
+    _bhv_arr_init(&a, 1);
+    var got = 1;
+    while (got > 0) {
+        if (_bhv_arr_reserve(&a, a.len + 65536) != BHV_ERR_NONE) {
+            oom[0] = 1;
+            got = 0 - 1;
+        } else {
+            got = file_read(fd, a.data + a.len, 65536);
+            if (got > 0) { a.len = a.len + got; }
+        }
+    }
+    file_close(fd);
+    if (got < 0) {
+        _bhv_arr_drop(&a);
+        return 0;
+    }
+    lenp[0] = a.len;
+    return a.data;
+}

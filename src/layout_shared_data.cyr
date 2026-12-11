@@ -293,3 +293,19 @@ fn _bhv_exposure_counts_at(base, i): *BhvExposureCounts {
 fn _bhv_natal_chart_at(base, i): *BhvNatalChart {
     return base + i * sizeof(BhvNatalChart);
 }
+
+# BhvStoreIds: 32 bytes.
+
+# The address of record i of a strided BhvStoreIds array at base.
+#must_use
+#pure
+fn _bhv_store_ids_at(base, i): *BhvStoreIds {
+    return base + i * sizeof(BhvStoreIds);
+}
+
+# The address of `ids` (BhvArray) in the BhvStoreIds at p.
+#must_use
+#pure
+fn _bhv_store_ids_ids_at(p): *BhvArray {
+    return p + 0;
+}

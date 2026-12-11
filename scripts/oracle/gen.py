@@ -10554,7 +10554,8 @@ ERROR_FORMATS = (
     ("TooShort", "archetype", 311, "{layer} too short: {length} chars (min {min})", ("layer", "length", "min")),
 )
 # D7's codes: BHV_ERR_NONE, the variants above in order, then the Cyrius-only codes (src/error.cyr).
-ERROR_CODES = ("None",) + tuple(f[0] for f in ERROR_FORMATS) + ("OutOfMemory", "Deserialize", "BufferTooSmall")
+ERROR_CODES = ("None",) + tuple(f[0] for f in ERROR_FORMATS) + ("OutOfMemory", "Deserialize", "BufferTooSmall",
+                                                                    "InvalidId")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 
 
