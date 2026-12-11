@@ -1,0 +1,257 @@
+# bhava — src/microexpr.cyr: Rust 2.1.0's microexpr tests, ported (M5 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# microexpr.rs's unit tests. tests/golden/microexpr.tsv holds the three detections over every kind of mood, each
+# threshold with its neighbours, and the susceptibility at every level of its four traits.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _mx_hdr[3];
+var _mx_buf: u8[1024];
+
+# 1 when |a - b| < f32::EPSILON.
+fn _mx_is(a: f32, b: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < BHV_CORE_EPSILON) { return 1; }
+    return 0;
+}
+
+# Rust's suppressed_state(): frustration 0.8 and arousal 0.5, the frustration suppressed by 0.9. Into *r.
+fn _mx_suppressed(r: *BhvRegulatedMood): i64 {
+    var s: BhvEmotionalState;
+    var h: BhvRegulationStrategy;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_FRUSTRATION, f32_from(0.8));
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_AROUSAL, f32_from(0.5));
+    bhv_regulated_mood_from_state(r, &s);
+    bhv_regulation_strategy_suppress(&h, BHV_EMOTION_FRUSTRATION, f32_from(0.9));
+    return bhv_regulated_mood_regulate(r, &h, f32_from(1.0));
+}
+
+# Rust's suppressed_sadness(): a joy of -0.8, suppressed by 0.9. Into *r.
+fn _mx_sadness(r: *BhvRegulatedMood): i64 {
+    var s: BhvEmotionalState;
+    var h: BhvRegulationStrategy;
+    bhv_emotional_state_new(&s);
+    bhv_emotional_state_stimulate(&s, BHV_EMOTION_JOY, f32_from(-0.8));
+    bhv_regulated_mood_from_state(r, &s);
+    bhv_regulation_strategy_suppress(&h, BHV_EMOTION_JOY, f32_from(0.9));
+    return bhv_regulated_mood_regulate(r, &h, f32_from(1.0));
+}
+
+# The leak of emotion e among the n records at xs, or 0 when it has none.
+fn _mx_find(xs: *BhvMicroExpression, n, e): *BhvMicroExpression {
+    var k = 0;
+    while (k < n) {
+        var x: *BhvMicroExpression = _bhv_micro_expression_at(xs, k);
+        if (x.emotion == e) { return x; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+# rust src/microexpr.rs: test_no_leak_when_not_suppressing, test_leak_when_suppressing, test_leak_intensity_bounded
+# rust src/microexpr.rs: test_suppressed_sadness_leaks_negative, test_leak_duration_bounded
+# rust src/microexpr.rs: test_stress_amplifies_leak, test_stress_leak_multiplier, test_stress_leak_multiplier_nan
+fn leaks(): i64 {
+    test_group("microexpr: test_no_leak_when_not_suppressing, test_leak_*, test_suppressed_sadness_*, stress");
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var r: BhvRegulatedMood;
+    var s: BhvEmotionalState;
+    var xs: i64[32];
+    var ys: i64[32];
+    var x0: *BhvMicroExpression = _bhv_micro_expression_at(&xs, 0);
+    var y0: *BhvMicroExpression = _bhv_micro_expression_at(&ys, 0);
+    bhv_emotional_state_new(&s);
+    bhv_regulated_mood_from_state(&r, &s);
+    assert_eq(bhv_detect_micro_expressions(x0, &r), 0, "nothing hidden: nothing shows");
+    bhv_regulated_mood_drop(&r);
+    _mx_suppressed(&r);
+    var n = bhv_detect_micro_expressions(x0, &r);
+    assert_eq((n > 0) + (_mx_find(x0, n, BHV_EMOTION_FRUSTRATION) != 0), 2, "hidden frustration shows");
+    var ok = 0;
+    var k = 0;
+    while (k < n) {
+        var x: *BhvMicroExpression = _bhv_micro_expression_at(&xs, k);
+        var v: f32 = x.expressed_intensity;
+        if (v >= -one && v <= one && x.duration_ms >= 50 && x.duration_ms <= 500) { ok = ok + 1; }
+        k = k + 1;
+    }
+    assert_eq(ok, n, "each within 1, for 50 to 500 ms");
+    var m = bhv_detect_micro_expressions_stressed(y0, &r, f32_from(0.8));
+    var a: f32 = x0.expressed_intensity;
+    var b: f32 = y0.expressed_intensity;
+    assert_eq((m == n) + (b >= a), 2, "stressed: as much shows or more");
+    bhv_regulated_mood_drop(&r);
+    _mx_sadness(&r);
+    n = bhv_detect_micro_expressions(x0, &r);
+    var joy: *BhvMicroExpression = _mx_find(x0, n, BHV_EMOTION_JOY);
+    a = joy.true_intensity;
+    b = joy.expressed_intensity;
+    assert_eq((a < zero) + (b < zero) + (b >= -one), 3, "hidden sadness shows as sadness");
+    var lv: BhvMoodVector;
+    bhv_leak_vector(&lv, x0, n);
+    a = lv.joy;
+    n = bhv_detect_micro_expressions_stressed(x0, &r, one);
+    joy = _mx_find(x0, n, BHV_EMOTION_JOY);
+    b = joy.expressed_intensity;
+    assert_eq((a < zero) + (b < zero) + (b >= -one), 3, "in the leak vector and under stress too");
+    bhv_regulated_mood_drop(&r);
+    var m0: f32 = bhv_stress_leak_multiplier(zero);
+    var m1: f32 = bhv_stress_leak_multiplier(one);
+    var mh: f32 = bhv_stress_leak_multiplier(f32_from(0.5));
+    ok = _mx_is(m0, one) + _mx_is(m1, f32_from(2.0)) + _mx_is(mh, f32_from(1.5));
+    var nan: f32 = _bhv_nan();
+    var mn: f32 = bhv_stress_leak_multiplier(nan);
+    assert_eq(ok + _mx_is(mn, one), 4, "multipliers of 1, 2 and 1.5, and 1 for a NaN load");
+    return 0;
+}
+
+# rust src/microexpr.rs: test_leak_ratio, test_leak_ratio_zero_intensity, test_leak_vector, test_leak_vector_empty
+# rust src/microexpr.rs: test_serde
+fn records(): i64 {
+    test_group("microexpr: test_leak_ratio*, test_leak_vector*, test_serde");
+    var zero: f32 = f32_from(0.0);
+    var xs: i64[8];
+    var x: *BhvMicroExpression = _bhv_micro_expression_at(&xs, 0);
+    var y: *BhvMicroExpression = _bhv_micro_expression_at(&xs, 1);
+    bhv_micro_expression_new(x, BHV_EMOTION_JOY, f32_from(0.8), f32_from(0.2), 100);
+    var q: f32 = bhv_micro_expression_leak_ratio(x);
+    bhv_micro_expression_new(x, BHV_EMOTION_JOY, zero, zero, 50);
+    var z: f32 = bhv_micro_expression_leak_ratio(x);
+    assert_eq(_mx_is(q, f32_from(0.25)) + _mx_is(z, zero), 2, "a quarter, and nothing of nothing");
+    bhv_micro_expression_new(x, BHV_EMOTION_JOY, f32_from(0.8), f32_from(0.1), 100);
+    bhv_micro_expression_new(y, BHV_EMOTION_FRUSTRATION, f32_from(0.6), f32_from(0.15), 200);
+    var v: BhvMoodVector;
+    bhv_leak_vector(&v, x, 2);
+    var a: f32 = v.joy;
+    var b: f32 = v.frustration;
+    assert_eq(_mx_is(a, f32_from(0.1)) + _mx_is(b, f32_from(0.15)), 2, "two leaks, two dimensions");
+    bhv_leak_vector(&v, x, 0);
+    a = bhv_mood_vector_intensity(&v);
+    assert_eq(_mx_is(a, zero), 1, "none: neutral");
+    bhv_micro_expression_new(x, BHV_EMOTION_TRUST, f32_from(0.5), f32_from(0.1), 150);
+    var sb = bhv_sb_on(&_mx_hdr, &_mx_buf, 1024);
+    var n = bhv_micro_expression_to_json(sb, x);
+    var t, e = bhv_micro_expression_from_json(&_mx_buf, n, y);
+    a = y.true_intensity;
+    assert_eq(is_ok(t) + (y.emotion == BHV_EMOTION_TRUST) + _mx_is(a, f32_from(0.5)), 3, "serde: it back");
+    return 0;
+}
+
+# Sets kind's level of *p. Returns 0.
+fn _mx_trait(p: *BhvPersonalityProfile, kind, level): i64 {
+    return bhv_personality_profile_set_trait(p, kind, level);
+}
+
+# What shows of the n records at xs, added up. Returns the bits.
+fn _mx_total(xs: *BhvMicroExpression, n): i64 {  # f32
+    var s: f32 = f32_from(0.0);
+    var k = 0;
+    while (k < n) {
+        var x: *BhvMicroExpression = _bhv_micro_expression_at(xs, k);
+        var v: f32 = x.expressed_intensity;
+        s = s + v;
+        k = k + 1;
+    }
+    return s;
+}
+
+# rust src/microexpr.rs: test_suppressed_sadness_personality_keeps_sign, test_personality_detection_formal_leaks_less
+# rust src/microexpr.rs: test_susceptibility_formal, test_susceptibility_empathetic
+fn personalities(): i64 {
+    test_group("microexpr: test_susceptibility_*, the personality's detections");
+    var zero: f32 = f32_from(0.0);
+    var half: f32 = f32_from(0.5);
+    var formal: BhvPersonalityProfile;
+    var warm: BhvPersonalityProfile;
+    var r: BhvRegulatedMood;
+    var xs: i64[32];
+    var x: *BhvMicroExpression = _bhv_micro_expression_at(&xs, 0);
+    bhv_personality_profile_new(&formal, "formal", 6);
+    _mx_sadness(&r);
+    var n = bhv_detect_micro_expressions_personality(x, &r, half, &formal);
+    var joy: *BhvMicroExpression = _mx_find(x, n, BHV_EMOTION_JOY);
+    var a: f32 = joy.expressed_intensity;
+    assert_eq(a < zero, 1, "hidden sadness stays sadness");
+    bhv_regulated_mood_drop(&r);
+    _mx_trait(&formal, BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_HIGHEST);
+    _mx_trait(&formal, BHV_TRAIT_KIND_CONFIDENCE, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_new(&warm, "warm", 4);
+    _mx_trait(&warm, BHV_TRAIT_KIND_EMPATHY, BHV_TRAIT_LEVEL_HIGHEST);
+    _mx_trait(&warm, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    _mx_trait(&warm, BHV_TRAIT_KIND_FORMALITY, BHV_TRAIT_LEVEL_LOWEST);
+    var sf: f32 = bhv_micro_expression_susceptibility(&formal);
+    var sw: f32 = bhv_micro_expression_susceptibility(&warm);
+    assert_eq((sf < half) + (sw > half), 2, "formal below a half, warm above");
+    _mx_suppressed(&r);
+    n = bhv_detect_micro_expressions_personality(x, &r, zero, &formal);
+    var tf: f32 = _mx_total(x, n);
+    n = bhv_detect_micro_expressions_personality(x, &r, zero, &warm);
+    var tw: f32 = _mx_total(x, n);
+    assert_eq(tf < tw, 1, "the formal one shows less than the warm one");
+    bhv_regulated_mood_drop(&r);
+    bhv_personality_profile_drop(&formal);
+    bhv_personality_profile_drop(&warm);
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    leaks();
+    records();
+    personalities();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

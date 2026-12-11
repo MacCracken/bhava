@@ -1,0 +1,294 @@
+# bhava — src/affective.cyr: Rust 2.1.0's affective tests, ported (M5 part 4)
+# Stdlib auto-included via cyrius.cyml
+#
+# affective.rs's unit tests. tests/golden/affective.tsv holds the metrics over histories of every kind; the last group
+# checks them against what Shannon's entropy and the lag-1 autocorrelation (Kuppens et al. 2010) give in closed form.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _af_hdr[3];
+var _af_buf: u8[1024];
+
+# 1 when |a - b| < tol.
+fn _af_near(a: f32, b: f32, tol: f32): i64 {
+    var d: f32 = a - b;
+    var ad: f32 = _bhv_abs(d);
+    if (ad < tol) { return 1; }
+    return 0;
+}
+
+# 1 when |x| < f32::EPSILON.
+fn _af_zero(x: f32): i64 {
+    return _af_near(x, f32_from(0.0), BHV_CORE_EPSILON);
+}
+
+# Rust's make_snapshot(joy, arousal), recorded. Returns its code.
+fn _af_add(h: *BhvMoodHistory, joy: f32, arousal: f32): i64 {
+    var s: BhvMoodSnapshot;
+    var m: *BhvMoodVector = _bhv_mood_snapshot_mood_at(&s);
+    bhv_mood_vector_neutral(m);
+    bhv_mood_vector_set(m, BHV_EMOTION_JOY, joy);
+    bhv_mood_vector_set(m, BHV_EMOTION_AROUSAL, arousal);
+    s.state = BHV_MOOD_STATE_CALM;
+    s.deviation = f32_from(0.0);
+    bhv_time_now(_bhv_mood_snapshot_timestamp_at(&s));
+    return bhv_mood_history_record(h, &s);
+}
+
+# A history of n snapshots that flip between (0.8, 0.5) and (-0.8, -0.5).
+fn _af_flips(h: *BhvMoodHistory, n): i64 {
+    var one: f32 = f32_from(1.0);
+    bhv_mood_history_new(h, 10);
+    var k = 0;
+    while (k < n) {
+        var sign: f32 = one;
+        if (k % 2 == 1) { sign = -one; }
+        _af_add(h, f32_from(0.8) * sign, f32_from(0.5) * sign);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# A history of ten snapshots whose joy climbs by 0.1 from 0, and whose arousal is joy times `arousal`.
+fn _af_climb(h: *BhvMoodHistory, arousal: f32): i64 {
+    bhv_mood_history_new(h, 20);
+    var k = 0;
+    while (k < 10) {
+        var i: f32 = _bhv_of_int(k);
+        var v: f32 = i * f32_from(0.1);
+        _af_add(h, v, v * arousal);
+        k = k + 1;
+    }
+    return 0;
+}
+
+# rust src/affective.rs: test_empty_history, test_single_snapshot, test_stable_mood_low_variability
+# rust src/affective.rs: test_volatile_mood_high_variability, test_high_inertia_trending, test_inertia_preserves_sign
+# rust src/affective.rs: test_inertia_constant_history_is_zero, test_zero_metrics, test_serde
+fn histories(): i64 {
+    test_group("affective: test_empty_history … test_high_inertia_trending, test_inertia_*, zero, serde");
+    var h: BhvMoodHistory;
+    var m: BhvAffectiveMetrics;
+    var f: *f32 = &m;
+    bhv_mood_history_new(&h, 10);
+    bhv_compute_affective_metrics(&m, &h);
+    var zeros = 0;
+    var k = 0;
+    while (k < 4) {
+        var x: f32 = f[k];
+        zeros = zeros + _af_zero(x);
+        k = k + 1;
+    }
+    assert_eq(zeros, 4, "no history: zero");
+    _af_add(&h, f32_from(0.5), f32_from(0.3));
+    bhv_compute_affective_metrics(&m, &h);
+    var c: f32 = m.complexity;
+    var g: f32 = m.granularity;
+    var i: f32 = m.inertia;
+    var v: f32 = m.variability;
+    var zero: f32 = f32_from(0.0);
+    assert_eq((c > zero) + (g > zero) + _af_zero(i) + _af_zero(v), 4, "one snapshot: no inertia, no variability");
+    k = 0;
+    while (k < 4) {
+        _af_add(&h, f32_from(0.5), f32_from(0.3));
+        k = k + 1;
+    }
+    bhv_compute_affective_metrics(&m, &h);
+    i = m.inertia;
+    v = m.variability;
+    assert_eq((v < f32_from(0.01)) + _af_zero(i), 2, "five alike: no variability, no inertia");
+    bhv_mood_history_drop(&h);
+    _af_flips(&h, 6);
+    bhv_compute_affective_metrics(&m, &h);
+    i = m.inertia;
+    v = m.variability;
+    assert_eq((v > f32_from(0.5)) + (i < f32_from(-0.5)), 2, "flipping: volatile, and against itself");
+    bhv_mood_history_drop(&h);
+    _af_climb(&h, f32_from(0.5));
+    bhv_compute_affective_metrics(&m, &h);
+    i = m.inertia;
+    assert_eq(i > f32_from(0.5), 1, "climbing: inert");
+    bhv_mood_history_drop(&h);
+    bhv_affective_metrics_zero(&m);
+    c = m.complexity;
+    assert_eq(_af_zero(c), 1, "zero");
+    m.complexity = f32_from(3.0);
+    m.granularity = f32_from(1.5);
+    m.inertia = f32_from(0.7);
+    m.variability = f32_from(0.3);
+    var sb = bhv_sb_on(&_af_hdr, &_af_buf, 1024);
+    var n = bhv_affective_metrics_to_json(sb, &m);
+    var q: BhvAffectiveMetrics;
+    var t, e = bhv_affective_metrics_from_json(&_af_buf, n, &q);
+    c = q.complexity;
+    assert_eq(is_ok(t) + _af_near(c, f32_from(3.0), BHV_CORE_EPSILON), 2, "serde: the complexity back");
+    return 0;
+}
+
+# rust src/affective.rs: test_complexity_neutral, test_complexity_multi_emotion, test_granularity_single_emotion
+# rust src/affective.rs: test_granularity_multi_emotion
+fn moments(): i64 {
+    test_group("affective: test_complexity_*, test_granularity_*");
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    var c: f32 = bhv_snapshot_complexity(&m);
+    assert_eq(_af_zero(c), 1, "neutral: no emotion");
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.3));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(0.2));
+    c = bhv_snapshot_complexity(&m);
+    assert_eq(_af_near(c, f32_from(3.0), BHV_CORE_EPSILON), 1, "three emotions");
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.8));
+    var g: f32 = bhv_snapshot_granularity(&m);
+    assert_eq(g < f32_from(0.5), 1, "one alone: hardly spread");
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        bhv_mood_vector_set(&m, k, f32_from(0.5));
+        k = k + 1;
+    }
+    g = bhv_snapshot_granularity(&m);
+    assert_eq(g > f32_from(1.0), 1, "six alike: spread wide");
+    return 0;
+}
+
+# rust src/affective.rs: test_lag1_autocorrelation_constant, test_lag1_autocorrelation_alternating
+# rust src/affective.rs: test_inertia_ignores_constant_dimensions
+fn autocorrelation(): i64 {
+    test_group("affective: test_lag1_autocorrelation_*, test_inertia_ignores_constant_dimensions");
+    var one: f32 = f32_from(1.0);
+    var zero: f32 = f32_from(0.0);
+    var h: BhvMoodHistory;
+    var r: f32[6];
+    var has: i64[6];
+    bhv_mood_history_new(&h, 10);
+    var k = 0;
+    while (k < 4) {
+        _af_add(&h, one, zero);
+        k = k + 1;
+    }
+    assert_eq(_bhv_lag1_autocorrelations(&h, &r, &has) + has[0], 0, "constant: undefined");
+    bhv_mood_history_drop(&h);
+    k = 0;
+    while (k < 5) {
+        if (k % 2 == 0) {
+            _af_add(&h, one, zero);
+        } else {
+            _af_add(&h, -one, zero);
+        }
+        k = k + 1;
+    }
+    var ok = _bhv_lag1_autocorrelations(&h, &r, &has);
+    var x: f32 = r[0];
+    assert_eq(ok + (x < f32_from(-0.5)), 2, "alternating: against itself");
+    bhv_mood_history_drop(&h);
+    _af_climb(&h, zero);
+    var m: BhvAffectiveMetrics;
+    bhv_compute_affective_metrics(&m, &h);
+    ok = _bhv_lag1_autocorrelations(&h, &r, &has);
+    x = r[0];
+    var i: f32 = m.inertia;
+    assert_eq(ok + _af_near(i, x, f32_from(0.00001)), 2, "only joy varies: its own inertia, undiluted");
+    bhv_mood_history_drop(&h);
+    return 0;
+}
+
+# Cyrius (plan §6.2), in closed form. Shannon's entropy of k equal shares is ln k. The lag-1 autocorrelation of n values
+# in equal steps is 1 - 3 / n, and that of n, an even number, that flip between x and -x is -(n - 1) / n.
+fn closed_forms(): i64 {
+    test_group("affective: Shannon's entropy and Kuppens' inertia in closed form");
+    var near: f32 = f32_from(0.000001);
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    var ok = 0;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        bhv_mood_vector_set(&m, k, f32_from(-0.25));
+        var g: f32 = bhv_snapshot_granularity(&m);
+        var n: f32 = _bhv_of_int(k + 1);
+        var l: f32 = _bhv_cr_logf(n);
+        ok = ok + _af_near(g, l, near);
+        k = k + 1;
+    }
+    assert_eq(ok, 6, "k emotions alike: ln k, for 1 to 6");
+    var h: BhvMoodHistory;
+    var a: BhvAffectiveMetrics;
+    _af_climb(&h, f32_from(0.5));
+    bhv_compute_affective_metrics(&a, &h);
+    var i: f32 = a.inertia;
+    assert_eq(_af_near(i, f32_from(0.7), near), 1, "a straight climb of ten: 0.7");
+    bhv_mood_history_drop(&h);
+    ok = 0;
+    k = 2;
+    while (k <= 10) {
+        _af_flips(&h, k);
+        bhv_compute_affective_metrics(&a, &h);
+        bhv_mood_history_drop(&h);
+        i = a.inertia;
+        var top: f32 = _bhv_of_int(1 - k);
+        var bot: f32 = _bhv_of_int(k);
+        ok = ok + _af_near(i, top / bot, near);
+        k = k + 2;
+    }
+    assert_eq(ok, 5, "a flip of n: -(n - 1) / n, for 2 to 10");
+    return 0;
+}
+
+# Runs every group and returns the failure count.
+fn main(): i64 {
+    alloc_init();
+    histories();
+    moments();
+    autocorrelation();
+    closed_forms();
+    return assert_summary();
+}
+
+var exit_code = main();
+# Clamp before exiting: assert_summary() returns the raw failure count, and a wait status is only 8 bits.
+if (exit_code > 0) { exit_code = 1; }
+sys_exit_group(exit_code);

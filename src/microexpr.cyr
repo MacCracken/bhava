@@ -1,0 +1,224 @@
+# microexpr.cyr — 2.1.0's microexpr.rs (M5 part 4): the feeling an agent hides and lets slip all the same, a
+# micro-expression (Ekman & Friesen 1969; Ekman 2003). The more it hides, the more it feels and the more stressed it is,
+# the more shows. The f32 tier's module; scripts/gen_f64.py writes the f64 twin.
+#
+# 2.1.0's detections return a Vec. An agent has at most one leak for each emotion, so here they fill the caller's array
+# of BHV_EMOTION_COUNT records and return how many; nothing is allocated.
+
+# Rust's MicroExpression (microexpr.rs:24): the BHV_EMOTION_* that showed, what is truly felt, how much of it showed, of
+# the same sign (both -1 to 1), and for how long, in milliseconds (a u32, 50 to 500).
+struct BhvMicroExpression {
+    emotion: i64;
+    duration_ms: i64;
+    true_intensity: f32;
+    expressed_intensity: f32;
+}
+
+# Rust's `MicroExpression { emotion, true_intensity, expressed_intensity, duration_ms }` into *out. Returns 0.
+fn bhv_micro_expression_new(out: *BhvMicroExpression, emotion, true_intensity: f32, expressed_intensity: f32,
+    duration_ms): i64 {
+    out.emotion = emotion;
+    out.duration_ms = duration_ms;
+    out.true_intensity = true_intensity;
+    out.expressed_intensity = expressed_intensity;
+    return 0;
+}
+
+# Rust's `x.leak_ratio()` (microexpr.rs:42): how much of the feeling showed, 0 to 1; 0.0 for one below f32's epsilon.
+# Returns the bits.
+#must_use
+fn bhv_micro_expression_leak_ratio(x: *BhvMicroExpression): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var felt: f32 = x.true_intensity;
+    var shown: f32 = x.expressed_intensity;
+    var af: f32 = _bhv_abs(felt);
+    if (af < BHV_CORE_EPSILON) { return zero; }
+    var q: f32 = shown / felt;
+    var aq: f32 = _bhv_abs(q);
+    var r: f32 = _bhv_clamp(aq, zero, f32_from(1.0));
+    return r;
+}
+
+# ── detection ──
+
+# Rust's `detect_micro_expressions(&regulated)` (microexpr.rs:61) into the records at out, which has room for
+# BHV_EMOTION_COUNT: for an agent that is suppressing, each emotion whose gap between felt and shown is 0.05 or more
+# and whose leak, `gap * |felt| * 0.3`, is 0.01 or more; it shows for 50 to 500 ms, longer the wider the gap. In
+# Emotion::ALL's order. Returns how many there are.
+fn bhv_detect_micro_expressions(out: *BhvMicroExpression, r: *BhvRegulatedMood): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("detect_micro_expressions", 24);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    if (bhv_regulated_mood_is_suppressing(r) == 0) { return 0; }
+    var one: f32 = f32_from(1.0);
+    var felt: *f32 = _bhv_regulated_mood_felt_at(r);
+    var shown: *f32 = _bhv_regulated_mood_expressed_at(r);
+    var n = 0;
+    var e = 0;
+    while (e < BHV_EMOTION_COUNT) {
+        var f: f32 = felt[e];
+        var s: f32 = shown[e];
+        var d: f32 = f - s;
+        var gap: f32 = _bhv_abs(d);
+        var af: f32 = _bhv_abs(f);
+        var leak: f32 = gap * af * f32_from(0.3);
+        var little = 0;
+        if (gap < f32_from(0.05)) { little = 1; }
+        if (leak < f32_from(0.01)) { little = 1; }
+        if (little == 0) {
+            var long: f32 = f32_from(50.0) + gap * f32_from(450.0);
+            var ms: f32 = _bhv_clamp(long, f32_from(50.0), f32_from(500.0));
+            # The leak is a size: it shows with the feeling's own sign.
+            var signed: f32 = _bhv_copysign(leak, f);
+            var x: f32 = _bhv_clamp(signed, -one, one);
+            bhv_micro_expression_new(_bhv_micro_expression_at(out, n), e, f, x, _bhv_to_u32(ms));
+            n = n + 1;
+        }
+        e = e + 1;
+    }
+    return n;
+}
+
+# Rust's `stress_leak_multiplier(stress_load)` (microexpr.rs:104): 1 at no stress to 2 burned out, the load clamped to
+# [0, 1] (a NaN 0.0). Returns the bits.
+#must_use
+fn bhv_stress_leak_multiplier(stress_load: f32): i64 {  # f32
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var l: f32 = _bhv_clamp_or(stress_load, zero, one, zero);
+    var r: f32 = one + l;
+    return r;
+}
+
+# Multiplies what shows of each of the n records at xs by k and holds it in [-1, 1]. Returns n.
+fn _bhv_micro_scale(xs: *BhvMicroExpression, n, k: f32): i64 {
+    var one: f32 = f32_from(1.0);
+    var i = 0;
+    while (i < n) {
+        var x: *BhvMicroExpression = _bhv_micro_expression_at(xs, i);
+        var v: f32 = x.expressed_intensity;
+        var y: f32 = v * k;
+        x.expressed_intensity = _bhv_clamp(y, -one, one);
+        i = i + 1;
+    }
+    return n;
+}
+
+# Rust's `detect_micro_expressions_stressed(&regulated, stress_load)` (microexpr.rs:113):
+# bhv_detect_micro_expressions, each leak times the load's multiplier. Returns how many there are.
+fn bhv_detect_micro_expressions_stressed(out: *BhvMicroExpression, r: *BhvRegulatedMood, stress_load: f32): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("detect_micro_expressions_stressed", 33);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var k: f32 = bhv_stress_leak_multiplier(stress_load);
+    return _bhv_micro_scale(out, bhv_detect_micro_expressions(out, r), k);
+}
+
+# Rust's `leak_vector(&expressions)` (microexpr.rs:131) into *out: what an observer might glimpse, what shows of the n
+# records at xs added up, each dimension held in [-1, 1]. Returns 0.
+fn bhv_leak_vector(out: *BhvMoodVector, xs: *BhvMicroExpression, n): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("leak_vector", 11);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    bhv_mood_vector_neutral(out);
+    var i = 0;
+    while (i < n) {
+        var x: *BhvMicroExpression = _bhv_micro_expression_at(xs, i);
+        var v: f32 = x.expressed_intensity;
+        bhv_mood_vector_nudge(out, x.emotion, v);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Rust's `micro_expression_susceptibility(&profile)` (microexpr.rs:170): how much a personality lets slip, 0 to 1: less
+# the more formal and confident it is, more the more empathetic and warm. Returns the bits.
+#must_use
+fn bhv_micro_expression_susceptibility(p: *BhvPersonalityProfile): i64 {  # f32
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("micro_expression_susceptibility", 31);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var ks: i64[4];
+    var v: f32[4];
+    ks[0] = BHV_TRAIT_KIND_FORMALITY;
+    ks[1] = BHV_TRAIT_KIND_CONFIDENCE;
+    ks[2] = BHV_TRAIT_KIND_EMPATHY;
+    ks[3] = BHV_TRAIT_KIND_WARMTH;
+    _bhv_profile_norms(p, &ks, 4, &v);
+    var formality: f32 = v[0];
+    var confidence: f32 = v[1];
+    var empathy: f32 = v[2];
+    var warmth: f32 = v[3];
+    var two: f32 = f32_from(2.0);
+    var control: f32 = (formality + confidence) / two;
+    var expressive: f32 = (empathy + warmth) / two;
+    var s: f32 = f32_from(0.5) - control * f32_from(0.3) + expressive * f32_from(0.2);
+    var r: f32 = _bhv_clamp(s, f32_from(0.0), f32_from(1.0));
+    return r;
+}
+
+# Rust's `detect_micro_expressions_personality(&regulated, stress_load, &profile)` (microexpr.rs:146):
+# bhv_detect_micro_expressions, each leak times the personality's susceptibility and the load's multiplier. Returns
+# how many there are.
+fn bhv_detect_micro_expressions_personality(out: *BhvMicroExpression, r: *BhvRegulatedMood, stress_load: f32,
+    p: *BhvPersonalityProfile): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("detect_micro_expressions_personality", 36);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var s: f32 = bhv_micro_expression_susceptibility(p);
+    var m: f32 = bhv_stress_leak_multiplier(stress_load);
+    return _bhv_micro_scale(out, bhv_detect_micro_expressions(out, r), s * m);
+}
+
+# ── JSON ──
+
+# Rust's `serde_json::to_string(&x)`:
+# `{"emotion":"Joy","true_intensity":0.8,"expressed_intensity":0.2,"duration_ms":100}`. Returns the whole length.
+fn bhv_micro_expression_to_json(sb, x: *BhvMicroExpression): i64 {
+    var t: f32 = x.true_intensity;
+    var s: f32 = x.expressed_intensity;
+    var w = _bhv_sb_fit(sb, "{\"emotion\":", 11);
+    w = w + bhv_emotion_to_json(sb, x.emotion);
+    w = w + _bhv_sb_fit(sb, ",\"true_intensity\":", 18);
+    w = w + _bhv_jw_num(sb, t);
+    w = w + _bhv_sb_fit(sb, ",\"expressed_intensity\":", 23);
+    w = w + _bhv_jw_num(sb, s);
+    w = w + _bhv_sb_fit(sb, ",\"duration_ms\":", 15);
+    w = w + _bhv_jw_u64(sb, x.duration_ms);
+    return w + _bhv_sb_byte(sb, 125);
+}
+
+# A MicroExpression node as serde's derive reads it, every field required, the numbers as they are. Into *out: 1, or 0
+# with *out untouched.
+fn _bhv_jr_micro_expression(doc, v, out: *BhvMicroExpression): i64 {
+    var slots[32];
+    var ew[8];
+    var dw[8];
+    var xb: f32[2];
+    if (_bhv_jr_struct(v, "emotion\0true_intensity\0expressed_intensity\0duration_ms\0", 4, &slots) == 0) { return 0; }
+    if (_bhv_jr_unit(load64(&slots), _bhv_emotion_names(), BHV_EMOTION_COUNT, &ew) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 8), &xb) == 0) { return 0; }
+    if (_bhv_jr_num(doc, load64(&slots + 16), &xb + sizeof(f32)) == 0) { return 0; }
+    if (_bhv_jr_uint(load64(&slots + 24), 4294967295, &dw) == 0) { return 0; }
+    var t: f32 = xb[0];
+    var s: f32 = xb[1];
+    return bhv_micro_expression_new(out, load64(&ew), t, s, load64(&dw)) + 1;
+}
+
+# Rust's `serde_json::from_str::<MicroExpression>(text)`. Ok(0) with *out filled; Err(BHV_ERR_DESERIALIZE) or
+# Err(BHV_ERR_OUT_OF_MEMORY) with *out untouched.
+fn bhv_micro_expression_from_json(text, len, out: *BhvMicroExpression): Result {
+    var doc[_BHV_JSON_DOC];
+    var e = _bhv_json_open(&doc, text, len);
+    if (e == BHV_ERR_NONE && _bhv_jr_micro_expression(&doc, _bhv_json_root(&doc), out) == 0) {
+        e = BHV_ERR_DESERIALIZE;
+    }
+    _bhv_json_close(&doc);
+    if (e != BHV_ERR_NONE) { return Err(e); }
+    return Ok(0);
+}

@@ -148,6 +148,8 @@ modules = [
     "src/regulation.cyr",
     "src/growth.cyr",
     "src/rhythm.cyr",
+    "src/microexpr.cyr",
+    "src/affective.cyr",
     "src/layout_shared_data.cyr",
     "src/layout.cyr",
 ]

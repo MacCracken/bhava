@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M5 part 4, microexpr and affective** (2026-12-10) — `src/microexpr.cyr`: `BhvMicroExpression`, the three
+  detections (`bhv_detect_micro_expressions`, `_stressed`, `_personality`), which fill the caller's array of six records
+  and return how many (ADR 009 row 3), `bhv_leak_vector`, `bhv_stress_leak_multiplier` and
+  `bhv_micro_expression_susceptibility`. `src/affective.cyr`: `BhvAffectiveMetrics`, `bhv_compute_affective_metrics`
+  over a `BhvMoodHistory` in place, `bhv_snapshot_complexity` and `bhv_snapshot_granularity`. JSON both ways for both
+  types; nothing allocates. 5,036 rows (241,630 in all); 33 unit tests (668 ported), and the inertia of Kuppens et al.
+  (2010) and Shannon's entropy in closed form; the fuzz harness runs each input as moods felt, shown and remembered and
+  guards 57 readers; 4 bench twins. `affective/compute_metrics_50` 25,702 → 19,972 ns (−22%) since the history is
+  walked once for all six dimensions' autocorrelations.
 - **port: M5 part 3, growth and rhythm** (2026-12-10) — `src/growth.cyr`: `BhvGrowthLedger` (`with_params`,
   `apply_emotion`, `apply_pressure`, `get_pressure`, `decay`, `apply_growth`, `total_pressure`). `src/rhythm.cyr`:
   `BhvUltradianRhythm`, `BhvSeasonalRhythm`, `BhvBiorhythmCycle` and `BhvBiorhythmSet`, each with its `modulate` at a

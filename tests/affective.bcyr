@@ -1,0 +1,113 @@
+# bhava — the affective benchmarks: the twins of 2.1.0's `affective` group (benches/benchmarks.rs:842)
+# Stdlib auto-included via cyrius.cyml
+#
+# Its three, on 2.1.0's inputs: a mood of two emotions, and a history of fifty whose joy and arousal follow a sine. An
+# entropy takes one correctly rounded logarithm for each emotion (P7-02.02, ADR 010), two here and 98 in
+# compute_metrics_50, where 2.1.0 calls glibc's.
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+
+var _fb_sink = 0;
+
+# The fifty moods' history.
+fn _fb_history(h: *BhvMoodHistory): i64 {
+    bhv_mood_history_new(h, 50);
+    var i = 0;
+    while (i < 50) {
+        var k: f64 = f64_from(i);
+        var s: f64 = _bhv64_cr_sin(k * 0.1);
+        var w: f32 = _bhv_narrow(s);
+        var v: f32 = w * f32_from(0.5);
+        var sn: BhvMoodSnapshot;
+        var m: *BhvMoodVector = _bhv_mood_snapshot_mood_at(&sn);
+        bhv_mood_vector_neutral(m);
+        bhv_mood_vector_set(m, BHV_EMOTION_JOY, v);
+        bhv_mood_vector_set(m, BHV_EMOTION_AROUSAL, v * f32_from(0.5));
+        sn.state = BHV_MOOD_STATE_CALM;
+        sn.deviation = _bhv_abs(v);
+        bhv_time_now(_bhv_mood_snapshot_timestamp_at(&sn));
+        _fb_sink = bhv_mood_history_record(h, &sn);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Times n calls of `which` (0 complexity, 1 granularity, 2 the history's metrics) and reports them as `name`.
+fn bench_affective(name, which, n: i64): i64 {
+    var m: BhvMoodVector;
+    var h: BhvMoodHistory;
+    var a: BhvAffectiveMetrics;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_mood_vector_set(&m, BHV_EMOTION_AROUSAL, f32_from(0.3));
+    _fb_history(&h);
+    var b = bench_new(name);
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        if (which == 0) { _fb_sink = bhv_snapshot_complexity(&m); }
+        if (which == 1) { _fb_sink = bhv_snapshot_granularity(&m); }
+        if (which == 2) { _fb_sink = bhv_compute_affective_metrics(&a, &h); }
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_mood_history_drop(&h);
+    return 0;
+}
+
+# Runs the twins.
+fn main(): i64 {
+    alloc_init();
+    bench_affective("affective/snapshot_complexity", 0, 3000000);
+    bench_affective("affective/snapshot_granularity", 1, 1000000);
+    bench_affective("affective/compute_metrics_50", 2, 30000);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

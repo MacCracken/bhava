@@ -97,6 +97,8 @@ include "src/regulation_shared.cyr"
 include "src/regulation.cyr"
 include "src/growth.cyr"
 include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 include "tests/parity_core.cyr"
@@ -4791,6 +4793,197 @@ fn _par_rhythm(fp, fl): i64 {
     return 1;
 }
 
+# ── microexpr and affective rows (M5 part 4) ──
+
+# Reads a micro-expression's four tokens from token k on. Returns k + 4.
+fn _par_micro_in(k, x: *BhvMicroExpression): i64 {
+    var t: f32 = _par_in(k + 1);
+    var s: f32 = _par_in(k + 2);
+    bhv_micro_expression_new(x, _par_in(k), t, s, _par_in(k + 3));
+    return k + 4;
+}
+
+# Appends a micro-expression's four tokens. Returns 1.
+fn _par_got_micro(x: *BhvMicroExpression): i64 {
+    var t: f32 = x.true_intensity;
+    var s: f32 = x.expressed_intensity;
+    _par_got_i(x.emotion);
+    _par_got_g(t);
+    _par_got_g(s);
+    _par_got_i(x.duration_ms);
+    return 1;
+}
+
+# The current row of `microexpr`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_microexpr(fp, fl): i64 {
+    var sb = _par_tx();
+    var xs: i64[64];
+    var x: *BhvMicroExpression = _bhv_micro_expression_at(&xs, 0);
+    var p: BhvPersonalityProfile;
+    var k = 0;
+    var a: f32 = _par_in(0);
+    if (_par_eq(fp, fl, "stress_leak_multiplier") == 1) {
+        var m: f32 = bhv_stress_leak_multiplier(a);
+        _par_got_g(m);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MicroExpression::leak_ratio") == 1) {
+        var b: f32 = _par_in(1);
+        bhv_micro_expression_new(x, BHV_EMOTION_JOY, a, b, 50);
+        var q: f32 = bhv_micro_expression_leak_ratio(x);
+        _par_got_g(q);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "MicroExpression::to_json") == 1) {
+        _par_micro_in(0, x);
+        return _par_got_sb(sb, bhv_micro_expression_to_json(sb, x));
+    }
+    if (_par_eq(fp, fl, "MicroExpression::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t, v = bhv_micro_expression_from_json(text, strlen(text), x);
+        if (is_ok(t) == 1) { return _par_got_micro(x); }
+        _par_got_err(v);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "leak_vector") == 1) {
+        var lv: BhvMoodVector;
+        var i = 0;
+        while (k < _par_in_n) {
+            k = _par_micro_in(k, _bhv_micro_expression_at(&xs, i));
+            i = i + 1;
+        }
+        bhv_leak_vector(&lv, x, i);
+        return _par_got_mood(&lv);
+    }
+    var plain = _par_eq(fp, fl, "detect_micro_expressions");
+    var stressed = _par_eq(fp, fl, "detect_micro_expressions_stressed");
+    var personal = _par_eq(fp, fl, "detect_micro_expressions_personality");
+    var susceptible = _par_eq(fp, fl, "micro_expression_susceptibility");
+    if (plain + stressed + personal + susceptible == 0) { return 0; }
+    # The levels of the four traits the module reads start at token `at`.
+    var at = 0;
+    if (personal == 1) { at = 13; }
+    if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0 - 1; }
+    if (personal + susceptible == 1) {
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_FORMALITY, _par_in(at));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_CONFIDENCE, _par_in(at + 1));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_EMPATHY, _par_in(at + 2));
+        bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, _par_in(at + 3));
+    }
+    if (susceptible == 1) {
+        var su: f32 = bhv_micro_expression_susceptibility(&p);
+        _par_got_g(su);
+        return bhv_personality_profile_drop(&p) + 1;
+    }
+    var st: BhvEmotionalState;
+    var r: BhvRegulatedMood;
+    bhv_emotional_state_new(&st);
+    if (bhv_regulated_mood_from_state(&r, &st) != BHV_ERR_NONE) { return 0 - 1; }
+    var felt: *f32 = _bhv_regulated_mood_felt_at(&r);
+    var shown: *f32 = _bhv_regulated_mood_expressed_at(&r);
+    _par_floats_in(0, felt, 6);
+    _par_floats_in(6, shown, 6);
+    var load: f32 = _par_in(12);
+    var n = 0;
+    if (plain == 1) { n = bhv_detect_micro_expressions(x, &r); }
+    if (stressed == 1) { n = bhv_detect_micro_expressions_stressed(x, &r, load); }
+    if (personal == 1) { n = bhv_detect_micro_expressions_personality(x, &r, load, &p); }
+    bhv_regulated_mood_drop(&r);
+    _par_got_seq(n);
+    while (k < n) {
+        _par_got_micro(_bhv_micro_expression_at(&xs, k));
+        k = k + 1;
+    }
+    return bhv_personality_profile_drop(&p) + 1;
+}
+
+# Records a mood of the six floats from token k on, all zero but dimension 0 for a `one` of 1. 1, or 0.
+fn _par_hist_add(h: *BhvMoodHistory, k, one): i64 {
+    var s: BhvMoodSnapshot;
+    var m: *BhvMoodVector = _bhv_mood_snapshot_mood_at(&s);
+    var f: *f32 = m;
+    var t: *BhvTime = _bhv_mood_snapshot_timestamp_at(&s);
+    bhv_mood_vector_neutral(m);
+    if (one == 1) {
+        _par_floats_in(k, f, 1);
+    } else {
+        _par_floats_in(k, f, 6);
+    }
+    s.state = BHV_MOOD_STATE_CALM;
+    s.deviation = f32_from(0.0);
+    bhv_time_new(t, 0, 0);
+    return bhv_mood_history_record(h, &s) == BHV_ERR_NONE;
+}
+
+# The current row of `affective`: 1, 0 for a function it does not know, -1 for a token it can't read.
+fn _par_affective(fp, fl): i64 {
+    var sb = _par_tx();
+    var a: BhvAffectiveMetrics;
+    var f: *f32 = &a;
+    var v: BhvMoodVector;
+    var h: BhvMoodHistory;
+    var k = 0;
+    if (_par_eq(fp, fl, "AffectiveMetrics::zero") == 1) {
+        bhv_affective_metrics_zero(&a);
+        return _par_got_floats(f, 4);
+    }
+    if (_par_eq(fp, fl, "snapshot_complexity") == 1) {
+        if (_par_mood_in(0, &v) < 0) { return 0 - 1; }
+        var c: f32 = bhv_snapshot_complexity(&v);
+        _par_got_g(c);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "snapshot_granularity") == 1) {
+        if (_par_mood_in(0, &v) < 0) { return 0 - 1; }
+        var g: f32 = bhv_snapshot_granularity(&v);
+        _par_got_g(g);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "compute_affective_metrics") == 1) {
+        bhv_mood_history_new(&h, _par_in(0));
+        k = 1;
+        while (k < _par_in_n) {
+            if (_par_hist_add(&h, k, 0) == 0) { return 0 - 1; }
+            k = k + 6;
+        }
+        bhv_compute_affective_metrics(&a, &h);
+        bhv_mood_history_drop(&h);
+        return _par_got_floats(f, 4);
+    }
+    if (_par_eq(fp, fl, "lag1_autocorrelation") == 1) {
+        var out: f32[6];
+        var ok: i64[6];
+        bhv_mood_history_new(&h, 64);
+        while (k < _par_in_n) {
+            if (_par_hist_add(&h, k, 1) == 0) { return 0 - 1; }
+            k = k + 1;
+        }
+        _bhv_lag1_autocorrelations(&h, &out, &ok);
+        if (ok[BHV_EMOTION_JOY] == 1) {
+            var r: f32 = out[0];
+            _par_got_g(r);
+        } else {
+            _par_got_none();
+        }
+        bhv_mood_history_drop(&h);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "AffectiveMetrics::to_json") == 1) {
+        _par_floats_in(0, f, 4);
+        return _par_got_sb(sb, bhv_affective_metrics_to_json(sb, &a));
+    }
+    if (_par_eq(fp, fl, "AffectiveMetrics::from_json") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        var t, e = bhv_affective_metrics_from_json(text, strlen(text), &a);
+        if (is_ok(t) == 1) { return _par_got_floats(f, 4); }
+        _par_got_err(e);
+        return 1;
+    }
+    return 0;
+}
+
 # Fills the got list for one row: 1 handled, 0 pending, -1 unusable.
 fn _par_dispatch(mp, ml, fp, fl): i64 {
     _par_got_n = 0;
@@ -4829,6 +5022,8 @@ fn _par_dispatch(mp, ml, fp, fl): i64 {
     if (_par_eq(mp, ml, "regulation") == 1) { return _par_regulation(fp, fl); }
     if (_par_eq(mp, ml, "growth") == 1) { return _par_growth(fp, fl); }
     if (_par_eq(mp, ml, "rhythm") == 1) { return _par_rhythm(fp, fl); }
+    if (_par_eq(mp, ml, "microexpr") == 1) { return _par_microexpr(fp, fl); }
+    if (_par_eq(mp, ml, "affective") == 1) { return _par_affective(fp, fl); }
     return 0;
 }
 
@@ -4853,6 +5048,7 @@ fn _par_c_bound(fp, fl): i64 {
     if (_par_eq(fp, fl, "BiorhythmSet::modulate") + _par_eq(fp, fl, "apply_rhythms") == 1) { return 0; }
     if (_par_eq(fp, fl, "series::ultradian") + _par_eq(fp, fl, "series::seasonal") == 1) { return 0; }
     if (_par_eq(fp, fl, "series::biorhythm") == 1) { return 0; }
+    if (_par_eq(fp, fl, "snapshot_granularity") + _par_eq(fp, fl, "compute_affective_metrics") == 1) { return 0; }
     return 0 - 1;
 }
 

@@ -6700,6 +6700,296 @@ def rhythm_rows():
     return m
 
 
+# ── microexpr (M5 part 4) ──
+
+MICRO_FIELDS = ["emotion", "true_intensity", "expressed_intensity", "duration_ms"]
+
+
+def micro_detect(felt, shown):
+    """`detect_micro_expressions(&regulated)` (microexpr.rs:61): [(emotion's index, the felt value, what leaks, its
+    milliseconds)], none unless `is_suppressing`."""
+    R, L = T32.rnd, lit32
+    if not suppression_gap(felt, shown) > L("0.1"):
+        return []
+    out = []
+    for e in range(6):
+        gap = abs(R(felt[e] - shown[e]))
+        if gap < L("0.05"):
+            continue
+        leak = R(R(gap * abs(felt[e])) * L("0.3"))
+        if leak < L("0.01"):
+            continue
+        ms = saturate_u32(rclamp(R(50.0 + R(gap * 450.0)), 50.0, 500.0))
+        out.append((e, felt[e], rclamp(rcopysign(T32, leak, felt[e]), -1.0, 1.0), ms))
+    return out
+
+
+def saturate_u32(x):
+    """`x as u32`: toward zero, a NaN 0, saturated."""
+    return 0 if x != x else 0 if x <= 0.0 else U32_MAX if x >= 4294967296.0 else int(x)
+
+
+def micro_scale(xs, k):
+    """Each leak times k, clamped to [-1, 1] (microexpr.rs:120, :156)."""
+    return [(e, t, rclamp(T32.rnd(x * k), -1.0, 1.0), ms) for e, t, x, ms in xs]
+
+
+def micro_stress(load):
+    """`stress_leak_multiplier(load)` (microexpr.rs:104)."""
+    return T32.rnd(1.0 + rclamp_or(load, 0.0, 1.0, 0.0))
+
+
+def micro_susceptibility(formality, confidence, empathy, warmth):
+    """`micro_expression_susceptibility(&profile)` (microexpr.rs:170), from the four levels 0 … 4."""
+    R, L = T32.rnd, lit32
+    f, c, e, w = (trait_level_numeric(x) / 2.0 for x in (formality, confidence, empathy, warmth))
+    control, expressive = R(R(f + c) / 2.0), R(R(e + w) / 2.0)
+    return rclamp(R(R(0.5 - R(control * L("0.3"))) + R(expressive * L("0.2"))), 0.0, 1.0)
+
+
+def near32(x, n):
+    """x and its n neighbours on each side."""
+    out, a, b = [x], x, x
+    for _ in range(n):
+        a, b = T32.next_up(a), T32.next_down(b)
+        out += [a, b]
+    return out
+
+
+def microexpr_rows():
+    """tests/golden/microexpr.tsv. A micro-expression's tokens: its emotion `i:`, its felt and leaked values and its
+    milliseconds `i:`. Class B: the three detections over felt and shown moods of every kind (a public field holds any
+    f32), the gap and the leak at each threshold with its neighbours; `micro_expression_susceptibility` over every level
+    of its four traits; `stress_leak_multiplier`, `leak_ratio` and `leak_vector`. Class A: the JSON both ways."""
+    m = g.Module("microexpr")
+    rng = Rng(SEED + 3200)
+    R = T32.rnd
+    emos = enum_variants("mood/types", "Emotion")
+    xs = list(T32.specials()) + edge32("0.1", "1.0", "0.5") + [R(x) for x in (0.3, 5.0, -2.0)]
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+
+    def mt(x):
+        return [g.i(x[0]), T32.tok(x[1]), T32.tok(x[2]), g.i(x[3])]
+
+    def lt(ms):
+        return [g.v(len(ms))] + [t for x in ms for t in mt(x)]
+    pairs = []
+    moods = mood_vectors(rng, 60)
+    for n, v in enumerate(moods):
+        pairs += [(v, moods[(n * 7 + 3) % len(moods)]), (v, [R(x * 0.1) if k % 2 else x for k, x in enumerate(v)])]
+    for x in near32(lit32("0.95"), 24):
+        pairs.append(([1.0, 0.0, 0.0, 0.0, 0.0, 0.5], [x, 0.0, 0.0, 0.0, 0.0, 0.0]))
+    for x in near32(R(0.2 - 1.0 / 6.0), 24):
+        pairs.append(([0.0, lit32("0.2"), 0.0, 0.0, 0.0, -0.5], [0.0, x, 0.0, 0.0, 0.0, 0.0]))
+    for x in near32(lit32("0.9"), 12):
+        pairs.append(([0.0, 0.0, 1.0, 0.0, 0.0, 0.0], [0.0, 0.0, x, 0.0, 0.0, 0.0]))
+    pairs += [([R(rng.uniform(-1, 1)) for _ in range(6)], [R(rng.uniform(-1, 1)) for _ in range(6)]) for _ in range(260)]
+    found = []
+    for n, (f, s) in enumerate(pairs):
+        ms = micro_detect(f, s)
+        found += ms
+        m.row("detect_micro_expressions", "B", vt(f) + vt(s), lt(ms))
+        load = xs[n % len(xs)] if n % 3 == 0 else R(rng.uniform(0, 1))
+        m.row("detect_micro_expressions_stressed", "B", vt(f) + vt(s) + [T32.tok(load)], lt(micro_scale(ms, micro_stress(load))))
+        lv = [rng.int(0, 4) for _ in range(4)]
+        k = R(micro_susceptibility(*lv) * micro_stress(load))
+        m.row("detect_micro_expressions_personality", "B", vt(f) + vt(s) + [T32.tok(load)] + [g.i(x) for x in lv],
+              lt(micro_scale(ms, k)))
+    for n in range(625):
+        lv = [n // 125, n // 25 % 5, n // 5 % 5, n % 5]
+        m.row("micro_expression_susceptibility", "B", [g.i(x) for x in lv], [T32.tok(micro_susceptibility(*lv))])
+    eps = T32.from_bits(0x34000000)
+    tiny = near32(eps, 2) + [-x for x in near32(eps, 2)]
+    for x in xs + tiny:
+        m.row("stress_leak_multiplier", "B", [T32.tok(x)], [T32.tok(micro_stress(x))])
+        for y in xs[::3] + [R(rng.uniform(-1, 1))]:
+            q = 0.0 if abs(x) < eps else rclamp(abs(div32(y, x)), 0.0, 1.0)
+            m.row("MicroExpression::leak_ratio", "B", [T32.tok(x), T32.tok(y)], [T32.tok(q)])
+    for n in range(120):
+        ms = [(rng.int(0, 5), 0.5, xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else R(rng.uniform(-1, 1)), 50)
+              for _ in range(n % 10)]
+        v = [0.0] * 6
+        for e, _, x, _ in ms:
+            v = mood_nudge(v, e, x)
+        m.row("leak_vector", "B", [t for x in ms for t in mt(x)], vt(v))
+
+    def doc(x):
+        return (f'{{"emotion":"{emos[x[0]]}","true_intensity":{json_ref.f32_text(T32.bits(x[1]))},"expressed_intensity":'
+                f'{json_ref.f32_text(T32.bits(x[2]))},"duration_ms":{x[3]}}}')
+    docs = []
+    for x in found[::max(1, len(found) // 60)] + [(2, NAN, INF, U32_MAX), (0, -0.0, 0.0, 0)]:
+        m.row("MicroExpression::to_json", "A", mt(x), [g.s(doc(x))])
+        docs.append(doc(x))
+    d0 = doc((3, 0.5, 0.25, 150))
+    docs += [d0.replace("150", x) for x in ("-1", "4294967295", "4294967296", "150.0", '"150"', "null")]
+    docs += [d0.replace("0.5", "1e39"), d0.replace("0.5", "null"), d0.replace("Trust", "trust"), d0.replace("{", '{"x":{},', 1),
+             d0.replace('"Trust"', '{"Joy":null}'), d0.replace('"true_intensity":0.5,', ""), '["Joy",1,2,3]', '["Joy",1,2]',
+             "{}", "null", ""]
+    for d in docs:
+        try:
+            e, t0, x, ms = json_struct_value(json_doc(d.encode()), MICRO_FIELDS)
+            ms = json_usize(ms)
+            if ms > U32_MAX:
+                raise JsonRefused("past a u32")
+            out = mt((json_unit(e, emos), json_f32(t0), json_f32(x), ms))
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("MicroExpression::from_json", "A", [g.s(d)], out)
+    return m
+
+
+def div32(a, b):
+    """a / b in binary32, b not 0 (an IEEE division: an infinity's and a NaN's results too)."""
+    if a != a or b != b or (math.isinf(a) and math.isinf(b)):
+        return NAN
+    return T32.rnd(a / b)
+
+
+# ── affective (M5 part 4) ──
+
+AFFECTIVE_FIELDS = ["complexity", "granularity", "inertia", "variability"]
+
+
+def rust_sum(xs):
+    """`iter().sum::<f32>()`: from -0.0, in order."""
+    s = -0.0
+    for x in xs:
+        s = T32.rnd(s + x)
+    return s
+
+
+def affective_complexity(v):
+    """`emotional_complexity` (affective.rs:68): how many magnitudes pass 0.1."""
+    return float(sum(abs(x) > lit32("0.1") for x in v))
+
+
+def affective_granularity(v):
+    """`emotional_granularity` (affective.rs:79): the Shannon entropy, in nats, of the magnitudes over their sum; each
+    logarithm correctly rounded at binary32."""
+    R, eps = T32.rnd, T32.from_bits(0x34000000)
+    total = 0.0
+    for x in v:
+        total = R(total + abs(x))
+    if total < eps:
+        return 0.0
+    h = 0.0
+    for x in v:
+        p = NAN if total != total else div32(abs(x), total)
+        if p > eps:
+            h = R(h - R(p * T32.log(p)))
+    return h
+
+
+def affective_lag1(xs):
+    """`lag1_autocorrelation(&values)` (affective.rs:203): None for fewer than 2, no variance or a result that is not
+    finite."""
+    R, n = T32.rnd, len(xs)
+    if n < 2:
+        return None
+    mean = R(rust_sum(xs) / R(float(n)))
+    num = den = 0.0
+    for a, b in zip(xs, xs[1:]):
+        num = R(num + R(R(a - mean) * R(b - mean)))
+    for x in xs:
+        den = R(den + R(R(x - mean) * R(x - mean)))
+    if abs(den) < T32.from_bits(0x34000000):
+        return None
+    r = div32(num, den)
+    return rclamp(r, -1.0, 1.0) if math.isfinite(r) else None
+
+
+def affective_metrics(moods):
+    """`compute_affective_metrics(&history)` (affective.rs:114), of its moods oldest first: [complexity, granularity,
+    inertia, variability]."""
+    R, n = T32.rnd, len(moods)
+    if not n:
+        return [0.0] * 4
+    c = R(rust_sum(map(affective_complexity, moods)) / R(float(n)))
+    h = R(rust_sum(map(affective_granularity, moods)) / R(float(n)))
+    if n < 2:
+        return [c, h, 0.0, 0.0]
+    var = R(rust_sum(suppression_gap(a, b) for a, b in zip(moods, moods[1:])) / R(float(n - 1)))
+    total, dims = 0.0, 0
+    for e in range(6):
+        r = affective_lag1([v[e] for v in moods])
+        if r is not None:
+            total, dims = R(total + r), dims + 1
+    return [c, h, rclamp(R(total / R(float(dims))), -1.0, 1.0) if dims else 0.0, var]
+
+
+def affective_rows():
+    """tests/golden/affective.tsv. Class C (binary32 logarithms, correctly rounded, and the arithmetic below them, 0 ulp):
+    `snapshot_granularity` over moods of every kind; `compute_affective_metrics` over histories (the capacity `i:`, then
+    each recorded mood's six values), neutral, trending, flipping, wandering, longer than their capacity, and with any
+    f32. Class B: `lag1_autocorrelation`, `n:` for None. Class A: `snapshot_complexity`, and the JSON both ways."""
+    m = g.Module("affective")
+    rng = Rng(SEED + 3300)
+    R = T32.rnd
+
+    def vt(v):
+        return [T32.tok(x) for x in v]
+    xs = list(T32.specials()) + edge32("0.1", "1.0")
+    moods = mood_vectors(rng, 120)
+    for x in edge32("0.1"):
+        moods += [[x] * 6, [x, 0.0, R(-0.2), 0.0, 0.0, 0.0]]
+    eps = T32.from_bits(0x34000000)
+    for x in near32(eps, 3) + near32(R(eps / 6.0), 3):
+        moods += [[x, 0.0, 0.0, 0.0, 0.0, 0.0], [x] * 6, [1.0, x, -x, 0.0, 0.0, 0.0]]
+    for v in moods:
+        m.row("snapshot_complexity", "A", vt(v), [T32.tok(affective_complexity(v))])
+        m.row("snapshot_granularity", "C", vt(v), [T32.tok(affective_granularity(v))])
+
+    def walk(n, step):
+        v, out = [R(rng.uniform(-0.5, 0.5)) for _ in range(6)], []
+        for _ in range(n):
+            v = [R(max(-1.0, min(1.0, x * 0.9 + rng.uniform(-step, step)))) for x in v]
+            out.append(v)
+        return out
+
+    def jv(j, a):
+        return [R(j), R(a), 0.0, 0.0, 0.0, 0.0]
+    hists = [(10, []), (10, [jv(0.5, 0.3)]), (10, [jv(0.5, 0.3)] * 5), (1, [jv(0.5, 0.3), jv(0.1, 0.2)]), (0, [jv(0.5, 0.3)] * 2),
+             (10, [jv(0.8 * (1 - k % 2 * 2), 0.5 * (1 - k % 2 * 2)) for k in range(6)]),
+             (20, [jv(R(k * lit32("0.1")), R(R(k * lit32("0.1")) * 0.5)) for k in range(10)]), (20, [jv(k / 10, 0) for k in range(10)]),
+             (50, [jv(0.5 * math.sin(k / 10), 0.25 * math.sin(k / 10)) for k in range(50)]), (10, [[0.0] * 6] * 4)]
+    hists += [(rng.int(2, 24), walk(rng.int(2, 40), 0.4 if n % 2 else 0.02)) for n in range(150)]
+    for n in range(80):
+        h = [list(v) for v in walk(rng.int(1, 12), 0.5)]
+        for _ in range(rng.int(1, 3)):
+            h[rng.int(0, len(h) - 1)][rng.int(0, 5)] = xs[rng.int(0, len(xs) - 1)]
+        hists.append((16, h))
+    for cap, h in hists:
+        m.row("compute_affective_metrics", "C", [g.i(cap)] + [t for v in h for t in vt(v)],
+              vt(affective_metrics(h[-max(cap, 1):])))
+    series = [[], [1.0], [1.0] * 4, [1.0, -1.0, 1.0, -1.0, 1.0], [R(k * lit32("0.1")) for k in range(10)], [0.0, -0.0], [-0.0] * 3]
+    series += [[R(rng.uniform(-1, 1)) for _ in range(rng.int(2, 30))] for _ in range(80)]
+    series += [[R(0.5 + k % 2 * d) for k in range(6)] for d in (1e-4, 2e-4, 3e-4, 4e-4, 2.8e-4, 1e-3)]
+    series += [[xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(-1, 1)) for _ in range(5)] for _ in range(80)]
+    for s in series:
+        r = affective_lag1(s)
+        m.row("lag1_autocorrelation", "B", vt(s), [g.NONE if r is None else T32.tok(r)])
+    m.row("AffectiveMetrics::zero", "A", [], vt([0.0] * 4))
+
+    def doc(v):
+        return "{" + ",".join(f'"{f}":' + json_ref.f32_text(T32.bits(x)) for f, x in zip(AFFECTIVE_FIELDS, v)) + "}"
+    docs = []
+    for v in [[3.0, 1.5, R(0.7), R(0.3)], [NAN, INF, -0.0, T32.max]] + [[R(rng.uniform(-1, 6)) for _ in range(4)] for _ in range(30)]:
+        m.row("AffectiveMetrics::to_json", "A", vt(v), [g.s(doc(v))])
+        docs.append(doc(v))
+    d0 = docs[0]
+    docs += [d0.replace("1.5", "1e39"), d0.replace("1.5", '"1"'), d0.replace('"inertia":0.7,', ""), d0.replace("{", '{"x":[],', 1),
+             "[1,2,3,4]", "[1,2,3]", "{}", "null", ""]
+    for d in docs:
+        try:
+            out = vt([json_f32(x) for x in json_struct_value(json_doc(d.encode()), AFFECTIVE_FIELDS)])
+        except JsonRefused:
+            out = [g.err("Deserialize")]
+        m.row("AffectiveMetrics::from_json", "A", [g.s(d)], out)
+    return m
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -7103,7 +7393,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("spirit", spirit_rows), ("presets", presets_rows), ("sentiment", sentiment_rows),
            ("monitor", monitor_rows), ("ai", ai_rows), ("relationship", relationship_rows),
            ("appraisal", appraisal_rows), ("stress", stress_rows), ("regulation", regulation_rows),
-           ("growth", growth_rows), ("rhythm", rhythm_rows)]
+           ("growth", growth_rows), ("rhythm", rhythm_rows), ("microexpr", microexpr_rows),
+           ("affective", affective_rows)]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

@@ -46,8 +46,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M4 part 4: `monitor`, `ai` (`ai_shared.cyr`); M4 done | done 2026-12-10 |
 | M5 part 1: `relationship`, `appraisal` (`relationship_shared.cyr`, `appraisal_shared.cyr`) | done 2026-12-10 |
 | M5 part 2: `stress`, `regulation` (`stress_shared.cyr`, `regulation_shared.cyr`) | done 2026-12-10 |
-| M5 part 3: `growth`, `rhythm` | done 2026-12-10, uncommitted at this writing |
-| M5's other six modules; M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M5 part 3: `growth`, `rhythm` | done 2026-12-10 |
+| M5 part 4: `microexpr`, `affective` | done 2026-12-10, uncommitted at this writing |
+| M5's other four modules; M6–M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -778,12 +779,18 @@ codec reads the documents secureyeoman saves, as serde writes them and as JavaSc
 `RegulationStrategy` is the second data enum (ADR 009 row 6); a `RegulatedMood` keeps a gap at the front of its history,
 so a full one costs 90 ns a call, not 1,160.
 
-**M5 part 3 is done (2026-12-10, uncommitted at this writing):** `growth` and `rhythm`. 236,594 rows (growth 593, rhythm
+**M5 part 3 is done (2026-12-10):** `growth` and `rhythm`. 236,594 rows (growth 593, rhythm
 2,978); 635 Rust tests ported, none waiting; 8 of M5's 19 bench twins. P6's growth sessions (P6-11.03 to .05) run on the
 library and shift at its recorded ticks with its recorded pressures; its ultradian and seasonal sessions, and 2,400
 hours of its biorhythm (6,006 steps), equal P6's own model at every step. That is the last of the plan's P6 rows for
 M5. `libm_model.py` measures `rhythm`'s class-C rows too, a row of several outputs by its worst: glibc 2.44's sines and
-cosines change none of the 2,366, so 2.1.0's rhythms already gave these bits. **Still open for the maintainer:** ADR 009 row 39 and ADR 015. Next: M5 part 4, `microexpr` and `affective`.
+cosines change none of the 2,366, so 2.1.0's rhythms already gave these bits.
+
+**M5 part 4 is done (2026-12-10, uncommitted at this writing):** `microexpr` and `affective`. 241,630 rows (microexpr
+3,909, affective 1,127); 668 Rust tests ported, none waiting; 12 of M5's 19 bench twins. Neither module allocates.
+glibc 2.44's `logf` puts one of `snapshot_granularity`'s 320 rows 1 ulp off the reference, and none of the metrics' 240.
+Kuppens' inertia and the entropy are held to their closed forms (plan §6.2). **Still open for the maintainer:** ADR 009
+row 39 and ADR 015. Next: M5 part 5, `proximity` and `reasoning`.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

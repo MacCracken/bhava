@@ -49,6 +49,8 @@ include "src/regulation_shared.cyr"
 include "src/regulation.cyr"
 include "src/growth.cyr"
 include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
 include "src/layout_shared_data.cyr"
 include "src/layout.cyr"
 

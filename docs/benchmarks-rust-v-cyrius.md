@@ -404,15 +404,23 @@ and 54% of the four: the ultradian sine's argument is a Unix time's phase, whose
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `microexpr/detect` | 52.8 | — | — |
+| `microexpr/detect` | 52.8 | 201 | — |
+
+*M5 part 4 (2026-12-10), `tests/microexpr.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the regulated
+mood, which criterion's routine owns; the detection itself allocates nothing here, where 2.1.0 makes a `Vec`.*
 
 ## affective (3)
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `affective/snapshot_complexity` | 2.94 | — | — |
-| `affective/snapshot_granularity` | 9.91 | — | — |
-| `affective/compute_metrics_50` | 1,433 | — | — |
+| `affective/snapshot_complexity` | 2.94 | 24 | — |
+| `affective/snapshot_granularity` | 9.91 | 200 | — |
+| `affective/compute_metrics_50` | 1,433 | 20,108 | — |
+
+*M5 part 4 (2026-12-10), `tests/affective.bcyr`, the minimum of seven runs, x86_64 ELF. An entropy takes a correctly
+rounded logarithm for each emotion (62.4 ns, P7-02.02; ADR 010): two of them are 62% of `snapshot_granularity`, 98 are
+30% of `compute_metrics_50`. Walking the history once for all six dimensions' autocorrelations, not once for each as
+2.1.0 does, took the last from 25,702 to 19,972 ns (−22%), each the minimum of three runs of the same bench.*
 
 ## proximity (1)
 

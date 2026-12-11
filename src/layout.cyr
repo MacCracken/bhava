@@ -606,3 +606,21 @@ fn _bhv_biorhythm_set_cycles_at(p): *BhvArray {
 fn _bhv_biorhythm_set_epoch_at(p): *BhvTime {
     return p + sizeof(BhvArray);
 }
+
+# BhvMicroExpression: 24 bytes in the f32 tier.
+
+# The address of record i of a strided BhvMicroExpression array at base.
+#must_use
+#pure
+fn _bhv_micro_expression_at(base, i): *BhvMicroExpression {
+    return base + i * sizeof(BhvMicroExpression);
+}
+
+# BhvAffectiveMetrics: 16 bytes in the f32 tier.
+
+# The address of record i of a strided BhvAffectiveMetrics array at base.
+#must_use
+#pure
+fn _bhv_affective_metrics_at(base, i): *BhvAffectiveMetrics {
+    return base + i * sizeof(BhvAffectiveMetrics);
+}

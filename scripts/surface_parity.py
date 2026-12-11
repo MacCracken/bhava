@@ -42,7 +42,8 @@ PORTED = ["error", "types", "curves", "macros", "traits/kind", "traits/descripti
           "traits", "mood/types", "mood/triggers", "mood/history", "mood/plutchik", "mood/memory", "mood/contagion",
           "mood/damping", "mood/baseline", "mood/prompt", "mood", "archetype", "spirit", "presets",
           "sentiment", "monitor", "ai",
-          "relationship", "appraisal", "stress", "regulation", "growth", "rhythm"]
+          "relationship", "appraisal", "stress", "regulation", "growth", "rhythm",
+          "microexpr", "affective"]
 # Rust type -> (Cyrius type, the `bhv_<t>_` prefix of its functions). Each module adds its types when it lands. A
 # newtype of one float has no Cyrius type: it is its float (ADR 009 row 37), so its entry names none.
 TYPES = {
@@ -114,6 +115,8 @@ TYPES = {
     "SeasonalRhythm": ("BhvSeasonalRhythm", "seasonal_rhythm"),
     "BiorhythmCycle": ("BhvBiorhythmCycle", "biorhythm_cycle"),
     "BiorhythmSet": ("BhvBiorhythmSet", "biorhythm_set"),
+    "MicroExpression": ("BhvMicroExpression", "micro_expression"),
+    "AffectiveMetrics": ("BhvAffectiveMetrics", "affective_metrics"),
 }
 # Enum -> the member name of a variant (its UpperCamel name in upper snake case after the prefix).
 VARIANT = {
