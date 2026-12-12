@@ -120,7 +120,7 @@
 #     resources", so on Windows a LOCK_NB right after a close may return -11 for a while (lib/io.cyr's _xflock_win
 #     waits out that cleanup for its mode byte, not for the sentinel a LOCK_NB asks for);
 #   - which Win32 error a sharing violation gives (P8-06.09-.11, P8-08.04): both candidates map to -13.
-# Nor was CI's wine (9.0 or 10.0, above) run. For the two calls under PE's P8-02.08 and P8-05.26, wine's source was read
+# CI's wine 10.0 ran P8 on 2026-12-12 (p8_targets.wine-before-11.12). Under P8-02.08 and P8-05.26 wine's source was read
 # at 9.0, 10.0 and 11.0, not run. GetEnvironmentVariableA (dlls/kernelbase/process.c) is the same at the three tags, as
 # are RtlQueryEnvironmentVariable_U and ENV_FindVariable under it (dlls/ntdll/env.c), and the import of the Unix
 # environment (dlls/ntdll/unix/env.c), which differs between them, renames or drops no BHAVA_PROBE_ name.

@@ -913,8 +913,18 @@ differs, each for a module that lands later:
 - **Symlinks** (Linux only, P8-05.16–.25): what O_NOFOLLOW and O_DIRECTORY refuse through a link. PE pins none:
   CreateSymbolicLinkW is a stub before wine 10.20, and wine's links are reparse files Linux does not see.
 
-Not pinned: real Windows and CI's wine (Ubuntu 24.04's 9.0): every PE pin was recorded on wine 11.23, and CI's first
-run decides (kernelbase's GetEnvironmentVariableA and the reparse-tag path were read at 9.0, 10.0 and 11.0); aarch64's
+**Wine before 11.12** (*added 2026-12-12*). CI's runner image moved to Ubuntu 26.04, whose wine is 10.0, and P8 failed
+there on P8-07.06: every LOCK_UN answered −13. Until wine 11.12 (wine commit 93939c06, Wine bug 59711) wineserver
+answered an unlock of a range the handle does not hold STATUS_FILE_LOCK_CONFLICT, not Windows' STATUS_RANGE_NOT_LOCKED
+(read in `server/fd.c` at 9.0, 10.0, 11.0, 11.11 and 11.12), so `_xflock_win` gets ERROR_LOCK_VIOLATION where it reads
+ERROR_NOT_LOCKED as "nothing to release", and a handle always lacks one of its two mode bytes. The locks are released
+all the same, and patra reads no unlock's result. Measured under that wine 10.0 in a container, on the gate's PE
+build: P8-07.06, .08, .09 and .11 differ, nothing else. `p8_targets.wine-before-11.12` holds those four lines, and
+`run.sh` puts them in place of `p8_targets.expected-win`'s when the installed wine is older than 11.12 (a
+`<stem>.wine-before-<V>` file, each line required to name one fact of the PE reference and change it).
+
+Not pinned: real Windows and CI's wine beyond P8 (Ubuntu 26.04's 10.0 since the image moved; 24.04's 9.0 before):
+every PE pin was recorded on wine 11.23, and CI's run decides (kernelbase's GetEnvironmentVariableA and the reparse-tag path were read at 9.0, 10.0 and 11.0); aarch64's
 kernel (qemu-user runs on the x86_64 kernel); Windows' lock-release timing and which Win32 error a sharing violation
 gives; a temp named without its file's name or put in another directory; a `file_write_atomic` that writes in place
 with no temp (only PE's P8-06.10 catches it); on PE, a stray symlink (wine deletes its target and keeps the link; a

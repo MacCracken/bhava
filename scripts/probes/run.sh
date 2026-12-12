@@ -13,6 +13,10 @@
 #   <stem>.expected           its output on x86_64 ELF, line for line, recorded on the pinned toolchain;
 #   <stem>.expected-aarch64   only where aarch64 legitimately prints something else, and
 #   <stem>.expected-win       only where PE does; the probe says why in a comment line;
+#   <stem>.wine-before-<V>    PE's answers under a wine older than <V>, where wine itself has changed since (its
+#                             comment lines say how): each of its lines takes the place of the PE reference's line with
+#                             its fact id (its first word) when the installed wine is older than <V>. Every line must
+#                             name one fact of that reference and differ from it, whichever wine the host has;
 #   or <stem>.py              when there is no .expected: a Python reference (python3 -I -B, standard library only)
 #                             whose output every target must reproduce.
 # For each probe asked for, one target at a time (x86_64 ELF, then aarch64 under qemu-aarch64, then x86_64 PE under
@@ -119,6 +123,39 @@ PROBE_ENV=(BHAVA_PROBE_ENV=bhava-probe BHAVA_PROBE_EMPTY= "BHAVA_PROBE_4095=$(pr
 RUN_ENV=(PATH="$PATH" HOME="${HOME:-/}" LANG=C.UTF-8 WINEDEBUG=-all)
 [ -z "${WINEPREFIX:-}" ] || RUN_ENV+=(WINEPREFIX="$WINEPREFIX")
 [ -z "${USER:-}" ] || RUN_ENV+=(USER="$USER")
+
+# The installed wine's version (`wine-10.0 (Ubuntu …)` gives 10.0), for the <stem>.wine-before-<V> files; empty
+# without a wine.
+WINE_VERSION=$(wine --version 2>/dev/null | sed -n 's/^wine-\([0-9][0-9.]*[0-9]\).*/\1/p' | head -1)
+
+# wine_older <V>: true when the installed wine is older than version V.
+wine_older() {
+    [ -n "$WINE_VERSION" ] && [ "$WINE_VERSION" != "$1" ] &&
+        [ "$(printf '%s\n%s\n' "$WINE_VERSION" "$1" | sort -V | head -1)" = "$WINE_VERSION" ]
+}
+
+# wine_ref <stem> <ref> <out>: writes into <out> the PE reference <ref> with each line of every <stem>.wine-before-<V>
+# whose <V> is above the installed wine in place of the line with its fact id, the oldest <V> applied last; prints the
+# files it applied. Returns 1, saying why, when a line names no fact of <ref> or names one twice.
+wine_ref() {
+    local stem=$1 ref=$2 out=$3 f v applied=""
+    cp -- "$ref" "$out" || return 1
+    for f in $(ls -- "$DIR/$stem".wine-before-* 2>/dev/null | sort -rV); do
+        v=${f##*.wine-before-}
+        wine_older "$v" || continue
+        if ! awk 'NR == FNR { if ($0 !~ /^#/ && NF > 0) { line[$1] = $0; ids[++n] = $1 } next }
+                  ($1 in line) { if (seen[$1]++) { bad = $1; exit 1 } print line[$1]; next }
+                  { print }
+                  END { if (bad != "") exit 1; for (i = 1; i <= n; i++) if (!(ids[i] in seen)) exit 1 }' \
+            "$f" "$out" > "$out.tmp"; then
+            echo "$f names a fact $ref does not have, or one it has twice"
+            return 1
+        fi
+        mv -- "$out.tmp" "$out"
+        applied="$applied ${f#"$DIR"/}"
+    done
+    echo "$applied"
+}
 
 # Every probe this script runs, in order.
 PROBES=(p0_lang p0_forms p1_math p2_midpoints p3_soak p4_json p5_stdlib p7_cost p8_targets p10_store p11_curves
@@ -315,6 +352,25 @@ probe_lint() {
     for f in "$DIR/$stem".?*.expected*; do
         [ -e "$f" ] || continue
         [ -f "$DIR/$stem.compile" ] || { echo "$f is a run reference and there is no $DIR/$stem.compile"; return 1; }
+    done
+    # A <stem>.wine-before-<V>: a file of its own, <V> a version, every line a fact of the PE reference that it changes.
+    local w wref
+    for f in "$DIR/$stem".wine-before*; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        [ ! -L "$f" ] || { echo "$f is a symlink (a probe's file is a file of its own)"; return 1; }
+        [ "$(stat -c %h -- "$f")" -eq 1 ] || { echo "$f has another hard link (a probe's file is its own)"; return 1; }
+        w=${f#"$DIR/$stem".wine-before-}
+        [[ "$w" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "$f does not end -<wine version>"; return 1; }
+        wref="$DIR/$stem.expected-win"
+        [ -f "$wref" ] || wref="$DIR/$stem.expected"
+        [ -f "$wref" ] || { echo "$f changes no PE reference ($DIR/$stem.expected-win or .expected)"; return 1; }
+        if ! awk 'NR == FNR { n[$1]++; text[$1] = $0; next }
+                  $0 ~ /^#/ || NF == 0 { next }
+                  { lines++; if (n[$1] != 1 || text[$1] == $0) exit 1 }
+                  END { if (lines == 0) exit 1 }' "$wref" "$f"; then
+            echo "$f: a line names no fact of $wref, one it has twice, or one it leaves as it is (or it has no line)"
+            return 1
+        fi
     done
     return 0
 }
@@ -720,6 +776,17 @@ for stem in "${SELECTED[@]}"; do
             report "$stem" "$t" FAILED ": no reference, or it is empty ($DIR/$stem.expected or $DIR/$stem.py)"
             continue
         fi
+        oldwine=""
+        if [ "$t" = win ]; then
+            if ! oldwine=$(wine_ref "$stem" "$ref" "$OUT/$stem-win.ref"); then
+                report "$stem" "$t" FAILED ": $oldwine"
+                continue
+            fi
+            if [ -n "$oldwine" ]; then
+                ref=$OUT/$stem-win.ref
+                oldwine=" (wine $WINE_VERSION:$oldwine applied)"
+            fi
+        fi
         if ! command -v "$tool" > /dev/null 2>&1; then
             report "$stem" "$t" FAILED ": $tool is not installed"
             continue
@@ -746,7 +813,7 @@ for stem in "${SELECTED[@]}"; do
             adv=""
             [ "$FULL" -eq 0 ] || adv=$(grep -oE 'large static data \([0-9]+ bytes\)' "$log" | grep -oE '[0-9]+')
             [ -z "$adv" ] || adv=" ([lib.full]: the static-data advisory, $adv bytes)"
-            report "$stem" "$t" ok ", $ngot lines identical to $ref$adv"
+            report "$stem" "$t" ok ", $ngot lines identical to $ref$adv$oldwine"
         elif [ -z "$where" ] && [ "$rc" -eq 0 ]; then
             report "$stem" "$t" FAILED ": every line matches $ref but the bytes differ (the final newline?)"
         else

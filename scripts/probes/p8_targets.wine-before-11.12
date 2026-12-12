@@ -1,0 +1,16 @@
+# P8's PE answers under a wine older than 11.12: run.sh puts each line below in place of the line of
+# p8_targets.expected-win that has its fact id, when the wine it runs is older than 11.12 (the file's name says so).
+# Measured on 2026-12-12 under Ubuntu 26.04's wine 10.0 (10.0~repack-12ubuntu1, the CI runner image's), in a container,
+# on the gate's own PE build of p8_targets.cyr: these four lines differ, and no other.
+#
+# Until wine 11.12 (wine commit 93939c06, "server: Fix returned status for NtUnlockFile on unlocked range", Wine bug
+# 59711), wineserver's unlock_fd answered an unlock of a range the handle does not hold STATUS_FILE_LOCK_CONFLICT where
+# Windows answers STATUS_RANGE_NOT_LOCKED (read in wine's server/fd.c at 9.0, 10.0, 11.0, 11.11 and 11.12). So
+# UnlockFileEx fails with ERROR_LOCK_VIOLATION, not ERROR_NOT_LOCKED, and lib/io.cyr's _xflock_win, which reads
+# ERROR_NOT_LOCKED as "nothing to release", answers -13 for every LOCK_UN: a handle always lacks one of its two mode
+# bytes. The locks are released all the same (P8-07.06's LOCK_EX | LOCK_NB after the unlock is granted), and patra
+# reads no unlock's result, so the store is unaffected.
+P8-07.06 [d1 LOCK_UN, then d2 LOCK_EX | LOCK_NB, d2 LOCK_UN] = -13 0 -13
+P8-07.08 under d1's LOCK_SH [d2 LOCK_UN, d2 LOCK_EX | LOCK_NB] = -13 -11
+P8-07.09 xflock(d1, LOCK_UN) = -13
+P8-07.11 [d2 LOCK_UN, d2 LOCK_UN holding nothing] = -13 -13

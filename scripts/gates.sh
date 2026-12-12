@@ -143,7 +143,8 @@ lib_digest() { { files lib; echo cyrius.lock; } | xargs sha256sum 2>&1 | sha256s
 echo "=== bhava gates: $([ "$GATES_CI" -eq 1 ] && echo '--ci (x86_64 ELF only)' || echo 'three targets') at" \
     "$(git rev-parse --short HEAD 2>/dev/null)"
 # The tools the pins were measured with: PE's pins were recorded under wine 11.23 and aarch64's under qemu 11.1, so a
-# host whose wine or qemu differs says so here, where a differing line can be traced to it.
+# host whose wine or qemu differs says so here, where a differing line can be traced to it. Under a wine older than
+# 11.12, P8's four unlock lines are read from scripts/probes/p8_targets.wine-before-11.12 (run.sh says so).
 echo "=== tools: $(cyrius --version 2>&1 | head -1); $(python3 --version 2>&1);" \
     "$( [ "$GATES_CI" -eq 1 ] && echo 'no qemu or wine (--ci)' || echo "$(qemu-aarch64 --version 2>&1 | head -1);" \
     "$(wine --version 2>&1 | head -1)")"

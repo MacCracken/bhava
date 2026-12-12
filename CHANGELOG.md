@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Fixed
+- **CI**: the gate failed on GitHub's runner since its `ubuntu-latest` image moved to Ubuntu 26.04, whose wine is 10.0:
+  probe P8's PE pins, recorded under wine 11.23, expect a `LOCK_UN` to answer 0, and every wine before 11.12 answers
+  -13 (wineserver gave STATUS_FILE_LOCK_CONFLICT for an unlock of a range not held until wine commit 93939c06, Wine bug
+  59711). The locks are released all the same, and patra reads no unlock's result, so the store is unaffected.
+  `scripts/probes/p8_targets.wine-before-11.12` holds P8-07.06, .08, .09 and .11 as that wine prints them, measured
+  under Ubuntu 26.04's wine 10.0 in a container, and `scripts/probes/run.sh` uses those lines in place of the PE
+  reference's when the installed wine is older than 11.12, checking every line against that reference on every host.
+
 ## [3.0.0] — 2026-12-11
 
 bhava ported to Cyrius: the f32 tier, with 2.1.0's types. It computes what 2.1.0 computes, from the same formulas in
