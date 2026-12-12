@@ -10545,14 +10545,14 @@ def compat_rows():
     constructor would allow: an instinct's tokens are its type and its priority. Class A: what a threat response makes,
     the instinct layer (a NaN priority at every place of lists of one to four, ADR 009 row 36) and TraitSeeds' JSON both
     ways. Class B, every operation rounded to binary32: the rest, over numbers of every kind."""
-    m = g.Module("compat")
+    m = tier_module("compat")
     rng = Rng(SEED + 5000)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     emos = enum_variants("mood/types", "Emotion")
-    xs = list(T32.specials()) + edge32("1.0", "0.5") + [R(0.3), R(-0.4), R(1.7)]
+    xs = list(TIER.specials()) + edge32("1.0", "0.5") + [R(0.3), R(-0.4), R(1.7)]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def unit(x, d=0.0):
         return rclamp_or(x, 0.0, 1.0, d)
@@ -10569,8 +10569,8 @@ def compat_rows():
         for x in xs + [R(rng.unit()) for _ in range(12)]:
             p = unit(x)
             p = -p if k == INSTINCT_REST else p
-            m.row("mood_shift_from_instinct", "B", [g.i(k), T32.tok(x)],
-                  [g.i(emos.index(emo)), T32.tok(p if share is None else R(p * L(share)))])
+            m.row("mood_shift_from_instinct", "B", [g.i(k), TIER.tok(x)],
+                  [g.i(emos.index(emo)), TIER.tok(p if share is None else R(p * L(share)))])
     singles = xs + [R(rng.uniform(-0.2, 1.2)) for _ in range(120)]
     for x in singles:
         m.row("dominance_from_rank", "B", vt([x]), vt([R(R(unit(x, 0.5) * 2.0) - 1.0)]))
@@ -10580,7 +10580,7 @@ def compat_rows():
         a = unit(x)
         m.row("alertness_from_activity", "B", vt([x]), vt([R(R(a * a) * R(3.0 - R(2.0 * a)))]))
         for k in range(5):
-            m.row("mood_from_contagion", "B", [g.i(k), T32.tok(x)], vt(compat_mood(CONTAGION_MOODS[k], unit(x))))
+            m.row("mood_from_contagion", "B", [g.i(k), TIER.tok(x)], vt(compat_mood(CONTAGION_MOODS[k], unit(x))))
     for _ in range(400):
         h, s = draw(), draw(0.0, 1.5)
         x = R(R(1.0 - h) * R(1.0 + s))
@@ -10589,8 +10589,8 @@ def compat_rows():
         m.row("actr_seed_from_memory", "B", vt([v, t]), vt([rclamp_or(v, -1.0, 1.0, 0.0), unit(t)]))
 
     def instincts(ks, ps):
-        return [t for k, p in zip(ks, ps) for t in (g.i(k), T32.tok(p))]
-    nan = T32.qnan
+        return [t for k, p in zip(ks, ps) for t in (g.i(k), TIER.tok(p))]
+    nan = TIER.qnan
     lists = [[]] + [[nan] * n for n in (1, 2, 3)]
     for ps in ([R(0.8)], [R(0.8), R(0.1)], [R(0.9), R(0.1), R(0.9)], [R(0.2), R(0.7), R(0.7), R(0.4)], [INF, 1.0],
                [-INF, R(-0.2)], [0.0, -0.0], [-0.0, 0.0]):
@@ -10615,11 +10615,11 @@ def compat_rows():
         for n in range(60):
             i, h = (xs[n], 1.0) if n < len(xs) else (draw(), draw())
             eff = unit(R(i * R(0.5 + R(h * 0.5))))
-            m.row("mood_from_signal", "B", [g.i(k), T32.tok(i), T32.tok(h)], vt(compat_mood(SIGNAL_MOODS[k], eff)))
+            m.row("mood_from_signal", "B", [g.i(k), TIER.tok(i), TIER.tok(h)], vt(compat_mood(SIGNAL_MOODS[k], eff)))
     docs = []
     for n in range(24):
         v = [xs[(n * 7 + k) % len(xs)] for k in range(7)] if n % 2 else [R(rng.uniform(-1, 1)) for _ in range(7)]
-        d = "{" + ",".join(f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(TRAIT_SEEDS, v)) + "}"
+        d = "{" + ",".join(f'"{f}":{TIER.json_text(x)}' for f, x in zip(TRAIT_SEEDS, v)) + "}"
         m.row("TraitSeeds::to_json", "A", vt(v), [g.s(d)])
         docs.append(d)
     one = "{" + ",".join(f'"{f}":0.5' for f in TRAIT_SEEDS) + "}"
@@ -10656,7 +10656,7 @@ def bodh_affect(v, a):
 
 def psy_affect(mood):
     """`affect_from_mood` (psychology.rs:79): the mean of joy, trust and no frustration in binary32, then widened."""
-    R = T32.rnd
+    R = TIER.rnd
     joy, arousal, _, trust, _, frustration = mood
     return bodh_affect(rclamp(R(R(R(joy - frustration) + trust) / 3.0), -1.0, 1.0), rclamp(R(arousal), -1.0, 1.0))
 
@@ -10678,9 +10678,9 @@ def psy_classify(affect):
 
 def psy_scherer(likelihood, desirability, praise, is_self):
     """`appraisal_to_scherer` (:159): novelty, pleasantness, goal conduciveness, coping and norm compatibility."""
-    d = rclamp(T32.rnd(desirability), -1.0, 1.0)
-    return [rclamp(T32.rnd(1.0 - likelihood), -1.0, 1.0), d, d, 0.5 if is_self else -0.2,
-            rclamp(T32.rnd(praise), -1.0, 1.0)]
+    d = rclamp(TIER.rnd(desirability), -1.0, 1.0)
+    return [rclamp(TIER.rnd(1.0 - likelihood), -1.0, 1.0), d, d, 0.5 if is_self else -0.2,
+            rclamp(TIER.rnd(praise), -1.0, 1.0)]
 
 
 def psy_appraise(dims):
@@ -10778,7 +10778,11 @@ def psy_yerkes(arousal, optimal, spread):
     if not (math.isfinite(arousal) and math.isfinite(optimal) and math.isfinite(spread) and spread > 0.0):
         return 0.5
     dev = arousal - optimal
-    return rclamp(rmax(1.0 - dev * dev / (spread * spread), 0.0), 0.0, 1.0)
+    num, den = dev * dev, spread * spread
+    # IEEE's division where Python's raises: a subnormal spread's square underflows to 0 (the f64 tier's inputs reach
+    # it), and x / 0 is ±inf, 0 / 0 a NaN.
+    q = num / den if den != 0.0 else (INF if num > 0.0 else NAN)
+    return rclamp(rmax(1.0 - q, 0.0), 0.0, 1.0)
 
 
 def psy_bias(base, mood, valence):
@@ -10805,15 +10809,15 @@ def psychology_rows():
     level and the retrieval probability. Class B: the rest. A row of `trait_reliability` is its items' and respondents'
     counts and then the scores, an item's after another's; `base_level_activation`'s the decay and then the ages;
     `cognitive_load`'s the capacity and then the pairs."""
-    m = g.Module("psychology")
+    m = tier_module("psychology")
     rng = Rng(SEED + 5100)
-    R = T32.rnd
+    R = TIER.rnd
     emos = edge32("1.0", "0.5")
-    xs, ds = list(T32.specials()) + emos + [R(0.3), R(-0.4)], list(T64.specials()) + [1.5, 0.3, -0.7, 1e-300, 1e300]
+    xs, ds = list(TIER.specials()) + emos + [R(0.3), R(-0.4)], list(T64.specials()) + [1.5, 0.3, -0.7, 1e-300, 1e300]
     ds += [f(x) for x in (0.5, 1.0, -1.0) for f in (T64.next_up, T64.next_down)]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def vd(v):
         return [T64.tok(x) for x in v]
@@ -10824,7 +10828,7 @@ def psychology_rows():
     def num(lo, hi, p=0.1):
         return rng.pick(ds) if rng.unit() < p else rng.uniform(lo, hi)
     moods = [[x if k == j else R(0.25) for k in range(6)] for x in xs for j in (0, 1, 3, 5)]
-    moods += [[T32.max, 0.0, 0.0, -T32.max, 0.0, -T32.max], [-T32.max, 0.0, 0.0, 0.0, 0.0, T32.max],
+    moods += [[TIER.max, 0.0, 0.0, -TIER.max, 0.0, -TIER.max], [-TIER.max, 0.0, 0.0, 0.0, 0.0, TIER.max],
               [INF, 0.0, 0.0, 0.0, 0.0, INF], [0.0] * 6, [-0.0] * 6]
     moods += [[R(0.1 * i), R(0.2 * j - 1.0), 0.0, R(0.1 * i), 0.0, R(1.0 - 0.1 * i)] for i in range(11) for j in range(11)]
     moods += [[draw(-1.0, 1.0, 0.05) for _ in range(6)] for _ in range(500)]
@@ -10848,18 +10852,23 @@ def psychology_rows():
     for v in [[x if k == j else 0.5 for k in range(5)] for x in xs for j in range(5)] + [
             [draw(-1.4, 1.4) for _ in range(5)] for _ in range(100)]:
         m.row("ocean_from_big_five", "A", vt(v), vt([rclamp_or(x, -1.0, 1.0, 0.0) for x in v]))
-    likert = [[float(rng.int(1, 5)) for _ in range(7)] for _ in range(6)]
-    mats = [[], [[]], [[], []], [[1.0, 2.0, 3.0]], [[1.0], [2.0]], [[3.0] * 4] * 3, [[R(0.1)] * 5] * 3, likert]
-    mats += [[[x, 2.0, 3.0], [2.0, 3.0, R(4.5)]] for x in xs] + [[[R(v * 1e-30) for v in r] for r in likert]]
-    mats += [[[R(1e7 + k), R(1e7 + k + j)] for k in range(3)] for j in range(3)]
-    for n in range(260):
-        k, w = rng.int(2, 9), rng.int(2, 14) if n % 40 else rng.int(120, 200)
-        own = [rng.uniform(1.0, 5.0) for _ in range(w)]
-        mix = n % 5 / 4.0
-        mats.append([[R(mix * own[j] + (1.0 - mix) * rng.uniform(1.0, 5.0)) for j in range(w)] for _ in range(k)])
-    for it in mats:
-        m.row("trait_reliability", "B", [g.i(len(it)), g.i(len(it[0]) if it else 0)] + vt([x for r in it for x in r]),
-              vd([psy_alpha(it)]))
+    # trait_reliability is one function for both tiers (src/psychology_shared.cyr): bodh's flat binary32 item matrix, so
+    # its rows are built from binary32 values in both tiers, the same rows (M12 part 3d).
+    with at_tier(T32):
+        R32 = T32.rnd
+        xs32 = list(T32.specials()) + edge32("1.0", "0.5") + [R32(0.3), R32(-0.4)]
+        likert = [[float(rng.int(1, 5)) for _ in range(7)] for _ in range(6)]
+        mats = [[], [[]], [[], []], [[1.0, 2.0, 3.0]], [[1.0], [2.0]], [[3.0] * 4] * 3, [[R32(0.1)] * 5] * 3, likert]
+        mats += [[[x, 2.0, 3.0], [2.0, 3.0, R32(4.5)]] for x in xs32] + [[[R32(v * 1e-30) for v in r] for r in likert]]
+        mats += [[[R32(1e7 + k), R32(1e7 + k + j)] for k in range(3)] for j in range(3)]
+        for n in range(260):
+            k, w = rng.int(2, 9), rng.int(2, 14) if n % 40 else rng.int(120, 200)
+            own = [rng.uniform(1.0, 5.0) for _ in range(w)]
+            mix = n % 5 / 4.0
+            mats.append([[R32(mix * own[j] + (1.0 - mix) * rng.uniform(1.0, 5.0)) for j in range(w)] for _ in range(k)])
+        for it in mats:
+            m.row("trait_reliability", "B", [g.i(len(it)), g.i(len(it[0]) if it else 0)]
+                  + [T32.tok(x) for r in it for x in r], vd([psy_alpha(it)]))
     runs = [([], 0.5), ([10.0, 100.0, 1000.0], 0.5), ([1.0, 5.0, 20.0, 100.0, 500.0], 0.5), ([1e-300] * 3, 2.0),
             ([1e300, 1e301], 2.0), ([1e-300, 1e300], 1.5), ([1e308], 1e308), ([1e-308, 2.0], 1e308), ([1.0, 1.0], 1e300)]
     runs += [([x, 3.0], 0.5) for x in ds] + [([2.0, 3.0], x) for x in ds]
@@ -10923,7 +10932,7 @@ def soc_hatfield(states, adj, rate, strength, dt):
         moved = v[i] + dt * (mimicry + s * (expressed - v[i]))
         if not math.isfinite(moved):
             return list(states)
-        out.append(T32.rnd(rclamp_or(rclamp(moved, 0.0, 1.0), 0.0, 1.0, 0.5)))
+        out.append(TIER.rnd(rclamp_or(rclamp(moved, 0.0, 1.0), 0.0, 1.0, 0.5)))
     return out
 
 
@@ -11121,9 +11130,9 @@ def sociology_rows():
     node's list, its length and its (neighbour, weight) pairs; a count is a usize's word (ADR 009 row 39: -1 is
     usize::MAX). Class A: convergence, the Dunbar layer, conformity, clustering and the Shapley values' shape. Class C
     (a correctly rounded logarithm): social loafing. Class B: the rest, the trimmed mean naming ADR 009 row 35."""
-    m = g.Module("sociology")
+    m = tier_module("sociology")
     rng = Rng(SEED + 5200)
-    R = T32.rnd
+    R = TIER.rnd
     big = [(1 << 63) - 1, 1 << 63, U64 - 1, 1 << 62, (1 << 53) + 1, 1490, 1491, 2000]
     ds = list(T64.specials()) + [0.3, -0.4, 1.5, 1e-300, 1e300, 0.1, 10.0]
 
@@ -11153,10 +11162,10 @@ def sociology_rows():
         for k in range(3):
             states = [R(rng.unit()) for _ in range(n)] if k else [R(i / 10.0) for i in range(n)]
             if k == 2 and n:
-                states[rng.int(0, n - 1)] = rng.pick([NAN, INF, -INF, R(1.5), R(-0.5), -0.0, T32.max])
+                states[rng.int(0, n - 1)] = rng.pick([NAN, INF, -INF, R(1.5), R(-0.5), -0.0, TIER.max])
             rate, fb, dt = [(1.0, 0.5, 0.1), (num(0, 2), num(0, 2), num(0, 1)), (num(-1, 2), num(-1, 2), num(-1, 1))][k]
-            m.row("hatfield_mood_delta", "B", adj_toks(adj) + [T32.tok(x) for x in states] + [T64.tok(rate), T64.tok(fb),
-                  T64.tok(dt)], [g.v(n)] + [T32.tok(x) for x in soc_hatfield(states, adj, rate, fb, dt)])
+            m.row("hatfield_mood_delta", "B", adj_toks(adj) + [TIER.tok(x) for x in states] + [T64.tok(rate), T64.tok(fb),
+                  T64.tok(dt)], [g.v(n)] + [TIER.tok(x) for x in soc_hatfield(states, adj, rate, fb, dt)])
             moods = [rng.unit() for _ in range(n)]
             if k == 2 and n:
                 moods[rng.int(0, n - 1)] = rng.pick([NAN, INF, 1.5, -0.5, -0.0, 1e300])
@@ -11181,11 +11190,11 @@ def sociology_rows():
             m.row("clustering_coefficient", "A", adj_toks(adj) + [g.i(node)], [T64.tok(soc_clustering(adj, node))])
     for adj in ([[(1, 1.0)], [(0, 1.0)]], [[(1, 1.0)], [(2, 1.0)], [(3, 1.0)], [(0, 1.0)]], [[(1, 1.0)], [(0, 2.0)]]):
         m.row("contagion_threshold", "B", adj_toks(adj), [T64.tok(soc_threshold(adj))])
-    xs32 = list(T32.specials()) + [R(0.5), R(0.51), R(0.49), R(-0.9), R(-0.1), R(1.5), R(3.0)]
+    xs32 = list(TIER.specials()) + [R(0.5), R(0.51), R(0.49), R(-0.9), R(-0.1), R(1.5), R(3.0)]
     for n in range(300):
         st = [rng.pick(xs32) if rng.unit() < 0.05 else R(0.5 + rng.uniform(-0.03, 0.03)) for _ in range(rng.int(0, 7))]
         eps = [0.05, 0.02, rng.pick(ds), num(0, 0.1)][n % 4]
-        m.row("emotional_convergence", "A", [T32.tok(x) for x in st] + [T64.tok(eps)], [g.b(soc_convergence(st, eps))])
+        m.row("emotional_convergence", "A", [TIER.tok(x) for x in st] + [T64.tok(eps)], [g.b(soc_convergence(st, eps))])
     for c in list(range(0, 160)) + [200, 151, 0] + big:
         m.row("dunbar_layer", "A", [g.i(word(c))], [g.i(word(soc_dunbar(c)))])
     for n in range(500):
@@ -11235,7 +11244,7 @@ GAIT_VALENCE = ("0.0", "0.3", "0.1", "0.2", "0.4", "-0.3", "-0.1", "0.2", "0.5",
 
 def phys_fatigue(capacity):
     """`mood_from_fatigue` (:77): joy, arousal, dominance, trust, interest, frustration, binary32 throughout."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     c = rclamp_or(capacity, 0.0, 1.0, 1.0)
     f = R(1.0 - c)
     lean = rclamp(R(R(c * L("0.2")) - L("0.1")), -1.0, 1.0)
@@ -11245,7 +11254,7 @@ def phys_fatigue(capacity):
 
 def phys_balance(margin):
     """`anxiety_from_balance` (:182): calm and a little trust for a margin of 0 and up, panic below."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     m = rclamp_or(margin, -1.0, 1.0, 0.0)
     if m >= 0.0:
         return [0.0, rclamp(R(-m * L("0.2")), -1.0, 0.0), rclamp(R(m * L("0.3")), 0.0, 1.0),
@@ -11258,16 +11267,16 @@ def phys_balance(margin):
 def phys_saturate(x, k):
     """`stress_from_violation` (:131, k 0.7) and `arousal_from_gait` (:294, k 0.4): 1 − e^(−x·k) in binary32, x held
     at 0 and up (a NaN is 0), clamped to [0, 1]."""
-    R = T32.rnd
+    R = TIER.rnd
     v = rmax(x, 0.0)
-    return rclamp(R(1.0 - T32.exp(R(-v * lit32(k)))), 0.0, 1.0)
+    return rclamp(R(1.0 - TIER.exp(R(-v * lit32(k)))), 0.0, 1.0)
 
 
 def phys_pain(x):
     """`pain_intensity` (:154): ln(1 + v) / ln 6 in binary32, v held at 0 and up (a NaN is 0), capped at 1."""
-    R = T32.rnd
+    R = TIER.rnd
     v = rmax(x, 0.0)
-    return rmin(R(T32.log(R(1.0 + v)) / T32.log(R(1.0 + 5.0))), 1.0)
+    return rmin(R(TIER.log(R(1.0 + v)) / TIER.log(R(1.0 + 5.0))), 1.0)
 
 
 def phys_bmr(mass):
@@ -11282,22 +11291,22 @@ def phys_heart(bpm):
     """`arousal_from_heart_rate` (:354): (ln hr − 3) / 4 in binary64, hr held to [20, 1000], narrowed, then clamped to
     [0, 1] (a NaN is 0)."""
     hr = rclamp(bpm, 20.0, 1000.0)
-    return rclamp_or(T32.rnd((T64.log(hr) - 3.0) / 4.0), 0.0, 1.0, 0.0)
+    return rclamp_or(TIER.rnd((T64.log(hr) - 3.0) / 4.0), 0.0, 1.0, 0.0)
 
 
 def physiology_rows():
     """tests/golden/physiology.tsv: the bridge on sharira 2.1.2, over binary32's and binary64's numbers of every kind.
     Class A: a gait's valence. Class C (correctly rounded exp, ln and pow, 0 ulp): stress, pain, the arousal of a gait
     and of a heart rate, and the metabolic load. Class B: the rest, binary32 throughout."""
-    m = g.Module("physiology")
+    m = tier_module("physiology")
     rng = Rng(SEED + 5300)
-    R, L = T32.rnd, lit32
-    xs = list(T32.specials()) + edge32("1.0", "0.5", "0.01", "0.3", "0.2", "0.1") + [R(1.4), R(0.75), 3.0, 5.0, 6.0]
+    R, L = TIER.rnd, lit32
+    xs = list(TIER.specials()) + edge32("1.0", "0.5", "0.01", "0.3", "0.2", "0.1") + [R(1.4), R(0.75), 3.0, 5.0, 6.0]
     xs += [R(rng.uniform(-1.5, 1.5)) for _ in range(300)] + [R(rng.uniform(-2.0, 60.0)) for _ in range(200)]
     xs += [R(10.0 ** rng.uniform(-40, 38)) * rng.pick([1.0, -1.0]) for _ in range(100)]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     for x in xs:
         m.row("mood_from_fatigue", "B", vt([x]), vt(phys_fatigue(x)))
         m.row("energy_drain_from_fatigue", "B", vt([x]),
@@ -11326,7 +11335,7 @@ def physiology_rows():
 def micro_mood(x, ks, signs):
     """A mood of six binary32 coefficients times x held to [0, 1] (a NaN is 0), each product clamped to its sign's
     side: `sickness_mood` (microbiology.rs:71) and `recovery_mood_boost` (:122)."""
-    R = T32.rnd
+    R = TIER.rnd
     v = rclamp_or(x, 0.0, 1.0, 0.0)
     out = []
     for k, s in zip(ks, signs):
@@ -11366,14 +11375,14 @@ def microbiology_rows():
     """tests/golden/microbiology.tsv: the bridge on jivanu 2.0.3, over numbers of every kind. Class C (correctly rounded
     exp and pow, 0 ulp): contagion avoidance, the drug's effect and sedation. Class B: the rest; the moods, severity,
     drain and efficiency are binary32 throughout."""
-    m = g.Module("microbiology")
+    m = tier_module("microbiology")
     rng = Rng(SEED + 5400)
-    R, L = T32.rnd, lit32
-    xs = list(T32.specials()) + edge32("1.0", "0.5", "0.1") + [R(rng.uniform(-0.3, 1.3)) for _ in range(300)]
+    R, L = TIER.rnd, lit32
+    xs = list(TIER.specials()) + edge32("1.0", "0.5", "0.1") + [R(rng.uniform(-0.3, 1.3)) for _ in range(300)]
     ds = list(T64.specials()) + [0.2, 1.5, 3.0, 5.0, 37.0, 1e-300, 1e300, 2.0 / 3.0, 0.8, -1.0]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def vd(v):
         return [T64.tok(x) for x in v]
@@ -11498,7 +11507,7 @@ def atomic_time_rows():
     """tests/golden/atomic_time.tsv: the bridge on tanmatra 2.1.0's TmTimeContext. A context's tokens are its kind and
     its three numbers, a field its kind lacks +0.0 (kinds 3 and −1 are none of tanmatra's). Class A: what passes through
     unchanged, the rate scales, and both types' JSON both ways. Class B: the quotients, the hour of day and the deltas."""
-    m = g.Module("atomic_time")
+    m = tier_module("atomic_time")
     rng = Rng(SEED + 5500)
     ds = list(T64.specials()) + [3600.0, 7200.0, 86400.0, 12345.0, -3600.0, -1e-13, 1e-13, 90000.0, 1e300, -1e300,
                                  13.0 * 3600.0, 25.0 * 3600.0, 3.5 * 86400.0, 5.0, 10.0, -2.0, 0.5]
@@ -11587,7 +11596,7 @@ BRAIN_DEFAULT = (0.0, 0.5, 0.5, 0.3, 0.5, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0
 
 def neuro_narrow(x, lo, hi, d):
     """2.1.0's `clamp_or(x as f32, lo, hi, d)`: narrowed once, a NaN d, else clamped to the binary32 bounds."""
-    return rclamp_or(T32.rnd(x), lit32(lo), lit32(hi), lit32(d))
+    return rclamp_or(TIER.rnd(x), lit32(lo), lit32(hi), lit32(d))
 
 
 def neuro_mood(e):
@@ -11603,8 +11612,8 @@ def neuro_scalars(e):
     """The seven multipliers of `stress_from_brain` (:119), `energy_from_brain` (:155), `flow_from_brain` (:195),
     `growth_from_brain` (:230), `regulation_from_brain` (:258) and `salience_from_brain` (:273), in that order."""
     f = dict(zip(BRAIN_FIELDS, e))
-    accum = T32.rnd(f["stress_multiplier"] + f["rumination_stress"] * 0.5)
-    recov = T32.rnd(f["pain_dampening"] * (1.0 + f["parasympathetic"] * 0.3))
+    accum = TIER.rnd(f["stress_multiplier"] + f["rumination_stress"] * 0.5)
+    recov = TIER.rnd(f["pain_dampening"] * (1.0 + f["parasympathetic"] * 0.3))
     drain = 1.0 + f["energy_penalty"] * 0.5 + f["sickness_behavior"] * 0.4 + f["sympathetic"] * 0.2
     back = (1.0 + f["recovery_rate"] * 0.5) * (1.0 - f["drowsiness"] * 0.3) * (1.0 - f["sickness_behavior"] * 0.3)
     bonus = f["focus"] * 0.3 + f["executive_control"] * 0.2 + f["working_memory"] * 0.2
@@ -11624,16 +11633,16 @@ def neuroscience_rows():
     (3)). Class B: every function, bhava's binary64 arithmetic narrowed once as 2.1.0 does; `brain_adjusted` scales an
     energy and a stress state's rates (binary32 products) and nudges a mood. `apply_brain_state` is not carried (ADR
     009 row 29)."""
-    m = g.Module("neuroscience")
+    m = tier_module("neuroscience")
     rng = Rng(SEED + 5600)
-    R = T32.rnd
+    R = TIER.rnd
     ds = list(T64.specials()) + [0.0, 0.3, 0.5, 0.8, 1.0, 2.0, 3.0, 10.0, 50.0, 100.0, -1.0, 1e300, -1e300]
 
     def vd(v):
         return [T64.tok(x) for x in v]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     effects = [list(BRAIN_DEFAULT)]
     for k in range(len(BRAIN_FIELDS)):
         for x in ds:
@@ -11687,7 +11696,7 @@ def npc_example():
     emos = enum_variants("mood/types", "Emotion")
     mood = mood_nudge([0.0] * 6, emos.index("Joy"), lit32("0.8"))
     mood = mood_nudge(mood, emos.index("Interest"), lit32("0.6"))
-    intensity = rsqrt(T32, mood_dot(mood, mood))
+    intensity = rsqrt(TIER, mood_dot(mood, mood))
     dominant = display_table("mood/types", "Emotion")[emos[mood_dominant(mood)]]
     valence = sent_analyze(NPC_SENTENCE, [[] for _ in CFG_FIELDS], sentiment_tables())[0]
     positive = "true" if valence > lit32("0.1") else "false"
@@ -12129,6 +12138,9 @@ MODULES64 += [(m_, (lambda b: lambda: tier_build(T64, b))(globals()[f"{m_}_rows"
                "proximity", "reasoning", "eq", "display_rules",
                "energy", "circadian", "flow", "salience", "actr", "preference", "active_hours", "environment",
                "signal_tick", "belief", "intuition", "aesthetic", "zodiac")]
+# The bridges' (part 3d), replayed by tests/f64/parity_bridges.tcyr against each sibling's f64 tier.
+MODULES64 += [(m_, (lambda b: lambda: tier_build(T64, b))(globals()[f"{m_}_rows"])) for m_ in
+              ("compat", "psychology", "sociology", "physiology", "microbiology", "atomic_time", "neuroscience")]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

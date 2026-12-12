@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M12 part 3d, the f64 bridges; the f64 corpus complete** (2026-12-12) — the bridge harness is split as the
+  core one was (`tests/parity_bridges_shared.cyr`, `tests/parity_bridges_tier.cyr`, the f32 driver, its output
+  unchanged), and `gen_f64.py` writes its f64 twin (`tests/f64/parity_bridges_tier.cyr`, `tests/f64/parity_bridges.tcyr`,
+  which takes jantu's and sharira's f64 bundles). The seven bridge builders read `TIER`: 45,129 f64 bridge rows at 0
+  ulp, compat on jantu 2.1.0's f64 tier and physiology on sharira's. `trait_reliability`, one function for both tiers
+  on bodh's binary32 item matrix, keeps binary32 items in its f64 rows, and its dispatcher arm is in the shared file.
+  The model of bodh's Yerkes–Dodson divides as IEEE does where a subnormal spread's square underflows. The f64 corpus
+  is complete: 165,427 rows, every f32 golden file and the class F (1) report unchanged.
 - **port: M12 part 3c, the f64 rows of every core tier module** (2026-12-12) — the builders of M4 (archetype, spirit,
   presets, sentiment, monitor, ai), M5 (relationship to display_rules), M6 (energy to signal_tick), M7 and M8 (belief,
   intuition, aesthetic, zodiac) read `TIER`: all 35 tier modules of `[lib]` have `tests/golden/f64/` rows, 120,298 at
