@@ -2,7 +2,40 @@
 
 ## [Unreleased]
 
+## [3.0.0] — 2026-12-11
+
+bhava ported to Cyrius: the f32 tier, with 2.1.0's types. It computes what 2.1.0 computes, from the same formulas in
+the same order, every result checked against its accurate value (ADR 008), and reads and writes 2.1.0's JSON byte for
+byte. 2.1.0 stays on crates.io as the final Rust release (`bhava = "2"`). 3.1.0 adds the f64 tier.
+
+At release: 338,582 golden rows exact on x86_64 Linux, x86_64 Windows and aarch64 Linux; the Rust test ledger at
+1,487 (1,479 ported, 8 attributed); surface parity with no unexplained gap; 170 benchmarks (168 twinned, 2
+attributed); every function run by the suites; every reader of untrusted input fuzzed. Class F (1), 2.1.0's bits
+against the reference, is in ADR 012: where 3.0.0 differs from 2.1.0, it is by one unit in the last place of a
+transcendental's result, 3.0.0's correctly rounded, and the same on every target.
+
+### Breaking
+
+The language changed, so every call changed. [`docs/guides/migration-3.0.md`](docs/guides/migration-3.0.md) maps
+them:
+- **Depending on bhava**: a `[deps.bhava]` entry in `cyrius.cyml` with `dist/bhava.cyr`; each Cargo feature
+  beyond the defaults, `presets` and `ai` is a bundle (`dist/bhava-<feature>.cyr`), `tracing` is `-D BHV_TRACING`.
+- **Names**: `bhv_<type>_<method>(&value, …)`, `Bhv*` types, `BHV_*` enum members and `BHV_ERR_*` codes (D4).
+- **Values**: written into memory the caller owns; an f32 result returned as its bits in an `i64`; text in as a pointer
+  and a length, out through a string builder; owned values freed with `_drop`.
+- **Storage**: `SqliteStore` is `BhvPatraStore` on patra, behind `trait BhvStore`. A 2.x `.db` is migrated once with
+  `scripts/migrate_sqlite_v2.py` and `bhv_patra_store_import`. `open_in_memory` and the busy timeout are not carried.
+- **Not carried**: the deprecated `apply_environment` and `apply_brain_state` (use `environment_adjusted` /
+  `brain_adjusted`), `BhavaError::Network`, `trait DecayCurve`, and the `Debug`, `Hash`, `Send` and `Sync` derives.
+- **Behavior**: ADR 009 lists every divergence; the observable ones are in the migration guide's table (the
+  aggregation method's members, the zero-sign rules of `min`, `max` and `clamp`, the stricter JSON reader).
+
 ### Added
+- **release: M11's last part** (2026-12-11) — `VERSION` 3.0.0; the class F (1) report in ADR 012; SECURITY.md and
+  `docs/development/threat-model.md` for the Cyrius library; the roadmap's 3.0.0 criteria checked against the gate.
+  The fuzz harnesses gain the six readers they did not name: TraitGroup, TraitLevel, Balanced11 and ExponentialDecay
+  in `tests/bhava.fcyr` (120 readers, each required to accept some input), TimeContext and SimulationClock in
+  `tests/bridges.fcyr` (on raw bytes, where TimeContext was only read back from its own text).
 - **docs: M11 part 2, the documentation for Cyrius** (2026-12-11) — `docs/guides/migration-3.0.md`, from 2.x to
   3.0: depending on bhava, the features as bundles, the names (D4), the calling conventions (out-pointers, f32 results
   as bits in an `i64`, text through builders, `Result` pairs), errors, ownership, time, JSON, the store and the `.db`
@@ -485,7 +518,7 @@
 
 The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier), under the
 [port plan](docs/development/bhava-port-plan.md) and [ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md).
-`VERSION` stays at 2.1.0 until M11.
+`VERSION` stayed at 2.1.0 until M11, which set 3.0.0.
 
 ### Added
 

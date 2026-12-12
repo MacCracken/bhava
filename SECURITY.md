@@ -2,29 +2,35 @@
 
 ## Scope
 
-Bhava is a personality and emotional state library for AI agents and game NPCs. The core library (traits, mood, archetype, sentiment, spirit, relationship) performs no network I/O and no file I/O. The optional `ai` feature adds HTTP client dependencies for agnosai/hoosh integration.
+Bhava is a personality and emotional state library for AI agents and game NPCs, written in Cyrius. It performs no
+network I/O. The only file I/O is the optional store (`dist/bhava-store.cyr`, `BhvPatraStore`), which opens the
+database file its caller names. Library code has no abort path: every failure, a failed allocation included, comes
+back to the caller as a `BHV_ERR_*` code.
 
 ## Attack Surface
 
 | Area | Risk | Mitigation |
 |------|------|------------|
-| Personality prompt composition | Prompt injection via trait/identity content | Consumer responsibility; bhava composes, caller validates |
-| Mood vector values | Out-of-range f32 values | Clamped to [-1.0, 1.0] on set |
-| Sentiment keyword matching | Adversarial input | No-alloc keyword scan; bounded static lexicons |
-| Serde deserialization | Crafted JSON | Enum validation via serde derive |
-| AI prompt composition (opt-in) | System prompt injection | Feature-gated; caller controls identity/spirit content |
-| Sentiment feedback loop (opt-in) | Mood manipulation via crafted responses | Scale parameter (0.0-1.0) limits feedback strength |
-| Relationship graph | Unbounded growth | Consumer responsibility; bhava provides in-memory graph |
-| Markdown deserialization | Malformed input | Unknown traits/levels default to Balanced; missing name returns None |
-| Decay computation | Time-based overflow | Chrono duration with safe arithmetic |
+| Prompt composition | Prompt injection via trait, identity or spirit content | Consumer responsibility; bhava composes text, the caller validates what it sends |
+| JSON readers | Crafted documents | The whole document is checked before any field is read: UTF-8, nesting depth (128), repeated keys, numbers; a refused read leaves its output untouched and keeps no memory; every reader is fuzzed |
+| Markdown profiles | Malformed input | Unknown traits and levels read as Balanced; a missing name is refused; fuzzed |
+| Sentiment text | Adversarial or ill-formed input | Bytes read as `String::from_utf8_lossy` reads them; a single scan against static lexicons, no regex, no recursion; fuzzed |
+| Streaming monitor | Unbounded buffer growth | Text with no sentence end past 64 KiB is analyzed as one sentence; `reset` clears the results |
+| Mood vector values | Out-of-range or non-finite values | Clamped to [-1, 1] on every set; non-finite inputs never persist (ADR 007) |
+| Sentiment feedback | Mood manipulation via crafted replies | The `scale` parameter (0.0–1.0) bounds the feedback |
+| Store | Injection through ids | Prepared statements with bound parameters; ids over 255 bytes, holding a NUL or not UTF-8 are refused |
+| 2.x import | A crafted export file | The parser checks the whole file before the store changes, in one transaction; fuzzed |
+| `BHAVA_LOG` | Crafted environment value | Read only by a build with `-D BHV_TRACING`, by a bounded parser that returns a level or none; fuzzed |
+
+[`docs/development/threat-model.md`](docs/development/threat-model.md) holds the full model.
 
 ## Supported Versions
 
 | Version | Supported |
 |---------|-----------|
-| 1.x | Yes |
-| 0.23.x–0.24.x | Security fixes only |
-| < 0.23 | No |
+| 3.x (Cyrius) | Yes |
+| 2.1.x (Rust, crates.io) | No: the final Rust release, frozen; no further releases |
+| < 2.1 | No |
 
 ## Reporting
 
@@ -35,8 +41,8 @@ Bhava is a personality and emotional state library for AI agents and game NPCs. 
 
 ## Design Principles
 
-- Zero `unsafe` code
-- No network I/O in core (ai feature opt-in)
-- All public types `Send + Sync` compatible
-- Minimal dependency surface
-- No logging in library code (consumers own their logging layer)
+- No abort path in library code, and no allocation in the hot paths
+- No network I/O anywhere; file I/O only in the optional store
+- Minimal dependency surface: the pinned Cyrius stdlib, and each sibling library only in its optional bundle
+- No secrets in logs or error messages; logging is compiled out unless built with `-D BHV_TRACING`
+- Every reader of untrusted input is fuzzed by the gate, with poisoned and bounds-checked memory

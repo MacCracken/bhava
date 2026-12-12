@@ -5,8 +5,9 @@
 
 ## Version
 
-**2.1.0** in `VERSION`, which stays at 2.1.0 until the port's release milestone (M11) sets 3.0.0. The Rust crate
-2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port.
+**3.0.0** in `VERSION` (M11, 2026-12-11; not tagged at this writing: tagging is the maintainer's): the Cyrius port's
+f32 tier. The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
+until it is done (3.1.0, M12).
 
 ## Port progress
 
@@ -68,8 +69,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11 |
 | M10's last part: `[lib.full]`, the sweeps; M10 done | done 2026-12-11 |
 | M11 part 1: the example, the last bench twins | done 2026-12-11 |
-| M11 part 2: the migration guide, the README, usage guide and overview for Cyrius | done 2026-12-11, uncommitted at this writing |
-| M11's last part (the release), M12 (3.1.0, f64 tier) | — |
+| M11 part 2: the migration guide, the README, usage guide and overview for Cyrius | done 2026-12-11 |
+| M11's last part: `VERSION` 3.0.0, class F (1), SECURITY and the threat model, the criteria; M11 done | done 2026-12-11, uncommitted at this writing |
+| M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -975,11 +977,21 @@ class F (1) report in ADR 012, `VERSION` 3.0.0 and the release's CHANGELOG secti
 `agnosai_personality_score` filled against bhava, and the zugot recipe (`marketplace/bhava.cyml`), each the
 maintainer's to schedule. **Still open for the maintainer:** as at M10.
 
-**M11 part 2 is done (2026-12-11, uncommitted at this writing):** `docs/guides/migration-3.0.md`, and README.md,
+**M11 part 2 is done (2026-12-11):** `docs/guides/migration-3.0.md`, and README.md,
 `docs/guides/usage.md` and `docs/architecture/overview.md` rewritten for the Cyrius library. Their Cyrius samples are
 held by the gate (`scripts/doc_samples.py`: three programs, built warning-free with the store bundle and run to exit
 0). Left for 3.0.0: the class F (1) report in ADR 012, `VERSION` 3.0.0, the release's CHANGELOG section and the
 roadmap's 3.0.0 criteria ticked against the gate.
+
+**M11 is done (2026-12-11, uncommitted at this writing): 3.0.0.** `VERSION` 3.0.0 and the CHANGELOG's 3.0.0 section;
+class F (1) in ADR 012 ("What 3.0.0 changes from 2.1.0's bits": 9 of 5,907 modelled 2.1.0 calls and 7 of 24,276
+module results differ, each by 1 ulp, no flips); SECURITY.md and the threat model for the Cyrius library; the fuzz
+harnesses name every reader (six were missing: TraitGroup, TraitLevel, Balanced11, ExponentialDecay, TimeContext on
+raw bytes, SimulationClock). The roadmap's 3.0.0 criteria hold but one: **agnosai's `agnosai_personality_score` is
+still to fill**, in agnosai's repository (`src/orchestrator/scoring.cyr:268`), the maintainer's to schedule. Also the
+maintainer's: the tag, and the zugot recipe's move to the Cyrius bundle (D19). **Still open for the maintainer:**
+ADR 009 row 39 (usize representation), ADR 015 (field-address helpers), plan §6.2's proposal (the 8 attributed tests
+and 2 attributed benches); the range-edge sweep (plan §7) is unwritten.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

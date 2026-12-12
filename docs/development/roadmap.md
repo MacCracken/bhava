@@ -41,19 +41,23 @@ Each milestone splits into verified parts of about one module each, and ends wit
 
 ### 3.0.0 criteria
 
-- [ ] Surface parity against `rust-old/src` at zero unexplained differences (every gap an ADR 009 row)
-- [ ] The Rust test ledger at 1,487 of 1,487 (unit, integration and doc), each ported or folded into named golden rows
+*Checked against the gate at M11 (2026-12-11).*
+
+- [x] Surface parity against `rust-old/src` at zero unexplained differences (every gap an ADR 009 row)
+- [x] The Rust test ledger at 1,487 of 1,487 (unit, integration and doc), each ported or folded into named golden rows
   (*how the 7 tests of items the port does not carry, and `test_busy_timeout_set` as an 8th, count is a proposal
   awaiting the maintainer's confirmation: plan §6.2, ADR 009*)
-- [ ] The full f32 golden corpus green on x86_64 ELF, x86_64 PE and aarch64
-- [ ] 170 of 170 bench twins recorded against the Rust record (`docs/benchmarks-rust-v-cyrius.md`) (*the 2 benches of
+- [x] The full f32 golden corpus green on x86_64 ELF, x86_64 PE and aarch64
+- [x] 170 of 170 bench twins recorded against the Rust record (`docs/benchmarks-rust-v-cyrius.md`) (*the 2 benches of
   the deprecated functions fall under the same proposal*)
-- [ ] Every 2.x JSON document shape reads back (ADR 011): bhava 2.x's own serde_json text to the same values and
+- [x] Every 2.x JSON document shape reads back (ADR 011): bhava 2.x's own serde_json text to the same values and
   bytes, for every value its reader keeps, and secureyeoman's rewritten rows to the same f32 values but not the same
   bytes (P4)
-- [ ] `docs/guides/migration-3.0.md`; README, usage guide and architecture overview rewritten for Cyrius
-- [ ] agnosai's `agnosai_personality_score` filled against bhava (from M2)
-- [ ] `coverage --exec` at 80% or more; `fuzz` on every reader of untrusted input
+- [x] `docs/guides/migration-3.0.md`; README, usage guide and architecture overview rewritten for Cyrius
+- [ ] agnosai's `agnosai_personality_score` filled against bhava (from M2) (*open at 3.0.0: in agnosai's
+  repository, `src/orchestrator/scoring.cyr:268`, the maintainer's to schedule*)
+- [x] `coverage --exec` at 80% or more; `fuzz` on every reader of untrusted input (*100%; the last six readers
+  joined the harnesses at M11*)
 
 ### Folded into 3.0.0 (was "v3.0 — Deferred", the breaking API items; plan D15)
 

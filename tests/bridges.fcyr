@@ -99,6 +99,8 @@ include "src/neuroscience.cyr"
 var _fb_state = 0x2545F4914F6CDD1D;
 var _fb_bad = 0;
 var _fb_read = 0;
+# How many documents each reader took: TraitSeeds, TimeContext, SimulationClock (M11: the two tanmatra readers).
+var _fb_reads: i64[3];
 var _fb_in: u8[320];
 
 # The next pseudo-random word (xorshift64).
@@ -539,9 +541,32 @@ fn fuzz_main(p, n): i64 {
     var t, v = bhv_trait_seeds_from_json(p, n, &s);
     if (is_ok(t) == 1) {
         _fb_read = _fb_read + 1;
+        _fb_reads[0] = _fb_reads[0] + 1;
     } elif (v != BHV_ERR_DESERIALIZE) {
         fb_fail("a reader gave another error");
     } elif (s.warmth != f32_from(0.25) || s.directness != f32_from(0.5)) {
+        fb_fail("a refused read changed *out");
+    }
+    var tc: TmTimeContext;
+    tc.kind = 77;
+    var t2, v2 = bhv_time_context_from_json(p, n, &tc);
+    if (is_ok(t2) == 1) {
+        _fb_reads[1] = _fb_reads[1] + 1;
+        if (tc.kind < 0 || tc.kind >= TM_TIME_CONTEXT_COUNT) { fb_fail("an accepted TimeContext has no kind"); }
+    } elif (v2 != BHV_ERR_DESERIALIZE && v2 != BHV_ERR_OUT_OF_MEMORY) {
+        fb_fail("a reader gave another error");
+    } elif (tc.kind != 77) {
+        fb_fail("a refused read changed *out");
+    }
+    var ck: TmSimulationClock;
+    ck.multiplier = 7.0;
+    var t3, v3 = bhv_simulation_clock_from_json(p, n, &ck);
+    var mul: f64 = ck.multiplier;
+    if (is_ok(t3) == 1) {
+        _fb_reads[2] = _fb_reads[2] + 1;
+    } elif (v3 != BHV_ERR_DESERIALIZE && v3 != BHV_ERR_OUT_OF_MEMORY) {
+        fb_fail("a reader gave another error");
+    } elif (_bhv64_total_key(mul) != _bhv64_total_key(7.0)) {
         fb_fail("a refused read changed *out");
     }
     if (_bhv_alloc_live != live) { fb_fail("a reader kept a block"); }
@@ -557,10 +582,17 @@ fn main(): i64 {
     _bhv_scratch_give(pool, slot);
     var seed = "{\"warmth\":0.5,\"empathy\":-0.25,\"patience\":0,\"confidence\":1,\"curiosity\":1e-3,\"risk_tolerance\":-1,\"directness\":0.125}";  #skip-lint
     var row = "[0.5,1,2,3,4,5,6]";
+    var sim = "{\"Simulated\":{\"tai_seconds\":1.5,\"sim_elapsed_s\":3600,\"multiplier\":2}}";
+    var paused = "{\"Paused\":[100,5]}";
+    var clock = "{\"origin_tai_s\":0,\"accumulated_s\":86400,\"multiplier\":0.5}";
     var round = 0;
     while (round < 60000) {
         var doc = seed;
-        if (fb_below(3) == 0) { doc = row; }
+        var pick = fb_below(6);
+        if (pick == 0) { doc = row; }
+        if (pick == 1) { doc = sim; }
+        if (pick == 2) { doc = paused; }
+        if (pick == 3) { doc = clock; }
         var n = strlen(doc);
         memcpy(&_fb_in, doc, n);
         var edits = fb_below(5);
@@ -587,6 +619,11 @@ fn main(): i64 {
         round = round + 1;
     }
     if (_fb_read == 0) { fb_fail("no document was read"); }
+    var k = 0;
+    while (k < 3) {
+        if (_fb_reads[k] == 0) { fb_fail("a reader took no document: it needs a seed"); }
+        k = k + 1;
+    }
     if (_fb_bad > 0) { return 1; }
     println("fuzz: ok");
     return 0;

@@ -1,50 +1,57 @@
 # Threat Model
 
+bhava 3 (Cyrius). The Rust crate 2.1.0's model is in `rust-old/docs/`.
+
 ## Trust Boundaries
 
-- **Trusts**: calling application for authorization and input validation
-- **Does not trust**: deserialized JSON, user-supplied text for sentiment analysis, markdown input for personality import
+- **Trusts**: the calling program, for authorization and for the content it asks bhava to compose into prompts
+- **Does not trust**: JSON documents, Markdown profiles, text for sentiment analysis (whole or streamed), the 2.x
+  export file the store imports, and the `BHAVA_LOG` environment variable
 
 ## Attack Surface
 
 | Area | Risk | Mitigation |
 |------|------|------------|
-| Prompt composition | Injection via trait/identity/spirit content | Consumer responsibility; bhava composes text, caller validates before sending to LLM |
-| Mood vector values | Out-of-range f32 values | Clamped to [-1.0, 1.0] on every `set()` and `nudge()` |
-| Decay computation | Time-based overflow | Chrono duration with safe arithmetic; negative elapsed is no-op |
-| Sentiment analysis | Adversarial input | Single-pass keyword scan against bounded static lexicons; no regex, no recursion |
-| Sentiment feedback | Mood manipulation via crafted AI responses | `scale` parameter (0.0–1.0) limits feedback strength; caller controls |
-| Serde deserialization | Crafted JSON | Enum validation via serde derive; invalid variants rejected; missing traits default to Balanced |
-| Markdown import | Malformed personality files | Unknown traits/levels silently default to Balanced; missing name returns `None` |
-| AI prompt composition | System prompt injection via identity layers | Feature-gated; caller controls all content passed to `compose_system_prompt()` |
-| Relationship graph | Unbounded growth | In-memory `Vec`-backed; consumer responsible for lifecycle management |
-| Spirit content | Arbitrary text in passions/inspirations/pains | Consumer responsibility; bhava composes into markdown, caller validates |
-| SQLite storage | SQL injection via IDs | Parameterized queries (`?1`) throughout; no string interpolation in SQL |
-| SQLite storage | Data corruption | JSON serialization via serde; schema migrations via `CREATE TABLE IF NOT EXISTS` |
-| Sentiment monitor | Unbounded buffer growth | Consumer calls `flush()` at stream end; `reset()` available for cleanup |
+| Prompt composition | Injection via trait, identity or spirit content | Consumer responsibility; bhava composes text, the caller validates before sending it to a model |
+| Text output | Overrunning the caller's buffer | Every writer appends to a builder only as far as its capacity allows, never grows it, and returns the length the whole text needs |
+| JSON readers | Crafted documents | The JSON layer checks the whole document before a field is read: UTF-8 by Rust's rules (inside unknown members too), raw control bytes, nesting past 128 levels, lone surrogate escapes and repeated keys are refused (ADR 009 rows 15, 19, 20); numbers are read correctly rounded (row 31); enum members are checked; a refused read leaves its output untouched and keeps no memory |
+| Markdown profiles | Malformed files | Unknown traits and levels read as Balanced; a missing name is refused |
+| Sentiment analysis | Adversarial or ill-formed text | Ill-formed UTF-8 read as `String::from_utf8_lossy` reads it; one scan against static lexicons, no regex, no recursion |
+| Sentiment monitor | Unbounded buffer growth | Text with no sentence end past 64 KiB (`BHV_MONITOR_MAX_PENDING_BYTES`) is analyzed as one sentence; the results stay until `reset`, so a long stream resets periodically |
+| Sentiment feedback | Mood manipulation via crafted replies | `scale` (0.0–1.0) bounds the feedback; the caller controls it |
+| Mood, affinity, trust values | Out-of-range or non-finite values | Clamped on every set and nudge; non-finite inputs never persist (ADR 007) |
+| Growing collections | Memory exhaustion | Memory banks, active causes (64), regulation history, the monitor's pending text, and the preference, activation and belief stores are capped; every growth that fails returns `BHV_ERR_OUT_OF_MEMORY` instead of aborting |
+| Relationship graph | Unbounded growth | Owned by the caller, who manages its lifetime |
 | Cosine similarity | Division by zero on zero vectors | Returns 1.0 by convention (two zero vectors are identical) |
-| Personality distance | NaN from degenerate inputs | All trait levels map to finite f32 values; sqrt of sum of squares is always finite |
-| Bridge modules (compat/psychology/sociology) | Upstream crate API changes | Bridge layer isolates bhava from dep changes; all bridges are infallible (clamp/fallback) |
-| Bridge f32↔f64 conversion | Precision loss at type boundary | All conversions clamped at both ends; bhava uses f32, bodh/sangha use f64 |
-| Bridge dep errors | Upstream computation failures | All bodh/sangha Result types absorbed with `.unwrap_or(fallback)`; bridge never propagates errors |
+| Store (`BhvPatraStore`) | Injection through ids | Prepared statements with bound parameters; ids over 255 bytes, holding a NUL or not UTF-8 are refused (ADR 013) |
+| Store | Corrupt or foreign documents | Stored documents are read by the same checked JSON readers; a load answers found, not found or an error, separately |
+| Store | Concurrent writers | Replaces are DELETE + INSERT in one transaction; patra locks the file; a handle belongs to the thread that opened it |
+| 2.x import | A crafted export file | The parser checks the file's framing and the declared count, and the import runs in one transaction, leaving the store as it was on any refusal |
+| `BHAVA_LOG` | A crafted value | A bounded parser that returns a level or none; read only by a build with `-D BHV_TRACING` |
+| Bridges | A sibling record of any bits | Each bridge maps a non-finite or out-of-range value to 2.1.0's fallback, and absorbs a sibling's error into it; the bridge harness fuzzes them with records of any bits |
 
-## Unsafe Code
+Every reader in this table is fuzzed by the gate (`tests/bhava.fcyr`, `tests/bridges.fcyr`, `tests/patra_store.fcyr`),
+with freed memory poisoned and bounds checked, and each harness requires every reader to accept some input, so no
+reader is fuzzed only on refusals.
 
-None. Zero `unsafe` blocks in the crate.
+## Memory Safety
+
+Cyrius has no borrow checker, so the port keeps its own rules: no allocation in the hot paths, owned data in
+freelist-owned record arrays with explicit `_drop`, an out-pointer that may alias an input read only after every
+input is read, and no `+?`, `-?`, `*?`, `panic` or `unwrap` in library code. The gate runs the suites under
+`--bounds` and the fuzz harnesses under `--poison` and `--bounds` on every run.
 
 ## Privilege Model
 
-Bhava requires no elevated privileges and performs no network I/O. The `ai` feature depends on `reqwest` (with default features disabled) solely so `BhavaError::Network` can wrap a consumer's `reqwest::Error`; bhava opens no connections. The `sqlite` feature performs local file I/O through `SqliteStore` only when the consumer constructs one.
+Bhava requires no elevated privileges and performs no network I/O. The optional store performs local file I/O on the
+path its caller gives it, only when the caller opens one.
 
 ## Design Principles
 
-- Zero `unsafe` code, enforced by `unsafe_code = "forbid"` in `Cargo.toml`
-- No network I/O anywhere in the crate
-- All public value types are `Send + Sync`; `SqliteStore` is `Send` but not `Sync` (it owns a `rusqlite::Connection`) — use one store per thread or wrap it in a `Mutex`
-- Minimal dependency surface (3 core deps: serde, thiserror, chrono; bridge deps are optional and feature-gated)
-- No secrets in logs or error messages
-- `#[non_exhaustive]` on all public enums for forward compatibility
-- `#[must_use]` on pure functions to prevent accidental value drops
-- Non-finite inputs never persist: `MoodVector::set` rejects NaN, deserialization sanitizes mood vectors and store capacities, and bridge boundaries map NaN to neutral defaults (see [ADR-007](../adr/007-non-finite-input-policy.md))
-- Collections that grow implicitly on every call are capped (memory banks, active causes, regulation history, the monitor's unterminated-sentence buffer, preference/activation/belief stores). `SentimentMonitor` keeps every analyzed sentence in `results()` until `reset()` — long-lived streams should reset periodically
-- All mood/affinity/trust values clamped to safe ranges
+- No abort path in library code; every failure is a `BHV_ERR_*` code
+- No network I/O anywhere; file I/O only in the optional store
+- A store handle belongs to one thread; value types hold no hidden shared state
+- Minimal dependency surface: the pinned Cyrius stdlib, and each sibling library only in its optional bundle
+- No secrets in logs or error messages; logging is compiled out unless built with `-D BHV_TRACING`
+- Enums are append-only, and every switch keeps an `_ =>` arm, so an unknown member is handled, never trusted
+- Non-finite inputs never persist (ADR 007); all mood, affinity and trust values are clamped to their ranges

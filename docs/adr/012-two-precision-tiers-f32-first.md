@@ -4,8 +4,8 @@
 
 **Date:** 2026-12-07 (records D1 and D4, which the maintainer accepted with the port plan on 2026-12-05: "Accept
 all"). Probe P6's tables were added at M0 part 3b, bite 3 (2026-12-09: model figures until the library half from M3),
-and the class F (1) report comes at M11. One proposal in Decision 3 awaits the maintainer's confirmation: each module's
-f64 twin generated and committed with the module from M1a. As accepted, the twins are generated at M12.
+and the class F (1) report at M11 (2026-12-11). One proposal in Decision 3 awaits the maintainer's confirmation: each
+module's f64 twin generated and committed with the module from M1a. As accepted, the twins are generated at M12.
 
 ## Context
 
@@ -346,7 +346,7 @@ and integer constants are shared by both, and so is every file that holds no sin
     float variables and links the f64 bundles (Decision 8). It then writes f64 text, the stored floats it reads
     become the binary64 nearest their text (Decision 2), and its results move by what class F (2) measures.
   - This ADR grows twice: P6's tables at M0 part 3b, bite 3 (model figures, replaced by the library half's from M3)
-    and the class F (1) report at M11.
+    and the class F (1) report at M11 (below, "What 3.0.0 changes from 2.1.0's bits").
 
 ## Alternatives considered
 
@@ -475,5 +475,54 @@ too, 300,001 ticks against 300,000, where the f32 tier, 0.5 % fast, takes 298,45
 counts ticks can therefore fail in the f64 tier; class F (2) lists each at M12.
 
 **Not measured.** The port's bits in either tier (the library half, M3 onward), 2.1.0's glibc bits (class F (1),
-M11), the monitor's token streams and aggregates, belief's world model, contagion rounds, and settings beyond those
+below), the monitor's token streams and aggregates, belief's world model, contagion rounds, and settings beyond those
 listed.
+
+## What 3.0.0 changes from 2.1.0's bits: class F (1) (measured at M11, 2026-12-11)
+
+The f32 tier keeps 2.1.0's types and operation order, and the gate holds it to the reference bit for bit, within each
+row's tolerance class (plan §6). 2.1.0 is not the reference: on x86_64 Linux its transcendentals are glibc's, which
+are not correctly rounded. Class F (1) measures that gap. `scripts/oracle/libm_model.py --report .` reruns gen.py's
+models with glibc's functions in place of the correctly rounded ones, as 2.1.0's release build lowers each call
+(module docstring), on every class-C row's inputs, and compares each result with the reference by the parity
+harness's rule. Nothing of 2.1.0 is run (ADR 008). Measured, never gated (plan §6.1). Host: glibc 2.44, its FMA
+variant, with the SSE2 variant measured in a child run.
+
+**2.1.0's calls** (the 5,907 class-C rows that model a call 2.1.0 makes):
+
+| glibc | Rust | Rows | Misrounded (FMA / SSE2) | Max ulp | Flips |
+|---|---|---:|---:|---:|---:|
+| `expf` | `f32::exp` | 733 | 1 / 1 | 1 | 0 |
+| `logf`, and the two folded constants | `f32::ln` | 649 | 0 / 0 | 0 | 0 |
+| `powf` | `f32::powf` | 970 | 1 / 1 | 1 | 0 |
+| `exp` | `f64::exp` | 733 | 0 / 0 | 0 | 0 |
+| `log` | `f64::ln` | 647 | 0 / 0 | 0 | 0 |
+| `exp2` | the decay's `2.0f64.powf` | 419 | 0 / 0 | 0 | 0 |
+| `sin` | `f64::sin` | 878 | 4 / 4 | 1 | 0 |
+| `cos` | `f64::cos` | 878 | 3 / 2 | 1 | 0 |
+| **all** | | **5,907** | **9 / 8** | **1** | **0** |
+
+A further 62 rows differ only in a NaN's payload, which Rust leaves unspecified and the harness matches. The two
+variants disagree on one row (`cos(7.616945862216596)`, where SSE2 is right). A debug build of 2.1.0 calls `pow` for
+the decay and `logf` for the two constants, and gives the same bits on all 421 of those rows.
+
+**Downstream, in the modules.** Each module's model rerun with glibc's functions: 24,276 class-C rows, 7 of them
+differing by 1 ulp (actr's activation levels, 2; affective's snapshot granularity, energy's performance, physiology's
+pain intensity, 1 each; physiology's stress from a joint violation, 2), none by a flip. The exact lowerings (`ceil`,
+`round`, `rem_euclid`'s `fmod`) give the reference's bits on all 1,862 of their rows.
+
+**The midpoints.** At probe P2's 18 binary32 midpoint arguments, the hardest to round, glibc's `logf` and `powf` are
+right on 8; plain narrowing of a correctly rounded binary64 is right on 9. These rows are reported apart: they are
+chosen to be hard, so they are no measure of how often a session meets an error.
+
+**Not measured.** The bridges whose transcendentals were the libm crate 0.2.16's in 2.1.0, not glibc's (psychology,
+1,061 rows; sociology, 500; ADR 010, Context); the class-T trajectories (3,274 rows of math.tsv, and every module's),
+where a 1-ulp difference at one step can grow over a session as P6 measures for the f32 tier itself; and targets
+other than x86_64 Linux, where 2.1.0's libm was another one.
+
+**What it means for a 2.x user.** Where 3.0.0's result differs from 2.1.0's, the difference is one unit in the last
+place of a transcendental's result: on 9 of the 5,907 direct calls (about 1 in 650) and 7 of the 24,276 module results
+modelled (about 1 in 3,500), and 3.0.0's is the correctly rounded one. It is the same on every target, where 2.1.0's
+depended on the host's libm and, on one row in 5,907, on the CPU.
+No modelled row flips: no NaN, infinity or sign of zero appears or disappears. A threshold that a 1-ulp difference
+crosses, or a long session that carries one forward, can still differ; the rows do not measure how often.
