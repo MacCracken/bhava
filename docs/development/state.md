@@ -74,8 +74,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 1: the f64 twins (40 modules; compat, physiology deferred) | done 2026-12-12 |
 | M12 part 2: the f64 bundles, jantu 2.1.0, the last two twins | done 2026-12-12 |
 | M12 part 3a: the harness split, the f64 harness, the f64 rows of types and curves | done 2026-12-12 |
-| M12 part 3b: gen.py's tier switch; the f64 rows of traits and mood | done 2026-12-12, uncommitted at this writing |
-| M12 part 3c–3h: the other modules' f64 rows; part 4: class F (2), 3.1.0 | — |
+| M12 part 3b: gen.py's tier switch; the f64 rows of traits and mood | done 2026-12-12 |
+| M12 part 3c: the f64 rows of every core tier module (M4–M8) | done 2026-12-12, uncommitted at this writing |
+| M12 part 3d: the bridges' f64 rows and harness; part 4: class F (2), 3.1.0 | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1022,11 +1023,15 @@ the f32 driver; the f64 driver `tests/f64/parity.tcyr` is generated. gen.py's `M
 taking the tier: 3b traits; 3c mood; 3d archetype, spirit, presets, sentiment, monitor, ai; 3e M5's modules; 3f M6's;
 3g belief, intuition, aesthetic, zodiac; 3h the bridges (with their harness split). Then part 4: class F (2) and 3.1.0.
 
-**M12 part 3b is done (2026-12-12, uncommitted at this writing):** gen.py's `TIER` (binary32 by default; `at_tier(T64)`
+**M12 part 3b is done (2026-12-12):** gen.py's `TIER` (binary32 by default; `at_tier(T64)`
 while a module's f64 rows are built) and the traits and mood builders converted: 47,041 f64 rows at 0 ulp, every f32
 golden file unchanged. Converting a builder: `T32` → `TIER` (an f64 island keeps `T64`), JSON numbers read and written
 at `TIER.width`, `total_cmp` keys by `total_key(TIER, x)`, epsilon `TIER.eps`, literals `lit32` (now `TIER.lit`); a
 dispatcher's direct `g` test through `_par_kind_g`. Next: 3c archetype, spirit, presets, sentiment, monitor, ai.
+
+**M12 part 3c is done (2026-12-12, uncommitted at this writing):** every core tier module's builder reads `TIER`; the
+f64 harness replays 35 modules, 120,298 rows at 0 ulp; every f32 golden file and the class F (1) report unchanged. Next:
+part 3d, the seven bridges (their builders, and `tests/parity_bridges.tcyr` split as the core harness was); then part 4.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

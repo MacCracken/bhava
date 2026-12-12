@@ -4418,7 +4418,7 @@ def archetype_rows():
     `apply`, JSON, list and lookup; CrewMember's JSON; and every prompt. A content's tokens are its five layers, `s:`
     or, for None, `n:`; a rules' its limits (`i:`, the usize's i64 word, or `n:`), then its required layers (`i:`); a
     validation error's its variant `E:`, then its Display text."""
-    m = g.Module("archetype")
+    m = tier_module("archetype")
     rng = Rng(SEED + 2100)
     cosmic, layers = enum_variants("archetype", "CosmicArchetype"), enum_variants("archetype", "IdentityLayer")
     if layers != LAYERS:
@@ -4595,7 +4595,7 @@ def spirit_prompt(sp):
             out += head
             for n, d, x, a in items:
                 if a:
-                    s = "NaN" if x != x else text_ref.fixed(float(x), 1, 32)
+                    s = "NaN" if x != x else text_ref.fixed(float(x), 1, TIER.width)
                     out += f"- **{n}** ({label}: {s}): {d}\n"
             out += "\n"
     return out
@@ -4603,7 +4603,7 @@ def spirit_prompt(sp):
 
 def spirit_item_json(it, fields):
     n, d, x, a = it
-    vals = [json_ref.serde_string(n), json_ref.serde_string(d), json_ref.f32_text(T32.bits(x)), "true" if a else "false"]
+    vals = [json_ref.serde_string(n), json_ref.serde_string(d), TIER.json_text(x), "true" if a else "false"]
     return "{" + ",".join(f'"{k}":{v}' for k, v in zip(fields, vals)) + "}"
 
 
@@ -4620,7 +4620,7 @@ def json_spirit_item(v, fields):
         raise JsonRefused("a field of another type")
     if not (isinstance(x, tuple) and x[0] == "num"):
         raise JsonRefused("a strength that is no number")
-    return n, d, g.from_bits32(nearest_bits(x[1], 32)), a
+    return n, d, TIER.from_bits(nearest_bits(x[1], TIER.width)), a
 
 
 def spirit_rows():
@@ -4629,11 +4629,11 @@ def spirit_rows():
     inactive elements, and the JSON both ways of the three element types and of Spirit. An element's tokens: its text,
     its description (`s:`, ill-formed ones read lossily), its strength `g:` and its flag `i:`; a spirit's: its three
     counts `i:`, then its elements."""
-    m = g.Module("spirit")
+    m = tier_module("spirit")
     rng = Rng(SEED + 2200)
-    R = T32.rnd
+    R = TIER.rnd
     texts = [b"coding", b"", "Zoë".encode(), b"a\xffb", b"open source", b"line\nbreak", b'q"uote', b"tech debt"]
-    xs = list(T32.specials()) + [R(x) for x in (0.9, 0.8, 0.6, 0.05, 0.15, 0.25, 0.35, 0.45, 0.95, 5.0, -1.0, 0.0499)]
+    xs = list(TIER.specials()) + [R(x) for x in (0.9, 0.8, 0.6, 0.05, 0.15, 0.25, 0.35, 0.45, 0.95, 5.0, -1.0, 0.0499)]
 
     def low(b):
         return text_ref.from_utf8_lossy(b)
@@ -4642,10 +4642,10 @@ def spirit_rows():
         return (texts[n % len(texts)], texts[(n * 3 + 1) % len(texts)], xs[(n * 5) % len(xs)], rng.unit() < 0.7)
 
     def raw(it):
-        return [g.sb(it[0]), g.sb(it[1]), T32.tok(it[2]), g.i(int(it[3]))]
+        return [g.sb(it[0]), g.sb(it[1]), TIER.tok(it[2]), g.i(int(it[3]))]
 
     def got(it):
-        return [g.s(it[0]), g.s(it[1]), T32.tok(it[2]), g.b(it[3])]
+        return [g.s(it[0]), g.s(it[1]), TIER.tok(it[2]), g.b(it[3])]
 
     def lossy(it):
         return low(it[0]), low(it[1]), it[2], it[3]
@@ -4723,7 +4723,7 @@ def presets_rows():
     """tests/golden/presets.tsv, class A: `list_presets`; `get_preset` of each id (its id, name and summary, its
     profile's name, description and 15 levels, its identity's five layers) and of names that are none (n:); each
     preset's personality prompt and identity prompt, every byte."""
-    m = g.Module("presets")
+    m = tier_module("presets")
     kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
     behs = {(k, lv): t for k, lv, t in rs.trait_descriptions()["trait_behavior"]}
     ps = preset_defs()
@@ -4773,7 +4773,7 @@ def sent_add(es, e, x):
     clamped."""
     for it in es:
         if it[0] == e:
-            it[1] = rclamp(T32.rnd(it[1] + x), -1.0, 1.0)
+            it[1] = rclamp(TIER.rnd(it[1] + x), -1.0, 1.0)
             return
     es.append([e, rclamp(x, -1.0, 1.0)])
 
@@ -4785,7 +4785,7 @@ def sent_fragment(lower, cfg, tab):
     (the list, or a word ending in `n't` or `n’t`) opens it for NEGATION_WINDOW tokens; an intensity modifier waits for
     the next content word; any other word scores by the modifier and the negation's sign in each lexicon that holds it.
     cfg: the five extra lists, lowercased. (valence, confidence, [[emotion, intensity]], [matched word])."""
-    R = T32.rnd
+    R = TIER.rnd
     count, pos, neg = 0, 0.0, 0.0
     matched, es = [], []
     negated, budget, mod = False, 0, 1.0
@@ -4880,7 +4880,7 @@ def sent_document(text, cfg, tab):
     aggregate's valence, confidence and emotions the means over them, each emotion's sum unclamped until then, its
     keywords all of theirs; with no sentence, the aggregate is the whole text's analysis. (aggregate, [(text,
     result)])."""
-    R = T32.rnd
+    R = TIER.rnd
     low, lc = text_ref.str_to_lowercase(text), sent_lower_cfg(cfg)
     ss = sent_split(low)
     if not ss:
@@ -4919,8 +4919,8 @@ def sent_dominant(es):
 
 def sent_json(r):
     v, c, es, kws = r
-    return ('{"valence":' + json_ref.f32_text(T32.bits(v)) + ',"confidence":' + json_ref.f32_text(T32.bits(c))
-            + ',"emotions":[' + ",".join(f'["{e}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in es)
+    return ('{"valence":' + TIER.json_text(v) + ',"confidence":' + TIER.json_text(c)
+            + ',"emotions":[' + ",".join(f'["{e}",' + TIER.json_text(x) + "]" for e, x in es)
             + '],"matched_keywords":[' + ",".join(json_ref.serde_string(k) for k in kws) + "]}")
 
 
@@ -4941,7 +4941,7 @@ def cfg_json(cfg):
 def json_f32(x):
     if not (isinstance(x, tuple) and x[0] == "num"):
         raise JsonRefused("no number")
-    return g.from_bits32(nearest_bits(x[1], 32))
+    return TIER.from_bits(nearest_bits(x[1], TIER.width))
 
 
 def json_strings(v):
@@ -4980,7 +4980,7 @@ def json_cfg_value(v):
 
 def sent_toks(r):
     v, c, es, kws = r
-    return ([T32.tok(v), T32.tok(c), g.v(len(es))] + [t for e, x in es for t in (g.e("Emotion", e), T32.tok(x))]
+    return ([TIER.tok(v), TIER.tok(c), g.v(len(es))] + [t for e, x in es for t in (g.e("Emotion", e), TIER.tok(x))]
             + [g.v(len(kws))] + [g.s(k) for k in kws])
 
 
@@ -5043,9 +5043,9 @@ def sentiment_rows():
     both ways. A result's tokens: its valence and confidence `g:`, `v:` its emotions (`e:`, `g:`), `v:` its keywords
     `s:`; a document's: its aggregate, then `v:` its sentences, each its text and its result; a config's: for each of
     its five lists its count `i:`, then its words `s:`."""
-    m = g.Module("sentiment")
+    m = tier_module("sentiment")
     rng = Rng(SEED + 2300)
-    R = T32.rnd
+    R = TIER.rnd
     tab = sentiment_tables()
     emos = enum_variants("mood/types", "Emotion")
     texts = sentiment_corpus(rng, tab)
@@ -5075,17 +5075,18 @@ def sentiment_rows():
             m.row("analyze_with_config", "A", [g.sb(b)] + ct(c), sent_toks(r))
             m.row("analyze_sentences_with_config", "A", [g.sb(b)] + ct(c), doc_toks(sent_document(s, c, tab)))
             results.append(r)
-    xs = list(T32.specials()) + [lit32("0.1"), lit32("-0.1"), g.from_bits32(0x3DCCCCCE), g.from_bits32(0x3DCCCCCC),
-                                 g.from_bits32(0xBDCCCCCE), g.from_bits32(0xBDCCCCCC), R(0.3), R(-0.7)]
+    p1 = lit32("0.1")
+    xs = list(TIER.specials()) + [p1, -p1, TIER.next_up(p1), TIER.next_down(p1), -TIER.next_up(p1), -TIER.next_down(p1),
+                                 R(0.3), R(-0.7)]
     for x in xs:
-        m.row("SentimentResult::is_positive", "A", [T32.tok(x)], [g.b(x > lit32("0.1"))])
-        m.row("SentimentResult::is_negative", "A", [T32.tok(x)], [g.b(x < lit32("-0.1"))])
-        m.row("SentimentResult::is_neutral", "A", [T32.tok(x)], [g.b(rabs(T32, x) <= lit32("0.1"))])
+        m.row("SentimentResult::is_positive", "A", [TIER.tok(x)], [g.b(x > lit32("0.1"))])
+        m.row("SentimentResult::is_negative", "A", [TIER.tok(x)], [g.b(x < lit32("-0.1"))])
+        m.row("SentimentResult::is_neutral", "A", [TIER.tok(x)], [g.b(rabs(TIER, x) <= lit32("0.1"))])
     for n in range(120):
         es = [[emos[rng.int(0, 5)], xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.5 else R(rng.uniform(-1, 1))]
               for _ in range(n % 7)]
         dom = sent_dominant(es)
-        m.row("SentimentResult::dominant_emotion", "A", [t for e, x in es for t in (g.i(emos.index(e)), T32.tok(x))],
+        m.row("SentimentResult::dominant_emotion", "A", [t for e, x in es for t in (g.i(emos.index(e)), TIER.tok(x))],
               [g.NONE if dom is None else g.e("Emotion", dom)])
     rj = []
     for r in results[:70] + results[200:260]:
@@ -5197,8 +5198,8 @@ def mon_average(vals):
         return 0.0
     s = -0.0
     for v in vals:
-        s = T32.rnd(s + v)
-    return T32.rnd(s / T32.rnd(float(len(vals))))
+        s = TIER.rnd(s + v)
+    return TIER.rnd(s / TIER.rnd(float(len(vals))))
 
 
 def mon_summary(vals):
@@ -5213,7 +5214,7 @@ def mon_apply_at(st, es, scale, now, emos):
     s = rclamp_or(scale, 0.0, 1.0, 0.0)
     for e, x in es:
         if x == x and not math.isinf(x):
-            st = es_stimulate_at(st, emos.index(e), T32.rnd(x * s), now)
+            st = es_stimulate_at(st, emos.index(e), TIER.rnd(x * s), now)
     return st
 
 
@@ -5222,7 +5223,7 @@ SUM_FIELDS = ["sentence_count", "positive_count", "negative_count", "neutral_cou
 
 def summary_json(s):
     return "{" + ",".join(f'"{f}":{n}' for f, n in zip(SUM_FIELDS, s[:4])) + ',"average_valence":' \
-        + json_ref.f32_text(T32.bits(s[4])) + "}"
+        + TIER.json_text(s[4]) + "}"
 
 
 def json_usize(x):
@@ -5232,7 +5233,7 @@ def json_usize(x):
 
 
 def monitor_json(buf, scale, results, cfg):
-    return ('{"buffer":' + json_ref.serde_string(buf) + ',"scale":' + json_ref.f32_text(T32.bits(scale)) + ',"results":['
+    return ('{"buffer":' + json_ref.serde_string(buf) + ',"scale":' + TIER.json_text(scale) + ',"results":['
             + ",".join(sent_json(r) for r in results) + '],"config":' + cfg_json(cfg) + "}")
 
 
@@ -5245,11 +5246,11 @@ def json_monitor_value(v, emos):
 
 def st_toks(st):
     """A state's first 15 tokens (_par_es_in)."""
-    return [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]), g.i(st[3][1])]
+    return [TIER.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]), g.i(st[3][1])]
 
 
 def st_out(st):
-    return [T32.tok(x) for x in st[0]] + [g.i(st[3][0]), g.i(st[3][1])]
+    return [TIER.tok(x) for x in st[0]] + [g.i(st[3][0]), g.i(st[3][1])]
 
 
 def feed_states(rng):
@@ -5269,16 +5270,16 @@ def monitor_rows():
     own time, gives the state after each; `flood`, one chunk fed many times, gives the results, what is pending and the
     average. Class A: `new`'s scale, `apply_to_mood_at` over scales and intensities of every kind (a document can hold
     any), the summary over valences of every kind, and the JSON both ways of the monitor and of MonitorSummary."""
-    m = g.Module("monitor")
+    m = tier_module("monitor")
     rng = Rng(SEED + 2400)
-    R = T32.rnd
+    R = TIER.rnd
     tab = sentiment_tables()
     emos = enum_variants("mood/types", "Emotion")
     none = [[] for _ in CFG_FIELDS]
     cfgs = [none, none, [["rad", "Groovy"], ["janky"], ["vetted"], [], ["ΣΟΦΟΣ"]]]
-    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2, 0.999)]
+    xs = list(TIER.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2, 0.999)]
     for x in xs:
-        m.row("SentimentMonitor::new", "A", [T32.tok(x)], [T32.tok(rclamp_or(x, 0.0, 1.0, 0.0))])
+        m.row("SentimentMonitor::new", "A", [TIER.tok(x)], [TIER.tok(rclamp_or(x, 0.0, 1.0, 0.0))])
     whole = ("I love this! Really? The bugs are terrible... ok. Not a good idea!? Wonderful work. trailing without end",
              "I really love this project! But the bugs are terrible.", "This is great! 日本語。 İstanbul is bad? ΣΑΣ. ",
              "No. Not good! groovy rad... janky.", "...", "", " 　 ", "Great work! Terrible result.",
@@ -5316,8 +5317,8 @@ def monitor_rows():
                 new = mon.feed(b) if op == 0 else mon.flush()
             out += [g.v(len(new))] + [t for r in new for t in sent_toks(r)]
         s = mon_summary([r[0] for r in mon.results])
-        out += [g.s(text_ref.from_utf8_lossy(mon.buffer))] + [g.i(x) for x in s[:4]] + [T32.tok(s[4])]
-        ins = [T32.tok(scale)] + cfg_toks(cfg) + [t for op, b in ops for t in [g.i(op)] + ([g.sb(b)] if op == 0 else [])]
+        out += [g.s(text_ref.from_utf8_lossy(mon.buffer))] + [g.i(x) for x in s[:4]] + [TIER.tok(s[4])]
+        ins = [TIER.tok(scale)] + cfg_toks(cfg) + [t for op, b in ops for t in [g.i(op)] + ([g.sb(b)] if op == 0 else [])]
         m.row("SentimentMonitor::stream", "T", ins, out)
         full.append(mon)
     for unit, times in ((b"great ", 30000), (b"x", 65537), (b"bad word", 8192), (b" ", 70000), (b"trust. not", 400)):
@@ -5327,7 +5328,7 @@ def monitor_rows():
             made += len(mon.feed(unit))
             big = max(big, len(mon.buffer))
         m.row("SentimentMonitor::flood", "T", [g.sb(unit), g.i(times)],
-              [g.i(made), g.i(len(mon.buffer)), g.i(big), T32.tok(mon_average([r[0] for r in mon.results]))])
+              [g.i(made), g.i(len(mon.buffer)), g.i(big), TIER.tok(mon_average([r[0] for r in mon.results]))])
     sts = feed_states(rng)
     for n, st in enumerate(sts):
         scale = xs[n % len(xs)] if n % 3 == 0 else R(0.5)
@@ -5341,25 +5342,25 @@ def monitor_rows():
                 cur = mon_apply_at(cur, r[2], mon.scale, now, emos)
             ins += [g.sb(c), g.i(now[0]), g.i(now[1])]
             out += st_out(cur)
-        m.row("SentimentMonitor::feed_and_apply_at", "T", st_toks(st) + [T32.tok(scale)] + ins, out)
+        m.row("SentimentMonitor::feed_and_apply_at", "T", st_toks(st) + [TIER.tok(scale)] + ins, out)
     for n in range(160):
         st = sts[n % len(sts)]
         es = [[emos[rng.int(0, 5)], xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.5 else R(rng.uniform(-1, 1))]
               for _ in range(n % 6)]
         scale = xs[(n * 3) % len(xs)]
         now = (st[3][0] + rng.int(0, 1000), rng.int(0, 999_999_999))
-        m.row("SentimentMonitor::apply_to_mood_at", "A", st_toks(st) + [T32.tok(scale), g.i(now[0]), g.i(now[1])]
+        m.row("SentimentMonitor::apply_to_mood_at", "A", st_toks(st) + [TIER.tok(scale), g.i(now[0]), g.i(now[1])]
               + sent_toks((0.0, 0.0, es, [])), st_out(mon_apply_at(st, es, scale, now, emos)))
     for n in range(80):
         vals = [xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.4 else R(rng.uniform(-1, 1)) for _ in range(n % 9)]
         s = mon_summary(vals)
-        m.row("SentimentMonitor::summary", "A", [T32.tok(v) for v in vals], [g.i(x) for x in s[:4]] + [T32.tok(s[4])])
+        m.row("SentimentMonitor::summary", "A", [TIER.tok(v) for v in vals], [g.i(x) for x in s[:4]] + [TIER.tok(s[4])])
     docs = []
     for mon in full[::4] + full[-12:]:
         d = monitor_json(text_ref.from_utf8_lossy(mon.buffer), mon.scale, mon.results, mon.cfg)
         if len(d.encode()) <= 4096:
             docs.append(d)
-            m.row("SentimentMonitor::to_json", "A", [g.s(text_ref.from_utf8_lossy(mon.buffer)), T32.tok(mon.scale)]
+            m.row("SentimentMonitor::to_json", "A", [g.s(text_ref.from_utf8_lossy(mon.buffer)), TIER.tok(mon.scale)]
                   + cfg_toks(mon.cfg) + [g.i(len(mon.results))] + [t for r in mon.results for t in sent_toks(r)], [g.s(d)])
     e0 = '{"valence":0.5,"confidence":0.25,"emotions":[["Joy",0.5]],"matched_keywords":["good"]}'
     m0 = '{"buffer":"a b","scale":5.0,"results":[' + e0 + '],"config":{"extra_trust":["T"]}}'
@@ -5376,18 +5377,18 @@ def monitor_rows():
         m.row(fn, "A", [g.s(d)], out)
     for d in docs:
         read("SentimentMonitor::from_json", d, lambda v: json_monitor_value(v, emos),
-             lambda x: [g.s(x[0]), T32.tok(x[1])] + cfg_toks(x[3]) + [g.v(len(x[2]))]
+             lambda x: [g.s(x[0]), TIER.tok(x[1])] + cfg_toks(x[3]) + [g.v(len(x[2]))]
              + [t for r in x[2] for t in sent_toks(r)])
     sums = [(3, 1, 1, 1, R(0.25)), (0, 0, 0, 0, 0.0), (U64 - 1, 1 << 63, 5, 0, R(-0.3)), (1, 2, 3, 4, NAN)]
     for s in sums:
-        m.row("MonitorSummary::to_json", "A", [g.i(word(x)) for x in s[:4]] + [T32.tok(s[4])], [g.s(summary_json(s))])
+        m.row("MonitorSummary::to_json", "A", [g.i(word(x)) for x in s[:4]] + [TIER.tok(s[4])], [g.s(summary_json(s))])
     s0 = summary_json(sums[0])
     for d in [summary_json(s) for s in sums[:3]] + [
             s0.replace("3", "-1", 1), s0.replace("3", "3.0", 1), s0.replace("3", "18446744073709551616", 1),
             s0.replace("0.25", "null"), s0.replace('"negative_count":1,', ""), "[1,2,3,4,0.5]", "[1,2,3,4]", "{}", "null"]:
         read("MonitorSummary::from_json", d, lambda v: [f(x) for f, x in zip([json_usize] * 4 + [json_f32],
                                                                              json_struct_value(v, SUM_FIELDS))],
-             lambda x: [g.i(word(y)) for y in x[:4]] + [T32.tok(x[4])])
+             lambda x: [g.i(word(y)) for y in x[:4]] + [TIER.tok(x[4])])
     return m
 
 
@@ -5416,7 +5417,7 @@ def meta_json(x):
     return ('{"name":' + json_ref.serde_string(n) + ',"description":' + json_opt(d, json_ref.serde_string)
             + ',"active_traits":[' + ",".join(f"[{json_ref.serde_string(a)},{json_ref.serde_string(b)}]" for a, b in ts)
             + '],"mood_state":' + json_opt(ms, json_ref.serde_string) + ',"group_averages":['
-            + ",".join(f"[{json_ref.serde_string(a)}," + json_ref.f32_text(T32.bits(v)) + "]" for a, v in gs) + "]}")
+            + ",".join(f"[{json_ref.serde_string(a)}," + TIER.json_text(v) + "]" for a, v in gs) + "]}")
 
 
 def json_meta_value(v):
@@ -5435,7 +5436,7 @@ def meta_toks(x):
     n, d, ts, ms, gs = x
     o = [g.NONE if d is None else g.s(d)]
     return ([g.s(n)] + o + [g.v(len(ts))] + [t for a, b in ts for t in (g.s(a), g.s(b))]
-            + [g.NONE if ms is None else g.s(ms), g.v(len(gs))] + [t for a, v in gs for t in (g.s(a), T32.tok(v))])
+            + [g.NONE if ms is None else g.s(ms), g.v(len(gs))] + [t for a, v in gs for t in (g.s(a), TIER.tok(v))])
 
 
 def ai_rows():
@@ -5444,9 +5445,9 @@ def ai_rows():
     `feedback_from_outcome` at a given time; `build_personality_metadata` and its JSON both ways. A profile's tokens:
     its name `s:`, its 15 levels `i:`; a state's: _par_es_in's 15; a mood that may be absent: its six dimensions, or
     one `n:`."""
-    m = g.Module("ai")
+    m = tier_module("ai")
     rng = Rng(SEED + 2500)
-    R = T32.rnd
+    R = TIER.rnd
     tab = sentiment_tables()
     emos = enum_variants("mood/types", "Emotion")
     kinds, lvs = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
@@ -5498,10 +5499,10 @@ def ai_rows():
         if len(out.encode()) > 4096:
             raise SystemExit("gen: a system prompt row outgrows the harness's buffer")
         m.row("compose_system_prompt", "A", [g.s("p")] + [g.i(x) for x in lv] + [g.NONE if x is None else g.sb(x) for x in c]
-              + [g.NONE if sp is None else g.sb(sp)] + ([g.NONE] if mv is None else [T32.tok(x) for x in mv]), [g.s(out)])
+              + [g.NONE if sp is None else g.sb(sp)] + ([g.NONE] if mv is None else [TIER.tok(x) for x in mv]), [g.s(out)])
     sts = feed_states(rng)
     texts = [x for x in sentiment_corpus(Rng(SEED + 2501), tab)[:90]]
-    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2)]
+    xs = list(TIER.specials()) + [R(x) for x in (0.5, 0.3, 5.0, -0.2)]
     for n, b in enumerate(texts):
         st = sts[n % len(sts)]
         scale = xs[n % len(xs)] if n % 2 else R(1.0)
@@ -5510,7 +5511,7 @@ def ai_rows():
         s, cur = rclamp_or(scale, 0.0, 1.0, 0.0), st
         for e, x in r[2]:
             cur = es_stimulate_at(cur, emos.index(e), R(x * s), now)
-        m.row("apply_sentiment_feedback_at", "A", st_toks(st) + [T32.tok(scale), g.i(now[0]), g.i(now[1]), g.sb(b)],
+        m.row("apply_sentiment_feedback_at", "A", st_toks(st) + [TIER.tok(scale), g.i(now[0]), g.i(now[1]), g.sb(b)],
               sent_toks(r) + st_out(cur))
     for n, st in enumerate(sts):
         for i, v in enumerate(outcomes):
@@ -5530,7 +5531,7 @@ def ai_rows():
              None if mv is None else sd[es_classify(mv)], [(gd[gr], profile_group_average(lv, gidx[gr])) for gr in groups])
         metas.append(x)
         ins = [g.sb(nm)] + [g.i(v) for v in lv] + [g.NONE if de is None else g.sb(de)]
-        ins += [g.NONE] if mv is None else [T32.tok(y) for y in mv]
+        ins += [g.NONE] if mv is None else [TIER.tok(y) for y in mv]
         m.row("build_personality_metadata", "A", ins, meta_toks(x))
         m.row("PersonalityMetadata::to_json", "A", ins, [g.s(meta_json(x))])
     j0 = ('{"name":"n","description":"d","active_traits":[["humor","high"]],"mood_state":"calm",'
@@ -5584,7 +5585,7 @@ def rel_new(src, tgt):
 def rel_interact(r, da, dt):
     """`interact(da, dt)` (relationship.rs:78): each finite delta added and the sum clamped, a NaN sum the middle; the
     count saturates at u32::MAX."""
-    R = T32.rnd
+    R = TIER.rnd
     r = list(r)
     if math.isfinite(da):
         r[3] = rclamp_or(R(r[3] + da), -1.0, 1.0, 0.0)
@@ -5596,7 +5597,7 @@ def rel_interact(r, da, dt):
 
 def rel_decay(r):
     """`decay()` (relationship.rs:90): the rate clamped, a NaN 0.0; nothing at 0.0; else each `x += (rest - x) * r`."""
-    R = T32.rnd
+    R = TIER.rnd
     k = rclamp_or(r[6], 0.0, 1.0, 0.0)
     if k <= 0.0:
         return r
@@ -5613,7 +5614,7 @@ def graph_find(rs_, s, t):
 
 def graph_mean(rs_, s, f, none):
     """`average_affinity` / `average_trust` (relationship.rs:224, :239): the sum from 0.0 in order over the count."""
-    R = T32.rnd
+    R = TIER.rnd
     total, n = 0.0, 0
     for r in rs_:
         if r[0] == s:
@@ -5623,7 +5624,7 @@ def graph_mean(rs_, s, f, none):
 
 def graph_pair(rs_, a, b):
     """(`reciprocity(a, b)`, `trust_asymmetry(a, b)`) (relationship.rs:280, :312), each None with a side missing."""
-    R = T32.rnd
+    R = TIER.rnd
     i, j = graph_find(rs_, a, b), graph_find(rs_, b, a)
     if i is None or j is None:
         return None, None
@@ -5633,7 +5634,7 @@ def graph_pair(rs_, a, b):
 
 
 def rel_json(r, types):
-    f = [json_ref.f32_text(T32.bits(x)) for x in (r[3], r[4], r[6])]
+    f = [TIER.json_text(x) for x in (r[3], r[4], r[6])]
     return ('{"source":' + json_ref.serde_string(r[0]) + ',"target":' + json_ref.serde_string(r[1]) + ',"rel_type":"'
             + types[r[2]] + f'","affinity":{f[0]},"trust":{f[1]},"interaction_count":{r[5]},"decay_rate":{f[2]}}}')
 
@@ -5660,7 +5661,7 @@ def json_graph_value(v, types):
 
 
 def rel_toks(r):
-    return [g.s(r[0]), g.s(r[1]), g.i(r[2]), T32.tok(r[3]), T32.tok(r[4]), g.i(r[5]), T32.tok(r[6])]
+    return [g.s(r[0]), g.s(r[1]), g.i(r[2]), TIER.tok(r[3]), TIER.tok(r[4]), g.i(r[5]), TIER.tok(r[6])]
 
 
 def edge32(*lits):
@@ -5668,7 +5669,7 @@ def edge32(*lits):
     out = []
     for s in lits:
         x = lit32(s)
-        out += [x, T32.next_up(x), T32.next_down(x), -x, T32.next_up(-x), T32.next_down(-x)]
+        out += [x, TIER.next_up(x), TIER.next_down(x), -x, TIER.next_up(-x), TIER.next_down(-x)]
     return out
 
 
@@ -5679,9 +5680,9 @@ def relationship_rows():
     (`i:0` record_interaction, `i:1` upsert, `i:2` remove, `i:3` decay_all, `i:4` a graph read from a document, which can
     hold one pair twice), gives each remove's answer and then the graph. Class B: `queries`, every reader of a graph read
     from a document, for a pair of names. Class A: the type, `new`, the signs and the JSON both ways."""
-    m = g.Module("relationship")
+    m = tier_module("relationship")
     rng = Rng(SEED + 2600)
-    R = T32.rnd
+    R = TIER.rnd
     types = transcribed_variants("relationship", "RelationshipType", RELATIONSHIP_TYPES)
     disp = lower_display(types, TradePartner="trade_partner")
     for i, v in enumerate(types):
@@ -5701,7 +5702,7 @@ def relationship_rows():
         for b in names[:5] + names[6:7]:
             m.row("Relationship::new", "A", [g.sb(a), g.sb(b)], rel_toks(rel_new(lossy(a), lossy(b))))
 
-    sp = list(T32.specials())
+    sp = list(TIER.specials())
     xs = sp + edge32("0.1", "0.5", "1.0", "0.01") + [R(x) for x in (0.3, -0.3, 5.0, -5.0)]
 
     def some(lo, hi):
@@ -5711,21 +5712,21 @@ def relationship_rows():
         r = rel_new("a", "b")
         r[3], r[4] = (some(-1, 1), some(0, 1)) if wild else (R(rng.uniform(-1, 1)), R(rng.uniform(0, 1)))
         r[5] = [0, 7, U32_MAX - 2, U32_MAX][rng.int(0, 3)]
-        ins, out = [T32.tok(r[3]), T32.tok(r[4]), g.i(r[5])], []
+        ins, out = [TIER.tok(r[3]), TIER.tok(r[4]), g.i(r[5])], []
         for _ in range(rng.int(1, 12)):
             da, dt = some(-0.5, 0.5), some(-0.3, 0.3)
             r = rel_interact(r, da, dt)
-            ins += [T32.tok(da), T32.tok(dt)]
-            out += [T32.tok(r[3]), T32.tok(r[4]), g.i(r[5])]
+            ins += [TIER.tok(da), TIER.tok(dt)]
+            out += [TIER.tok(r[3]), TIER.tok(r[4]), g.i(r[5])]
         m.row("Relationship::interact", "T", ins, out)
     rates = xs + [R(rng.uniform(0, 1)) for _ in range(60)]
     for n, rate in enumerate(rates):
         r = rel_new("a", "b")
         r[3], r[4], r[6] = (some(-1, 1), some(0, 1), rate) if n % 2 else (lit32("0.8"), lit32("0.9"), rate)
-        ins, out = [T32.tok(r[3]), T32.tok(r[4]), T32.tok(rate), g.i(16)], []
+        ins, out = [TIER.tok(r[3]), TIER.tok(r[4]), TIER.tok(rate), g.i(16)], []
         for _ in range(16):
             r = rel_decay(r)
-            out += [T32.tok(r[3]), T32.tok(r[4])]
+            out += [TIER.tok(r[3]), TIER.tok(r[4])]
         m.row("Relationship::decay", "T", ins, out)
     for a, b, rate, ticks in (("0.8", "0.9", "0.01", 12_000), ("-1.0", "0.0", "0.01", 12_000), ("1.0", "1.0", "0.001", 12_000),
                               ("0.5", "0.1", "0.3", 600), ("0.8", "0.9", "1.0", 3)):
@@ -5734,14 +5735,14 @@ def relationship_rows():
         start, last = list(r), 0
         for k in range(ticks):
             q = rel_decay(r)
-            if (T32.bits(q[3]), T32.bits(q[4])) != (T32.bits(r[3]), T32.bits(r[4])):
+            if (TIER.bits(q[3]), TIER.bits(q[4])) != (TIER.bits(r[3]), TIER.bits(r[4])):
                 last = k + 1
             r = q
-        m.row("Relationship::decay_session", "T", [T32.tok(start[3]), T32.tok(start[4]), T32.tok(start[6]), g.i(ticks)],
-              [T32.tok(r[3]), T32.tok(r[4]), g.i(last)], "P6-11's session on the library")
+        m.row("Relationship::decay_session", "T", [TIER.tok(start[3]), TIER.tok(start[4]), TIER.tok(start[6]), g.i(ticks)],
+              [TIER.tok(r[3]), TIER.tok(r[4]), g.i(last)], "P6-11's session on the library")
     for x in xs:
-        m.row("Relationship::is_positive", "A", [T32.tok(x)], [g.b(x > lit32("0.1"))])
-        m.row("Relationship::is_negative", "A", [T32.tok(x)], [g.b(x < lit32("-0.1"))])
+        m.row("Relationship::is_positive", "A", [TIER.tok(x)], [g.b(x > lit32("0.1"))])
+        m.row("Relationship::is_negative", "A", [TIER.tok(x)], [g.b(x < lit32("-0.1"))])
 
     def draw(s, t, wild):
         r = rel_new(s, t)
@@ -5768,7 +5769,7 @@ def relationship_rows():
             k = graph_find(rs_, a, b)
             if u < 0.5:
                 da, dt = some(-0.5, 0.5), some(-0.3, 0.3)
-                ins += [g.i(0), g.sb(s), g.sb(t), T32.tok(da), T32.tok(dt)]
+                ins += [g.i(0), g.sb(s), g.sb(t), TIER.tok(da), TIER.tok(dt)]
                 if k is None:
                     rs_.append(rel_interact(rel_new(a, b), da, dt))
                 else:
@@ -5795,7 +5796,7 @@ def relationship_rows():
         graphs.append(rs_)
 
     def opt(x):
-        return g.NONE if x is None else T32.tok(x)
+        return g.NONE if x is None else TIER.tok(x)
     docs = [graph_json(document(n % 13, n % 2 == 0), types) for n in range(80)]
     docs.append('{"relationships":[' + ",".join(
         f'{{"source":"{s}","target":"{t}","rel_type":"Ally","affinity":{a},"trust":{b},"interaction_count":1,"decay_rate":0}}'
@@ -5817,8 +5818,8 @@ def relationship_rows():
             for lst in (mine, ally, foe):
                 out += [g.v(len(lst))] + [g.i(x) for x in lst]
             back = sum(graph_find(rs_, rs_[x][1], a) is not None for x in mine)
-            out += [T32.tok(graph_mean(rs_, a, 3, 0.0)), T32.tok(graph_mean(rs_, a, 4, 0.5)),
-                    T32.tok(R(R(float(back)) / R(float(len(mine)))) if mine else 0.0)]
+            out += [TIER.tok(graph_mean(rs_, a, 3, 0.0)), TIER.tok(graph_mean(rs_, a, 4, 0.5)),
+                    TIER.tok(R(R(float(back)) / R(float(len(mine)))) if mine else 0.0)]
             m.row("RelationshipGraph::queries", "B", [g.s(d), g.sb(s), g.sb(t)], out + [opt(x) for x in graph_pair(rs_, a, b)])
     for rs_ in graphs[::3] + [[]]:
         d = graph_json(rs_, types)
@@ -5867,7 +5868,7 @@ APP_FIELDS = ["event", "desirability", "praiseworthiness", "likelihood", "causal
 def occ_appraise(d, p, l, agent, by_self, affinity):
     """`appraise(&a, affinity)` (appraisal.rs:147): ([(AppraisedEmotion's name, intensity)], the six deltas), each f32
     operation one rounding in the source's order."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     d, p = rclamp_or(d, -1.0, 1.0, 0.0), rclamp_or(p, -1.0, 1.0, 0.0)
     l = rclamp_or(l, 0.0, 1.0, 0.0)
     aff = rclamp_or(0.0 if affinity is None else affinity, -1.0, 1.0, 0.0)
@@ -5929,13 +5930,13 @@ def occ_appraise(d, p, l, agent, by_self, affinity):
 
 
 def app_json(a):
-    f = [json_ref.f32_text(T32.bits(x)) for x in a[1:4]]
+    f = [TIER.json_text(x) for x in a[1:4]]
     return ('{"event":' + json_ref.serde_string(a[0]) + f',"desirability":{f[0]},"praiseworthiness":{f[1]},"likelihood":'
             + f'{f[2]},"causal_agent":' + json_opt(a[4], json_ref.serde_string) + ',"is_self":' + str(a[5]).lower() + "}")
 
 
 def app_result_json(es, dl):
-    return ('{"emotions":[' + ",".join(f'["{e}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in es)
+    return ('{"emotions":[' + ",".join(f'["{e}",' + TIER.json_text(x) + "]" for e, x in es)
             + '],"mood_delta":' + mood_json(dl) + "}")
 
 
@@ -5958,9 +5959,9 @@ def appraisal_rows():
     draws (a public field or a document can hold any value), each side of `is_self`, an agent or none, an affinity or
     `n:`; the emotions as (`i:` AppraisedEmotion, intensity) pairs, then the six deltas. Class A: the enum; the builders,
     each step given or `n:`; `apply_appraisal_at`; the JSON of Appraisal and AppraisalResult both ways."""
-    m = g.Module("appraisal")
+    m = tier_module("appraisal")
     rng = Rng(SEED + 2700)
-    R = T32.rnd
+    R = TIER.rnd
     names = transcribed_variants("appraisal", "AppraisedEmotion", APPRAISED_EMOTIONS)
     disp = lower_display(names)
     for i, v in enumerate(names):
@@ -5976,11 +5977,11 @@ def appraisal_rows():
         m.row("AppraisedEmotion::from_json", "A", [g.sb(d)], out)
 
     def es_toks(es):
-        return [g.v(len(es))] + [t for e, x in es for t in (g.i(names.index(e)), T32.tok(x))]
+        return [g.v(len(es))] + [t for e, x in es for t in (g.i(names.index(e)), TIER.tok(x))]
 
     def a_toks(a):
-        return [g.s(a[0])] + [T32.tok(x) for x in a[1:4]] + [g.NONE if a[4] is None else g.s(a[4]), g.b(a[5])]
-    xs = list(T32.specials()) + edge32("0.1", "0.7", "1.0") + [R(x) for x in (0.0, -0.0, 0.3, 0.8, -0.8, 50.0, -50.0)]
+        return [g.s(a[0])] + [TIER.tok(x) for x in a[1:4]] + [g.NONE if a[4] is None else g.s(a[4]), g.b(a[5])]
+    xs = list(TIER.specials()) + edge32("0.1", "0.7", "1.0") + [R(x) for x in (0.0, -0.0, 0.3, 0.8, -0.8, 50.0, -50.0)]
     texts = [b"got promoted", b"", "é\"\n".encode(), b"\xffx"]
     lossy = text_ref.from_utf8_lossy
     made = []
@@ -5991,7 +5992,7 @@ def appraisal_rows():
         a = [lossy(tx), rclamp(x, -1.0, 1.0), 0.0 if pr is None else rclamp(pr, -1.0, 1.0),
              1.0 if lk is None else rclamp(lk, 0.0, 1.0), None if ag is None else lossy(ag), n % 2 == 1]
         made.append(a)
-        m.row("Appraisal::event", "A", [g.sb(tx), T32.tok(x)] + [g.NONE if y is None else T32.tok(y) for y in (pr, lk)]
+        m.row("Appraisal::event", "A", [g.sb(tx), TIER.tok(x)] + [g.NONE if y is None else TIER.tok(y) for y in (pr, lk)]
               + [g.NONE if ag is None else g.sb(ag), g.i(n % 2)], a_toks(a))
         m.row("Appraisal::to_json", "A", a_toks(a)[:5] + [g.i(n % 2)], [g.s(app_json(a))])
     cases = [(d, p, l) for d in xs for p in (0.0, R(0.8), R(-0.8)) for l in (1.0, R(0.4))]
@@ -6005,10 +6006,10 @@ def appraisal_rows():
         aff = None if n % 5 == 0 else xs[rng.int(0, len(xs) - 1)] if n % 5 == 1 else R(rng.uniform(-1.0, 1.0))
         es, dl = occ_appraise(d, p, l, agent, me, aff)
         results.append((es, dl))
-        m.row("appraise", "B", [T32.tok(d), T32.tok(p), T32.tok(l), g.i(int(agent)), g.i(int(me)),
-                                g.NONE if aff is None else T32.tok(aff)], es_toks(es) + [T32.tok(x) for x in dl])
-    eps = T32.from_bits(0x34000000)
-    tiny = [eps, T32.next_up(eps), T32.next_down(eps), -eps, T32.next_down(-eps)]
+        m.row("appraise", "B", [TIER.tok(d), TIER.tok(p), TIER.tok(l), g.i(int(agent)), g.i(int(me)),
+                                g.NONE if aff is None else TIER.tok(aff)], es_toks(es) + [TIER.tok(x) for x in dl])
+    eps = TIER.eps
+    tiny = [eps, TIER.next_up(eps), TIER.next_down(eps), -eps, TIER.next_down(-eps)]
     sts = feed_states(rng)
     for n in range(240):
         st = sts[n % len(sts)]
@@ -6018,7 +6019,7 @@ def appraisal_rows():
         for e, x in enumerate(dl):
             if abs(x) > eps:
                 cur = es_stimulate_at(cur, e, x, now)
-        m.row("apply_appraisal_at", "A", st_toks(st) + [g.i(now[0]), g.i(now[1])] + [T32.tok(x) for x in dl], st_out(cur))
+        m.row("apply_appraisal_at", "A", st_toks(st) + [g.i(now[0]), g.i(now[1])] + [TIER.tok(x) for x in dl], st_out(cur))
 
     def read(fn, d, f):
         try:
@@ -6039,10 +6040,10 @@ def appraisal_rows():
         r0.replace('"Joy"', '{"Fear":null}'), r0.replace('["Joy",0.5]', '["Joy"]'), r0.replace('["Joy",0.5]', '"Joy"'),
         r0.replace('"trust":-0.2,', ""), "[[],[0,0,0,0,0,0]]", '{"emotions":[]}', "{}", "null"]
     for es, dl in results[::25]:
-        m.row("AppraisalResult::to_json", "A", es_toks(es)[1:] + [T32.tok(x) for x in dl], [g.s(app_result_json(es, dl))])
+        m.row("AppraisalResult::to_json", "A", es_toks(es)[1:] + [TIER.tok(x) for x in dl], [g.s(app_result_json(es, dl))])
     for d in rdocs:
         read("AppraisalResult::from_json", d,
-             lambda v: (lambda x: es_toks(x[0]) + [T32.tok(y) for y in x[1]])(json_app_result_value(v, names)))
+             lambda v: (lambda x: es_toks(x[0]) + [TIER.tok(y) for y in x[1]])(json_app_result_value(v, names)))
     return m
 
 
@@ -6060,7 +6061,7 @@ def stress_tick(s, joy, arousal, frustration):
     """`tick(&mood)` (stress.rs:52): the input `(max(arousal, 0) * 0.4 + max(frustration, 0) * 0.4 + max(-joy, 0) * 0.2)`
     clamped to [0, 1]; past 0.3 the load grows by what is past it times the accumulation rate, else it falls by the
     recovery rate times `1 - input`; then Normalized01::new."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     x = R(R(R(rmax(arousal, 0.0) * L("0.4")) + R(rmax(frustration, 0.0) * L("0.4"))) + R(rmax(-joy, 0.0) * L("0.2")))
     x = rclamp(x, 0.0, 1.0)
     if x > L("0.3"):
@@ -6081,9 +6082,9 @@ def stress_rows():
     its neighbours and every special (the load as Normalized01 holds it, the thresholds as a document can);
     `stress_from_personality` over every pair of levels. Class A: StressLevel, the default, the JSON both ways, the
     documents secureyeoman saves and those JavaScript rewrote (P4) among them."""
-    m = g.Module("stress")
+    m = tier_module("stress")
     rng = Rng(SEED + 2800)
-    R = T32.rnd
+    R = TIER.rnd
     names = enum_variants("stress", "StressLevel")
     disp = display_table("stress", "StressLevel")
     for i, v in enumerate(names):
@@ -6099,16 +6100,16 @@ def stress_rows():
         m.row("StressLevel::from_json", "A", [g.sb(d)], out)
 
     def toks(s):
-        return [T32.tok(x) for x in s]
+        return [TIER.tok(x) for x in s]
     m.row("StressState::default", "A", [], toks(stress_default()))
-    xs = list(T32.specials()) + edge32("0.3", "0.6", "0.9", "1.0")
+    xs = list(TIER.specials()) + edge32("0.3", "0.6", "0.9", "1.0")
 
     def run(s, moods, note=""):
         ins, out = toks(s), []
         for j, a, f in moods:
             s = stress_tick(s, j, a, f)
             ins += toks((j, a, f))
-            out += [T32.tok(s[0]), g.i(stress_level(s))]
+            out += [TIER.tok(s[0]), g.i(stress_level(s))]
         m.row("StressState::tick", "T", ins, out, note)
     p6, v, moods = Rng(SEED + 6 + 9001), [0.0] * 6, []
     for _ in range(1000):
@@ -6125,13 +6126,13 @@ def stress_rows():
         if n % 4 == 3:
             s[rng.int(1, 4)] = xs[rng.int(0, len(xs) - 1)]
         c = R(0.75) if n % 5 == 0 else None
-        run(s, [(0.0, T32.next_down(c) if k % 3 == 1 else T32.next_up(c) if k % 3 == 2 else c, 0.0) if c is not None and k < 6
+        run(s, [(0.0, TIER.next_down(c) if k % 3 == 1 else TIER.next_up(c) if k % 3 == 2 else c, 0.0) if c is not None and k < 6
                 else tuple(xs[rng.int(0, len(xs) - 1)] if n % 7 == 0 and rng.unit() < 0.5 else R(rng.uniform(-1, 1) + n % 2 * 0.4)
                            for _ in range(3)) for k in range(rng.int(1, 30))])
 
     def readers(s):
         eff = rmax(R(1.0 - R(s[0] * lit32("0.7"))), lit32("0.3"))
-        return [g.b(s[0] >= s[3]), g.b(s[0] >= s[4]), g.i(stress_level(s)), T32.tok(R(1.0 + s[0])), T32.tok(eff)]
+        return [g.b(s[0] >= s[3]), g.b(s[0] >= s[4]), g.i(stress_level(s)), TIER.tok(R(1.0 + s[0])), TIER.tok(eff)]
     for x in xs + [R(rng.uniform(0, 1)) for _ in range(60)]:
         s = stress_default()
         s[0] = newtype_new(x, 0.0, 1.0)
@@ -6152,10 +6153,10 @@ def stress_rows():
             m.row("stress_from_personality", "B", [g.i(pa), g.i(co)], toks(s))
 
     def doc(s, js):
-        kv = [(f, json_ref.js_json_number(json_ref.widen(T32.bits(x))) if js else json_ref.f32_text(T32.bits(x)))
+        kv = [(f, json_ref.js_json_number(json_ref.widen(T32.bits(T32.rnd(x)))) if js else TIER.json_text(x))
               for f, x in zip(STRESS_FIELDS, s)]
         return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
-    states = [stress_default(), [1.0, 1.0, 0.0, R(1e-7), R(5e-6)], [T32.from_bits(1), -0.0, T32.max, lit32("0.1"), 0.5]]
+    states = [stress_default(), [1.0, 1.0, 0.0, R(1e-7), R(5e-6)], [TIER.from_bits(1), -0.0, TIER.max, lit32("0.1"), 0.5]]
     states += [[R(rng.uniform(0, 1)) for _ in range(5)] for _ in range(30)]
     docs = []
     for s in states:
@@ -6199,7 +6200,7 @@ def strat_json(s, emos):
     name, fields = STRATEGIES[s[0]]
     if not fields:
         return f'"{name}"'
-    x = json_ref.f32_text(T32.bits(s[2]))
+    x = TIER.json_text(s[2])
     return f'{{"{name}":{{' + ",".join(f'"{f}":' + (f'"{emos[s[1]]}"' if f == "target" else x) for f in fields) + "}}"
 
 
@@ -6225,13 +6226,13 @@ def json_strat_value(v, emos):
 
 def strat_toks(s):
     """A strategy's tokens: its index `i:`, its target `i:` or `n:`, its number."""
-    return [g.i(s[0]), g.NONE if s[1] is None else g.i(s[1]), T32.tok(s[2])]
+    return [g.i(s[0]), g.NONE if s[1] is None else g.i(s[1]), TIER.tok(s[2])]
 
 
 def regulate(felt, shown, hist, s, effectiveness):
     """`regulate(strategy, effectiveness)` (regulation.rs:70): the effectiveness and the strategy's number clamped to
     [0, 1], a NaN 0.0; then the strategy as clamped joins the history, which keeps the newest 256."""
-    R = T32.rnd
+    R = TIER.rnd
     eff = rclamp_or(effectiveness, 0.0, 1.0, 0.0)
     k, e, x = s
     if k:
@@ -6252,11 +6253,11 @@ def regulate(felt, shown, hist, s, effectiveness):
 
 def suppression_gap(felt, shown):
     """`suppression_gap()` (regulation.rs:115): the differences' squares summed from 0.0 in order, sqrt."""
-    R, s = T32.rnd, 0.0
+    R, s = TIER.rnd, 0.0
     for a, b in zip(felt, shown):
         d = R(a - b)
         s = R(s + R(d * d))
-    return rsqrt(T32, s)
+    return rsqrt(TIER, s)
 
 
 def regulation_rows():
@@ -6264,16 +6265,16 @@ def regulation_rows():
     mood (a public field holds any f32), both moods, the gap and `is_suppressing` after each, then the history;
     `history`, a history of `i:` strategies and `i:` more, what is left. Class B: `default_strategy` over every level of the
     three traits it reads. Class A: `from_state`; the JSON of a strategy and of a RegulatedMood both ways."""
-    m = g.Module("regulation")
+    m = tier_module("regulation")
     rng = Rng(SEED + 2900)
-    R = T32.rnd
+    R = TIER.rnd
     emos = enum_variants("mood/types", "Emotion")
     if enum_variants("regulation", "RegulationStrategy") != [n for n, _ in STRATEGIES]:
         raise SystemExit("gen: regulation: RegulationStrategy's variants are not the transcribed ones")
-    xs = list(T32.specials()) + edge32("0.1", "1.0") + [R(x) for x in (0.3, 0.5, 5.0, -2.0)]
+    xs = list(TIER.specials()) + edge32("0.1", "1.0") + [R(x) for x in (0.3, 0.5, 5.0, -2.0)]
 
     def toks(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def draw(wild):
         k = rng.int(0, 3)
@@ -6291,14 +6292,14 @@ def regulation_rows():
             eff = xs[rng.int(0, len(xs) - 1)] if n % 4 == 0 else R(rng.uniform(0, 1))
             felt, shown, hist = regulate(felt, shown, hist, s, eff)
             gap = suppression_gap(felt, shown)
-            ins += strat_toks(s) + [T32.tok(eff)]
-            out += toks(felt) + toks(shown) + [T32.tok(gap), g.b(gap > lit32("0.1"))]
+            ins += strat_toks(s) + [TIER.tok(eff)]
+            out += toks(felt) + toks(shown) + [TIER.tok(gap), g.b(gap > lit32("0.1"))]
         m.row("RegulatedMood::regulate", "T", ins, out + [g.v(len(hist))] + [t for s in hist for t in strat_toks(s)])
     for had, more in ((0, 1), (1, 254), (1, 255), (1, 256), (1, 600), (255, 1), (256, 1), (256, 2), (257, 1), (700, 1), (700, 3)):
         hist = [strat(3, None, R(k / 1024.0)) for k in range(had)]
         for k in range(more):
             _, _, hist = regulate([0.0] * 6, [0.0] * 6, hist, strat(3, None, R((k % 512) / 512.0)), 1.0)
-        m.row("RegulatedMood::history", "T", [g.i(had), g.i(more)], [g.v(len(hist))] + [T32.tok(s[2]) for s in hist])
+        m.row("RegulatedMood::history", "T", [g.i(had), g.i(more)], [g.v(len(hist))] + [TIER.tok(s[2]) for s in hist])
     for cr in range(5):
         for fo in range(5):
             for pa in range(5):
@@ -6384,7 +6385,7 @@ def growth_default():
 
 def growth_push(pr, k, x):
     pr = list(pr)
-    pr[k] = T32.rnd(pr[k] + x)
+    pr[k] = TIER.rnd(pr[k] + x)
     return pr
 
 
@@ -6392,14 +6393,14 @@ def growth_emotion(pr, e, x, kinds):
     """`apply_emotion(e, x)` (growth.rs:76): nothing for a non-finite x, else each of e's weights times x added."""
     if math.isfinite(x):
         for k, w in GROWTH_MAP.get(e, ()):
-            pr = growth_push(pr, kinds.index(k), T32.rnd(lit32(w) * x))
+            pr = growth_push(pr, kinds.index(k), TIER.rnd(lit32(w) * x))
     return pr
 
 
 def growth_decay(pr, rate):
     """`decay()` (growth.rs:136): each pressure times `1 - rate`, the rate clamped to [0, 1], a NaN 0.0."""
-    keep = T32.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
-    return [T32.rnd(x * keep) for x in pr]
+    keep = TIER.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
+    return [TIER.rnd(x * keep) for x in pr]
 
 
 def growth_apply(pr, threshold, levels):
@@ -6421,7 +6422,7 @@ def growth_total(pr):
     """`total_pressure()` (growth.rs:179): `sum()`, from -0.0 in order, of the magnitudes."""
     s = -0.0
     for x in pr:
-        s = T32.rnd(s + abs(x))
+        s = TIER.rnd(s + abs(x))
     return s
 
 
@@ -6431,15 +6432,15 @@ def growth_rows():
     `i:3` apply_growth, which gives its count), gives the ledger, the 15 levels and the total; `pressure_session`, P6-11's
     growth runs: one amount pushed and decayed each tick, the first tick apply_growth would shift the trait at and the
     pressure at the end. Class A: `with_params` and the JSON both ways."""
-    m = g.Module("growth")
+    m = tier_module("growth")
     rng = Rng(SEED + 3000)
-    R = T32.rnd
+    R = TIER.rnd
     kinds = enum_variants("traits/kind", "TraitKind")
     emos = transcribed_variants("appraisal", "AppraisedEmotion", APPRAISED_EMOTIONS)
-    xs = list(T32.specials()) + edge32("0.1", "3.0", "0.05", "1.0")
+    xs = list(TIER.specials()) + edge32("0.1", "3.0", "0.05", "1.0")
 
     def toks(s):
-        return [T32.tok(x) for x in s[0]] + [T32.tok(s[1]), T32.tok(s[2])]
+        return [TIER.tok(x) for x in s[0]] + [TIER.tok(s[1]), TIER.tok(s[2])]
 
     def some(lo, hi):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.25 else R(rng.uniform(lo, hi))
@@ -6447,13 +6448,13 @@ def growth_rows():
     for n, x in enumerate(xs):
         y = xs[(n * 7) % len(xs)]
         for a, b in ((x, lit32("0.05")), (3.0, x), (x, y)):
-            m.row("GrowthLedger::with_params", "A", [T32.tok(a), T32.tok(b)],
+            m.row("GrowthLedger::with_params", "A", [TIER.tok(a), TIER.tok(b)],
                   toks(([0.0] * 15, rmax(a, lit32("0.1")), rclamp_or(b, 0.0, 1.0, 0.0))))
     for e in range(len(emos)):
-        for x in (1.0, R(-0.7), INF, NAN, T32.max):
+        for x in (1.0, R(-0.7), INF, NAN, TIER.max):
             pr = growth_emotion([0.0] * 15, emos[e], x, kinds)
-            m.row("GrowthLedger::session", "T", toks(growth_default()) + [g.i(2)] * 15 + [g.i(0), g.i(e), T32.tok(x)],
-                  toks((pr,) + growth_default()[1:]) + [g.i(2)] * 15 + [T32.tok(growth_total(pr))])
+            m.row("GrowthLedger::session", "T", toks(growth_default()) + [g.i(2)] * 15 + [g.i(0), g.i(e), TIER.tok(x)],
+                  toks((pr,) + growth_default()[1:]) + [g.i(2)] * 15 + [TIER.tok(growth_total(pr))])
     for n in range(260):
         pr, th, rate = growth_default()
         lv = [rng.int(0, 4) if n % 2 else 2 for _ in range(15)]
@@ -6467,11 +6468,11 @@ def growth_rows():
             if u < 0.5:
                 e, x = rng.int(0, len(emos) - 1), some(-1, 2) if n % 2 else R(rng.uniform(0, 3))
                 pr = growth_emotion(pr, emos[e], x, kinds)
-                ins += [g.i(0), g.i(e), T32.tok(x)]
+                ins += [g.i(0), g.i(e), TIER.tok(x)]
             elif u < 0.7:
                 k, x = rng.int(0, 14), some(-4, 4)
                 pr = growth_push(pr, k, x) if math.isfinite(x) else pr
-                ins += [g.i(1), g.i(k), T32.tok(x)]
+                ins += [g.i(1), g.i(k), TIER.tok(x)]
             elif u < 0.85:
                 pr = growth_decay(pr, rate)
                 ins.append(g.i(2))
@@ -6480,7 +6481,7 @@ def growth_rows():
                 ins.append(g.i(3))
                 outs.append(g.i(c))
         m.row("GrowthLedger::session", "T", ins, outs + toks((pr, th, rate)) + [g.i(x) for x in lv]
-              + [T32.tok(growth_total(pr))])
+              + [TIER.tok(growth_total(pr))])
     for amount, ticks in (("0.16", 400), ("0.158", 2000), ("0.1579", 4000), ("0.15", 600), ("-0.2", 100)):
         pr, th, rate = growth_default()
         first, x = 0, lit32(amount)
@@ -6488,13 +6489,13 @@ def growth_rows():
             pr = growth_decay(growth_push(pr, 0, x), rate)
             if not first and growth_apply(pr, th, [2] * 15)[2]:
                 first = k + 1
-        m.row("GrowthLedger::pressure_session", "T", [T32.tok(x), g.i(ticks)], [g.i(first), T32.tok(pr[0])],
+        m.row("GrowthLedger::pressure_session", "T", [TIER.tok(x), g.i(ticks)], [g.i(first), TIER.tok(pr[0])],
               "P6-11's growth session on the library")
 
     def doc(s):
-        f = [json_ref.f32_text(T32.bits(x)) for x in s[0]]
-        return ('{"pressure":[' + ",".join(f) + '],"threshold":' + json_ref.f32_text(T32.bits(s[1])) + ',"decay_rate":'
-                + json_ref.f32_text(T32.bits(s[2])) + "}")
+        f = [TIER.json_text(x) for x in s[0]]
+        return ('{"pressure":[' + ",".join(f) + '],"threshold":' + TIER.json_text(s[1]) + ',"decay_rate":'
+                + TIER.json_text(s[2]) + "}")
     docs = [doc(growth_default())]
     for n in range(60):
         s = ([some(-4, 4) for _ in range(15)], some(0, 3), some(0, 1))
@@ -6530,7 +6531,7 @@ def rhythm_period(p):
 def ultradian_modulate(r, t):
     """`UltradianRhythm::modulate(now)` (rhythm.rs:86), r = (period, amplitude, phase offset): the phase in binary64, its
     sine correctly rounded and narrowed once, then binary32."""
-    R, p = T32.rnd, rhythm_period(r[0])
+    R, p = TIER.rnd, rhythm_period(r[0])
     if p is None:
         return [0.0] * 6
     wave = R(T64.sin(RHYTHM_TAU * float(t[0]) / p + r[2]))
@@ -6542,7 +6543,7 @@ def ultradian_modulate(r, t):
 
 def seasonal_modulate(r, t):
     """`SeasonalRhythm::modulate(now)` (rhythm.rs:159), r = (year length, peak day, sensitivity)."""
-    R, y = T32.rnd, rhythm_period(r[0])
+    R, y = TIER.rnd, rhythm_period(r[0])
     if y is None:
         return [0.0] * 6
     phase = RHYTHM_TAU * (float(rfc3339_ref.ordinal0(t)) - r[1]) / y
@@ -6556,7 +6557,7 @@ def biorhythm_modulate(cycles, epoch, t):
     """`BiorhythmSet::modulate(now)` (rhythm.rs:231), each cycle (period, amplitude, target's index): the milliseconds since
     the epoch over 1000 as f64; each cycle's wave nudged in, one that is not finite skipped. A pair of times no TimeDelta
     reaches gives nothing (ADR 009 row 16)."""
-    R, v = T32.rnd, [0.0] * 6
+    R, v = TIER.rnd, [0.0] * 6
     try:
         elapsed = float(rfc3339_ref.sub(t, epoch).num_milliseconds()) / 1000.0
     except ValueError:
@@ -6581,12 +6582,12 @@ def rhythm_rows():
     0 ulp): each `modulate` over periods, offsets, amplitudes and times of every kind; `series`, P6-06's sessions, the two
     or three dimensions each call sets; `apply_rhythms`, each rhythm given or not. Class A: the constructors, the default
     cycles and the JSON both ways."""
-    m = g.Module("rhythm")
+    m = tier_module("rhythm")
     rng = Rng(SEED + 3100)
-    R, f, h = T32.rnd, T64.tok, T32.tok
+    R, f, h = TIER.rnd, T64.tok, TIER.tok
     emos = enum_variants("mood/types", "Emotion")
     ds = list(T64.specials()) + [60.0, 59.99999999999999, 14400.0, 14400.000000000002, 1e-300, 1e308, 5400.0, 365.25, 10.0, 1e5]
-    fs = list(T32.specials()) + edge32("1.0", "0.15") + [5.0, R(1e38)]
+    fs = list(TIER.specials()) + edge32("1.0", "0.15") + [5.0, R(1e38)]
     u0, s0 = (5400.0, lit32("0.15"), 0.0), (365.25, 172.0, lit32("0.3"))
 
     def ut(r):
@@ -6666,7 +6667,7 @@ def rhythm_rows():
         return json_ref.f64_text(T64.bits(x))
 
     def j32(x):
-        return json_ref.f32_text(T32.bits(x))
+        return TIER.json_text(x)
 
     def ju(r):
         return f'{{"period_secs":{j64(r[0])},"amplitude":{j32(r[1])},"phase_offset":{j64(r[2])}}}'
@@ -6746,7 +6747,7 @@ MICRO_FIELDS = ["emotion", "true_intensity", "expressed_intensity", "duration_ms
 def micro_detect(felt, shown):
     """`detect_micro_expressions(&regulated)` (microexpr.rs:61): [(emotion's index, the felt value, what leaks, its
     milliseconds)], none unless `is_suppressing`."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     if not suppression_gap(felt, shown) > L("0.1"):
         return []
     out = []
@@ -6758,7 +6759,7 @@ def micro_detect(felt, shown):
         if leak < L("0.01"):
             continue
         ms = saturate_u32(rclamp(R(50.0 + R(gap * 450.0)), 50.0, 500.0))
-        out.append((e, felt[e], rclamp(rcopysign(T32, leak, felt[e]), -1.0, 1.0), ms))
+        out.append((e, felt[e], rclamp(rcopysign(TIER, leak, felt[e]), -1.0, 1.0), ms))
     return out
 
 
@@ -6769,17 +6770,17 @@ def saturate_u32(x):
 
 def micro_scale(xs, k):
     """Each leak times k, clamped to [-1, 1] (microexpr.rs:120, :156)."""
-    return [(e, t, rclamp(T32.rnd(x * k), -1.0, 1.0), ms) for e, t, x, ms in xs]
+    return [(e, t, rclamp(TIER.rnd(x * k), -1.0, 1.0), ms) for e, t, x, ms in xs]
 
 
 def micro_stress(load):
     """`stress_leak_multiplier(load)` (microexpr.rs:104)."""
-    return T32.rnd(1.0 + rclamp_or(load, 0.0, 1.0, 0.0))
+    return TIER.rnd(1.0 + rclamp_or(load, 0.0, 1.0, 0.0))
 
 
 def micro_susceptibility(formality, confidence, empathy, warmth):
     """`micro_expression_susceptibility(&profile)` (microexpr.rs:170), from the four levels 0 … 4."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     f, c, e, w = (trait_level_numeric(x) / 2.0 for x in (formality, confidence, empathy, warmth))
     control, expressive = R(R(f + c) / 2.0), R(R(e + w) / 2.0)
     return rclamp(R(R(0.5 - R(control * L("0.3"))) + R(expressive * L("0.2"))), 0.0, 1.0)
@@ -6789,7 +6790,7 @@ def near32(x, n):
     """x and its n neighbours on each side."""
     out, a, b = [x], x, x
     for _ in range(n):
-        a, b = T32.next_up(a), T32.next_down(b)
+        a, b = TIER.next_up(a), TIER.next_down(b)
         out += [a, b]
     return out
 
@@ -6799,17 +6800,17 @@ def microexpr_rows():
     milliseconds `i:`. Class B: the three detections over felt and shown moods of every kind (a public field holds any
     f32), the gap and the leak at each threshold with its neighbours; `micro_expression_susceptibility` over every level
     of its four traits; `stress_leak_multiplier`, `leak_ratio` and `leak_vector`. Class A: the JSON both ways."""
-    m = g.Module("microexpr")
+    m = tier_module("microexpr")
     rng = Rng(SEED + 3200)
-    R = T32.rnd
+    R = TIER.rnd
     emos = enum_variants("mood/types", "Emotion")
-    xs = list(T32.specials()) + edge32("0.1", "1.0", "0.5") + [R(x) for x in (0.3, 5.0, -2.0)]
+    xs = list(TIER.specials()) + edge32("0.1", "1.0", "0.5") + [R(x) for x in (0.3, 5.0, -2.0)]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def mt(x):
-        return [g.i(x[0]), T32.tok(x[1]), T32.tok(x[2]), g.i(x[3])]
+        return [g.i(x[0]), TIER.tok(x[1]), TIER.tok(x[2]), g.i(x[3])]
 
     def lt(ms):
         return [g.v(len(ms))] + [t for x in ms for t in mt(x)]
@@ -6830,21 +6831,21 @@ def microexpr_rows():
         found += ms
         m.row("detect_micro_expressions", "B", vt(f) + vt(s), lt(ms))
         load = xs[n % len(xs)] if n % 3 == 0 else R(rng.uniform(0, 1))
-        m.row("detect_micro_expressions_stressed", "B", vt(f) + vt(s) + [T32.tok(load)], lt(micro_scale(ms, micro_stress(load))))
+        m.row("detect_micro_expressions_stressed", "B", vt(f) + vt(s) + [TIER.tok(load)], lt(micro_scale(ms, micro_stress(load))))
         lv = [rng.int(0, 4) for _ in range(4)]
         k = R(micro_susceptibility(*lv) * micro_stress(load))
-        m.row("detect_micro_expressions_personality", "B", vt(f) + vt(s) + [T32.tok(load)] + [g.i(x) for x in lv],
+        m.row("detect_micro_expressions_personality", "B", vt(f) + vt(s) + [TIER.tok(load)] + [g.i(x) for x in lv],
               lt(micro_scale(ms, k)))
     for n in range(625):
         lv = [n // 125, n // 25 % 5, n // 5 % 5, n % 5]
-        m.row("micro_expression_susceptibility", "B", [g.i(x) for x in lv], [T32.tok(micro_susceptibility(*lv))])
-    eps = T32.from_bits(0x34000000)
+        m.row("micro_expression_susceptibility", "B", [g.i(x) for x in lv], [TIER.tok(micro_susceptibility(*lv))])
+    eps = TIER.eps
     tiny = near32(eps, 2) + [-x for x in near32(eps, 2)]
     for x in xs + tiny:
-        m.row("stress_leak_multiplier", "B", [T32.tok(x)], [T32.tok(micro_stress(x))])
+        m.row("stress_leak_multiplier", "B", [TIER.tok(x)], [TIER.tok(micro_stress(x))])
         for y in xs[::3] + [R(rng.uniform(-1, 1))]:
             q = 0.0 if abs(x) < eps else rclamp(abs(div32(y, x)), 0.0, 1.0)
-            m.row("MicroExpression::leak_ratio", "B", [T32.tok(x), T32.tok(y)], [T32.tok(q)])
+            m.row("MicroExpression::leak_ratio", "B", [TIER.tok(x), TIER.tok(y)], [TIER.tok(q)])
     for n in range(120):
         ms = [(rng.int(0, 5), 0.5, xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else R(rng.uniform(-1, 1)), 50)
               for _ in range(n % 10)]
@@ -6854,8 +6855,8 @@ def microexpr_rows():
         m.row("leak_vector", "B", [t for x in ms for t in mt(x)], vt(v))
 
     def doc(x):
-        return (f'{{"emotion":"{emos[x[0]]}","true_intensity":{json_ref.f32_text(T32.bits(x[1]))},"expressed_intensity":'
-                f'{json_ref.f32_text(T32.bits(x[2]))},"duration_ms":{x[3]}}}')
+        return (f'{{"emotion":"{emos[x[0]]}","true_intensity":{TIER.json_text(x[1])},"expressed_intensity":'
+                f'{TIER.json_text(x[2])},"duration_ms":{x[3]}}}')
     docs = []
     for x in found[::max(1, len(found) // 60)] + [(2, NAN, INF, U32_MAX), (0, -0.0, 0.0, 0)]:
         m.row("MicroExpression::to_json", "A", mt(x), [g.s(doc(x))])
@@ -6882,7 +6883,7 @@ def div32(a, b):
     """a / b in binary32, b not 0 (an IEEE division: an infinity's and a NaN's results too)."""
     if a != a or b != b or (math.isinf(a) and math.isinf(b)):
         return NAN
-    return T32.rnd(a / b)
+    return TIER.rnd(a / b)
 
 
 # ── affective (M5 part 4) ──
@@ -6894,7 +6895,7 @@ def rust_sum(xs):
     """`iter().sum::<f32>()`: from -0.0, in order."""
     s = -0.0
     for x in xs:
-        s = T32.rnd(s + x)
+        s = TIER.rnd(s + x)
     return s
 
 
@@ -6906,7 +6907,7 @@ def affective_complexity(v):
 def affective_granularity(v):
     """`emotional_granularity` (affective.rs:79): the Shannon entropy, in nats, of the magnitudes over their sum; each
     logarithm correctly rounded at binary32."""
-    R, eps = T32.rnd, T32.from_bits(0x34000000)
+    R, eps = TIER.rnd, TIER.eps
     total = 0.0
     for x in v:
         total = R(total + abs(x))
@@ -6916,14 +6917,14 @@ def affective_granularity(v):
     for x in v:
         p = NAN if total != total else div32(abs(x), total)
         if p > eps:
-            h = R(h - R(p * T32.log(p)))
+            h = R(h - R(p * TIER.log(p)))
     return h
 
 
 def affective_lag1(xs):
     """`lag1_autocorrelation(&values)` (affective.rs:203): None for fewer than 2, no variance or a result that is not
     finite."""
-    R, n = T32.rnd, len(xs)
+    R, n = TIER.rnd, len(xs)
     if n < 2:
         return None
     mean = R(rust_sum(xs) / R(float(n)))
@@ -6932,7 +6933,7 @@ def affective_lag1(xs):
         num = R(num + R(R(a - mean) * R(b - mean)))
     for x in xs:
         den = R(den + R(R(x - mean) * R(x - mean)))
-    if abs(den) < T32.from_bits(0x34000000):
+    if abs(den) < TIER.eps:
         return None
     r = div32(num, den)
     return rclamp(r, -1.0, 1.0) if math.isfinite(r) else None
@@ -6941,7 +6942,7 @@ def affective_lag1(xs):
 def affective_metrics(moods):
     """`compute_affective_metrics(&history)` (affective.rs:114), of its moods oldest first: [complexity, granularity,
     inertia, variability]."""
-    R, n = T32.rnd, len(moods)
+    R, n = TIER.rnd, len(moods)
     if not n:
         return [0.0] * 4
     c = R(rust_sum(map(affective_complexity, moods)) / R(float(n)))
@@ -6962,22 +6963,22 @@ def affective_rows():
     `snapshot_granularity` over moods of every kind; `compute_affective_metrics` over histories (the capacity `i:`, then
     each recorded mood's six values), neutral, trending, flipping, wandering, longer than their capacity, and with any
     f32. Class B: `lag1_autocorrelation`, `n:` for None. Class A: `snapshot_complexity`, and the JSON both ways."""
-    m = g.Module("affective")
+    m = tier_module("affective")
     rng = Rng(SEED + 3300)
-    R = T32.rnd
+    R = TIER.rnd
 
     def vt(v):
-        return [T32.tok(x) for x in v]
-    xs = list(T32.specials()) + edge32("0.1", "1.0")
+        return [TIER.tok(x) for x in v]
+    xs = list(TIER.specials()) + edge32("0.1", "1.0")
     moods = mood_vectors(rng, 120)
     for x in edge32("0.1"):
         moods += [[x] * 6, [x, 0.0, R(-0.2), 0.0, 0.0, 0.0]]
-    eps = T32.from_bits(0x34000000)
+    eps = TIER.eps
     for x in near32(eps, 3) + near32(R(eps / 6.0), 3):
         moods += [[x, 0.0, 0.0, 0.0, 0.0, 0.0], [x] * 6, [1.0, x, -x, 0.0, 0.0, 0.0]]
     for v in moods:
-        m.row("snapshot_complexity", "A", vt(v), [T32.tok(affective_complexity(v))])
-        m.row("snapshot_granularity", "C", vt(v), [T32.tok(affective_granularity(v))])
+        m.row("snapshot_complexity", "A", vt(v), [TIER.tok(affective_complexity(v))])
+        m.row("snapshot_granularity", "C", vt(v), [TIER.tok(affective_granularity(v))])
 
     def walk(n, step):
         v, out = [R(rng.uniform(-0.5, 0.5)) for _ in range(6)], []
@@ -7007,13 +7008,13 @@ def affective_rows():
     series += [[xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.2 else R(rng.uniform(-1, 1)) for _ in range(5)] for _ in range(80)]
     for s in series:
         r = affective_lag1(s)
-        m.row("lag1_autocorrelation", "B", vt(s), [g.NONE if r is None else T32.tok(r)])
+        m.row("lag1_autocorrelation", "B", vt(s), [g.NONE if r is None else TIER.tok(r)])
     m.row("AffectiveMetrics::zero", "A", [], vt([0.0] * 4))
 
     def doc(v):
-        return "{" + ",".join(f'"{f}":' + json_ref.f32_text(T32.bits(x)) for f, x in zip(AFFECTIVE_FIELDS, v)) + "}"
+        return "{" + ",".join(f'"{f}":' + TIER.json_text(x) for f, x in zip(AFFECTIVE_FIELDS, v)) + "}"
     docs = []
-    for v in [[3.0, 1.5, R(0.7), R(0.3)], [NAN, INF, -0.0, T32.max]] + [[R(rng.uniform(-1, 6)) for _ in range(4)] for _ in range(30)]:
+    for v in [[3.0, 1.5, R(0.7), R(0.3)], [NAN, INF, -0.0, TIER.max]] + [[R(rng.uniform(-1, 6)) for _ in range(4)] for _ in range(30)]:
         m.row("AffectiveMetrics::to_json", "A", vt(v), [g.s(doc(v))])
         docs.append(doc(v))
     d0 = docs[0]
@@ -7040,17 +7041,17 @@ def falloff_intensity(k, d, r):
         return 0.0
     if d <= 0.0 or k == 0:
         return 1.0
-    R = T32.rnd
+    R = TIER.rnd
     if k == 1:
         return R(1.0 - div32(d, r))
-    return T32.exp(div32(R(-3.0 * d), r))
+    return TIER.exp(div32(R(-3.0 * d), r))
 
 
 def rule_hit(rule, tag, d):
     """What `evaluate(tag, d)` gives a rule (proximity.rs:113), (tag, radius, falloff, trigger's name, its responses):
     its intensity, or None for another place or less than f32's epsilon."""
     x = falloff_intensity(rule[2], d, rule[1])
-    return None if rule[0] != tag or x != x or x < T32.from_bits(0x34000000) else x
+    return None if rule[0] != tag or x != x or x < TIER.eps else x
 
 
 def proximity_rows():
@@ -7059,9 +7060,9 @@ def proximity_rows():
     rounded, 0 ulp): `Falloff::intensity`; `evaluate` and `evaluate_many` on a system (how many rules `i:`, each, then
     the places' tags and distances), one float for each place and rule: the hit's intensity, 0.0 for none. Class A: the
     hits themselves as JSON, on rules without an exponential; `remove_location`; Falloff; the JSON both ways."""
-    m = g.Module("proximity")
+    m = tier_module("proximity")
     rng = Rng(SEED + 3400)
-    R = T32.rnd
+    R = TIER.rnd
     emos = enum_variants("mood/types", "Emotion")
     if enum_variants("proximity", "Falloff") != list(FALLOFFS):
         raise SystemExit("gen: proximity: Falloff's variants are not the transcribed ones")
@@ -7077,12 +7078,12 @@ def proximity_rows():
         except JsonRefused:
             out = [g.NONE]
         m.row("Falloff::from_json", "A", [g.sb(d)], out)
-    xs = list(T32.specials()) + [10.0, -5.0, 5.0, 20.0, T32.next_down(10.0), T32.next_up(10.0), R(1e-3), R(1e30)]
+    xs = list(TIER.specials()) + [10.0, -5.0, 5.0, 20.0, TIER.next_down(10.0), TIER.next_up(10.0), R(1e-3), R(1e30)]
     pairs = [(d, r) for d in xs for r in xs]
     pairs += [(R(r * rng.uniform(0, 1.05)), r) for r in (R(rng.log_uniform(-3, 4)) for _ in range(300))]
     for d, r in pairs:
         for k in range(3):
-            m.row("Falloff::intensity", "C", [g.i(k), T32.tok(d), T32.tok(r)], [T32.tok(falloff_intensity(k, d, r))])
+            m.row("Falloff::intensity", "C", [g.i(k), TIER.tok(d), TIER.tok(r)], [TIER.tok(falloff_intensity(k, d, r))])
     lossy = text_ref.from_utf8_lossy
     tags = [b"tavern", b"graveyard", b"", "caf\u00e9".encode(), b"\xff", "\ufffd".encode(), b"a place with a longer name, 36 long"]
 
@@ -7092,7 +7093,7 @@ def proximity_rows():
                 [(rng.int(0, 5), R(rng.uniform(-1, 1))) for _ in range(rng.int(0, 3))])
 
     def rt(r):
-        return [g.sb(r[0]), T32.tok(r[1]), g.i(r[2]), g.sb(r[3]), g.i(len(r[4]))] + [t for e, x in r[4] for t in (g.i(e), T32.tok(x))]
+        return [g.sb(r[0]), TIER.tok(r[1]), g.i(r[2]), g.sb(r[3]), g.i(len(r[4]))] + [t for e, x in r[4] for t in (g.i(e), TIER.tok(x))]
 
     def st(rules):
         return [g.i(len(rules))] + [t for r in rules for t in rt(r)]
@@ -7107,19 +7108,19 @@ def proximity_rows():
         rules = [draw(k, 3) for k in range(rng.int(1, 10))]
         where = [place(rules) for _ in range(1 if n % 2 else rng.int(1, 5))]
         m.row("ProximitySystem::evaluate" if n % 2 else "ProximitySystem::evaluate_many", "C",
-              st(rules) + [t for w, d in where for t in (g.sb(w), T32.tok(d))],
-              [T32.tok(0.0 if x is None else x) for _, x in hits(rules, where)])
+              st(rules) + [t for w, d in where for t in (g.sb(w), TIER.tok(d))],
+              [TIER.tok(0.0 if x is None else x) for _, x in hits(rules, where)])
 
     def jt(r):
         return trigger_json(r[3], r[4], emos)
 
     def jr(r):
-        return ('{"location_tag":' + json_ref.serde_string(lossy(r[0])) + ',"radius":' + json_ref.f32_text(T32.bits(r[1]))
+        return ('{"location_tag":' + json_ref.serde_string(lossy(r[0])) + ',"radius":' + TIER.json_text(r[1])
                 + ',"trigger":' + jt(r) + f',"falloff":"{FALLOFFS[r[2]]}"}}')
 
     def jh(r, x):
         return ('{"location_tag":' + json_ref.serde_string(lossy(r[0])) + ',"trigger":' + jt(r) + ',"intensity":'
-                + json_ref.f32_text(T32.bits(x)) + "}")
+                + TIER.json_text(x) + "}")
 
     def js(rules):
         return '{"rules":[' + ",".join(map(jr, rules)) + "]}"
@@ -7128,7 +7129,7 @@ def proximity_rows():
         where = [place(rules) for _ in range(rng.int(1, 3))]
         text = "[" + ",".join(jh(r, x) for r, x in hits(rules, where) if x is not None) + "]"
         if len(text) <= 4000:
-            m.row("ProximitySystem::hits", "A", st(rules) + [t for w, d in where for t in (g.sb(w), T32.tok(d))], [g.s(text)])
+            m.row("ProximitySystem::hits", "A", st(rules) + [t for w, d in where for t in (g.sb(w), TIER.tok(d))], [g.s(text)])
         left, gone = rules, []
         drops = [tags[rng.int(0, 6)] for _ in range(rng.int(0, 3))]
         for w in drops:
@@ -7212,7 +7213,7 @@ def reasoning_rows():
     """tests/golden/reasoning.tsv, class A but for the scores' sums (B), from a profile's 15 levels `i:`:
     `select_reasoning_strategy`; `reasoning_scores`, (strategy `i:`, score) pairs, the highest first and equal ones in
     the enum's order; `compose_reasoning_prompt`'s bytes. And ReasoningStrategy's Display, description, `==` and JSON."""
-    m = g.Module("reasoning")
+    m = tier_module("reasoning")
     rng = Rng(SEED + 3500)
     names = transcribed_variants("reasoning", "ReasoningStrategy", tuple(x[0] for x in REASONING_PAIRS))
     disp = display_table("reasoning", "ReasoningStrategy")
@@ -7234,12 +7235,12 @@ def reasoning_rows():
     profs += [[rng.int(0, 4) for _ in range(15)] for _ in range(300)]
     profs += [[rng.int(1, 3) for _ in range(15)] for _ in range(100)]
     for lv in profs:
-        s = [T32.rnd(sum(trait_level_numeric(lv[kinds.index(k)]) / 2.0 for k in x[1:])) for x in REASONING_PAIRS]
+        s = [TIER.rnd(sum(trait_level_numeric(lv[kinds.index(k)]) / 2.0 for k in x[1:])) for x in REASONING_PAIRS]
         order = sorted(range(5), key=lambda k: -s[k])
         best = s.index(max(s))
         ins = [g.i(x) for x in lv]
         m.row("select_reasoning_strategy", "A", ins, [g.i(best)])
-        m.row("reasoning_scores", "B", ins, [t for k in order for t in (g.i(k), T32.tok(s[k]))])
+        m.row("reasoning_scores", "B", ins, [t for k in order for t in (g.i(k), TIER.tok(s[k]))])
         m.row("compose_reasoning_prompt", "A", ins, [g.s("## Reasoning Style\n\n- " + REASONING_TEXT[names[best]] + "\n")])
     return m
 
@@ -7252,12 +7253,12 @@ EQ_LEVELS = ("Minimal", "Low", "Average", "High", "Exceptional")
 
 def fixed32(x, prec):
     """Rust's `{:.prec}` of a binary32."""
-    return "NaN" if x != x else text_ref.fixed(float(x), prec, 32)
+    return "NaN" if x != x else text_ref.fixed(float(x), prec, TIER.width)
 
 
 def eq_overall(s):
     """`overall()` (eq.rs:81): the four scores by 0.15, 0.20, 0.30 and 0.35, summed left to right."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     v = R(s[0] * L("0.15"))
     for x, w in zip(s[1:], ("0.20", "0.30", "0.35")):
         v = R(v + R(x * L(w)))
@@ -7272,7 +7273,7 @@ def eq_level(x):
 def eq_prompt(s, names):
     """`compose_eq_prompt(&eq)` (eq.rs:273)."""
     v = eq_overall(s)
-    out = f"## Emotional Intelligence\n\n- Overall EQ: {names[eq_level(v)]} ({fixed32(T32.rnd(v * 100.0), 0)}%)\n"
+    out = f"## Emotional Intelligence\n\n- Overall EQ: {names[eq_level(v)]} ({fixed32(TIER.rnd(v * 100.0), 0)}%)\n"
     labels = ("limited", "developing", "moderate", "strong", "exceptional")
     return out + "".join(f"- {b.lower()}: {labels[eq_level(x)]}\n" for b, x in zip(EQ_BRANCHES, s))
 
@@ -7282,9 +7283,9 @@ def eq_rows():
     bonuses, with each threshold reached by one score and by the overall, and its neighbours; `eq_from_personality` over the
     seven traits it reads. Class A: EqBranch and EqLevel; `with_scores`, `set` and `get`; the prompt, every byte; the
     JSON both ways, each score read as Normalized01 reads one."""
-    m = g.Module("eq")
+    m = tier_module("eq")
     rng = Rng(SEED + 3600)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     for name, want in (("EqBranch", EQ_BRANCHES), ("EqLevel", EQ_LEVELS)):
         vs = transcribed_variants("eq", name, want)
         disp = display_table("eq", name)
@@ -7303,11 +7304,11 @@ def eq_rows():
     levels = [levels[v] for v in EQ_LEVELS]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def n01(v):
         return [newtype_new(x, 0.0, 1.0) for x in v]
-    xs = list(T32.specials()) + edge32("0.2", "0.4", "0.6", "0.8", "1.0")
+    xs = list(TIER.specials()) + edge32("0.2", "0.4", "0.6", "0.8", "1.0")
     m.row("EqProfile::default", "A", [], vt([0.5] * 4))
     sets = [[0.5] * 4, [1.0] * 4, [0.0] * 4, [L("0.9"), L("0.7"), L("0.8"), L("0.6")], [L("0.8"), L("0.6"), L("0.7"), L("0.9")]]
     for n, x in enumerate(xs):
@@ -7318,7 +7319,7 @@ def eq_rows():
         for b in range(4):
             s = list(sets[n % len(sets)])
             s[b] = newtype_new(x, 0.0, 1.0)
-            m.row("EqProfile::set", "A", vt(sets[n % len(sets)]) + [g.i(b), T32.tok(x)], vt(s) + [T32.tok(s[b])])
+            m.row("EqProfile::set", "A", vt(sets[n % len(sets)]) + [g.i(b), TIER.tok(x)], vt(s) + [TIER.tok(s[b])])
     for th in ("0.2", "0.4", "0.6", "0.8"):
         for x in near32(L(th), 8):
             sets += [[x] * 4] + [[x if j == k else 0.5 for j in range(4)] for k in range(4)]
@@ -7327,7 +7328,7 @@ def eq_rows():
     sets += [[R(rng.uniform(0, 1)) for _ in range(4)] for _ in range(300)]
     for s in sets:
         v, mg = eq_overall(s), s[3]
-        m.row("EqProfile::readers", "B", vt(s), [T32.tok(v), g.i(eq_level(v))] + vt(
+        m.row("EqProfile::readers", "B", vt(s), [TIER.tok(v), g.i(eq_level(v))] + vt(
             [R(0.5 + s[0]), R(0.5 + s[1]), R(0.5 + mg), R(L("0.8") + R(mg * L("0.7"))), R(mg * 0.5), R(0.5 + s[2])]))
         m.row("compose_eq_prompt", "A", vt(s), [g.s(eq_prompt(s, levels))])
     tr = [[k] * 7 for k in range(5)] + [[4 if j == k else 2 for j in range(7)] for k in range(7)]
@@ -7343,7 +7344,7 @@ def eq_rows():
     fields = [b.lower() for b in EQ_BRANCHES]
 
     def doc(v):
-        return "{" + ",".join(f'"{f}":' + json_ref.f32_text(T32.bits(x)) for f, x in zip(fields, v)) + "}"
+        return "{" + ",".join(f'"{f}":' + TIER.json_text(x) for f, x in zip(fields, v)) + "}"
     docs = []
     for s in sets[::7]:
         m.row("EqProfile::to_json", "A", vt(s), [g.s(doc(s))])
@@ -7386,9 +7387,9 @@ def rule_apply(v, r):
     if not math.isfinite(x):
         return v
     if k == 0:
-        return mood_set(v, es[0], T32.rnd(v[es[0]] * rmax(x, 0.0)))
+        return mood_set(v, es[0], TIER.rnd(v[es[0]] * rmax(x, 0.0)))
     if k == 1:
-        return mood_set(v, es[0], T32.rnd(v[es[0]] * rclamp(x, 0.0, 1.0)))
+        return mood_set(v, es[0], TIER.rnd(v[es[0]] * rclamp(x, 0.0, 1.0)))
     if k == 2:
         return mood_set(mood_set(v, es[0], 0.0), es[1], rclamp(x, -1.0, 1.0))
     return mood_nudge(v, es[0], x)
@@ -7406,7 +7407,7 @@ def rule_json(r, emos):
     name, fields = DISPLAY_RULES[r[0]]
     if not fields:
         return f'"{name}"'
-    vals = [f'"{emos[e]}"' for e in r[1]] + [json_ref.f32_text(T32.bits(r[2]))]
+    vals = [f'"{emos[e]}"' for e in r[1]] + [TIER.json_text(r[2])]
     return f'{{"{name}":{{' + ",".join(f'"{f}":{v}' for f, v in zip(fields, vals)) + "}}"
 
 
@@ -7430,25 +7431,25 @@ def json_rule_value(v, emos):
 def rule_toks(r):
     """A rule's tokens: its index `i:`, its two emotions `i:` or `n:`, its number."""
     es = list(r[1]) + [None] * (2 - len(r[1]))
-    return [g.i(r[0])] + [g.NONE if e is None else g.i(e) for e in es] + [T32.tok(r[2])]
+    return [g.i(r[0])] + [g.NONE if e is None else g.i(e) for e in es] + [TIER.tok(r[2])]
 
 
 def display_rules_rows():
     """tests/golden/display_rules.tsv. A rule's tokens: rule_toks'. Class T: `apply_display_rules`, a context's rules on a
     shown mood of any kind, the mood after each rule. Class B: `cultural_distortion`. Class A: DisplayRule's text, JSON and
     `==`; CulturalContext's text and JSON; the five presets."""
-    m = g.Module("display_rules")
+    m = tier_module("display_rules")
     rng = Rng(SEED + 3700)
-    R = T32.rnd
+    R = TIER.rnd
     emos = enum_variants("mood/types", "Emotion")
     disp = display_table("mood/types", "Emotion")
     disp = [disp[e] for e in emos]
     if enum_variants("display_rules", "DisplayRule") != [n for n, _ in DISPLAY_RULES]:
         raise SystemExit("gen: display_rules: DisplayRule's variants are not the transcribed ones")
-    xs = list(T32.specials()) + edge32("1.0", "0.1") + [R(x) for x in (0.3, 1.5, 10.0, -5.0, 0.25, 0.35, 0.125, 0.375, 1e10)]
+    xs = list(TIER.specials()) + edge32("1.0", "0.1") + [R(x) for x in (0.3, 1.5, 10.0, -5.0, 0.25, 0.35, 0.125, 0.375, 1e10)]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def draw(wild):
         k = rng.int(0, 4)
@@ -7470,10 +7471,10 @@ def display_rules_rows():
             ins += rule_toks(r)
             out += vt(cur)
         m.row("apply_display_rules", "T", ins, out)
-        m.row("cultural_distortion", "B", vt(v) + vt(cur), [T32.tok(suppression_gap(v, cur))])
+        m.row("cultural_distortion", "B", vt(v) + vt(cur), [TIER.tok(suppression_gap(v, cur))])
     for n, v in enumerate(moods):
         w = moods[(n * 5 + 1) % len(moods)]
-        m.row("cultural_distortion", "B", vt(v) + vt(w), [T32.tok(suppression_gap(v, w))])
+        m.row("cultural_distortion", "B", vt(v) + vt(w), [TIER.tok(suppression_gap(v, w))])
 
     def ctx(name, rs_):
         return '{"name":' + json_ref.serde_string(name) + ',"rules":[' + ",".join(rule_json(r, emos) for r in rs_) + "]}"
@@ -7539,14 +7540,14 @@ def energy_default():
 def energy_tick(s, x):
     """`tick(exertion)` (energy.rs:75): Banister's fitness and fatigue, each `v * e^(-1 / tau) + gain * x` with the
     exponential correctly rounded at binary32, then the energy."""
-    R = T32.rnd
+    R = TIER.rnd
     e, fit, fat, rec, drain, t1, t2, g1, g2 = s
     x = rclamp(x, 0.0, 1.0) if math.isfinite(x) else 0.0
     fit, fat = (v if math.isfinite(v) else 0.0 for v in (fit, fat))
     if t1 > 0.0:
-        fit = R(R(fit * T32.exp(div32(-1.0, t1))) + R(g1 * x))
+        fit = R(R(fit * TIER.exp(div32(-1.0, t1))) + R(g1 * x))
     if t2 > 0.0:
-        fat = R(R(fat * T32.exp(div32(-1.0, t2))) + R(g2 * x))
+        fat = R(R(fat * TIER.exp(div32(-1.0, t2))) + R(g2 * x))
     n = R(e - R(x * drain)) if x > lit32("0.1") else R(e + R(rec * R(1.0 - x)))
     if math.isfinite(n):
         e = newtype_new(n, 0.0, 1.0)
@@ -7555,8 +7556,8 @@ def energy_tick(s, x):
 
 def energy_performance(fit, fat):
     """`performance()` (energy.rs:122): `1 / (1 + e^(-4 (fitness - fatigue)))`."""
-    R = T32.rnd
-    return div32(1.0, R(1.0 + T32.exp(R(-4.0 * R(fit - fat)))))
+    R = TIER.rnd
+    return div32(1.0, R(1.0 + TIER.exp(R(-4.0 * R(fit - fat)))))
 
 
 def energy_level(e):
@@ -7566,7 +7567,7 @@ def energy_level(e):
 
 def js_text32(x):
     """A binary32 value's text once JavaScript has held it: widened, as JSON.stringify writes the Number."""
-    return json_ref.js_json_number(json_ref.widen(T32.bits(x)))
+    return json_ref.js_json_number(json_ref.widen(T32.bits(T32.rnd(x))))
 
 
 def energy_rows():
@@ -7575,9 +7576,9 @@ def energy_rows():
     tests and the regulation's effectiveness at each threshold with its neighbours; `apply_recovery_modifier`,
     `exertion_from_mood`, `energy_from_personality`. Class A: EnergyLevel, the default, the JSON both ways, with the
     documents secureyeoman saves and those JavaScript rewrote (P4)."""
-    m = g.Module("energy")
+    m = tier_module("energy")
     rng = Rng(SEED + 3800)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     names = transcribed_variants("energy", "EnergyLevel", ENERGY_LEVELS)
     disp = display_table("energy", "EnergyLevel")
     for i, v in enumerate(names):
@@ -7593,8 +7594,8 @@ def energy_rows():
         m.row("EnergyLevel::from_json", "A", [g.sb(d)], out)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
-    xs = list(T32.specials()) + edge32("0.1", "0.3", "0.6", "0.9", "1.0") + [5.0, R(1e-3), 60.0]
+        return [TIER.tok(x) for x in v]
+    xs = list(TIER.specials()) + edge32("0.1", "0.3", "0.6", "0.9", "1.0") + [5.0, R(1e-3), 60.0]
     m.row("EnergyState::default", "A", [], vt(energy_default()))
 
     def run(fn, s, ex):
@@ -7625,7 +7626,7 @@ def energy_rows():
     levels += [x for th in ("0.1", "0.3", "0.6", "0.9") for x in near32(L(th), 8)]
     for e in levels + [R(rng.uniform(0, 1)) for _ in range(80)]:
         m.row("EnergyState::readers", "B", vt([e]), [g.i(energy_level(e)), g.b(e >= L("0.3")),
-                                                    T32.tok(R(0.5 + R(e * 0.5))), g.b(e < L("0.1"))])
+                                                    TIER.tok(R(0.5 + R(e * 0.5))), g.b(e < L("0.1"))])
     for n in range(240):
         e, rec = newtype_new(R(rng.uniform(0, 1)), 0.0, 1.0), L("0.03") if n % 3 else xs[(n * 7) % len(xs)]
         mod = xs[n % len(xs)] if n % 2 else R(rng.uniform(0.5, 1.6))
@@ -7635,7 +7636,7 @@ def energy_rows():
             out = newtype_new(v, 0.0, 1.0) if math.isfinite(v) else e
         m.row("EnergyState::apply_recovery_modifier", "B", vt([e, rec, mod]), vt([out]))
     for v in mood_vectors(rng, 120):
-        x = rclamp(div32(rsqrt(T32, mood_dot(v, v)), rsqrt(T32, 6.0)), 0.0, 1.0)
+        x = rclamp(div32(rsqrt(TIER, mood_dot(v, v)), rsqrt(TIER, 6.0)), 0.0, 1.0)
         m.row("exertion_from_mood", "B", vt(v), vt([x]))
     for n in range(125):
         pa, co, cu = (trait_level_numeric(x) / 2.0 for x in (n // 25, n // 5 % 5, n % 5))
@@ -7645,9 +7646,9 @@ def energy_rows():
         m.row("energy_from_personality", "B", [g.i(n // 25), g.i(n // 5 % 5), g.i(n % 5)], vt(s))
 
     def doc(s, js):
-        kv = [(f, js_text32(x) if js else json_ref.f32_text(T32.bits(x))) for f, x in zip(ENERGY_FIELDS, s)]
+        kv = [(f, js_text32(x) if js else TIER.json_text(x)) for f, x in zip(ENERGY_FIELDS, s)]
         return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
-    states = [energy_default(), [1.0, R(1e-7), R(5e-6), T32.max, T32.from_bits(1), L("0.1"), -0.0, 1.0, 0.5]]
+    states = [energy_default(), [1.0, R(1e-7), R(5e-6), TIER.max, TIER.from_bits(1), L("0.1"), -0.0, 1.0, 0.5]]
     states += [[R(rng.uniform(0, 1))] + [R(rng.uniform(0, 60)) for _ in range(8)] for _ in range(30)]
     docs = []
     for s in states:
@@ -7689,7 +7690,7 @@ def circadian_hour(c, t):
 def circadian_alertness(c, t):
     """`alertness(now)` (circadian.rs:156): two binary64 cosines, each correctly rounded and narrowed once, then
     binary32."""
-    R, h = T32.rnd, circadian_hour(c, t)
+    R, h = TIER.rnd, circadian_hour(c, t)
     a = R(T64.cos(RHYTHM_TAU * (h - 10.0) / 24.0))
     b = R(-T64.cos(RHYTHM_TAU * (h - 14.0) / 12.0))
     return rclamp_or(R(R(0.5 + R(c[1] * a)) + R(c[2] * b)), 0.0, 1.0, 0.5)
@@ -7702,15 +7703,15 @@ def circadian_rows():
     `series::alertness`, 48 hours at one-minute steps for each chronotype at one of P6-07's offsets. Class A: Chronotype
     and its shifts, the constructors, `circadian_from_personality` over every level of its four traits, the JSON both
     ways with the documents secureyeoman saves and those JavaScript rewrote (P4)."""
-    m = g.Module("circadian")
+    m = tier_module("circadian")
     rng = Rng(SEED + 3900)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     names = transcribed_variants("circadian", "Chronotype", CHRONOTYPES)
     disp = display_table("circadian", "Chronotype")
     for i, v in enumerate(names):
         m.row("Chronotype::to_string", "A", [g.i(i)], [g.s(disp[v])])
         m.row("Chronotype::to_json", "A", [g.i(i)], [g.s(f'"{v}"')])
-        m.row("Chronotype::phase_shift_hours", "A", [g.i(i)], [T32.tok(float(i - 2))])
+        m.row("Chronotype::phase_shift_hours", "A", [g.i(i)], [TIER.tok(float(i - 2))])
         for j in range(5):
             m.row("Chronotype::eq", "A", [g.i(i), g.i(j)], [g.b(i == j)])
     for d in unit_docs(names):
@@ -7722,11 +7723,11 @@ def circadian_rows():
     c0 = (2, L("0.3"), L("0.1"), 0.0)
 
     def ct(c):
-        return [g.i(c[0])] + [T32.tok(x) for x in c[1:]]
+        return [g.i(c[0])] + [TIER.tok(x) for x in c[1:]]
     m.row("CircadianRhythm::default", "A", [], ct(c0))
     for k in range(5):
         m.row("CircadianRhythm::with_chronotype", "A", [g.i(k)], ct((k,) + c0[1:]))
-    xs = list(T32.specials()) + edge32("14.0", "1.0") + [R(5.5), R(-9.5), 1000.0, R(5.75)]
+    xs = list(TIER.specials()) + edge32("14.0", "1.0") + [R(5.5), R(-9.5), 1000.0, R(5.75)]
     day = 1781481600                                                                    # 2026-06-15T00:00:00Z
     times = [(day + 3600 * h, 0) for h in range(24)] + [(day + 60 * k, 0) for k in (1, 10, 11, 530, 531, 1439)]
     times += [(day + 86399, 0), (day + 86399, 1_500_000_000), (-1, 999_999_999)]
@@ -7742,18 +7743,18 @@ def circadian_rows():
         c = cs[n % 5] if n < 500 else any_c()
         a = circadian_alertness(c, t)
         ins = ct(c) + [g.i(t[0]), g.i(t[1])]
-        m.row("CircadianRhythm::alertness", "C", ins, [T32.tok(a)])
+        m.row("CircadianRhythm::alertness", "C", ins, [TIER.tok(a)])
         d = R(a - 0.5)
         v = [0.0] * 6
         for e, w in ((0, "0.1"), (4, "0.15"), (1, "0.1")):
             v = mood_set(v, e, R(d * L(w)))
-        m.row("CircadianRhythm::mood_modulation", "C", ins, [T32.tok(x) for x in v])
-        m.row("CircadianRhythm::modifiers", "C", ins, [T32.tok(R(L("0.7") + R(a * L("0.6")))),
-                                                       T32.tok(R(L("0.6") + R(a * L("0.8"))))])
+        m.row("CircadianRhythm::mood_modulation", "C", ins, [TIER.tok(x) for x in v])
+        m.row("CircadianRhythm::modifiers", "C", ins, [TIER.tok(R(L("0.7") + R(a * L("0.6")))),
+                                                       TIER.tok(R(L("0.6") + R(a * L("0.8"))))])
     for k, off in enumerate(("-14.0", "-5.5", "0.0", "5.75", "14.0")):
         c = (k, c0[1], c0[2], L(off))
         m.row("series::alertness", "C", ct(c) + [g.i(1782043200), g.i(60), g.i(2880)],
-              [T32.tok(circadian_alertness(c, (1782043200 + 60 * j, 0))) for j in range(2880)],
+              [TIER.tok(circadian_alertness(c, (1782043200 + 60 * j, 0))) for j in range(2880)],
               "48 hours, P6-07's on the library")
     for n in range(625):
         lv = [n // 125, n // 25 % 5, n // 5 % 5, n % 5]
@@ -7763,7 +7764,7 @@ def circadian_rows():
         m.row("circadian_from_personality", "A", [g.i(x) for x in lv], ct((k,) + c0[1:]))
 
     def doc(c, js):
-        kv = [("chronotype", f'"{names[c[0]]}"')] + [(f, js_text32(x) if js else json_ref.f32_text(T32.bits(x)))
+        kv = [("chronotype", f'"{names[c[0]]}"')] + [(f, js_text32(x) if js else TIER.json_text(x))
                                                     for f, x in zip(CIRCADIAN_FIELDS[1:], c[1:])]
         return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
     docs = []
@@ -7820,7 +7821,7 @@ def flow_tick(s, v, energy, alertness):
             ph, acc = 1, rate
     elif ph == 1:
         if ok:
-            acc = T32.rnd(acc + rate)
+            acc = TIER.rnd(acc + rate)
             if acc >= entry:
                 ph, dur = 2, 0
         else:
@@ -7837,12 +7838,12 @@ def flow_tick(s, v, energy, alertness):
 
 def flow_readers(s):
     """`is_in_flow`, `is_building`, `build_progress`, `performance_bonus`, the drain's and the stress's modifiers."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     entry = s[11] if math.isfinite(s[11]) else 1.0
     prog = 0.0 if entry <= 0.0 else rclamp_or(div32(s[1], entry), 0.0, 1.0, 0.0)
     act = s[0] == 2
     bonus = R(L("1.1") + R(rmin(div32(R(float(s[2])), 60.0), 1.0) * L("0.2"))) if act else 1.0
-    return [g.b(act), g.b(s[0] == 1)] + [T32.tok(x) for x in (prog, bonus, 0.5 if act else 1.0,
+    return [g.b(act), g.b(s[0] == 1)] + [TIER.tok(x) for x in (prog, bonus, 0.5 if act else 1.0,
                                                               L("0.3") if act else 1.0)]
 
 
@@ -7860,9 +7861,9 @@ def flow_rows():
     `check_conditions` at each threshold with its neighbours and over settings of every kind, the six, whether all are
     met and how many; FlowPhase, the default, the JSON of both types both ways, with the documents secureyeoman saves
     and those JavaScript rewrote (P4). Class B: `readers`, `flow_from_personality` over every level of its traits."""
-    m = g.Module("flow")
+    m = tier_module("flow")
     rng = Rng(SEED + 4000)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     names = transcribed_variants("flow", "FlowPhase", FLOW_PHASES)
     disp = display_table("flow", "FlowPhase")
     for i, v in enumerate(names):
@@ -7878,13 +7879,13 @@ def flow_rows():
         m.row("FlowPhase::from_json", "A", [g.sb(d)], out)
 
     def st(s):
-        return [g.i(s[0]), T32.tok(s[1]), g.i(s[2])] + [T32.tok(x) for x in s[3:]]
+        return [g.i(s[0]), TIER.tok(s[1]), g.i(s[2])] + [TIER.tok(x) for x in s[3:]]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     m.row("FlowState::default", "A", [], st(flow_default()))
     good = [0.0, L("0.3"), L("0.3"), 0.0, L("0.6"), L("0.1")]
-    xs = list(T32.specials()) + edge32("0.05", "0.3", "1.0") + [2.0, R(-0.4)]
+    xs = list(TIER.specials()) + edge32("0.05", "0.3", "1.0") + [2.0, R(-0.4)]
 
     def settings(p):
         s = flow_default()
@@ -7905,7 +7906,7 @@ def flow_rows():
         m.row("FlowState::check_conditions", "A", st(s) + vt(v + [e, al]),
               [g.b(x) for x in c] + [g.b(all(c)), g.i(sum(c))])
     for k, th in ((4, "0.4"), (5, "0.3"), (1, "0.1"), (1, "0.7"), (2, "0.1"), (6, "0.3"), (7, "0.3")):
-        for x in near32(L(th), 8) + list(T32.specials()):
+        for x in near32(L(th), 8) + list(TIER.specials()):
             v = good + [0.5, 0.5]
             v[k] = x
             conds(flow_default(), v[:6], v[6], v[7])
@@ -7917,7 +7918,7 @@ def flow_rows():
         for v, e, al in frames:
             s = flow_tick(s, v, e, al)
             ins += vt(v + [e, al])
-            out += [g.i(s[0]), T32.tok(s[1]), g.i(s[2])]
+            out += [g.i(s[0]), TIER.tok(s[1]), g.i(s[2])]
         m.row("FlowState::tick", "T", ins, out)
     for n in range(220):
         s = flow_default() if n % 3 == 0 else settings(0.3)
@@ -7932,7 +7933,7 @@ def flow_rows():
         s[10] = L(f"0.{r:03d}")
         while s[0] != 2:
             s, n = flow_tick(s, good, 0.5, 0.5), n + 1
-        m.row("session::entry", "T", [T32.tok(s[10])], [g.i(n), T32.tok(s[1])], "P6-10.01's session on the library")
+        m.row("session::entry", "T", [TIER.tok(s[10])], [g.i(n), TIER.tok(s[1])], "P6-10.01's session on the library")
     for n in range(400):
         s = flow_default()
         s[0], s[2] = n % 4, [0, 1, 29, 30, 59, 60, 61, 16777217, 0xFFFFFFFF][n % 9] if n % 2 else rng.int(0, 80)
@@ -7952,7 +7953,7 @@ def flow_rows():
 
     def doc(s, js):
         kv = [("phase", f'"{names[s[0]]}"')]
-        kv += [(f, str(x) if f == "flow_duration" else js_text32(x) if js else json_ref.f32_text(T32.bits(x)))
+        kv += [(f, str(x) if f == "flow_duration" else js_text32(x) if js else TIER.json_text(x))
                for f, x in zip(FLOW_FIELDS[1:], s[1:])]
         return "{" + ",".join(f'"{f}":{x}' for f, x in (sorted(kv) if js else kv)) + "}"
     docs = []
@@ -8008,7 +8009,7 @@ def salience_new(u, i):
 
 def salience_magnitude(s):
     """`magnitude()` (salience.rs:55): the square root of the product."""
-    return rsqrt(T32, T32.rnd(s[0] * s[1]))
+    return rsqrt(TIER, TIER.rnd(s[0] * s[1]))
 
 
 def salience_of_memory(v, x):
@@ -8018,12 +8019,12 @@ def salience_of_memory(v, x):
     for y in v:
         if math.isfinite(y):
             peak = rmax(peak, abs(y))
-    return salience_new(T32.rnd(abs(v[1]) * k), T32.rnd(peak * k))
+    return salience_new(TIER.rnd(abs(v[1]) * k), TIER.rnd(peak * k))
 
 
 def salience_weighted(mems, th):
     """`salience_weighted_mood(memories, threshold)` (salience.rs:187)."""
-    R = T32.rnd
+    R = TIER.rnd
     sums, total = [0.0] * 6, 0.0
     for v, x in mems:
         mag = salience_magnitude(salience_of_memory(v, x))
@@ -8035,7 +8036,7 @@ def salience_weighted(mems, th):
         sums = [R(s + R(y * w)) if math.isfinite(y) else s for s, y in zip(sums, v)]
         total = R(total + w)
     out = [0.0] * 6
-    if total > F32_EPSILON:
+    if total > TIER.eps:
         for e, s in enumerate(sums):
             out = mood_set(out, e, div32(s, total))
     return out
@@ -8047,9 +8048,9 @@ def salience_rows():
     praiseworthiness and likelihood, the deviation, the memory's intensity), `memory_salience` and
     `salience_weighted_mood` over values of every kind. Class A: `filter_salient`, each memory kept as its index and its
     score, the most salient first, equal ones in their order; SalienceLevel; the score's JSON both ways."""
-    m = g.Module("salience")
+    m = tier_module("salience")
     rng = Rng(SEED + 4100)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     names = transcribed_variants("salience", "SalienceLevel", SALIENCE_LEVELS)
     disp = display_table("salience", "SalienceLevel")
     for i, v in enumerate(names):
@@ -8065,8 +8066,8 @@ def salience_rows():
         m.row("SalienceLevel::from_json", "A", [g.sb(d)], out)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
-    xs = list(T32.specials()) + edge32("1.0") + [2.0, R(-0.4)]
+        return [TIER.tok(x) for x in v]
+    xs = list(TIER.specials()) + edge32("1.0") + [2.0, R(-0.4)]
 
     def draw(lo, hi, p=0.15):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
@@ -8076,11 +8077,11 @@ def salience_rows():
     pairs = [(x, x) for th in ("0.2", "0.45", "0.75") for x in near32(L(th), 8)] + [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0)]
     pairs += [(x, 1.0) for th in ("0.04", "0.2025", "0.5625") for x in near32(L(th), 8)]
     pairs += [(R(rng.uniform(0, 1)), R(rng.uniform(0, 1))) for _ in range(300)]
-    pairs += [(T32.from_bits(1), T32.from_bits(1)), (T32.from_bits(1), 1.0), (R(1e-30), R(1e-30))]
+    pairs += [(TIER.from_bits(1), TIER.from_bits(1)), (TIER.from_bits(1), 1.0), (R(1e-30), R(1e-30))]
     for p_ in pairs:
         mag = salience_magnitude(p_)
         lv = next((3 - k for k, th in enumerate(("0.75", "0.45", "0.2")) if mag >= L(th)), 0)
-        m.row("SalienceScore::readers", "B", vt(p_), [T32.tok(mag), g.i(lv)])
+        m.row("SalienceScore::readers", "B", vt(p_), [TIER.tok(mag), g.i(lv)])
     for n in range(700):
         de, pr, li, dv, mi = draw(-1, 1), draw(-1, 1), draw(0, 1), draw(0, 1), draw(0, 1)
         u = rclamp(R(R(abs(de) * li) * R(1.0 + rclamp(dv, 0.0, 1.0))), 0.0, 1.0)
@@ -8096,7 +8097,7 @@ def salience_rows():
         mems = [mem(0.05) for _ in range(rng.int(0, 12))]
         mems += [mems[k] for k in range(len(mems)) if rng.unit() < 0.3]
         th = [0.0, L("0.1"), L("0.3"), math.nan, -math.inf, 1.0][n % 6] if n % 2 else R(rng.uniform(0, 0.6))
-        ins = [T32.tok(th)] + [x for v, k in mems for x in vt(v + [k])]
+        ins = [TIER.tok(th)] + [x for v, k in mems for x in vt(v + [k])]
         kept = [(i, salience_of_memory(v, k)) for i, (v, k) in enumerate(mems)]
         kept = sorted((x for x in kept if salience_magnitude(x[1]) >= th), key=lambda x: -salience_magnitude(x[1]))
         m.row("filter_salient", "A", ins, [g.v(len(kept))] + [y for i, s in kept for y in [g.i(i)] + vt(s)])
@@ -8104,7 +8105,7 @@ def salience_rows():
     docs, levels = [], [newtype_new(x, 0.0, 1.0) for x in xs] + [R(0.7), R(1e-7), R(0.8)]
     for n, x in enumerate(levels):
         s = (x, levels[(n * 5) % len(levels)])
-        u, i = (json_ref.f32_text(T32.bits(y)) for y in s)
+        u, i = (TIER.json_text(y) for y in s)
         d = f'{{"urgency":{u},"importance":{i}}}'
         m.row("SalienceScore::to_json", "A", vt(s), [g.s(d)])
         docs += [d, f'{{"importance":{js_text32(s[1])},"urgency":{js_text32(s[0])}}}']
@@ -8261,7 +8262,7 @@ def actr_rows():
     A: `session`, what a run of rehearsals, links and spreading leaves, evictions and all (the store's capacity, decay
     and half-life, how many entries and links it starts with and each, then (0, tag, time), (1, tag, tag, delta) and
     (2, tag, time) steps); `retrieve_above`, the indices; the JSON of all three types both ways."""
-    m = g.Module("actr")
+    m = tier_module("actr")
     rng = Rng(SEED + 4200)
     lossy = text_ref.from_utf8_lossy
     xs = list(T64.specials()) + [300.0, 1e-9, 1e9, 4.0, 0.1]
@@ -8388,7 +8389,7 @@ class PrefStore:
 
     def update(self, e, x, now):
         """`PreferenceEntry::update` (preference.rs:47)."""
-        R = T32.rnd
+        R = TIER.rnd
         al = div32(1.0, R(1.0 + R(float(e[2]))))
         k = self.bias[0] if x >= 0.0 else self.bias[1]
         y = R(x * (k if math.isfinite(k) else 0.0))
@@ -8410,19 +8411,19 @@ class PrefStore:
         self.update(e, x, now)
 
     def decay(self, rate):
-        k = T32.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
+        k = TIER.rnd(1.0 - rclamp_or(rate, 0.0, 1.0, 0.0))
         for e in self.entries:
-            e[1] = newtype_new(T32.rnd(e[1] * k), -1.0, 1.0)
+            e[1] = newtype_new(TIER.rnd(e[1] * k), -1.0, 1.0)
         self.entries = [e for e in self.entries if abs(e[1]) >= lit32("0.01") or e[2] >= 2]
 
 
 def pref_entry_json(e):
-    return (f'{{"tag":{json_ref.serde_string(e[0])},"valence":{json_ref.f32_text(T32.bits(e[1]))},'
+    return (f'{{"tag":{json_ref.serde_string(e[0])},"valence":{TIER.json_text(e[1])},'
             f'"exposure_count":{e[2]},"last_exposure":"{rfc3339_ref.write(*e[3])}"}}')
 
 
 def pref_bias_json(b):
-    p, n = (json_ref.f32_text(T32.bits(x)) for x in b)
+    p, n = (TIER.json_text(x) for x in b)
     return f'{{"positive_gain":{p},"negative_gain":{n}}}'
 
 
@@ -8460,21 +8461,21 @@ def preference_rows():
     leaves, evictions and all (the capacity, the two gains, how many entries it starts with and each, then (0, tag,
     outcome, secs, nanos) and (1, rate) steps); `top_preferences` and `bottom_preferences`, the indices; the bias; the
     JSON of all three types both ways. Class B: `bias_from_personality`."""
-    m = g.Module("preference")
+    m = tier_module("preference")
     rng = Rng(SEED + 4300)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     lossy = text_ref.from_utf8_lossy
-    xs = list(T32.specials()) + edge32("0.01") + [R(0.3), R(-0.7)]
+    xs = list(TIER.specials()) + edge32("0.01") + [R(0.3), R(-0.7)]
     tags = [b"agent_a", b"b", b"", "é".encode(), b"x\xffy", b"\xff", b"topic", b"c", b"d"]
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def num(lo, hi, p=0.1):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
 
     def e_toks(es):
-        return [x for e in es for x in [g.s(e[0]), T32.tok(e[1]), g.i(e[2]), g.i(e[3][0]), g.i(e[3][1])]]
+        return [x for e in es for x in [g.s(e[0]), TIER.tok(e[1]), g.i(e[2]), g.i(e[3][0]), g.i(e[3][1])]]
     m.row("PreferenceBias::default", "A", [], vt([1.0, 1.0]))
     now = (1781481600, 0)
     for n in range(120):
@@ -8511,7 +8512,7 @@ def preference_rows():
             else:
                 tg, x, at = tags[rng.int(0, len(tags) - 1)], num(-1.1, 1.1), time_instant(rng, 0, 4 * 10 ** 9)
                 s.record(lossy(tg), x, at)
-                ins += [g.i(0), g.sb(tg), T32.tok(x), g.i(at[0]), g.i(at[1])]
+                ins += [g.i(0), g.sb(tg), TIER.tok(x), g.i(at[0]), g.i(at[1])]
         m.row("PreferenceStore::session", "A", ins, [g.v(len(s.entries))] + e_toks(s.entries))
         for fn, sg in (("top_preferences", -1.0), ("bottom_preferences", 1.0)):
             top = [0, 1, 2, 3, 100, U64 - 1][(n + (sg > 0)) % 6]
@@ -8612,19 +8613,19 @@ def json_window(v):
 
 
 def window_json(w):
-    return f'{{"start_hour":{w[0]},"end_hour":{w[1]},"activation":{json_ref.f32_text(T32.bits(w[2]))}}}'
+    return f'{{"start_hour":{w[0]},"end_hour":{w[1]},"activation":{TIER.json_text(w[2])}}}'
 
 
 def schedule_json(ws, off, default):
     return ('{"windows":[' + ",".join(map(window_json, ws)) + f'],"timezone_offset_secs":{off},"default_activation":'
-            + json_ref.f32_text(T32.bits(default)) + "}")
+            + TIER.json_text(default) + "}")
 
 
 def schedule_display(ws):
     """Display (active_hours.rs:134): `09:00–17:00 (100%)`, the windows joined by commas."""
     if not ws:
         return "no schedule (always default)"
-    return ", ".join(f"{a:02}:00–{b:02}:00 ({fixed32(T32.rnd(x * 100.0), 0)}%)" for a, b, x in ws)
+    return ", ".join(f"{a:02}:00–{b:02}:00 ({fixed32(TIER.rnd(x * 100.0), 0)}%)" for a, b, x in ws)
 
 
 def active_hours_rows():
@@ -8632,16 +8633,16 @@ def active_hours_rows():
     schedule's: its offset `i:`, its default and then its windows to the row's end (after a time, where there is one).
     `ActiveWindow::new` and, for every pair of hours, `hours`: which of 0 to 24 and 255 it holds. `at`: the activation,
     is_active and is_dormant at any time, offset and windows. Display, the four factories, the JSON both ways."""
-    m = g.Module("active_hours")
+    m = tier_module("active_hours")
     rng = Rng(SEED + 4400)
-    R, L = T32.rnd, lit32
-    xs = list(T32.specials()) + edge32("0.1", "0.5", "1.0") + [R(x) for x in (0.005, 0.015, 0.025, 0.125, 0.995, 7.5)]
+    R, L = TIER.rnd, lit32
+    xs = list(TIER.specials()) + edge32("0.1", "0.5", "1.0") + [R(x) for x in (0.005, 0.015, 0.025, 0.125, 0.995, 7.5)]
 
     def wt(w):
-        return [g.i(w[0]), g.i(w[1]), T32.tok(w[2])]
+        return [g.i(w[0]), g.i(w[1]), TIER.tok(w[2])]
     for n, x in enumerate(xs):
         a, b = [0, 9, 22, 23, 24, 25, 255][n % 7], [0, 17, 6, 24, 25, 30, 255, 23][n % 8]
-        m.row("ActiveWindow::new", "A", [g.i(a), g.i(b), T32.tok(x)], wt(window_new(a, b, x)))
+        m.row("ActiveWindow::new", "A", [g.i(a), g.i(b), TIER.tok(x)], wt(window_new(a, b, x)))
     for a in list(range(25)) + [255]:
         for b in list(range(26)) + [255]:
             m.row("ActiveWindow::hours", "A", [g.i(a), g.i(b)],
@@ -8663,21 +8664,21 @@ def active_hours_rows():
         if n % 50 == 0:
             at = [(rfc3339_ref.MIN_SECS, 0), (rfc3339_ref.MAX_SECS, 0), (-1, 999_999_999)][n // 50 % 3]
         x = schedule_activation(ws, off, default, at)
-        m.row("ActiveHoursSchedule::at", "A", [g.i(off), T32.tok(default), g.i(at[0]), g.i(at[1])]
-              + [y for w in ws for y in wt(w)], [T32.tok(x), g.b(x > 0.5), g.b(x < L("0.1"))])
+        m.row("ActiveHoursSchedule::at", "A", [g.i(off), TIER.tok(default), g.i(at[0]), g.i(at[1])]
+              + [y for w in ws for y in wt(w)], [TIER.tok(x), g.b(x > 0.5), g.b(x < L("0.1"))])
     made = []
     for n in range(80):
         ws = windows(n % 5) if n % 2 else [[n % 24, 24 - n % 3, xs[n % len(xs)]]]
         made.append((ws, [0, -18000, 2147483647, -2147483648, 3600][n % 5], xs[(n * 3) % len(xs)] if n % 4 else 0.0))
     docs = []
     for ws, off, default in made:
-        ins = [g.i(off), T32.tok(default)] + [y for w in ws for y in wt(w)]
+        ins = [g.i(off), TIER.tok(default)] + [y for w in ws for y in wt(w)]
         m.row("ActiveHoursSchedule::to_string", "A", ins, [g.s(schedule_display(ws))])
         m.row("ActiveHoursSchedule::to_json", "A", ins, [g.s(schedule_json(ws, off, default))])
         docs.append(schedule_json(ws, off, default))
     for fn, w, default in (("new", [], 0.0), ("default_schedule", [9, 17, 1.0], 0.0), ("always_on", [], 1.0),
                            ("night_owl_schedule", [14, 2, 1.0], 0.0), ("early_bird_schedule", [5, 14, 1.0], 0.0)):
-        m.row(fn, "A", [], [g.i(0), T32.tok(default)] + (wt(w) if w else []))
+        m.row(fn, "A", [], [g.i(0), TIER.tok(default)] + (wt(w) if w else []))
     w1 = window_json([9, 17, 0.5])
     d0 = schedule_json([[9, 17, 0.5]], -18000, 0.25)
     docs += [d0.replace("-18000", x)
@@ -8694,7 +8695,7 @@ def active_hours_rows():
             q = json_struct_value(json_doc(d.encode()), SCHEDULE_FIELDS)
             ws = [json_window(v) for v in json_list(q[0])]
             off, x = json_range(q[1], -2 ** 31, 2 ** 31 - 1), json_f32(q[2])
-            out = [g.i(off), T32.tok(x)] + [y for w in ws for y in wt(w)]
+            out = [g.i(off), TIER.tok(x)] + [y for w in ws for y in wt(w)]
         except JsonRefused:
             out = [g.err("Deserialize")]
         m.row("ActiveHoursSchedule::from_json", "A", [g.s(d)], out)
@@ -8732,14 +8733,14 @@ def prod32(*xs):
     out = None
     for x in xs:
         x = lit32(x) if isinstance(x, str) else x
-        out = x if out is None else T32.rnd(out * x)
+        out = x if out is None else TIER.rnd(out * x)
     return out
 
 
 def env_heat_index(t, rh):
     """`heat_index()` (environment.rs:202): Rothfusz's regression, each term's products and then the sum left to
     right."""
-    R = T32.rnd
+    R = TIER.rnd
     if t < 27.0:
         return t
     s = R(lit32("-8.785") + prod32("1.611", t))
@@ -8752,11 +8753,11 @@ def env_heat_index(t, rh):
 
 def env_wind_chill(t, wind):
     """`wind_chill()` (environment.rs:223): one correctly rounded power, the wind in km/h to 0.16."""
-    R = T32.rnd
+    R = TIER.rnd
     k = prod32(wind, "3.6")
     if t > 10.0 or k < lit32("4.8"):
         return t
-    v = T32.pow(k, lit32("0.16"))
+    v = TIER.pow(k, lit32("0.16"))
     return R(R(R(lit32("13.12") + prod32("0.6215", t)) - prod32("11.37", v)) + prod32("0.3965", t, v))
 
 
@@ -8771,12 +8772,12 @@ def env_sensitivity(lv):
     if lv is None:
         return 0.0, 0.0, 0.0, 0.0
     p, e, co, cu = (trait_level_numeric(x) / 2.0 for x in lv)
-    return p, T32.rnd(T32.rnd(-p * 0.5) + T32.rnd(e * 0.5)), co, cu
+    return p, TIER.rnd(TIER.rnd(-p * 0.5) + TIER.rnd(e * 0.5)), co, cu
 
 
 def env_effect(v, weather, lv):
     """`environmental_modifiers(env, personality)` (environment.rs:383), v the eight numbers: EFFECT_FIELDS' nine."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     temp, hum, press, lux, noise, wind, aqi, alt = v
     patience, sens, resilience, curiosity = env_sensitivity(lv)
 
@@ -8860,9 +8861,9 @@ def environment_rows():
     `environmental_modifiers`, the nine, with each number at each threshold and its neighbours and at its extremes,
     every weather and every level of the four traits; `environment_adjusted`, every number of the three states. Class A:
     WeatherCondition, the six places and the default, the neutral effect, the JSON of both types both ways."""
-    m = g.Module("environment")
+    m = tier_module("environment")
     rng = Rng(SEED + 4500)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     names = transcribed_variants("environment", "WeatherCondition", WEATHER)
     disp = display_table("environment", "WeatherCondition")
     for i, v in enumerate(names):
@@ -8879,13 +8880,13 @@ def environment_rows():
         m.row("WeatherCondition::from_json", "A", [g.sb(d)], out)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     places = [[L(x) for x in txt.split()] for _, txt, _ in PLACES]
     for (fn, _, w), v in zip(PLACES, places):
         m.row(f"Environment::{fn}", "A", [], vt(v) + [g.i(w)])
     m.row("Environment::default", "A", [], vt(places[0]) + [g.i(0)])
     m.row("EnvironmentalEffect::neutral", "A", [], vt([1.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]))
-    xs = list(T32.specials()) + [R(x) for x in (1e6, -1e6, 1e30, -1e30)]
+    xs = list(TIER.specials()) + [R(x) for x in (1e6, -1e6, 1e30, -1e30)]
     # Each number's thresholds (the wind's 4.8 km/h, the pressure's deviation of -0.015) and the ends of its ranges.
     marks = (("-273.15", "-40.0", "-20.0", "0.0", "10.0", "27.0", "30.0", "35.0", "40.0", "50.0", "60.0"),
              ("0.0", "60.0", "100.0", "200.0"), ("870.0", "967.65375", "998.05125", "1013.25", "1085.0"),
@@ -8936,7 +8937,7 @@ def environment_rows():
         m.row("environment_adjusted", "C", ins, vt(out + mo))
 
     def doc(fields, v, w=None):
-        kv = [f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(fields, v)]
+        kv = [f'"{f}":{TIER.json_text(x)}' for f, x in zip(fields, v)]
         return "{" + ",".join(kv + ([] if w is None else [f'"weather":"{names[w]}"'])) + "}"
     docs, edocs = [], []
     for n in range(50):
@@ -8982,7 +8983,7 @@ def signal_tick_rows():
     The input: for each tick its burst, (1, emotion, intensity, secs, nanos) each, then (0, secs, nanos). Class T,
     `values`: after each tick the mood's six, the load, the energy, its fitness and fatigue, the alertness and flow's
     accumulator. Class A, `labels`: the MoodState, StressLevel, EnergyLevel and FlowPhase."""
-    m = g.Module("signal_tick")
+    m = tier_module("signal_tick")
     rng = Rng(SEED + 6 + 12001)
     states = enum_variants("mood/types", "MoodState")
     us, t0 = 1_000_000, 1782043200
@@ -8995,20 +8996,20 @@ def signal_tick_rows():
         burst = [(rng.int(0, 5), rng.uniform(-0.6, 0.6)) for _ in range(rng.int(1, 3))] if rng.int(0, 3) == 0 else []
         for e, x in burst:
             at = (now // us, now % us * 1000)
-            mood = es_stimulate_at(mood, e, T32.rnd(x), at)
-            ins += [g.i(1), g.i(e), T32.tok(T32.rnd(x)), g.i(at[0]), g.i(at[1])]
+            mood = es_stimulate_at(mood, e, TIER.rnd(x), at)
+            ins += [g.i(1), g.i(e), TIER.tok(TIER.rnd(x)), g.i(at[0]), g.i(at[1])]
             now += 1
         at = (now // us, now % us * 1000)
         ins += [g.i(0), g.i(at[0]), g.i(at[1])]
         mood = es_apply_decay(mood, at)
         v = mood[0]
         stress = stress_tick(stress, v[0], v[1], v[5])
-        energy = energy_tick(energy, rclamp(div32(rsqrt(T32, mood_dot(v, v)), rsqrt(T32, 6.0)), 0.0, 1.0))
+        energy = energy_tick(energy, rclamp(div32(rsqrt(TIER, mood_dot(v, v)), rsqrt(TIER, 6.0)), 0.0, 1.0))
         a = circadian_alertness(circ, at)
         flow = flow_tick(flow, v, energy[0], a)
         vals += list(v) + [stress[0]] + energy[:3] + [a, flow[1]]
         labs += [states.index(es_classify(v)), stress_level(stress), energy_level(energy[0]), flow[0]]
-    m.row("values", "T", ins, [T32.tok(x) for x in vals], "P6-12.01's session on the library")
+    m.row("values", "T", ins, [TIER.tok(x) for x in vals], "P6-12.01's session on the library")
     m.row("labels", "A", ins, [g.i(x) for x in labs], "P6-12.01's session on the library")
     return m
 
@@ -9067,13 +9068,13 @@ def belief_emotion_tag(e, is_self, agent):
 
 def belief_suppressed(conv, gap):
     """`suppression_modulated_conviction` (belief.rs:1086)."""
-    R = T32.rnd
+    R = TIER.rnd
     return rmax(R(conv * R(1.0 - R(rclamp(gap, 0.0, 1.0) * lit32("0.6")))), lit32("0.05"))
 
 
 def belief_depth(gap, x):
     """`compute_suppression_depth` (belief.rs:1096)."""
-    R = T32.rnd
+    R = TIER.rnd
     return rclamp(R(R(rclamp(gap, 0.0, 1.0) * rclamp(x, 0.0, 1.0)) * lit32("0.8")), 0.0, 1.0)
 
 
@@ -9094,7 +9095,7 @@ class Beliefs:
     @classmethod
     def reinforce_one(cls, b, ev, now):
         """`Belief::reinforce` (belief.rs:155)."""
-        R = T32.rnd
+        R = TIER.rnd
         b[4] = min(b[4] + 1, 0xFFFFFFFF)
         b[3] = rclamp(R(b[3] + R(lit32("0.1") * R(1.0 - b[3]))), 0.0, 1.0)
         b[8] = now
@@ -9104,7 +9105,7 @@ class Beliefs:
     def challenge_one(cls, b, ev, now):
         """`Belief::challenge` (belief.rs:167)."""
         b[5] = min(b[5] + 1, 0xFFFFFFFF)
-        b[3] = rmax(T32.rnd(b[3] * lit32("0.85")), lit32("0.05"))
+        b[3] = rmax(TIER.rnd(b[3] * lit32("0.85")), lit32("0.05"))
         b[8] = now
         cls.remember(b, ev)
 
@@ -9113,7 +9114,7 @@ class Beliefs:
 
     def push(self, kind, tag, val, conv, ev, now, depth):
         if len(self.bs) >= self.cap and self.bs:
-            at, least = 0, T32.max
+            at, least = 0, TIER.max
             for i, b in enumerate(self.bs):
                 if b[3] < least:
                     at, least = i, b[3]
@@ -9130,7 +9131,7 @@ class Beliefs:
 
     def reinforce_suppressed(self, kind, tag, val, ev, supp, now):
         """`reinforce_or_create_with_suppression` (belief.rs:1108)."""
-        R, L = T32.rnd, lit32
+        R, L = TIER.rnd, lit32
         supp, b = rclamp(supp, 0.0, 1.0), self.find(tag)
         if b is None:
             self.push(kind, tag, val, belief_suppressed(L("0.1"), supp), ev, now, supp)
@@ -9143,12 +9144,12 @@ class Beliefs:
     def apply_emotion(self, e, x, is_self, agent, gap, now):
         """`apply_emotion_to_beliefs` (belief.rs:1159)."""
         kind, tag = EMOTION_BELIEFS[e][0 if is_self else 1][0], belief_emotion_tag(e, is_self, agent)
-        val = T32.rnd((1.0 if e in GOOD_EMOTIONS else -1.0) * rclamp(x, 0.0, 1.0))
+        val = TIER.rnd((1.0 if e in GOOD_EMOTIONS else -1.0) * rclamp(x, 0.0, 1.0))
         self.reinforce_suppressed(kind, tag, val, "emotion", belief_depth(gap, x), now)
 
     def decay(self, rate):
         """`decay(rate)` (belief.rs:333)."""
-        R = T32.rnd
+        R = TIER.rnd
         r = rclamp_or(rate, 0.0, 1.0, 0.0)
         for b in self.bs:
             k = R(r * R(1.0 - R(rclamp_or(b[9], 0.0, 1.0, 0.0) * 0.5)))
@@ -9165,18 +9166,18 @@ class Beliefs:
             if len(v) > 1:
                 pairs += len(v) * (len(v) - 1) // 2
                 against += sum(x > 0.0 for x in v) * sum(x < 0.0 for x in v)
-        return T32.rnd(1.0 - T32.rnd(min(against / pairs, 1.0))) if pairs else 1.0
+        return TIER.rnd(1.0 - TIER.rnd(min(against / pairs, 1.0))) if pairs else 1.0
 
     def traits(self):
         """(trait, valence times direction, conviction) of each self-belief about a trait, in order."""
         for b in self.bs:
             hit = belief_tag_trait(b[1]) if b[0] == 0 else None
             if hit is not None:
-                yield hit[0], T32.rnd(b[2] * hit[1]), b[3]
+                yield hit[0], TIER.rnd(b[2] * hit[1]), b[3]
 
     def self_model(self):
         """`SelfModel::update_from_beliefs` (belief.rs:481): the fifteen signals and the fifteen counts."""
-        R = T32.rnd
+        R = TIER.rnd
         p, w, n = [0.0] * 15, [0.0] * 15, [0] * 15
         for k, v, c in self.traits():
             p[k], w[k], n[k] = R(p[k] + R(v * c)), R(w[k] + c), n[k] + 1
@@ -9184,14 +9185,14 @@ class Beliefs:
 
     def pressure(self):
         """`belief_trait_pressure` (belief.rs:867)."""
-        R, p = T32.rnd, [0.0] * 15
+        R, p = TIER.rnd, [0.0] * 15
         for k, v, c in self.traits():
             p[k] = R(p[k] + R(R(v * c) * lit32("0.2")))
         return p
 
     def world_model(self):
         """`WorldModel::update_from_beliefs` (belief.rs:684): the trust and meaning signals, then their evidence."""
-        R, sig = T32.rnd, []
+        R, sig = TIER.rnd, []
         rel = [b for b in self.bs if b[0] == 1] + [b for b in self.bs if b[0] == 2]
         for words in (TRUST_WORDS, MEANING_WORDS):
             s = w = 0.0
@@ -9209,7 +9210,7 @@ class Beliefs:
         for s in self.bs:
             for w in self.bs if s[0] == 0 else ():
                 if w[0] == 1 and ((s[2] > 0.0 and w[2] > 0.0) or (s[2] < 0.0 and w[2] < 0.0)):
-                    x = T32.rnd(s[3] * w[3])
+                    x = TIER.rnd(s[3] * w[3])
                     if x > top:
                         best, top = (s[1], w[1], cosmic), x
         return best
@@ -9222,7 +9223,7 @@ def self_clarity(n):
 
 def self_consistency(p, n, lv):
     """`self_consistency(profile)` (belief.rs:521), lv the fifteen levels."""
-    R = T32.rnd
+    R = TIER.rnd
     agree = total = 0.0
     for x, c, level in zip(p, n, lv):
         if c == 0:
@@ -9238,7 +9239,7 @@ def self_consistency(p, n, lv):
 
 
 def belief_json(b):
-    R = [json_ref.f32_text(T32.bits(x)) for x in (b[2], b[3], b[9])]
+    R = [TIER.json_text(x) for x in (b[2], b[3], b[9])]
     return (f'{{"kind":"{BELIEF_KINDS[b[0]]}","tag":{json_ref.serde_string(b[1])},"valence":{R[0]},"conviction":{R[1]},'
             f'"supporting_evidence":{b[4]},"contradicting_evidence":{b[5]},"source_memories":['
             + ",".join(json_ref.serde_string(x) for x in b[6]) + f'],"formed_at":"{rfc3339_ref.write(*b[7])}",'
@@ -9273,11 +9274,11 @@ def belief_rows():
     understanding's and a belief's own numbers. Class A: `strongest_beliefs`, `beliefs_of_kind`, `shadow_beliefs`, the
     indices; `check_insight`; the tags' traits and axes; the emotions' kinds and tags; `identity_alignment`; the two
     enums; the JSON of all five types both ways."""
-    m = g.Module("belief")
+    m = tier_module("belief")
     rng = Rng(SEED + 4600)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     lossy = text_ref.from_utf8_lossy
-    xs = list(T32.specials()) + edge32("0.01", "0.05") + [R(0.3), R(-0.7), R(0.9)]
+    xs = list(TIER.specials()) + edge32("0.01", "0.05") + [R(0.3), R(-0.7), R(0.9)]
     for ty, want in (("BeliefKind", BELIEF_KINDS), ("EmotionCategory", EMOTION_CATEGORIES)):
         names, disp = transcribed_variants("belief", ty, want), display_table("belief", ty)
         for i, v in enumerate(names):
@@ -9293,7 +9294,7 @@ def belief_rows():
             m.row(f"{ty}::from_json", "A", [g.sb(d)], out)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def num(lo, hi, p=0.1):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
@@ -9317,7 +9318,7 @@ def belief_rows():
              b"world:purposefulpurpose", b"self:pedagogicalness", b"untrustworthy123", b"untrustworthyunt"]
     for tg in tags:
         hit = belief_tag_trait(lossy(tg))
-        m.row("tag_to_trait", "A", [g.sb(tg)], [g.NONE] if hit is None else [g.i(hit[0]), T32.tok(hit[1])])
+        m.row("tag_to_trait", "A", [g.sb(tg)], [g.NONE] if hit is None else [g.i(hit[0]), TIER.tok(hit[1])])
         m.row("tag_axes", "A", [g.sb(tg)], [g.b(belief_tag_in(lossy(tg), w)) for w in (TRUST_WORDS, MEANING_WORDS)])
     for e in range(12):
         m.row("classify_emotion", "A", [g.i(e)], [g.i(0 if e < 6 else 1)])
@@ -9336,7 +9337,7 @@ def belief_rows():
     top, n = v, 0
     while v != L("0.05"):
         v, n = rmax(R(v * L("0.85")), L("0.05")), n + 1
-    m.row("conviction", "T", [g.i(400)], [g.i(stop), T32.tok(top), g.i(n)], "P6-11.11's session on the library")
+    m.row("conviction", "T", [g.i(400)], [g.i(stop), TIER.tok(top), g.i(n)], "P6-11.11's session on the library")
 
     def one(tag=None):
         b = [rng.int(0, 3), lossy(tags[rng.int(0, len(tags) - 1)]) if tag is None else tag, num(-1, 1), num(0, 1),
@@ -9351,7 +9352,7 @@ def belief_rows():
         at = when() if n % 3 else (b[7][0] + rng.int(-5, 5), b[7][1] % 1000000000)
         conf = 0.0 if b[4] + b[5] == 0 else R(b[3] * R(b[4] / (b[4] + b[5])))
         ages = [max(rfc3339_ref.sub(at, x).num_milliseconds(), 0) / 1000.0 for x in (b[7], b[8])]
-        m.row("Belief::readers", "B", b_toks(b) + tt(at), [T32.tok(conf)] + [T64.tok(x) for x in ages])
+        m.row("Belief::readers", "B", b_toks(b) + tt(at), [TIER.tok(conf)] + [T64.tok(x) for x in ages])
     # The store's steps draw from few tags, so beliefs are reinforced, challenged and evicted.
     few = [b"self:warm", b"self:Confident", b"self:flawed", b"self:unlucky", b"world:safe", b"world:hostile",
            b"world:meaningful", b"world:chaos", b"other:bob:loyal", b"x\xffy", b"all:one", b"self:brave",
@@ -9372,7 +9373,7 @@ def belief_rows():
             ev = evs[rng.int(0, len(evs) - 1)] if rng.unit() < 0.5 else b"emotion"
             if op < 4:
                 s.reinforce(k, lossy(tg), v, lossy(ev), at)
-                ins += [g.i(0), g.i(k), g.sb(tg), T32.tok(v), g.sb(ev)] + tt(at)
+                ins += [g.i(0), g.i(k), g.sb(tg), TIER.tok(v), g.sb(ev)] + tt(at)
             elif op < 6:
                 b = s.find(lossy(tg))
                 if b is not None:
@@ -9381,16 +9382,16 @@ def belief_rows():
             elif op < 8:
                 x = num(0, 1, 0.2)
                 s.reinforce_suppressed(k, lossy(tg), v, lossy(ev), x, at)
-                ins += [g.i(2), g.i(k), g.sb(tg), T32.tok(v), g.sb(ev), T32.tok(x)] + tt(at)
+                ins += [g.i(2), g.i(k), g.sb(tg), TIER.tok(v), g.sb(ev), TIER.tok(x)] + tt(at)
             elif op < 9:
                 x = num(0, 0.9, 0.2)
                 s.decay(x)
-                ins += [g.i(3), T32.tok(x)]
+                ins += [g.i(3), TIER.tok(x)]
             else:
                 e, x, own, gap = rng.int(0, 11), num(0, 1, 0.1), rng.int(0, 1), num(0, 1, 0.1)
                 ag = [None, b"bob", b"", b"z\xc0"][rng.int(0, 3)]
                 s.apply_emotion(e, x, own, None if ag is None else lossy(ag), gap, at)
-                ins += [g.i(4), g.i(e), T32.tok(x), g.i(own), g.NONE if ag is None else g.sb(ag), T32.tok(gap)] + tt(at)
+                ins += [g.i(4), g.i(e), TIER.tok(x), g.i(own), g.NONE if ag is None else g.sb(ag), TIER.tok(gap)] + tt(at)
         m.row("BeliefSystem::session", "T", ins, [g.i(len(s.bs))] + [x for b in s.bs for x in b_toks(b)])
         ends.append(s)
     # A quarter more systems, of beliefs whose tags mean something, so the models have much to average.
@@ -9419,7 +9420,7 @@ def belief_rows():
         m.row("BeliefSystem::beliefs_of_kind", "A", ins + [g.i(n % 4)], [g.v(len(of))] + [g.i(i) for i in of])
         th = [0.0, L("0.3"), NAN, -1.0][n % 4]
         of = [i for i, b in enumerate(s.bs) if b[9] > th]
-        m.row("shadow_beliefs", "A", ins + [T32.tok(th)], [g.v(len(of))] + [g.i(i) for i in of])
+        m.row("shadow_beliefs", "A", ins + [TIER.tok(th)], [g.v(len(of))] + [g.i(i) for i in of])
         p, cnt = s.self_model()
         m.row("SelfModel::update_from_beliefs", "B", ins, vt(p) + [g.i(c) for c in cnt] + vt([self_clarity(cnt)]))
         lv = [rng.int(0, 4) for _ in range(15)]
@@ -9436,7 +9437,7 @@ def belief_rows():
         cos, th = [(L("0.8"), 0.5), (0.5, 0.5), (L("0.3"), 0.5), (NAN, 0.5), (0.5, NAN)][n % 5]
         hit = s.insight(cos, th)
         m.row("check_insight", "A", ins + vt([cos, th]), [g.NONE] if hit is None else [g.s(hit[0]), g.s(hit[1]),
-                                                                                       T32.tok(hit[2])])
+                                                                                       TIER.tok(hit[2])])
         so = souls[n % len(souls)]
         if so is None:
             x = 0.0
@@ -9486,12 +9487,12 @@ def belief_rows():
     sm_docs, wm_docs = [], []
     for s in ends[::11]:
         p, cnt = s.self_model()
-        d = ('{"perceived_traits":[' + ",".join(json_ref.f32_text(T32.bits(x)) for x in p) + '],"evidence_counts":['
+        d = ('{"perceived_traits":[' + ",".join(TIER.json_text(x) for x in p) + '],"evidence_counts":['
              + ",".join(map(str, cnt)) + "]}")
         m.row("SelfModel::to_json", "A", vt(p) + [g.i(c) for c in cnt], [g.s(d)])
         sm_docs.append(d)
         w = s.world_model()
-        d = "{" + ",".join(f'"{f}":{json_ref.f32_text(T32.bits(x))}' for f, x in zip(WORLD_FIELDS, w)) + "}"
+        d = "{" + ",".join(f'"{f}":{TIER.json_text(x)}' for f, x in zip(WORLD_FIELDS, w)) + "}"
         m.row("WorldModel::to_json", "A", vt(w), [g.s(d)])
         wm_docs.append(d)
     z15, c15 = "[" + ",".join(["0.5"] * 15) + "]", "[" + ",".join(["4294967295"] * 15) + "]"
@@ -9518,12 +9519,12 @@ def belief_rows():
     for n, x in enumerate(xs):
         a, b = lossy(tags[(n * 7) % len(tags)]), lossy(evs[n % len(evs)])
         d = (f'{{"self_belief_tag":{json_ref.serde_string(a)},"world_belief_tag":{json_ref.serde_string(b)},"depth":'
-             + json_ref.f32_text(T32.bits(x)) + "}")
-        m.row("InsightEvent::to_json", "A", [g.s(a), g.s(b), T32.tok(x)], [g.s(d)])
+             + TIER.json_text(x) + "}")
+        m.row("InsightEvent::to_json", "A", [g.s(a), g.s(b), TIER.tok(x)], [g.s(d)])
         for d in [d] + (['["a","b",1]', '["a","b"]', '{"self_belief_tag":"a","depth":1}', "null"] if n == 0 else []):
             try:
                 q = json_struct_value(json_doc(d.encode()), ["self_belief_tag", "world_belief_tag", "depth"])
-                out = [g.s(json_text(q[0])), g.s(json_text(q[1])), T32.tok(json_f32(q[2]))]
+                out = [g.s(json_text(q[0])), g.s(json_text(q[1])), TIER.tok(json_f32(q[2]))]
             except JsonRefused:
                 out = [g.err("Deserialize")]
             m.row("InsightEvent::from_json", "A", [g.s(d)], out)
@@ -9552,7 +9553,7 @@ LEAK_HINTS = ("0.5", "-0.3", "-0.2", "0.5", "0.5", "-0.8")
 
 def intuition_sigmoid(x):
     """`sigmoid(x)` (intuition.rs:297): the exponential correctly rounded at binary64, the result narrowed."""
-    return T32.rnd(1.0 / (1.0 + T64.exp(-x)))
+    return TIER.rnd(1.0 / (1.0 + T64.exp(-x)))
 
 
 def intuition_accept(x, th):
@@ -9565,7 +9566,7 @@ def intuition_accept(x, th):
 
 def intuition_profile(lv):
     """`from_personality` (intuition.rs:230) of (empathy, curiosity, skepticism, warmth, confidence)'s levels."""
-    R = T32.rnd
+    R = TIER.rnd
     e, cu, sk, wa, co = (R(R(trait_level_numeric(x) / 2.0 + 1.0) / 2.0) for x in lv)
     return [rclamp(div32(R(R(e + cu) + R(1.0 - sk)), 3.0), 0.0, 1.0), rclamp(R(R(e + wa) / 2.0), 0.0, 1.0),
             rclamp(R(R(R(1.0 - sk) + co) / 2.0), 0.0, 1.0)]
@@ -9575,7 +9576,7 @@ def synthesize(lists, p):
     """`synthesize_intuition` (intuition.rs:332): lists, the six inputs of (tag, value); p, the profile. [(tag,
     valence, strength, [source], confidence gap)], the strongest first and equal ones as their tags first came (ADR
     009 row 13)."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     sens, depth, trust = (rclamp_or(x, 0.0, 1.0, 0.0) for x in p)
     th, by = R(R(1.0 - sens) * 0.5), {}
     for src, entries in enumerate(lists):
@@ -9608,7 +9609,7 @@ def synthesize(lists, p):
         elif n == 2:
             got = R(top * L("0.6"))
         else:
-            mean = T32.pow(R(R(xs[0] * xs[1]) * xs[2]), div32(1.0, 3.0))
+            mean = TIER.pow(R(R(xs[0] * xs[1]) * xs[2]), div32(1.0, 3.0))
             got = R(mean * rmin(R(1.0 + R(L("0.2") * R(float(n) - 3.0))), 2.0))
         gap = rmax(R(got - top), 0.0)
         end = rclamp_or(R(got * R(0.5 + R(depth * 0.5))), 0.0, 1.0, 0.0)
@@ -9621,7 +9622,7 @@ def synthesize(lists, p):
 def knowing_layer(arousal, belief, intuition, cosmic):
     """`active_layer` (intuition.rs:515): Rust's `max_by` keeps the last of those no other is greater than, a NaN equal
     to all."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     a, b, i, c = (rclamp(x, 0.0, 1.0) for x in (arousal, belief, intuition, cosmic))
     scores = [R(a * a), L("0.3"), R(b * L("0.8")), i, R(c * 1.5) if c > L("0.8") else R(c * 0.5)]
     at = 0
@@ -9632,7 +9633,7 @@ def knowing_layer(arousal, belief, intuition, cosmic):
 
 
 def f32_json(x):
-    return json_ref.f32_text(T32.bits(x))
+    return TIER.json_text(x)
 
 
 def numbers_json(names, xs):
@@ -9706,18 +9707,18 @@ def intuition_rows():
     in the class A row `labels` beside it. Class B: `from_personality`,
     `shadow_belief_signals`. Class A: the two enums, `characteristics`, `accept_strength`, `active_layer`,
     `should_override_reasoning`, the JSON of all nine types both ways."""
-    m = g.Module("intuition")
+    m = tier_module("intuition")
     rng = Rng(SEED + 4700)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     lossy = text_ref.from_utf8_lossy
     emos = enum_variants("mood/types", "Emotion")
-    xs = list(T32.specials()) + edge32("0.1", "0.15", "0.3", "0.6", "0.7", "0.8") + [R(0.3), R(-0.7), R(0.9)]
+    xs = list(TIER.specials()) + edge32("0.1", "0.15", "0.3", "0.6", "0.7", "0.8") + [R(0.3), R(-0.7), R(0.9)]
     ds = list(T64.specials()) + [2.0, -2.0, 1.5, -40.0, 40.0, -700.0, 700.0, -746.0, 746.0, 1e-9, 17.4, -17.4]
     enum_rows(m, "intuition", "SignalSource", SIGNAL_SOURCES)
     enum_rows(m, "intuition", "KnowingLayer", KNOWING_LAYERS, ordered=True)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def num(lo, hi, p=0.1):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
@@ -9738,7 +9739,7 @@ def intuition_rows():
     def v_toks(src, v):
         if src == 0:
             return [T64.tok(v)]
-        return vt(v) if src == 1 else [T32.tok(v[0]), g.i(v[1])] if src == 2 else vt([v])
+        return vt(v) if src == 1 else [TIER.tok(v[0]), g.i(v[1])] if src == 2 else vt([v])
 
     def l_toks(src, entries):
         return [g.i(len(entries))] + [x for t, v in entries for x in [g.sb(t)] + v_toks(src, v)]
@@ -9860,7 +9861,7 @@ class Aesthetic:
         """`record_exposure` (aesthetic.rs:232)."""
         if not math.isfinite(x):
             return
-        R = T32.rnd
+        R = TIER.rnd
         s = rclamp_or(self.sens, 0.0, 1.0, 0.0)
         self.prefs.record(aesthetic_tag(dim), rclamp(R(x * R(0.5 + R(s * 0.5))), -1.0, 1.0), now)
         self.counts[dim] = min(self.counts[dim] + 1, 0xFFFFFFFF)
@@ -9873,11 +9874,11 @@ class Aesthetic:
         return min(sum(self.counts), 0xFFFFFFFF)
 
     def decay(self, rate):
-        self.prefs.decay(T32.rnd(rate * 0.5))
+        self.prefs.decay(TIER.rnd(rate * 0.5))
 
     def crystallize(self, bs, now):
         """`crystallize_beliefs` (aesthetic.rs:302): the tags made or reinforced."""
-        R, L, made = T32.rnd, lit32, []
+        R, L, made = TIER.rnd, lit32, []
         for d in range(5):
             v = self.of(d)
             if abs(v) < L("0.6"):
@@ -9899,7 +9900,7 @@ class Aesthetic:
 
     def pressure(self):
         """`aesthetic_trait_pressure` (aesthetic.rs:379)."""
-        R, C, p = T32.rnd, lit32("0.15"), [0.0] * 15
+        R, C, p = TIER.rnd, lit32("0.15"), [0.0] * 15
         be, ha, su, me, no = (rmax(self.of(d), 0.0) for d in range(5))
         for k, x in ((8, R(be + ha)), (10, no), (5, R(me + su))):
             p[k] = R(0.0 + R(x * C))
@@ -9913,13 +9914,13 @@ class Aesthetic:
                 at, best = d, abs(self.of(d))
         if at is None:
             return None
-        s = T32.rnd(best * rclamp_or(self.sens, 0.0, 1.0, 0.0))
+        s = TIER.rnd(best * rclamp_or(self.sens, 0.0, 1.0, 0.0))
         return None if s < lit32("0.2") else (aesthetic_tag(at), s)
 
 
 def aesthetic_shift(dim, x, sens):
     """`aesthetic_mood_shift(exposure, sensitivity)` (aesthetic.rs:418): Emotion's six."""
-    R = T32.rnd
+    R = TIER.rnd
     s = rclamp_or(sens, 0.0, 1.0, 0.0)
     x = rclamp(x, -1.0, 1.0) if math.isfinite(x) else 0.0
     k = R(R(x * R(0.5 + R(s * 0.5))) * lit32("0.3"))
@@ -9967,18 +9968,18 @@ def aesthetic_rows():
     `exposures`, the preference after each of one dimension's. Class B, of the profile a session leaves: `readers` (its
     five preferences and its total), `trait_pressure`, `intuition_signal`; `with_eq`; `mood_shift`. Class A: the enum,
     its tags and indices, the JSON of both types both ways."""
-    m = g.Module("aesthetic")
+    m = tier_module("aesthetic")
     rng = Rng(SEED + 4800)
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
     lossy = text_ref.from_utf8_lossy
-    xs = list(T32.specials()) + edge32("0.6", "0.2") + [R(0.3), R(-0.7), R(0.9)]
+    xs = list(TIER.specials()) + edge32("0.6", "0.2") + [R(0.3), R(-0.7), R(0.9)]
     enum_rows(m, "aesthetic", "AestheticDimension", AESTHETIC_DIMENSIONS)
     for d in range(5):
         m.row("AestheticDimension::tags", "A", [g.i(d)],
               [g.i(d), g.s(aesthetic_tag(d))] + [g.s("world:" + w) for w in AESTHETIC_WORLDS[d]])
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def num(lo, hi, p=0.1):
         return xs[rng.int(0, len(xs) - 1)] if rng.unit() < p else R(rng.uniform(lo, hi))
@@ -9992,7 +9993,7 @@ def aesthetic_rows():
     def p_toks(a):
         s = a.prefs
         return (vt([a.sens]) + [g.i(x) for x in a.counts] + [g.i(word(s.cap))] + vt(s.bias) + [g.i(len(s.entries))]
-                + [x for e in s.entries for x in [g.s(e[0]), T32.tok(e[1]), g.i(e[2])] + tt(e[3])])
+                + [x for e in s.entries for x in [g.s(e[0]), TIER.tok(e[1]), g.i(e[2])] + tt(e[3])])
 
     def bs_toks(s):
         return [g.i(len(s.bs))] + [x for b in s.bs for x in
@@ -10046,7 +10047,7 @@ def aesthetic_rows():
         m.row("aesthetic_trait_pressure", "B", p_toks(a), vt(a.pressure()))
         hit = a.intuition()
         m.row("aesthetic_intuition_signal", "B", p_toks(a),
-              [g.NONE] if hit is None else [g.s(hit[0]), T32.tok(hit[1])])
+              [g.NONE] if hit is None else [g.s(hit[0]), TIER.tok(hit[1])])
     for n in range(700):
         d, x, s = n % 5, num(-1.1, 1.1, 0.3), num(0, 1, 0.3)
         m.row("aesthetic_mood_shift", "B", [g.i(d)] + vt([x, s]), vt(aesthetic_shift(d, x, s)))
@@ -10073,14 +10074,14 @@ def aesthetic_rows():
     for n, x in enumerate(xs):
         t = (b"music:classical", b"", b"a\xff\"", "é".encode())[n % 4]
         docs.append(exposure_json((n % 5, lossy(t), x)))
-        m.row("AestheticExposure::to_json", "A", [g.i(n % 5), g.sb(t), T32.tok(x)], [g.s(docs[-1])])
+        m.row("AestheticExposure::to_json", "A", [g.i(n % 5), g.sb(t), TIER.tok(x)], [g.s(docs[-1])])
     one = exposure_json((3, "a", 0.5))
     docs += [one.replace("Meaning", "meaning"), one.replace('"a"', "1"), one.replace("0.5", "1e39"), '["Beauty","t",1]',
              '["Beauty","t"]', '["Beauty","t",1,2]', one.replace('"tag":"a",', ""), "{}", "null"]
     for d in docs:
         try:
             q = json_struct_value(json_doc(d.encode()), EXPOSURE_FIELDS)
-            out = [g.i(json_unit(q[0], AESTHETIC_DIMENSIONS)), g.s(json_text(q[1])), T32.tok(json_f32(q[2]))]
+            out = [g.i(json_unit(q[0], AESTHETIC_DIMENSIONS)), g.s(json_text(q[1])), TIER.tok(json_f32(q[2]))]
         except JsonRefused:
             out = [g.err("Deserialize")]
         m.row("AestheticExposure::from_json", "A", [g.s(d)], out)
@@ -10166,7 +10167,7 @@ def sign_levels(sign, kinds):
 def chart_aspects(chart):
     """`detect_aspects` (zodiac.rs:1389): (planet, planet, kind, orb, strength), the strongest first and equal ones in
     the pairs' order."""
-    R, out = T32.rnd, []
+    R, out = TIER.rnd, []
     for i in range(14):
         for j in range(i + 1, 14):
             if chart[i] is None or chart[j] is None:
@@ -10181,13 +10182,13 @@ def chart_aspects(chart):
 
 
 def zodiac_midpoint(sign):
-    return T32.rnd(T32.rnd(float(sign) * 30.0) + 15.0)
+    return TIER.rnd(TIER.rnd(float(sign) * 30.0) + 15.0)
 
 
 def zodiac_separation(a, b):
     """`angular_separation` (zodiac.rs:1378)."""
-    d = abs(T32.rnd(zodiac_midpoint(a) - zodiac_midpoint(b)))
-    return T32.rnd(360.0 - d) if d > 180.0 else d
+    d = abs(TIER.rnd(zodiac_midpoint(a) - zodiac_midpoint(b)))
+    return TIER.rnd(360.0 - d) if d > 180.0 else d
 
 
 class Manifested:
@@ -10206,7 +10207,7 @@ class Manifested:
             el, mo = SIGN_ELEMENT[chart[3]], SIGN_MODALITY[chart[3]]
             self.strat = 2 if el == 1 else 4 if (mo, el) == (2, 3) else (0, 3, 1)[mo]
         else:
-            s = [T32.rnd(sum(trait_level_numeric(self.lv[kinds.index(k)]) / 2.0 for k in x[1:]))
+            s = [TIER.rnd(sum(trait_level_numeric(self.lv[kinds.index(k)]) / 2.0 for k in x[1:]))
                  for x in REASONING_PAIRS]
             self.strat = s.index(max(s))
         self.spirit = [[], [], []]
@@ -10240,7 +10241,7 @@ class Manifested:
 
     def apply(self, aspects):
         """`apply_aspects` (zodiac.rs:1451)."""
-        R, L = T32.rnd, lit32
+        R, L = TIER.rnd, lit32
         for a, b, k, _, s in aspects:
             if not math.isfinite(s):
                 continue
@@ -10347,18 +10348,18 @@ def zodiac_rows():
     every sign in every planet, alone and in full charts; `apply_aspects` of aspects of any strength, on what a chart
     gives. Class A: the five enums, the signs' and planets' and aspects' tables, `sign_profile`, `angular_separation` of
     every pair of signs, `detect_aspects`, the chart, and the JSON of all three types both ways."""
-    m = g.Module("zodiac")
+    m = tier_module("zodiac")
     rng = Rng(SEED + 4900)
-    R = T32.rnd
+    R = TIER.rnd
     kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
     emos, tab = enum_variants("mood/types", "Emotion"), trait_mood_table()
-    xs = list(T32.specials()) + [R(0.3), R(-0.7), R(0.9), 50.0, -5.0]
+    xs = list(TIER.specials()) + [R(0.3), R(-0.7), R(0.9), 50.0, -5.0]
     for ty, want in (("ZodiacSign", ZODIAC_SIGNS), ("Element", ELEMENTS), ("Modality", MODALITIES), ("Planet", PLANETS),
                      ("AspectKind", ASPECT_KINDS)):
         enum_rows(m, "zodiac", ty, want)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
 
     def a_toks(a):
         return [g.i(a[0]), g.i(a[1]), g.i(a[2])] + vt(a[3:])
@@ -10370,14 +10371,14 @@ def zodiac_rows():
         out = [g.s(p.name), g.NONE if p.desc is None else g.s(p.desc)] + [g.i(x) for x in p.lv]
         out += vt(p.mood) + [g.i(p.strat)]
         for items in p.spirit:
-            out += [g.i(len(items))] + [x for n, d, s, on in items for x in [g.s(n), g.s(d), T32.tok(s), g.b(on)]]
+            out += [g.i(len(items))] + [x for n, d, s, on in items for x in [g.s(n), g.s(d), TIER.tok(s), g.b(on)]]
         out += [g.s(p.ctx[0]), g.i(len(p.ctx[1]))] + [x for r in p.ctx[1] for x in rule_toks(r)]
         out += vt(p.energy) + vt(p.stress) + vt(p.growth[0]) + vt(p.growth[1:]) + vt(p.eq)
-        out += [g.i(p.flow[0]), T32.tok(p.flow[1]), g.i(p.flow[2])] + vt(p.flow[3:]) + vt(p.bias)
+        out += [g.i(p.flow[0]), TIER.tok(p.flow[1]), g.i(p.flow[2])] + vt(p.flow[3:]) + vt(p.bias)
         return out + [T64.tok(x) for x in p.actr] + [g.i(len(p.aspects))] + [x for a in p.aspects for x in a_toks(a)]
     for s in range(12):
         m.row("ZodiacSign::signs", "A", [g.i(s)],
-              [g.i(s), T32.tok(zodiac_midpoint(s)), g.i(SIGN_ELEMENT[s]), g.i(SIGN_MODALITY[s])])
+              [g.i(s), TIER.tok(zodiac_midpoint(s)), g.i(SIGN_ELEMENT[s]), g.i(SIGN_MODALITY[s])])
         m.row("sign_profile", "A", [g.i(s)], [g.s(ZODIAC_SIGNS[s])] + [g.i(x) for x in sign_levels(s, kinds)])
         for t in range(12):
             m.row("angular_separation", "A", [g.i(s), g.i(t)], vt([zodiac_separation(s, t)]))
@@ -10511,12 +10512,12 @@ TRAIT_SEEDS = ("warmth", "empathy", "patience", "confidence", "curiosity", "risk
 
 def compat_mood(row, k):
     """A mood's six coefficients times k, each product rounded to binary32."""
-    return [0.0 if c is None else T32.rnd(lit32(c) * k) for c in row]
+    return [0.0 if c is None else TIER.rnd(lit32(c) * k) for c in row]
 
 
 def compat_seeds(genes):
     """`trait_seeds_from_genome` (:575) of the five genotypes, in the genome's order."""
-    R, L = T32.rnd, lit32
+    R, L = TIER.rnd, lit32
 
     def axis(x):
         return R(R(rclamp_or(x, 0.0, 1.0, 0.5) * 2.0) - 1.0)
@@ -12118,7 +12119,16 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
 # tests/golden/f64/<module>.tsv and listed in modules.txt as `f64/<module>`, which tests/f64/parity.tcyr replays
 # against src/f64/. A module joins as its builder takes the tier; an f64 island's rows (curves) are its own, again.
 MODULES64 = [("types", lambda: types_rows(T64)), ("curves", lambda: curves_rows("f64/curves")),
-             ("traits", lambda: tier_build(T64, traits_rows)), ("mood", lambda: tier_build(T64, mood_rows))]
+             ("traits", lambda: tier_build(T64, traits_rows)), ("mood", lambda: tier_build(T64, mood_rows)),
+             ("archetype", lambda: tier_build(T64, archetype_rows)), ("spirit", lambda: tier_build(T64, spirit_rows)),
+             ("presets", lambda: tier_build(T64, presets_rows)), ("sentiment", lambda: tier_build(T64, sentiment_rows)),
+             ("monitor", lambda: tier_build(T64, monitor_rows)), ("ai", lambda: tier_build(T64, ai_rows))]
+# M5's to M8's (part 3c).
+MODULES64 += [(m_, (lambda b: lambda: tier_build(T64, b))(globals()[f"{m_}_rows"])) for m_ in
+              ("relationship", "appraisal", "stress", "regulation", "growth", "rhythm", "microexpr", "affective",
+               "proximity", "reasoning", "eq", "display_rules",
+               "energy", "circadian", "flow", "salience", "actr", "preference", "active_hours", "environment",
+               "signal_tick", "belief", "intuition", "aesthetic", "zodiac")]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

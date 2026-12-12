@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M12 part 3c, the f64 rows of every core tier module** (2026-12-12) — the builders of M4 (archetype, spirit,
+  presets, sentiment, monitor, ai), M5 (relationship to display_rules), M6 (energy to signal_tick), M7 and M8 (belief,
+  intuition, aesthetic, zodiac) read `TIER`: all 35 tier modules of `[lib]` have `tests/golden/f64/` rows, 120,298 at
+  0 ulp. Two conversions beyond the mechanical: f32's epsilon, written as its bit pattern in five models, is
+  `TIER.eps`, and secureyeoman's JavaScript-rewritten documents (P4) are built from binary32 values in every tier,
+  since 2.x wrote them, while each tier reads them at its own width. Every f32 golden file is unchanged, and so is the
+  class F (1) report.
 - **port: M12 part 3b, the f64 rows of traits and mood** (2026-12-12) — gen.py's tier switch: a module-level `TIER`
   (binary32 by default, so the f32 rows and libm_model's hooks are unchanged) that `at_tier(T64)` sets while a module's
   f64 rows are built, and `Tier.eps`, `Tier.lit` and `Tier.json_text` for the f32/f64 epsilon, a literal at the tier's
