@@ -2,7 +2,24 @@
 
 ## [Unreleased]
 
+## [3.1.0] — 2026-12-12
+
+The f64 tier (M12; ADR 012): every module again at binary64, generated from the f32 source by `scripts/gen_f64.py`,
+the same formulas in the same order with every operation and transcendental correctly rounded at binary64. Names are
+`bhv64_*`, `Bhv64*` and `BHV64_*`; enum members, error codes and integer constants are shared, and an f64 function
+returns a typed `f64`. The f32 tier is unchanged: every f32 golden file is 3.0.0's, byte for byte. Take
+`dist/bhava-f64.cyr` for the f64 tier, `dist/bhava-dual.cyr` for both in one program; each bundle has its f64 twin
+(`dist/bhava-<feature>64.cyr`, `-store64`, `-full64`). `docs/guides/precision.md` says which tier to take.
+
+At release: 165,427 f64 golden rows (35 core modules and 7 bridges) beside the f32 tier's 338,582, every one at 0 ulp on
+x86_64 Linux, x86_64 Windows and aarch64 Linux; coverage 1,982 of 1,982 functions. Open for 3.1.x: probe P6's library
+half, whose long-session figures are still its model's.
+
 ### Added
+- **release: M12 part 4** (2026-12-12) — `VERSION` 3.1.0; `scripts/oracle/f2_tiers.py`, class F (2): the two tiers'
+  golden rows paired on the same input values (74,823) and compared, measured and never gated (its self-test in the
+  gate); `docs/guides/precision.md`, written from it and from probe P6's model figures (which tier to take, what moves,
+  the f32 tier's drift and the f64 tier's decimal-tie flips); the README's and the migration guide's 3.1.0 sections.
 - **port: M12 part 3d, the f64 bridges; the f64 corpus complete** (2026-12-12) — the bridge harness is split as the
   core one was (`tests/parity_bridges_shared.cyr`, `tests/parity_bridges_tier.cyr`, the f32 driver, its output
   unchanged), and `gen_f64.py` writes its f64 twin (`tests/f64/parity_bridges_tier.cyr`, `tests/f64/parity_bridges.tcyr`,

@@ -307,7 +307,12 @@ and integer constants are shared by both, and so is every file that holds no sin
     - **(1)** the f32 tier against 2.1.0's bits as `libm_model.py` models glibc: its report is added here at M11
       (plan §7);
     - **(2)** the f64 tier against the f32 tier: measured at M12 and reported in `docs/guides/precision.md`
-      ([roadmap](../development/roadmap.md), 3.1.0);
+      ([roadmap](../development/roadmap.md), 3.1.0). *As built (2026-12-12): `scripts/oracle/f2_tiers.py --report`
+      pairs each f32-tier golden row with the f64-tier row of the same function on the same input values (74,823 of
+      165,427) and compares the outputs: a single operation within half a binary32 unit, a long computation up to a
+      few hundred, 62 discrete flips (60 of them values past binary32's range, one `action_tendency` tie, P6-11's
+      conviction stall). P6's long sessions are still its model's figures: its library half is open for 3.1.x (the
+      maintainer, 2026-12-12).*
     - **(3)** `neuroscience` on mastishk 2.0's f64 state against mastishk 1.x's f32 state: measured at M10, with
       ADR 009 row 24 (plan §2; §4.3 row 17).
 

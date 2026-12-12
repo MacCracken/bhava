@@ -20,7 +20,7 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.0.0"
+tag = "3.1.0"
 modules = ["dist/bhava.cyr"]
 ```
 
@@ -37,7 +37,7 @@ bundle of its own, added after the core and after its sibling's bundle:
 |---|---|---|
 | `traits`, `mood`, `archetype`, `sentiment`, `presets`, `ai` | `dist/bhava.cyr` (the core) | — |
 | `sqlite` | `dist/bhava-store.cyr` | patra 1.16.6 |
-| `instinct` | `dist/bhava-instinct.cyr` | jantu 2.0.2 |
+| `instinct` | `dist/bhava-instinct.cyr` | jantu 2.1.0 |
 | `psychology` | `dist/bhava-psychology.cyr` | bodh 2.0.2 |
 | `sociology` | `dist/bhava-sociology.cyr` | sangha 2.0.2 |
 | `physiology` | `dist/bhava-physiology.cyr` | sharira 2.1.2 |
@@ -257,6 +257,10 @@ observe are:
 
 ## 3.1.0: the f64 tier
 
-3.1.0 adds every module again at binary64, beside the f32 tier: `bhv64_*`, `Bhv64*`, `BHV64_*`. The enum members and
-error codes are shared. `bhv64_<type>_from_json` reads 2.x documents as the binary64 nearest their text (row 28).
-Nothing in the f32 tier changes when it lands.
+3.1.0 adds every module again at binary64, beside the f32 tier: `bhv64_*`, `Bhv64*`, `BHV64_*`, each function
+returning a typed `f64`. The enum members and error codes are shared. Take `dist/bhava-f64.cyr` in place of
+`dist/bhava.cyr` (or `dist/bhava-dual.cyr` for both tiers in one program, never two of them together); each other
+bundle has its f64 twin, `dist/bhava-<feature>64.cyr`, `-store64`, `-full64`. The f64 bridges to jantu and sharira
+take their f64 bundles, under the features `instinct64` and `physiology64`. `bhv64_<type>_from_json` reads 2.x
+documents as the binary64 nearest their text (row 28), and the f64 tier writes f64 text. Nothing in the f32 tier
+changed. [`precision.md`](precision.md) says which tier to take and what moves between them.

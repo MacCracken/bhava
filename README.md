@@ -16,8 +16,9 @@ its formula.
 
 > **bhava 3 is the Cyrius port of the Rust crate 2.1.0.** It computes what 2.1.0 computes and reads and writes the
 > same JSON. Rust programs can stay on 2.1.0, the final Rust release (crates.io, `bhava = "2"`). To move from 2.x,
-> read the [migration guide](docs/guides/migration-3.0.md). 3.0.0 is the f32 tier, with 2.1.0's types; 3.1.0 adds the
-> f64 tier beside it. Progress is in [state.md](docs/development/state.md).
+> read the [migration guide](docs/guides/migration-3.0.md). bhava 3 has two precision tiers from one source: the f32
+> tier (3.0.0), with 2.1.0's types, and the f64 tier (3.1.0), the same formulas at binary64. The
+> [precision guide](docs/guides/precision.md) says which to take and what changes between them.
 
 ## Installation
 
@@ -26,9 +27,12 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.0.0"
+tag = "3.1.0"
 modules = ["dist/bhava.cyr"]
 ```
+
+For the f64 tier, take `dist/bhava-f64.cyr` instead (names `bhv64_*`, `Bhv64*`); a program that needs both takes
+`dist/bhava-dual.cyr`. Never take two of these together.
 
 The toolchain is Cyrius 6.7.18. The core bundle needs nothing outside the stdlib, and dead-code elimination drops
 whatever you never call.
@@ -42,7 +46,7 @@ is a bundle of its own, listed after the core and after the sibling library it b
 |--------|---------------|------|-------|
 | `dist/bhava.cyr` | the defaults, `presets`, `ai` | everything below this table's other rows | — |
 | `dist/bhava-store.cyr` | `sqlite` | `BhvPatraStore`, the agent store, and the 2.x `.db` import | patra 1.16.6 |
-| `dist/bhava-instinct.cyr` | `instinct` | creature behavior bridge (15 functions) | jantu 2.0.2 |
+| `dist/bhava-instinct.cyr` | `instinct` | creature behavior bridge (15 functions) | jantu 2.1.0 |
 | `dist/bhava-psychology.cyr` | `psychology` | psychology math bridge (14 functions) | bodh 2.0.2 |
 | `dist/bhava-sociology.cyr` | `sociology` | sociology math bridge (12 functions) | sangha 2.0.2 |
 | `dist/bhava-physiology.cyr` | `physiology` | body and biomechanics bridge (11 functions) | sharira 2.1.2 |
@@ -50,6 +54,12 @@ is a bundle of its own, listed after the core and after the sibling library it b
 | `dist/bhava-atomic_time.cyr` | `atomic_time` | simulation clock and time context bridge | tanmatra 2.1.0 |
 | `dist/bhava-neuroscience.cyr` | `neuroscience` | brain chemistry → mood, stress, energy | mastishk 2.0.2 |
 | `dist/bhava-full.cyr` | `full` | all of it, in order | all of the above |
+
+Each bundle has an f64 twin, the same list with every module's f64 twin: `dist/bhava-f64.cyr` (the core),
+`dist/bhava-<feature>64.cyr` for the bridges, `dist/bhava-store64.cyr` and `dist/bhava-full64.cyr`, with
+`dist/bhava-dual.cyr` holding both tiers' cores. The f64 bridges to jantu and sharira take those siblings' f64 bundles,
+under the features `instinct64` and `physiology64`; the other five siblings compute in binary64 alone, and their f64
+bridges take the same feature as the f32 ones.
 
 `tracing` is `-D BHV_TRACING` at build time: zero cost when off, level-gated by `BHAVA_LOG` when on.
 
@@ -161,9 +171,10 @@ byte, and an agent kept in the store.
 Every golden value is the formula of 2.1.0's source, in its operation order, evaluated with every operation and
 transcendental correctly rounded (MPFR), never any implementation's printed bits
 ([ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md)). Two implementations must agree on every row: a
-Python model written from the Rust text before each module, and the Cyrius port. The gate holds 338,582 rows, the
-ported Rust tests and the benchmarks on x86_64 Linux, x86_64 Windows and aarch64 Linux, with the same bits on each.
-Transcendentals are correctly rounded, so they give the same bits on every target.
+Python model written from the Rust text before each module, and the Cyrius port. The gate holds 338,582 rows for
+the f32 tier and 165,427 for the f64 tier, the ported Rust tests and the benchmarks on x86_64 Linux, x86_64 Windows
+and aarch64 Linux, with the same bits on each. Transcendentals are correctly rounded, so they give the same bits on
+every target.
 
 ## Dependency Stack
 
@@ -193,6 +204,7 @@ Transcendentals are correctly rounded, so they give the same bits on every targe
 
 - [Migration from 2.x](docs/guides/migration-3.0.md) — names, bundles, calling conventions, the `.db` migration
 - [Usage Guide](docs/guides/usage.md) — patterns, philosophy, code examples
+- [Precision Guide](docs/guides/precision.md) — the f32 and f64 tiers: which to take, what changes between them
 - [Architecture Overview](docs/architecture/overview.md) — module map, data flows, design principles
 - [Mathematical Reference](docs/architecture/math.md) — all algorithms and formulas
 - [Examples](docs/examples/) — whole programs, built by the gate

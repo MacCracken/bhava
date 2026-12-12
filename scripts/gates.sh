@@ -229,6 +229,9 @@ PAT='self-test' run python3 -I -B scripts/oracle/libm_model.py --self-test
 # bhava's neuroscience bridge. Measured, never gated by its values: --check holds the report to its reviewed record
 # (scripts/oracle/f3_neuroscience.expected), so a change in either model is seen and re-recorded on purpose.
 PAT='f3_neuroscience|Traceback' run python3 -I -B scripts/oracle/f3_neuroscience.py --check
+# Class F (2) (M12): scripts/oracle/f2_tiers.py pairs the two tiers' golden rows and measures what moves between them
+# (docs/guides/precision.md is written from its --report, measured and never gated); its self-test runs here.
+PAT='f2_tiers|Traceback' run python3 -I -B scripts/oracle/f2_tiers.py --self-test
 PAT='gen_f64' run python3 -I -B scripts/gen_f64.py . --self-test
 PAT='gen_f64|problem|integrity' TAILN=6 run python3 -I -B scripts/gen_f64.py . --check
 # Both tiers and [lib.dual] compile warning-free (port plan §7: the gate from M0 part 3).

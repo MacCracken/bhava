@@ -5,8 +5,8 @@
 
 ## Version
 
-**3.0.0** in `VERSION` (M11, 2026-12-11; not tagged at this writing: tagging is the maintainer's): the Cyrius port's
-f32 tier. The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
+**3.1.0** in `VERSION` (M12, 2026-12-12; not tagged at this writing: tagging is the maintainer's): the Cyrius
+port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
 
 ## Port progress
@@ -76,8 +76,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 3a: the harness split, the f64 harness, the f64 rows of types and curves | done 2026-12-12 |
 | M12 part 3b: gen.py's tier switch; the f64 rows of traits and mood | done 2026-12-12 |
 | M12 part 3c: the f64 rows of every core tier module (M4–M8) | done 2026-12-12 |
-| M12 part 3d: the bridges' f64 rows and harness; the f64 corpus complete | done 2026-12-12, uncommitted at this writing |
-| M12 part 4: class F (2) and `docs/guides/precision.md`, 3.1.0 | — |
+| M12 part 3d: the bridges' f64 rows and harness; the f64 corpus complete | done 2026-12-12 |
+| M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1034,11 +1034,19 @@ dispatcher's direct `g` test through `_par_kind_g`. Next: 3c archetype, spirit, 
 f64 harness replays 35 modules, 120,298 rows at 0 ulp; every f32 golden file and the class F (1) report unchanged. Next:
 part 3d, the seven bridges (their builders, and `tests/parity_bridges.tcyr` split as the core harness was); then part 4.
 
-**M12 part 3d is done (2026-12-12, uncommitted at this writing): the f64 corpus is complete.** The bridge harness split
+**M12 part 3d is done (2026-12-12): the f64 corpus is complete.** The bridge harness split
 and its f64 twin; the seven bridge builders read `TIER`: 45,129 f64 bridge rows at 0 ulp, on jantu 2.1.0's and sharira's
 f64 tiers. In all, 165,427 f64 rows (core 120,298, bridges 45,129) beside the f32 tier's 338,582. Left for 3.1.0
 (part 4): class F (2), the f64 tier against the f32 tier, in `docs/guides/precision.md` (with P6's f64 tie flips);
 the README and migration guide's 3.1.0 sections; `VERSION` 3.1.0.
+
+**M12 is done (2026-12-12, uncommitted at this writing): 3.1.0.** Class F (2) by `scripts/oracle/f2_tiers.py` (74,823
+paired rows; 62 flips, 60 of them values past binary32's range) and `docs/guides/precision.md`; the README's and the
+migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6's library half
+(`scripts/probes/p6_drift.cyr`, both tiers on three targets), its figures still the model's (the maintainer,
+2026-12-12: ship, follow up). **For the maintainer:** the tag; the f64 store and full bundles (ADR 012 Decision 8, as
+built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
+repository.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
