@@ -1,0 +1,84 @@
+# npc_personality.cyr — 2.1.0's examples/npc_personality.rs on bhava 3.0: an entity with a personality preset, its
+# prompts, a simulated emotional state, and the sentiment of a sentence
+#
+#   cyrius build docs/examples/npc_personality.cyr build/npc && ./build/npc
+#
+# It prints what docs/examples/npc_personality.expected holds, byte for byte (the gate checks it on three targets). A
+# consumer's cyrius.cyml declares bhava with `modules = ["dist/bhava.cyr"]`.
+
+include "dist/bhava.cyr"
+
+var _npc_hdr[3];
+var _npc_buf: u8[16384];
+
+# An empty builder over the example's buffer.
+fn npc_builder(): i64 {
+    return bhv_sb_on(&_npc_hdr, &_npc_buf, 16384);
+}
+
+# Prints what builder sb holds.
+fn npc_print(sb): i64 {
+    print(load64(sb), bhv_sb_len(sb));
+    return 0;
+}
+
+# 2.1.0's example: what it prints, in its order. Returns 0, or 1 where bhava refuses a step.
+fn main(): i64 {
+    alloc_init();
+    # Load the AGNOS preset.
+    var preset: BhvPersonalityPreset;
+    var t, found = bhv_get_preset("agnos", 5, &preset);
+    if (is_ok(t) == 0 || found == 0) { return 1; }
+    print("Loaded preset: ", 15);
+    print(preset.name, strlen(preset.name));
+    print(" — ", strlen(" — "));
+    println(preset.summary);
+    # Generate behavioral instructions.
+    var sb = npc_builder();
+    bhv_personality_profile_compose_prompt(sb, _bhv_personality_preset_profile_at(&preset));
+    println("");
+    npc_print(sb);
+    println("");
+    # Generate the identity prompt.
+    sb = npc_builder();
+    bhv_compose_identity_prompt(sb, _bhv_personality_preset_identity_at(&preset));
+    npc_print(sb);
+    println("");
+    # Simulate an emotional state.
+    var state: BhvEmotionalState;
+    if (bhv_emotional_state_new(&state) != BHV_ERR_NONE) { return 1; }
+    bhv_emotional_state_stimulate(&state, BHV_EMOTION_JOY, 0.8);
+    bhv_emotional_state_stimulate(&state, BHV_EMOTION_INTEREST, 0.6);
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(&state);
+    var intensity: f32 = bhv_mood_vector_intensity(mood);
+    sb = npc_builder();
+    _bhv_text_fixed(sb, intensity, 2);
+    print("Mood intensity: ", 16);
+    npc_print(sb);
+    println("");
+    print("Dominant emotion: ", 18);
+    sb = npc_builder();
+    bhv_emotion_display(sb, bhv_mood_vector_dominant_emotion(mood));
+    npc_print(sb);
+    println("");
+    # Analyze some text.
+    var text = "This is wonderful! I love helping people!";
+    var result: BhvSentimentResult;
+    if (bhv_analyze(&result, text, strlen(text)) != BHV_ERR_NONE) { return 1; }
+    sb = npc_builder();
+    _bhv_text_fixed(sb, result.valence, 2);
+    print("\nSentiment: valence=", 20);
+    npc_print(sb);
+    if (bhv_sentiment_result_is_positive(&result) == 1) {
+        println(", positive=true");
+    } else {
+        println(", positive=false");
+    }
+    bhv_sentiment_result_drop(&result);
+    bhv_emotional_state_drop(&state);
+    bhv_personality_preset_drop(&preset);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);

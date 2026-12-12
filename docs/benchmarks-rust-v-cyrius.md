@@ -346,15 +346,20 @@ for `feed_and_apply`'s one emotion (48%) and twice in `streaming_10_tokens` (40%
 |---|---:|---:|---:|
 | `serde/personality_serialize` | 481 | 1,106 | — |
 | `serde/personality_deserialize` | 1,278 | 14,074 | — |
-| `serde/mood_serialize` | 123 | — | — |
-| `serde/mood_deserialize` | 180 | — | — |
-| `serde/emotional_state_serialize` | 585 | — | — |
-| `serde/emotional_state_deserialize` | 628 | — | — |
+| `serde/mood_serialize` | 123 | 1,457 | — |
+| `serde/mood_deserialize` | 180 | 4,726 | — |
+| `serde/emotional_state_serialize` | 585 | 2,869 | — |
+| `serde/emotional_state_deserialize` | 628 | 13,530 | — |
 
 *M2 part 2 (2026-12-10), `tests/traits.bcyr`, 10^5 calls, x86_64 ELF. The writer reads the names from tables (5.1 µs
 through the NUL-separated lists). Of the reader's 14.1 µs, 11.4 are the JSON layer's open and close of the 380-byte
 document (src/json.cyr: the UTF-8 check, the number pre-pass, bayan's tree), which every reader pays; a probe of a
 7-byte document's open and close took 616 ns.*
+
+*M11 part 1 (2026-12-11), `tests/mood.bcyr`, 10^5 calls, x86_64 ELF, the minimum of three runs: the last four twins,
+so all 170 of 2.1.0's benches are twinned or attributed (2, ADR 009 row 29). The mood's and the state's readers pay the
+JSON layer's open and close of the document, as the profile's do; the state's also reads its causes and its RFC 3339
+time.*
 
 ## rhythm (4)
 

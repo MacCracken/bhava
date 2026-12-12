@@ -11632,6 +11632,35 @@ def neuroscience_rows():
     return m
 
 
+# ── the example (M11 part 1) ──
+
+NPC_SENTENCE = "This is wonderful! I love helping people!"
+
+
+def npc_example():
+    """docs/examples/npc_personality.expected: what 2.1.0's `examples/npc_personality.rs` prints, from the models: the
+    agnos preset's name and summary, its personality prompt (each `println!` adding its newline, the prompt's own last
+    one leaving a blank line) and its identity prompt; a new state stimulated with joy 0.8 and then interest 0.6, the
+    intensity and dominant emotion of its mood; and the sentiment of the example's sentence, `{:.2}` each. Between the
+    two stimulations 2.1.0's clock moves by microseconds, whose decay rounds away at binary32 (a fraction of 2^-23 of
+    0.8 at the 300 s half-life), so no time passes here."""
+    kinds, levels = enum_variants("traits/kind", "TraitKind"), enum_variants("traits/kind", "TraitLevel")
+    behs = {(k, lv): t for k, lv, t in rs.trait_descriptions()["trait_behavior"]}
+    p = next(x for x in preset_defs() if x["id"] == "agnos")
+    ins = [behs[(kinds[k], levels[v])] for k, v in enumerate(p["levels"]) if v != levels.index("Balanced")]
+    prompt = "" if not ins else "## Personality\n\n" + "".join(f"- {b}\n" for b in ins)
+    emos = enum_variants("mood/types", "Emotion")
+    mood = mood_nudge([0.0] * 6, emos.index("Joy"), lit32("0.8"))
+    mood = mood_nudge(mood, emos.index("Interest"), lit32("0.6"))
+    intensity = rsqrt(T32, mood_dot(mood, mood))
+    dominant = display_table("mood/types", "Emotion")[emos[mood_dominant(mood)]]
+    valence = sent_analyze(NPC_SENTENCE, [[] for _ in CFG_FIELDS], sentiment_tables())[0]
+    positive = "true" if valence > lit32("0.1") else "false"
+    return (f"Loaded preset: {p['name']} — {p['summary']}\n\n{prompt}\n{arche_identity_prompt(p['content'])}\n"
+            f"Mood intensity: {fixed32(intensity, 2)}\nDominant emotion: {dominant}\n\n"
+            f"Sentiment: valence={fixed32(valence, 2)}, positive={positive}\n")
+
+
 # ── owned: the stable sort (M1b part 4; D14, ADR 009 row 14) ──
 
 def sort_stable(keys, descending):
@@ -12434,6 +12463,7 @@ def outputs(root):
     out["src/sentiment_data.cyr"] = sentiment_data()
     out["src/zodiac_data.cyr"] = zodiac_data()
     out["tests/parity_const.cyr"] = parity_const()
+    out["docs/examples/npc_personality.expected"] = npc_example()
     out["src/main.cyr"] = main_text(root, out)
     for p, text in out.items():
         if "\r" in text:

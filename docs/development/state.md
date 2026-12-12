@@ -66,8 +66,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 6: the atomic_time bridge (`[lib.atomic_time]`) | done 2026-12-11 |
 | M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11 |
 | M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11 |
-| M10's last part: `[lib.full]`, the sweeps; M10 done | done 2026-12-11, uncommitted at this writing |
-| M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10's last part: `[lib.full]`, the sweeps; M10 done | done 2026-12-11 |
+| M11 part 1: the example, the last bench twins | done 2026-12-11, uncommitted at this writing |
+| M11's later parts (the docs, the release), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -952,7 +953,7 @@ in 27,091 of 280,364, by at most 1.19e-07, with no flip. The binary64 model agre
 the methods it transcribes (`--xcheck`, by hand: it reads a mastishk checkout). The gate runs `--check` against
 `scripts/oracle/f3_neuroscience.expected`, which `--record` rewrites after review.
 
-**M10 is done (2026-12-11, uncommitted at this writing).** Its last part adds `[lib.full]` (`dist/bhava-full.cyr`):
+**M10 is done (2026-12-11).** Its last part adds `[lib.full]` (`dist/bhava-full.cyr`):
 [lib]'s files, then `[lib.store]`'s and the seven bridges', in cyrius.cyml's order, which `gen_f64.py --check` holds.
 The gate builds it with every feature after the siblings' bundles and patra's and runs it on the three targets; it is
 the one build allowed the static-data advisory, and at 751,568 bytes on x86_64 ELF it does not print it. The sweeps due
@@ -963,6 +964,15 @@ attributed (8, plan §6.2's proposal); every public item is carried or recorded 
 and plan §6.2's proposal on items not carried, which 8 attributed tests rest on. Next: M11, the 3.0.0 release of the
 f32 tier (plan §7: `examples/npc_personality.rs`, the `serde` bench group, the ledger at 1,487 of 1,487, the release
 checks).
+
+**M11 part 1 is done (2026-12-11, uncommitted at this writing):** 2.1.0's example as
+`docs/examples/npc_personality.cyr`, its output as `docs/examples/npc_personality.expected` (gen.py's, from the models:
+nothing of 2.1.0 is run), held byte for byte by the gate on the three targets; and the `serde` group's last four
+twins, so the bench record has 168 twins and 2 attributed of 170. Left for 3.0.0 (roadmap, "3.0.0 criteria"): the
+docs (`docs/guides/migration-3.0.md`; README, the usage guide and the architecture overview rewritten for Cyrius), the
+class F (1) report in ADR 012, `VERSION` 3.0.0 and the release's CHANGELOG section. Outside this repository: agnosai's
+`agnosai_personality_score` filled against bhava, and the zugot recipe (`marketplace/bhava.cyml`), each the
+maintainer's to schedule. **Still open for the maintainer:** as at M10.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

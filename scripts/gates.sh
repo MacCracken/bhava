@@ -352,7 +352,22 @@ done
 printf '%s\n' 'include "dist/bhava-full.cyr"' 'alloc_init();' 'println("bhava-full ready");' 'sys_exit_group(0);' \
     > "$OUT/consumer-full.cyr"
 consumer full "$ALL_FEATURES" "$OUT/consumer-full.cyr" "bhava-full ready" 1
-skip "the example (rust-old/examples/npc_personality.rs, M11)"
+# 2.1.0's example (M11): docs/examples/npc_personality.cyr on the core bundle, warning-free, prints exactly
+# docs/examples/npc_personality.expected (gen.py's, from the models) on each target.
+for t in ${PROBE_TARGETS//,/ }; do
+    case $t in
+    elf) flag=() how=() ;;
+    aarch64) flag=(--aarch64) how=(qemu-aarch64) ;;
+    win) flag=(--win) how=(wine) ;;
+    esac
+    ex=./build/npc-example-$t
+    PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" docs/examples/npc_personality.cyr "$ex"
+    bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+    [ "$bw" -eq 0 ] || fail "cyrius build docs/examples/npc_personality.cyr, $t ($bw warning lines)"
+    PAT='.' TAILN=2 run "${how[@]}" "$ex"
+    tr -d '\r' < "$STEP" | grep -vE '^[0-9a-f]{4}:fixme:' | cmp -s - docs/examples/npc_personality.expected ||
+        fail "docs/examples/npc_personality.cyr on $t (not docs/examples/npc_personality.expected)"
+done
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
 [ "$GATES_CI" -eq 1 ] && skip "cyrius test --win and --aarch64 (--ci: no wine or qemu)"

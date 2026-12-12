@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **port: M11 part 1, the example and the last bench twins** (2026-12-11) — `docs/examples/npc_personality.cyr`,
+  2.1.0's `examples/npc_personality.rs` on the core bundle, and `docs/examples/npc_personality.expected`, what it
+  prints, which gen.py writes from its models (the agnos preset's prompts, a stimulated mood, a sentence's sentiment).
+  The gate builds the example on the three targets and holds each run's output to the file, byte for byte. The
+  `serde` group's last four twins (`tests/mood.bcyr`): 1,457, 4,726, 2,869 and 13,530 ns, against 2.1.0's 123, 180,
+  585 and 628, so all 170 benches are twinned (168) or attributed (2).
 - **port: M10's last part, `[lib.full]`; M10 done** (2026-12-11) — `[lib.full]` (`dist/bhava-full.cyr`, the Rust
   feature `full`): [lib]'s files, then `[lib.store]`'s and the seven bridges', in one bundle a program includes after
   the siblings' and patra's. `gen_f64.py --check` holds its list to the other bundles' in order. The gate builds and

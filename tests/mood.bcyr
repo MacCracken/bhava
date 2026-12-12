@@ -5,7 +5,8 @@
 # `apply_decay`, `classify` and `apply_trigger`; part 4's, `snapshot`, `history_record`, `history_deviation_trend` and
 # `compound_emotions`; part 5's, `contagion`, `damped_step` and `memory_recall`; part 6's, `mood_trait_influence`,
 # `derive_baseline`, `compose_mood_prompt`, `mood_tone_guide`, `action_tendency` and `adaptive_baseline_adapt`: all 23,
-# each over 10^6 calls on 2.1.0's vectors and states. The inputs are read from memory each call, as black_box hides them
+# each over 10^6 calls on 2.1.0's vectors and states. And M11 part 1's four of the `serde` group, the mood's and the
+# emotional state's JSON both ways, over 10^5 calls. The inputs are read from memory each call, as black_box hides them
 # from the optimizer; docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
 
 include "src/constants.cyr"
@@ -421,6 +422,69 @@ fn bench_part6(n: i64): i64 {
     return 0;
 }
 
+var _mb_json: u8[2048];
+
+# serde/mood_serialize, _deserialize, serde/emotional_state_serialize and _deserialize (benches/benchmarks.rs's `serde`
+# group, M11 part 1): `serde_json::to_string` of 2.1.0's neutral mood with joy 0.7 and trust -0.3, and of a new state
+# stimulated with joy 0.5, into a buffer reset before each call; `from_str` of each text, the state read dropped.
+fn bench_serde(n: i64): i64 {
+    var m: BhvMoodVector;
+    bhv_mood_vector_neutral(&m);
+    bhv_mood_vector_set(&m, BHV_EMOTION_JOY, f32_from(0.7));
+    bhv_mood_vector_set(&m, BHV_EMOTION_TRUST, f32_from(-0.3));
+    var sb = bhv_sb_on(&_mb_hdr, &_mb_json, 2048);
+    var b = bench_new("serde/mood_serialize");
+    bench_batch_start(b);
+    var i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _mb_sink = bhv_mood_vector_to_json(sb, &m);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var len = bhv_sb_len(sb);
+    var back: BhvMoodVector;
+    b = bench_new("serde/mood_deserialize");
+    bench_batch_start(b);
+    i = 0;
+    while (i < n) {
+        var t, v = bhv_mood_vector_from_json(&_mb_json, len, &back);
+        _mb_sink = v;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    var st: BhvEmotionalState;
+    bhv_emotional_state_new(&st);
+    bhv_emotional_state_stimulate(&st, BHV_EMOTION_JOY, f32_from(0.5));
+    b = bench_new("serde/emotional_state_serialize");
+    bench_batch_start(b);
+    i = 0;
+    while (i < n) {
+        store64(sb + 8, 0);
+        _mb_sink = bhv_emotional_state_to_json(sb, &st);
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    len = bhv_sb_len(sb);
+    b = bench_new("serde/emotional_state_deserialize");
+    bench_batch_start(b);
+    i = 0;
+    while (i < n) {
+        var r: BhvEmotionalState;
+        var t2, v2 = bhv_emotional_state_from_json(&_mb_json, len, &r);
+        bhv_emotional_state_drop(&r);
+        _mb_sink = v2;
+        i = i + 1;
+    }
+    bench_batch_stop(b, n);
+    bench_report(b);
+    bhv_emotional_state_drop(&st);
+    return 0;
+}
+
 # Runs the twins on 2.1.0's vectors.
 fn main(): i64 {
     alloc_init();
@@ -469,6 +533,7 @@ fn main(): i64 {
     bench_history(n);
     bench_part5(n);
     bench_part6(n);
+    bench_serde(100000);
     return 0;
 }
 
