@@ -472,11 +472,15 @@ for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*
     nfiles=$((nfiles + 1))
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f" | tee -a "$STEP"; fails=$((fails + 1)); }
     # Lint is read by its exit status as well as its warning lines (L17: a refusal must never be skipped silently). It
-    # refuses an impl whose trait another file declares, so src/patra_store.cyr is linted behind src/store.cyr's.
+    # refuses an impl whose trait another file declares, so src/patra_store.cyr is linted behind src/store.cyr's, and
+    # its f64 twin (M12) behind the twin's.
     lf=$f
     if [ "$f" = src/patra_store.cyr ]; then
         lf=$OUT/lint-patra_store.cyr
         { echo 'include "src/store.cyr"'; cat "$f"; } > "$lf"
+    elif [ "$f" = src/f64/patra_store.cyr ]; then
+        lf=$OUT/lint-patra_store64.cyr
+        { echo 'include "src/f64/store.cyr"'; cat "$f"; } > "$lf"
     fi
     lout=$(cyrius lint "$lf" 2>&1)
     lrc=$?

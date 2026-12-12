@@ -128,7 +128,12 @@ and integer constants are shared by both, and so is every file that holds no sin
      3: "From M1, every gate run checks `gen_f64.py --check` and that the generated files compile"). Plan §4.1, §7's M12
      row and the roadmap's 3.1.0 entry date the twins to M12, as accepted, and name this proposal; they are amended if
      it is confirmed. Until then, or if the maintainer keeps M12, `--check` requires no twin (`TWINS_REQUIRED` is empty)
-     and checks the rest.
+     and checks the rest. *(As built, M12 part 1, 2026-12-12: the twins are generated and committed, `src/f64/` and
+     `tests/f64/`, and `--check` requires every tier module's twin but those `TWINS_DEFERRED` names: compat, whose twin
+     calls jantu's f64 tier, which ships from jantu 2.1.0 (bhava pins 2.0.2), and physiology, whose twin calls
+     sharira's f64 tier, vendored with the f64 bridge bundles. A deferred module's source is still held to the
+     conventions. A twin suite's include of a two-tier sibling's bundle is rewritten to its f64 bundle
+     (`lib/sharira-f64.cyr`).)*
    - **The gates compile the twins before M12 either way** (corrected 2026-12-07, M0 part 2b: the first text left
      this open, to be settled with `gen_f64.py`). `gen_f64.py --build`, in the gates from M0 part 3 with `--self-test`
      and `--check` (plan §7), compiles three programs in `build/gen-f64/` with no warning: `[lib]` with its sample

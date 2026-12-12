@@ -44,8 +44,9 @@ with bhava's names and these changes:
 - module-level definitions must carry a name the transform renames, so `[lib.dual]` never meets a name twice;
 - a line whose twin is wider than cyrius lint's 120 columns is refused (each rename adds 2), as is non-ASCII code;
 - `--check` checks the conventions always, the freshness of every twin that exists (a module's twins all or none), and
-  that each tier module and src/*_shared.cyr / *_data.cyr is in some `[lib…]` bundle; it requires a twin only for the
-  modules in TWINS_REQUIRED (empty: ADR 012 Decision 3), and never writes the main.cyr block (gen.py's) or a bundle;
+  that each tier module and src/*_shared.cyr / *_data.cyr is in some `[lib…]` bundle; from M12 it requires every tier
+  module's twin but those TWINS_DEFERRED names (each waiting on a sibling's f64 tier; their twins are written nowhere
+  and checked for the conventions only), and never writes the main.cyr block (gen.py's) or a bundle;
 - every mode but `--file` (and `--self-test`, on its scratch tree) holds the hand-written shared files to the type-aware
   check (below), which accepts there only their bit idioms, and neither sibling does;
 - `--build` compiles fresh transforms in build/gen-f64/, with the self-test sample, so it proves the island path and
@@ -364,10 +365,17 @@ RESERVED_STEMS = SHARED_TESTS + ("sample",)
 TEST_EXTS = (".tcyr", ".bcyr", ".fcyr")
 
 # The tier modules whose twins `--check` requires to exist. ADR 012 Decision 3: as accepted, every twin is generated
-# at M12 (plan §7), and a proposal awaiting the maintainer's confirmation generates each twin with its module from
-# M1a. Until it is confirmed this stays empty, and `--check` holds the conventions and every twin that exists; list a
-# module here when its twin is committed with it (at M12, every tier module).
-TWINS_REQUIRED = frozenset()
+# at M12 (plan §7). None stands for every tier module but those TWINS_DEFERRED names (M12 part 1); the self-test passes
+# its own sets.
+TWINS_REQUIRED = None
+# Tier modules whose twins wait, and why: their sources are held to the conventions, and no twin is written or required
+# (one on disk is reported). compat's twin calls jantu's f64 tier (`jnt64_*`), which jantu ships from 2.1.0 (its M8);
+# bhava pins 2.0.2 (ADR 012 Decision 7).
+# physiology's twin calls sharira's f64 tier (`shar64_*`), which sharira 2.1.2 ships as dist/sharira-f64.cyr; bhava
+# vendors it with the f64 bridge bundles and their features (ADR 012 Decision 8), since an optional dependency's every
+# module enters every build of its feature, and the two bundles of one sibling repeat its shared files.
+TWINS_DEFERRED = {"compat": "jantu's f64 tier (jnt64_*) ships from jantu 2.1.0; bhava pins 2.0.2",
+                  "physiology": "sharira's f64 bundle is vendored with the f64 bridge bundles (M12)"}
 
 # The siblings a bridge calls (plan §4.1, M10): the check reads each one's vendored bundle, lib/<name>.cyr.
 SIBLINGS = ("bodh", "jantu", "jivanu", "mastishk", "sangha", "sharira", "tanmatra")
@@ -1042,6 +1050,7 @@ class Context:
 RETURN_MARKED = re.compile(r"^\s*(?:public\s+)?fn \w+\(.*\): i64 \{\s*$")
 F32_LITERAL = re.compile(r"\bf32_from\((-?\d[\d_]*\.\d[\d_]*)\)")
 INCLUDE = re.compile(r'^include "src/(\w+)\.cyr"', re.M)
+SIBLING_INCLUDE = re.compile(r'^include "lib/(' + "|".join(sorted(SIBLING_TIERED)) + r')\.cyr"', re.M)
 
 
 PROSE_F32 = re.compile(r"(?<![-/])\bf32\b(?!/)")
@@ -1091,6 +1100,8 @@ def transform(text, consts, keep, tiers=None, siblings=None):
 
     if tiers is not None:
         text = INCLUDE.sub(lambda m: f'include "src/f64/{m.group(1)}.cyr"' if m.group(1) in tiers else m.group(0), text)
+        # A two-tier sibling's f32 bundle becomes its f64 one: the suite's twin calls its f64 tier (ADR 012 Decision 7).
+        text = SIBLING_INCLUDE.sub(lambda m: f'include "lib/{m.group(1)}-f64.cyr"', text)
     out = []
     lines = lex(text)
     for segs, comment in lines:
@@ -2586,16 +2597,19 @@ def generate(root, ctx):
             bad.append(f"{rel}:1: a tier module named {name}: tests/{name}.* or the self-test sample has that name")
         text = read_text(root, rel)
         bad += [f"{rel}:{n}: {msg}" for n, _, msg in violations(text, ctx)]
-        files[f"src/f64/{name}.cyr"] = HEADER.format(name=name) \
-            + transform(text, ctx.consts, ctx.keep, None, ctx.siblings)
+        deferred = name in TWINS_DEFERRED
+        if not deferred:
+            files[f"src/f64/{name}.cyr"] = HEADER.format(name=name) \
+                + transform(text, ctx.consts, ctx.keep, None, ctx.siblings)
         for ext in TEST_EXTS:
             trel = f"tests/{name}{ext}"
             if not os.path.isfile(os.path.join(root, trel)):
                 continue
             ttext = read_text(root, trel)
             bad += [f"{trel}:{n}: {msg}" for n, _, msg in violations(ttext, ctx, False, set(tiers))]
-            files[f"tests/f64/{name}{ext}"] = (TEST_HEADER.format(name=name, ext=ext, what=WHAT[ext])
-                                               + transform(ttext, ctx.consts, ctx.keep, set(tiers), ctx.siblings))
+            if not deferred:
+                files[f"tests/f64/{name}{ext}"] = (TEST_HEADER.format(name=name, ext=ext, what=WHAT[ext])
+                                                   + transform(ttext, ctx.consts, ctx.keep, set(tiers), ctx.siblings))
     for path, text in sorted(files.items()):
         for n, line in enumerate(text.split("\n")[:2], 1):  # the header: violations() checks the rest
             if len(line) > LINT_WIDTH:
@@ -2674,6 +2688,9 @@ def check_problems(root, required=TWINS_REQUIRED):
     bad += [f"{p}: in no [lib] or [lib.*] bundle of cyrius.cyml, so no build compiles it" for p in unbundled(root)]
     bad += full_mismatch(root)
     tiers = tier_modules(root)
+    if required is None:
+        required = frozenset(tiers) - set(TWINS_DEFERRED)
+        bad += [f"TWINS_DEFERRED names {m}, which is no tier module" for m in sorted(set(TWINS_DEFERRED) - set(tiers))]
     for m in sorted(required - set(tiers)):
         bad.append(f"TWINS_REQUIRED names {m}, which is no tier module")
     by_module = {}
@@ -2700,7 +2717,8 @@ def check_problems(root, required=TWINS_REQUIRED):
             bad.append(f"{path}: no f32 source (a twin of no tier module, suite, bench or fuzz harness)")
     summary = (f"{len(tiers)} tier modules, {len(shared_paths(root))} shared files ({len(hand_written_shared(root))} "
                f"hand-written, their type-aware check held); {current} twins current, "
-               f"{waiting} not generated (ADR 012 Decision 3: TWINS_REQUIRED lists {len(required)})")
+               f"{waiting} not generated (TWINS_REQUIRED: {len(required)} modules; deferred: "
+               f"{', '.join(sorted(TWINS_DEFERRED)) or 'none'})")
     return bad, summary
 
 

@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+- **port: M12 part 1, the f64 tier's twins** (2026-12-12) — `scripts/gen_f64.py .` writes the f64 tier: 40 module
+  twins in `src/f64/` and their 40 suites, 35 benches and 1 fuzz harness in `tests/f64/`, all generated, never edited.
+  Every transformed suite passes warning-free, as do the benches and the fuzz harness, which `cyrius test`, `bench` and
+  `fuzz` now run beside the f32 tier's (78 benches, 4 fuzz harnesses; coverage 1,918 of 1,954 functions). `--check`
+  requires every tier module's twin but `TWINS_DEFERRED`'s: compat (jantu's f64 tier ships from jantu 2.1.0) and
+  physiology (sharira's f64 bundle is vendored with the f64 bridge bundles, since an optional dependency's every module
+  enters every build of its feature). A twin suite's include of a two-tier sibling is rewritten to its f64 bundle. The
+  gate lints `src/f64/patra_store.cyr` behind `src/f64/store.cyr`, as it lints the f32 store behind its trait. The
+  f64 tier's golden rows, its bundles and the release are M12's later parts.
+
 ### Fixed
 - **CI**: the gate failed on GitHub's runner since its `ubuntu-latest` image moved to Ubuntu 26.04, whose wine is 10.0:
   probe P8's PE pins, recorded under wine 11.23, expect a `LOCK_UN` to answer 0, and every wine before 11.12 answers
