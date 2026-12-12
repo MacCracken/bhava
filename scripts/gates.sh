@@ -64,8 +64,8 @@ ulimit -c 0
 # Diagnostics that come from vendored lib/ (none at the pin so far). Anything else is bhava's and fails the count.
 KNOWN='^warning:lib/'
 # The compiler's whole-program advisory past 131,072 bytes of static data. It is accepted only in [lib.full] builds
-# (plan §1.2 row 14, L10), which do not exist before M10: until then no build, suite or bench may print it, so it is
-# counted as a warning line like any other. Two stand-ins read it themselves: probe P12 (all eight features, a
+# (plan §1.2 row 14, L10): the consumer build of dist/bhava-full.cyr (section 2) may print it once, and at M10's end
+# does not; no other build, suite or bench may print it, so elsewhere it is counted as a warning line like any other. Two stand-ins read it themselves: probe P12 (all eight features, a
 # [lib.full] build; run.sh would accept one advisory, and since the sibling re-pin none prints) and P9's --features
 # builds (scripts/p9_bundles.py, which holds the advisory to its recorded shape and fails a core, one-bridge or store
 # build that prints it outside L10_CROSSINGS).
@@ -317,8 +317,8 @@ PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
 # The bundles beside the core's, as a consumer takes them (D5): the core's, the feature's dependency and then bhava's own,
 # warning-free (the static-data advisory included, plan §1.2 row 14) and run on each target. `cyrius distlib --all`
 # compiles each bundle alone, and refuses these for the names of the core's they need; this build is what proves them.
-consumer() { # consumer <feature> <entry> <the lines it prints, joined by |>
-    local t flag how ex bw
+consumer() { # consumer <name> <features> <entry> <the lines it prints, joined by |> [the advisory is accepted: 1]
+    local t flag how ex bw ok=${5:-0}
     for t in ${PROBE_TARGETS//,/ }; do
         case $t in
         elf) flag=() how=() ;;
@@ -326,16 +326,17 @@ consumer() { # consumer <feature> <entry> <the lines it prints, joined by |>
         win) flag=(--win) how=(wine) ;;
         esac
         ex=./build/consumer-$1-$t
-        PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features "$1" "$2" "$ex"
-        bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
-        [ "$bw" -eq 0 ] || fail "cyrius build --features $1, $t ($bw warning lines)"
+        PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features "$2" "$3" "$ex"
+        bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | { [ "$ok" -eq 1 ] && grep -vE "$ADVISORY" || cat; } | wc -l)
+        [ "$bw" -eq 0 ] || fail "cyrius build --features $2, $t ($bw warning lines)"
+        [ "$ok" -eq 1 ] && [ "$(grep -cE "$ADVISORY" "$STEP")" -gt 1 ] && fail "cyrius build of $1, $t (two advisories)"
         PAT='.' TAILN=2 run "${how[@]}" "$ex"
-        [ "$(tr -d '\r' < "$STEP" | grep -vE '^[0-9a-f]{4}:fixme:' | paste -sd'|')" = "$3" ] ||
-            fail "$2 on $t (it did not print: $3)"
+        [ "$(tr -d '\r' < "$STEP" | grep -vE '^[0-9a-f]{4}:fixme:' | paste -sd'|')" = "$4" ] ||
+            fail "$3 on $t (it did not print: $4)"
     done
 }
 # [lib.store] (M9) has an example; each bridge-only bundle (M10) is compiled whole behind a main that only says so.
-consumer store docs/examples/store.cyr 'Scorpio is back|no such agent'
+consumer store store docs/examples/store.cyr 'Scorpio is back|no such agent'
 for f in ${ALL_FEATURES//,/ }; do
     [ "$f" = store ] && continue
     if [ ! -f "dist/bhava-$f.cyr" ]; then
@@ -344,9 +345,13 @@ for f in ${ALL_FEATURES//,/ }; do
     fi
     printf '%s\n' 'include "dist/bhava.cyr"' "include \"dist/bhava-$f.cyr\"" 'alloc_init();' \
         "println(\"bhava-$f ready\");" 'sys_exit_group(0);' > "$OUT/consumer-$f.cyr"
-    consumer "$f" "$OUT/consumer-$f.cyr" "bhava-$f ready"
+    consumer "$f" "$f" "$OUT/consumer-$f.cyr" "bhava-$f ready"
 done
-skip "cyrius build of [lib.full] (M10's last part): until then probe P9 builds its stand-in"
+# [lib.full] (M10's last part): every feature, the siblings' bundles and patra's first and then dist/bhava-full.cyr
+# alone, the one build that may print the static-data advisory (once; plan §1.2 row 14, L10).
+printf '%s\n' 'include "dist/bhava-full.cyr"' 'alloc_init();' 'println("bhava-full ready");' 'sys_exit_group(0);' \
+    > "$OUT/consumer-full.cyr"
+consumer full "$ALL_FEATURES" "$OUT/consumer-full.cyr" "bhava-full ready" 1
 skip "the example (rust-old/examples/npc_personality.rs, M11)"
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────

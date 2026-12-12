@@ -2639,6 +2639,21 @@ def unbundled(root):
     return [p for p in sorted(want) if p not in listed]
 
 
+def full_mismatch(root):
+    """[lib.full] (D5, M10) must list [lib]'s files and then every other [lib.*] bundle's, in cyrius.cyml's order, each
+    once: [] when it does or when there is none, else the problem."""
+    b = bundles(root)
+    if "lib.full" not in b:
+        return []
+    want = []
+    for name, paths in b.items():
+        if name != "lib.full":
+            want += [p for p in paths if p not in want]
+    if b["lib.full"] == want:
+        return []
+    return ["cyrius.cyml: [lib.full] is not [lib]'s files and then each other bundle's, in order, each once"]
+
+
 def on_disk(root):
     """Every file under src/f64/ and tests/f64/, repo-relative, sorted."""
     out = []
@@ -2657,6 +2672,7 @@ def check_problems(root, required=TWINS_REQUIRED):
     files, bad = generate(root, ctx)
     bad += [f"integrity: {p}" for p in ctx.integrity()]
     bad += [f"{p}: in no [lib] or [lib.*] bundle of cyrius.cyml, so no build compiles it" for p in unbundled(root)]
+    bad += full_mismatch(root)
     tiers = tier_modules(root)
     for m in sorted(required - set(tiers)):
         bad.append(f"TWINS_REQUIRED names {m}, which is no tier module")

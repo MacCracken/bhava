@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10's last part, `[lib.full]`; M10 done** (2026-12-11) — `[lib.full]` (`dist/bhava-full.cyr`, the Rust
+  feature `full`): [lib]'s files, then `[lib.store]`'s and the seven bridges', in one bundle a program includes after
+  the siblings' and patra's. `gen_f64.py --check` holds its list to the other bundles' in order. The gate builds and
+  runs it with every feature on the three targets, the one build allowed the static-data advisory, which it does not
+  print (751,568 bytes on x86_64 ELF). The milestone's sweeps pass: `-D P5_ALL` equal to its 390-line reference on
+  three targets, and `p6_drift.py --check --all` (493 lines of 163 cases as recorded). Every one of 2.1.0's 1,487 tests
+  is ported (1,479) or attributed (8).
 - **port: M10 part 7b, class F (3)** (2026-12-11) — `scripts/oracle/f3_neuroscience.py` measures what mastishk's move
   from binary32 (1.3.0, which 2.1.0 built) to binary64 (2.0.2) does to the neuroscience bridge (ADR 009 row 24). Over
   20,026 states, 11 of the effect's 28 fields can differ, and bhava's 14 outputs differ in 27,091 of 280,364 by at most

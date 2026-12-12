@@ -65,8 +65,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 5: the microbiology bridge (`[lib.microbiology]`) | done 2026-12-11 |
 | M10 part 6: the atomic_time bridge (`[lib.atomic_time]`) | done 2026-12-11 |
 | M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11 |
-| M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11, uncommitted at this writing |
-| M10's last part (`[lib.full]`, the sweeps), M11 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11 |
+| M10's last part: `[lib.full]`, the sweeps; M10 done | done 2026-12-11, uncommitted at this writing |
+| M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -945,12 +946,23 @@ part 7b, the class F (3) measurement of ADR 009 row 24 (a Python model of mastis
 state to its effect, against 2.0.2's binary64, every flip of bhava's outputs listed, nothing gated); then `[lib.full]`
 and the milestone's two sweeps. **Still open for the maintainer:** as at M9.
 
-**M10 part 7b is done (2026-12-11, uncommitted at this writing):** class F (3), `scripts/oracle/f3_neuroscience.py`
+**M10 part 7b is done (2026-12-11):** class F (3), `scripts/oracle/f3_neuroscience.py`
 (`port-parity.md` §14.15). Over 20,026 states, 11 of the effect's 28 fields can differ, and bhava's 14 outputs differ
 in 27,091 of 280,364, by at most 1.19e-07, with no flip. The binary64 model agrees with mastishk 2.0.2's 252 rows of
 the methods it transcribes (`--xcheck`, by hand: it reads a mastishk checkout). The gate runs `--check` against
-`scripts/oracle/f3_neuroscience.expected`, which `--record` rewrites after review. Next: M10's last part, `[lib.full]`
-and the milestone's two sweeps (`-D P5_ALL` on three targets, `p6_drift.py --check --all`).
+`scripts/oracle/f3_neuroscience.expected`, which `--record` rewrites after review.
+
+**M10 is done (2026-12-11, uncommitted at this writing).** Its last part adds `[lib.full]` (`dist/bhava-full.cyr`):
+[lib]'s files, then `[lib.store]`'s and the seven bridges', in cyrius.cyml's order, which `gen_f64.py --check` holds.
+The gate builds it with every feature after the siblings' bundles and patra's and runs it on the three targets; it is
+the one build allowed the static-data advisory, and at 751,568 bytes on x86_64 ELF it does not print it. The sweeps due
+at a milestone's end pass: `-D P5_ALL` (390 lines, equal to its reference on three targets) and `p6_drift.py --check
+--all` (493 lines of 163 cases as recorded, 408 s). 338,582 rows; every one of 2.1.0's 1,487 tests is ported (1,479) or
+attributed (8, plan §6.2's proposal); every public item is carried or recorded as not carried. The range-edge sweep
+(plan §7) is still to write for every module since M1a. **Still open for the maintainer:** ADR 009 row 39, ADR 015,
+and plan §6.2's proposal on items not carried, which 8 attributed tests rest on. Next: M11, the 3.0.0 release of the
+f32 tier (plan §7: `examples/npc_personality.rs`, the `serde` bench group, the ledger at 1,487 of 1,487, the release
+checks).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
