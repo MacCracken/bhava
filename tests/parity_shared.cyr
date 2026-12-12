@@ -25,6 +25,23 @@ fn _par_sig(s): i64 {
     return 1;
 }
 
+# 1 when the current row's input k is a binary32 (`g:`), the f32 tier's float; else 0. tests/f64/parity_tier.cyr calls
+# _par_kind_f where tests/parity_tier.cyr calls this (gen_f64.py's TEST_TWINS).
+#must_use
+fn _par_kind_g(k): i64 {
+    if (k < 0 || k >= _par_in_n) { return 0; }
+    if (load64(_par_in_k + k * 8) == 103) { return 1; }
+    return 0;
+}
+
+# 1 when the current row's input k is a binary64 (`f:`), the f64 tier's float; else 0.
+#must_use
+fn _par_kind_f(k): i64 {
+    if (k < 0 || k >= _par_in_n) { return 0; }
+    if (load64(_par_in_k + k * 8) == 102) { return 1; }
+    return 0;
+}
+
 # The f64 tier's _par_sig (tests/f64/parity_tier.cyr calls it where tests/parity_tier.cyr calls _par_sig): 1 when the
 # current row's inputs are exactly the token kinds of `s`, each 'g' (the f32 tier's float) read as 'f'; else 0.
 #must_use

@@ -52,6 +52,7 @@ at M0 part 2a:
   cyrius.cyml, between the generated markers.
 """
 import collections
+import contextlib
 import hashlib
 import math
 import pathlib
@@ -132,6 +133,16 @@ class Tier:
             self.max, self.tiny, self.sub = sys.float_info.max, sys.float_info.min, 5e-324
             self.qnan, self.qnan_neg, self.snan = (NaNBits(p, 64) for p in (g.F_QNAN, g.F_QNAN_NEG, g.F_SNAN))
         self.maxsub = self.tiny - self.sub
+        self.eps = 2.0 ** -23 if width == 32 else 2.0 ** -52     # f32::EPSILON / f64::EPSILON
+
+    def lit(self, text):
+        """Rust's float literal `text` at this width: the value nearest the decimal (M12: a tier model's literal)."""
+        b = nearest_bits(text, self.width)
+        return g.from_bits32(b) if self.width == 32 else g.from_bits(b)
+
+    def json_text(self, x):
+        """serde_json's text of x at this width (shortest round-trip digits, `null` for a non-finite value)."""
+        return json_ref.f32_text(self.bits(x)) if self.width == 32 else json_ref.f64_text(self.bits(x))
 
     def bits(self, x):
         """x's bit pattern at this width: a NaNBits of this width keeps its own, any other NaN is the canonical one."""
@@ -180,6 +191,37 @@ class Tier:
 T32 = Tier(32)
 T64 = Tier(64)
 TIERS = (T32, T64)
+# The tier the tier modules' builders model (M12 part 3): binary32 (the f32 tier, its rows tests/golden/<module>.tsv)
+# but while at_tier(T64) builds a module's f64 rows (tests/golden/f64/<module>.tsv). A converted builder reads it where
+# it read T32; an f64 island keeps T64. libm_model.py's hooks go on T32 itself, which TIER names by default.
+TIER = T32
+
+
+@contextlib.contextmanager
+def at_tier(t):
+    """Builds under tier t: TIER is t inside, and what it was before after (an exception included)."""
+    global TIER
+    old, TIER = TIER, t
+    try:
+        yield
+    finally:
+        TIER = old
+
+
+def tier_build(t, build):
+    """build() at tier t (MODULES64's builders)."""
+    with at_tier(t):
+        return build()
+
+
+def tier_tok_bits(b):
+    """The token of bit pattern b at TIER's width (`g:` or `f:`)."""
+    return g.gbits(b) if TIER is T32 else g.fbits(b)
+
+
+def tier_module(name):
+    """The golden module of a converted builder: `name` at the f32 tier, `f64/<name>` at the f64 tier."""
+    return g.Module(name if TIER is T32 else f"f64/{name}")
 
 
 # ── Rust 1.100's exact operations (probe P1's checklist: scripts/probes/p1_math.cyr; mathx.cyr transcribes each) ──
@@ -1845,12 +1887,12 @@ def trait_level_numeric(k):
 
 
 def trait_level_from_normalized(v):
-    """`TraitLevel::from_normalized(v)` (traits/kind.rs:236): `(v * 2.0).round() as i8` (the product one binary32
-    rounding, round half away from zero, the saturating `as i8`), clamped to -2 ..= 2. The level's index."""
+    """`TraitLevel::from_normalized(v)` (traits/kind.rs:236): `(v * 2.0).round() as i8` (the product one rounding at
+    the tier's width, round half away from zero, the saturating `as i8`), clamped to -2 ..= 2. The level's index."""
     if v != v:
         n = 0
     else:
-        n = as_int(rround(T32.rnd(v * 2.0)), -128, 127)
+        n = as_int(rround(TIER.rnd(v * 2.0)), -128, 127)
     return max(-2, min(2, n)) + 2
 
 
@@ -1912,7 +1954,7 @@ def traits_rows():
     (ADR 011 Decision 3). The names and texts come from the spec's recorded facts; n: is a refusal. The profile's rows
     follow (part 2, traits_profile_rows), then its Markdown and OCEAN's (part 3, traits_markdown_rows and
     traits_ocean_rows)."""
-    m = g.Module("traits")
+    m = tier_module("traits")
     rng = Rng(SEED + 1100)
     kinds = enum_variants("traits/kind", "TraitKind")
     groups = enum_variants("traits/kind", "TraitGroup")
@@ -1939,7 +1981,7 @@ def traits_rows():
         m.row("TraitGroup::to_json", "A", [g.i(i)], [g.s(f'"{gr}"')], f"TraitGroup::{gr}")
     for i, lv in enumerate(levels):
         m.row("TraitLevel::numeric", "A", [g.i(i)], [g.i(trait_level_numeric(i))], f"TraitLevel::{lv}")
-        m.row("TraitLevel::normalized", "A", [g.i(i)], [T32.tok(T32.rnd(trait_level_numeric(i) / 2.0))],
+        m.row("TraitLevel::normalized", "A", [g.i(i)], [TIER.tok(TIER.rnd(trait_level_numeric(i) / 2.0))],
               f"TraitLevel::{lv}")
         m.row("TraitLevel::to_string", "A", [g.i(i)], [g.s(ld[lv])], f"TraitLevel::{lv}")
         m.row("TraitLevel::to_json", "A", [g.i(i)], [g.s(f'"{lv}"')], f"TraitLevel::{lv}")
@@ -1953,7 +1995,7 @@ def traits_rows():
             m.row("TraitLevel::from_numeric::to_string", "A", [g.i(n)],
                   [g.s(f"invalid personality config: trait level must be -2..=2, got {n}")],
                   "TraitLevel::from_numeric(n).unwrap_err().to_string()")
-    t, R = T32, T32.rnd
+    t, R = TIER, TIER.rnd
     xs = list(t.specials())
     for b in (0.25, 0.75, 1.25, 1.0, 0.5, 0.0):
         for sgn in (1.0, -1.0):
@@ -2015,53 +2057,53 @@ def rsum32(vals):
     each addition one binary32 rounding, in the iterator's order."""
     acc = -0.0
     for v in vals:
-        acc = T32.rnd(acc + v)
+        acc = TIER.rnd(acc + v)
     return acc
 
 
 def level_norm(k):
     """`TraitLevel::normalized()` of the level at index k: `numeric() as f32 / 2.0`, exact."""
-    return T32.rnd(float(k - 2) / 2.0)
+    return TIER.rnd(float(k - 2) / 2.0)
 
 
 def cosine_similarity32(a, b):
     """traits/profile.rs:38's `cosine_similarity`: dot and both squared magnitudes accumulated from 0.0 in order (each
     product and sum one binary32 rounding); 1.0 when both magnitudes are below f32::EPSILON, 0.5 when one is; else
     `(dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0)`, then `(cos + 1.0) / 2.0`."""
-    R = T32.rnd
+    R = TIER.rnd
     dot = ma = mb = 0.0
     for va, vb in zip(a, b):
         dot = R(dot + R(va * vb))
         ma = R(ma + R(va * va))
         mb = R(mb + R(vb * vb))
-    za, zb = ma < F32_EPSILON, mb < F32_EPSILON
+    za, zb = ma < TIER.eps, mb < TIER.eps
     if za and zb:
         return 1.0
     if za or zb:
         return 0.5
-    cos = rclamp(R(dot / R(rsqrt(T32, ma) * rsqrt(T32, mb))), -1.0, 1.0)
+    cos = rclamp(R(dot / R(rsqrt(TIER, ma) * rsqrt(TIER, mb))), -1.0, 1.0)
     return R(R(cos + 1.0) / 2.0)
 
 
 def profile_distance(p, q):
     """`distance` (traits/profile.rs:152): `sum((a - b) * (a - b)).sqrt()` over TraitKind::ALL, binary32."""
-    R = T32.rnd
+    R = TIER.rnd
     terms = []
     for a, b in zip(p, q):
         d = R(level_norm(a) - level_norm(b))
         terms.append(R(d * d))
-    return rsqrt(T32, rsum32(terms))
+    return rsqrt(TIER, rsum32(terms))
 
 
 def profile_group_average(p, ks):
     """`group_average` (traits/profile.rs:178): the sum of the group's normalized levels over its length."""
-    return T32.rnd(rsum32([level_norm(p[k]) for k in ks]) / float(len(ks)))
+    return TIER.rnd(rsum32([level_norm(p[k]) for k in ks]) / float(len(ks)))
 
 
 def profile_blend(p, q, t):
     """`blend` (traits/profile.rs:227)'s levels: t NaN → 0.0, else clamped to [0, 1] (−0 kept); each kind's
     `a + (b - a) * t` in binary32, then `from_normalized`."""
-    R = T32.rnd
+    R = TIER.rnd
     t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
     out = []
     for x, y in zip(p, q):
@@ -2074,7 +2116,7 @@ def profile_mutate(p, q, rate):
     """`mutate_toward` (traits/profile.rs:248): the levels after one step and the count that changed."""
     rate = 0.0 if rate != rate else rclamp(rate, 0.0, 1.0)
     out = list(p)
-    if rate < F32_EPSILON:
+    if rate < TIER.eps:
         return out, 0
     changed = 0
     for k in range(len(p)):
@@ -2082,7 +2124,7 @@ def profile_mutate(p, q, rate):
         if cur == goal:
             continue
         diff = goal - cur
-        steps = max(-4, min(4, as_int(rround(T32.rnd(float(diff) * rate)), -128, 127)))
+        steps = max(-4, min(4, as_int(rround(TIER.rnd(float(diff) * rate)), -128, 127)))
         if rate < 0.5:
             steps = max(-1, min(1, steps))
         if steps == 0:
@@ -2133,7 +2175,7 @@ def traits_profile_rows(m, kinds, groups, levels, behs):
     over seeded profiles (uniform, sparse, one-hot, group-filled, the all-one-level ones). A profile's tokens are its
     name (`s:`) and its 15 levels (`i:`, declaration order)."""
     rng = Rng(SEED + 1200)
-    R, n = T32.rnd, len(kinds)
+    R, n = TIER.rnd, len(kinds)
     gidx = {gr: [kinds.index(k) for k in TRAIT_GROUP_TRAITS[gr]] for gr in groups}
     profs = [[lv] * n for lv in range(5)]
     for k in range(n):
@@ -2162,20 +2204,20 @@ def traits_profile_rows(m, kinds, groups, levels, behs):
     for i, j in picked:
         p, q = profs[i], profs[j]
         ins = ptok("a", p) + ptok("b", q)
-        m.row("PersonalityProfile::distance", "A", ins, [T32.tok(profile_distance(p, q))])
+        m.row("PersonalityProfile::distance", "A", ins, [TIER.tok(profile_distance(p, q))])
         va = [level_norm(x) for x in p]
         vb = [level_norm(x) for x in q]
-        m.row("PersonalityProfile::compatibility", "A", ins, [T32.tok(cosine_similarity32(va, vb))])
+        m.row("PersonalityProfile::compatibility", "A", ins, [TIER.tok(cosine_similarity32(va, vb))])
     for i, j in picked[::3]:
         p, q = profs[i], profs[j]
         for gi, gr in enumerate(groups):
             c = cosine_similarity32([level_norm(p[k]) for k in gidx[gr]], [level_norm(q[k]) for k in gidx[gr]])
             m.row("PersonalityProfile::group_compatibility", "A", ptok("a", p) + ptok("b", q) + [g.i(gi)],
-                  [T32.tok(c)], f"TraitGroup::{gr}")
+                  [TIER.tok(c)], f"TraitGroup::{gr}")
     for p in profs:
         for gi, gr in enumerate(groups):
             m.row("PersonalityProfile::group_average", "A", ptok("p", p) + [g.i(gi)],
-                  [T32.tok(profile_group_average(p, gidx[gr]))], f"TraitGroup::{gr}")
+                  [TIER.tok(profile_group_average(p, gidx[gr]))], f"TraitGroup::{gr}")
             for lv in (0, 2, 4):
                 q = list(p)
                 for k in gidx[gr]:
@@ -2189,16 +2231,16 @@ def traits_profile_rows(m, kinds, groups, levels, behs):
         m.row("PersonalityProfile::behavioral_instructions", "A", ptok("p", p), [g.v(len(ins))] + [g.s(b) for b in ins])
         prompt = "" if not ins else "## Personality\n\n" + "".join(f"- {b}\n" for b in ins)
         m.row("PersonalityProfile::compose_prompt", "A", ptok("p", p), [g.s(prompt)])
-    ts = list(T32.specials()) + [R(x) for x in (0.25, 0.75, 0.1, 0.3, 0.9, 0.4, 0.6, 1.5, -0.5, 5.0, 0.49999997,
+    ts = list(TIER.specials()) + [R(x) for x in (0.25, 0.75, 0.1, 0.3, 0.9, 0.4, 0.6, 1.5, -0.5, 5.0, 0.49999997,
                                                   0.50000006, 0.125, 0.375, 0.625, 0.875)]
     ts += [R(rng.uniform(0.0, 1.0)) for _ in range(14)]
     for i, j in picked[::25]:
         p, q = profs[i], profs[j]
         for t in ts:
-            m.row("PersonalityProfile::blend", "A", ptok("alpha", p) + ptok("beta", q) + [T32.tok(t)],
+            m.row("PersonalityProfile::blend", "A", ptok("alpha", p) + ptok("beta", q) + [TIER.tok(t)],
                   [g.s("alpha+beta")] + lvtoks(profile_blend(p, q, t)))
             out, ch = profile_mutate(p, q, t)
-            m.row("PersonalityProfile::mutate_toward", "A", ptok("a", p) + ptok("t", q) + [T32.tok(t)],
+            m.row("PersonalityProfile::mutate_toward", "A", ptok("a", p) + ptok("t", q) + [TIER.tok(t)],
                   [g.i(ch)] + lvtoks(out))
     names = [b"test", b"", b"full", "\u00e9\u65e5\U0001F600".encode(), b'q"b\\s\n\t\x01\x7f', b"a\xffb",
              b"\xc0\xaf", b"\xed\xa0\x80x", "\u2028".encode()]
@@ -2307,13 +2349,13 @@ def profile_from_markdown(b, kinds, levels):
 
 def lit32(t):
     """Rust's f32 literal `t`: the binary32 nearest the decimal."""
-    return g.from_bits32(nearest_bits(t, 32))
+    return TIER.lit(t)
 
 
 def to_ocean(p, kinds):
     """`to_ocean` (traits/ocean.rs:29): each score's weighted sum of normalized levels, left to right (each product
     and sum one binary32 rounding; `-n(Patience) * 0.3` negates first), then `.clamp(-1.0, 1.0)`."""
-    R = T32.rnd
+    R = TIER.rnd
 
     def n(k):
         return level_norm(p[kinds.index(k)])
@@ -2336,7 +2378,7 @@ def profile_from_ocean(sc, kinds):
     """`profile_from_ocean` (traits/ocean.rs:66)'s levels: each kind's `TraitLevel::from_normalized` of its weighted
     scores (each product and sum one binary32 rounding; `-a * 0.4` negates first). A NaN score's payload never shows:
     every result is a level."""
-    R = T32.rnd
+    R = TIER.rnd
     o, c, e, a, n = (float("nan") if x != x else float(x) for x in sc)
 
     def m(x, t):
@@ -2353,7 +2395,7 @@ def profile_from_ocean(sc, kinds):
 def personality_entropy(p):
     """`personality_entropy` (traits/ocean.rs:125): the levels counted; from 0.0, each nonzero count's `p = c / 15`
     subtracted as `p * p.ln()` (ln correctly rounded, ADR 008); the sum over `5.0f32.ln()`. Binary32 throughout."""
-    R = T32.rnd
+    R = TIER.rnd
     counts = [0] * 5
     for x in p:
         counts[x] += 1
@@ -2361,19 +2403,19 @@ def personality_entropy(p):
     for c in counts:
         if c > 0:
             q = R(float(c) / 15.0)
-            ent = R(ent - R(q * T32.log(q)))
-    return R(ent / T32.log(5.0))
+            ent = R(ent - R(q * TIER.log(q)))
+    return R(ent / TIER.log(5.0))
 
 
 def personality_extremity(p):
     """`personality_extremity` (traits/ocean.rs:142): the normalized levels' magnitudes summed as `sum()` sums (from
     −0.0), over 15."""
-    return T32.rnd(rsum32([rabs(T32, level_norm(x)) for x in p]) / 15.0)
+    return TIER.rnd(rsum32([rabs(TIER, level_norm(x)) for x in p]) / 15.0)
 
 
 def ocean_json(sc):
     """serde_json's text of an OceanScores: its five fields in declaration order, each serde_json's f32 text."""
-    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x)) for k, x in zip(OCEAN_FIELDS, sc)) + "}"
+    return "{" + ",".join(f'"{k}":' + TIER.json_text(x) for k, x in zip(OCEAN_FIELDS, sc)) + "}"
 
 
 def seeded_profiles(rng, n, sparse=40, uniform=60):
@@ -2507,7 +2549,7 @@ def ocean_docs(rng):
             " \n" + obj(base) + " \t", obj(base) + "x", obj(base).replace(":", " : "), "{}", "[]", "null", "1",
             '"x"', ""]
     for _ in range(60):
-        sc = [T32.rnd(rng.uniform(-1.5, 1.5)) for _ in OCEAN_FIELDS]
+        sc = [TIER.rnd(rng.uniform(-1.5, 1.5)) for _ in OCEAN_FIELDS]
         docs.append(ocean_json(sc))
     return [d.encode("utf-8") for d in docs]
 
@@ -2522,15 +2564,15 @@ def traits_ocean_rows(m, kinds, levels):
     def ptok(p):
         return [g.s("p")] + [g.i(x) for x in p]
     for p in profs:
-        m.row("PersonalityProfile::to_ocean", "A", ptok(p), [T32.tok(x) for x in to_ocean(p, kinds)])
-        m.row("personality_entropy", "A", ptok(p), [T32.tok(personality_entropy(p))])
-        m.row("personality_extremity", "A", ptok(p), [T32.tok(personality_extremity(p))])
-    R = T32.rnd
+        m.row("PersonalityProfile::to_ocean", "A", ptok(p), [TIER.tok(x) for x in to_ocean(p, kinds)])
+        m.row("personality_entropy", "A", ptok(p), [TIER.tok(personality_entropy(p))])
+        m.row("personality_extremity", "A", ptok(p), [TIER.tok(personality_extremity(p))])
+    R = TIER.rnd
     grid = [R(x) for x in (-1.0, -0.9375, -0.75, -0.625, -0.5, -0.3125, -0.25, 0.25, 0.3125, 0.5, 0.625, 0.75,
                            0.9375, 1.0, 1.25, 0.3, 0.4, 0.7, 0.8)]
     scores = []
     for i in range(5):
-        for v in list(T32.specials()) + grid:
+        for v in list(TIER.specials()) + grid:
             sc = [0.0] * 5
             sc[i] = v
             scores.append(sc)
@@ -2539,24 +2581,24 @@ def traits_ocean_rows(m, kinds, levels):
     scores += [to_ocean(p, kinds) for p in profs[::3]]
     scores.append([R(x) for x in (0.7, 0.3, 0.5, 0.6, -0.2)])
     for sc in scores:
-        m.row("profile_from_ocean", "A", [g.s("ocean")] + [T32.tok(x) for x in sc],
+        m.row("profile_from_ocean", "A", [g.s("ocean")] + [TIER.tok(x) for x in sc],
               [g.s("ocean")] + [g.e("TraitLevel", levels[x]) for x in profile_from_ocean(sc, kinds)])
     for sc in scores[::4]:
-        m.row("OceanScores::to_json", "A", [T32.tok(x) for x in sc], [g.s(ocean_json(sc))])
+        m.row("OceanScores::to_json", "A", [TIER.tok(x) for x in sc], [g.s(ocean_json(sc))])
     for d in ocean_docs(rng):
         try:
-            out = [g.gbits(b) for b in json_struct_f64(d, OCEAN_FIELDS, 32)]
+            out = [(g.gbits if TIER is T32 else g.fbits)(b) for b in json_struct_f64(d, OCEAN_FIELDS, TIER.width)]
         except JsonRefused:
             out = [g.NONE]
         m.row("OceanScores::from_json", "A", [g.sb(d)], out)
-    sp = list(T32.specials())
+    sp = list(TIER.specials())
     for _ in range(80):
         a = [rng.choice(sp + grid) for _ in range(5)]
         b = list(a)
         if rng.unit() < 0.7:
             b[rng.int(0, 4)] = rng.choice(sp + grid)
         eq = all(x == y for x, y in zip(a, b))
-        m.row("OceanScores::eq", "A", [T32.tok(x) for x in a + b], [g.b(eq)])
+        m.row("OceanScores::eq", "A", [TIER.tok(x) for x in a + b], [g.b(eq)])
 
 
 # ── mood: mood/types.rs's value types (M3 part 1) ──
@@ -2575,13 +2617,13 @@ def mood_set(v, e, x):
 
 def mood_nudge(v, e, d):
     """`m.nudge(e, d)` (mood/types.rs:142): `set(e, get(e) + d)`, the sum one binary32 rounding."""
-    return mood_set(v, e, T32.rnd(v[e] + d))
+    return mood_set(v, e, TIER.rnd(v[e] + d))
 
 
 def mood_dot(a, b):
     """`a.dot(&b)` (mood/types.rs:165): the six products summed left to right from the first (no 0.0 seed, so a −0.0
     first product keeps its sign), each product and sum one binary32 rounding."""
-    R = T32.rnd
+    R = TIER.rnd
     s = R(a[0] * b[0])
     for x, y in zip(a[1:], b[1:]):
         s = R(s + R(x * y))
@@ -2601,7 +2643,7 @@ def mood_dominant(v):
 def mood_decay(v, factor):
     """`m.decay(factor)` (mood/types.rs:212): factor NaN → 0.0, else clamped to [0, 1]; each dimension times
     `1.0 - f`, each one binary32 rounding."""
-    R = T32.rnd
+    R = TIER.rnd
     f = 0.0 if factor != factor else rclamp(factor, 0.0, 1.0)
     k = R(1.0 - f)
     return [R(x * k) for x in v]
@@ -2610,7 +2652,7 @@ def mood_decay(v, factor):
 def mood_blend(a, b, t):
     """`a.blend(&b, t)` (mood/types.rs:231): t NaN → 0.0, else clamped to [0, 1]; each dimension
     `a + (b - a) * t`, each operation one binary32 rounding."""
-    R = T32.rnd
+    R = TIER.rnd
     t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
     return [R(x + R(R(y - x) * t)) for x, y in zip(a, b)]
 
@@ -2622,20 +2664,20 @@ def mood_sanitize(x):
 
 def mood_json(v):
     """serde_json's text of a MoodVector: its six fields in declaration order, each serde_json's f32 text."""
-    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x)) for k, x in zip(MOOD_FIELDS, v)) + "}"
+    return "{" + ",".join(f'"{k}":' + TIER.json_text(x) for k, x in zip(MOOD_FIELDS, v)) + "}"
 
 
 def mood_vectors(rng, n):
     """MoodVectors as lists of six binary32 values: neutral, each dimension at ±1 and ±0.5 alone, binary32's specials in
     each dimension, out-of-range values (a public field holds any f32), and draws in and past [-1, 1]."""
-    R = T32.rnd
+    R = TIER.rnd
     vs = [[0.0] * 6, [-0.0] * 6]
     for i in range(6):
         for x in (1.0, -1.0, 0.5, -0.5):
             v = [0.0] * 6
             v[i] = x
             vs.append(v)
-    for x in T32.specials():
+    for x in TIER.specials():
         for i in (0, 3, 5):
             v = [R(0.25), R(-0.5), 0.0, R(0.75), R(-0.125), R(0.3)]
             v[i] = x
@@ -2662,7 +2704,7 @@ def mood_docs(rng):
         docs.append(obj(base[:5] + [("frustration", x)]))
         docs.append(obj([("joy", x)] + base[1:]))
     for _ in range(60):
-        docs.append(mood_json([T32.rnd(rng.uniform(-2.0, 2.0)) for _ in MOOD_FIELDS]))
+        docs.append(mood_json([TIER.rnd(rng.uniform(-2.0, 2.0)) for _ in MOOD_FIELDS]))
     return [d.encode("utf-8") for d in docs]
 
 
@@ -2672,7 +2714,7 @@ def mood_rows():
     `intensity`, `dominant_emotion`, `decay`, `blend` over vectors holding binary32's specials and values past
     [-1, 1] (a public field holds any f32), and its JSON both ways (the reader sanitizes, `serde(from)`). A vector's
     tokens are its six fields (`g:`, declaration order); an Emotion is its member (`i:`); n: is a refusal."""
-    m = g.Module("mood")
+    m = tier_module("mood")
     rng = Rng(SEED + 1500)
     emos = enum_variants("mood/types", "Emotion")
     states = enum_variants("mood/types", "MoodState")
@@ -2693,37 +2735,37 @@ def mood_rows():
             m.row(f"{ename}::from_json", "A", [g.sb(d)], out)
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     m.row("MoodVector::neutral", "A", [], vt([0.0] * 6))
     m.row("MoodVector::default", "A", [], vt([0.0] * 6))
     vs = mood_vectors(rng, 120)
-    R = T32.rnd
-    xs = list(T32.specials()) + [R(x) for x in (0.3, -0.3, 0.7, 1.0000001, -1.0000001, 0.99999994, 5.0, -5.0, 0.01,
+    R = TIER.rnd
+    xs = list(TIER.specials()) + [R(x) for x in (0.3, -0.3, 0.7, 1.0000001, -1.0000001, 0.99999994, 5.0, -5.0, 0.01,
                                                  0.15, 0.6)]
     for v in vs:
         m.row("MoodVector::iter", "A", vt(v), [g.v(6)] + [t for i, x in enumerate(v)
-                                                         for t in (g.e("Emotion", emos[i]), T32.tok(x))])
-        m.row("MoodVector::magnitude", "A", vt(v), [T32.tok(rsqrt(T32, mood_dot(v, v)))])
-        m.row("MoodVector::intensity", "A", vt(v), [T32.tok(rsqrt(T32, mood_dot(v, v)))])
+                                                         for t in (g.e("Emotion", emos[i]), TIER.tok(x))])
+        m.row("MoodVector::magnitude", "A", vt(v), [TIER.tok(rsqrt(TIER, mood_dot(v, v)))])
+        m.row("MoodVector::intensity", "A", vt(v), [TIER.tok(rsqrt(TIER, mood_dot(v, v)))])
         m.row("MoodVector::dominant_emotion", "A", vt(v), [g.e("Emotion", emos[mood_dominant(v)])])
         m.row("MoodVector::to_json", "A", vt(v), [g.s(mood_json(v))])
     for k, v in enumerate(vs[::2]):
         e = k % 6
-        m.row("MoodVector::get", "A", vt(v) + [g.i(e)], [T32.tok(v[e])])
+        m.row("MoodVector::get", "A", vt(v) + [g.i(e)], [TIER.tok(v[e])])
         for x in xs[k % 5::5]:
-            m.row("MoodVector::set", "A", vt(v) + [g.i(e), T32.tok(x)], vt(mood_set(v, e, x)))
-            m.row("MoodVector::nudge", "A", vt(v) + [g.i(e), T32.tok(x)], vt(mood_nudge(v, e, x)))
-    fs = list(T32.specials()) + [R(x) for x in (0.3, 0.5, 0.25, 0.75, 0.999, 1e-7, 1.5, -0.5)]
+            m.row("MoodVector::set", "A", vt(v) + [g.i(e), TIER.tok(x)], vt(mood_set(v, e, x)))
+            m.row("MoodVector::nudge", "A", vt(v) + [g.i(e), TIER.tok(x)], vt(mood_nudge(v, e, x)))
+    fs = list(TIER.specials()) + [R(x) for x in (0.3, 0.5, 0.25, 0.75, 0.999, 1e-7, 1.5, -0.5)]
     fs += [R(rng.uniform(0.0, 1.0)) for _ in range(10)]
     for k, v in enumerate(vs):
         w = vs[(k * 7 + 3) % len(vs)]
-        m.row("MoodVector::dot", "A", vt(v) + vt(w), [T32.tok(mood_dot(v, w))])
+        m.row("MoodVector::dot", "A", vt(v) + vt(w), [TIER.tok(mood_dot(v, w))])
         for f in fs[k % 4::4]:
-            m.row("MoodVector::decay", "A", vt(v) + [T32.tok(f)], vt(mood_decay(v, f)))
-            m.row("MoodVector::blend", "A", vt(v) + vt(w) + [T32.tok(f)], vt(mood_blend(v, w, f)))
+            m.row("MoodVector::decay", "A", vt(v) + [TIER.tok(f)], vt(mood_decay(v, f)))
+            m.row("MoodVector::blend", "A", vt(v) + vt(w) + [TIER.tok(f)], vt(mood_blend(v, w, f)))
     for d in mood_docs(rng):
         try:
-            out = vt([mood_sanitize(g.from_bits32(b)) for b in json_struct_f64(d, MOOD_FIELDS, 32)])
+            out = vt([mood_sanitize(TIER.from_bits(b)) for b in json_struct_f64(d, MOOD_FIELDS, TIER.width)])
         except JsonRefused:
             out = [g.NONE]
         m.row("MoodVector::from_json", "A", [g.sb(d)], out, "MoodVectorRaw, then sanitize_dim per field")
@@ -2750,7 +2792,7 @@ TRIGGER_PRESETS = {
 def trigger_json(name, resp, emos):
     """serde_json's text of a MoodTrigger: `name` (String::from_utf8_lossy of its bytes) and `responses`, each
     `(Emotion, f32)` tuple a two-element array of the unit variant's name and serde_json's f32 text."""
-    rs_ = ",".join(f'["{emos[e]}",' + json_ref.f32_text(T32.bits(x)) + "]" for e, x in resp)
+    rs_ = ",".join(f'["{emos[e]}",' + TIER.json_text(x) + "]" for e, x in resp)
     return '{"name":' + json_ref.serde_string(text_ref.from_utf8_lossy(name)) + ',"responses":[' + rs_ + "]}"
 
 
@@ -2783,7 +2825,7 @@ def json_trigger_value(v, emos):
         e = json_unit(r[0], emos)
         if not (isinstance(r[1], tuple) and r[1][0] == "num"):
             raise JsonRefused("an intensity that is no number")
-        out.append((e, g.from_bits32(nearest_bits(r[1][1], 32))))
+        out.append((e, TIER.from_bits(nearest_bits(r[1][1], TIER.width))))
     return name, out
 
 
@@ -2794,7 +2836,7 @@ def trigger_docs(rng, emos):
     for name, resp in TRIGGER_PRESETS.items():
         docs.append(trigger_json(name.encode(), [(emos.index(e), lit32(x)) for e, x in resp], emos))
     for k in range(25):
-        resp = [(rng.int(0, 5), T32.rnd(rng.uniform(-1.5, 1.5))) for _ in range(rng.int(0, 20))]
+        resp = [(rng.int(0, 5), TIER.rnd(rng.uniform(-1.5, 1.5))) for _ in range(rng.int(0, 20))]
         docs.append(trigger_json(f"t{k}".encode(), resp, emos))
     docs += ['{"responses":[["Joy",0.5]],"name":"r"}', '["a",[["Trust",-0.25],["Joy",1]]]', '{"name":"e","responses":[]}',
              '{"name":"u","responses":[[{"Joy":null},0.5]]}', '{"name":"x","responses":[["Joy",0.5]],"extra":[1,{}]}',
@@ -2820,17 +2862,17 @@ def mood_trigger_rows(m, emos):
     rng = Rng(SEED + 1600)
 
     def rtoks(resp):
-        return [g.v(len(resp))] + [t for e, x in resp for t in (g.e("Emotion", emos[e]), T32.tok(x))]
+        return [g.v(len(resp))] + [t for e, x in resp for t in (g.e("Emotion", emos[e]), TIER.tok(x))]
     for name, resp in TRIGGER_PRESETS.items():
         r = [(emos.index(e), lit32(x)) for e, x in resp]
         m.row(f"trigger_{name}", "A", [], [g.s(name)] + rtoks(r))
     names = [b"test", b"", b"double", "\u00e9\u65e5".encode(), b"a\xffb", b'q"\\n']
-    xs = list(T32.specials()) + [T32.rnd(x) for x in (0.3, -0.3, 0.5, 1.5)]
+    xs = list(TIER.specials()) + [TIER.rnd(x) for x in (0.3, -0.3, 0.5, 1.5)]
     for k in range(40):
         nm = names[k % len(names)]
-        resp = [(rng.int(0, 5), xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else T32.rnd(rng.uniform(-1.0, 1.0)))
+        resp = [(rng.int(0, 5), xs[rng.int(0, len(xs) - 1)] if rng.unit() < 0.3 else TIER.rnd(rng.uniform(-1.0, 1.0)))
                 for _ in range(k % 13)]
-        ins = [g.sb(nm)] + [t for e, x in resp for t in (g.i(e), T32.tok(x))]
+        ins = [g.sb(nm)] + [t for e, x in resp for t in (g.i(e), TIER.tok(x))]
         m.row("MoodTrigger::respond", "A", ins, [g.s(text_ref.from_utf8_lossy(nm))] + rtoks(resp),
               "MoodTrigger::new(name), then .respond(e, x) for each pair")
         m.row("MoodTrigger::to_json", "A", ins, [g.s(trigger_json(nm, resp, emos))])
@@ -2868,7 +2910,7 @@ def es_apply_decay(st, now):
     elapsed = float(us) / 1_000_000.0 if us is not None else float(d.num_milliseconds()) / 1_000.0
     if elapsed <= 0.0 or hl != hl or hl <= 0.0:
         return st
-    factor = T32.rnd(1.0 - T32.rnd(T64.pow(2.0, -elapsed / float(hl))))
+    factor = TIER.rnd(1.0 - TIER.rnd(T64.pow(2.0, -elapsed / float(hl))))
     blended = mood_blend(mood, base, factor)
     out = list(mood)
     for e in range(6):
@@ -2894,18 +2936,18 @@ def es_apply_trigger_at(st, resp, now):
 def es_deviation(mood, base):
     """`deviation()` (mood/types.rs:369): each dimension's `mood - baseline`, the six squares summed left to right
     from the first, `sqrt`; binary32."""
-    R = T32.rnd
+    R = TIER.rnd
     d = [R(a - b) for a, b in zip(mood, base)]
     s = R(d[0] * d[0])
     for x in d[1:]:
         s = R(s + R(x * x))
-    return rsqrt(T32, s)
+    return rsqrt(TIER, s)
 
 
 def es_classify(mood):
     """`classify()` (mood/types.rs:382): Calm below an intensity of 0.15 (f32), else by the dominant emotion and the
     sign of its value, Joy past 0.6 Euphoric."""
-    intensity = rsqrt(T32, mood_dot(mood, mood))
+    intensity = rsqrt(TIER, mood_dot(mood, mood))
     dom = mood_dominant(mood)
     dv = mood[dom]
     if intensity < lit32("0.15"):
@@ -2956,7 +2998,7 @@ def json_mood_value(v):
     vals = json_struct_value(v, MOOD_FIELDS)
     if not all(isinstance(x, tuple) and x[0] == "num" for x in vals):
         raise JsonRefused("a field that is no number")
-    return [mood_sanitize(g.from_bits32(nearest_bits(x[1], 32))) for x in vals]
+    return [mood_sanitize(TIER.from_bits(nearest_bits(x[1], TIER.width))) for x in vals]
 
 
 def json_cause_value(v, emos):
@@ -3041,7 +3083,7 @@ def es_states(rng, n):
     """Seeded EmotionalStates: vectors in and past [-1, 1] with binary32's specials, half-lives of every kind (+∞,
     NaN, 0, negative, subnormal, huge), times before 1970, leap seconds and chrono's range ends, and causes (as an
     emotion mask, for decay) of every subset size."""
-    R = T32.rnd
+    R = TIER.rnd
     vs = mood_vectors(rng, n)
     hls = [300.0, 60.0, 1.0, 1e-3, 1800.0, 86400.0 * 365.0, INF, NAN, 0.0, -0.0, -5.0, 1e300, 5e-324, 2.5]
     lasts = [(1775053425, 123456789), (0, 0), (-14182940, 0), (1483228799, 1_250_000_000), (1775053487, 500000000),
@@ -3088,35 +3130,35 @@ def mood_state_rows(m, emos, states_names):
     def stoks(st):
         mood, base, hl, last, causes = st
         mask = sum(1 << e for _, es in causes for e in set(es))
-        return [T32.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.i(mask)]
+        return [TIER.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.i(mask)]
 
     def otoks(st):
         mood, _, _, last, _ = st
-        return [T32.tok(x) for x in mood] + [g.i(last[0]), g.i(last[1])]
+        return [TIER.tok(x) for x in mood] + [g.i(last[0]), g.i(last[1])]
     presets = list(TRIGGER_PRESETS.values())
-    xs = list(T32.specials()) + [T32.rnd(x) for x in (0.5, -0.5, 0.01, 0.8)]
+    xs = list(TIER.specials()) + [TIER.rnd(x) for x in (0.5, -0.5, 0.01, 0.8)]
     for k, st in enumerate(sts):
         for now in es_nows(st[3], rng):
             nt = [g.i(now[0]), g.i(now[1])]
             m.row("EmotionalState::apply_decay", "A", stoks(st) + nt, otoks(es_apply_decay(st, now)))
             if (k + now[0]) % 3 == 0:
                 e, x = rng.int(0, 5), xs[rng.int(0, len(xs) - 1)]
-                m.row("EmotionalState::stimulate_at", "A", stoks(st) + nt + [g.i(e), T32.tok(x)],
+                m.row("EmotionalState::stimulate_at", "A", stoks(st) + nt + [g.i(e), TIER.tok(x)],
                       otoks(es_stimulate_at(st, e, x, now)))
             if (k + now[1]) % 4 == 0:
                 pi = rng.int(0, 3)
                 resp = [(emos.index(e), lit32(x)) for e, x in presets[pi]]
                 m.row("EmotionalState::apply_trigger_at", "A", stoks(st) + nt + [g.i(pi)],
                       otoks(es_apply_trigger_at(st, resp, now)), f"trigger preset {pi}")
-        m.row("EmotionalState::deviation", "A", [T32.tok(x) for x in st[0] + st[1]],
-              [T32.tok(es_deviation(st[0], st[1]))])
-        m.row("EmotionalState::classify", "A", [T32.tok(x) for x in st[0]], [g.e("MoodState", es_classify(st[0]))])
+        m.row("EmotionalState::deviation", "A", [TIER.tok(x) for x in st[0] + st[1]],
+              [TIER.tok(es_deviation(st[0], st[1]))])
+        m.row("EmotionalState::classify", "A", [TIER.tok(x) for x in st[0]], [g.e("MoodState", es_classify(st[0]))])
     for v in mood_vectors(rng, 60):
-        m.row("EmotionalState::classify", "A", [T32.tok(x) for x in v], [g.e("MoodState", es_classify(v))])
+        m.row("EmotionalState::classify", "A", [TIER.tok(x) for x in v], [g.e("MoodState", es_classify(v))])
     for secs in list(T64.specials()) + [300.0, 60.0, 1e-300, -1e-300, 1e300, -1.0, 3.4028236e38, -3.4028236e38]:
         if secs != secs or secs <= 0.0:
-            rate = float("nan") if secs != secs else T32.rnd(secs)
-            out = [g.err("InvalidDecayRate"), T32.tok(rate)]
+            rate = float("nan") if secs != secs else TIER.rnd(secs)
+            out = [g.err("InvalidDecayRate"), TIER.tok(rate)]
         else:
             out = [T64.tok(secs)]
         m.row("EmotionalState::set_decay_half_life", "A", [T64.tok(secs)], out)
@@ -3129,7 +3171,7 @@ def mood_state_rows(m, emos, states_names):
         causes = [(ids[(k + j) % len(ids)], [rng.int(0, 5) for _ in range(rng.int(0, 7))]) for j in range(k % 4)]
         s2 = (st[0], st[1], st[2], st[3], causes)
         full.append(s2)
-        m.row("EmotionalState::to_json", "A", [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
+        m.row("EmotionalState::to_json", "A", [TIER.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
               g.i(st[3][1])] + ctoks(causes), [g.s(es_json(s2, emos))])
     for i, es in [(b"c", []), (b"threat", [0, 5, 0]), (b"q\"\n", [1, 2, 3, 4, 5, 0]), (b"\xff", [3])]:
         m.row("ActiveCause::to_json", "A", [g.sb(i), g.i(len(es))] + [g.i(e) for e in es],
@@ -3138,7 +3180,7 @@ def mood_state_rows(m, emos, states_names):
     for d in es_docs(rng, emos, [s for s in full if s[2] == s[2] and not math.isinf(s[2])]):
         try:
             mood, base, hl, last, causes = json_es(d, emos)
-            out = ([T32.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.v(len(causes))]
+            out = ([TIER.tok(x) for x in mood + base] + [T64.tok(hl), g.i(last[0]), g.i(last[1]), g.v(len(causes))]
                    + [t for i, es in causes for t in [g.sb(i), g.v(len(es))] + [g.e("Emotion", emos[e]) for e in es]])
         except JsonRefused:
             out = [g.NONE]
@@ -3183,7 +3225,7 @@ def hist_average(devs):
     −0.0) over `len() as f32`."""
     if not devs:
         return 0.0
-    return T32.rnd(rsum32(devs) / T32.rnd(float(len(devs))))
+    return TIER.rnd(rsum32(devs) / TIER.rnd(float(len(devs))))
 
 
 def hist_distribution(states):
@@ -3206,7 +3248,7 @@ def hist_trend(devs):
     n = len(devs)
     if n < 2:
         return 0.0
-    R, half = T32.rnd, n // 2
+    R, half = TIER.rnd, n // 2
     fa = R(rsum32(devs[:half]) / R(float(half)))
     sa = R(rsum32(devs[half:]) / R(float(n - half)))
     return R(sa - fa)
@@ -3218,13 +3260,13 @@ def hist_volatility(devs):
     n = len(devs)
     if n < 2:
         return 0.0
-    R = T32.rnd
+    R = TIER.rnd
     mean = hist_average(devs)
     sq = []
     for d in devs:
         x = R(d - mean)
         sq.append(R(x * x))
-    return rsqrt(T32, R(rsum32(sq) / R(float(n - 1))))
+    return rsqrt(TIER, R(rsum32(sq) / R(float(n - 1))))
 
 
 def hist_momentum(devs):
@@ -3233,7 +3275,7 @@ def hist_momentum(devs):
     n = len(devs)
     if n < 2:
         return 0.0
-    R = T32.rnd
+    R = TIER.rnd
     nf = R(float(n))
     sx = sy = sxy = sxx = 0.0
     for i, y in enumerate(devs):
@@ -3243,7 +3285,7 @@ def hist_momentum(devs):
         sxy = R(sxy + R(x * y))
         sxx = R(sxx + R(x * x))
     denom = R(R(nf * sxx) - R(sx * sx))
-    if abs(denom) < F32_EPSILON:
+    if abs(denom) < TIER.eps:
         return 0.0
     return R(R(R(nf * sxy) - R(sx * sy)) / denom)
 
@@ -3251,7 +3293,7 @@ def hist_momentum(devs):
 def snap_json(s):
     """serde_json's text of a MoodSnapshot: `mood`, `state` (its variant's name), `deviation`, `timestamp`."""
     mood, state, dev, ts = s
-    return ('{"mood":' + mood_json(mood) + ',"state":"' + state + '","deviation":' + json_ref.f32_text(T32.bits(dev))
+    return ('{"mood":' + mood_json(mood) + ',"state":"' + state + '","deviation":' + TIER.json_text(dev)
             + ',"timestamp":"' + rfc3339_ref.write(*ts) + '"}')
 
 
@@ -3273,7 +3315,7 @@ def json_snapshot_value(v, states):
     r = rfc3339_ref.read(ts)
     if isinstance(r, rfc3339_ref.ParseError):
         raise JsonRefused("a time chrono refuses")
-    return (mood, st, g.from_bits32(nearest_bits(dev[1], 32)), r)
+    return (mood, st, TIER.from_bits(nearest_bits(dev[1], TIER.width)), r)
 
 
 def json_history(b, states):
@@ -3298,7 +3340,7 @@ def json_history(b, states):
 def compounds(m, t):
     """`detect_compound_emotions(mood, threshold)` (mood/plutchik.rs:38): each pair test in the source's order, each
     intensity one binary32 sum or difference over 2.0."""
-    R = T32.rnd
+    R = TIER.rnd
     j, a, d, tr, i, f = m
     nt = -t
     out = []
@@ -3331,14 +3373,14 @@ def mood_history_rows(m, emos, states):
     its capacity's word, then each recorded snapshot's state and deviation); the JSON of a snapshot and a history both
     ways; CompoundEmotion's Display, JSON and `==`, and `detect_compound_emotions`."""
     rng = Rng(SEED + 1800)
-    R = T32.rnd
+    R = TIER.rnd
     for st in es_states(rng, 60):
         mood, sname, dev, ts = es_snapshot(st)
-        m.row("EmotionalState::snapshot", "A", [T32.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
-              g.i(st[3][1])], [T32.tok(x) for x in mood] + [g.e("MoodState", sname), T32.tok(dev), g.i(ts[0]),
+        m.row("EmotionalState::snapshot", "A", [TIER.tok(x) for x in st[0] + st[1]] + [T64.tok(st[2]), g.i(st[3][0]),
+              g.i(st[3][1])], [TIER.tok(x) for x in mood] + [g.e("MoodState", sname), TIER.tok(dev), g.i(ts[0]),
               g.i(ts[1])])
     caps = [0, 1, 2, 3, 5, 10, 100, U64 - 1, 1 << 63, 7]
-    devs_pool = list(T32.specials()) + [R(x) for x in (0.1, 0.25, 0.5, 0.75, 1.5, 0.3, 0.7)]
+    devs_pool = list(TIER.specials()) + [R(x) for x in (0.1, 0.25, 0.5, 0.75, 1.5, 0.3, 0.7)]
     for k in range(160):
         cap = caps[k % len(caps)]
         n = rng.int(0, 24)
@@ -3349,27 +3391,27 @@ def mood_history_rows(m, emos, states):
         snaps = []
         for s, d in recs:
             snaps = hist_record(snaps, cap, (s, d))
-        ins = [g.i(word(cap))] + [t for s, d in recs for t in (g.i(s), T32.tok(d))]
+        ins = [g.i(word(cap))] + [t for s, d in recs for t in (g.i(s), TIER.tok(d))]
         dv = [d for _, d in snaps]
         m.row("MoodHistory::record", "A", ins, [g.v(len(snaps))] + [t for s, d in snaps
-                                                                    for t in (g.e("MoodState", states[s]), T32.tok(d))])
-        m.row("MoodHistory::average_deviation", "A", ins, [T32.tok(hist_average(dv))])
+                                                                    for t in (g.e("MoodState", states[s]), TIER.tok(d))])
+        m.row("MoodHistory::average_deviation", "A", ins, [TIER.tok(hist_average(dv))])
         m.row("MoodHistory::latest_state", "A", ins, [g.NONE if not snaps else g.e("MoodState", states[snaps[-1][0]])])
         dist = hist_distribution([s for s, _ in snaps])
         m.row("MoodHistory::state_distribution", "A", ins,
               [g.v(len(dist))] + [t for s, c in dist for t in (g.e("MoodState", states[s]), g.i(c))])
-        m.row("MoodHistory::deviation_trend", "A", ins, [T32.tok(hist_trend(dv))])
-        m.row("MoodHistory::volatility", "A", ins, [T32.tok(hist_volatility(dv))])
-        m.row("MoodHistory::momentum", "A", ins, [T32.tok(hist_momentum(dv))])
+        m.row("MoodHistory::deviation_trend", "A", ins, [TIER.tok(hist_trend(dv))])
+        m.row("MoodHistory::volatility", "A", ins, [TIER.tok(hist_volatility(dv))])
+        m.row("MoodHistory::momentum", "A", ins, [TIER.tok(hist_momentum(dv))])
 
     def snap_toks(s):
         mood, sname, dev, ts = s
-        return [T32.tok(x) for x in mood] + [g.e("MoodState", sname), T32.tok(dev), g.i(ts[0]), g.i(ts[1])]
+        return [TIER.tok(x) for x in mood] + [g.e("MoodState", sname), TIER.tok(dev), g.i(ts[0]), g.i(ts[1])]
     snaps_all = [es_snapshot(st) for st in es_states(rng, 30)]
     snaps_fin = [s for s in snaps_all if s[2] == s[2] and not math.isinf(s[2])
                  and all(x == x and not math.isinf(x) for x in s[0])]
     for s in snaps_all[:20]:
-        m.row("MoodSnapshot::to_json", "A", [T32.tok(x) for x in s[0]] + [g.i(states.index(s[1])), T32.tok(s[2]),
+        m.row("MoodSnapshot::to_json", "A", [TIER.tok(x) for x in s[0]] + [g.i(states.index(s[1])), TIER.tok(s[2]),
               g.i(s[3][0]), g.i(s[3][1])], [g.s(snap_json(s))])
     docs = []
     for k in range(12):
@@ -3395,8 +3437,8 @@ def mood_history_rows(m, emos, states):
     for k in range(10):
         cap = caps[k % len(caps)]
         sel = snaps_all[k:k + k % 6]
-        ins = [g.i(word(cap))] + [t for s in sel for t in [T32.tok(x) for x in s[0]] + [g.i(states.index(s[1])),
-                                  T32.tok(s[2]), g.i(s[3][0]), g.i(s[3][1])]]
+        ins = [g.i(word(cap))] + [t for s in sel for t in [TIER.tok(x) for x in s[0]] + [g.i(states.index(s[1])),
+                                  TIER.tok(s[2]), g.i(s[3][0]), g.i(s[3][1])]]
         kept = []
         for s in sel:
             kept = hist_record(kept, cap, s)
@@ -3421,23 +3463,15 @@ def mood_history_rows(m, emos, states):
         except JsonRefused:
             out = [g.NONE]
         m.row("CompoundEmotion::from_json", "A", [g.sb(d)], out)
-    ts_ = list(T32.specials()) + [R(x) for x in (0.2, 0.3, 0.5, 0.6, 0.7, -0.2, 0.0999999)]
+    ts_ = list(TIER.specials()) + [R(x) for x in (0.2, 0.3, 0.5, 0.6, 0.7, -0.2, 0.0999999)]
     for k, v in enumerate(mood_vectors(rng, 150)):
         for t_ in ts_[k % 4::4]:
             out = compounds(v, t_)
-            m.row("detect_compound_emotions", "A", [T32.tok(x) for x in v] + [T32.tok(t_)],
-                  [g.v(len(out))] + [x for c, val in out for x in (g.e("CompoundEmotion", c), T32.tok(val))])
+            m.row("detect_compound_emotions", "A", [TIER.tok(x) for x in v] + [TIER.tok(t_)],
+                  [g.v(len(out))] + [x for c, val in out for x in (g.e("CompoundEmotion", c), TIER.tok(val))])
 
 
 # ── mood: memory.rs, contagion.rs, damping.rs (M3 part 5) ──
-
-def total_key32(x):
-    """`f32::total_cmp`'s key (core's: the bits as i32, the magnitude bits flipped when negative): −NaN < −∞ < … < −0
-    < +0 < … < +∞ < +NaN."""
-    b = T32.bits(x)
-    s = b - (1 << 32) if b & 0x80000000 else b
-    return s ^ 0x7FFFFFFF if s < 0 else s
-
 
 def sanitize_intensity(x):
     """`sanitize_intensity` (mood/memory.rs:56): NaN to 0.0, else `clamp(0.0, 1.0)`."""
@@ -3455,7 +3489,7 @@ def bank_record(mems, cap, tag, mood, x):
             m_[1], m_[2] = list(mood), x
             return
     while len(mems) >= max(cap, 1):
-        w = min(range(len(mems)), key=lambda i: (total_key32(mems[i][2]), i))
+        w = min(range(len(mems)), key=lambda i: (total_key(TIER, mems[i][2]), i))
         mems[w] = mems[-1]
         mems.pop()
     mems.append([tag, list(mood), x])
@@ -3470,21 +3504,21 @@ def scaled_mood(mood, k):
     """The mood with each dimension `set` to `get * k` (one binary32 product, then set's clamp and NaN refusal)."""
     out = list(mood)
     for e in range(6):
-        out = mood_set(out, e, T32.rnd(out[e] * k))
+        out = mood_set(out, e, TIER.rnd(out[e] * k))
     return out
 
 
 def mood_cosine(a, b):
     """`mood_cosine` (mood/memory.rs:200): dot and both squared magnitudes accumulated from 0.0 with `+=`; 0.0 when
     `sqrt(mag_a) * sqrt(mag_b)` is below f32::EPSILON (or NaN fails no test: it divides), else dot over it."""
-    R = T32.rnd
+    R = TIER.rnd
     dot = ma = mb = 0.0
     for x, y in zip(a, b):
         dot = R(dot + R(x * y))
         ma = R(ma + R(x * x))
         mb = R(mb + R(y * y))
-    denom = R(rsqrt(T32, ma) * rsqrt(T32, mb))
-    if denom < F32_EPSILON:
+    denom = R(rsqrt(TIER, ma) * rsqrt(TIER, mb))
+    if denom < TIER.eps:
         return 0.0
     return R(dot / denom)
 
@@ -3496,8 +3530,8 @@ def bank_congruent(mems, cur, n):
     hardware decides (ADR 009 row 14's rule, extended at M3 part 5). Their indices."""
     if n == 0:
         return []
-    scored = [(i, T32.rnd(mood_cosine(cur, m_[1]) * m_[2])) for i, m_ in enumerate(mems)]
-    scored.sort(key=lambda s: (s[1] != s[1], 0 if s[1] != s[1] else -total_key32(s[1])))
+    scored = [(i, TIER.rnd(mood_cosine(cur, m_[1]) * m_[2])) for i, m_ in enumerate(mems)]
+    scored.sort(key=lambda s: (s[1] != s[1], 0 if s[1] != s[1] else -total_key(TIER, s[1])))
     return [i for i, _ in scored[:n]]
 
 
@@ -3507,7 +3541,7 @@ def bank_biased(mems, tag, cur):
     m_ = bank_find(mems, tag)
     if m_ is None:
         return None
-    R = T32.rnd
+    R = TIER.rnd
     amp = R(1.0 + R(rclamp(mood_cosine(cur, m_[1]), -1.0, 1.0) * 0.5))
     return scaled_mood(m_[1], rclamp(R(m_[2] * amp), 0.0, 1.0))
 
@@ -3517,7 +3551,7 @@ def bank_decay(mems, rate):
     the memories left above 0.01 kept in order."""
     if rate != rate:
         return mems
-    R = T32.rnd
+    R = TIER.rnd
     k = R(1.0 - rclamp(rate, 0.0, 1.0))
     out = []
     for m_ in mems:
@@ -3529,7 +3563,7 @@ def bank_decay(mems, rate):
 
 def memory_json(m_):
     return ('{"tag":' + json_ref.serde_string(m_[0]) + ',"mood":' + mood_json(m_[1]) + ',"intensity":'
-            + json_ref.f32_text(T32.bits(m_[2])) + "}")
+            + TIER.json_text(m_[2]) + "}")
 
 
 def bank_json(mems, cap):
@@ -3542,7 +3576,7 @@ def json_memory_value(v):
     tag, mood, x = json_struct_value(v, ["tag", "mood", "intensity"])
     if not isinstance(tag, str) or not (isinstance(x, tuple) and x[0] == "num"):
         raise JsonRefused("a field of another type")
-    return [tag, json_mood_value(mood), g.from_bits32(nearest_bits(x[1], 32))]
+    return [tag, json_mood_value(mood), TIER.from_bits(nearest_bits(x[1], TIER.width))]
 
 
 def json_bank(b):
@@ -3569,12 +3603,12 @@ def contagion(sender, sp, rp, aff):
     """`compute_contagion` (mood/contagion.rs:56): the params' NaN to 0 and clamped to [0, 1], the affinity's NaN to 0
     and clamped to [-1, 1]; `strength = e * s * |affinity|`, the sign of affinity >= 0.0 (−0.0 counts as +); each
     dimension `set` to `sender * strength * sign`."""
-    R = T32.rnd
+    R = TIER.rnd
 
     def unit(x):
         return 0.0 if x != x else rclamp(x, 0.0, 1.0)
     a = 0.0 if aff != aff else rclamp(aff, -1.0, 1.0)
-    strength = R(R(unit(sp[0]) * unit(rp[1])) * rabs(T32, a))
+    strength = R(R(unit(sp[0]) * unit(rp[1])) * rabs(TIER, a))
     sign = 1.0 if a >= 0.0 else -1.0
     out = [0.0] * 6
     for e in range(6):
@@ -3587,7 +3621,7 @@ def group_mood(members):
     unclamped, then `set` to the sum over the count."""
     if not members:
         return [0.0] * 6
-    R = T32.rnd
+    R = TIER.rnd
     s = [0.0] * 6
     for mv in members:
         for e in range(6):
@@ -3602,7 +3636,7 @@ def group_mood(members):
 def contagion_from_profile(lv, kinds):
     """`contagion_from_personality` (mood/contagion.rs:27): `(warmth * 0.4 + confidence * 0.3 + 0.5)` and
     `(empathy * 0.5 - skepticism * 0.3 + 0.5)`, each clamped to [0, 1]."""
-    R = T32.rnd
+    R = TIER.rnd
 
     def n(k):
         return level_norm(lv[kinds.index(k)])
@@ -3624,7 +3658,7 @@ def damp_step(st, dt):
     p, v, z, w = st
     if dt != dt or math.isinf(dt) or dt <= 0.0:
         return list(st)
-    R = T32.rnd
+    R = TIER.rnd
     zeta = rclamp_or(z, lit32("0.01"), 100.0, 1.0)
     omega = rclamp_or(w, lit32("0.01"), 1000.0, 1.0)
     h_max = R(0.5 / R(omega * rmax(zeta, 1.0)))
@@ -3646,7 +3680,7 @@ def damp_step(st, dt):
 
 
 def damp_json(st):
-    return "{" + ",".join(f'"{k}":' + json_ref.f32_text(T32.bits(x))
+    return "{" + ",".join(f'"{k}":' + TIER.json_text(x)
                           for k, x in zip(["position", "velocity", "zeta", "omega"], st)) + "}"
 
 
@@ -3657,11 +3691,11 @@ def mood_memory_rows(m, emos):
     default and JSON, `compute_contagion`, `group_mood`, `contagion_from_personality`; DampedResponse's `new`,
     `impulse`, `step` (one call, and runs of up to 500 calls), `is_settled` and JSON."""
     rng = Rng(SEED + 1900)
-    R = T32.rnd
+    R = TIER.rnd
     kinds = enum_variants("traits/kind", "TraitKind")
     tags = [b"a", b"b", b"c", b"party", b"home", b"x\xffy", "é".encode(), b""]
     caps = [1, 2, 3, 5, 64, 0, U64 - 1, 4]
-    xs = list(T32.specials()) + [R(x) for x in (0.5, 0.9, 0.8, 0.1, 0.0099999, 0.01, 1.5, -0.25)]
+    xs = list(TIER.specials()) + [R(x) for x in (0.5, 0.9, 0.8, 0.1, 0.0099999, 0.01, 1.5, -0.25)]
     vs = mood_vectors(rng, 40)
     for k in range(120):
         cap = caps[k % len(caps)]
@@ -3673,28 +3707,28 @@ def mood_memory_rows(m, emos):
         for tg, mv, x in recs:
             bank_record(mems, cap, tg, mv, x)
         ins = [g.i(word(cap)), g.i(len(recs))] + [t for tg, mv, x in recs
-                                                  for t in [g.sb(tg)] + [T32.tok(y) for y in mv] + [T32.tok(x)]]
+                                                  for t in [g.sb(tg)] + [TIER.tok(y) for y in mv] + [TIER.tok(x)]]
 
         def mtoks(ms):
-            return [g.v(len(ms))] + [t for m_ in ms for t in [g.s(m_[0])] + [T32.tok(y) for y in m_[1]]
-                                     + [T32.tok(m_[2])]]
+            return [g.v(len(ms))] + [t for m_ in ms for t in [g.s(m_[0])] + [TIER.tok(y) for y in m_[1]]
+                                     + [TIER.tok(m_[2])]]
         m.row("EmotionalMemoryBank::record", "A", ins, mtoks(mems))
         q = tags[k % len(tags)]
         r = bank_find(mems, q)
         m.row("EmotionalMemoryBank::recall", "A", ins + [g.sb(q)],
-              [g.NONE] if r is None else [T32.tok(y) for y in scaled_mood(r[1], r[2])])
+              [g.NONE] if r is None else [TIER.tok(y) for y in scaled_mood(r[1], r[2])])
         cur = vs[(k * 3) % len(vs)]
         rb = bank_biased(mems, q, cur)
-        m.row("EmotionalMemoryBank::recall_biased", "A", ins + [g.sb(q)] + [T32.tok(y) for y in cur],
-              [g.NONE] if rb is None else [T32.tok(y) for y in rb])
+        m.row("EmotionalMemoryBank::recall_biased", "A", ins + [g.sb(q)] + [TIER.tok(y) for y in cur],
+              [g.NONE] if rb is None else [TIER.tok(y) for y in rb])
         top = [0, 1, 3, 100, U64 - 1][k % 5]
         idx = bank_congruent(mems, cur, top)
-        m.row("EmotionalMemoryBank::recall_congruent", "A", ins + [T32.tok(y) for y in cur] + [g.i(word(top))],
+        m.row("EmotionalMemoryBank::recall_congruent", "A", ins + [TIER.tok(y) for y in cur] + [g.i(word(top))],
               [g.v(len(idx))] + [g.s(mems[i][0]) for i in idx])
         rate = xs[k % len(xs)] if k % 2 else R(rng.uniform(0.0, 1.0))
-        m.row("EmotionalMemoryBank::decay", "A", ins + [T32.tok(rate)],
+        m.row("EmotionalMemoryBank::decay", "A", ins + [TIER.tok(rate)],
               [g.v(len(d)) for d in [bank_decay(mems, rate)]] + [t for m_ in bank_decay(mems, rate)
-                                                                  for t in (g.s(m_[0]), T32.tok(m_[2]))])
+                                                                  for t in (g.s(m_[0]), TIER.tok(m_[2]))])
         if k < 30:
             m.row("EmotionalMemoryBank::to_json", "A", ins, [g.s(bank_json(mems, max(cap, 1)))],
                   "EmotionalMemoryBank::new(capacity), then record")
@@ -3718,7 +3752,7 @@ def mood_memory_rows(m, emos):
         try:
             mems, cap = json_bank(d.encode())
             out = [g.i(word(cap)), g.v(len(mems))] + [t for m_ in mems for t in [g.s(m_[0])]
-                                                      + [T32.tok(y) for y in m_[1]] + [T32.tok(m_[2])]]
+                                                      + [TIER.tok(y) for y in m_[1]] + [TIER.tok(m_[2])]]
         except JsonRefused:
             out = [g.NONE]
         m.row("EmotionalMemoryBank::from_json", "A", [g.s(d)], out)
@@ -3726,63 +3760,63 @@ def mood_memory_rows(m, emos):
               '{"tag":"t","mood":{},"intensity":1}']:
         try:
             m_ = json_memory_value(json_doc(d.encode()))
-            out = [g.s(m_[0])] + [T32.tok(y) for y in m_[1]] + [T32.tok(m_[2])]
+            out = [g.s(m_[0])] + [TIER.tok(y) for y in m_[1]] + [TIER.tok(m_[2])]
         except JsonRefused:
             out = [g.NONE]
         m.row("EmotionalMemory::from_json", "A", [g.s(d)], out)
     for k in range(6):
         mm = [text_ref.from_utf8_lossy(tags[k]), vs[k], xs[k]]
-        m.row("EmotionalMemory::to_json", "A", [g.sb(tags[k])] + [T32.tok(y) for y in vs[k]] + [T32.tok(xs[k])],
+        m.row("EmotionalMemory::to_json", "A", [g.sb(tags[k])] + [TIER.tok(y) for y in vs[k]] + [TIER.tok(xs[k])],
               [g.s(memory_json(mm))])
-    m.row("ContagionParams::default", "A", [], [T32.tok(0.5), T32.tok(0.5)])
-    ps = list(T32.specials()) + [R(x) for x in (0.7, 0.6, 0.8, -0.5, 1.5, 0.3)]
-    affs = list(T32.specials()) + [R(x) for x in (0.7, -0.5, 10.0, -10.0, 0.25, -0.0)]
+    m.row("ContagionParams::default", "A", [], [TIER.tok(0.5), TIER.tok(0.5)])
+    ps = list(TIER.specials()) + [R(x) for x in (0.7, 0.6, 0.8, -0.5, 1.5, 0.3)]
+    affs = list(TIER.specials()) + [R(x) for x in (0.7, -0.5, 10.0, -10.0, 0.25, -0.0)]
     for k, sv in enumerate(vs):
         for aff in affs[k % 3::3]:
             sp = [ps[(k + 1) % len(ps)], ps[(k * 5) % len(ps)]]
             rp = [ps[(k * 7) % len(ps)], ps[(k + 3) % len(ps)]]
-            m.row("compute_contagion", "A", [T32.tok(y) for y in sv + sp + rp] + [T32.tok(aff)],
-                  [T32.tok(y) for y in contagion(sv, sp, rp, aff)])
+            m.row("compute_contagion", "A", [TIER.tok(y) for y in sv + sp + rp] + [TIER.tok(aff)],
+                  [TIER.tok(y) for y in contagion(sv, sp, rp, aff)])
     for k in range(60):
         mem = [vs[rng.int(0, len(vs) - 1)] for _ in range(k % 7)]
-        m.row("group_mood", "A", [g.i(len(mem))] + [T32.tok(y) for mv in mem for y in mv],
-              [T32.tok(y) for y in group_mood(mem)])
+        m.row("group_mood", "A", [g.i(len(mem))] + [TIER.tok(y) for mv in mem for y in mv],
+              [TIER.tok(y) for y in group_mood(mem)])
     for k in range(40):
         lv = [rng.int(0, 4) for _ in kinds]
         m.row("contagion_from_personality", "A", [g.s("p")] + [g.i(x) for x in lv],
-              [T32.tok(y) for y in contagion_from_profile(lv, kinds)])
+              [TIER.tok(y) for y in contagion_from_profile(lv, kinds)])
     for k in range(8):
         sp = [ps[k], ps[k + 3]]
-        m.row("ContagionParams::to_json", "A", [T32.tok(y) for y in sp],
-              [g.s('{"expressiveness":' + json_ref.f32_text(T32.bits(sp[0])) + ',"susceptibility":'
-                   + json_ref.f32_text(T32.bits(sp[1])) + "}")])
+        m.row("ContagionParams::to_json", "A", [TIER.tok(y) for y in sp],
+              [g.s('{"expressiveness":' + TIER.json_text(sp[0]) + ',"susceptibility":'
+                   + TIER.json_text(sp[1]) + "}")])
     for d in ['{"expressiveness":0.7,"susceptibility":0.0}', '[0.5,0.25]', '{"susceptibility":1,"expressiveness":-2}',
               '{"expressiveness":0.7}', '{"expressiveness":null,"susceptibility":1}', "{}"]:
         try:
-            out = [g.gbits(b) for b in json_struct_f64(d.encode(), ["expressiveness", "susceptibility"], 32)]
+            out = [tier_tok_bits(b) for b in json_struct_f64(d.encode(), ["expressiveness", "susceptibility"], TIER.width)]
         except JsonRefused:
             out = [g.NONE]
         m.row("ContagionParams::from_json", "A", [g.s(d)], out)
-    zs = list(T32.specials()) + [R(x) for x in (0.3, 0.5, 1.0, 2.0, 0.7, 1.5, 0.005, 150.0, 2000.0)]
+    zs = list(TIER.specials()) + [R(x) for x in (0.3, 0.5, 1.0, 2.0, 0.7, 1.5, 0.005, 150.0, 2000.0)]
     for z in zs:
         for w in zs[::3]:
-            m.row("DampedResponse::new", "A", [T32.tok(z), T32.tok(w)], [T32.tok(y) for y in damp_new(z, w)])
-    dts = list(T32.specials()) + [R(x) for x in (0.05, 0.016, 1.0, 0.5, 10.0, 1e6, 3e38, 0.001, 0.25)]
+            m.row("DampedResponse::new", "A", [TIER.tok(z), TIER.tok(w)], [TIER.tok(y) for y in damp_new(z, w)])
+    dts = list(TIER.specials()) + [R(x) for x in (0.05, 0.016, 1.0, 0.5, 10.0, 1e6, 3e38, 0.001, 0.25)]
     for k in range(200):
         st = [R(rng.uniform(-2, 2)), R(rng.uniform(-5, 5)), zs[k % len(zs)], zs[(k * 7) % len(zs)]]
         if k % 9 == 0:
             st[rng.int(0, 1)] = xs[rng.int(0, len(xs) - 1)]
         dt = dts[k % len(dts)] if k % 2 else R(rng.uniform(0.0, 2.0))
-        m.row("DampedResponse::step", "A", [T32.tok(y) for y in st] + [T32.tok(dt)],
-              [T32.tok(y) for y in damp_step(st, dt)])
+        m.row("DampedResponse::step", "A", [TIER.tok(y) for y in st] + [TIER.tok(dt)],
+              [TIER.tok(y) for y in damp_step(st, dt)])
         f = R(rng.uniform(-2, 2))
-        m.row("DampedResponse::impulse", "A", [T32.tok(y) for y in st] + [T32.tok(f)],
-              [T32.tok(y) for y in [st[0], R(st[1] + f), st[2], st[3]]])
+        m.row("DampedResponse::impulse", "A", [TIER.tok(y) for y in st] + [TIER.tok(f)],
+              [TIER.tok(y) for y in [st[0], R(st[1] + f), st[2], st[3]]])
         th = [R(0.05), R(1e-3), 0.0, INF, NAN][k % 5]
-        m.row("DampedResponse::is_settled", "A", [T32.tok(y) for y in st] + [T32.tok(th)],
-              [g.b(rabs(T32, st[0]) < th and rabs(T32, st[1]) < th)])
+        m.row("DampedResponse::is_settled", "A", [TIER.tok(y) for y in st] + [TIER.tok(th)],
+              [g.b(rabs(TIER, st[0]) < th and rabs(TIER, st[1]) < th)])
         if k < 12:
-            m.row("DampedResponse::to_json", "A", [T32.tok(y) for y in st], [g.s(damp_json(st))])
+            m.row("DampedResponse::to_json", "A", [TIER.tok(y) for y in st], [g.s(damp_json(st))])
     for k in range(40):
         st = damp_new([R(0.3), R(2.0), R(1.0), R(0.5)][k % 4], [R(2.0), R(1.0), R(10.0), R(1.5)][k % 4])
         st[1] = R(st[1] + R(rng.uniform(0.5, 1.5)))
@@ -3791,12 +3825,12 @@ def mood_memory_rows(m, emos):
         s2 = list(st)
         for _ in range(n):
             s2 = damp_step(s2, dt)
-        m.row("DampedResponse::step_n", "A", [T32.tok(y) for y in st] + [g.i(n), T32.tok(dt)],
-              [T32.tok(y) for y in s2], "step(dt) n times")
+        m.row("DampedResponse::step_n", "A", [TIER.tok(y) for y in st] + [g.i(n), TIER.tok(dt)],
+              [TIER.tok(y) for y in s2], "step(dt) n times")
     for d in ['{"position":0.0,"velocity":0.0,"zeta":0.7,"omega":1.5}', '[1,2,3,4]', '{"position":1}',
               '{"omega":1,"zeta":2,"velocity":3,"position":4}', "{}"]:
         try:
-            out = [g.gbits(b) for b in json_struct_f64(d.encode(), ["position", "velocity", "zeta", "omega"], 32)]
+            out = [tier_tok_bits(b) for b in json_struct_f64(d.encode(), ["position", "velocity", "zeta", "omega"], TIER.width)]
         except JsonRefused:
             out = [g.NONE]
         m.row("DampedResponse::from_json", "A", [g.s(d)], out)
@@ -3941,7 +3975,7 @@ def trait_mood_table():
 
 def mood_terms(v, terms):
     """A sum of INFLUENCE-style terms over the vector v, left to right, each operation one binary32 rounding."""
-    R = T32.rnd
+    R = TIER.rnd
     s, d, c = terms[0]
     x = v[MOOD_FIELDS.index(d)]
     acc = R((-x if s < 0 else x) * lit32(c))
@@ -3960,7 +3994,7 @@ def amplifier(lv, kinds, emo, val):
     """`emotion_amplifier(profile, emotion, valence)` (mood/baseline.rs:17): the match's arms in order, their guards
     included (`Frustration | Arousal if valence < 0.0`, `Joy if valence > 0.0`; a NaN valence passes neither), then
     `(1.0 + modifier).clamp(0.5, 2.0)`."""
-    R = T32.rnd
+    R = TIER.rnd
 
     def n(k):
         return level_norm(lv[kinds.index(k)])
@@ -3982,7 +4016,7 @@ def amplifier(lv, kinds, emo, val):
 
 def compound_effects(lv, kinds, levels):
     """`compute_compound_effects` (mood/baseline.rs:232): v and a from 0.0, each rule that holds adding its steps."""
-    R = T32.rnd
+    R = TIER.rnd
     hi, lo = levels.index("High"), levels.index("Low")
 
     def holds(k, test):
@@ -4000,7 +4034,7 @@ def derive_baseline(lv, kinds, levels, tab):
     """`derive_mood_baseline(profile)` (mood/baseline.rs:196): each kind's (valence, arousal) summed from 0.0 in
     `TraitKind::ALL`'s order, over `COUNT as f32`, clamped; plus the compound effects, clamped; joy and arousal of a
     neutral vector."""
-    R = T32.rnd
+    R = TIER.rnd
     tv = ta = 0.0
     for i, k in enumerate(kinds):
         mv, ma = tab.get((k, levels[lv[i]]), (0.0, 0.0))
@@ -4030,12 +4064,12 @@ def ab_adapt(st, recent):
 def ab_drift(st):
     """`drift()` (mood/baseline.rs:332): the six differences adapted - core, their squares summed left to right, the
     square root."""
-    R = T32.rnd
+    R = TIER.rnd
     d = [R(a - c) for a, c in zip(st[1], st[0])]
     s = R(d[0] * d[0])
     for x in d[1:]:
         s = R(s + R(x * x))
-    return rsqrt(T32, s)
+    return rsqrt(TIER, s)
 
 
 AB_FIELDS = ["core", "adapted", "adaptation_rate", "recovery_rate"]
@@ -4043,7 +4077,7 @@ AB_FIELDS = ["core", "adapted", "adaptation_rate", "recovery_rate"]
 
 def ab_json(st):
     return ('{"core":' + mood_json(st[0]) + ',"adapted":' + mood_json(st[1]) + ',"adaptation_rate":'
-            + json_ref.f32_text(T32.bits(st[2])) + ',"recovery_rate":' + json_ref.f32_text(T32.bits(st[3])) + "}")
+            + TIER.json_text(st[2]) + ',"recovery_rate":' + TIER.json_text(st[3]) + "}")
 
 
 def json_ab(b):
@@ -4054,7 +4088,7 @@ def json_ab(b):
     for x in (ar, rr):
         if not (isinstance(x, tuple) and x[0] == "num"):
             raise JsonRefused("a rate that is no number")
-        out.append(g.from_bits32(nearest_bits(x[1], 32)))
+        out.append(TIER.from_bits(nearest_bits(x[1], TIER.width)))
     return out
 
 
@@ -4079,7 +4113,7 @@ def tendency_json(k, x):
     """serde_json's text of an ActionTendency: `"Neutral"`, else `{"Name":{"intensity":x}}`."""
     if TENDENCY[k] == "Neutral":
         return '"Neutral"'
-    return '{"' + TENDENCY[k] + '":{"intensity":' + json_ref.f32_text(T32.bits(x)) + "}}"
+    return '{"' + TENDENCY[k] + '":{"intensity":' + TIER.json_text(x) + "}}"
 
 
 def json_tendency(b):
@@ -4103,11 +4137,11 @@ def json_tendency(b):
     (x,) = json_struct_value(val, ["intensity"])
     if not (isinstance(x, tuple) and x[0] == "num"):
         raise JsonRefused("an intensity that is no number")
-    return TENDENCY.index(name), g.from_bits32(nearest_bits(x[1], 32))
+    return TENDENCY.index(name), TIER.from_bits(nearest_bits(x[1], TIER.width))
 
 
 def tendency_toks(k, x):
-    return [g.e("ActionTendency", TENDENCY[k])] + ([] if TENDENCY[k] == "Neutral" else [T32.tok(x)])
+    return [g.e("ActionTendency", TENDENCY[k])] + ([] if TENDENCY[k] == "Neutral" else [TIER.tok(x)])
 
 
 def mood_baseline_rows(m, emos, states, sd):
@@ -4119,7 +4153,7 @@ def mood_baseline_rows(m, emos, states, sd):
     levels `i:`; an AdaptiveBaseline's: core, adapted, the two rates (14 `g:`); an ActionTendency's: its kind `e:`,
     then its intensity `g:` unless Neutral."""
     rng = Rng(SEED + 2000)
-    R = T32.rnd
+    R = TIER.rnd
     kinds = enum_variants("traits/kind", "TraitKind")
     levels = enum_variants("traits/kind", "TraitLevel")
     if enum_variants("mood/prompt", "ActionTendency") != TENDENCY:
@@ -4129,7 +4163,7 @@ def mood_baseline_rows(m, emos, states, sd):
     tab = trait_mood_table()
 
     def vt(v):
-        return [T32.tok(x) for x in v]
+        return [TIER.tok(x) for x in v]
     profs = [[k] * 15 for k in range(5)]
     for k1, t1, k2, t2, _, _ in COMPOUND_RULES:
         for a in range(5):
@@ -4142,16 +4176,16 @@ def mood_baseline_rows(m, emos, states, sd):
     profs += [[rng.int(0, 4) for _ in kinds] for _ in range(120)]
     for p in profs:
         m.row("derive_mood_baseline", "A", [g.s("p")] + [g.i(x) for x in p], vt(derive_baseline(p, kinds, levels, tab)))
-    vals = list(T32.specials()) + [R(x) for x in (0.25, -0.25, 0.75, -0.9)]
+    vals = list(TIER.specials()) + [R(x) for x in (0.25, -0.25, 0.75, -0.9)]
     for j, p in enumerate(profs[:5] + profs[-60:]):
         for e in emos:
             for val in vals[j % 4::4]:
-                m.row("emotion_amplifier", "A", [g.s("p")] + [g.i(x) for x in p] + [g.i(emos.index(e)), T32.tok(val)],
-                      [T32.tok(amplifier(p, kinds, e, val))])
+                m.row("emotion_amplifier", "A", [g.s("p")] + [g.i(x) for x in p] + [g.i(emos.index(e)), TIER.tok(val)],
+                      [TIER.tok(amplifier(p, kinds, e, val))])
     vs = mood_vectors(rng, 60)
     for v in vs:
         for k in kinds:
-            m.row("mood_trait_influence", "A", vt(v) + [g.i(kinds.index(k))], [T32.tok(mood_influence(v, k))])
+            m.row("mood_trait_influence", "A", vt(v) + [g.i(kinds.index(k))], [TIER.tok(mood_influence(v, k))])
     for i, s in enumerate(states):
         m.row("mood_tone_guide", "A", [g.i(i)], [g.s(TONE_GUIDES[s])])
     # Every vector, then draws until every MoodState has a row.
@@ -4168,20 +4202,20 @@ def mood_baseline_rows(m, emos, states, sd):
     if len(seen) != len(states):
         raise SystemExit("gen: compose_mood_prompt's rows miss a MoodState")
     ties = [[0.0, 0.0, 0.0, R(0.5), 0.0, 0.0], [R(-0.5), 0.0, 0.0, R(-0.5), 0.0, 0.0], [R(0.2)] + [0.0] * 5,
-            [g.from_bits32(T32.bits(R(0.2)) - 1)] + [0.0] * 5, [R(0.8), 0.0, 0.0, R(0.5), 0.0, 0.0],
+            [TIER.from_bits(TIER.bits(R(0.2)) - 1)] + [0.0] * 5, [R(0.8), 0.0, 0.0, R(0.5), 0.0, 0.0],
             [0.0, R(0.6), R(0.5), 0.0, 0.0, R(0.8)], [R(-0.8), R(-0.5), 0.0, 0.0, 0.0, 0.0]]
     for v in vs + ties:
         k, x = tendency(v)
         m.row("action_tendency", "A", vt(v), tendency_toks(k, x))
-    xs = list(T32.specials()) + [R(x) for x in (0.1, 0.15, 0.75, 1.5)]
+    xs = list(TIER.specials()) + [R(x) for x in (0.1, 0.15, 0.75, 1.5)]
     for k in range(6):
         for x in xs[k % 3::3]:
-            m.row("ActionTendency::to_json", "A", [g.i(k), T32.tok(x)], [g.s(tendency_json(k, x))])
+            m.row("ActionTendency::to_json", "A", [g.i(k), TIER.tok(x)], [g.s(tendency_json(k, x))])
     for a in range(6):
         for b in range(6):
             for x, y in ((R(0.5), R(0.5)), (R(0.5), R(0.25)), (0.0, -0.0), (NAN, NAN), (INF, INF)):
                 eq = a == b and (TENDENCY[a] == "Neutral" or x == y)
-                m.row("ActionTendency::eq", "A", [g.i(a), T32.tok(x), g.i(b), T32.tok(y)], [g.b(eq)])
+                m.row("ActionTendency::eq", "A", [g.i(a), TIER.tok(x), g.i(b), TIER.tok(y)], [g.b(eq)])
     docs = [tendency_json(k, x) for k in range(6) for x in (R(0.5), R(0.125))]
     docs += ['{"Neutral":null}', ' "Neutral" ', '{ "Approach" : { "intensity" : 0.3 } }', '{"Avoid":[0.25]}',
              '{"Confront":{"intensity":1e39}}', '{"Withdraw":{"intensity":-0}}', '{"Protect":{"x":1,"intensity":2}}',
@@ -4197,10 +4231,10 @@ def mood_baseline_rows(m, emos, states, sd):
         except JsonRefused:
             out = [g.NONE]
         m.row("ActionTendency::from_json", "A", [g.s(d)], out)
-    rates = list(T32.specials()) + [lit32("0.01"), lit32("0.05"), R(0.3), R(1.5), R(-0.2)]
+    rates = list(TIER.specials()) + [lit32("0.01"), lit32("0.05"), R(0.3), R(1.5), R(-0.2)]
     for k, v in enumerate(vs[:30]):
         m.row("AdaptiveBaseline::new", "A", vt(v), [t for x in ab_new(v)[:2] for t in vt(x)]
-              + [T32.tok(lit32("0.01")), T32.tok(lit32("0.05"))])
+              + [TIER.tok(lit32("0.01")), TIER.tok(lit32("0.05"))])
     sts = []
     for k in range(160):
         st = [vs[rng.int(0, len(vs) - 1)], vs[rng.int(0, len(vs) - 1)], lit32("0.01"), lit32("0.05")]
@@ -4211,11 +4245,11 @@ def mood_baseline_rows(m, emos, states, sd):
         sts.append(st)
 
     def stoks(st):
-        return vt(st[0]) + vt(st[1]) + [T32.tok(st[2]), T32.tok(st[3])]
+        return vt(st[0]) + vt(st[1]) + [TIER.tok(st[2]), TIER.tok(st[3])]
     for k, st in enumerate(sts):
         recent = vs[(k * 7) % len(vs)]
         m.row("AdaptiveBaseline::adapt", "A", stoks(st) + vt(recent), stoks(ab_adapt(st, recent)))
-        m.row("AdaptiveBaseline::drift", "A", stoks(st), [T32.tok(ab_drift(st))])
+        m.row("AdaptiveBaseline::drift", "A", stoks(st), [TIER.tok(ab_drift(st))])
         if k < 30:
             n = [10, 100, 200][k % 3]
             s2 = st
@@ -12083,7 +12117,8 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
 # The f64 tier's golden modules (M12 part 3; ADR 012 Decisions 3, 9): each tier module's builder at binary64, written to
 # tests/golden/f64/<module>.tsv and listed in modules.txt as `f64/<module>`, which tests/f64/parity.tcyr replays
 # against src/f64/. A module joins as its builder takes the tier; an f64 island's rows (curves) are its own, again.
-MODULES64 = [("types", lambda: types_rows(T64)), ("curves", lambda: curves_rows("f64/curves"))]
+MODULES64 = [("types", lambda: types_rows(T64)), ("curves", lambda: curves_rows("f64/curves")),
+             ("traits", lambda: tier_build(T64, traits_rows)), ("mood", lambda: tier_build(T64, mood_rows))]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──

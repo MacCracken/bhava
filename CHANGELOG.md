@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Added
+- **port: M12 part 3b, the f64 rows of traits and mood** (2026-12-12) — gen.py's tier switch: a module-level `TIER`
+  (binary32 by default, so the f32 rows and libm_model's hooks are unchanged) that `at_tier(T64)` sets while a module's
+  f64 rows are built, and `Tier.eps`, `Tier.lit` and `Tier.json_text` for the f32/f64 epsilon, a literal at the tier's
+  width and serde_json's text. The traits and mood builders read `TIER` where they read binary32 (the f64 islands keep
+  binary64), their JSON readers take numbers at the tier's width, and the memory bank orders by the tier's
+  `total_cmp`. `tests/golden/f64/traits.tsv` (18,522 rows) and `mood.tsv` (24,193) replay at 0 ulp: 47,041 f64 rows in
+  all. The dispatchers' direct tests of a `g` input go through `_par_kind_g` (the twin's `_par_kind_f`). Every f32
+  golden file is unchanged, byte for byte.
 - **port: M12 part 3a, the f64 tier's golden rows begin** (2026-12-12) — the parity harness is split (jantu 2.1.0's
   form): `tests/parity_shared.cyr` holds the shared files' dispatchers and the hooks, `tests/parity_tier.cyr` the tier
   modules' dispatchers under the f32 conventions, and `tests/parity.tcyr` is the f32 driver, its output unchanged line

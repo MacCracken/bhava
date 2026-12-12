@@ -544,7 +544,7 @@ fn _par_profile_two(fp, fl, pa: *BhvPersonalityProfile, pb: *BhvPersonalityProfi
         _par_got_f(gc);
         return 1;
     }
-    if (load64(_par_in_k + 32 * 8) != 103) { return 0 - 1; }
+    if (_par_kind_f(32) == 0) { return 0 - 1; }
     var t: f64 = _par_in(32);
     if (_par_eq(fp, fl, "PersonalityProfile::blend") == 1) {
         var pc: BhvPersonalityProfile;
@@ -604,7 +604,7 @@ fn _par_ocean_in(k, o: *Bhv64OceanScores): i64 {
     if (k + 5 > _par_in_n) { return 0 - 1; }
     var j = 0;
     while (j < 5) {
-        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        if (_par_kind_f(k + j) == 0) { return 0 - 1; }
         j = j + 1;
     }
     var x0: f64 = _par_in(k);
@@ -675,7 +675,7 @@ fn _par_mood_in(k, m: *Bhv64MoodVector): i64 {
     var f: *f64 = m;
     var j = 0;
     while (j < 6) {
-        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        if (_par_kind_f(k + j) == 0) { return 0 - 1; }
         var x: f64 = _par_in(k + j);
         f[j] = x;
         j = j + 1;
@@ -940,7 +940,7 @@ fn _par_mood_one(fp, fl, m: *Bhv64MoodVector): i64 {
         bhv64_mood_vector_decay(m, f);
         return _par_got_mood(m);
     }
-    if (_par_in_n == 8 && load64(_par_in_k + 7 * 8) == 103) {
+    if (_par_in_n == 8 && _par_kind_f(7) == 1) {
         var x: f64 = _par_in(7);
         if (_par_eq(fp, fl, "MoodVector::set") == 1) {
             bhv64_mood_vector_set(m, _par_in(6), x);
@@ -995,7 +995,7 @@ fn _par_mood_trigger(fp, fl): i64 {
     var r = 1;
     var k = 1;
     while (r == 1 && k < _par_in_n) {
-        if (load64(_par_in_k + k * 8) != 105 || load64(_par_in_k + (k + 1) * 8) != 103) { r = 0 - 1; }
+        if (load64(_par_in_k + k * 8) != 105 || _par_kind_f(k + 1) == 0) { r = 0 - 1; }
         var x: f64 = _par_in(k + 1);
         if (r == 1 && bhv64_mood_trigger_respond(&t, _par_in(k), x) != BHV_ERR_NONE) { r = 0 - 1; }
         k = k + 2;
@@ -1374,7 +1374,7 @@ fn _par_damped_in(k, d: *Bhv64DampedResponse): i64 {
     var f: *f64 = d;
     var j = 0;
     while (j < 4) {
-        if (load64(_par_in_k + (k + j) * 8) != 103) { return 0 - 1; }
+        if (_par_kind_f(k + j) == 0) { return 0 - 1; }
         var x: f64 = _par_in(k + j);
         f[j] = x;
         j = j + 1;
