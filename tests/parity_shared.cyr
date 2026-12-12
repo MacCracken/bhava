@@ -1,0 +1,696 @@
+# parity_shared.cyr — the parity harness's shared part (M12 part 3): the dispatchers of the shared files' rows (math,
+# midpoints, text, error, logging, ucd, time, the JSON layer, owned) and the hooks tests/parity_core.cyr calls. Both
+# tests/parity.tcyr and the generated tests/f64/parity.tcyr include it, after tests/parity_core.cyr and before the
+# module dispatchers (tests/parity_tier.cyr, or its twin); it is never transformed, and calls no tier module.
+
+# The Rust variant name of an error code (src/error.cyr).
+#must_use
+fn _par_error_name(code): i64 {
+    return bhv_error_name(code);
+}
+
+# ── math rows ───────────────────────────────────────────────────────────────────────
+
+# 1 when the current row's inputs are exactly the token kinds of `s` ('g' binary32, 'f' binary64, 'i' integer), in
+# order; else 0.
+#must_use
+fn _par_sig(s): i64 {
+    var n = strlen(s);
+    if (n != _par_in_n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        if (load64(_par_in_k + k * 8) != load8(s + k)) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# The f64 tier's _par_sig (tests/f64/parity_tier.cyr calls it where tests/parity_tier.cyr calls _par_sig): 1 when the
+# current row's inputs are exactly the token kinds of `s`, each 'g' (the f32 tier's float) read as 'f'; else 0.
+#must_use
+fn _par_sig64(s): i64 {
+    var n = strlen(s);
+    if (n != _par_in_n) { return 0; }
+    var k = 0;
+    while (k < n) {
+        var c = load8(s + k);
+        if (c == 103) { c = 102; }
+        if (load64(_par_in_k + k * 8) != c) { return 0; }
+        k = k + 1;
+    }
+    return 1;
+}
+
+# Appends Rust's `Option<Ordering>` from a partial_cmp helper: -1, 0 or 1, or `n:` for BHV_CMP_UNORDERED (None).
+fn _par_got_ord(c) {
+    if (c == BHV_CMP_UNORDERED) {
+        _par_got_none();
+        return 0;
+    }
+    _par_got_i(c);
+    return 0;
+}
+
+# The sign of a - b for two total_cmp keys: Rust's `Ordering` as -1, 0 or 1.
+#must_use
+fn _par_cmp_keys(a, b): i64 {
+    if (a < b) { return 0 - 1; }
+    if (a > b) { return 1; }
+    return 0;
+}
+
+# One f32-tier `math` row (and the crossings into and out of binary32): the Rust method or cast the row names, through
+# the port's binary32 helpers. 0 when the row is not one this dispatcher knows.
+fn _par_math32(fp, fl): i64 {
+    if (_par_sig("i") == 1) {
+        # `n as f32` for every integer type: one rounding (_bhv_of_int; the rows stay below 2^63).
+        if (_par_eq(fp, fl, "i8::as_f32") == 1 || _par_eq(fp, fl, "i64::as_f32") == 1
+            || _par_eq(fp, fl, "u32::as_f32") == 1 || _par_eq(fp, fl, "u64::as_f32") == 1
+            || _par_eq(fp, fl, "usize::as_f32") == 1) {
+            _par_got_g(_bhv_of_int(_par_in(0)));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("f") == 1) {
+        if (_par_eq(fp, fl, "f64::as_f32") == 1) {
+            var w: f64 = _par_in(0);
+            _par_got_g(_bhv_narrow(w));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        if (_par_eq(fp, fl, "f32::abs") == 1) { _par_got_g(_bhv_abs(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::is_nan") == 1) { _par_got_i(_bhv_is_nan(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::is_finite") == 1) { _par_got_i(_bhv_is_finite(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::is_infinite") == 1) { _par_got_i(_bhv_is_infinite(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::sqrt") == 1) { _par_got_g(_bhv_sqrt(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::ceil") == 1) { _par_got_g(_bhv_ceil(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::round") == 1) { _par_got_g(_bhv_round(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::total_cmp_key") == 1) { _par_got_i(_bhv_total_key(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::exp") == 1) { _par_got_g(_bhv_cr_expf(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::ln") == 1) { _par_got_g(_bhv_cr_logf(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::as_i8") == 1) { _par_got_i(_bhv_to_i8(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::as_u32") == 1) { _par_got_i(_bhv_to_u32(x)); return 1; }
+        if (_par_eq(fp, fl, "f32::as_f64") == 1) {
+            var wd: f64 = _bhv_widen(x);
+            _par_got_f(wd);
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("gi") == 1) {
+        var xp: f32 = _par_in(0);
+        if (_par_eq(fp, fl, "f32::powi") == 1) { _par_got_g(_bhv_powi(xp, _par_in(1))); return 1; }
+        return 0;
+    }
+    if (_par_sig("gg") == 1) {
+        var a: f32 = _par_in(0);
+        var b: f32 = _par_in(1);
+        if (_par_eq(fp, fl, "f32::min") == 1) { _par_got_g(_bhv_min(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f32::max") == 1) { _par_got_g(_bhv_max(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f32::copysign") == 1) { _par_got_g(_bhv_copysign(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f32::powf") == 1) { _par_got_g(_bhv_cr_powf(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f32::partial_cmp") == 1) { _par_got_ord(_bhv_partial_cmp(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f32::total_cmp") == 1) {
+            _par_got_i(_par_cmp_keys(_bhv_total_key(a), _bhv_total_key(b)));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("ggg") == 1) {
+        var xc: f32 = _par_in(0);
+        var lo: f32 = _par_in(1);
+        var hi: f32 = _par_in(2);
+        if (_par_eq(fp, fl, "f32::clamp") == 1) { _par_got_g(_bhv_clamp(xc, lo, hi)); return 1; }
+        return 0;
+    }
+    if (_par_sig("gggg") == 1) {
+        var xo: f32 = _par_in(0);
+        var lo4: f32 = _par_in(1);
+        var hi4: f32 = _par_in(2);
+        var d: f32 = _par_in(3);
+        if (_par_eq(fp, fl, "f32::clamp_or") == 1) { _par_got_g(_bhv_clamp_or(xo, lo4, hi4, d)); return 1; }
+        return 0;
+    }
+    return 0;
+}
+
+# One f64-tier `math` row (and the f64 islands' methods, binary64 in both tiers): the Rust method or cast the row
+# names, through the port's binary64 helpers. 0 when the row is not one this dispatcher knows.
+fn _par_math64(fp, fl): i64 {
+    if (_par_sig("i") == 1) {
+        # `n as f64`: a signed integer or a u32 through _bhv64_of_int, a u64 or usize (to 2^64 - 1) through
+        # _bhv64_of_u64.
+        if (_par_eq(fp, fl, "i8::as_f64") == 1 || _par_eq(fp, fl, "i64::as_f64") == 1
+            || _par_eq(fp, fl, "u32::as_f64") == 1) {
+            var r: f64 = _bhv64_of_int(_par_in(0));
+            _par_got_f(r);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "u64::as_f64") == 1 || _par_eq(fp, fl, "usize::as_f64") == 1) {
+            var ru: f64 = _bhv64_of_u64(_par_in(0));
+            _par_got_f(ru);
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("f") == 1) {
+        var x: f64 = _par_in(0);
+        if (_par_eq(fp, fl, "f64::abs") == 1) { var r1: f64 = _bhv64_abs(x); _par_got_f(r1); return 1; }
+        if (_par_eq(fp, fl, "f64::is_nan") == 1) { _par_got_i(_bhv64_is_nan(x)); return 1; }
+        if (_par_eq(fp, fl, "f64::is_finite") == 1) { _par_got_i(_bhv64_is_finite(x)); return 1; }
+        if (_par_eq(fp, fl, "f64::is_infinite") == 1) { _par_got_i(_bhv64_is_infinite(x)); return 1; }
+        if (_par_eq(fp, fl, "f64::sqrt") == 1) { var r2: f64 = _bhv64_sqrt(x); _par_got_f(r2); return 1; }
+        if (_par_eq(fp, fl, "f64::ceil") == 1) { var r3: f64 = _bhv64_ceil(x); _par_got_f(r3); return 1; }
+        if (_par_eq(fp, fl, "f64::round") == 1) { var r4: f64 = _bhv64_round(x); _par_got_f(r4); return 1; }
+        if (_par_eq(fp, fl, "f64::total_cmp_key") == 1) { _par_got_i(_bhv64_total_key(x)); return 1; }
+        if (_par_eq(fp, fl, "f64::exp") == 1) { var r5: f64 = _bhv64_cr_exp(x); _par_got_f(r5); return 1; }
+        if (_par_eq(fp, fl, "f64::ln") == 1) { var r6: f64 = _bhv64_cr_log(x); _par_got_f(r6); return 1; }
+        if (_par_eq(fp, fl, "f64::sin") == 1) { var r7: f64 = _bhv64_cr_sin(x); _par_got_f(r7); return 1; }
+        if (_par_eq(fp, fl, "f64::cos") == 1) { var r8: f64 = _bhv64_cr_cos(x); _par_got_f(r8); return 1; }
+        if (_par_eq(fp, fl, "f64::as_i8") == 1) { _par_got_i(_bhv64_to_i8(x)); return 1; }
+        if (_par_eq(fp, fl, "f64::as_u32") == 1) { _par_got_i(_bhv64_to_u32(x)); return 1; }
+        return 0;
+    }
+    if (_par_sig("fi") == 1) {
+        var xp: f64 = _par_in(0);
+        if (_par_eq(fp, fl, "f64::powi") == 1) { var rp: f64 = _bhv64_powi(xp, _par_in(1)); _par_got_f(rp); return 1; }
+        return 0;
+    }
+    if (_par_sig("ff") == 1) {
+        var a: f64 = _par_in(0);
+        var b: f64 = _par_in(1);
+        if (_par_eq(fp, fl, "f64::min") == 1) { var m1: f64 = _bhv64_min(a, b); _par_got_f(m1); return 1; }
+        if (_par_eq(fp, fl, "f64::max") == 1) { var m2: f64 = _bhv64_max(a, b); _par_got_f(m2); return 1; }
+        if (_par_eq(fp, fl, "f64::copysign") == 1) { var m3: f64 = _bhv64_copysign(a, b); _par_got_f(m3); return 1; }
+        if (_par_eq(fp, fl, "f64::powf") == 1) { var m4: f64 = _bhv64_cr_pow(a, b); _par_got_f(m4); return 1; }
+        if (_par_eq(fp, fl, "f64::rem_euclid") == 1) {
+            var m5: f64 = _bhv64_rem_euclid(a, b);
+            _par_got_f(m5);
+            return 1;
+        }
+        if (_par_eq(fp, fl, "f64::partial_cmp") == 1) { _par_got_ord(_bhv64_partial_cmp(a, b)); return 1; }
+        if (_par_eq(fp, fl, "f64::total_cmp") == 1) {
+            _par_got_i(_par_cmp_keys(_bhv64_total_key(a), _bhv64_total_key(b)));
+            return 1;
+        }
+        return 0;
+    }
+    if (_par_sig("fff") == 1) {
+        var xc: f64 = _par_in(0);
+        var lo: f64 = _par_in(1);
+        var hi: f64 = _par_in(2);
+        if (_par_eq(fp, fl, "f64::clamp") == 1) { var c1: f64 = _bhv64_clamp(xc, lo, hi); _par_got_f(c1); return 1; }
+        return 0;
+    }
+    if (_par_sig("ffff") == 1) {
+        var xo: f64 = _par_in(0);
+        var lo4: f64 = _par_in(1);
+        var hi4: f64 = _par_in(2);
+        var d: f64 = _par_in(3);
+        if (_par_eq(fp, fl, "f64::clamp_or") == 1) {
+            var c2: f64 = _bhv64_clamp_or(xo, lo4, hi4, d);
+            _par_got_f(c2);
+            return 1;
+        }
+        return 0;
+    }
+    return 0;
+}
+
+# ── the hooks tests/parity_core.cyr calls ───────────────────────────────────────────
+
+# ── text and error rows (M1a) ─────────────────────────────────────────────────────────
+
+# The builder every text row writes into: 16 KiB, which every row's text fits, so a cut text fails its row.
+var _par_tx_hdr[3];
+var _par_tx_buf: u8[16384];
+
+# An empty builder over _par_tx_buf.
+fn _par_tx(): i64 {
+    return bhv_sb_on(&_par_tx_hdr, &_par_tx_buf, 16384);
+}
+
+# Appends the text in builder sb to the got list as an `s:` token; -1 when the writer's returned length is not the
+# builder's (a cut or miscounted text).
+fn _par_got_sb(sb, w): i64 {
+    if (w != bhv_sb_len(sb)) { return 0 - 1; }
+    _par_got_text(load64(sb), bhv_sb_len(sb));
+    return 1;
+}
+
+# `text` rows: Rust's `{}` of a float, through src/text.cyr.
+fn _par_text(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "f32::to_string") == 1 && _par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_text_float(sb, x));
+    }
+    if (_par_eq(fp, fl, "f64::to_string") == 1 && _par_sig("f") == 1) {
+        var d: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_text_float(sb, d));
+    }
+    if (_par_eq(fp, fl, "f32::fixed") == 1 && _par_sig("gi") == 1) {
+        var xf: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_text_fixed(sb, xf, _par_in(1)));
+    }
+    if (_par_eq(fp, fl, "f64::fixed") == 1 && _par_sig("fi") == 1) {
+        var df: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_text_fixed(sb, df, _par_in(1)));
+    }
+    if (_par_eq(fp, fl, "utf8_next") == 1 && _par_sig("si") == 1) {
+        var bytes = _par_in_cstr(0);
+        if (bytes == 0) { return 0 - 1; }
+        var n = strlen(bytes);
+        var at = _par_in(1);
+        if (at < 0 || at >= n) { return 0 - 1; }
+        var cpw[8];
+        var len = _bhv_utf8_next(bytes, n, at, &cpw);
+        _par_got_i(load64(&cpw));
+        _par_got_i(len);
+        return 1;
+    }
+    if (_par_eq(fp, fl, "str::to_lowercase") == 1 && _par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        return _par_got_sb(sb, _bhv_lower(sb, text, strlen(text)));
+    }
+    return 0;
+}
+
+# The code of a `<Variant>::to_string` row's variant, from the fn name's part before `::`; -1 when none.
+fn _par_error_code(fp, fl): i64 {
+    var n = 0;
+    while (n < fl && load8(fp + n) != 58) { n = n + 1; }
+    var c = 1;
+    while (c < BHV_ERR_COUNT) {
+        if (_par_eq(fp, n, bhv_error_name(c)) == 1) { return c; }
+        c = c + 1;
+    }
+    return 0 - 1;
+}
+
+# `error` rows: each code's variant name, and each variant's Display text through src/error.cyr.
+fn _par_error(fp, fl): i64 {
+    if (_par_eq(fp, fl, "error::name") == 1 && _par_sig("i") == 1) {
+        _par_got_err(_par_in(0));
+        return 1;
+    }
+    var code = _par_error_code(fp, fl);
+    if (code < 0) { return 0; }
+    var e: BhvError;
+    var sb = _par_tx();
+    if (code == BHV_ERR_UNKNOWN_TRAIT_LEVEL && _par_sig("ss") == 1) {
+        var tn = _par_in_cstr(0);
+        var lv = _par_in_cstr(1);
+        if (tn == 0 || lv == 0) { return 0 - 1; }
+        bhv_error_unknown_trait_level(&e, tn, strlen(tn), lv, strlen(lv));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_MOOD_OUT_OF_RANGE && _par_sig("sg") == 1) {
+        var dim = _par_in_cstr(0);
+        if (dim == 0) { return 0 - 1; }
+        var v: f32 = _par_in(1);
+        bhv_error_mood_out_of_range(&e, dim, strlen(dim), v);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_MOOD_OUT_OF_RANGE && _par_sig("sf") == 1) {
+        var dim64 = _par_in_cstr(0);
+        if (dim64 == 0) { return 0 - 1; }
+        var v64: f64 = _par_in(1);
+        bhv64_error_mood_out_of_range(&e, dim64, strlen(dim64), v64);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_INVALID_DECAY_RATE && _par_sig("g") == 1) {
+        var r: f32 = _par_in(0);
+        bhv_error_invalid_decay_rate(&e, r);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (code == BHV_ERR_INVALID_DECAY_RATE && _par_sig("f") == 1) {
+        var r64: f64 = _par_in(0);
+        bhv64_error_invalid_decay_rate(&e, r64);
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if ((code == BHV_ERR_TOO_LONG || code == BHV_ERR_TOO_SHORT) && _par_sig("sii") == 1) {
+        var layer = _par_in_cstr(0);
+        if (layer == 0) { return 0 - 1; }
+        bhv_error_length(&e, code, layer, strlen(layer), _par_in(1), _par_in(2));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    if (_par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        bhv_error_text(&e, code, text, strlen(text));
+        return _par_got_sb(sb, bhv_error_display(sb, &e));
+    }
+    return 0;
+}
+
+# ── logging rows (M1a) ────────────────────────────────────────────────────────────────
+
+# Appends a BHAVA_LOG level as its golden enum token (`e:LogLevel.WARN`); -1 for a value that is no level.
+fn _par_got_level(lv): i64 {
+    if (lv == LOG_TRACE) { _par_got_e("LogLevel.TRACE"); return 1; }
+    if (lv == LOG_DEBUG) { _par_got_e("LogLevel.DEBUG"); return 1; }
+    if (lv == LOG_INFO) { _par_got_e("LogLevel.INFO"); return 1; }
+    if (lv == LOG_WARN) { _par_got_e("LogLevel.WARN"); return 1; }
+    if (lv == LOG_ERROR) { _par_got_e("LogLevel.ERROR"); return 1; }
+    if (lv == BHV_LOG_OFF) { _par_got_e("LogLevel.OFF"); return 1; }
+    return 0 - 1;
+}
+
+# `logging` rows: BHAVA_LOG's level through src/logging.cyr (n: input: the variable unset).
+fn _par_logging(fp, fl): i64 {
+    if (_par_eq(fp, fl, "BHAVA_LOG::level") == 1 && _par_sig("n") == 1) {
+        return _par_got_level(bhv_log_level_of(0, 0));
+    }
+    if (_par_sig("s") == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "BHAVA_LOG::parse") == 1) {
+        var lv = bhv_log_parse(text, n);
+        if (lv == 0 - 1) {
+            _par_got_none();
+            return 1;
+        }
+        return _par_got_level(lv);
+    }
+    if (_par_eq(fp, fl, "BHAVA_LOG::level") == 1) { return _par_got_level(bhv_log_level_of(text, n)); }
+    return 0;
+}
+
+# ── ucd rows (M1b): every scalar value through text.cyr ───────────────────────────────
+
+# The sweep's scratch: up to 8,192 words of ranges or lowercase triples (the lowercase map needs 4,524), allocated by
+# the first ucd row (_par_sweep_at): a static array of 64 KiB took the f64 tier's harness past the compiler's
+# 131,072-byte static-data advisory (M12 part 3).
+var _par_sweep = 0;
+
+# The address of the sweep's word k, the scratch allocated on first use.
+fn _par_sweep_at(k): i64 {
+    if (_par_sweep == 0) { _par_sweep = alloc(8192 * 8); }
+    return _par_sweep + k * 8;
+}
+
+# Predicate `which` (the golden rows' order: whitespace, alphabetic, numeric, alphanumeric, cased, case-ignorable) of
+# code point cp, through text.cyr.
+fn _par_ucd_pred(which, cp): i64 {
+    if (which == 0) { return _bhv_is_ws(cp); }
+    if (which == 1) { return _bhv_is_alpha(cp); }
+    if (which == 2) { return _bhv_is_numeric(cp); }
+    if (which == 3) { return _bhv_is_alnum(cp); }
+    if (which == 4) { return _bhv_is_cased(cp); }
+    return _bhv_is_case_ignorable(cp);
+}
+
+# The predicate's ranges over every scalar value (the surrogates skipped, so no range spans them), appended to the got
+# list as `v:n` and each range's first and last; -1 when they do not fit the scratch.
+fn _par_ucd_ranges(which): i64 {
+    var n = 0;
+    var cp = 0;
+    var last = 0 - 2;
+    while (cp < 1114112) {
+        if (cp == 55296) { cp = 57344; }
+        if (_par_ucd_pred(which, cp) == 1) {
+            if (n > 0 && last == cp - 1) {
+                store64(_par_sweep_at(2 * n - 1), cp);
+            } else {
+                if (2 * n + 2 > 8192) { return 0 - 1; }
+                store64(_par_sweep_at(2 * n), cp);
+                store64(_par_sweep_at(2 * n + 1), cp);
+                n = n + 1;
+            }
+            last = cp;
+        }
+        cp = cp + 1;
+    }
+    _par_got_seq(n);
+    var k = 0;
+    while (k < 2 * n) {
+        _par_got_i(load64(_par_sweep_at(k)));
+        k = k + 1;
+    }
+    return 1;
+}
+
+# `ucd` rows: each predicate's ranges, and every scalar value _bhv_char_lower changes.
+fn _par_ucd(fp, fl): i64 {
+    if (_par_in_n != 0) { return 0; }
+    if (_par_eq(fp, fl, "char::is_whitespace::ranges") == 1) { return _par_ucd_ranges(0); }
+    if (_par_eq(fp, fl, "char::is_alphabetic::ranges") == 1) { return _par_ucd_ranges(1); }
+    if (_par_eq(fp, fl, "char::is_numeric::ranges") == 1) { return _par_ucd_ranges(2); }
+    if (_par_eq(fp, fl, "char::is_alphanumeric::ranges") == 1) { return _par_ucd_ranges(3); }
+    if (_par_eq(fp, fl, "char::is_cased::ranges") == 1) { return _par_ucd_ranges(4); }
+    if (_par_eq(fp, fl, "char::is_case_ignorable::ranges") == 1) { return _par_ucd_ranges(5); }
+    if (_par_eq(fp, fl, "char::to_lowercase::changed") == 1) {
+        var low[16];
+        var n = 0;
+        var cp = 0;
+        while (cp < 1114112) {
+            if (cp == 55296) { cp = 57344; }
+            var m = _bhv_char_lower(cp, &low);
+            var l0 = load64(&low);
+            if (m != 1 || l0 != cp) {
+                if (3 * n + 3 > 8192) { return 0 - 1; }
+                store64(_par_sweep_at(3 * n), cp);
+                store64(_par_sweep_at(3 * n + 1), l0);
+                if (m == 2) {
+                    store64(_par_sweep_at(3 * n + 2), load64(&low + 8));
+                } else {
+                    store64(_par_sweep_at(3 * n + 2), 0 - 1);
+                }
+                n = n + 1;
+            }
+            cp = cp + 1;
+        }
+        _par_got_seq(n);
+        var k = 0;
+        while (k < 3 * n) {
+            _par_got_i(load64(_par_sweep_at(k)));
+            k = k + 1;
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# ── time rows (M1b) ───────────────────────────────────────────────────────────────────
+
+# Appends a read's result: the instant's secs and nanos, or n: for a refusal.
+fn _par_got_read(ok, t: *BhvTime): i64 {
+    if (ok == 0) {
+        _par_got_none();
+        return 1;
+    }
+    _par_got_i(t.secs);
+    _par_got_i(t.nanos);
+    return 1;
+}
+
+# `time` rows: src/time.cyr's writer, reader, fields and differences.
+fn _par_time(fp, fl): i64 {
+    var t: BhvTime;
+    if (_par_eq(fp, fl, "DateTime::write_read") == 1 && _par_sig("ii") == 1) {
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        var sb = _par_tx();
+        var w = bhv_time_write(sb, &t);
+        if (w != bhv_sb_len(sb)) { return 0 - 1; }
+        _par_got_text(load64(sb), w);
+        var back: BhvTime;
+        return _par_got_read(bhv_time_read(load64(sb), w, &back), &back);
+    }
+    if (_par_eq(fp, fl, "DateTime::read") == 1 && _par_sig("s") == 1) {
+        var text = _par_in_cstr(0);
+        if (text == 0) { return 0 - 1; }
+        return _par_got_read(bhv_time_read(text, strlen(text), &t), &t);
+    }
+    if (_par_eq(fp, fl, "DateTime::fields") == 1 && _par_sig("ii") == 1) {
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        _par_got_i(bhv_time_hour(&t));
+        _par_got_i(bhv_time_minute(&t));
+        _par_got_i(bhv_time_second(&t));
+        _par_got_i(bhv_time_ordinal0(&t));
+        _par_got_i(bhv_time_timestamp(&t));
+        return 1;
+    }
+    if (_par_eq(fp, fl, "DateTime::sub") == 1 && _par_sig("iiii") == 1) {
+        var b: BhvTime;
+        var d: BhvTimeDelta;
+        bhv_time_new(&t, _par_in(0), _par_in(1));
+        bhv_time_new(&b, _par_in(2), _par_in(3));
+        if (bhv_time_sub(&t, &b, &d) == 0) {
+            _par_got_none();
+            return 1;
+        }
+        _par_got_i(d.secs);
+        _par_got_i(d.nanos);
+        _par_got_i(bhv_time_delta_num_milliseconds(&d));
+        var usw[8];
+        if (bhv_time_delta_num_microseconds(&d, &usw) == 1) {
+            _par_got_i(load64(&usw));
+        } else {
+            _par_got_none();
+        }
+        return 1;
+    }
+    return 0;
+}
+
+# ── json rows (M1b) ───────────────────────────────────────────────────────────────────
+
+# A reader's verdict: 1 when it read (the caller appends the value), n: for Err(BHV_ERR_DESERIALIZE) (returns 0), -1
+# for any other error (an out-of-memory where the row expects a verdict fails the row).
+fn _par_json_verdict(t, v): i64 {
+    if (is_ok(t) == 1) { return 1; }
+    if (v == BHV_ERR_DESERIALIZE) {
+        _par_got_none();
+        return 0;
+    }
+    return 0 - 1;
+}
+
+# `json` rows: src/json.cyr's writers and readers (M1a's codecs are tests/parity_tier.cyr's _par_json_codecs).
+fn _par_json(fp, fl): i64 {
+    var sb = _par_tx();
+    if (_par_eq(fp, fl, "f32::to_json") == 1 && _par_sig("g") == 1) {
+        var x: f32 = _par_in(0);
+        return _par_got_sb(sb, _bhv_jw_num(sb, x));
+    }
+    if (_par_eq(fp, fl, "f64::to_json") == 1 && _par_sig("f") == 1) {
+        var d: f64 = _par_in(0);
+        return _par_got_sb(sb, _bhv64_jw_num(sb, d));
+    }
+    if (_par_sig("s") == 0) { return 0; }
+    var text = _par_in_cstr(0);
+    if (text == 0) { return 0 - 1; }
+    var n = strlen(text);
+    if (_par_eq(fp, fl, "str::to_json") == 1) { return _par_got_sb(sb, _bhv_jw_str(sb, text, n)); }
+    var w[16];
+    if (_par_eq(fp, fl, "f32::from_json") == 1) {
+        var t1, v1 = _bhv_num_from_json(text, n, &w);
+        var r1 = _par_json_verdict(t1, v1);
+        if (r1 == 1) { _par_got_g(load32(&w) & 0xFFFFFFFF); }
+        if (r1 < 0) { return r1; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "f64::from_json") == 1) {
+        var t2, v2 = _bhv64_num_from_json(text, n, &w);
+        var r2 = _par_json_verdict(t2, v2);
+        if (r2 == 1) { _par_got_f(load64(&w)); }
+        if (r2 < 0) { return r2; }
+        return 1;
+    }
+    if (_par_eq(fp, fl, "i32::from_json") == 1) {
+        var t3, v3 = _bhv_i32_from_json(text, n, &w);
+        var r3 = _par_json_verdict(t3, v3);
+        if (r3 == 1) { _par_got_i(load64(&w)); }
+        if (r3 < 0) { return r3; }
+        return 1;
+    }
+    return 0;
+}
+
+# ── owned rows (M1b) ──────────────────────────────────────────────────────────────────
+
+var _par_keys: f64[128];
+var _par_idx: i64[128];
+
+# `owned` rows: _bhv_sort_stable's order over the row's keys.
+fn _par_owned(fp, fl): i64 {
+    if (_par_eq(fp, fl, "sort_stable") == 0 || _par_in_n < 2) { return 0; }
+    var n = _par_in(0);
+    if (n < 0 || n > 128 || _par_in_n != n + 2) { return 0 - 1; }
+    _par_in_f64s(0, &_par_keys);
+    var k = 0;
+    while (k < n) {
+        _par_idx[k] = k;
+        k = k + 1;
+    }
+    if (_bhv_sort_stable(&_par_idx, n, &_par_keys, _par_in(n + 1)) != BHV_ERR_NONE) { return 0 - 1; }
+    _par_got_seq(n);
+    k = 0;
+    while (k < n) {
+        _par_got_i(_par_idx[k]);
+        k = k + 1;
+    }
+    return 1;
+}
+
+# No shadow comparisons: the stdlib's f64 builtins differ by target, and this harness's per-function lines are the same
+# on every target.
+fn _par_shadows(mp, ml, fp, fl, cls) {
+    return 0;
+}
+
+# The class-C bound for a function, in ulps of its precision; -1 when none is set (a measured row, which fails the
+# run). Every class-C function runs on a correctly rounded primitive and is compared at 0 ulp against the accurate
+# value (ADR 010).
+#must_use
+fn _par_c_bound(fp, fl): i64 {
+    if (_par_eq(fp, fl, "f32::exp") == 1 || _par_eq(fp, fl, "f64::exp") == 1) { return 0; }
+    if (_par_eq(fp, fl, "f32::ln") == 1 || _par_eq(fp, fl, "f64::ln") == 1) { return 0; }
+    if (_par_eq(fp, fl, "f32::powf") == 1 || _par_eq(fp, fl, "f64::powf") == 1) { return 0; }
+    if (_par_eq(fp, fl, "f64::sin") == 1 || _par_eq(fp, fl, "f64::cos") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ExponentialDecay::decay_factor") == 1) { return 0; }
+    if (_par_eq(fp, fl, "LogisticCurve::evaluate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "UltradianRhythm::modulate") + _par_eq(fp, fl, "SeasonalRhythm::modulate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "BiorhythmSet::modulate") + _par_eq(fp, fl, "apply_rhythms") == 1) { return 0; }
+    if (_par_eq(fp, fl, "series::ultradian") + _par_eq(fp, fl, "series::seasonal") == 1) { return 0; }
+    if (_par_eq(fp, fl, "series::biorhythm") == 1) { return 0; }
+    if (_par_eq(fp, fl, "snapshot_granularity") + _par_eq(fp, fl, "compute_affective_metrics") == 1) { return 0; }
+    if (_par_eq(fp, fl, "Falloff::intensity") + _par_eq(fp, fl, "ProximitySystem::evaluate") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ProximitySystem::evaluate_many") == 1) { return 0; }
+    if (_par_eq(fp, fl, "EnergyState::performance") + _par_eq(fp, fl, "CircadianRhythm::alertness") == 1) { return 0; }
+    if (_par_eq(fp, fl, "CircadianRhythm::mood_modulation") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ActivationEntry::levels") + _par_eq(fp, fl, "ActivationStore::boosts") == 1) { return 0; }
+    if (_par_eq(fp, fl, "ActivationStore::activations") == 1) { return 0; }
+    if (_par_eq(fp, fl, "Environment::temperatures") + _par_eq(fp, fl, "environmental_modifiers") == 1) { return 0; }
+    if (_par_eq(fp, fl, "environment_adjusted") == 1) { return 0; }
+    if (_par_eq(fp, fl, "sigmoid") + _par_eq(fp, fl, "synthesize_intuition") == 1) { return 0; }
+    if (_par_eq(fp, fl, "CircadianRhythm::modifiers") + _par_eq(fp, fl, "series::alertness") == 1) { return 0; }
+    return 0 - 1;
+}
+
+# 1 when a class-A or class-T row of the function compares a NaN output's bits exactly, sign and payload: the
+# functions whose NaN bits Rust defines. `abs` and `copysign` are bitwise; `clamp`, `clamp_or`, `min` and `max` pass a
+# NaN operand through, by copying it; a `const` / `const64` row is a constant's own bits. Every other row is an
+# arithmetic NaN, whose sign and payload Rust leaves unspecified, and any NaN matches any NaN there.
+#must_use
+fn _par_nan_exact(fp, fl): i64 {
+    if (_par_eq(fp, fl, "const") == 1 || _par_eq(fp, fl, "const64") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::abs") == 1 || _par_eq(fp, fl, "f64::abs") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::copysign") == 1 || _par_eq(fp, fl, "f64::copysign") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::clamp") == 1 || _par_eq(fp, fl, "f64::clamp") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::clamp_or") == 1 || _par_eq(fp, fl, "f64::clamp_or") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::min") == 1 || _par_eq(fp, fl, "f64::min") == 1) { return 1; }
+    if (_par_eq(fp, fl, "f32::max") == 1 || _par_eq(fp, fl, "f64::max") == 1) { return 1; }
+    return 0;
+}
+
+# The ADR accepting a divergent row, or 0. None yet: every golden row carries Rust's own semantics (the saturating
+# casts, round half away from zero, the NaN-ignoring min / max), so the port matches it.
+#must_use
+fn _par_accepted(fp, fl, ip, il): i64 {
+    return 0;
+}
+
+# No accepted rows are summed quietly yet.
+#must_use
+fn _par_accepted_quiet(adr): i64 {
+    return 0;
+}
+
+# Every printed accepted row gets its bit pair.
+#must_use
+fn _par_accepted_bits(adr): i64 {
+    return 1;
+}
+
+# No module-specific summary lines yet.
+fn _par_module_done(mp, ml) {
+    return 0;
+}

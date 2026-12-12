@@ -11870,14 +11870,15 @@ def evict_index(scores):
     return idx
 
 
-def types_rows():
-    """tests/golden/types.tsv, class A, the f32 tier's rows (the f64 tier's come with its twins at M12, ADR 012
-    Decision 3): `new` and the Display of the result for both newtypes over the specials, every bound and its
+def types_rows(t=None):
+    """tests/golden/types.tsv (tier t, T32 by default) or tests/golden/f64/types.tsv (T64, M12 part 3), class A: `new`
+    and the Display of the result for both newtypes, at the tier's width, over the specials, every bound and its
     neighbours, ±0 and seeded draws; `classify` with types.rs's test classifier ([(0.7, High), (0.3, Medium)], Low;
     labels 0, 1, 2) over its bounds and draws; and `evict_min`'s choice over score vectors (an f64 island, the same in
     both tiers): NaNs of every kind, ±∞, ±0 ties, duplicates and seeded draws."""
-    m = g.Module("types")
-    t, R = T32, T32.rnd
+    t = t or T32
+    m = g.Module("types" if t is T32 else "f64/types")
+    R = t.rnd
     rng = Rng(SEED + 300)
     xs = list(t.specials())
     for b in (0.0, 1.0, -1.0, 0.5, -0.5):
@@ -11943,12 +11944,12 @@ def logistic(midpoint, steepness, x):
     return 0.5 if v != v else v
 
 
-def curves_rows():
-    """tests/golden/curves.tsv: curves.rs is an f64 island, the same binary64 code in both tiers, so its rows are one
-    set. `ExponentialDecay::new` (B: one division) over every special and half-lives from 1 µs to centuries;
+def curves_rows(name="curves"):
+    """tests/golden/curves.tsv (and, the same rows, tests/golden/f64/curves.tsv: name "f64/curves", M12 part 3):
+    curves.rs is an f64 island, the same binary64 code in both tiers, so its rows are one set. `ExponentialDecay::new` (B: one division) over every special and half-lives from 1 µs to centuries;
     `decay_factor` (C, 0 ulp) over those half-lives × elapsed times from 0 to many half-lives, NaN and ±∞ included;
     `LogisticCurve::evaluate` (C) over the specials of all three inputs, the saturating ends, and seeded draws."""
-    m = g.Module("curves")
+    m = g.Module(name)
     T = T64
     rng = Rng(SEED + 400)
     sp = list(T.specials())
@@ -12078,6 +12079,11 @@ MODULES = [("constants", constants), ("math", math_rows), ("midpoints", midpoint
            ("microbiology", microbiology_rows),
            ("atomic_time", atomic_time_rows),
            ("neuroscience", neuroscience_rows)]
+
+# The f64 tier's golden modules (M12 part 3; ADR 012 Decisions 3, 9): each tier module's builder at binary64, written to
+# tests/golden/f64/<module>.tsv and listed in modules.txt as `f64/<module>`, which tests/f64/parity.tcyr replays
+# against src/f64/. A module joins as its builder takes the tier; an f64 island's rows (curves) are its own, again.
+MODULES64 = [("types", lambda: types_rows(T64)), ("curves", lambda: curves_rows("f64/curves"))]
 
 
 # ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
@@ -12452,9 +12458,12 @@ def outputs(root):
     out = {}
     for name, build in MODULES:
         out[f"tests/golden/{name}.tsv"] = build().render(REGENERATE)
+    for name, build in MODULES64:
+        out[f"tests/golden/f64/{name}.tsv"] = build().render(REGENERATE)
     out["tests/golden/modules.txt"] = (
-        "# bhava golden corpus: one module per line; tests/parity.tcyr replays the core's, parity_bridges.tcyr the bridges'\n"
-        + "".join(f"{name}\n" for name, _ in MODULES))
+        "# bhava golden corpus: one module per line; tests/parity.tcyr replays the core's, parity_bridges.tcyr the bridges'"
+        "\n# and tests/f64/parity.tcyr the f64 tier's (`f64/<module>`, M12)\n"
+        + "".join(f"{name}\n" for name, _ in MODULES) + "".join(f"f64/{name}\n" for name, _ in MODULES64))
     out["src/constants.cyr"] = constants_data()
     out["src/ucd.cyr"] = ucd_data(root)
     out["src/traits_data.cyr"] = traits_data()
@@ -12561,8 +12570,10 @@ def check(root, files):
               f"digests agree")
     golden_dir = root / "tests" / "golden"
     if golden_dir.is_dir():
-        for p in sorted(golden_dir.iterdir()):
-            rel = f"tests/golden/{p.name}"
+        for p in sorted(golden_dir.rglob("*")):
+            if p.is_dir() and p.name == "f64" and p.parent == golden_dir:
+                continue                        # the f64 tier's directory (M12): its files are checked one by one
+            rel = p.relative_to(root).as_posix()
             if rel not in files:
                 print(f"gen --check: {rel} is not a file gen.py writes (bhava's reference is accurate: no .cr.tsv)")
                 bad += 1

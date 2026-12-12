@@ -72,8 +72,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M11 part 2: the migration guide, the README, usage guide and overview for Cyrius | done 2026-12-11 |
 | M11's last part: `VERSION` 3.0.0, class F (1), SECURITY and the threat model, the criteria; M11 done | done 2026-12-11 |
 | M12 part 1: the f64 twins (40 modules; compat, physiology deferred) | done 2026-12-12 |
-| M12 part 2: the f64 bundles, jantu 2.1.0, the last two twins | done 2026-12-12, uncommitted at this writing |
-| M12's later parts: the f64 golden rows, class F (2), 3.1.0 | — |
+| M12 part 2: the f64 bundles, jantu 2.1.0, the last two twins | done 2026-12-12 |
+| M12 part 3a: the harness split, the f64 harness, the f64 rows of types and curves | done 2026-12-12, uncommitted at this writing |
+| M12 part 3b–3h: the other modules' f64 rows; part 4: class F (2), 3.1.0 | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1003,7 +1004,7 @@ plan from here: (2) gen.py's module models take the tier as a parameter and writ
 the parity harnesses replay; (3) `[lib.f64]`, `[lib.dual]`, the f64 bridge bundles and their features, and ADR 012
 Decision 8's open question (an f64 store and full bundle); (4) class F (2) in `docs/guides/precision.md`, and 3.1.0.
 
-**M12 part 2 is done (2026-12-12, uncommitted at this writing):** jantu re-pinned to 2.1.0; jantu's and sharira's f64
+**M12 part 2 is done (2026-12-12):** jantu re-pinned to 2.1.0; jantu's and sharira's f64
 bundles vendored as `[deps.jantu64]` / `[deps.sharira64]` (features `instinct64`, `physiology64`); compat's and
 physiology's twins generated (all 42); the f64 bundles generated into `cyrius.cyml` by `gen_f64.py` (`[lib.f64]`,
 `[lib.dual]`, the seven `<bridge>64`, `[lib.store64]`, `[lib.full64]`), each built and run by the gate on the three
@@ -1012,6 +1013,13 @@ confirm or drop them. Next: part 3, gen.py's models by tier and the f64 golden r
 harness into a shared part and a tier part that `gen_f64.py` transforms, a pattern to follow); part 4, class F (2) and
 3.1.0. While cyrius 6.7.19 is the maintainer's work in progress, the gate runs on 6.7.18 through
 `CYRIUS_HOME=$PWD/build/cyhome-6.7.18` (its `bin` and `lib` link `~/.cyrius/versions/6.7.18`).
+
+**M12 part 3a is done (2026-12-12, uncommitted at this writing):** the parity harness is split into
+`tests/parity_shared.cyr`, `tests/parity_tier.cyr` (transformed by `gen_f64.py` into `tests/f64/parity_tier.cyr`) and
+the f32 driver; the f64 driver `tests/f64/parity.tcyr` is generated. gen.py's `MODULES64` writes
+`tests/golden/f64/<module>.tsv`: types and curves so far, 4,326 rows at 0 ulp. Next bites, each a group of builders
+taking the tier: 3b traits; 3c mood; 3d archetype, spirit, presets, sentiment, monitor, ai; 3e M5's modules; 3f M6's;
+3g belief, intuition, aesthetic, zodiac; 3h the bridges (with their harness split). Then part 4: class F (2) and 3.1.0.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Added
+- **port: M12 part 3a, the f64 tier's golden rows begin** (2026-12-12) — the parity harness is split (jantu 2.1.0's
+  form): `tests/parity_shared.cyr` holds the shared files' dispatchers and the hooks, `tests/parity_tier.cyr` the tier
+  modules' dispatchers under the f32 conventions, and `tests/parity.tcyr` is the f32 driver, its output unchanged line
+  for line. `gen_f64.py` transforms the dispatchers into `tests/f64/parity_tier.cyr` (`_par_got_g` → `_par_got_f`,
+  `_par_sig` → `_par_sig64`, which reads each `g` kind as `f`) and writes the f64 driver `tests/f64/parity.tcyr`, which
+  replays `f64/<module>` rows. gen.py's `MODULES64` writes `tests/golden/f64/<module>.tsv`, listed in `modules.txt` as
+  `f64/<module>`: types at binary64 and curves (an f64 island: the same rows), 4,326 rows at 0 ulp. The ucd sweep's
+  64 KiB scratch is allocated on first use, so the f64 harness stays under the static-data advisory. The other tier
+  modules' builders take the tier in M12's next bites.
 - **port: M12 part 2, the f64 tier's bundles** (2026-12-12) — `gen_f64.py` writes the f64 bundles into `cyrius.cyml`
   after a GENERATED line, and `--check` (and a new self-test case) requires them current: `[lib.f64]`, `[lib.dual]`,
   and an `<name>64` twin of every other bundle (the seven bridges, `[lib.store64]`, `[lib.full64]`; ADR 012 Decision
