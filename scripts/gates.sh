@@ -368,6 +368,20 @@ for t in ${PROBE_TARGETS//,/ }; do
     tr -d '\r' < "$STEP" | grep -vE '^[0-9a-f]{4}:fixme:' | cmp -s - docs/examples/npc_personality.expected ||
         fail "docs/examples/npc_personality.cyr on $t (not docs/examples/npc_personality.expected)"
 done
+# The guides' samples (M11 part 2): README.md's quick start, and the usage and migration guides' samples each as one
+# program (scripts/doc_samples.py), built warning-free on ELF with the store bundle and run to exit 0 in a scratch
+# directory, where the migration guide's import reads the 2.x export fixture.
+run python3 -I -B scripts/doc_samples.py --self-test
+DS=$OUT/doc-samples
+rm -rf "$DS"
+run python3 -I -B scripts/doc_samples.py --write "$DS" .
+mkdir -p "$DS/run" && cp tests/fixtures/export_v2.txt "$DS/run/agent.export"
+for n in readme usage migration; do
+    PAT='OK|error|warn|FAIL' run cyrius build --features store "$DS/$n.cyr" "$DS/$n"
+    bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | wc -l)
+    [ "$bw" -eq 0 ] || fail "cyrius build of $n's samples ($bw warning lines)"
+    PAT='.' TAILN=2 run bash -c "cd '$DS/run' && '../$n'"
+done
 
 # ── 3. The parity corpus on every target, one at a time: ELF, ELF --bounds, PE (wine), aarch64 (qemu) ─────────────
 [ "$GATES_CI" -eq 1 ] && skip "cyrius test --win and --aarch64 (--ci: no wine or qemu)"

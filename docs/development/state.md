@@ -67,8 +67,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11 |
 | M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11 |
 | M10's last part: `[lib.full]`, the sweeps; M10 done | done 2026-12-11 |
-| M11 part 1: the example, the last bench twins | done 2026-12-11, uncommitted at this writing |
-| M11's later parts (the docs, the release), M12 (3.1.0, f64 tier) | — |
+| M11 part 1: the example, the last bench twins | done 2026-12-11 |
+| M11 part 2: the migration guide, the README, usage guide and overview for Cyrius | done 2026-12-11, uncommitted at this writing |
+| M11's last part (the release), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -965,7 +966,7 @@ and plan §6.2's proposal on items not carried, which 8 attributed tests rest on
 f32 tier (plan §7: `examples/npc_personality.rs`, the `serde` bench group, the ledger at 1,487 of 1,487, the release
 checks).
 
-**M11 part 1 is done (2026-12-11, uncommitted at this writing):** 2.1.0's example as
+**M11 part 1 is done (2026-12-11):** 2.1.0's example as
 `docs/examples/npc_personality.cyr`, its output as `docs/examples/npc_personality.expected` (gen.py's, from the models:
 nothing of 2.1.0 is run), held byte for byte by the gate on the three targets; and the `serde` group's last four
 twins, so the bench record has 168 twins and 2 attributed of 170. Left for 3.0.0 (roadmap, "3.0.0 criteria"): the
@@ -973,6 +974,12 @@ docs (`docs/guides/migration-3.0.md`; README, the usage guide and the architectu
 class F (1) report in ADR 012, `VERSION` 3.0.0 and the release's CHANGELOG section. Outside this repository: agnosai's
 `agnosai_personality_score` filled against bhava, and the zugot recipe (`marketplace/bhava.cyml`), each the
 maintainer's to schedule. **Still open for the maintainer:** as at M10.
+
+**M11 part 2 is done (2026-12-11, uncommitted at this writing):** `docs/guides/migration-3.0.md`, and README.md,
+`docs/guides/usage.md` and `docs/architecture/overview.md` rewritten for the Cyrius library. Their Cyrius samples are
+held by the gate (`scripts/doc_samples.py`: three programs, built warning-free with the store bundle and run to exit
+0). Left for 3.0.0: the class F (1) report in ADR 012, `VERSION` 3.0.0, the release's CHANGELOG section and the
+roadmap's 3.0.0 criteria ticked against the gate.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a

@@ -7,8 +7,8 @@ here describes *how the world is*, not *what we chose* or *how to do something*.
 
 ## Items
 
-- [`overview.md`](overview.md) — module map, data flow, consumers, dependency stack. It describes the Rust crate
-  2.1.0 until M11 rewrites it for Cyrius.
+- [`overview.md`](overview.md) — module map, source layout, bundles, data flow, the reference and the gate,
+  dependencies, consumers.
 - [`math.md`](math.md) — the mathematical reference for every algorithm and formula. 3.0 keeps 2.1.0's math (port plan
   D15), so it holds for the port; its citations are the reference scenarios of the plan's §6.2.
 

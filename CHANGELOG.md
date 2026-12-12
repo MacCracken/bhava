@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Added
+- **docs: M11 part 2, the documentation for Cyrius** (2026-12-11) — `docs/guides/migration-3.0.md`, from 2.x to
+  3.0: depending on bhava, the features as bundles, the names (D4), the calling conventions (out-pointers, f32 results
+  as bits in an `i64`, text through builders, `Result` pairs), errors, ownership, time, JSON, the store and the `.db`
+  migration, the behavior ADR 009 changes, and what is not carried. README.md, `docs/guides/usage.md` and
+  `docs/architecture/overview.md` rewritten for the Cyrius library. `scripts/doc_samples.py` turns the README's quick
+  start and the two guides' samples into three programs, which the gate builds warning-free with the store bundle and
+  runs to exit 0 (the migration guide's import on the 2.x export fixture).
 - **port: M11 part 1, the example and the last bench twins** (2026-12-11) — `docs/examples/npc_personality.cyr`,
   2.1.0's `examples/npc_personality.rs` on the core bundle, and `docs/examples/npc_personality.expected`, what it
   prints, which gen.py writes from its models (the agnos preset's prompts, a stimulated mood, a sentence's sentiment).
@@ -903,6 +910,8 @@ The Rust → Cyrius port toward **3.0.0** (the f32 tier) and **3.1.0** (the f64 
   — for the Cyrius workflow.
 
 ### Fixed
+- **README**: it listed four presets 2.1.0 does not have (BlueShirtGuy, Friday, Oracle, Scout; 2.1.0's are AGNOS and
+  T.Ron) and twelve physiology functions (2.1.0 has eleven).
 - **fuzz**: the readers of M3 parts 2 to 6 (the trigger, the state and its causes, the history, the memory bank,
   contagion, damping, the adaptive baseline, the action tendency) ran only on an input the MoodVector reader had
   accepted: 14 of 50,000, and they accepted none, so the entries above that say the harness reads them overstated it.

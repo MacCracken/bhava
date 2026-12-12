@@ -4,97 +4,127 @@
 
 [![CI](https://github.com/MacCracken/bhava/actions/workflows/ci.yml/badge.svg)](https://github.com/MacCracken/bhava/actions/workflows/ci.yml)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
-[![crates.io](https://img.shields.io/crates/v/bhava.svg)](https://crates.io/crates/bhava)
-[![docs.rs](https://docs.rs/bhava/badge.svg)](https://docs.rs/bhava)
 
-Shared personality and emotional state system for AI agents, game NPCs, and any entity that needs expressive behavior. Extracted from SecureYeoman's soul/brain architecture.
+Shared personality and emotional state system for AI agents, game NPCs, and any entity that needs expressive
+behavior. Extracted from SecureYeoman's soul/brain architecture.
 
-> **Porting to Cyrius.** 2.1.0 is the final Rust release (crates.io, `bhava = "2"`). bhava is being ported to Cyrius
-> as **3.0.0** (the f32 tier) and **3.1.0** (the f64 tier) under the [port plan](docs/development/bhava-port-plan.md)
-> ([ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md)); progress is in
-> [state.md](docs/development/state.md). Until 3.0.0 the sections below describe the Rust crate, frozen in
-> `rust-old/` as the port's functional spec.
+**15-trait personalities, PAD mood vectors, cosine similarity, sentiment analysis, identity archetypes, relationship
+graphs, energy/circadian/flow systems, EQ, cultural display rules, ACT-R activation, preference learning, belief
+system, intuition engine, aesthetic attribution, zodiac manifestation, and bridges to seven sibling libraries** — in
+Cyrius, with no abort path, no allocation in the hot paths, and every result checked against the accurate value of
+its formula.
 
-**15-trait personalities, PAD mood vectors, cosine similarity, sentiment analysis, identity archetypes, relationship graphs, energy/circadian/flow systems, EQ, cultural display rules, ACT-R activation, preference learning, belief system, intuition engine, aesthetic attribution, psychology math bridge (bodh), sociology math bridge (sangha), physiology bridge (sharira), microbiology bridge (jivanu)** — zero `unsafe` (`forbid(unsafe_code)`), 3 core deps, 1487 tests.
+> **bhava 3 is the Cyrius port of the Rust crate 2.1.0.** It computes what 2.1.0 computes and reads and writes the
+> same JSON. Rust programs can stay on 2.1.0, the final Rust release (crates.io, `bhava = "2"`). To move from 2.x,
+> read the [migration guide](docs/guides/migration-3.0.md). 3.0.0 is the f32 tier, with 2.1.0's types; 3.1.0 adds the
+> f64 tier beside it. Progress is in [state.md](docs/development/state.md).
 
 ## Installation
 
+In your `cyrius.cyml`:
+
 ```toml
-[dependencies]
-bhava = "2"
+[deps.bhava]
+git = "https://github.com/MacCracken/bhava.git"
+tag = "3.0.0"
+modules = ["dist/bhava.cyr"]
 ```
 
-Default features: `traits`, `mood`, `archetype`, `sentiment`.
+The toolchain is Cyrius 6.7.18. The core bundle needs nothing outside the stdlib, and dead-code elimination drops
+whatever you never call.
 
-Optional: `presets`, `ai`, `sqlite`, `instinct`, `psychology`, `sociology`, `physiology`, `microbiology`, `atomic_time`, `neuroscience`, `tracing`.
+## Bundles
 
-MSRV: **1.100** (Rust edition 2024).
+The core bundle is 2.1.0 with `traits`, `mood`, `archetype`, `sentiment`, `presets` and `ai` on. Each optional part
+is a bundle of its own, listed after the core and after the sibling library it bridges to:
 
-## Features
+| Bundle | 2.1.0 feature | Adds | Needs |
+|--------|---------------|------|-------|
+| `dist/bhava.cyr` | the defaults, `presets`, `ai` | everything below this table's other rows | — |
+| `dist/bhava-store.cyr` | `sqlite` | `BhvPatraStore`, the agent store, and the 2.x `.db` import | patra 1.16.6 |
+| `dist/bhava-instinct.cyr` | `instinct` | creature behavior bridge (15 functions) | jantu 2.0.2 |
+| `dist/bhava-psychology.cyr` | `psychology` | psychology math bridge (14 functions) | bodh 2.0.2 |
+| `dist/bhava-sociology.cyr` | `sociology` | sociology math bridge (12 functions) | sangha 2.0.2 |
+| `dist/bhava-physiology.cyr` | `physiology` | body and biomechanics bridge (11 functions) | sharira 2.1.2 |
+| `dist/bhava-microbiology.cyr` | `microbiology` | microbial and immune bridge (10 functions) | jivanu 2.0.3 |
+| `dist/bhava-atomic_time.cyr` | `atomic_time` | simulation clock and time context bridge | tanmatra 2.1.0 |
+| `dist/bhava-neuroscience.cyr` | `neuroscience` | brain chemistry → mood, stress, energy | mastishk 2.0.2 |
+| `dist/bhava-full.cyr` | `full` | all of it, in order | all of the above |
 
-| Feature | Default | Description |
-|---------|---------|-------------|
-| `traits` | yes | 15-dimension personality spectrums with behavioral instructions |
-| `mood` | yes | PAD emotional state vectors with decay, triggers, history, baselines |
-| `archetype` | yes | Identity hierarchy (Soul/Spirit/Brain/Body/Heart) with templates and validation |
-| `sentiment` | yes | Keyword analysis with negation, intensity modifiers, sentence-level |
-| `presets` | no | AGNOS ecosystem personality templates (AGNOS, T.Ron) |
-| `ai` | no | Prompt composition, sentiment feedback, agent metadata |
-| `sqlite` | no | SQLite persistence via `SqliteStore` |
-| `instinct` | no | Jantu creature behavior bridge (15 functions) |
-| `psychology` | no | Bodh psychology math bridge (14 functions) |
-| `sociology` | no | Sangha sociology math bridge (12 functions) |
-| `physiology` | no | Sharira body/biomechanics bridge (12 functions) |
-| `microbiology` | no | Jivanu microbial/immune bridge (10 functions) |
-| `atomic_time` | no | Tanmatra atomic-time bridge (simulation clock, time context) |
-| `neuroscience` | no | Mastishk neurotransmitter bridge (brain chemistry → mood/stress/energy) |
-| `tracing` | no | Structured observability via `tracing::instrument` |
-| `full` | no | All features enabled |
+`tracing` is `-D BHV_TRACING` at build time: zero cost when off, level-gated by `BHAVA_LOG` when on.
 
 ## Quick Start
 
-```rust
-use bhava::traits::{PersonalityProfile, TraitKind, TraitLevel};
-use bhava::mood::{EmotionalState, Emotion};
-use bhava::archetype::{compose_identity_prompt, IdentityContent, IdentityLayer};
-use bhava::sentiment;
+```cyrius
+include "dist/bhava.cyr"
 
-// Create a personality
-let mut personality = PersonalityProfile::new("Guy");
-personality.set_trait(TraitKind::Warmth, TraitLevel::Highest);
-personality.set_trait(TraitKind::Humor, TraitLevel::High);
-let prompt = personality.compose_prompt();
+var hdr[3];
+var buf: u8[8192];
 
-// Track emotional state
-let mut state = EmotionalState::new();
-state.stimulate(Emotion::Joy, 0.8);
-state.stimulate(Emotion::Trust, 0.5);
+fn main(): i64 {
+    alloc_init();
+    var sb = bhv_sb_on(&hdr, &buf, 8192);
 
-// Analyze sentiment
-let result = sentiment::analyze("This is wonderful work!");
-assert!(result.is_positive());
+    # Create a personality and its prompt
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "Guy", 3);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_WARMTH, BHV_TRAIT_LEVEL_HIGHEST);
+    bhv_personality_profile_set_trait(&p, BHV_TRAIT_KIND_HUMOR, BHV_TRAIT_LEVEL_HIGH);
+    bhv_personality_profile_compose_prompt(sb, &p);
 
-// Compose identity prompt
-let mut identity = IdentityContent::default();
-identity.set(IdentityLayer::Soul, "You are an optimistic helper.");
-let full_prompt = compose_identity_prompt(&identity);
+    # Track emotional state
+    var state: BhvEmotionalState;
+    bhv_emotional_state_new(&state);
+    bhv_emotional_state_stimulate(&state, BHV_EMOTION_JOY, 0.8);
+    bhv_emotional_state_stimulate(&state, BHV_EMOTION_TRUST, 0.5);
+
+    # Analyze sentiment
+    var text = "This is wonderful work!";
+    var r: BhvSentimentResult;
+    bhv_analyze(&r, text, strlen(text));
+    var positive = bhv_sentiment_result_is_positive(&r);
+
+    # Compose an identity prompt
+    var identity: BhvIdentityContent;
+    bhv_identity_content_default(&identity);
+    var soul = "You are an optimistic helper.";
+    bhv_identity_content_set(&identity, BHV_IDENTITY_LAYER_SOUL, soul, strlen(soul));
+    bhv_compose_identity_prompt(sb, &identity);
+
+    print(load64(sb), bhv_sb_len(sb));
+    bhv_identity_content_drop(&identity);
+    bhv_sentiment_result_drop(&r);
+    bhv_emotional_state_drop(&state);
+    bhv_personality_profile_drop(&p);
+    return 1 - positive;
+}
+
+var rc = main();
+sys_exit_group(rc);
 ```
+
+Functions fill memory you own and take values by address. A function that returns an f32 returns its bits in an
+`i64`, which you bind with `var x: f32 = …`. Text goes in as a pointer and a length, and comes out through a string
+builder over your buffer. The [usage guide](docs/guides/usage.md) covers the patterns, and
+[`docs/examples/`](docs/examples/) holds whole programs: 2.1.0's NPC example, whose output the gate checks byte for
+byte, and an agent kept in the store.
 
 ## Modules
 
 | Module | Description |
 |--------|-------------|
-| `traits` | 15 personality dimensions, 4 groups, cosine similarity, blending, mutation, markdown serialization |
-| `mood` | 6D emotional vectors, decay, triggers, history, 12 named states, baseline derivation, tone guides |
+| `traits` | 15 personality dimensions, 4 groups, cosine similarity, blending, mutation, OCEAN, Markdown profiles |
+| `mood` | 6D emotional vectors, decay, triggers, history, 12 named states, baselines, contagion, damping, memory, tone guides |
 | `archetype` | "In Our Image" hierarchy, validation, 4 templates, crew composition, identity merging |
 | `sentiment` | Negation, intensity modifiers, configurable lexicons, sentence-level analysis |
 | `spirit` | Passions, inspirations, pains — the animating force |
 | `relationship` | Affinity, trust, interaction tracking, decay, allies/rivals |
-| `presets` | BlueShirtGuy, T.Ron, Friday, Oracle, Scout |
+| `presets` | AGNOS and T.Ron ecosystem personality templates |
 | `monitor` | Live streaming sentiment with mood feedback |
 | `ai` | System prompt composition, sentiment feedback loop, agent metadata |
-| `store` | `BhavaStore` trait for pluggable persistence backends |
-| `storage` | `SqliteStore` implementation |
+| `zodiac` | Natal charts: twelve signs and fourteen placements manifested across the other modules, with aspects |
+| `store` | `trait BhvStore` for pluggable persistence backends |
+| `patra_store` | `BhvPatraStore` on patra, and the import of a 2.x `.db` export (bundle `store`) |
 | `appraisal` | OCC appraisal model — goal-aware emotion generation |
 | `stress` | Allostatic load / burnout modeling (McEwen) |
 | `regulation` | Emotion regulation: suppress, reappraise, distract (Gross) |
@@ -110,58 +140,66 @@ let full_prompt = compose_identity_prompt(&identity);
 | `proximity` | Spatial proximity triggers for location-based mood effects |
 | `reasoning` | Personality-driven reasoning strategy selection |
 | `active_hours` | Time-of-day personality activation scheduling |
+| `environment` | Environmental reactivity: temperature, light, noise, weather |
 | `salience` | Somatic marker urgency/importance scoring (Damasio) |
 | `actr` | ACT-R frequency x recency memory activation with Hebbian boost |
 | `preference` | Adaptive preference learning from interaction outcomes |
 | `belief` | Belief system — memories crystallize into beliefs, beliefs form self-concept |
 | `intuition` | Subconscious pattern integration — gut feelings from converging subsystems |
 | `aesthetic` | Aesthetic attribution — repeated exposure crystallizes into beliefs and trait pressure |
-| `compat` | Jantu creature behavior bridge (15 functions, feature: `instinct`) |
-| `psychology` | Bodh psychology math bridge — affect, memory, cognition, psychometrics (14 functions, feature: `psychology`) |
-| `sociology` | Sangha sociology math bridge — contagion, networks, influence, coalitions (12 functions, feature: `sociology`) |
-| `physiology` | Sharira body bridge — fatigue, pain, balance, exertion, gait, morphology, heart rate (12 functions, feature: `physiology`) |
-| `microbiology` | Jivanu immune bridge — sickness behavior, immune drain, contagion avoidance, pharmacology (10 functions, feature: `microbiology`) |
+| `types`, `curves` | Normalized and balanced values, threshold classifiers, decay and logistic curves |
+| `compat` | Jantu creature behavior bridge (bundle `instinct`) |
+| `psychology` | Bodh bridge — affect, memory, cognition, psychometrics |
+| `sociology` | Sangha bridge — contagion, networks, influence, coalitions |
+| `physiology` | Sharira bridge — fatigue, pain, balance, exertion, gait, morphology, heart rate |
+| `microbiology` | Jivanu bridge — sickness behavior, immune drain, contagion avoidance, pharmacology |
+| `atomic_time` | Tanmatra bridge — simulation clock and time context |
+| `neuroscience` | Mastishk bridge — neurotransmitters to mood, stress, energy, flow, growth, salience |
+
+## Accuracy
+
+Every golden value is the formula of 2.1.0's source, in its operation order, evaluated with every operation and
+transcendental correctly rounded (MPFR), never any implementation's printed bits
+([ADR 008](docs/adr/008-cyrius-port-rust-spec-accuracy-reference.md)). Two implementations must agree on every row: a
+Python model written from the Rust text before each module, and the Cyrius port. The gate holds 338,582 rows, the
+ported Rust tests and the benchmarks on x86_64 Linux, x86_64 Windows and aarch64 Linux, with the same bits on each.
+Transcendentals are correctly rounded, so they give the same bits on every target.
 
 ## Dependency Stack
 
 ```
-┌─────────────────────────────────────────────────┐
-│               CONSUMERS                          │
-│  SecureYeoman / joshua / agnosai / hoosh         │
-└──────────────────────┬──────────────────────────┘
-                       │
-┌──────────────────────▼──────────────────────────────┐
-│                      BHAVA                            │
-│  37 modules: traits, mood, belief, intuition...      │
-├──────────────────────────────────────────────────────┤
-│                   BRIDGE LAYER                        │
-│  compat     psychology  sociology  physiology  micro  │
-│  (jantu)    (bodh)      (sangha)   (sharira)  (jivanu)│
-│  15 fn      14 fn       12 fn      12 fn      10 fn   │
-└──┬──────────┬──────────┬──────────┬──────────┬───────┘
-   │          │          │          │          │
-┌──▼───┐ ┌───▼────┐ ┌───▼────┐ ┌───▼────┐ ┌──▼─────┐
-│JANTU │ │ BODH   │ │SANGHA  │ │SHARIRA │ │JIVANU  │
-│animal│ │ psych  │ │ socio  │ │ body   │ │ micro  │
-└──────┘ └────────┘ └────────┘ └────────┘ └────────┘
+                 CONSUMERS: SecureYeoman / joshua / agnosai / hoosh
+                                      │
+┌─────────────────────────────────────▼───────────────────────────────────────┐
+│ BHAVA core (dist/bhava.cyr): traits, mood, archetype, sentiment, belief, …  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ optional bundles (dist/bhava-<feature>.cyr), each over its sibling:         │
+│   instinct → jantu       psychology → bodh      sociology → sangha          │
+│   physiology → sharira   microbiology → jivanu  atomic_time → tanmatra      │
+│   neuroscience → mastishk                       store → patra               │
+├─────────────────────────────────────────────────────────────────────────────┤
+│ Cyrius stdlib 6.7.18: bayan (JSON), sakshi + log, freelist, chrono, …       │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ## Consumers
 
-- **SecureYeoman** — agent personalities (T.Ron, Friday, etc.)
+- **SecureYeoman** — agent personalities (T.Ron, Friday, etc.); on 2.x until its own port
 - **joshua** — NPC emotional states and personality-driven behavior
 - **agnosai** — crew member personality differentiation and mood-driven temperature
 - **hoosh** — response sentiment analysis
 
 ## Documentation
 
+- [Migration from 2.x](docs/guides/migration-3.0.md) — names, bundles, calling conventions, the `.db` migration
+- [Usage Guide](docs/guides/usage.md) — patterns, philosophy, code examples
 - [Architecture Overview](docs/architecture/overview.md) — module map, data flows, design principles
 - [Mathematical Reference](docs/architecture/math.md) — all algorithms and formulas
-- [Usage Guide](docs/guides/usage.md) — patterns, philosophy, code examples
-- [Testing Guide (Rust 2.1.0)](rust-old/docs/guides/testing.md) — 1487 tests, testing patterns
+- [Examples](docs/examples/) — whole programs, built by the gate
+- [Benchmarks: Rust vs Cyrius](docs/benchmarks-rust-v-cyrius.md) — 2.1.0's record and each Cyrius twin
 - [Roadmap](docs/development/roadmap.md) — the port (3.0.0, 3.1.0), then 3.x
 - [Port Plan](docs/development/bhava-port-plan.md) — the Rust → Cyrius plan of record
-- [Benchmarks: Rust vs Cyrius](docs/benchmarks-rust-v-cyrius.md) — the 2.1.0 record and each Cyrius twin
+- [Port Parity](docs/development/port-parity.md) — the measured baselines and the toolchain probes
 - [Threat Model](docs/development/threat-model.md) — attack surface, mitigations, privilege model
 - [Dependency Watch](docs/development/dependency-watch.md) — dependency tracking and upgrade notes
 - [ADRs](docs/adr/) — architectural decision records
@@ -170,4 +208,4 @@ let full_prompt = compose_identity_prompt(&identity);
 
 ## License
 
-GPL-3.0
+GPL-3.0-only

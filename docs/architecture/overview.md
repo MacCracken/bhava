@@ -1,180 +1,207 @@
 # Architecture
 
+bhava 3 is a flat Cyrius library: source files in `src/`, folded by `cyrius distlib` into the bundles in `dist/` that
+consumers include. It is the port of the Rust crate 2.1.0, which stays in `rust-old/` as the functional spec until the
+port is done; this page describes the Cyrius library.
+
 ## Module Map
 
 ```
-bhava
-├── types         — Normalized01, Balanced11, ThresholdClassifier, evict_min                         [always]
-├── curves        — DecayCurve trait, ExponentialDecay, LogisticCurve                                [always]
-├── traits        — PersonalityProfile, TraitKind (15), TraitLevel (5), 4 groups, cosine similarity  [feature: traits]
-├── zodiac        — ZodiacSign (12), Element, Modality, Planet (14), NatalChart, aspects             [feature: traits]
-├── mood          — MoodVector (6D), EmotionalState, decay, triggers, history, baseline derivation   [feature: mood]
-├── archetype     — IdentityLayer (5), IdentityContent, templates, validation, crew composition      [feature: archetype]
-├── sentiment     — SentimentResult, negation, intensity modifiers, sentence-level analysis           [feature: sentiment]
-├── presets       — AGNOS + T.Ron ecosystem personality templates                                    [feature: presets]
-├── spirit        — Spirit (passions, inspirations, pains) with prompt composition                    [feature: archetype]
-├── relationship  — RelationshipGraph, affinity, trust, interaction tracking, decay                   [feature: mood]
-├── appraisal     — OCC appraisal model, 12 emotions, goal-aware generation                          [feature: mood]
-├── stress        — Allostatic load / burnout (McEwen), regulation effectiveness gating              [feature: mood]
-├── regulation    — Suppress/reappraise/distract, felt vs expressed mood split                       [feature: mood]
-├── growth        — Experience-driven personality evolution via trait pressure                        [feature: mood+traits]
-├── monitor       — SentimentMonitor for streaming text with mood feedback                           [feature: sentiment]
-├── rhythm        — Ultradian (BRAC), seasonal (SAD), biorhythm (NPC individuation)                  [feature: mood]
-├── energy        — Banister fitness-fatigue, depletable resource, performance sigmoid               [feature: mood]
-├── circadian     — Dual-cosine 24h alertness, chronotype, post-lunch dip                            [feature: mood]
-├── flow          — Csikszentmihalyi flow state machine with hysteresis                              [feature: mood]
-├── eq            — Mayer-Salovey EQ (perception, facilitation, understanding, management)           [feature: mood]
-├── display_rules — Matsumoto cultural display rules (amplify, mask, neutralize, qualify)             [feature: mood]
-├── microexpr     — Ekman micro-expression detection during suppression                              [feature: mood]
-├── affective     — Affective metrics: complexity, granularity, inertia, variability                 [feature: mood]
-├── salience      — Damasio somatic marker urgency/importance scoring                                [feature: mood]
-├── actr          — ACT-R activation math with Hebbian associative links                             [feature: mood]
-├── proximity     — Location-based mood triggers with falloff functions                              [feature: mood]
-├── reasoning     — Personality-driven reasoning strategy selection (5 strategies)                    [feature: mood+traits]
-├── preference    — Adaptive preference learning via EMA with personality bias                       [feature: mood]
-├── active_hours  — Time-of-day activation scheduling with timezone support                          [feature: mood]
-├── ai            — System prompt composition, sentiment feedback, agent metadata                     [feature: ai]
-├── compat        — Jantu creature behavior integration (15 bridge functions)                        [feature: instinct]
-├── psychology    — Bodh psychology math integration (14 bridge functions)                           [feature: psychology]
-├── sociology     — Sangha sociology math integration (12 bridge functions)                          [feature: sociology]
-├── physiology   — Sharira body/biomechanics integration (12 bridge functions)                      [feature: physiology]
-├── microbiology — Jivanu microbial/immune system integration (10 bridge functions)                 [feature: microbiology]
-├── environment  — Environmental reactivity (temperature, light, noise, weather)                    [feature: mood]
-├── atomic_time  — Tanmatra simulation clock bridge                                                [feature: atomic_time]
-├── neuroscience — Mastishk brain chemistry bridge                                                 [feature: neuroscience]
-├── store         — BhavaStore trait for pluggable persistence backends                              [all core features]
-├── storage       — SqliteStore implementation of BhavaStore                                         [feature: sqlite]
-└── error         — BhavaError (9 variants, #[non_exhaustive])                                      [always]
+dist/bhava.cyr — the core bundle ([lib])
+├── foundation (shared by both tiers, precision-free or hand-written in pairs)
+│   ├── constants      — generated float constants (bit patterns) and their f64 twins
+│   ├── crmath, crf32  — correctly rounded transcendentals at binary64 (vendored) and binary32
+│   ├── mathx          — Rust's float semantics: min, max, clamp, clamp_or, casts, rem_euclid, narrow and widen
+│   ├── fmtf           — shortest round-trip float text (serde_json's), vendored
+│   ├── ucd, text      — generated Unicode tables; lowercasing, UTF-8, string builders
+│   ├── time           — BhvTime {secs, nanos}, chrono 0.4.45's RFC 3339 text
+│   ├── error          — BHV_ERR_* codes, BhvError and its Display text
+│   ├── logging        — sakshi spans and events under -D BHV_TRACING
+│   ├── owned          — freelist-owned arrays, name arenas, the stable sort
+│   └── json           — the JSON layer over bayan: whole-document checks, number reading
+├── types         — Normalized01, Balanced11, ThresholdClassifier, evict_min
+├── curves        — ExponentialDecay, LogisticCurve
+├── traits        — PersonalityProfile, TraitKind (15), TraitLevel (5), 4 groups, cosine similarity, OCEAN, Markdown
+├── zodiac        — ZodiacSign (12), Element, Modality, Planet (14), NatalChart, aspects, manifestation
+├── mood          — MoodVector (6D), EmotionalState, decay, triggers, history, baselines, contagion, damping, memory
+├── archetype     — IdentityLayer (5), IdentityContent, templates, validation, crew composition
+├── sentiment     — SentimentResult, negation, intensity modifiers, sentence-level analysis
+├── presets       — AGNOS and T.Ron personality templates
+├── spirit        — Spirit (passions, inspirations, pains) with prompt composition
+├── relationship  — RelationshipGraph, affinity, trust, interaction tracking, decay
+├── appraisal     — OCC appraisal model, goal-aware emotion generation
+├── stress        — allostatic load / burnout (McEwen), regulation effectiveness gating
+├── regulation    — suppress / reappraise / distract, felt vs expressed mood
+├── growth        — experience-driven personality evolution via trait pressure
+├── monitor       — SentimentMonitor for streaming text with mood feedback
+├── rhythm        — ultradian (BRAC), seasonal (SAD), biorhythm
+├── energy        — Banister fitness-fatigue, depletable resource, performance sigmoid
+├── circadian     — dual-cosine 24 h alertness, chronotype, post-lunch dip
+├── flow          — Csikszentmihalyi flow state machine with hysteresis
+├── eq            — Mayer-Salovey EQ (perception, facilitation, understanding, management)
+├── display_rules — Matsumoto cultural display rules (amplify, mask, neutralize, qualify)
+├── microexpr     — Ekman micro-expression detection during suppression
+├── affective     — complexity, granularity, inertia, variability
+├── salience      — Damasio somatic marker urgency / importance
+├── actr          — ACT-R activation with Hebbian associative links
+├── proximity     — location-based mood triggers with falloff
+├── reasoning     — personality-driven reasoning strategy selection
+├── preference    — adaptive preference learning via EMA with personality bias
+├── active_hours  — time-of-day activation scheduling with time zones
+├── environment   — temperature, light, noise, weather
+├── belief        — memories crystallize into beliefs, beliefs form a self-concept
+├── intuition     — gut feelings from converging subsystems
+├── aesthetic     — repeated exposure crystallizes into beliefs and trait pressure
+├── ai            — system prompt composition, sentiment feedback, agent metadata
+├── store         — trait BhvStore: the 14 members any backend implements
+└── layout        — generated field-address helpers (_bhv_<type>_<field>_at)
+
+dist/bhava-<feature>.cyr — one bundle per optional part, after the core and its sibling's bundle
+├── store         — BhvPatraStore on patra 1.16.6, and the 2.x export import
+├── instinct      — compat: jantu creature behavior (15 functions)
+├── psychology    — bodh: affect, memory, cognition, psychometrics (14)
+├── sociology     — sangha: contagion, networks, influence, coalitions (12)
+├── physiology    — sharira: fatigue, pain, balance, exertion, gait, morphology, heart rate (11)
+├── microbiology  — jivanu: sickness behavior, immune drain, pharmacology (10)
+├── atomic_time   — tanmatra: simulation clock and time context
+└── neuroscience  — mastishk: brain chemistry → mood, stress, energy, flow, growth, regulation, salience
+
+dist/bhava-full.cyr — everything above, in order
 ```
 
-## Feature Flags
+## Source layout
 
-| Feature | Default | Dependencies | Description |
-|---------|---------|--------------|-------------|
-| `traits` | yes | — | 15-dimension personality spectrums with behavioral instructions |
-| `mood` | yes | — | Emotional state vectors with decay, triggers, history, baselines |
-| `archetype` | yes | — | Identity hierarchy, templates, validation, spirit, crew composition |
-| `sentiment` | yes | mood | Sentiment analysis with negation, intensity, configurable lexicons |
-| `presets` | no | traits, archetype | Built-in personality templates (AGNOS, T.Ron) |
-| `instinct` | no | mood, traits, jantu | Jantu creature behavior bridge (15 functions) |
-| `psychology` | no | mood, traits, bodh | Bodh psychology math bridge (14 functions) |
-| `sociology` | no | mood, sangha | Sangha sociology math bridge (12 functions) |
-| `physiology` | no | mood, sharira | Sharira body/biomechanics bridge (12 functions) |
-| `microbiology` | no | mood, jivanu | Jivanu microbial/immune bridge (10 functions) |
-| `atomic_time` | no | mood, tanmatra | Tanmatra atomic-time bridge (simulation clock, time context) |
-| `neuroscience` | no | mood, mastishk | Mastishk neurotransmitter bridge (brain chemistry → mood/stress/energy) |
-| `ai` | no | traits, mood, archetype, sentiment, reqwest (no default features) | Prompt composition, sentiment feedback, metadata |
-| `sqlite` | no | traits, mood, archetype, sentiment, rusqlite, serde_json | SQLite persistence |
-| `tracing` | no | tracing | Structured spans via `tracing::instrument` |
-| `full` | — | all of the above | Enable everything |
+Each module is up to three files, and the split is what keeps two precisions maintainable (ADR 012):
+
+| File | Holds | Written by |
+|---|---|---|
+| `src/<module>.cyr` | the f32 tier: `bhv_*` functions and `Bhv*` structs | hand |
+| `src/<module>_shared.cyr` | what has no precision: enums, their codecs, integer constants | hand |
+| `src/<module>_data.cyr` | static tables: descriptions, lexicons, templates, zodiac text | `scripts/oracle/gen.py` |
+| `src/f64/<module>.cyr` | the f64 tier, `bhv64_*` (3.1.0) | `scripts/gen_f64.py`, from the f32 file |
+
+No `src/` file includes another: the bundle sections of `cyrius.cyml` list them in dependency order. Everything
+generated is regenerated, never edited: constants, data tables, the field-address helpers, the f64 tier.
+
+## Bundles
+
+| Section | Bundle | Needs |
+|---|---|---|
+| `[lib]` | `dist/bhava.cyr` | the stdlib leaves in `dist/bhava.deps` |
+| `[lib.store]` | `dist/bhava-store.cyr` | patra 1.16.6 |
+| `[lib.instinct]` … `[lib.neuroscience]` | `dist/bhava-<feature>.cyr` | the sibling of that feature |
+| `[lib.full]` | `dist/bhava-full.cyr` | all of them |
+
+Each optional dependency is declared under its 2.1.0 feature name (`psychology = ["bodh"]`), and `tracing` is
+`-D BHV_TRACING`, compiled out by default.
 
 ## Design Principles
 
-- **Deterministic output**: Prompt composition iterates traits in fixed `TraitKind::ALL` order via `[TraitLevel; 15]` array
-- **Cosine similarity**: Compatibility scoring measures behavioral pattern direction, not magnitude
-- **`#[must_use]`**: Pure functions annotated to prevent accidental value drops
-- **Zero network I/O**: All modules are pure computation. The `ai` feature only exposes `reqwest::Error` through `BhavaError::Network`; bhava itself opens no connections
-- **Clamped values**: Mood dimensions are always clamped to [-1.0, 1.0]; decay factors to [0.0, 1.0]
-- **Minimal allocations**: Prompt builders use `write!`/`writeln!` directly into Strings; static slices where possible
-- **Serde everywhere**: All public types are serializable for persistence and network transport
-- **Non-exhaustive enums**: `BhavaError`, `TraitKind`, `Emotion`, `IdentityLayer` are `#[non_exhaustive]` for forward compatibility
+- **Accuracy is the reference** (ADR 008): every result is checked against its formula evaluated with every
+  operation correctly rounded, at the precision it runs in. Transcendentals are correctly rounded, so every target
+  gives the same bits.
+- **Transcribed, not rewritten**: stateful and order-sensitive code keeps 2.1.0's operation order, caps and
+  tolerances: decay, the damping sub-steps and their 1,024 cap, the 64-cause cap, eviction, float sums' order and
+  their −0.0 seed, every stable sort's comparator.
+- **Rust's NaN semantics**: `min`, `max` and `clamp` follow Rust's, with one answer fixed where Rust leaves the sign
+  of a zero open (ADR 007, ADR 009 rows 32, 33).
+- **Deterministic output**: traits in `TraitKind` order through a fixed array; no hashmap is ever iterated; every
+  sort is stable.
+- **No abort path**: library code never exits the process; a failed allocation is `BHV_ERR_OUT_OF_MEMORY`.
+- **No allocation in the hot paths**: stimulate, decay, classify, blend and the damping steps allocate nothing;
+  text writers fill the caller's buffer and never grow it.
+- **Byte-compatible text**: every prompt, Display text, Markdown profile and JSON document is 2.1.0's, byte for byte.
+- **Append-only enums**: members are integers that are never renumbered, and every switch keeps an `_ =>` arm.
+- **No network I/O**: bhava opens no connections; only `BhvPatraStore` touches a file.
 
 ## Data Flow
 
 ### Personality → Prompt
 
 ```
-TraitKind × TraitLevel → trait_behavior() → behavioral instruction text
-PersonalityProfile.compose_prompt() → iterates ALL traits in order → "## Personality\n- instruction\n..."
+kind × level → bhv_trait_behavior() → behavioral instruction text
+bhv_personality_profile_compose_prompt(sb, &p) → every trait in order → "## Personality\n- instruction\n..."
 ```
 
 ### Emotion Lifecycle
 
 ```
-EmotionalState::new() → neutral baseline
-  → stimulate(Emotion, intensity) → nudge mood vector (clamped)
-  → apply_decay(now) → exponential decay toward baseline over time
-  → deviation() → distance from baseline (Euclidean)
+bhv_emotional_state_new(&s) → neutral baseline
+  → bhv_emotional_state_stimulate(&s, emotion, intensity) → nudge the mood vector (clamped)
+  → bhv_emotional_state_apply_decay(&s, &now)            → exponential decay toward the baseline
+  → bhv_emotional_state_deviation(&s)                    → distance from the baseline
 ```
 
 ### Identity Composition
 
 ```
-compose_preamble() → cosmological "In Our Image" text + 5 layer descriptions
-compose_identity_prompt(IdentityContent) → preamble + populated layer sections (### Soul, ### Spirit, ...)
+bhv_compose_preamble(sb) → the "In Our Image" text and the five layers' descriptions
+bhv_compose_identity_prompt(sb, &content) → preamble + each populated layer (### Soul, ### Spirit, ...)
 ```
 
 ### Sentiment Analysis
 
 ```
-text → lowercase → single-pass whitespace iteration
-  → check negation (not, never, hardly...) → flip next word
-  → check intensity modifier (very, extremely, slightly...) → scale next word
+text (bytes, read as String::from_utf8_lossy reads them) → lowercase (Unicode's full mapping) → words
+  → negation (not, never, hardly...) → flip the next word
+  → intensity modifier (very, extremely, slightly...) → scale the next word
   → match against 5 lexicons (positive, negative, trust, curiosity, frustration)
-  → compute valence (pos_score - neg_score) / word_count, clamped [-1.0, 1.0]
-  → SentimentResult { valence, confidence, emotions, matched_keywords }
+  → valence (pos_score - neg_score) / word_count, clamped [-1.0, 1.0]
+  → BhvSentimentResult { valence, confidence, emotions, matched keywords }
 ```
 
 ### Trait-to-Mood Baseline
 
 ```
-PersonalityProfile (15 traits)
-  → per-trait valence/arousal modifiers (TRAIT_VALUE_MODIFIERS table)
+BhvPersonalityProfile (15 traits)
+  → per-trait valence / arousal modifiers (a generated table)
   → average across all traits
-  → apply compound effects (7 emergent combos: playful, nurturing, mentoring, ...)
-  → MoodVector { joy: valence, arousal: arousal }
+  → compound effects (7 emergent combinations: playful, nurturing, mentoring, ...)
+  → BhvMoodVector { joy: valence, arousal: arousal }
 ```
 
-### AI Integration (full pipeline)
+### AI Integration
 
 ```
-compose_system_prompt(profile, identity, mood, spirit)
-  → compose_identity_prompt()     — archetype preamble + layer content
-  → profile.compose_prompt()      — trait behavioral instructions
-  → compose_mood_prompt()         — current mood state + tone guide
-  → spirit text                   — passions, inspirations, pains
-  → single String for InferenceRequest.system
+bhv_compose_system_prompt(sb, &profile, &identity, &state, spirit, n)
+  → bhv_compose_identity_prompt()                 — archetype preamble + layer content
+  → bhv_personality_profile_compose_prompt()      — trait behavioral instructions
+  → bhv_compose_mood_prompt()                     — current mood state + tone guide
+  → the spirit text                               — passions, inspirations, pains
+  → one text for an inference request's system prompt
 
-Response → apply_sentiment_feedback(text, state, scale)
-  → sentiment::analyze()          — valence + emotions
-  → stimulate emotional state     — scaled feedback into mood vector
+reply → bhv_apply_sentiment_feedback(&result, text, n, &state, scale)
+  → bhv_analyze()                                 — valence + emotions
+  → stimulate the emotional state                 — scaled feedback into the mood vector
 ```
 
 ### Live Sentiment Monitoring
 
 ```
-SentimentMonitor::new(scale)
-  → feed(chunk)                     — buffer text, analyze at sentence boundaries
-  → feed_and_apply(chunk, state)    — feed + apply results to EmotionalState
-  → flush()                         — analyze remaining buffered text
-  → summary()                       — positive/negative/neutral counts + average valence
+bhv_sentiment_monitor_new(&m, scale)
+  → bhv_sentiment_monitor_feed(&m, chunk, n)               — keep bytes, analyze at sentence ends
+  → bhv_sentiment_monitor_feed_and_apply(&m, chunk, n, &s) — feed, then apply the results to the state
+  → bhv_sentiment_monitor_flush(&m)                        — analyze what is left
+  → bhv_sentiment_monitor_summary(&out, &m)                — positive / negative / neutral counts, mean valence
 ```
 
 ### Zodiac Manifestation
 
 ```
-NatalChart::new()
-  → .sun(sign)         → sign_profile() → PersonalityProfile
-  → .moon(sign)        → derive_mood_baseline() + moon_mood_modifier() → MoodVector
-  → .rising(sign)      → rising_display_context() → CulturalContext
-  → .mercury(sign)     → mercury_reasoning_strategy() → ReasoningStrategy
-  → .venus(sign)       → venus_spirit() → Spirit
-  → .mars(sign)        → mars_energy_modifier() → EnergyState
-  → .jupiter(sign)     → jupiter_growth_modifier() → GrowthLedger
-  → .saturn(sign)      → saturn_stress_modifier() → StressState
-  → .neptune(sign)     → neptune_eq_modifier() → EqProfile
-  → .uranus(sign)      → uranus_flow_modifier() → FlowState
-  → .north_node(sign)  → north_node_preference_modifier() → PreferenceBias
-  → .south_node(sign)  → south_node_actr_params() → (decay, recency_half_life)
-  → detect_aspects()   → Vec<Aspect> (cross-module dynamics)
-  → apply_aspects()    → modifies energy/stress/mood/growth/flow based on aspect pairs
-  → ManifestedProfile  — complete entity configuration (~923 ns for 13-planet chart)
+bhv_natal_chart_new(&chart), then bhv_natal_chart_sun / _moon / _rising / ... (&chart, sign)
+bhv_natal_chart_manifest(&out, &chart) → BhvManifestedProfile, one placement shaping each module:
+  sun → personality profile          moon → mood baseline           rising → cultural display context
+  mercury → reasoning strategy       venus → spirit                 mars → energy
+  jupiter → growth                   saturn → stress                neptune → EQ
+  uranus → flow                      north node → preference bias   south node → ACT-R parameters
+  → bhv_detect_aspects(&chart, out, cap) → aspects between placements
+  → bhv_apply_aspects()  → energy, stress, mood, growth and flow adjusted by each aspect pair
 ```
 
 ### Persistence
 
 ```
-BhavaStore (trait)
+trait BhvStore (core bundle), every member a BHV_ERR_* code, results through out-pointers
   ├── save_profile / load_profile / delete_profile / list_profile_ids
   ├── save_emotional_state / load_emotional_state
   ├── save_mood_history / load_mood_history
@@ -182,84 +209,86 @@ BhavaStore (trait)
   ├── save_relationships / load_relationships
   └── save_spirit / load_spirit
 
-SqliteStore implements BhavaStore (feature: sqlite)
-Custom backends: implement BhavaStore for Postgres, Redis, etc.
+BhvPatraStore implements BhvStore (bundle `store`), and imports a 2.x SQLite export
+Custom backends: implement BhvStore, and call any of them through `dyn BhvStore`
 ```
 
-### Bridge Modules (psychology / sociology)
+A load answers found, not found or an error, separately. Documents are stored as their JSON text, so a 2.x
+document and a 3.0 one are the same bytes.
+
+### Bridges
+
+Each bridge converts between bhava's types and its sibling's, and calls the sibling for the math.
 
 ```
 Psychology (bodh):
-  MoodVector → affect_from_mood() → bodh::Affect (2D circumplex)
-  bodh::Affect → classify_emotion() → BasicEmotion (Ekman)
-  bhava::Appraisal → appraisal_to_scherer() → SchererDims → bodh::appraise() → Affect
-  bhava::RegulationStrategy → regulation_effectiveness() → f64 (Gross coefficient)
-  presentation ages → base_level_activation() → f64 (ACT-R B_i)
-  arousal + optimal → yerkes_dodson_performance() → f64 (inverted-U)
-  mood + memory valence → mood_congruent_bias() → biased retrieval probability
-  consensus/distinctiveness/consistency → attribution_type() → External/Internal/Circumstantial
+  mood → bhv_affect_from_mood() → bodh affect (2D circumplex) → bhv_classify_mood() → basic emotion (Ekman)
+  appraisal → bhv_appraisal_to_scherer() → Scherer dimensions → bhv_affect_from_appraisal()
+  regulation strategy → bhv_regulation_effectiveness() (Gross coefficient)
+  presentation ages → bhv_base_level_activation() (ACT-R B_i) → bhv_retrieval_probability()
+  arousal + optimum → bhv_yerkes_dodson_performance() (inverted U)
+  mood + memory valence → bhv_mood_congruent_bias()
+  consensus / distinctiveness / consistency → bhv_attribution_type()
+  item matrix → bhv_trait_reliability() (Cronbach's alpha)
 
 Sociology (sangha):
-  agent valences + network → hatfield_mood_delta() → updated valences (Hatfield mimicry)
-  agent moods + network → mood_propagation() → diffused moods (linear + decay)
-  network adjacency → contagion_threshold() → critical β (eigenvalue)
-  network edges + node → clustering_coefficient() → cliquishness (0–1)
-  connection count → dunbar_layer() → intimacy circle (0–4)
-  conviction + pressure + size → conformity_pressure() → bool (Asch)
-  group_size + effort → social_loafing() → reduced effort (Ringelmann)
-  cohesion + insulation + bias → groupthink_risk() → risk score (Janis)
-  estimates + method → wisdom_of_crowds() → aggregate (Surowiecki)
-  coalition values → shapley_values() → fair allocation per player
-```
+  valences + network → bhv_hatfield_mood_delta() (Hatfield mimicry), bhv_emotional_convergence()
+  moods + network → bhv_mood_propagation() → diffused moods
+  network → bhv_contagion_threshold() (critical β), bhv_clustering_coefficient()
+  connection count → bhv_dunbar_layer() (intimacy circle 0–4)
+  conviction + pressure + size → bhv_conformity_pressure() (Asch), bhv_social_proof_weight()
+  group size + effort → bhv_social_loafing() (Ringelmann); cohesion → bhv_groupthink_risk() (Janis)
+  estimates + BHV_AGGREGATION_* → bhv_wisdom_of_crowds(); coalition values → bhv_shapley_values()
 
 Physiology (sharira):
-  fatigue capacity → mood_from_fatigue() → MoodVector (irritability, despondency)
-  fatigue capacity → energy_drain_from_fatigue() → drain multiplier (1–5×)
-  joint violation → stress_from_violation() → stress input (sigmoid)
-  joint violation → pain_intensity() → pain level (logarithmic saturation)
-  stability margin → anxiety_from_balance() → MoodVector (confidence / panic)
-  muscle activation → exertion_from_activation() → energy exertion (quadratic)
-  body mass → metabolic_load() → BMR watts (Kleiber's law)
-  mass factor → confidence_from_morphology() → dominance bias
-  gait speed → arousal_from_gait() → arousal (sigmoid)
-  gait type → gait_emotional_valence() → valence association
-  resting HR → arousal_from_heart_rate() → baseline arousal (log scale)
+  fatigue → bhv_mood_from_fatigue(), bhv_energy_drain_from_fatigue()
+  joint violation → bhv_stress_from_violation(), bhv_pain_intensity()
+  stability margin → bhv_anxiety_from_balance(); activation → bhv_exertion_from_activation()
+  mass → bhv_metabolic_load() (Kleiber), bhv_confidence_from_morphology()
+  gait → bhv_arousal_from_gait(), bhv_gait_emotional_valence(); resting HR → bhv_arousal_from_heart_rate()
 
 Microbiology (jivanu):
-  infected fraction → sickness_mood() → MoodVector (cytokine sickness behavior)
-  exposed + infected → sickness_severity() → severity (0–1)
-  recovered fraction → recovery_mood_boost() → MoodVector (relief/vitality)
-  infected fraction → immune_energy_drain() → drain multiplier (1–3×)
-  beta + gamma → contagion_avoidance() → social withdrawal (sigmoid on R0)
-  coverage + R0 → herd_safety() → trust modifier (herd immunity ratio)
-  growth rate → metabolic_efficiency() → energy availability (0.5–1.0)
-  temperature → temperature_stress() → thermal discomfort (cardinal model)
-  concentration + EC50 → drug_cognitive_effect() → cognitive modifier (Emax)
-  concentration / EC50 → drug_sedation() → drowsiness (sigmoid)
+  infected fraction → bhv_sickness_mood(), bhv_immune_energy_drain(); exposed + infected → bhv_sickness_severity()
+  recovered fraction → bhv_recovery_mood_boost(); β + γ → bhv_contagion_avoidance(); coverage → bhv_herd_safety()
+  growth rate → bhv_metabolic_efficiency(); temperature → bhv_temperature_stress()
+  concentration + EC50 → bhv_drug_cognitive_effect(), bhv_drug_sedation()
+
+Instinct (jantu), atomic time (tanmatra), neuroscience (mastishk): the same shape: creature state → mood, stress,
+trust and trait seeds; simulation clock → elapsed time, rates and the hour of day; brain chemistry → mood, stress,
+energy, flow, growth, regulation and salience, with bhv_brain_adjusted() applying them to base states.
 ```
+
+## The reference and the gate
+
+The correctness record lives beside the library, never inside it:
+
+- `scripts/oracle/gen.py` models every module in Python, written from the Rust text before the Cyrius module, and
+  evaluates each golden row with MPFR. Its rows (`tests/golden/`, regenerated, their digests committed) are what the
+  parity harness holds the Cyrius build to, each within the tolerance class the port plan (§6) assigns.
+- The facts the tools read from `rust-old/` are recorded in `scripts/oracle/spec_facts.txt`, so the tooling runs
+  without the spec.
+- `bash scripts/gates.sh` builds, tests, benchmarks, fuzzes and checks every row on x86_64 Linux, x86_64 Windows and
+  aarch64 Linux, and requires each target's results to equal the others'.
 
 ## Dependencies
 
-| Crate | Purpose |
-|-------|---------|
-| `serde` | Serialization for all public types |
-| `thiserror` | Error derive macros |
-| `chrono` | Timestamp tracking for mood decay |
-| `jantu` | Creature behavior substrate (instinct feature only) |
-| `bodh` | Psychology math — affect, memory, cognition, psychometrics (psychology feature only) |
-| `sangha` | Sociology math — contagion, networks, influence, coalitions (sociology feature only) |
-| `sharira` | Body/biomechanics — fatigue, muscles, gait, balance, allometry (physiology feature only) |
-| `jivanu` | Microbiology — SIR/SEIR, metabolism, pharmacokinetics, immune (microbiology feature only) |
-| `tanmatra` | Atomic time / simulation clock (atomic_time feature only) |
-| `mastishk` | Neurotransmitter dynamics (neuroscience feature only) |
-| `tracing` | Structured logging spans (tracing feature only) |
-| `reqwest` | Error type for `BhavaError::Network` only, no default features (ai feature only) |
-| `serde_json` | JSON handling (sqlite feature) |
-| `rusqlite` | SQLite database (sqlite feature only) |
+| Library | Version | Purpose |
+|---|---|---|
+| Cyrius stdlib | 6.7.18 | bayan (JSON), sakshi + log (tracing), freelist and atomic (owned data), chrono (the clock), result, string, fmt, io |
+| patra | 1.16.6 | the store (bundle `store`) |
+| jantu | 2.0.2 | creature behavior (bundle `instinct`) |
+| bodh | 2.0.2 | psychology math (bundle `psychology`) |
+| sangha | 2.0.2 | sociology math (bundle `sociology`) |
+| sharira | 2.1.2 | body and biomechanics (bundle `physiology`) |
+| jivanu | 2.0.3 | microbiology (bundle `microbiology`) |
+| tanmatra | 2.1.0 | atomic time and simulation clocks (bundle `atomic_time`) |
+| mastishk | 2.0.2 | neurotransmitter dynamics (bundle `neuroscience`) |
+
+The tooling needs Python's standard library and MPFR (through ctypes); no Rust runs anywhere.
 
 ## Consumers
 
-- **SecureYeoman** — agent personalities (T.Ron, Friday, etc.)
+- **SecureYeoman** — agent personalities (T.Ron, Friday, etc.); on 2.x until its own port
 - **joshua** — NPC emotional states and personality-driven behavior
 - **agnosai** — crew member personality differentiation and mood-driven temperature
 - **hoosh** — response sentiment analysis
