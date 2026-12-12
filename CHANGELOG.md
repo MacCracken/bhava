@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Added
+- **port: M10 part 7b, class F (3)** (2026-12-11) — `scripts/oracle/f3_neuroscience.py` measures what mastishk's move
+  from binary32 (1.3.0, which 2.1.0 built) to binary64 (2.0.2) does to the neuroscience bridge (ADR 009 row 24). Over
+  20,026 states, 11 of the effect's 28 fields can differ, and bhava's 14 outputs differ in 27,091 of 280,364 by at most
+  1.19e-07, with no output clamped by one release and not the other. Its binary64 model agrees with mastishk 2.0.2's
+  own 252 rows of the methods it transcribes. The gate holds the report to its record
+  (`scripts/oracle/f3_neuroscience.expected`); the values are measured, never gated (`port-parity.md` §14.15).
 - **port: M10 part 7, the neuroscience bridge** (2026-12-11) — `src/neuroscience.cyr`, the bundle
   `[lib.neuroscience]` (`dist/bhava-neuroscience.cyr`, feature `neuroscience`): 2.1.0's eight functions from mastishk
   2.0.2's `MskBrainMoodEffect` to bhava's mood, stress, energy, flow, growth, regulation and salience,

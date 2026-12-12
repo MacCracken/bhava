@@ -1,0 +1,59 @@
+f3_neuroscience: 20,026 states (seed 0xf3, 20,000 drawn, 26 at the edges); mastishk 1.3.0's binary32 path against 2.0.2's binary64, both read by bhava's f32 tier
+
+## The effect's fields (binary64 as mastishk gives them)
+
+| Field | States that differ | Largest difference |
+|---|---:|---:|
+| `mood_offset` | 0 | — |
+| `reward_sensitivity` | 0 | — |
+| `arousal` | 0 | — |
+| `anxiety` | 10,031 | 3.97e-08 |
+| `focus` | 0 | — |
+| `pain_dampening` | 0 | — |
+| `stress_multiplier` | 0 | — |
+| `burnout` | 0 | — |
+| `energy_penalty` | 0 | — |
+| `recovery_rate` | 8,049 | 2.38e-08 |
+| `drowsiness` | 0 | — |
+| `rumination_stress` | 0 | — |
+| `regulation_boost` | 0 | — |
+| `growth_plasticity` | 0 | — |
+| `executive_control` | 20,026 | 5.88e-08 |
+| `working_memory` | 3,077 | 4.77e-07 |
+| `fear_level` | 20,025 | 6.86e-08 |
+| `emotional_salience` | 20,024 | 2.98e-08 |
+| `learning_rate` | 20,026 | 7.68e-08 |
+| `action_drive` | 3,100 | 2.98e-08 |
+| `habit_level` | 0 | — |
+| `motor_quality` | 20,025 | 5.88e-08 |
+| `sickness_behavior` | 0 | — |
+| `sympathetic` | 0 | — |
+| `parasympathetic` | 0 | — |
+| `hrv` | 0 | — |
+| `interoceptive_anxiety` | 8,339 | 2.98e-08 |
+| `seasonal_modifier` | 18,061 | 9.54e-08 |
+
+## bhava's outputs (binary32, bhava's f32 tier)
+
+| Output | States that differ | Largest difference (ulps) | Largest difference |
+|---|---:|---:|---:|
+| joy | 6,058 | 2 | 2.98e-08 |
+| arousal | 0 | — | — |
+| dominance | 8,509 | 3 | 1.49e-08 |
+| trust | 3,977 | 2 | 1.49e-08 |
+| interest | 0 | — | — |
+| frustration | 3,626 | 3024 | 1.49e-08 |
+| stress accumulation | 0 | — | — |
+| stress recovery | 0 | — | — |
+| energy drain | 0 | — | — |
+| energy recovery | 731 | 1 | 1.19e-07 |
+| flow | 1,286 | 2 | 1.19e-07 |
+| growth | 1,797 | 2 | 5.96e-08 |
+| regulation | 839 | 1 | 1.19e-07 |
+| salience | 268 | 1 | 1.19e-07 |
+
+## Flips: an output one path clamps to a bound and the other does not
+
+None.
+
+f3_neuroscience --report: 20,026 states; 11 of 28 effect fields differ somewhere; bhava's 14 outputs differ in 27,091 of 280,364 (by at most 1.19e-07), 0 flips

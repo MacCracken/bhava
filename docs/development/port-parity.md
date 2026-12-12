@@ -2197,6 +2197,79 @@ three runs, wine cold: not pinned). An 11-round process takes 6.4–6.8 s here, 
 - bayan's trees, never freed (an 11-round process peaked at 15–17 MB resident, ELF); its other paths are P4's (§14.11).
 - `unicodedata` 16.0.0 as reference (CI's may differ); the sites' arguments, in range, not in operation order (§5).
 
+### 14.15 Class F (3): mastishk's binary32 effects against its binary64 ones, `scripts/oracle/f3_neuroscience.py`
+
+M10 part 7b, 2026-12-11 (ADR 009 row 24; plan §6, class F (3)). 2.1.0 built mastishk 1.3.0, whose brain keeps its
+state in binary32; bhava 3.0 builds mastishk 2.0.2, which keeps it in binary64. bhava's neuroscience bridge reads the
+28 binary64 fields of the effect mastishk makes of a state (`brain_mood_modifiers`). Sixteen widen a stored field and
+compute in binary64, so a state gives them the same number in both releases. Twelve call a binary32 method of 1.3.0's
+first, and eleven of those can differ (`plasticity_rate` returns a field as it is). The script transcribes those
+methods twice from mastishk's `rust-old/` (1.3.0), once rounding each operation to binary32 with 1.3.0's binary32
+literals and once in binary64. `--xcheck` holds the binary64 versions to mastishk 2.0.2's own rows of nine of them: 252
+rows, 0 differ. 20,026 states, every field a binary32 (20,000 drawn, 26 at the methods' edges: the season's ends, the
+glutamate guard, a load equal to its capacity, products at the clamps), go through both paths, and both effects
+through gen.py's model of bhava's f32 tier (14 outputs).
+
+**The effect's fields** (binary64, as mastishk gives them):
+
+| Field | States that differ | Largest difference |
+|---|---:|---:|
+| `mood_offset` | 0 | — |
+| `reward_sensitivity` | 0 | — |
+| `arousal` | 0 | — |
+| `anxiety` | 10,031 | 3.97e-08 |
+| `focus` | 0 | — |
+| `pain_dampening` | 0 | — |
+| `stress_multiplier` | 0 | — |
+| `burnout` | 0 | — |
+| `energy_penalty` | 0 | — |
+| `recovery_rate` | 8,049 | 2.38e-08 |
+| `drowsiness` | 0 | — |
+| `rumination_stress` | 0 | — |
+| `regulation_boost` | 0 | — |
+| `growth_plasticity` | 0 | — |
+| `executive_control` | 20,026 | 5.88e-08 |
+| `working_memory` | 3,077 | 4.77e-07 |
+| `fear_level` | 20,025 | 6.86e-08 |
+| `emotional_salience` | 20,024 | 2.98e-08 |
+| `learning_rate` | 20,026 | 7.68e-08 |
+| `action_drive` | 3,100 | 2.98e-08 |
+| `habit_level` | 0 | — |
+| `motor_quality` | 20,025 | 5.88e-08 |
+| `sickness_behavior` | 0 | — |
+| `sympathetic` | 0 | — |
+| `parasympathetic` | 0 | — |
+| `hrv` | 0 | — |
+| `interoceptive_anxiety` | 8,339 | 2.98e-08 |
+| `seasonal_modifier` | 18,061 | 9.54e-08 |
+
+**bhava's outputs** (binary32, bhava's f32 tier):
+
+| Output | States that differ | Largest difference (ulps) | Largest difference |
+|---|---:|---:|---:|
+| joy | 6,058 | 2 | 2.98e-08 |
+| arousal | 0 | — | — |
+| dominance | 8,509 | 3 | 1.49e-08 |
+| trust | 3,977 | 2 | 1.49e-08 |
+| interest | 0 | — | — |
+| frustration | 3,626 | 3024 | 1.49e-08 |
+| stress accumulation | 0 | — | — |
+| stress recovery | 0 | — | — |
+| energy drain | 0 | — | — |
+| energy recovery | 731 | 1 | 1.19e-07 |
+| flow | 1,286 | 2 | 1.19e-07 |
+| growth | 1,797 | 2 | 5.96e-08 |
+| regulation | 839 | 1 | 1.19e-07 |
+| salience | 268 | 1 | 1.19e-07 |
+
+**Flips** (an output one path clamps to a bound and the other does not): none.
+
+So the move costs at most 1.19e-07 in any output, 1 to 3 ulps except where an output is near zero (frustration's
+3,024 ulps is 1.49e-08), and no output is clamped by one release and not the other. Out of scope: the state's own
+drift, since mastishk's ticks, which make a state over time, also run in binary32 in 1.3.0 and binary64 in 2.0.2; this
+compares one state's effect, not a run's. The gate's `--check` holds the report to its record
+(`scripts/oracle/f3_neuroscience.expected`, written by `--record` after review): the values are measured, never gated.
+
 ## 15. Not yet measured
 
 Probes P4–P7 ran at M0 part 3b, bite 3 (§14.11–§14.14); part 3c's upstream drafts for cyrius and the stdlib, then

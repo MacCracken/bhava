@@ -41,6 +41,7 @@ python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln   # its 
 python3 -I -B scripts/oracle/libm_model.py --self-test    # ctypes wiring, report arithmetic, hook rules (739 checks)
 python3 -I -B scripts/oracle/libm_model.py --lowerings .  # the recorded float-method calls against SITES_TEXT (50)
 python3 -I -B scripts/oracle/libm_model.py --report .     # class F (1): every class-C row against glibc (measured)
+python3 -I -B scripts/oracle/f3_neuroscience.py --check   # class F (3): mastishk 1.3.0 against 2.0.2 (its record)
 BHAVA_SPEC=check python3 -I -B scripts/oracle/libm_model.py --lowerings .   # rust-old/ present: also SPEC_SHA256
 python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 253 refused and 33 accepted forms
 python3 -I -B scripts/gen_f64.py . --check                # the conventions (the shared files' check too), the bundles,

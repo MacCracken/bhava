@@ -64,8 +64,9 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M10 part 4: the physiology bridge (`[lib.physiology]`) | done 2026-12-11 |
 | M10 part 5: the microbiology bridge (`[lib.microbiology]`) | done 2026-12-11 |
 | M10 part 6: the atomic_time bridge (`[lib.atomic_time]`) | done 2026-12-11 |
-| M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11, uncommitted at this writing |
-| M10 part 7b (class F (3)), `[lib.full]`, M11 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
+| M10 part 7: the neuroscience bridge (`[lib.neuroscience]`) | done 2026-12-11 |
+| M10 part 7b: class F (3), `scripts/oracle/f3_neuroscience.py` | done 2026-12-11, uncommitted at this writing |
+| M10's last part (`[lib.full]`, the sweeps), M11 on, M11 (3.0.0, f32 tier), M12 (3.1.0, f64 tier) | — |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -937,12 +938,19 @@ its 74 doc examples and 20 of its 26 benches. ADR 009 row 27 is closed: bhava wr
 tanmatra's two types itself. The module is binary64 throughout, an f64 island like `curves`, and has no tracing spans,
 as 2.1.0's has none. **Still open for the maintainer:** as at M9.
 
-**M10 part 7 is done (2026-12-11, uncommitted at this writing):** the neuroscience bridge on mastishk 2.0.2, 338,582
+**M10 part 7 is done (2026-12-11):** the neuroscience bridge on mastishk 2.0.2, 338,582
 rows (neuroscience 11,206); 1,479 Rust tests ported, 8 attributed, 0 not yet due; all of M10's tests, doc examples and
 benches ported or attributed (`apply_brain_state`'s two tests, doc example and bench to ADR 009 row 29). Left in M10:
 part 7b, the class F (3) measurement of ADR 009 row 24 (a Python model of mastishk 1.3.0's binary32 path from a brain
 state to its effect, against 2.0.2's binary64, every flip of bhava's outputs listed, nothing gated); then `[lib.full]`
 and the milestone's two sweeps. **Still open for the maintainer:** as at M9.
+
+**M10 part 7b is done (2026-12-11, uncommitted at this writing):** class F (3), `scripts/oracle/f3_neuroscience.py`
+(`port-parity.md` §14.15). Over 20,026 states, 11 of the effect's 28 fields can differ, and bhava's 14 outputs differ
+in 27,091 of 280,364, by at most 1.19e-07, with no flip. The binary64 model agrees with mastishk 2.0.2's 252 rows of
+the methods it transcribes (`--xcheck`, by hand: it reads a mastishk checkout). The gate runs `--check` against
+`scripts/oracle/f3_neuroscience.expected`, which `--record` rewrites after review. Next: M10's last part, `[lib.full]`
+and the milestone's two sweeps (`-D P5_ALL` on three targets, `p6_drift.py --check --all`).
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
