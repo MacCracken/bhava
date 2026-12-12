@@ -3,6 +3,17 @@
 ## [Unreleased]
 
 ### Added
+- **port: M12 part 2, the f64 tier's bundles** (2026-12-12) — `gen_f64.py` writes the f64 bundles into `cyrius.cyml`
+  after a GENERATED line, and `--check` (and a new self-test case) requires them current: `[lib.f64]`, `[lib.dual]`,
+  and an `<name>64` twin of every other bundle (the seven bridges, `[lib.store64]`, `[lib.full64]`; ADR 012 Decision
+  8, the store and full twins pending the maintainer's confirmation). `dist/bhava-f64.cyr`, `-dual`, `-instinct64` …
+  `-full64`: the gate builds and runs each on the three targets, warning-free, with no static-data advisory. jantu's
+  and sharira's f64 bundles are vendored as dependencies of their own, `[deps.jantu64]` and `[deps.sharira64]`, under
+  the features `instinct64` and `physiology64` (one sibling's two bundles may never meet in a build), and the gate's
+  f32 builds leave those out. compat's and physiology's twins, deferred at part 1, are generated: all 42 tier modules
+  have theirs. `gen_f64.py --build` compiles all seven f64 bridges; probe P9's manifest check holds the f64 features.
+  `scripts/p12_names.py` finds a bundle vendored as `lib/<dependency>_<file>`, and checks the names of each tier's
+  program apart (a sibling's two bundles never meet in one): 0 conflicts in either, 28 bundle pairs each.
 - **port: M12 part 1, the f64 tier's twins** (2026-12-12) — `scripts/gen_f64.py .` writes the f64 tier: 40 module
   twins in `src/f64/` and their 40 suites, 35 benches and 1 fuzz harness in `tests/f64/`, all generated, never edited.
   Every transformed suite passes warning-free, as do the benches and the fuzz harness, which `cyrius test`, `bench` and
@@ -21,6 +32,9 @@
   `scripts/probes/p8_targets.wine-before-11.12` holds P8-07.06, .08, .09 and .11 as that wine prints them, measured
   under Ubuntu 26.04's wine 10.0 in a container, and `scripts/probes/run.sh` uses those lines in place of the PE
   reference's when the installed wine is older than 11.12, checking every line against that reference on every host.
+
+### Changed
+- **jantu** 2.0.2 → 2.1.0 (its f64 tier; the f32 bundle differs only in its version line).
 
 ## [3.0.0] — 2026-12-11
 

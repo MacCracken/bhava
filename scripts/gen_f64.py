@@ -46,7 +46,9 @@ with bhava's names and these changes:
 - `--check` checks the conventions always, the freshness of every twin that exists (a module's twins all or none), and
   that each tier module and src/*_shared.cyr / *_data.cyr is in some `[lib…]` bundle; from M12 it requires every tier
   module's twin but those TWINS_DEFERRED names (each waiting on a sibling's f64 tier; their twins are written nowhere
-  and checked for the conventions only), and never writes the main.cyr block (gen.py's) or a bundle;
+  and checked for the conventions only), and that cyrius.cyml's f64 bundle sections, after its GENERATED line, are
+  what write mode writes there ([lib.f64], [lib.dual] and an `<name>64` twin of each other bundle, from the
+  hand-written ones above the line); it never writes the main.cyr block (gen.py's);
 - every mode but `--file` (and `--self-test`, on its scratch tree) holds the hand-written shared files to the type-aware
   check (below), which accepts there only their bit idioms, and neither sibling does;
 - `--build` compiles fresh transforms in build/gen-f64/, with the self-test sample, so it proves the island path and
@@ -368,14 +370,10 @@ TEST_EXTS = (".tcyr", ".bcyr", ".fcyr")
 # at M12 (plan §7). None stands for every tier module but those TWINS_DEFERRED names (M12 part 1); the self-test passes
 # its own sets.
 TWINS_REQUIRED = None
-# Tier modules whose twins wait, and why: their sources are held to the conventions, and no twin is written or required
-# (one on disk is reported). compat's twin calls jantu's f64 tier (`jnt64_*`), which jantu ships from 2.1.0 (its M8);
-# bhava pins 2.0.2 (ADR 012 Decision 7).
-# physiology's twin calls sharira's f64 tier (`shar64_*`), which sharira 2.1.2 ships as dist/sharira-f64.cyr; bhava
-# vendors it with the f64 bridge bundles and their features (ADR 012 Decision 8), since an optional dependency's every
-# module enters every build of its feature, and the two bundles of one sibling repeat its shared files.
-TWINS_DEFERRED = {"compat": "jantu's f64 tier (jnt64_*) ships from jantu 2.1.0; bhava pins 2.0.2",
-                  "physiology": "sharira's f64 bundle is vendored with the f64 bridge bundles (M12)"}
+# Tier modules whose twins wait, and why ({module: reason}): their sources are held to the conventions, and no twin is
+# written or required (one on disk is reported). Empty since M12's bundles part: compat and physiology waited there for
+# jantu 2.1.0's and sharira's f64 bundles, now vendored as [deps.jantu64] and [deps.sharira64].
+TWINS_DEFERRED = {}
 
 # The siblings a bridge calls (plan §4.1, M10): the check reads each one's vendored bundle, lib/<name>.cyr.
 SIBLINGS = ("bodh", "jantu", "jivanu", "mastishk", "sangha", "sharira", "tanmatra")
@@ -1051,6 +1049,9 @@ RETURN_MARKED = re.compile(r"^\s*(?:public\s+)?fn \w+\(.*\): i64 \{\s*$")
 F32_LITERAL = re.compile(r"\bf32_from\((-?\d[\d_]*\.\d[\d_]*)\)")
 INCLUDE = re.compile(r'^include "src/(\w+)\.cyr"', re.M)
 SIBLING_INCLUDE = re.compile(r'^include "lib/(' + "|".join(sorted(SIBLING_TIERED)) + r')\.cyr"', re.M)
+# Where `cyrius deps` vendors each two-tier sibling's f64 bundle: cyrius.cyml's [deps.jantu64] and [deps.sharira64] list
+# dist/<name>-f64.cyr, and a module whose stem is not its dependency's name lands as lib/<dependency>_<file>.
+SIBLING_F64_LIB = {"jantu": "lib/jantu64_jantu-f64.cyr", "sharira": "lib/sharira64_sharira-f64.cyr"}
 
 
 PROSE_F32 = re.compile(r"(?<![-/])\bf32\b(?!/)")
@@ -1101,7 +1102,7 @@ def transform(text, consts, keep, tiers=None, siblings=None):
     if tiers is not None:
         text = INCLUDE.sub(lambda m: f'include "src/f64/{m.group(1)}.cyr"' if m.group(1) in tiers else m.group(0), text)
         # A two-tier sibling's f32 bundle becomes its f64 one: the suite's twin calls its f64 tier (ADR 012 Decision 7).
-        text = SIBLING_INCLUDE.sub(lambda m: f'include "lib/{m.group(1)}-f64.cyr"', text)
+        text = SIBLING_INCLUDE.sub(lambda m: f'include "{SIBLING_F64_LIB[m.group(1)]}"', text)
     out = []
     lines = lex(text)
     for segs, comment in lines:
@@ -2621,9 +2622,9 @@ def generate(root, ctx):
     return files, bad
 
 
-def bundles(root):
-    """{section: [src paths]} of every `[lib]` and `[lib.<name>]` modules list in cyrius.cyml, in file order (gen.py's
-    reader: comments dropped, a list ends at the next section)."""
+def bundles(root, text=None):
+    """{section: [src paths]} of every `[lib]` and `[lib.<name>]` modules list in cyrius.cyml (or in text), in file
+    order (gen.py's reader: comments dropped, a list ends at the next section)."""
     out, section, body = {}, None, []
 
     def close():
@@ -2631,7 +2632,7 @@ def bundles(root):
             m = re.match(r"modules\s*=\s*\[(.*)\]\s*$", " ".join(body), re.S)
             out[section] = re.findall(r'"(src/[^"]+\.cyr)"', m.group(1)) if m else []
 
-    for ln in read_text(root, "cyrius.cyml").splitlines():
+    for ln in (read_text(root, "cyrius.cyml") if text is None else text).splitlines():
         head = re.match(r"\s*\[([\w.]+)\]\s*(#.*)?$", ln)
         if head:
             close()
@@ -2642,6 +2643,50 @@ def bundles(root):
             body.append(code)
     close()
     return out
+
+
+# The f64 tier's bundles (M12; ADR 012 Decision 8), generated into cyrius.cyml after this line, which write mode keeps
+# and --check requires current. Above it every bundle is written by hand: the f32 tier's.
+BUNDLE_MARK = "# ── GENERATED by scripts/gen_f64.py from the bundles above this line (M12). Do not edit. ──"
+
+
+def hand_bundles(root):
+    """bundles() of cyrius.cyml above BUNDLE_MARK: the hand-written ones, the f32 tier's."""
+    return bundles(root, read_text(root, "cyrius.cyml").partition("\n" + BUNDLE_MARK)[0])
+
+
+def f64_sections(root):
+    """The text after BUNDLE_MARK: [lib.f64], [lib.dual] and, for each other hand-written bundle, [lib.<name>64], each
+    tier module in its list replaced by its twin in src/f64/ and the shared files kept, in the bundles' order."""
+    tiers = set(tier_modules(root))
+    hand = hand_bundles(root)
+
+    def twin(p):
+        stem = os.path.basename(p)[:-4]
+        return f"src/f64/{stem}.cyr" if p == f"src/{stem}.cyr" and stem in tiers else p
+
+    def section(name, what, paths):
+        return what + f"[{name}]\nmodules = [\n" + "".join(f'    "{p}",\n' for p in paths) + "]\n"
+
+    lib = hand.get("lib", [])
+    out = [section("lib.f64", "# [lib.f64] (3.1.0): [lib]'s list with each f32-tier module replaced by its twin in src/f64/,\n"
+                   "# the shared files as they are: dist/bhava-f64.cyr.\n", [twin(p) for p in lib]),
+           section("lib.dual", "# [lib.dual]: both tiers in one program, [lib]'s list and then its f64 twins in the same\n"
+                   "# order, the shared files once: dist/bhava-dual.cyr.\n",
+                   lib + [twin(p) for p in lib if twin(p) != p])]
+    for name, paths in hand.items():
+        if name == "lib":
+            continue
+        short = name[4:]
+        out.append(section(f"{name}64", f"# [{name}64]: [{name}]'s f64 twin, with dist/bhava-f64.cyr: "
+                           f"dist/bhava-{short}64.cyr.\n", [twin(p) for p in paths]))
+    return "\n" + "\n".join(out)
+
+
+def manifest_with_sections(root):
+    """cyrius.cyml's text with its generated block as f64_sections gives it (appended when it has none)."""
+    head = read_text(root, "cyrius.cyml").partition("\n" + BUNDLE_MARK)[0].rstrip("\n") + "\n"
+    return head + "\n" + BUNDLE_MARK + "\n" + f64_sections(root)
 
 
 def unbundled(root):
@@ -2656,7 +2701,7 @@ def unbundled(root):
 def full_mismatch(root):
     """[lib.full] (D5, M10) must list [lib]'s files and then every other [lib.*] bundle's, in cyrius.cyml's order, each
     once: [] when it does or when there is none, else the problem."""
-    b = bundles(root)
+    b = hand_bundles(root)
     if "lib.full" not in b:
         return []
     want = []
@@ -2722,8 +2767,17 @@ def check_problems(root, required=TWINS_REQUIRED):
     return bad, summary
 
 
+def sections_problems(root):
+    """--check's hold on cyrius.cyml's generated f64 bundle sections: [] when they are what write mode writes."""
+    if read_text(root, "cyrius.cyml") == manifest_with_sections(root):
+        return []
+    return [f"cyrius.cyml: the f64 bundle sections after its GENERATED line are stale or missing (regenerate: "
+            f"{REGENERATE})"]
+
+
 def check(root):
     bad, summary = check_problems(root)
+    bad += sections_problems(root)
     if bad:
         print("gen_f64 --check:\n  " + "\n  ".join(bad))
         print(f"gen_f64 --check: {len(bad)} problem{'s' if len(bad) != 1 else ''}")
@@ -2750,6 +2804,11 @@ def write(root, quiet=False):
         write_bytes(full, text)
         changed += 1
         say(f"gen_f64: wrote {path}")
+    manifest = manifest_with_sections(root)
+    if read_text(root, "cyrius.cyml") != manifest:
+        write_bytes(os.path.join(root, "cyrius.cyml"), manifest)
+        changed += 1
+        say("gen_f64: wrote cyrius.cyml's f64 bundle sections")
     orphans = [p for p in on_disk(root) if p not in files]
     for p in orphans:
         say(f"gen_f64: {p} has no f32 source; remove it (nothing is deleted here)")
@@ -4576,6 +4635,27 @@ def self_test_tree(root):
     write_bytes(os.path.join(base, "cyrius.cyml"), manifest())
     fails = []
     stopped = False
+    # The f64 bundle sections (M12), on the clean tree before the steps: missing until write mode adds them, current
+    # after, stale once edited, and their lists the twins of [lib]'s tier modules ([lib.f64]) and both tiers ([lib.dual]).
+    write_bytes(os.path.join(base, "cyrius.cyml"), manifest())
+    if len(sections_problems(base)) != 1:
+        fails.append("the f64 sections: a manifest without them passed --check")
+    write(base, quiet=True)
+    text = read_text(base, "cyrius.cyml")
+    f64 = bundles(base).get("lib.f64", [])
+    dual = bundles(base).get("lib.dual", [])
+    if sections_problems(base):
+        fails.append("the f64 sections: write mode's own sections failed --check")
+    if "src/f64/smp.cyr" not in f64 or "src/smp.cyr" in f64 or not {"src/smp.cyr", "src/f64/smp.cyr"} <= set(dual):
+        fails.append(f"the f64 sections: [lib.f64] {f64} or [lib.dual] {dual} lists the wrong tier")
+    if text.count(BUNDLE_MARK) != 1 or write(base, quiet=True) != 0 or read_text(base, "cyrius.cyml") != text:
+        fails.append("the f64 sections: a second write changed the manifest")
+    write_bytes(os.path.join(base, "cyrius.cyml"), text + "# an edit\n")
+    if len(sections_problems(base)) != 1:
+        fails.append("the f64 sections: an edit after the GENERATED line passed --check")
+    for d in ("src/f64", "tests/f64"):                # back to the tree the steps start from
+        shutil.rmtree(os.path.join(base, d), ignore_errors=True)
+    write_bytes(os.path.join(base, "cyrius.cyml"), manifest())
     for what, changes, step, want in TREE_STEPS:
         for c in changes:
             full = os.path.join(base, c[1]) if len(c) > 1 else None
@@ -4822,10 +4902,10 @@ def build(root):
     tiers = set(tier_modules(root))
     lib = lib_paths(root)
     in_lib = sorted(t for t in tiers if f"src/{t}.cyr" in lib)
-    # A bridge-only bundle (M10) whose sibling is binary64 alone is compiled after the f64 tier, with that sibling's
-    # bundle, its tier modules' twins included; any other bundle's (the f64 tier of jantu 2.0.2 is unreleased) is not.
-    bridges = [(name[4:], feature_sibling(root, name[4:]), paths) for name, paths in bundles(root).items()]
-    bridges = [x for x in bridges if x[1] in SIBLINGS and x[1] not in SIBLING_TIERED]
+    # Each bridge-only bundle (M10) is compiled after the f64 tier with its sibling's bundle, its tier modules' twins
+    # included: a binary64-only sibling's one bundle, or a two-tier sibling's f64 bundle (SIBLING_F64_LIB, M12).
+    bridges = [(name[4:], feature_sibling(root, name[4:]), paths) for name, paths in hand_bundles(root).items()]
+    bridges = [x for x in bridges if x[1] in SIBLINGS]
     in_bridge = {t for t in tiers for _, _, paths in bridges if f"src/{t}.cyr" in paths}
     for t in sorted(tiers - set(in_lib) - in_bridge):
         where = ", ".join(f"[{s}]" for s, paths in bundles(root).items() if f"src/{t}.cyr" in paths)
@@ -4852,8 +4932,8 @@ def build(root):
         + [f"{b}/f64/sample.cyr"]
     status = 0
     lists = [("f32_tier", f32_list), ("f64_tier", f64_list), ("dual", dual)]
-    lists += [(f"f64_{feature}", [f64_of(p) for p in lib] + [f"lib/{sibling}.cyr"] + [f64_of(p) for p in paths])
-              for feature, sibling, paths in bridges]
+    lists += [(f"f64_{feature}", [f64_of(p) for p in lib] + [SIBLING_F64_LIB.get(sibling, f"lib/{sibling}.cyr")]
+               + [f64_of(p) for p in paths]) for feature, sibling, paths in bridges]
     for name, includes in lists:
         status = max(status, compile_one(root, name, includes))
     if status:

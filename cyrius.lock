@@ -1,10 +1,12 @@
 commit	0605e74e241173cf908306d681b6b1553a54ef4a	bodh	https://github.com/MacCracken/bodh.git	2.0.2
-commit	b1488d109e22c3a8b542d9c65fc6bd8775733a22	jantu	https://github.com/MacCracken/jantu.git	2.0.2
+commit	3ce7cd9c697567c29f38171c444171cbb87edf7a	jantu	https://github.com/MacCracken/jantu.git	2.1.0
+commit	3ce7cd9c697567c29f38171c444171cbb87edf7a	jantu64	https://github.com/MacCracken/jantu.git	2.1.0
 commit	5ffbbd2cd941d8f93ef8c190a17eae6a170c4669	jivanu	https://github.com/MacCracken/jivanu.git	2.0.3
 commit	a64482f8e1df0704ae8c73ae20866141e66eef35	mastishk	https://github.com/MacCracken/mastishk.git	2.0.2
 commit	efa2e34aefcb1dc65a01e734b2b19bfe18b10c7f	patra	https://github.com/MacCracken/patra.git	1.16.6
 commit	8528dcd5f108d859c60eaf690e0ac5f62a8df7ac	sangha	https://github.com/MacCracken/sangha.git	2.0.2
 commit	6a39e0a555da6121ced7d8827aef7229371d1c2d	sharira	https://github.com/MacCracken/sharira.git	2.1.2
+commit	6a39e0a555da6121ced7d8827aef7229371d1c2d	sharira64	https://github.com/MacCracken/sharira.git	2.1.2
 commit	0ffe3078acd4859a69dd91a113ec79ec93a2c482	tanmatra	https://github.com/MacCracken/tanmatra.git	2.1.0
 346716377b00f36e58eb16cf7fe1dd62dd8fe577930d0d0429f822795b35817c  lib/alloc.cyr
 5afd5bb7cba4e49fee331f6a2838f4e01d9781defaf531403f6616f42ac7151b  lib/alloc_agnos.cyr
@@ -26,7 +28,8 @@ b99081e633d572569ee63c6a915fe4aa39b3ac4ff5665c08cc4c9416ed2f6928  lib/boxed.cyr
 17a38735e096108e6fca99c0d32ea5501ee4c46593dee4f0f8bb28b4537eae35  lib/ganita.cyr
 7ed650c49b548d1a1895a2c4a3f08bbe0378248131464b1952e8744821a10ecd  lib/hashseed.cyr
 e532c082ce75b0f18dc8e3c07462300b428e432aa19e6a5fcc2b0b6b174be45d  lib/io.cyr
-20f384435aa620d568014b2246d16599f17b0d8806be5b1075c5b82b22286fcb  lib/jantu.cyr
+04017a9cbed0e6dd57c6ff7d6d3e74447f44bbf6b441a18cf418c48970c089b4  lib/jantu.cyr
+a3617513c38286676e12c1d0f7b1f3164f049dd8db2037da08d16983b1997dbf  lib/jantu64_jantu-f64.cyr
 8f700e72e7b415cecb459eaf1b8c0d6b619169f373457271e2b1d7f234a2fa99  lib/jivanu.cyr
 af05f6b5ad67b9379f0d8d747255c7763d0209e1e5b51fe16a872d184673af35  lib/log.cyr
 024caabd2f6d7079ec957f4b05394d23ee6078419b1c629b5eb3c07ae5ee726c  lib/mastishk.cyr
@@ -40,6 +43,7 @@ af05f6b5ad67b9379f0d8d747255c7763d0209e1e5b51fe16a872d184673af35  lib/log.cyr
 8a819554322481362914adfa5be8a31b49b67ed3ad37a5ed6912eb230b09dbb2  lib/sakshi.cyr
 cde36a4bfcc0f3fb48fb00580185d1a132e02dbdc49213b922d2efc39c814039  lib/sangha.cyr
 75b82294f7378f996a0d9fb3ee33df5314becfcb39b51c1861c7344de13bb42d  lib/sharira.cyr
+42265ed298e74d4e0a02b2bf047b5a39011a644359c7a8590e22a608dfffb9e6  lib/sharira64_sharira-f64.cyr
 e544c6dbc67c9a23b2bb1848a7faaa4fc63c90154e3f10b9982f7431357da522  lib/slice.cyr
 e7987a04583ebe8a944b2b2f9ce35dc80f834ca34588c8a8fab139b64208e2f6  lib/str.cyr
 f963c13ec3945a54d7a6c626e75b9f02d2053c60deb4fa987d7fd1fff97b1723  lib/string.cyr

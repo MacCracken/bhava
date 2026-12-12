@@ -44,9 +44,10 @@ must never print it (plan §1.2 row 14, L10). Every run, --check or not, fails (
   every target, and x86_64 ELF, and only it, must add `bytes of dead code eliminated` (cyrius.cyml's [build]
   dce = true reaches cycc, which compacts nowhere else); with --no-dce, the note must say `set CYRIUS_DCE=1` and
   nothing is eliminated;
-- cyrius.cyml's [features] are not the eight recorded (FEATURE_DEPS), each with its one dependency, or a dependency's
-  [deps.<dep>] block does not give exactly `optional = true` (without it every set, the core included, carries the
-  dependency) and exactly `modules = ["dist/<dep>.cyr"]` (its feature's one bundle);
+- cyrius.cyml's [features] are not the eight recorded (FEATURE_DEPS) and the f64 tier's two (F64_FEATURE_DEPS), each
+  with its one dependency, or a dependency's [deps.<dep>] block does not give exactly `optional = true` (without it
+  every set, the core included, carries the dependency) and exactly `modules = ["dist/<dep>.cyr"]` (its feature's one
+  bundle; for an f64 feature, `dist/<sibling>-f64.cyr`, its sibling's f64 bundle);
 - a feature alone does not carry its sibling, or the core carries one: on each target where both are built, each
   single's static data and string pool must exceed the core's, and the core's binary must differ from the single's;
   or
@@ -115,6 +116,10 @@ FEATURE_DEPS = (("instinct", "jantu"), ("psychology", "bodh"), ("sociology", "sa
                 ("microbiology", "jivanu"), ("neuroscience", "mastishk"), ("atomic_time", "tanmatra"),
                 ("store", "patra"))
 FEATURES = tuple(f for f, _ in FEATURE_DEPS)
+# The f64 tier's two features (M12; ADR 012 Decisions 7, 8), each with its own dependency on a two-tier sibling's f64
+# bundle: (feature, dependency, the bundle's name in the sibling's dist/). P9's sets are the f32 tier's; the gate's
+# consumer builds of the f64 bundles hold them to CLAUDE.md's advisory rule. The manifest check holds these too.
+F64_FEATURE_DEPS = (("instinct64", "jantu64", "jantu-f64"), ("physiology64", "sharira64", "sharira-f64"))
 BRIDGES = FEATURES[:7]
 STORE = "store"
 # The classes CLAUDE.md says must never print the advisory: the core bundle, the core plus one bridge-only bundle, and
@@ -250,13 +255,15 @@ def manifest_problems(text=None):
     problems = []
     feats = man.get("features", {})
     got = {f: [array(v) for v in vals] for f, vals in feats.items() if f != "default"}
-    want = {f: [[d]] for f, d in FEATURE_DEPS}
+    want = {f: [[d]] for f, d in FEATURE_DEPS} | {f: [[d]] for f, d, _ in F64_FEATURE_DEPS}
     for f in sorted(set(got) | set(want)):
         if got.get(f) != want.get(f):
             g, w = got.get(f), want.get(f)
             problems.append(f"cyrius.cyml's [features] give {f} {g[0] if g and len(g) == 1 else g or 'no entry'}, "
                             f"and FEATURE_DEPS {w[0] if w else 'no entry'} (the sets would change)")
-    for f, dep in FEATURE_DEPS:
+    # Each feature's dependency, and the bundle that is its one module: the f32 tier's own name, the f64 tier's
+    # sibling's f64 bundle.
+    for f, dep, module in [(f, d, d) for f, d in FEATURE_DEPS] + list(F64_FEATURE_DEPS):
         blk = man.get(f"deps.{dep}")
         if blk is None:
             problems.append(f"cyrius.cyml has no [deps.{dep}] block ({f}'s dependency)")
@@ -264,9 +271,9 @@ def manifest_problems(text=None):
         if blk.get("optional") != ["true"]:
             problems.append(f"cyrius.cyml's [deps.{dep}] {said(blk, 'optional')} where P9 needs exactly "
                             f"`optional = true` (without it every set, the core included, carries {dep})")
-        if [array(v) for v in blk.get("modules", [])] != [[f"dist/{dep}.cyr"]]:
+        if [array(v) for v in blk.get("modules", [])] != [[f"dist/{module}.cyr"]]:
             problems.append(f"cyrius.cyml's [deps.{dep}] {said(blk, 'modules')} where P9 needs exactly "
-                            f"`modules = [\"dist/{dep}.cyr\"]` ({f} carries {dep}'s bundle, and only it)")
+                            f"`modules = [\"dist/{module}.cyr\"]` ({f} carries {module}'s bundle, and only it)")
     return problems
 
 
@@ -783,9 +790,14 @@ _MANIFEST = ('[package]\nname = "bhava"\ncyrius = "6.7.18"\n\n[build]\nentry = "
              '"chrono"]\n\n'
              + "".join(f'[deps.{d}]\ngit = "https://github.com/MacCracken/{d}.git"\ntag = "{t}"\n'
                        f'modules = ["dist/{d}.cyr"]\noptional = true\n\n' for d, t in _DEPS)
+             + '[deps.jantu64]\ngit = "https://github.com/MacCracken/jantu.git"\ntag = "2.1.0"\n'
+             'modules = ["dist/jantu-f64.cyr"]\noptional = true\n\n'
+             '[deps.sharira64]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.1.2"\n'
+             'modules = ["dist/sharira-f64.cyr"]\noptional = true\n\n'
              + '[features]\ndefault = []\ninstinct = ["jantu"]\npsychology = ["bodh"]\nsociology = ["sangha"]\n'
              'physiology = ["sharira"]\nmicrobiology = ["jivanu"]\nneuroscience = ["mastishk"]\n'
-             'atomic_time = ["tanmatra"]\nstore = ["patra"]\n\n[test]\nstdlib = ["assert", "bench", "overflow"]\n\n'
+             'atomic_time = ["tanmatra"]\nstore = ["patra"]\ninstinct64 = ["jantu64"]\n'
+             'physiology64 = ["sharira64"]\n\n[test]\nstdlib = ["assert", "bench", "overflow"]\n\n'
              '[lib]\nmodules = [\n    "src/constants.cyr",\n    "src/mathx.cyr",\n]\n')
 
 
@@ -841,7 +853,12 @@ _MANIFESTS = [
     ("instinct given twice in [features]", [('instinct = ["jantu"]', 'instinct = ["jantu"]\ninstinct = ["jantu"]')], 1),
     ("atomic_time spelled atomic-time", [('atomic_time = ["tanmatra"]', 'atomic-time = ["tanmatra"]')], 2),
     ("a '#' inside a dependency's quoted name", [('instinct = ["jantu"]', 'instinct = ["jantu#1"]')], 1),
-    ("no [features] header (its lines fall into [deps.patra])", [("[features]\n", "")], 8),
+    ("no [features] header (its lines fall into [deps.sharira64])", [("[features]\n", "")], 10),
+    ("physiology64 dropped from [features]", [('physiology64 = ["sharira64"]\n', "")], 1),
+    ("[deps.jantu64] given jantu's f32 bundle", [('modules = ["dist/jantu-f64.cyr"]', 'modules = ["dist/jantu.cyr"]')],
+     1),
+    ("optional dropped from [deps.sharira64]", [('modules = ["dist/sharira-f64.cyr"]\noptional = true',
+                                                 'modules = ["dist/sharira-f64.cyr"]')], 1),
 ]
 
 
@@ -1483,7 +1500,7 @@ MUTANTS = [
     ("manifest_problems", "fails only optional = false", 'if blk.get("optional") != ["true"]:',
      'if blk.get("optional") == ["false"]:'),
     ("manifest_problems", "counts modules lines only", 'if [array(v) for v in blk.get("modules", [])] != '
-     '[[f"dist/{dep}.cyr"]]:', 'if len(blk.get("modules", [])) != 1:'),
+     '[[f"dist/{module}.cyr"]]:', 'if len(blk.get("modules", [])) != 1:'),
     ("carries", "takes either size", 'if not (r["static"] > core["static"] and r["strings"] > core["strings"]):',
      'if not (r["static"] > core["static"] or r["strings"] > core["strings"]):'),
     ("carries", "drops the binaries' comparison", 'if r["digest"] == core["digest"]:', "if False:"),

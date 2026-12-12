@@ -128,7 +128,9 @@ and integer constants are shared by both, and so is every file that holds no sin
      3: "From M1, every gate run checks `gen_f64.py --check` and that the generated files compile"). Plan §4.1, §7's M12
      row and the roadmap's 3.1.0 entry date the twins to M12, as accepted, and name this proposal; they are amended if
      it is confirmed. Until then, or if the maintainer keeps M12, `--check` requires no twin (`TWINS_REQUIRED` is empty)
-     and checks the rest. *(As built, M12 part 1, 2026-12-12: the twins are generated and committed, `src/f64/` and
+     and checks the rest. *(As built, M12 part 2, 2026-12-12: no module is deferred any more; jantu 2.1.0 (re-pinned)
+     and sharira 2.1.2 ship their f64 bundles, vendored under `[deps.jantu64]` and `[deps.sharira64]`, so compat's and
+     physiology's twins are generated too, and their suites include those bundles.)* *(As built, M12 part 1, 2026-12-12: the twins are generated and committed, `src/f64/` and
      `tests/f64/`, and `--check` requires every tier module's twin but those `TWINS_DEFERRED` names: compat, whose twin
      calls jantu's f64 tier, which ships from jantu 2.1.0 (bhava pins 2.0.2), and physiology, whose twin calls
      sharira's f64 tier, vendored with the f64 bridge bundles. A deferred module's source is still held to the
@@ -284,6 +286,17 @@ and integer constants are shared by both, and so is every file that holds no sin
      typed values (a profile, an emotional state, …), which in `[lib.store]` are the f32 tier's. So 3.1.0 as planned
      gives an f64-tier consumer no store bundle and no full bundle. Whether it adds them, as sharira added
      `[lib.bio64]` beside `[lib.f64]` (sharira ADR 005, Decision 6), is open, and is settled at M12.
+   - *As built, M12 part 2 (2026-12-12), pending the maintainer's confirmation of the store and full twins:*
+     `gen_f64.py` writes the f64 tier's bundles into `cyrius.cyml`, after a GENERATED line, as jantu's and sharira's
+     do, and `--check` requires them current: `[lib.f64]` (`dist/bhava-f64.cyr`, [lib] with each tier module's twin),
+     `[lib.dual]` (`dist/bhava-dual.cyr`, both tiers, the shared files once) and an `<name>64` twin of every other
+     bundle: the seven bridges' (`dist/bhava-instinct64.cyr` …), `[lib.store64]` and `[lib.full64]`. So an f64
+     consumer has a store and a full bundle, as an f32 one does. A two-tier sibling's f64 bundle is a dependency of its
+     own under a feature of its own (`instinct64` = `[deps.jantu64]`, `physiology64` = `[deps.sharira64]`), since
+     every module an optional dependency lists enters every build of its feature, and a sibling's two bundles each
+     hold its shared files; the other five bridges' f64 bundles take the f32 bridges' features. The gate builds and
+     runs each f64 bundle on the three targets, warning-free, the advisory accepted only in `[lib.full64]`'s build
+     (none prints it); probe P9's size table stays the f32 tier's, and its manifest check holds the two features.
 9. **One reference model, two precisions.** `gen.py` is one model with a precision switch, and each run (`--write`,
    `--check` or `--digests`) covers both tiers (D3; plan §5 step 5; `scripts/oracle/gen.py`). jantu's and sharira's
    ADR 005, Decision 4, name a `gen.py --prec 32` / `--prec 64`, but their `gen.py` take only those three arguments

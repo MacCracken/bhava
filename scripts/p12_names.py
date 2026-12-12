@@ -90,7 +90,7 @@ import sys
 import tomllib
 
 # Bundle pairs whose conflicting names are accepted: (name, bundle, bundle, what was measured, why it is harmless or
-# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
+# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.1.0, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
 # jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6) no two bundles share a name.
 ALLOWED = []
 
@@ -832,7 +832,11 @@ def load(root):
             if not isinstance(spec, dict):
                 raise Problem(f"cyrius.cyml: feature {feat} selects {dep}, which has no [deps.{dep}]")
             for mod in spec.get("modules", []):
-                path = "lib/" + pathlib.PurePosixPath(mod).name
+                # `cyrius deps` vendors a module as lib/<file> when its stem is its dependency's name, and as
+                # lib/<dependency>_<file> when not ([deps.jantu64]'s dist/jantu-f64.cyr: lib/jantu64_jantu-f64.cyr;
+                # measured at M12 on cyrius 6.7.18).
+                mp = pathlib.PurePosixPath(mod)
+                path = "lib/" + (mp.name if mp.stem == dep else f"{dep}_{mp.name}")
                 f = root / path
                 if not f.is_file():
                     raise Problem(f"no {path} (run `cyrius deps --features <every feature>`)")
@@ -856,10 +860,25 @@ def load(root):
     return bundles, ours, leaves, entry
 
 
+def tier_sets(bundles):
+    """The programs whose bundles meet, [(tier, {name: bundle})]: the f32 tier's, every feature but the f64 tier's own
+    (`<feature>64`, M12), and, when there are such features, the f64 tier's, each bridge's f64 feature in place of its
+    f32 one. A sibling's f32 and f64 bundles each hold its shared files and never meet in one build, so they are never
+    checked against each other; every other pair is, in the set it is linked in."""
+    f64_features = {v["feature"] for v in bundles.values() if v["feature"].endswith("64")}
+    f32 = {b: v for b, v in bundles.items() if v["feature"] not in f64_features}
+    f64 = {b: v for b, v in bundles.items() if v["feature"] in f64_features or v["feature"] + "64" not in f64_features}
+    return [("f32", f32), ("f64", f64)] if f64_features else [("f32", f32)]
+
+
 def run_check(root):
     try:
         bundles, ours, leaves, entry = load(root)
-        problems, st = check(bundles, ours, leaves, ALLOWED, entry)
+        problems, stats = [], {}
+        for tier, tb in tier_sets(bundles):
+            pr, stats[tier] = check(tb, ours, leaves, ALLOWED, entry)
+            problems += [p for p in pr if p not in problems]
+        st = stats["f32"]
         lp, commits, nreached = lock_problems(root, bundles, (root / "cyrius.lock").read_text(encoding="utf-8"))
     except (Problem, OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as e:
         print(f"p12_names: cannot read the inputs: {e}")
@@ -870,8 +889,9 @@ def run_check(root):
     print(f"p12_names: bhava's sources ({len(ours)} files in src/, {nf} in src/f64/): {sum(map(len, od.values())):,} "
           f"definitions of {len(od):,} names ({fmt_counts(counts(od))})")
     for b, v in bundles.items():
-        d = st["bundles"][b]
-        per = st["per"][b]
+        bst = next(x for x in stats.values() if b in x["bundles"])
+        d = bst["bundles"][b]
+        per = bst["per"][b]
         c = commits.get(v["dep"], ("?", "?"))
         leaves_needed = closure(root, v["includes"])
         print(f"p12_names: {b} {v['tag']} ({v['path']}, feature {v['feature']}, commit {c[0][:8]}): "
@@ -880,8 +900,10 @@ def run_check(root):
               f"{sum(per['bhava'])}, with the other bundles {sum(per['bundles'])}, with the leaves "
               f"{sum(per['leaves'])} (conflicting {per['bhava'][1]}, {per['bundles'][1]}, {per['leaves'][1]})")
     ld = st["leaves"]
-    print(f"p12_names: bundle pairs {st['pairs']}: {st['shared']} shared names ({st['identical']} identical, "
-          f"{st['conflicting']} conflicting, {st['allowed']} of them allow-listed; {len(ALLOWED)} allow-list entries)")
+    for tier, x in stats.items():
+        print(f"p12_names: the {tier} tier's bundle pairs {x['pairs']}: {x['shared']} shared names ({x['identical']} "
+              f"identical, {x['conflicting']} conflicting, {x['allowed']} of them allow-listed; {len(ALLOWED)} "
+              "allow-list entries)")
     print(f"p12_names: the stdlib leaves ({len(leaves)} files): {len(ld):,} names, defined again by "
           f"{sum(1 for p in problems if 'stdlib leaf' in p)} bundle or bhava definitions; {nreached} of them in the "
           f"bundles' include closures, each checked against cyrius.lock")
@@ -1372,9 +1394,12 @@ def _selftest_check(fails, real):
     # On the real tree's texts: each plant in a copy of a real bundle is caught (or, for a verbatim copy of a leaf's or
     # another bundle's fn, passes), and the copies without a plant are clean.
     bundles, ours_r, leaves_r, entry = real
-    if check(bundles, ours_r, leaves_r, ALLOWED, entry)[0]:
-        fails.append("real tree: the texts as vendored are not clean, so the plants below prove nothing")
-        return len(cases), 0
+    # Each tier's program (tier_sets): the f64 tier's must be clean too, and the plants go into the f32 tier's.
+    for tier, tb in tier_sets(bundles):
+        if check(tb, ours_r, leaves_r, ALLOWED, entry)[0]:
+            fails.append(f"real tree: the {tier} tier's texts as vendored are not clean, so the plants prove nothing")
+            return len(cases), 0
+    bundles = tier_sets(bundles)[0][1]
     od = side_defs([parse(t, p) for p, t in ours_r.items()])
     ld = side_defs([parse(t, p) for p, t in leaves_r.items()])
     first, second = list(bundles)[:2]
@@ -1621,6 +1646,12 @@ def self_test(root):
             return none
 
     part("parse", _selftest_parse, fails)
+    # The two programs (M12): a sibling's f32 and f64 bundles are in one each, a one-tier sibling's in both.
+    ts = tier_sets({"a": {"feature": "instinct"}, "b": {"feature": "psychology"}, "a-f64": {"feature": "instinct64"}})
+    if [(t, sorted(b)) for t, b in ts] != [("f32", ["a", "b"]), ("f64", ["a-f64", "b"])]:
+        fails.append(f"tier_sets: {[(t, sorted(b)) for t, b in ts]}")
+    if [t for t, _ in tier_sets({"a": {"feature": "instinct"}})] != ["f32"]:
+        fails.append("tier_sets: an f64 set with no f64 feature")
     nc, np = part("check", _selftest_check, fails, real, none=(0, 0))
     nl = part("lock", _selftest_lock, fails, root, real)
     nt = part("tree", _selftest_tree, fails, root)

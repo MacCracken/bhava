@@ -150,9 +150,16 @@ echo "=== tools: $(cyrius --version 2>&1 | head -1); $(python3 --version 2>&1);"
     "$(wine --version 2>&1 | head -1)")"
 
 # ── 0. The lock, before anything resolves ────────────────────────────────────────────────────────────────────────
-# Every optional feature cyrius.cyml declares (the seven bridges and `store`), comma-separated.
+# Every optional feature cyrius.cyml declares (the seven bridges, `store`, and the f64 tier's `instinct64` and
+# `physiology64`), comma-separated; F32_FEATURES leaves out the f64 tier's (their siblings' f64 bundles would repeat
+# the shared files of the f32 bundles), and F64_FEATURES is the f64 tier's set: each bridge's f64 feature where it has
+# one (its sibling has two tiers), else the bridge's own.
 ALL_FEATURES=$(awk '/^\[/ { on = ($0 == "[features]"); next }
     on && /^[a-z0-9_]+[[:space:]]*=/ { sub(/[[:space:]]*=.*/, ""); if ($0 != "default") print }' cyrius.cyml | paste -sd, -)
+F32_FEATURES=$(tr , '\n' <<< "$ALL_FEATURES" | grep -v '64$' | paste -sd, -)
+F64_FEATURES=$(for f in ${F32_FEATURES//,/ }; do
+    case ",$ALL_FEATURES," in *",${f}64,"*) echo "${f}64" ;; *) echo "$f" ;; esac
+done | paste -sd, -)
 LIB0=$(lib_digest)
 PAT='.' TAILN=3 run cyrius deps --locked
 # The seven bridges' siblings and patra (`store`), each optional (D5, D8), are vendored and locked since M0 part 3b:
@@ -318,8 +325,9 @@ PAT='current|stale|differ|error|checked' TAILN=6 run cyrius distlib --check
 # The bundles beside the core's, as a consumer takes them (D5): the core's, the feature's dependency and then bhava's own,
 # warning-free (the static-data advisory included, plan §1.2 row 14) and run on each target. `cyrius distlib --all`
 # compiles each bundle alone, and refuses these for the names of the core's they need; this build is what proves them.
-consumer() { # consumer <name> <features> <entry> <the lines it prints, joined by |> [the advisory is accepted: 1]
-    local t flag how ex bw ok=${5:-0}
+consumer() { # consumer <name> <features, or - for none> <entry> <the lines it prints, joined by |> [advisory ok: 1]
+    local t flag how ex bw ok=${5:-0} feat=()
+    [ "$2" = - ] || feat=(--features "$2")
     for t in ${PROBE_TARGETS//,/ }; do
         case $t in
         elf) flag=() how=() ;;
@@ -327,7 +335,7 @@ consumer() { # consumer <name> <features> <entry> <the lines it prints, joined b
         win) flag=(--win) how=(wine) ;;
         esac
         ex=./build/consumer-$1-$t
-        PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" --features "$2" "$3" "$ex"
+        PAT='OK|error|warn|FAIL' run cyrius build "${flag[@]}" "${feat[@]}" "$3" "$ex"
         bw=$(grep -i warning "$STEP" | grep -viE "$KNOWN" | { [ "$ok" -eq 1 ] && grep -vE "$ADVISORY" || cat; } | wc -l)
         [ "$bw" -eq 0 ] || fail "cyrius build --features $2, $t ($bw warning lines)"
         [ "$ok" -eq 1 ] && [ "$(grep -cE "$ADVISORY" "$STEP")" -gt 1 ] && fail "cyrius build of $1, $t (two advisories)"
@@ -338,7 +346,7 @@ consumer() { # consumer <name> <features> <entry> <the lines it prints, joined b
 }
 # [lib.store] (M9) has an example; each bridge-only bundle (M10) is compiled whole behind a main that only says so.
 consumer store store docs/examples/store.cyr 'Scorpio is back|no such agent'
-for f in ${ALL_FEATURES//,/ }; do
+for f in ${F32_FEATURES//,/ }; do
     [ "$f" = store ] && continue
     if [ ! -f "dist/bhava-$f.cyr" ]; then
         skip "dist/bhava-$f.cyr (M10): until then probe P9 (section 5) builds its stand-in"
@@ -352,7 +360,28 @@ done
 # alone, the one build that may print the static-data advisory (once; plan §1.2 row 14, L10).
 printf '%s\n' 'include "dist/bhava-full.cyr"' 'alloc_init();' 'println("bhava-full ready");' 'sys_exit_group(0);' \
     > "$OUT/consumer-full.cyr"
-consumer full "$ALL_FEATURES" "$OUT/consumer-full.cyr" "bhava-full ready" 1
+consumer full "$F32_FEATURES" "$OUT/consumer-full.cyr" "bhava-full ready" 1
+# The f64 tier's bundles (M12; ADR 012 Decision 8), as cyrius.cyml's generated sections give them: the f64 core alone,
+# both tiers in one program ([lib.dual]), each bridge's f64 bundle after the f64 core (its sibling's f64 bundle, or its
+# one bundle, prepended by the feature), [lib.store64] after the f64 core, and [lib.full64] alone with every f64-tier
+# feature, the one f64 build that may print the advisory. Each warning-free, and run on each target.
+smoke() { # smoke <name> <bundle>...: a program that includes the bundles and says it is ready
+    local name=$1 b
+    shift
+    { for b in "$@"; do echo "include \"$b\""; done
+      printf '%s\n' 'alloc_init();' "println(\"bhava-$name ready\");" 'sys_exit_group(0);'; } > "$OUT/consumer-$name.cyr"
+}
+smoke f64 dist/bhava-f64.cyr
+consumer f64 - "$OUT/consumer-f64.cyr" "bhava-f64 ready"
+smoke dual dist/bhava-dual.cyr
+consumer dual - "$OUT/consumer-dual.cyr" "bhava-dual ready"
+for f in ${F64_FEATURES//,/ }; do
+    b=${f%64}64
+    smoke "$b" dist/bhava-f64.cyr "dist/bhava-$b.cyr"
+    consumer "$b" "$f" "$OUT/consumer-$b.cyr" "bhava-$b ready"
+done
+smoke full64 dist/bhava-full64.cyr
+consumer full64 "$F64_FEATURES" "$OUT/consumer-full64.cyr" "bhava-full64 ready" 1
 # 2.1.0's example (M11): docs/examples/npc_personality.cyr on the core bundle, warning-free, prints exactly
 # docs/examples/npc_personality.expected (gen.py's, from the models) on each target.
 for t in ${PROBE_TARGETS//,/ }; do

@@ -69,10 +69,10 @@ two live handles (port-parity.md §14.8). A pin move re-checks that `DB_FD` stil
 
 | Library | Tag | Commit (`cyrius.lock`) | Feature | Precision | Used for |
 |---|---|---|---|---|---|
-| jantu | 2.0.2 | `b1488d1` | `instinct` | f32 (f64 tier unreleased) | creature behavior — drives, survival, stress |
+| jantu | 2.1.0 | `3ce7cd9` | `instinct`; `instinct64` (`[deps.jantu64]`, `dist/jantu-f64.cyr`) | f32 + f64 tiers | creature behavior — drives, survival, stress |
 | bodh | 2.0.2 | `0605e74` | `psychology` | f64 | psychology math — affect, memory, cognition, psychometrics |
 | sangha | 2.0.2 | `8528dcd` | `sociology` | f64 | sociology math — contagion, networks, influence, coalitions |
-| sharira | 2.1.2 | `6a39e0a` | `physiology` | f32 + f64 tiers | body/biomechanics — fatigue, muscle, gait, balance |
+| sharira | 2.1.2 | `6a39e0a` | `physiology`; `physiology64` (`[deps.sharira64]`, `dist/sharira-f64.cyr`) | f32 + f64 tiers | body/biomechanics — fatigue, muscle, gait, balance |
 | jivanu | 2.0.3 | `5ffbbd2` | `microbiology` | f64 | microbiology — SIR/SEIR, metabolism, pharmacokinetics, immune |
 | mastishk | 2.0.2 | `a64482f` | `neuroscience` | f64 | neurotransmitters (2.1.0 used its f32 1.x state; class F (3)) |
 | tanmatra | 2.1.0 | `0ffe307` | `atomic_time` | f64 | atomic time; `TmSimulationClock`, `TmTimeContext` (D11, L8) |
@@ -143,9 +143,9 @@ Each library's tagged release, then what it needs, as surveyed (bhava's mileston
   promises a `gen.py --f32` class F model of 1.3.0 that does not exist (bhava ADR 009 row 24 relies on it): correct
   the ADR or build it. A static-data gate step; the planned `exp` cache not as a static table.
   Docs: consumer; crates.io 1.3.x not yanked.
-- **jantu 2.0.2** (2.1.0 to come): re-vendor (5 `&` reads); `tests/bhava_compat.cyr` transcribes bhava 2.0.0, not
+- **jantu 2.1.0** (pinned at M12's bundles part, 2026-12-12; its f32 bundle is 2.0.2's but for the version line): re-vendor (5 `&` reads); `tests/bhava_compat.cyr` transcribes bhava 2.0.0, not
   2.1.0: 262 rows give NaN where 2.1.0's `clamp_or` gives a neutral value (re-transcribe, or retire it; plan §6.2
-  cites it). The f64 tier (`jnt64_`, M8 → 2.1.0) for bhava 3.1.0's instinct bridge (M12). Docs: consumer.
+  cites it). The f64 tier (`jnt64_`, jantu's M8, shipped in 2.1.0) serves bhava 3.1.0's instinct bridge. Docs: consumer.
 - **bodh 2.0.2**: re-vendor (2 `&` reads); `base_level_activation` runs about 9× 2.1.0's recorded bench (five
   correctly rounded pows; a d = 0.5 fast path); 33.7 KB of JSON code kept by DCE through addresses taken in dead fns;
   label the memory, cognition and psychometrics rows its port plan promised; flag bhava's 11 called items in the 2.1
