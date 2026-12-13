@@ -21,7 +21,9 @@ jobs:
   gates:
     name: Gates (scripts/gates.sh)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The f64 tier (3.1.0) doubled the suites, benches and parity runs: the gate took about 45 minutes on the runner
+    # (a 30-minute limit cancelled it in `cyrius audit`, 2026-12-12), so the limit leaves room for the runner's variance.
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1, Node 24 (pinned, as jivanu's)
 

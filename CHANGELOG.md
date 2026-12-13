@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+- **CI**: the gate job's limit was 30 minutes, and the f64 tier (3.1.0) made the gate take about 45 on the runner, so
+  CI cancelled it in `cyrius audit` with every step until then passing. The limit is 90 minutes.
+
 ## [3.1.0] — 2026-12-12
 
 The f64 tier (M12; ADR 012): every module again at binary64, generated from the f32 source by `scripts/gen_f64.py`,
