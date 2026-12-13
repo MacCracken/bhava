@@ -686,3 +686,33 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 *M5 part 2 (2026-12-10): a full history that moved the 255 strategies it keeps on every call, as 2.1.0's `drain` does,
 took `regulation/regulate_at_cap` 1,160 ns; one that moves them once the gap at its front is half the block takes 90 ns
 (−92%), each the minimum of three runs of the same bench. The final figures above are the minimum of seven.*
+
+## The P(-1) audit, bite 3a (2026-12-13)
+
+Two changes that move no bits (every parity row the same): the array layer's copies (record pushes, growth, the arena,
+the sort's last pass, the JSON arena's realloc) move eight bytes at a time through `_bhv_copy_bytes` instead of the
+stdlib's byte-at-a-time `memcpy`, and the cast shims (`_bhv_widen`, `_bhv_narrow` and the f64 tier's identities) are
+`#inline`. Interleaved A/B against 518d5c5, five rounds, each side's median, x86_64 ELF, load average 1–3; "every
+round" marks a row whose every new run beat every old one. The module tables above are not re-recorded: their figures
+predate this bite.
+
+| Bench | Before | After | Change |
+|---|---:|---:|---:|
+| `owned/push_1000` | 80,257 | 40,123 | −50% (every round) |
+| `relationship/record_interaction` | 292 | 217 | −26% (every round) |
+| `sentiment/keyword_dense` | 2,410 | 1,913 | −21% (every round) |
+| `ai/build_personality_metadata` | 962 | 783 | −19% (every round) |
+| `preference/top_preferences` (f32; f64) | 2,265; 2,264 | 1,949; 1,950 | −14%; −14% (every round) |
+| `belief/reinforce_100` (f32; f64) | 56,036; 57,860 | 49,941; 50,707 | −11%; −12% (every round) |
+| `mood/classify` | 63 | 57 | −10% (every round) |
+| `sentiment/intensifiers`, `sentences_3`, `negative_medium`, `mixed_emotions` | | | −6 to −9% (every round) |
+| `actr/rehearse_100` (f32; f64) | 61,186; 60,666 | 57,010; 57,272 | −7%; −6% (mixed) |
+| `mood/damped_step` (f64) | 44 | 51 | +16% (every round) |
+
+*f64 `mood/damped_step` and `mood/decay` (24 → 27 ns, mixed) call nothing either change touched, and a build with only
+the copies kept them at 44 and 25 ns (the minimum of five): the inlined shims move the code after them, a placement
+effect of a few ns on a loop that short. The generated layout helpers were tried `#inline` too and left as they were:
+they come after every module that calls them (ADR 015's order), and a one-pass compiler inlines only a call it reaches
+after the definition (a probe: `h` defined before its caller is inlined and left unreachable; after it, called).
+`tests/belief.bcyr` now times each of `bench_system`'s rows in its own loop, where seven tests per call were timed with
+the shortest rows (`cosmic_understanding` 22 ns and `classify_emotion` 7 ns above; 20 and 4 ns here, the medians).*

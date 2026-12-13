@@ -40,6 +40,20 @@ finding checked against the code before any fix. The logic review found no devia
   relationship values, causes and strategies read as written, as in 2.1.0.
 - Tests pin three invariants that golden rows do not hold: `compose_system_prompt`'s all-Balanced test, intuition's
   source order, actr's inline spreading (ai, intuition and actr suites, both tiers).
+- `tests/belief.bcyr` times each of `bench_system`'s rows in its own loop: seven tests per call were timed with the
+  shortest rows (`belief/cosmic_understanding`, `belief_emotion/classify_emotion`).
+
+### Performance
+- **owned, json: copies a word at a time** — record pushes, array growth, the arena, the stable sort's last pass and the
+  JSON arena's realloc used the stdlib's byte-at-a-time `memcpy`; they use `_bhv_copy_bytes` / `_bhv_copy_words`.
+- **mathx: the cast shims `#inline`** — `_bhv_widen` (now one `return`), `_bhv_narrow` and the f64 tier's identity
+  twins.
+- Interleaved A/B against 518d5c5, five rounds, medians (x86_64 ELF): `owned/push_1000` 80.3 → 40.1 µs (−50%),
+  `relationship/record_interaction` 292 → 217 ns (−26%), `sentiment/keyword_dense` 2,410 → 1,913 ns (−21%),
+  `ai/build_personality_metadata` 962 → 783 ns (−19%), `preference/top_preferences` 2,265 → 1,949 ns (−14%, both
+  tiers), `belief/reinforce_100` 56.0 → 49.9 µs (−11%; f64 −12%), other sentiment rows −6 to −9%; each faster in every
+  round. f64 `mood/damped_step` 44 → 51 ns (+16%), which calls neither: a code-placement effect
+  (docs/benchmarks-rust-v-cyrius.md). Every parity row is unchanged.
 
 ## [3.1.1] — 2026-12-13
 

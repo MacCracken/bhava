@@ -558,7 +558,7 @@ fn _bhv_bump_realloc(st, old, old_size, new_size): i64 {
     if (old != 0) {
         var n = old_size;
         if (new_size < n) { n = new_size; }
-        memcpy(q, old, n);
+        _bhv_copy_bytes(q, old, n);
     }
     return q;
 }

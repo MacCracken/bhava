@@ -166,16 +166,43 @@ fn bench_system(name, which, s: *BhvBeliefSystem, n: i64): i64 {
     bhv_world_model_update_from_beliefs(&wm, s);
     var t = bench_new(name);
     bench_batch_start(t);
+    # One loop per row: a chain of tests inside one loop would time the tests too, a share of the shortest rows.
     var i = 0;
-    while (i < n) {
-        if (which == 0) { _vb_sink = bhv_belief_system_coherence(s); }
-        if (which == 1) { _vb_sink = bhv_belief_system_beliefs_of_kind(s, 0, &ps, 0); }
-        if (which == 2) { _vb_sink = bhv_self_model_update_from_beliefs(&sm, s); }
-        if (which == 3) { _vb_sink = bhv_world_model_update_from_beliefs(&wm, s); }
-        if (which == 4) { _vb_sink = bhv_cosmic_understanding(u, &wm, c); }
-        if (which == 5) { _vb_sink = bhv_shadow_beliefs(s, th, &ps, 64); }
-        if (which == 6) { _vb_sink = bhv_classify_emotion(BHV_APPRAISED_EMOTION_PRIDE); }
-        i = i + 1;
+    if (which == 0) {
+        while (i < n) {
+            _vb_sink = bhv_belief_system_coherence(s);
+            i = i + 1;
+        }
+    } elif (which == 1) {
+        while (i < n) {
+            _vb_sink = bhv_belief_system_beliefs_of_kind(s, 0, &ps, 0);
+            i = i + 1;
+        }
+    } elif (which == 2) {
+        while (i < n) {
+            _vb_sink = bhv_self_model_update_from_beliefs(&sm, s);
+            i = i + 1;
+        }
+    } elif (which == 3) {
+        while (i < n) {
+            _vb_sink = bhv_world_model_update_from_beliefs(&wm, s);
+            i = i + 1;
+        }
+    } elif (which == 4) {
+        while (i < n) {
+            _vb_sink = bhv_cosmic_understanding(u, &wm, c);
+            i = i + 1;
+        }
+    } elif (which == 5) {
+        while (i < n) {
+            _vb_sink = bhv_shadow_beliefs(s, th, &ps, 64);
+            i = i + 1;
+        }
+    } else {
+        while (i < n) {
+            _vb_sink = bhv_classify_emotion(BHV_APPRAISED_EMOTION_PRIDE);
+            i = i + 1;
+        }
     }
     bench_batch_stop(t, n);
     bench_report(t);

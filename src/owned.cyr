@@ -118,7 +118,7 @@ fn _bhv_arr_reserve(a: *BhvArray, n): i64 {
     if (cap > _BHV_ARR_MAX_BYTES / stride) { cap = n; }
     var p = _bhv_alloc(cap * stride);
     if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
-    if (a.len > 0) { memcpy(p, a.data, a.len * stride); }
+    if (a.len > 0) { _bhv_copy_bytes(p, a.data, a.len * stride); }
     _bhv_free(a.data);
     a.data = p;
     a.cap = cap;
@@ -131,7 +131,7 @@ fn _bhv_arr_reserve(a: *BhvArray, n): i64 {
 fn _bhv_arr_push(a: *BhvArray, rec): i64 {
     var e = _bhv_arr_reserve(a, a.len + 1);
     if (e != BHV_ERR_NONE) { return e; }
-    memcpy(a.data + a.len * a.stride, rec, a.stride);
+    _bhv_copy_bytes(a.data + a.len * a.stride, rec, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -219,7 +219,7 @@ fn _bhv_arena_take(ar: *BhvArena, n): i64 {
 #must_use
 fn _bhv_arena_copy(ar: *BhvArena, p, n): i64 {
     var q = _bhv_arena_take(ar, n);
-    if (q != 0 && n > 0) { memcpy(q, p, n); }
+    if (q != 0 && n > 0) { _bhv_copy_bytes(q, p, n); }
     return q;
 }
 
@@ -598,7 +598,7 @@ fn _bhv_sort_merge(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
         dst = t;
         width = width * 2;
     }
-    if (src != idx) { memcpy(idx, src, n * 8); }
+    if (src != idx) { _bhv_copy_words(idx, src, n * 8); }
     _bhv_scratch_give(buf, slot);
     return BHV_ERR_NONE;
 }

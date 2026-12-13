@@ -291,9 +291,9 @@ fn _bhv_of_int(n): i64 {  # f32
 # quieted.
 #must_use
 #pure
+#inline
 fn _bhv_widen(x: f32): f64 {
-    var d: f64 = f32_to(x);
-    return d;
+    return f32_to(x);
 }
 
 # Rust's `x as f32` for an f64: "Casting from an f64 to an f32 will produce the closest possible f32 … rounding is
@@ -302,6 +302,7 @@ fn _bhv_widen(x: f32): f64 {
 # only narrowing an f32-tier module may write. Returns the bits.
 #must_use
 #pure
+#inline
 fn _bhv_narrow(x: f64): i64 {  # f32
     return f32_from(x);
 }
@@ -528,6 +529,7 @@ fn _bhv64_of_u64(n): f64 {
 # The f64 tier's _bhv_widen: the identity.
 #must_use
 #pure
+#inline
 fn _bhv64_widen(x: f64): f64 {
     return x;
 }
@@ -535,6 +537,7 @@ fn _bhv64_widen(x: f64): f64 {
 # The f64 tier's _bhv_narrow: the identity.
 #must_use
 #pure
+#inline
 fn _bhv64_narrow(x: f64): f64 {
     return x;
 }

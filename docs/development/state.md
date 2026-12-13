@@ -84,7 +84,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | 3.1.x, P6's library half, bite 3: P6-10.02 and .03, P6-11, P6-12; all 163 cases on the library | done 2026-12-13 (e4045dd) |
 | 3.1.1: the docs give P6's figures as the library's; `VERSION` 3.1.1 | done 2026-12-13 (b153ee2, tag 3.1.1) |
 | P(-1) audit, bite 1: four read-only reviews; the memory-safety fixes and their regression tests; `state.md`'s stale sections | done 2026-12-13 (030e2aa) |
-| P(-1) audit, bite 2: the JSON arena's ceiling; three invariant tests; the threat model's JSON, value and collection rows | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 2: the JSON arena's ceiling; three invariant tests; the threat model's JSON, value and collection rows | done 2026-12-13 (518d5c5) |
+| P(-1) audit, bite 3a: word copies in the array layer and the JSON arena; the cast shims `#inline`; `belief.bcyr`'s rows each in a loop | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1058,7 +1059,18 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 2 (2026-12-13, uncommitted at this writing).** The JSON reader's freelist arena now stops at
+**P(-1) audit, bite 3a (2026-12-13, uncommitted at this writing).** The first performance findings, none moving a
+bit (every parity row the same): the array layer's and the JSON arena's copies go a word at a time, and the cast shims
+are `#inline`. Interleaved A/B against 518d5c5 (five rounds; docs/benchmarks-rust-v-cyrius.md, its last section):
+`owned/push_1000` −50%, `record_interaction` −26%, `keyword_dense` −21%, `build_personality_metadata` −19%,
+`top_preferences` −14%, `reinforce_100` −11%; f64 `damped_step` +16%, a placement effect (it calls neither). Found:
+`#inline` on the generated layout helpers does nothing, since they come after every caller (ADR 015's order) and a
+call is inlined only after the definition (probe); placing them first is a layout change, open. **Open:** the
+findings left (accessors re-resolved per element, the sort's two calls per comparison, `apply_decay`'s causes, clamp
+layers on values in range, static text re-measured, affective's ring lookups, contagion, compatibility), the module
+tables and the f64 column re-recorded; for the maintainer, `from_ocean`'s `round` rewrite.
+
+**P(-1) audit, bite 2 (2026-12-13, 518d5c5).** The JSON reader's freelist arena now stops at
 its stated ceiling: after a try at 96 times the text it took 192 times, and now takes 128 times plus 64 KiB
 (`_bhv_json_arena_next`, tests/json.tcyr). Three tests pin invariants that golden rows do not hold, each checked
 against a mutant: `compose_system_prompt`'s all-Balanced test against 2.1.0's empty-disposition test (tests/ai.tcyr,
