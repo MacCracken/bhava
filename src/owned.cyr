@@ -489,20 +489,6 @@ fn _bhv_scratch_claimed(): i64 {
 # one rule for every site. The keys are binary64: an f32 key widens exactly, so its order is kept, and the sort is one
 # function for both tiers.
 
-# 1 when key x sorts strictly before key y: a NaN never does, and every other key sorts before a NaN; otherwise x < y
-# (ascending) or x > y (descending), so equal keys, −0 and +0 among them, keep their order.
-#must_use
-fn _bhv_sort_before(x: f64, y: f64, descending): i64 {
-    if (x != x) { return 0; }
-    if (y != y) { return 1; }
-    if (descending == 1) {
-        if (x > y) { return 1; }
-        return 0;
-    }
-    if (x < y) { return 1; }
-    return 0;
-}
-
 # The address p, of a scratch buffer say, as a pointer to record indices: a plain word given to a typed pointer warns.
 #must_use
 #pure
@@ -535,26 +521,11 @@ fn _bhv_sort_stable_words(idx: *i64, n, words: *i64, descending): i64 {
     return _bhv_sort_merge(idx, n, 0, words, descending);
 }
 
-# 1 when record a's key sorts strictly before record b's: the integer keys `words` when it is no null pointer, else the
-# float keys by _bhv_sort_before.
-#must_use
-fn _bhv_sort_key_before(keys: *f64, words: *i64, a, b, descending): i64 {
-    if (words != 0) {
-        var x = words[a];
-        var y = words[b];
-        if (descending == 1) {
-            if (x > y) { return 1; }
-            return 0;
-        }
-        if (x < y) { return 1; }
-        return 0;
-    }
-    var kx: f64 = keys[a];
-    var ky: f64 = keys[b];
-    return _bhv_sort_before(kx, ky, descending);
-}
-
-# The merge sort behind both: float keys, or integer keys when `words` is no null pointer.
+# The merge sort behind both: float keys, or integer keys when `words` is no null pointer. A record from the right run
+# goes first only when its key sorts strictly before the left one's, so equal keys keep their order. A float key x sorts
+# before y when x is no NaN and y is one, or neither is and x < y (ascending) or x > y (descending): a NaN never sorts
+# before anything, and −0 and +0 are equal. The comparison is written in the merge, where a call per comparison was
+# most of a short sort's time (`owned/sort_64`, docs/benchmarks-rust-v-cyrius.md).
 #must_use
 fn _bhv_sort_merge(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
     if (n <= 1) { return BHV_ERR_NONE; }
@@ -580,7 +551,27 @@ fn _bhv_sort_merge(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
                 } elif (j < hi) {
                     var rj = load64(src + 8 * j);
                     var li = load64(src + 8 * i);
-                    if (_bhv_sort_key_before(keys, words, rj, li, descending) == 1) { take_right = 1; }
+                    if (words != 0) {
+                        var x = words[rj];
+                        var y = words[li];
+                        if (descending == 1) {
+                            if (x > y) { take_right = 1; }
+                        } elif (x < y) {
+                            take_right = 1;
+                        }
+                    } else {
+                        var kx: f64 = keys[rj];
+                        var ky: f64 = keys[li];
+                        if (kx == kx) {
+                            if (ky != ky) {
+                                take_right = 1;
+                            } elif (descending == 1) {
+                                if (kx > ky) { take_right = 1; }
+                            } elif (kx < ky) {
+                                take_right = 1;
+                            }
+                        }
+                    }
                 }
                 if (take_right == 1) {
                     store64(dst + 8 * k, load64(src + 8 * j));

@@ -86,7 +86,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 1: four read-only reviews; the memory-safety fixes and their regression tests; `state.md`'s stale sections | done 2026-12-13 (030e2aa) |
 | P(-1) audit, bite 2: the JSON arena's ceiling; three invariant tests; the threat model's JSON, value and collection rows | done 2026-12-13 (518d5c5) |
 | P(-1) audit, bite 3a: word copies in the array layer and the JSON arena; the cast shims `#inline`; `belief.bcyr`'s rows each in a loop | done 2026-12-13 (d9a519c) |
-| P(-1) audit, bite 3b: the belief, activation and preference scans read their array once | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 3b: the belief, activation and preference scans read their array once | done 2026-12-13 (1353849) |
+| P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1060,7 +1061,15 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 3b (2026-12-13, uncommitted at this writing).** The belief, activation and preference stores'
+**P(-1) audit, bite 3c (2026-12-13, uncommitted at this writing).** The stable sort's comparison is written in its
+merge (two calls a comparison before; tests/owned.tcyr now holds the merge to a stable insertion sort over 400
+arrays, and an unstable mutant fails it), and `apply_decay` reads the active causes once. No bit moves. Interleaved
+A/B against 1353849 on a loaded host, read by round: `sort_64` −30% (7 of 7), `top_preferences` −14% (7 of 7),
+`salience/filter_100` −4 to −9% (7 of 7), `apply_decay` −12% in f32 (7 of 7) and not established in f64. **Open:**
+clamp layers on values in range, static text re-measured, affective's ring lookups, contagion, compatibility; the
+tables and the f64 column re-recorded on a quiet host.
+
+**P(-1) audit, bite 3b (2026-12-13, 1353849).** The belief, activation and preference stores'
 scans (finds, evictions, decays, coherence, kind and shadow queries, the models, the sorts' key passes, the JSON
 writers, the drops) read the record array's address once and step a typed pointer, three calls a record fewer; scans
 that can grow the array keep the accessor. No bit moves. Interleaved A/B against d9a519c (seven rounds on a loaded

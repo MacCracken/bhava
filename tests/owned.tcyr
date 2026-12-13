@@ -115,6 +115,106 @@ fn owned_sort(): i64 {
     return 0;
 }
 
+# A pseudo-random word from *st (a 64-bit LCG): the same on every run and target.
+fn _ow_next(st: *i64): i64 {
+    var x = st[0] * 6364136223846793005 + 1442695040888963407;
+    st[0] = x;
+    return x >> 33;
+}
+
+# 1 when record a's key sorts strictly before record b's, the sort's rule written plainly: the integer keys when words
+# is no null pointer; a NaN float key never sorts before anything and every other key sorts before a NaN.
+fn _ow_before(keys: *f64, words: *i64, a, b, descending): i64 {
+    if (words != 0) {
+        if (descending == 1) {
+            if (words[a] > words[b]) { return 1; }
+            return 0;
+        }
+        if (words[a] < words[b]) { return 1; }
+        return 0;
+    }
+    var x: f64 = keys[a];
+    var y: f64 = keys[b];
+    if (x != x) { return 0; }
+    if (y != y) { return 1; }
+    if (descending == 1) {
+        if (x > y) { return 1; }
+        return 0;
+    }
+    if (x < y) { return 1; }
+    return 0;
+}
+
+# The reference: a stable insertion sort of the n indices at idx. Returns 0.
+fn _ow_insertion(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
+    var i = 1;
+    while (i < n) {
+        var v = idx[i];
+        var j = i;
+        while (j > 0) {
+            if (_ow_before(keys, words, v, idx[j - 1], descending) == 0) { break; }
+            idx[j] = idx[j - 1];
+            j = j - 1;
+        }
+        idx[j] = v;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# The merge sort gives the stable insertion sort's permutation: 400 arrays of up to 69 keys drawn from NaN, ±0, ±∞ and
+# repeated values, both ways, float keys and integer ones (P(-1) audit: the merge's comparison written inline).
+fn owned_sort_reference(): i64 {
+    test_group("owned: the sort against a stable insertion sort");
+    var pool: f64[9];
+    pool[0] = BHV64_CORE_NAN;
+    pool[1] = -0.0;
+    pool[2] = 0.0;
+    pool[3] = 0.25;
+    pool[4] = 0.5;
+    pool[5] = 1.0;
+    pool[6] = -1.0;
+    pool[7] = BHV64_CORE_INFINITY;
+    pool[8] = -BHV64_CORE_INFINITY;
+    var keys: f64[70];
+    var words: i64[70];
+    var got: i64[70];
+    var want: i64[70];
+    var st: i64[1];
+    st[0] = 12345;
+    var bad = 0;
+    var t = 0;
+    while (t < 400) {
+        var n = _ow_next(&st) % 70;
+        var k = 0;
+        while (k < n) {
+            var y: f64 = pool[_ow_next(&st) % 9];
+            keys[k] = y;
+            words[k] = _ow_next(&st) % 7 - 3;
+            got[k] = k;
+            want[k] = k;
+            k = k + 1;
+        }
+        var desc = t % 2;
+        var wp: *i64 = 0;
+        if ((t / 2) % 2 == 1) { wp = &words; }
+        var e = BHV_ERR_NONE;
+        if (wp == 0) { e = _bhv_sort_stable(&got, n, &keys, desc); }
+        else { e = _bhv_sort_stable_words(&got, n, wp, desc); }
+        _ow_insertion(&want, n, &keys, wp, desc);
+        if (e != BHV_ERR_NONE) { bad = bad + 1; }
+        k = 0;
+        while (k < n) {
+            if (got[k] != want[k]) { bad = bad + 1; }
+            k = k + 1;
+        }
+        t = t + 1;
+    }
+    assert_eq(bad, 0, "the same permutation every time");
+    assert_eq(_bhv_scratch_claimed(), 0, "the merge buffer given back");
+    return 0;
+}
+
 # The sort's out-of-memory path: a merge buffer that cannot be had leaves the indices as they were.
 fn owned_sort_oom(): i64 {
     test_group("owned: the sort out of memory");
@@ -211,6 +311,7 @@ fn main(): i64 {
     owned_arena();
     owned_sort_oom();
     owned_sort();
+    owned_sort_reference();
     equal_bytes();
     return assert_summary();
 }

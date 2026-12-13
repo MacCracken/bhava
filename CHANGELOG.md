@@ -61,6 +61,12 @@ finding checked against the code before any fix. The logic review found no devia
   `belief_emotion/shadow_beliefs_query` −61% (−69%), `belief/coherence_256` −54% (−49%), `actr/rehearse_100` −23%
   (−36%), `belief/reinforce_100` −12% (−23%), `preference/top_preferences` −13% (−20%); no row slower. Every parity
   row is unchanged.
+- **owned: the stable sort compares in its merge** — each comparison was two calls; the same rule is written inline
+  (tests/owned.tcyr holds it to a stable insertion sort over 400 arrays of NaN, ±0, ±∞ and ties). **mood:
+  `apply_decay` reads the causes once** for its six emotions. Interleaved A/B against 1353849, seven rounds, a loaded
+  host: `owned/sort_64` −30% (faster in 7 of 7 rounds), `preference/top_preferences` −14% (7 of 7; f64 −15%, 6 of 7),
+  `salience/filter_100` −4% (f64 −9%; 7 of 7 each), `mood/apply_decay` −12% (7 of 7; f64 −8%, 4 of 7, not
+  established). Every parity row is unchanged.
 
 ## [3.1.1] — 2026-12-13
 

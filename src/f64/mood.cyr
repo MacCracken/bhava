@@ -723,9 +723,18 @@ fn bhv64_emotional_state_apply_decay(s: *Bhv64EmotionalState, now: *BhvTime): i6
     var b: Bhv64MoodVector;
     bhv64_mood_vector_blend(&b, mood, _bhv64_emotional_state_baseline_at(s), factor);
     var bf: *f64 = &b;
+    # is_cause_active for each emotion, the causes read once (the loop changes only the mood): none holds any when
+    # there are none.
+    var ca: *BhvArray = _bhv64_emotional_state_active_causes_at(s);
     var e = 0;
     while (e < BHV_EMOTION_COUNT) {
-        if (bhv64_emotional_state_is_cause_active(s, e) == 0) {
+        var held = 0;
+        var k = 0;
+        while (held == 0 && k < ca.len) {
+            held = _bhv_active_cause_has(_bhv_active_cause_at(ca.data, k), e);
+            k = k + 1;
+        }
+        if (held == 0) {
             var v: f64 = bf[e];
             bhv64_mood_vector_set(mood, e, v);
         }

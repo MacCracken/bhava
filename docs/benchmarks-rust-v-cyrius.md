@@ -742,3 +742,23 @@ of a loaded host (load average 13–21): the absolute figures ran about twice th
 
 *No row was slower in its median. The rows without "every round" overlapped in at least one round on that host.*
 
+## The P(-1) audit, bite 3c (2026-12-13)
+
+The stable sort compares in its merge, where each comparison was two calls (`_bhv_sort_key_before`, a 5-parameter
+function, then `_bhv_sort_before`); `apply_decay` reads the active causes once for its six emotions, where each emotion
+scanned them through `is_cause_active`. No bit moves (every parity row the same; tests/owned.tcyr holds the merge to a
+stable insertion sort over 400 arrays). Interleaved A/B against 1353849, seven rounds, pinned to CPU 10 of a loaded host
+(load average 10–18): untouched rows moved up to ±16%, so a change is read by round, each round's new run against its
+old one.
+
+| Bench | Median change | Rounds faster |
+|---|---:|---:|
+| `owned/sort_64` | −30% | 7 of 7 |
+| `preference/top_preferences` (f32; f64) | −14%; −15% | 7 of 7; 6 of 7 |
+| `salience/filter_100` (f32; f64) | −4%; −9% | 7 of 7; 7 of 7 |
+| `mood/apply_decay` (f32; f64) | −12%; −8% | 7 of 7; 4 of 7 |
+| `actr/retrieve_above` (f32; f64) | +1%; −2% | 2 of 7; 4 of 7 |
+
+*`apply_decay`'s gain is small (most rounds 2–12% in f32) and not established in f64; `retrieve_above` sorts few
+entries, and its two logs and an exp per entry are its time (P7).*
+
