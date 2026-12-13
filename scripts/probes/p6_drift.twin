@@ -1,0 +1,3 @@
+# Probe P6's generated input (scripts/probes/run.sh's header): the f64 twin of the library half's sessions, written by
+# `scripts/gen_f64.py . --file` before the build, so scripts/probes/p6_drift.cyr runs every session on both tiers.
+scripts/probes/p6_drift_mod.cyr build/probes/p6_drift_mod64.cyr

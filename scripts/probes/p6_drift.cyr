@@ -1,0 +1,700 @@
+# Probe 6's library half (port plan §5 step 9, P6; ADR 012, "What f32 costs"; port-parity.md §14.13): the long
+# sessions of scripts/p6_drift.py (the model: bhava 2.1.0's formulas transcribed once and run in four arithmetic
+# contexts) run on the library itself, the f32 tier's bhv_* functions and the f64 tier's bhv64_*, on three targets.
+# scripts/probes/p6_drift_mod.cyr holds the sessions, written as an f32-tier file; run.sh writes its twin,
+# build/probes/p6_drift_mod64.cyr, with `scripts/gen_f64.py . --file` (scripts/probes/p6_drift.twin) before the build.
+# This driver includes [lib.dual]'s files in their order, then the module and its twin, so one program holds both tiers,
+# and prints each case's lines.
+#
+# Each line is `<id> <quick|all> key=value …`: for each case, the tokens of its record line
+# (scripts/p6_drift.expected, under the same id) that depend on nothing but the binary contexts, B32 (the f32 tier) and
+# B64 (the f64 tier), with the case's parameters: a session's hash over every frame's values and labels per tier
+# (`B32=h:`, `B64=h:`, folded as the model's Track folds them), a value's bits (`g:` binary32, `f:` binary64), and the
+# counts a tier's session reaches. scripts/probes/p6_drift.py, the reference, prints those tokens from the record,
+# whose digest `p6_drift.py --check` holds at every gate; the record's error and flip figures (each tier against
+# exact arithmetic) then describe the library: a line matches only when the library's values are the model's B32 and
+# B64 values bit for bit, at every frame of the session. The default build prints the quick cases (the gate's);
+# `-D P6_ALL` adds the rest, run by hand against `python3 -I -B scripts/probes/p6_drift.py --all` (single-threaded:
+# minutes, not seconds; its .compile fact builds it warning-free at every gate). No line depends on the target.
+#
+# The cases, as the model numbers them:
+#   P6-01  apply_decay's factor (mood/types.rs:338), read from the library through apply_decay itself: per half-life
+#          the largest Δt whose factor is 0 (`lost32`, `lost64`), then per Δt the factor in each tier (`f32`, `f64`),
+#          the f32 factor's units of 2^-24 (`k`) and whether it is 0 (`lost`), and the factors' hash over the window of
+#          65 Δt around it;
+#   P6-02  decay to the stall: the f32 tier's stall tick, its state and distance from the baseline, then the f64 tier
+#          over as many ticks (its state and stall tick) and each tier's first halving;
+#   P6-03  mood sessions (`stimulate_at`, `apply_decay`, `classify`, `dominant_emotion`): each tier's hash;
+#   P6-04  damping sessions (`impulse`, `step`, the plan, `is_settled`): each tier's hash; the calls per case are the
+#          record's, set by the exact context's sub-step plan;
+#   P6-05  the sub-step plans over a decimal grid and seeded pairs: each tier's hash.
+#
+#   bash scripts/probes/run.sh p6_drift                          # the twin, the build and the run on three targets
+#   python3 -I -B scripts/gen_f64.py . --file scripts/probes/p6_drift_mod.cyr build/probes/p6_drift_mod64.cyr
+#   cyrius build scripts/probes/p6_drift.cyr build/probes/p6_drift && ./build/probes/p6_drift
+#   cyrius build -D P6_ALL scripts/probes/p6_drift.cyr build/probes/p6_drift_all && ./build/probes/p6_drift_all
+#   python3 -I -B scripts/probes/p6_drift.py --all              # what the -D P6_ALL build must print
+
+include "src/constants.cyr"
+include "src/crmath_data.cyr"
+include "src/crmath.cyr"
+include "src/crf32.cyr"
+include "src/mathx.cyr"
+include "src/fmtf.cyr"
+include "src/ucd.cyr"
+include "src/text.cyr"
+include "src/time.cyr"
+include "src/error.cyr"
+include "src/logging.cyr"
+include "src/owned.cyr"
+include "src/json.cyr"
+include "src/types.cyr"
+include "src/curves.cyr"
+include "src/traits_data.cyr"
+include "src/traits_shared.cyr"
+include "src/traits.cyr"
+include "src/mood_shared.cyr"
+include "src/mood.cyr"
+include "src/archetype_data.cyr"
+include "src/archetype_shared.cyr"
+include "src/spirit.cyr"
+include "src/presets_data.cyr"
+include "src/presets_shared.cyr"
+include "src/sentiment_data.cyr"
+include "src/sentiment_shared.cyr"
+include "src/sentiment.cyr"
+include "src/monitor.cyr"
+include "src/ai_shared.cyr"
+include "src/ai.cyr"
+include "src/relationship_shared.cyr"
+include "src/relationship.cyr"
+include "src/appraisal_shared.cyr"
+include "src/appraisal.cyr"
+include "src/stress_shared.cyr"
+include "src/stress.cyr"
+include "src/regulation_shared.cyr"
+include "src/regulation.cyr"
+include "src/growth.cyr"
+include "src/rhythm.cyr"
+include "src/microexpr.cyr"
+include "src/affective.cyr"
+include "src/proximity_shared.cyr"
+include "src/proximity.cyr"
+include "src/reasoning_shared.cyr"
+include "src/reasoning.cyr"
+include "src/eq_shared.cyr"
+include "src/eq.cyr"
+include "src/display_rules_shared.cyr"
+include "src/display_rules.cyr"
+include "src/energy_shared.cyr"
+include "src/energy.cyr"
+include "src/circadian_shared.cyr"
+include "src/circadian.cyr"
+include "src/flow_shared.cyr"
+include "src/flow.cyr"
+include "src/salience_shared.cyr"
+include "src/salience.cyr"
+include "src/actr.cyr"
+include "src/preference.cyr"
+include "src/active_hours.cyr"
+include "src/environment_shared.cyr"
+include "src/environment.cyr"
+include "src/belief_shared.cyr"
+include "src/belief.cyr"
+include "src/intuition_shared.cyr"
+include "src/intuition.cyr"
+include "src/aesthetic_shared.cyr"
+include "src/aesthetic.cyr"
+include "src/zodiac_data.cyr"
+include "src/zodiac_shared.cyr"
+include "src/zodiac.cyr"
+include "src/store_shared.cyr"
+include "src/store.cyr"
+include "src/layout_shared_data.cyr"
+include "src/layout.cyr"
+include "src/f64/types.cyr"
+include "src/f64/curves.cyr"
+include "src/f64/traits.cyr"
+include "src/f64/mood.cyr"
+include "src/f64/spirit.cyr"
+include "src/f64/sentiment.cyr"
+include "src/f64/monitor.cyr"
+include "src/f64/ai.cyr"
+include "src/f64/relationship.cyr"
+include "src/f64/appraisal.cyr"
+include "src/f64/stress.cyr"
+include "src/f64/regulation.cyr"
+include "src/f64/growth.cyr"
+include "src/f64/rhythm.cyr"
+include "src/f64/microexpr.cyr"
+include "src/f64/affective.cyr"
+include "src/f64/proximity.cyr"
+include "src/f64/reasoning.cyr"
+include "src/f64/eq.cyr"
+include "src/f64/display_rules.cyr"
+include "src/f64/energy.cyr"
+include "src/f64/circadian.cyr"
+include "src/f64/flow.cyr"
+include "src/f64/salience.cyr"
+include "src/f64/actr.cyr"
+include "src/f64/preference.cyr"
+include "src/f64/active_hours.cyr"
+include "src/f64/environment.cyr"
+include "src/f64/belief.cyr"
+include "src/f64/intuition.cyr"
+include "src/f64/aesthetic.cyr"
+include "src/f64/zodiac.cyr"
+include "src/f64/store.cyr"
+include "src/f64/layout.cyr"
+
+include "scripts/probes/p6_drift_mod.cyr"
+include "build/probes/p6_drift_mod64.cyr"
+
+# The model's T0, 2026-06-21T12:00:00Z (rhythm.rs:341, circadian.rs's tests), in µs; FNV-1a's 64-bit offset basis and
+# prime, P2's hash step (scripts/probes/p2_midpoints.cyr); the model's SEED6 (scripts/oracle/gen.py's SEED + 6).
+var BHV_P6_T0 = 1782043200000000;
+var BHV_P6_BASIS = 0xCBF29CE484222325;
+var BHV_P6_PRIME = 0x100000001B3;
+var BHV_P6_SEED = 1651007868;
+
+# The line being built, sent with one write, so a run that stops early (wine can stop writing and still exit 0) loses
+# whole lines, which run.sh counts.
+var BHV_P6_LINE: u8[512];
+var BHV_P6_LEN = 0;
+
+# ── the precision-free helpers both tiers' sessions call ──
+
+# P2's hash step: FNV-1a's over a 64-bit word, then an xorshift that carries the high bits down (the model's fold).
+#must_use
+fn _bhvp6_fold(h, w): i64 {
+    var m = (h ^ w) * BHV_P6_PRIME;
+    return m ^ (m >> 32);
+}
+
+# A binary32's word: its bits (the model's B32 word, mpfr_ref.f32_bits). The low 32 bits of the slot are the value.
+#must_use
+fn _bhv_p6_word(x: f32): i64 {
+    return load64(&x) & 0xFFFFFFFF;
+}
+
+# A binary64's word: its bits (the model's B64 word, mpfr_ref.bits).
+#must_use
+fn _bhv64_p6_word(x: f64): i64 {
+    return load64(&x);
+}
+
+# A binary64's bits, in either tier.
+#must_use
+fn _bhvp6_bits64(x: f64): i64 {
+    return load64(&x);
+}
+
+# The model's number for a BhvMoodState member: the model lists Euphoric before Content (MOOD_STATES), the library
+# Content first; every other member has the same number.
+#must_use
+fn _bhvp6_state_label(s): i64 {
+    if (s == BHV_MOOD_STATE_CONTENT) { return 2; }
+    if (s == BHV_MOOD_STATE_EUPHORIC) { return 1; }
+    return s;
+}
+
+# The model's Rng (scripts/oracle/gen.py): xorshift64* from max(seed, 1), its state in r[0].
+fn _bhvp6_rng_init(r: *i64, seed): i64 {
+    var s = seed;
+    if (s < 1) { s = 1; }
+    r[0] = s;
+    return 0;
+}
+
+# The next 64-bit draw.
+fn _bhvp6_rng_next(r: *i64): i64 {
+    var x = r[0];
+    x = x ^ (x >> 12);
+    x = x ^ (x << 25);
+    x = x ^ (x >> 27);
+    r[0] = x;
+    return x * 0x2545F4914F6CDD1D;
+}
+
+# x mod m for x read as an unsigned 64-bit integer and 0 < m < 2^62 (Python's `%` on the draw).
+#must_use
+fn _bhvp6_umod(x, m): i64 {
+    if (x >= 0) { return x % m; }
+    var hm = ((x >> 1) % m) * 2;
+    return (hm + (x & 1)) % m;
+}
+
+# The model's `rng.int(lo, hi)`: lo + next() mod (hi - lo + 1).
+fn _bhvp6_rng_int(r: *i64, lo, hi): i64 {
+    return lo + _bhvp6_umod(_bhvp6_rng_next(r), hi - lo + 1);
+}
+
+# The model's `rng.uniform(lo, hi)`: lo + (hi - lo) * unit, unit the draw's top 53 bits over 2^53, in binary64.
+fn _bhvp6_rng_uniform(r: *i64, lo: f64, hi: f64): f64 {
+    var n = _bhvp6_rng_next(r) >> 11;
+    var u: f64 = f64_from(n);
+    var unit: f64 = u / 9007199254740992.0;
+    var w: f64 = hi - lo;
+    return lo + w * unit;
+}
+
+# ── the line ──
+
+# Appends the NUL-terminated text s; it stops at 480 bytes, so a long text is cut, never overflows.
+fn _bhvp6_put(s): i64 {
+    var i = 0;
+    while (load8(s + i) != 0) {
+        if (BHV_P6_LEN >= 480) { return 0; }
+        store8(&BHV_P6_LINE + BHV_P6_LEN, load8(s + i));
+        BHV_P6_LEN = BHV_P6_LEN + 1;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends v's nd lowercase hex digits.
+fn _bhvp6_hex(v, nd): i64 {
+    var k = nd - 1;
+    while (k >= 0) {
+        var d = (v >> (k * 4)) & 0xF;
+        var c = 48 + d;
+        if (d >= 10) { c = 87 + d; }
+        store8(&BHV_P6_LINE + BHV_P6_LEN, c);
+        BHV_P6_LEN = BHV_P6_LEN + 1;
+        k = k - 1;
+    }
+    return 0;
+}
+
+# Appends v in decimal, a minus sign first when v < 0 (|v| < 2^63).
+fn _bhvp6_dec(v): i64 {
+    if (v < 0) {
+        _bhvp6_put("-");
+        v = 0 - v;
+    }
+    var digits: u8[24];
+    var n = 0;
+    while (n == 0 || v > 0) {
+        store8(&digits + n, 48 + v % 10);
+        v = v / 10;
+        n = n + 1;
+    }
+    while (n > 0) {
+        n = n - 1;
+        store8(&BHV_P6_LINE + BHV_P6_LEN, load8(&digits + n));
+        BHV_P6_LEN = BHV_P6_LEN + 1;
+    }
+    return 0;
+}
+
+# Starts a line with `P6-<gg>.<nn><suffix> <quick|all>`.
+fn _bhvp6_open(g, n, suffix, quick): i64 {
+    BHV_P6_LEN = 0;
+    _bhvp6_put("P6-");
+    if (g < 10) { _bhvp6_put("0"); }
+    _bhvp6_dec(g);
+    _bhvp6_put(".");
+    if (n < 10) { _bhvp6_put("0"); }
+    _bhvp6_dec(n);
+    _bhvp6_put(suffix);
+    if (quick == 1) { _bhvp6_put(" quick"); } else { _bhvp6_put(" all"); }
+    return 0;
+}
+
+# Appends ` <key>=<text>`.
+fn _bhvp6_kv(key, text): i64 {
+    _bhvp6_put(" ");
+    _bhvp6_put(key);
+    _bhvp6_put("=");
+    _bhvp6_put(text);
+    return 0;
+}
+
+# Appends ` <key>=<v>` in decimal, `-` for v == dash.
+fn _bhvp6_kn(key, v, dash): i64 {
+    _bhvp6_kv(key, "");
+    if (v == dash) { _bhvp6_put("-"); } else { _bhvp6_dec(v); }
+    return 0;
+}
+
+# Appends ` <key>=g:<8 hex digits>` (a binary32's bits).
+fn _bhvp6_kg(key, w): i64 {
+    _bhvp6_kv(key, "g:");
+    _bhvp6_hex(w, 8);
+    return 0;
+}
+
+# Appends ` <key>=f:<16 hex digits>` (a binary64's bits).
+fn _bhvp6_kf(key, w): i64 {
+    _bhvp6_kv(key, "f:");
+    _bhvp6_hex(w, 16);
+    return 0;
+}
+
+# Appends ` <key>=h:<16 hex digits>` (a hash).
+fn _bhvp6_kh(key, w): i64 {
+    _bhvp6_kv(key, "h:");
+    _bhvp6_hex(w, 16);
+    return 0;
+}
+
+# Ends the line with a newline and writes it.
+fn _bhvp6_close(): i64 {
+    store8(&BHV_P6_LINE + BHV_P6_LEN, 10);
+    print(&BHV_P6_LINE, BHV_P6_LEN + 1);
+    return 0;
+}
+
+# Whether a case of the given kind runs in this build: every quick case, and the others under -D P6_ALL.
+#must_use
+fn _bhvp6_runs(quick): i64 {
+    var r = quick;
+    #ifdef P6_ALL
+    r = 1;
+    #endif
+    return r;
+}
+
+# ── P6-01: apply_decay's factor ──
+
+# The half-lives' texts (the model's H_SECS), by index 0 to 5.
+#must_use
+fn _bhvp6_h_text(i): i64 {
+    if (i == 0) { return "1.0s"; }
+    if (i == 1) { return "60.0s"; }
+    if (i == 2) { return "300.0s"; }
+    if (i == 3) { return "3600.0s"; }
+    if (i == 4) { return "86400.0s"; }
+    return "604800.0s";
+}
+
+# The half-life of index i in seconds (binary64, the model's dinp of its text).
+#must_use
+fn _bhvp6_h(i): f64 {
+    if (i == 0) { return 1.0; }
+    if (i == 1) { return 60.0; }
+    if (i == 2) { return 300.0; }
+    if (i == 3) { return 3600.0; }
+    if (i == 4) { return 86400.0; }
+    return 604800.0;
+}
+
+# The Δt in µs (the model's DT_US), by index 0 to 9.
+#must_use
+fn _bhvp6_dt(i): i64 {
+    if (i == 0) { return 1; }
+    if (i == 1) { return 10; }
+    if (i == 2) { return 100; }
+    if (i == 3) { return 1000; }
+    if (i == 4) { return 4167; }
+    if (i == 5) { return 16667; }
+    if (i == 6) { return 100000; }
+    if (i == 7) { return 1000000; }
+    if (i == 8) { return 60000000; }
+    return 3600000000;
+}
+
+# The f32 factor's units of 2^-24, ⌊f · 2^24⌋, from its bits w (f < 0.5, f >= 0); -1 for f >= 0.5 (the model's k).
+#must_use
+fn _bhvp6_units(w): i64 {
+    var e = (w >> 23) & 0xFF;
+    if (e >= 126) { return -1; }
+    if (e == 0) { return 0; }
+    var m = (w & 0x7FFFFF) | 0x800000;
+    var s = 126 - e;
+    if (s >= 63) { return 0; }
+    return m >> s;
+}
+
+# P6-01: for each half-life its lost line, then a line and a window line per Δt.
+fn _bhvp6_factor_cases(): i64 {
+    var n = 0;
+    var i = 0;
+    while (i < 6) {
+        var h: f64 = _bhvp6_h(i);
+        n = n + 1;
+        _bhvp6_open(1, n, "", 1);
+        _bhvp6_kv("h", _bhvp6_h_text(i));
+        _bhvp6_kn("lost32", _bhv_p6_lost(h), -1);
+        _bhvp6_put("us");
+        _bhvp6_kn("lost64", _bhv64_p6_lost(h), -1);
+        _bhvp6_put("us");
+        _bhvp6_close();
+        var j = 0;
+        while (j < 10) {
+            var us = _bhvp6_dt(j);
+            var w32 = _bhv_p6_factor_word(h, us);
+            var w64 = _bhv64_p6_factor_word(h, us);
+            n = n + 1;
+            _bhvp6_open(1, n, "", 1);
+            _bhvp6_kv("h", _bhvp6_h_text(i));
+            _bhvp6_kn("dt", us, -1);
+            _bhvp6_put("us");
+            _bhvp6_kg("f32", w32);
+            _bhvp6_kn("k", _bhvp6_units(w32), -2);
+            var lost = 0;
+            if (w32 == 0) { lost = 1; }
+            _bhvp6_kn("lost", lost, -1);
+            _bhvp6_kf("f64", w64);
+            _bhvp6_close();
+            _bhvp6_open(1, n, "w", 1);
+            _bhvp6_kv("window", "+-");
+            _bhvp6_dec(us / 64);
+            _bhvp6_put("us");
+            _bhvp6_kh("B32", _bhv_p6_window(h, us));
+            _bhvp6_kh("B64", _bhv64_p6_window(h, us));
+            _bhvp6_close();
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# ── P6-02: decay to the stall ──
+
+# One stall case (the model's case_stall): half-life index hi, Δt us, the pair (`_bhv_p6_stall_case`'s which and its
+# texts m0 and b), cap ticks.
+fn _bhvp6_stall_case(n, quick, hi, us, which, m0, b, cap): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h: f64 = _bhvp6_h(hi);
+    var o32: i64[5];
+    var o64: i64[5];
+    _bhv_p6_stall_case(h, us, which, cap, 0, &o32);
+    _bhv64_p6_stall_case(h, us, which, cap, o32[0], &o64);
+    _bhvp6_open(2, n, "", quick);
+    _bhvp6_kv("h", _bhvp6_h_text(hi));
+    _bhvp6_kn("dt", us, -1);
+    _bhvp6_put("us");
+    _bhvp6_kv("m0", m0);
+    _bhvp6_kv("b", b);
+    var stall = o32[0];
+    if (o32[1] == 0) { stall = -1; }
+    _bhvp6_kn("stall32", stall, -1);
+    _bhvp6_kg("m32", o32[2]);
+    _bhvp6_kf("dist32", o32[4]);
+    _bhvp6_close();
+    _bhvp6_open(2, n, "e", quick);
+    _bhvp6_kn("at", o32[0], -1);
+    var stop = o64[1];
+    if (stop == 0) { stop = -1; }
+    _bhvp6_kn("stop64", stop, -1);
+    _bhvp6_kn("half32", o32[3], -2);
+    _bhvp6_kn("half64", o64[3], -2);
+    _bhvp6_kf("m64", o64[2]);
+    _bhvp6_close();
+    return 0;
+}
+
+# P6-02, in the model's order: per (half-life, Δt) the pairs (0.8, 0.3) and (-0.9, -0.2), and (0.8, 0.0) where the
+# model adds it; quick only where the model marks it and the baseline is not 0.0.
+fn _bhvp6_stall_cases(): i64 {
+    var cap = 10000000;
+    _bhvp6_stall_case(1, 0, 2, 16667, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(2, 0, 2, 16667, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(3, 0, 2, 16667, 2, "0.8", "0.0", cap);
+    _bhvp6_stall_case(4, 0, 2, 1000, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(5, 0, 2, 1000, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(6, 0, 1, 1000, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(7, 0, 1, 1000, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(8, 0, 3, 16667, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(9, 0, 3, 16667, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(10, 1, 3, 1000000, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(11, 1, 3, 1000000, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(12, 0, 3, 1000000, 2, "0.8", "0.0", cap);
+    _bhvp6_stall_case(13, 0, 4, 16667, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(14, 0, 4, 16667, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(15, 0, 4, 1000000, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(16, 0, 4, 1000000, 1, "-0.9", "-0.2", cap);
+    _bhvp6_stall_case(17, 1, 4, 1000, 0, "0.8", "0.3", cap);
+    _bhvp6_stall_case(18, 1, 4, 1000, 1, "-0.9", "-0.2", cap);
+    return 0;
+}
+
+# ── P6-03: mood sessions ──
+
+# One mood session (the model's case_mood) in each tier: half-life index hi, hz frames a second, n frames, a stimulus
+# every `every` frames, the base (`_bhv_p6_base`), the seed's offset from SEED6.
+fn _bhvp6_mood_case(n, quick, hi, hz, frames, every, base, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h: f64 = _bhvp6_h(hi);
+    var h32 = _bhv_p6_mood(h, hz, frames, every, base, BHV_P6_SEED + seed);
+    var h64 = _bhv64_p6_mood(h, hz, frames, every, base, BHV_P6_SEED + seed);
+    _bhvp6_open(3, n, "", quick);
+    _bhvp6_kv("h", _bhvp6_h_text(hi));
+    _bhvp6_kn("rate", hz, -1);
+    _bhvp6_put("Hz");
+    _bhvp6_kn("frames", frames, -1);
+    _bhvp6_close();
+    _bhvp6_open(3, n, "h", quick);
+    _bhvp6_kn("frames", frames, -1);
+    _bhvp6_kh("B32", h32);
+    _bhvp6_kh("B64", h64);
+    _bhvp6_close();
+    return 0;
+}
+
+# P6-03, the model's four mood sessions.
+fn _bhvp6_mood_cases(): i64 {
+    _bhvp6_mood_case(1, 1, 2, 60, 1200, 120, 0, 3001);
+    _bhvp6_mood_case(2, 0, 2, 60, 216000, 120, 0, 3002);
+    _bhvp6_mood_case(3, 0, 3, 60, 216000, 120, 1, 3003);
+    _bhvp6_mood_case(4, 0, 4, 1, 86400, 120, 0, 3004);
+    return 0;
+}
+
+# ── P6-04: damping sessions ──
+
+# The literal indices' texts (`_bhv_p6_lit`), as the model writes the case's parameters.
+#must_use
+fn _bhvp6_lit_text(i): i64 {
+    if (i == 11) { return "0.01"; }
+    if (i == 14) { return "0.3"; }
+    if (i == 16) { return "1.0"; }
+    if (i == 18) { return "2.0"; }
+    if (i == 24) { return "30.0"; }
+    if (i == 25) { return "1000.0"; }
+    return "?";
+}
+
+# One damping session (the model's case_damp) in each tier: the literals zi and oi, dt = dtn / dtd s, the record's
+# calls and sub-steps, the seed's offset from SEED6. An impulse comes every max(1, ⌊10 / dt⌋) calls.
+fn _bhvp6_damp_case(n, quick, zi, oi, dtn, dtd, calls, substeps, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var every = 10 * dtd / dtn;
+    if (every < 1) { every = 1; }
+    var h32 = _bhv_p6_damp(zi, oi, dtn, dtd, calls, every, BHV_P6_SEED + seed);
+    var h64 = _bhv64_p6_damp(zi, oi, dtn, dtd, calls, every, BHV_P6_SEED + seed);
+    _bhvp6_open(4, n, "", quick);
+    _bhvp6_kv("zeta", _bhvp6_lit_text(zi));
+    _bhvp6_kv("omega", _bhvp6_lit_text(oi));
+    _bhvp6_kn("dt", dtn, -1);
+    if (dtd != 1) {
+        _bhvp6_put("/");
+        _bhvp6_dec(dtd);
+    }
+    _bhvp6_put("s");
+    _bhvp6_kn("calls", calls, -1);
+    _bhvp6_kn("substeps", substeps, -1);
+    _bhvp6_close();
+    _bhvp6_open(4, n, "h", quick);
+    _bhvp6_kn("frames", calls, -1);
+    _bhvp6_kh("B32", h32);
+    _bhvp6_kh("B64", h64);
+    _bhvp6_close();
+    return 0;
+}
+
+# The six dt of the model's grid (1/240, 1/60, 1/30, 1/10, 1 and 10 s) for one (zeta, omega), cases n to n + 5; the
+# record's calls and sub-steps for each, in that order, in cs[0..12).
+fn _bhvp6_damp_row(n, zi, oi, cs: *i64): i64 {
+    _bhvp6_damp_case(n, 0, zi, oi, 1, 240, cs[0], cs[1], 4000 + n);
+    _bhvp6_damp_case(n + 1, 0, zi, oi, 1, 60, cs[2], cs[3], 4001 + n);
+    _bhvp6_damp_case(n + 2, 0, zi, oi, 1, 30, cs[4], cs[5], 4002 + n);
+    _bhvp6_damp_case(n + 3, 0, zi, oi, 1, 10, cs[6], cs[7], 4003 + n);
+    _bhvp6_damp_case(n + 4, 0, zi, oi, 1, 1, cs[8], cs[9], 4004 + n);
+    _bhvp6_damp_case(n + 5, 0, zi, oi, 10, 1, cs[10], cs[11], 4005 + n);
+    return 0;
+}
+
+# Fills c[0..12) with six (calls, sub-steps) pairs. Returns 0.
+fn _bhvp6_six(c: *i64, a0, a1, b0, b1, c0, c1, d0, d1, e0, e1, f0, f1): i64 {
+    c[0] = a0;
+    c[1] = a1;
+    c[2] = b0;
+    c[3] = b1;
+    c[4] = c0;
+    c[5] = c1;
+    c[6] = d0;
+    c[7] = d1;
+    c[8] = e0;
+    c[9] = e1;
+    c[10] = f0;
+    c[11] = f1;
+    return 0;
+}
+
+# P6-04, the model's two quick sessions, then its grid of six (zeta, omega) pairs by six dt.
+fn _bhvp6_damp_cases(): i64 {
+    _bhvp6_damp_case(1, 1, 14, 16, 1, 60, 1200, 1, 4001);
+    _bhvp6_damp_case(2, 1, 14, 25, 1, 1, 4, 1024, 4002);
+    if (_bhvp6_runs(0) == 0) { return 0; }
+    var c: i64[12];
+    _bhvp6_six(&c, 40000, 1, 36000, 1, 18000, 1, 6000, 1, 600, 2, 60, 20);
+    _bhvp6_damp_row(3, 14, 16, &c);
+    _bhvp6_six(&c, 40000, 1, 36000, 1, 18000, 1, 6000, 1, 600, 2, 60, 20);
+    _bhvp6_damp_row(9, 16, 16, &c);
+    _bhvp6_six(&c, 40000, 1, 36000, 1, 18000, 1, 6000, 1, 600, 4, 60, 40);
+    _bhvp6_damp_row(15, 18, 16, &c);
+    _bhvp6_six(&c, 40000, 1, 36000, 1, 18000, 1, 6000, 1, 600, 2, 60, 20);
+    _bhvp6_damp_row(21, 11, 16, &c);
+    _bhvp6_six(&c, 40000, 1, 36000, 1, 18000, 2, 5714, 7, 600, 60, 60, 600);
+    _bhvp6_damp_row(27, 14, 24, &c);
+    _bhvp6_six(&c, 4444, 9, 1176, 34, 597, 67, 199, 201, 39, 1024, 39, 1024);
+    _bhvp6_damp_row(33, 14, 25, &c);
+    return 0;
+}
+
+# ── P6-05: the sub-step plans ──
+
+# One plan case (the model's case_plans) in each tier: the grid zs[0..nz) by os[0..no) of literal indices, or seeded
+# pairs from the seed's offset; k from 1 to kmax by kstep.
+fn _bhvp6_plan_case(n, quick, zs: *i64, nz, os: *i64, no, kmax, kstep, seeded, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h32 = _bhv_p6_plans(zs, nz, os, no, kmax, kstep, seeded, BHV_P6_SEED + seed);
+    var h64 = _bhv64_p6_plans(zs, nz, os, no, kmax, kstep, seeded, BHV_P6_SEED + seed);
+    var pairs = nz * no;
+    if (seeded > 0) { pairs = seeded; }
+    _bhvp6_open(5, n, "", quick);
+    _bhvp6_kn("k", 1, -1);
+    _bhvp6_put("..");
+    _bhvp6_dec(kmax);
+    _bhvp6_put("/");
+    _bhvp6_dec(kstep);
+    _bhvp6_kn("cases", pairs * ((kmax - 1) / kstep + 1), -1);
+    _bhvp6_kh("B32", h32);
+    _bhvp6_kh("B64", h64);
+    _bhvp6_close();
+    return 0;
+}
+
+# P6-05, the model's four plan cases: a quick grid, the whole grid, 60 seeded pairs and 6 (quick).
+fn _bhvp6_plan_cases(): i64 {
+    var z1: i64[1];
+    z1[0] = 14;
+    var o3: i64[3];
+    o3[0] = 16;
+    o3[1] = 19;
+    o3[2] = 21;
+    _bhvp6_plan_case(1, 1, &z1, 1, &o3, 3, 240, 1, 0, 0);
+    var z6: i64[6];
+    z6[0] = 12;
+    z6[1] = 13;
+    z6[2] = 14;
+    z6[3] = 15;
+    z6[4] = 16;
+    z6[5] = 18;
+    var o10: i64[10];
+    var i = 0;
+    while (i < 10) {
+        o10[i] = 15 + i;
+        i = i + 1;
+    }
+    _bhvp6_plan_case(2, 0, &z6, 6, &o10, 10, 2400, 1, 0, 0);
+    _bhvp6_plan_case(3, 0, &z6, 0, &o10, 0, 2400, 1, 60, 5003);
+    _bhvp6_plan_case(4, 1, &z6, 0, &o10, 0, 2400, 10, 6, 5004);
+    return 0;
+}
+
+# Runs every case in the model's order; returns 0.
+fn main(): i64 {
+    _bhvp6_factor_cases();
+    _bhvp6_stall_cases();
+    _bhvp6_mood_cases();
+    _bhvp6_damp_cases();
+    _bhvp6_plan_cases();
+    return 0;
+}
+
+var BHV_P6_RC = main();
+sys_exit_group(BHV_P6_RC);

@@ -158,8 +158,8 @@ wine_ref() {
 }
 
 # Every probe this script runs, in order.
-PROBES=(p0_lang p0_forms p1_math p2_midpoints p3_soak p4_json p5_stdlib p7_cost p8_targets p10_store p11_curves
-    p12_bundles)
+PROBES=(p0_lang p0_forms p1_math p2_midpoints p3_soak p4_json p5_stdlib p6_drift p7_cost p8_targets p10_store
+    p11_curves p12_bundles)
 TARGETS=(elf aarch64 win)
 
 usage() {

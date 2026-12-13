@@ -1,0 +1,6 @@
+# Probe P6's compile-time facts (scripts/probes/run.sh): its one -D variant builds warning-free for x86_64 ELF.
+# P6_ALL adds every case the model marks `all` (scripts/p6_drift.py's case list), run by hand against
+# `python3 -I -B scripts/probes/p6_drift.py --all`; the gate never runs it, as the header of
+# scripts/probes/p6_drift.cyr says.
+facts 1
+clean P6_ALL

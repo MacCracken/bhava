@@ -34,7 +34,9 @@ largest and final errors as binary64 bit tokens (`f:`; a binary32 value is `g:`)
 per pair; and a hash of every frame's values per context (each frame's words folded with P2's step,
 scripts/probes/p2_midpoints.cyr: m = (h ^ w)·FNV-1a's prime, h = m ^ (m >> 32), from FNV-1a's offset basis; a binary32
 value's word is its bits, a binary64's its bits, an exact value's the bits of its binary64 rounding, a label its
-number). The lines depend only on values: they are the same on any host with a correct MPFR 4.x and IEEE binary64
+number). Where a case has no Track, its lines carry the binary contexts' values or hashes too (P6-01's f64 factor and
+each tier's window hash, P6-02's f64 state, P6-05's per-tier plan hash, preference learning's valences), so the
+library half (scripts/probes/p6_drift.cyr) can be held to B32 and B64 on every case. The lines depend only on values: they are the same on any host with a correct MPFR 4.x and IEEE binary64
 Python floats (gen.py's digest argument). No host libm is read: the self-test refuses math's transcendentals and `**`
 in the model.
 
@@ -1385,14 +1387,18 @@ def case_factor(h, us, window):
     w = us // 64 if window else 0
     lo32 = hi32 = e32
     m64 = abs(e64)
+    hb = [FNV_BASIS, FNV_BASIS]                 # the window's factors per binary tier (the library half's lines)
     for i in range(65 if w else 0):
         u = us - w + (2 * w * i) // 64
-        a, b, _ = _rel(ctxs, _factors(ctxs, h, u))
+        fu = _factors(ctxs, h, u)
+        hb = [fold(hb[0], ctxs[0].word(fu[0])), fold(hb[1], ctxs[1].word(fu[1]))]
+        a, b, _ = _rel(ctxs, fu)
         lo32, hi32, m64 = min(lo32, a), max(hi32, a), max(m64, abs(b))
     k = int(fs[0] * (1 << 24)) if fs[0] < 0.5 else -1
     return [("", f"h={h}s dt={us}us f32={tok32(fs[0])} k={k} lost={int(fs[0] == 0.0)} e32={tok64(e32)} "
-                 f"e64={tok64(e64)} v64={tok64(v64)}"),
-            ("w", f"window=+-{w}us e32min={tok64(lo32)} e32max={tok64(hi32)} e64max={tok64(m64)}")]
+                 f"e64={tok64(e64)} v64={tok64(v64)} f64={tok64(fs[1])}"),
+            ("w", f"window=+-{w}us e32min={tok64(lo32)} e32max={tok64(hi32)} e64max={tok64(m64)} "
+                  f"B32=h:{hb[0]:016x} B64=h:{hb[1]:016x}")]
 
 
 def case_lost(h):
@@ -1445,7 +1451,8 @@ def case_stall(h, us, m0, b, cap):
     return [("", f"h={h}s dt={us}us m0={m0} b={b} cap={cap} stall32={k32 if stop32 else '-'} m32={tok32(m32)} "
                  f"dist32={tok64(dist32)} xdist={tok64(xdist)}"),
             ("e", f"at={k32} e32={tok64(x32.err(m32, x32m))} e64={tok64(x64.err(m64, x64m))} "
-                  f"v64={tok64(m32 - m64)} stop64={stop64 or '-'} half32={half32} half64={half64} halfx={halfx}")]
+                  f"v64={tok64(m32 - m64)} stop64={stop64 or '-'} half32={half32} half64={half64} halfx={halfx} "
+                  f"m64={tok64(m64)}")]
 
 
 # ── P6-03: mood sessions ──
@@ -1538,6 +1545,7 @@ def case_plans(zetas, omegas, kmax, kstep, seeded=0, seed=0):
     flips = {p[0]: 0 for p in pairs}
     first = {p[0]: "-" for p in pairs}
     h = FNV_BASIS
+    hb = [FNV_BASIS, FNV_BASIS]                 # each binary tier's plans alone (the library half's lines)
     n = 0
     for z, o in grid:
         for k in range(1, kmax + 1, kstep):
@@ -1546,13 +1554,14 @@ def case_plans(zetas, omegas, kmax, kstep, seeded=0, seed=0):
             n += 1
             for v in ps:
                 h = fold(h, v)
+            hb = [fold(hb[0], ps[0]), fold(hb[1], ps[1])]
             for name, a, b in pairs:
                 if ps[a] != ps[b]:
                     flips[name] += 1
                     if first[name] == "-":
                         first[name] = f"z{float(z):.6g}/o{float(o):.6g}/k{k}:{ps[a]}v{ps[b]}"
     grid_s = f"seeded pairs={seeded}" if seeded else "zeta=" + ",".join(zetas) + " omega=" + ",".join(omegas)
-    return [("", f"{grid_s} k=1..{kmax}/{kstep} cases={n} hash=h:{h:016x}"),
+    return [("", f"{grid_s} k=1..{kmax}/{kstep} cases={n} hash=h:{h:016x} B32=h:{hb[0]:016x} B64=h:{hb[1]:016x}"),
             ("f", "flips " + " ".join(f"{p}={flips[p]}" for p, _, _ in pairs)),
             ("x", "first " + " ".join(f"{p}={first[p]}" for p, _, _ in pairs))]
 
@@ -1941,7 +1950,8 @@ def case_pref_learn(lo, hi, ns, seed):
             s64 += Fraction(o64)
             n += 1
         m32, m64 = s32 / n, s64 / n
-        out.append(f"n={n}:e32={tok64(float(Fraction(e32[0]) - m32))},e64={tok64(float(Fraction(e64[0]) - m64))}")
+        out.append(f"n={n}:e32={tok64(float(Fraction(e32[0]) - m32))},e64={tok64(float(Fraction(e64[0]) - m64))},"
+                   f"v32={tok32(e32[0])},v64={tok64(e64[0])}")
     return [("", f"preference learning outcomes=U[{lo},{hi}] " + " ".join(out))]
 
 

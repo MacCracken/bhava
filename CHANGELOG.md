@@ -2,6 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+- **probe P6's library half, bite 1** (2026-12-13) — `scripts/probes/p6_drift.cyr` (its tier part
+  `p6_drift_mod.cyr`, twinned by `gen_f64.py --file`) runs P6-01 to P6-05 (`apply_decay`'s factor and lost limits,
+  decay to the stall, the mood and damping sessions, the sub-step plans) on the library's f32 and f64 tiers, and its
+  reference `scripts/probes/p6_drift.py` prints the B32 and B64 tokens of P6's record: every value at every frame is
+  the model's, bit for bit, in 142 quick lines on x86_64 ELF, aarch64 and PE (the gate) and 250 under `-D P6_ALL` (by
+  hand, on the three). P6's model prints B-only tokens where its lines held only error figures (P6-01's f64 factor and window
+  hashes, P6-02's f64 state, P6-05's per-tier plan hashes, P6-11's learned valences); the re-record added tokens to
+  145 of 493 lines and changed none. Damping's sub-step plan stays inline in `step` (a helper cost `mood/damped_step`
+  6 ns of about 50, measured in interleaved A/B rounds); the probe reads a copy built from the library's primitives,
+  and P6-04's sessions hold it to `step`.
+
 ### Fixed
 - **CI**: the gate job's limit was 30 minutes, and the f64 tier (3.1.0) made the gate take about 45 on the runner, so
   CI cancelled it in `cyrius audit` with every step until then passing. The limit is 90 minutes.

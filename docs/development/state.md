@@ -5,7 +5,7 @@
 
 ## Version
 
-**3.1.0** in `VERSION` (M12, 2026-12-12; not tagged at this writing: tagging is the maintainer's): the Cyrius
+**3.1.0** in `VERSION` (M12, 2026-12-12; tagged at `d493892`, released 2026-12-13): the Cyrius
 port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
 
@@ -77,7 +77,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 3b: gen.py's tier switch; the f64 rows of traits and mood | done 2026-12-12 |
 | M12 part 3c: the f64 rows of every core tier module (M4–M8) | done 2026-12-12 |
 | M12 part 3d: the bridges' f64 rows and harness; the f64 corpus complete | done 2026-12-12 |
-| M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12, uncommitted at this writing |
+| M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12 (`d493892`, tag 3.1.0) |
+| 3.1.x, P6's library half, bite 1: `scripts/probes/p6_drift.cyr`, P6-01 to P6-05 (mood and damping) | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1047,6 +1048,18 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 2026-12-12: ship, follow up). **For the maintainer:** the tag; the f64 store and full bundles (ADR 012 Decision 8, as
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
+
+**P6's library half, bite 1 is done (2026-12-13, uncommitted at this writing).** `scripts/probes/p6_drift.cyr` (its
+tier part `p6_drift_mod.cyr`, twinned by `gen_f64.py --file`) runs P6-01 to P6-05 on the library's two tiers and prints
+the B32 and B64 tokens of P6's record, which `scripts/probes/p6_drift.py` extracts (digest checked): every value at
+every frame equals the model's B32 and B64, bit for bit, in 142 quick lines on x86_64 ELF, aarch64 and PE (run.sh, 11 s)
+and 250 under `-D P6_ALL` (by hand on all three: 44 s on ELF, 26 s under wine, 4 min 26 s under qemu-aarch64). The model now prints B-only tokens where its lines had only error
+figures (P6-01's f64 factor and window hashes, P6-02's f64 state, P6-05's per-tier plan hashes, P6-11's learned
+valences); the re-record added tokens to 145 of 493 lines and changed none. Damping's plan stays inline in `step`: a
+`_bhv_damped_plan` helper cost `mood/damped_step` 6 ns of about 50 in five interleaved A/B rounds, so it was reverted,
+and the probe reads a copy built from the library's primitives, which P6-04's sessions hold to `step`. Next: bite 2,
+P6-06 to P6-10 (rhythm, circadian, energy, stress, flow, the thresholds and bounds); bite 3, P6-11 and P6-12, then
+`docs/guides/precision.md`, ADR 012 and port-parity.md §14.13 say measured on the library, and 3.1.1.
 
 **Handoff (2026-12-10): the next session starts M1a directly, lean** (one module per bite, written in the main
 session: gen.py rows, the module, its tests and bench twin, one gate run, a short CHANGELOG and state line, then a
