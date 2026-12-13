@@ -6,11 +6,11 @@ scripts/probes/p6_drift.cyr must print.
 
 It computes nothing. It reads probe P6's record, scripts/p6_drift.expected (written only by
 `scripts/p6_drift.py --record`, its digest held by `scripts/p6_drift.py --check` at every gate and by this file), and
-prints, for each case line of the families below, the line's id and tag and the tokens that depend only on the binary
+prints, for each case line of the kinds below, the line's id and tag and the tokens that depend only on the binary
 contexts B32 (the f32 tier) and B64 (the f64 tier) and the case's parameters, in the record's order: KEYS names them by
-family and line suffix. A family not in KEYS prints nothing (the library half covers it in a later bite). A line of a
-listed kind that lacks one of its keys, a header or digest that is not --record's, or a case line of no case's form
-exits 1, the reason on stderr and nothing on stdout.
+family and line suffix. A line of a kind not in KEYS, or of a case in LATER, prints nothing (the library half covers it
+in a later bite). A line of a listed kind that lacks one of its keys, a header or digest that is not --record's, or a
+case line of no case's form exits 1, the reason on stderr and nothing on stdout.
 
 Python standard library only. Nothing here runs Rust (ADR 008).
 """
@@ -35,8 +35,18 @@ KEYS = {
     ("04", ""): (("zeta", "omega", "dt", "calls", "substeps"),),
     ("04", "h"): (("frames", "B32", "B64"),),
     ("05", ""): (("k", "cases", "B32", "B64"),),
+    ("06", ""): (("start", "step", "n"), ("start", "step", "cap", "B32", "B64")),
+    ("06", "h"): (("frames", "B32", "B64"),),
+    ("07", ""): (("chronotypes", "offsets", "step", "n"),),
+    ("07", "h"): (("frames", "B32", "B64"),),
+    ("08", ""): (("ticks",),),
+    ("08", "h"): (("frames", "B32", "B64"),),
+    ("09", ""): (("ticks",),),
+    ("09", "h"): (("frames", "B32", "B64"),),
+    ("10", ""): (("build_rate", "B32", "B64"),),
 }
-FAMILIES = {fam for fam, _ in KEYS}
+# Cases of a listed family that the library half covers in a later bite: their lines print nothing yet.
+LATER = {"P6-10.02", "P6-10.03"}
 LINE = re.compile(r"P6-(\d\d)\.(\d\d)([a-z]?) (quick|all) (\S.*)")
 
 
@@ -61,7 +71,7 @@ def lines(every):
         if not m:
             fail(f"a record line of no case's form: {row[:60]!r}")
         fam, num, suffix, tag, rest = m.groups()
-        if fam not in FAMILIES or (fam, suffix) not in KEYS or not (every or tag == "quick"):
+        if f"P6-{fam}.{num}" in LATER or (fam, suffix) not in KEYS or not (every or tag == "quick"):
             continue
         kv = dict(re.findall(r"(\S+?)=(\S+)", rest))
         for keys in KEYS[(fam, suffix)]:

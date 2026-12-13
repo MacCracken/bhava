@@ -13,6 +13,10 @@
   145 of 493 lines and changed none. Damping's sub-step plan stays inline in `step` (a helper cost `mood/damped_step`
   6 ns of about 50, measured in interleaved A/B rounds); the probe reads a copy built from the library's primitives,
   and P6-04's sessions hold it to `step`.
+- **probe P6's library half, bite 2** (2026-12-13) — P6-06 to P6-09 and P6-10.01 on the library: the rhythms and
+  `apply_rhythms` fed back, circadian alertness and its modifiers over every chronotype and UTC offset, energy and stress
+  ticks, flow's entry tick per build rate. 158 quick lines on the three targets, 283 under `-D P6_ALL`, every one the
+  model's B32 and B64. No library change.
 
 ### Fixed
 - **CI**: the gate job's limit was 30 minutes, and the f64 tier (3.1.0) made the gate take about 45 on the runner, so

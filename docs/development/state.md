@@ -78,7 +78,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 3c: the f64 rows of every core tier module (M4–M8) | done 2026-12-12 |
 | M12 part 3d: the bridges' f64 rows and harness; the f64 corpus complete | done 2026-12-12 |
 | M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12 (`d493892`, tag 3.1.0) |
-| 3.1.x, P6's library half, bite 1: `scripts/probes/p6_drift.cyr`, P6-01 to P6-05 (mood and damping) | done 2026-12-13, uncommitted at this writing |
+| 3.1.x, P6's library half, bite 1: `scripts/probes/p6_drift.cyr`, P6-01 to P6-05 (mood and damping) | done 2026-12-13 (5b1f153) |
+| 3.1.x, P6's library half, bite 2: P6-06 to P6-09 and P6-10.01 (rhythm, circadian, energy, stress, flow) | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1049,7 +1050,13 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P6's library half, bite 1 is done (2026-12-13, uncommitted at this writing).** `scripts/probes/p6_drift.cyr` (its
+**P6's library half, bite 2 is done (2026-12-13, uncommitted at this writing).** P6-06 to P6-09 and P6-10.01 on the
+library (the rhythms, `apply_rhythms` fed back, circadian over every chronotype and offset, energy, stress, flow's
+entry tick per build rate): 158 quick lines on the three targets (run.sh) and 283 under `-D P6_ALL` (by hand on the
+three), each the model's B32 and B64. No library change. P6-10.02 and .03 (the thresholds and bounds, which read
+growth, preference, relationship and belief too) move to bite 3 with P6-11 and P6-12; then the docs and 3.1.1.
+
+**P6's library half, bite 1 is done (2026-12-13, 5b1f153).** `scripts/probes/p6_drift.cyr` (its
 tier part `p6_drift_mod.cyr`, twinned by `gen_f64.py --file`) runs P6-01 to P6-05 on the library's two tiers and prints
 the B32 and B64 tokens of P6's record, which `scripts/probes/p6_drift.py` extracts (digest checked): every value at
 every frame equals the model's B32 and B64, bit for bit, in 142 quick lines on x86_64 ELF, aarch64 and PE (run.sh, 11 s)

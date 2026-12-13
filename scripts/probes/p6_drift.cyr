@@ -27,7 +27,13 @@
 #   P6-03  mood sessions (`stimulate_at`, `apply_decay`, `classify`, `dominant_emotion`): each tier's hash;
 #   P6-04  damping sessions (`impulse`, `step`, the plan, `is_settled`): each tier's hash; the calls per case are the
 #          record's, set by the exact context's sub-step plan;
-#   P6-05  the sub-step plans over a decimal grid and seeded pairs: each tier's hash.
+#   P6-05  the sub-step plans over a decimal grid and seeded pairs: each tier's hash;
+#   P6-06  the rhythms (ultradian, seasonal, biorhythm, `apply_rhythms` on a fresh mood): each tier's hash; and
+#          `apply_rhythms` fed back into one mood: each tier's first tick at ±1 per emotion;
+#   P6-07  circadian alertness and its three modifiers over the chronotypes and UTC offsets: each tier's hash;
+#   P6-08  energy ticks (drain, ramp, seeded) and P6-09 stress ticks on a seeded mood stream: each tier's hash;
+#   P6-10  flow's entry tick for each build rate 0.020 to 0.100 (P6-10.01): each tier's hash of the ticks. The
+#          threshold and bounds cases (P6-10.02, .03) join with P6-11's modules.
 #
 #   bash scripts/probes/run.sh p6_drift                          # the twin, the build and the run on three targets
 #   python3 -I -B scripts/gen_f64.py . --file scripts/probes/p6_drift_mod.cyr build/probes/p6_drift_mod64.cyr
@@ -236,6 +242,34 @@ fn _bhvp6_rng_uniform(r: *i64, lo: f64, hi: f64): f64 {
     var unit: f64 = u / 9007199254740992.0;
     var w: f64 = hi - lo;
     return lo + w * unit;
+}
+
+# The model's `rng.unit()`: the draw's top 53 bits over 2^53, in binary64.
+fn _bhvp6_rng_unit(r: *i64): f64 {
+    var n = _bhvp6_rng_next(r) >> 11;
+    var u: f64 = f64_from(n);
+    return u / 9007199254740992.0;
+}
+
+# One tick of P6-09's mood stream (the model's case_stress), shared by both tiers: each of the six values at m becomes
+# its own times 0.9 plus a draw uniform in [-0.3, 0.3), held in [-1, 1], rounded to binary32 (kept as binary64).
+# Returns 0.
+fn _bhvp6_stress_stream(m: *f64, r: *i64): i64 {
+    var hi: f64 = 1.0;
+    var lo: f64 = -1.0;
+    var e = 0;
+    while (e < 6) {
+        var x: f64 = m[e];
+        var y: f64 = x * 0.9;
+        var u: f64 = _bhvp6_rng_uniform(r, -0.3, 0.3);
+        var z: f64 = y + u;
+        if (z > hi) { z = hi; }
+        if (z < lo) { z = lo; }
+        var n: f32 = _bhv_narrow(z);
+        m[e] = _bhv_widen(n);
+        e = e + 1;
+    }
+    return 0;
 }
 
 # ── the line ──
@@ -686,6 +720,173 @@ fn _bhvp6_plan_cases(): i64 {
     return 0;
 }
 
+# ── P6-06: the rhythms ──
+
+# Appends ` start=<start>s step=<step>s` (µs given, whole seconds printed).
+fn _bhvp6_span(start, step): i64 {
+    _bhvp6_kn("start", start / 1000000, -1);
+    _bhvp6_put("s");
+    _bhvp6_kn("step", step / 1000000, -1);
+    _bhvp6_put("s");
+    return 0;
+}
+
+# Ends a Track case: its `h` line with the frame count and each tier's hash.
+fn _bhvp6_track(g, n, quick, frames, h32, h64): i64 {
+    _bhvp6_open(g, n, "h", quick);
+    _bhvp6_kn("frames", frames, -1);
+    _bhvp6_kh("B32", h32);
+    _bhvp6_kh("B64", h64);
+    _bhvp6_close();
+    return 0;
+}
+
+# One rhythm session (the model's case_rhythm) in each tier: `_bhv_p6_rhythm`'s which, the start and step in µs, n
+# evaluations, the biorhythm's epoch in µs.
+fn _bhvp6_rhythm_case(n, quick, which, start, step, frames, epoch): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h32 = _bhv_p6_rhythm(which, start, step, frames, epoch);
+    var h64 = _bhv64_p6_rhythm(which, start, step, frames, epoch);
+    _bhvp6_open(6, n, "", quick);
+    _bhvp6_span(start, step);
+    _bhvp6_kn("n", frames, -1);
+    _bhvp6_close();
+    return _bhvp6_track(6, n, quick, frames, h32, h64);
+}
+
+# Appends ` <key>=` and the six first ticks at ±1, comma-separated, `-` for none.
+fn _bhvp6_hits(key, hits: *i64): i64 {
+    _bhvp6_kv(key, "");
+    var e = 0;
+    while (e < 6) {
+        if (e > 0) { _bhvp6_put(","); }
+        if (hits[e] == 0) { _bhvp6_put("-"); } else { _bhvp6_dec(hits[e]); }
+        e = e + 1;
+    }
+    return 0;
+}
+
+# One feedback case (the model's case_feedback) in each tier.
+fn _bhvp6_feedback_case(n, quick, start, step, cap, epoch): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var o32: i64[6];
+    var o64: i64[6];
+    _bhv_p6_feedback(start, step, cap, epoch, &o32);
+    _bhv64_p6_feedback(start, step, cap, epoch, &o64);
+    _bhvp6_open(6, n, "", quick);
+    _bhvp6_span(start, step);
+    _bhvp6_kn("cap", cap, -1);
+    _bhvp6_hits("B32", &o32);
+    _bhvp6_hits("B64", &o64);
+    _bhvp6_close();
+    return 0;
+}
+
+# P6-06, in the model's order: T0 (2026-06-21T12:00:00Z), the epoch 2026-01-01T00:00:00Z, and the other starts, in µs.
+fn _bhvp6_rhythm_cases(): i64 {
+    var t0 = BHV_P6_T0;
+    var ep = 1767225600000000;
+    var mi = 60000000;
+    var hr = 3600000000;
+    _bhvp6_rhythm_case(1, 1, 0, t0, mi, 360, ep);
+    _bhvp6_rhythm_case(2, 1, 1, 1830340800000000, 86400000000, 366, ep);
+    _bhvp6_feedback_case(3, 1, t0, mi, 120, ep);
+    _bhvp6_rhythm_case(4, 0, 0, t0, mi, 2880, ep);
+    _bhvp6_rhythm_case(5, 0, 0, 4117262400000000, mi, 2880, ep);
+    _bhvp6_rhythm_case(6, 0, 2, ep, hr, 8760, ep);
+    _bhvp6_rhythm_case(7, 0, 2, 2082758400000000, 1000000, 3600, ep);
+    _bhvp6_rhythm_case(8, 0, 3, t0, mi, 2880, ep);
+    _bhvp6_feedback_case(9, 0, 1797811200000000, mi, 200, ep);
+    _bhvp6_rhythm_case(10, 1, 2, ep, hr, 240, ep);
+    return 0;
+}
+
+# ── P6-07: circadian ──
+
+# One circadian session (the model's case_circadian) in each tier: the offsets offs[0..no) (literal indices) and their
+# text, from T0 by step µs, n evaluations per (chronotype, offset).
+fn _bhvp6_circ_case(n, quick, offs: *i64, no, text, step, frames): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h32 = _bhv_p6_circadian(offs, no, BHV_P6_T0, step, frames);
+    var h64 = _bhv64_p6_circadian(offs, no, BHV_P6_T0, step, frames);
+    _bhvp6_open(7, n, "", quick);
+    _bhvp6_kv("chronotypes", "EarlyBird,MorningLeaning,Neutral,EveningLeaning,NightOwl");
+    _bhvp6_kv("offsets", text);
+    _bhvp6_kn("step", step / 1000000, -1);
+    _bhvp6_put("s");
+    _bhvp6_kn("n", frames, -1);
+    _bhvp6_close();
+    return _bhvp6_track(7, n, quick, BHV_CHRONOTYPE_COUNT * no * frames, h32, h64);
+}
+
+# P6-07: seven offsets hourly-ish (3,661 s) for 48 steps (quick), then five by the minute for two days.
+fn _bhvp6_circ_cases(): i64 {
+    var o7: i64[7];
+    var i = 0;
+    while (i < 7) {
+        o7[i] = 27 + i;
+        i = i + 1;
+    }
+    _bhvp6_circ_case(1, 1, &o7, 7, "-20.0,-14.0,-5.5,0.0,5.75,14.0,20.0", 3661000000, 48);
+    var o5: i64[5];
+    i = 0;
+    while (i < 5) {
+        o5[i] = 28 + i;
+        i = i + 1;
+    }
+    _bhvp6_circ_case(2, 0, &o5, 5, "-14.0,-5.5,0.0,5.75,14.0", 60000000, 2880);
+    return 0;
+}
+
+# ── P6-08 energy, P6-09 stress, P6-10.01 flow ──
+
+# One energy session (the model's case_energy) in each tier: `_bhv_p6_energy`'s schedule, n ticks, the seed's offset
+# from SEED6.
+fn _bhvp6_energy_case(n, quick, schedule, ticks, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h32 = _bhv_p6_energy(schedule, ticks, BHV_P6_SEED + seed);
+    var h64 = _bhv64_p6_energy(schedule, ticks, BHV_P6_SEED + seed);
+    _bhvp6_open(8, n, "", quick);
+    _bhvp6_kn("ticks", ticks, -1);
+    _bhvp6_close();
+    return _bhvp6_track(8, n, quick, ticks, h32, h64);
+}
+
+# One stress session (the model's case_stress) in each tier.
+fn _bhvp6_stress_case(n, quick, ticks, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var h32 = _bhv_p6_stress(ticks, BHV_P6_SEED + seed);
+    var h64 = _bhv64_p6_stress(ticks, BHV_P6_SEED + seed);
+    _bhvp6_open(9, n, "", quick);
+    _bhvp6_kn("ticks", ticks, -1);
+    _bhvp6_close();
+    return _bhvp6_track(9, n, quick, ticks, h32, h64);
+}
+
+# P6-08 and P6-09, in the model's order; then P6-10.01, the entry tick for each build rate 0.020 to 0.100 by 0.001
+# (each tier's ticks folded).
+fn _bhvp6_load_cases(): i64 {
+    _bhvp6_energy_case(1, 1, 0, 60, 0);
+    _bhvp6_energy_case(2, 1, 1, 1000, 0);
+    _bhvp6_energy_case(3, 0, 2, 100000, 8003);
+    _bhvp6_stress_case(1, 1, 1000, 9001);
+    _bhvp6_stress_case(2, 0, 100000, 9002);
+    var h32 = BHV_P6_BASIS;
+    var h64 = BHV_P6_BASIS;
+    var r = 20;
+    while (r <= 100) {
+        h32 = _bhvp6_fold(h32, _bhv_p6_flow_entry(r, 200));
+        h64 = _bhvp6_fold(h64, _bhv64_p6_flow_entry(r, 200));
+        r = r + 1;
+    }
+    _bhvp6_open(10, 1, "", 1);
+    _bhvp6_kv("build_rate", "0.020..0.100");
+    _bhvp6_kh("B32", h32);
+    _bhvp6_kh("B64", h64);
+    _bhvp6_close();
+    return 0;
+}
+
 # Runs every case in the model's order; returns 0.
 fn main(): i64 {
     _bhvp6_factor_cases();
@@ -693,6 +894,9 @@ fn main(): i64 {
     _bhvp6_mood_cases();
     _bhvp6_damp_cases();
     _bhvp6_plan_cases();
+    _bhvp6_rhythm_cases();
+    _bhvp6_circ_cases();
+    _bhvp6_load_cases();
     return 0;
 }
 
