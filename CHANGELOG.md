@@ -2,7 +2,18 @@
 
 ## [Unreleased]
 
+## [3.1.1] — 2026-12-13
+
+Probe P6 on the library: all 163 of P6's long sessions (mood decay and its stalls, damping, the rhythms, circadian,
+energy, stress, flow, relationship, growth, preference, belief and secureyeoman's `signal_tick`) run on both tiers on
+x86_64 Linux, x86_64 Windows and aarch64 Linux, and every value at every frame is the model's binary32 and binary64
+value, bit for bit. ADR 012's "What f32 costs" and `docs/guides/precision.md` therefore give the library's figures, no
+longer a model's. No library code changed: 3.1.1 computes the same bits as 3.1.0.
+
 ### Added
+- **release: 3.1.1** (2026-12-13) — `VERSION` 3.1.1; `docs/guides/precision.md`, ADR 012, port-parity.md §14.13, the
+  roadmap and the plan give P6's figures as measured on the library, and name the probe's two copies of code the
+  library runs inline (damping's sub-step plan, flow's effective thresholds), which P6-05 and P6-10.03 read alone.
 - **probe P6's library half, bite 1** (2026-12-13) — `scripts/probes/p6_drift.cyr` (its tier part
   `p6_drift_mod.cyr`, twinned by `gen_f64.py --file`) runs P6-01 to P6-05 (`apply_decay`'s factor and lost limits,
   decay to the stall, the mood and damping sessions, the sub-step plans) on the library's f32 and f64 tiers, and its
@@ -26,7 +37,8 @@
 
 ### Fixed
 - **CI**: the gate job's limit was 30 minutes, and the f64 tier (3.1.0) made the gate take about 45 on the runner, so
-  CI cancelled it in `cyrius audit` with every step until then passing. The limit is 90 minutes.
+  CI cancelled it in `cyrius audit` with every step until then passing. The limit is 90 minutes (in the 3.1.0 tag's
+  commit, `d493892`, after its section was written).
 
 ## [3.1.0] — 2026-12-12
 

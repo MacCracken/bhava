@@ -5,8 +5,8 @@
 
 ## Version
 
-**3.1.0** in `VERSION` (M12, 2026-12-12; tagged at `d493892`, released 2026-12-13): the Cyrius
-port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
+**3.1.1** in `VERSION` (2026-12-13, uncommitted at this writing): probe P6 on the library. **3.1.0** (M12,
+2026-12-12; tagged at `d493892`, released 2026-12-13) is the Cyrius port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
 
 ## Port progress
@@ -80,7 +80,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12 (`d493892`, tag 3.1.0) |
 | 3.1.x, P6's library half, bite 1: `scripts/probes/p6_drift.cyr`, P6-01 to P6-05 (mood and damping) | done 2026-12-13 (5b1f153) |
 | 3.1.x, P6's library half, bite 2: P6-06 to P6-09 and P6-10.01 (rhythm, circadian, energy, stress, flow) | done 2026-12-13 (ef8580c) |
-| 3.1.x, P6's library half, bite 3: P6-10.02 and .03, P6-11, P6-12; all 163 cases on the library | done 2026-12-13, uncommitted at this writing |
+| 3.1.x, P6's library half, bite 3: P6-10.02 and .03, P6-11, P6-12; all 163 cases on the library | done 2026-12-13 (e4045dd) |
+| 3.1.1: the docs give P6's figures as the library's; `VERSION` 3.1.1 | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1051,7 +1052,14 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P6's library half, bite 3 is done (2026-12-13, uncommitted at this writing): all 163 cases run on the library.**
+**3.1.1 is ready (2026-12-13, uncommitted at this writing): P6 on the library.** `docs/guides/precision.md`, ADR 012
+("What f32 costs", Decision 10's class F (2) note), port-parity.md §14 and §14.13 (the library half, its two copies,
+what it leaves), §15, the roadmap (a 3.1.1 section) and the plan (P6's row, §5, a 3.1.1 tracking row) now give P6's
+figures as the library's; `gates.sh`'s P6 comment names the library half. `VERSION` 3.1.1. No library change.
+**For the maintainer:** the tag 3.1.1 and the zugot recipe, outside this repository. **Next:** a deep P(-1) audit,
+when the maintainer starts it.
+
+**P6's library half, bite 3 is done (2026-12-13, e4045dd): all 163 cases run on the library.**
 P6-10.02 and .03 (the thresholds and bounds), P6-11 (relationship, growth through `apply_growth` on a copy, preference
 decay and learning through the store, belief) and P6-12 (`signal_tick`): 170 quick lines on the three targets (run.sh)
 and 305 under `-D P6_ALL` (by hand on the three), each the model's B32 and B64, so the record's figures are the

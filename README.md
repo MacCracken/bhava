@@ -27,7 +27,7 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.1.0"
+tag = "3.1.1"
 modules = ["dist/bhava.cyr"]
 ```
 
@@ -174,7 +174,8 @@ transcendental correctly rounded (MPFR), never any implementation's printed bits
 Python model written from the Rust text before each module, and the Cyrius port. The gate holds 338,582 rows for
 the f32 tier and 165,427 for the f64 tier, the ported Rust tests and the benchmarks on x86_64 Linux, x86_64 Windows
 and aarch64 Linux, with the same bits on each. Transcendentals are correctly rounded, so they give the same bits on
-every target.
+every target. What binary32 costs in long sessions (decay that stops short, stalls, tie flips) is measured on the
+library itself, both tiers, by probe P6 ([precision guide](docs/guides/precision.md)).
 
 ## Dependency Stack
 

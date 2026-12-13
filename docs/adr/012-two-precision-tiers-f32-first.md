@@ -3,8 +3,8 @@
 ## Status: Accepted
 
 **Date:** 2026-12-07 (records D1 and D4, which the maintainer accepted with the port plan on 2026-12-05: "Accept
-all"). Probe P6's tables were added at M0 part 3b, bite 3 (2026-12-09: model figures until the library half from M3),
-and the class F (1) report at M11 (2026-12-11). One proposal in Decision 3 awaits the maintainer's confirmation: each
+all"). Probe P6's tables were added at M0 part 3b, bite 3 (2026-12-09: model figures, measured on the library by its
+library half at 3.1.1, 2026-12-13), and the class F (1) report at M11 (2026-12-11). One proposal in Decision 3 awaits the maintainer's confirmation: each
 module's f64 twin generated and committed with the module from M1a. As accepted, the twins are generated at M12.
 
 ## Context
@@ -311,8 +311,8 @@ and integer constants are shared by both, and so is every file that holds no sin
       pairs each f32-tier golden row with the f64-tier row of the same function on the same input values (74,823 of
       165,427) and compares the outputs: a single operation within half a binary32 unit, a long computation up to a
       few hundred, 62 discrete flips (60 of them values past binary32's range, one `action_tendency` tie, P6-11's
-      conviction stall). P6's long sessions are still its model's figures: its library half is open for 3.1.x (the
-      maintainer, 2026-12-12).*
+      conviction stall). P6's long sessions were its model's figures at 3.1.0 (the maintainer, 2026-12-12); its
+      library half (3.1.1) runs them on both tiers and gets the model's bits.*
     - **(3)** `neuroscience` on mastishk 2.0's f64 state against mastishk 1.x's f32 state: measured at M10, with
       ADR 009 row 24 (plan §2; §4.3 row 17).
 
@@ -368,8 +368,8 @@ and integer constants are shared by both, and so is every file that holds no sin
   - Moving between tiers is more than a rename. A consumer renames functions, types and float constants, retypes its
     float variables and links the f64 bundles (Decision 8). It then writes f64 text, the stored floats it reads
     become the binary64 nearest their text (Decision 2), and its results move by what class F (2) measures.
-  - This ADR grows twice: P6's tables at M0 part 3b, bite 3 (model figures, replaced by the library half's from M3)
-    and the class F (1) report at M11 (below, "What 3.0.0 changes from 2.1.0's bits").
+  - This ADR grows twice: P6's tables at M0 part 3b, bite 3 (model figures, which the library half matched bit for bit
+    at 3.1.1) and the class F (1) report at M11 (below, "What 3.0.0 changes from 2.1.0's bits").
 
 ## Alternatives considered
 
@@ -399,8 +399,9 @@ and integer constants are shared by both, and so is every file that holds no sin
 
 ## What f32 costs: probe P6 (measured at M0 part 3b, bite 3)
 
-*Model figures, measured 2026-12-09 by `scripts/p6_drift.py` (port-parity.md §14.13), to be cross-checked against
-gen.py's class T models at M3.* No module of either tier exists at M0, so P6 runs 2.1.0's formulas in Python, each
+*Measured 2026-12-09 by `scripts/p6_drift.py` (port-parity.md §14.13) on a model, and on the library at 3.1.1
+(2026-12-13): the library half runs all 163 cases on both tiers on three targets and matches the model's f32-tier and
+f64-tier contexts bit for bit, so these are the library's figures.* No module of either tier exists at M0, so P6 runs 2.1.0's formulas in Python, each
 statement transcribed once in 2.1.0's operation order, in four arithmetic contexts: the f32 tier (every f32 operation
 rounded to binary32, the f64 islands binary64, every transcendental correctly rounded), the f64 tier, and exact
 arithmetic (MPFR at 256 bits) on each tier's own inputs, every f32 literal and input rounded as that tier rounds it.
@@ -410,9 +411,13 @@ discrete result that differs between two runs is a flip, attributed to a tier's 
 to the inputs' rounding (the two exact runs). At a decimal tie a tier can agree with the decimal texts while its exact
 run, on rounded inputs, does not: the f64 tier's `classify` at joy 0.1 + 0.5 against 0.6 (P6-03.01), both tiers'
 sub-step counts at ζ 0.3 and dt 0.1 s with ω 30 and 1,000 (P6-04.30, .36), and the f64 tier's energy level when its ramp
-reaches 0.9 (P6-08.02). From M3 to M7 the library half measures the f32 tier's own functions on three targets and
-replaces the model's f32 column, as sharira's P6 did (`sharira/docs/adr/005-two-precision-tiers-f32-first.md`); the f64
-tier's comes at M12. `p6_drift.py --report` renders the record's figures, from which these tables were written.
+reaches 0.9 (P6-08.02). The library half (`scripts/probes/p6_drift.cyr`, a `run.sh` probe from 3.1.1) runs each case
+on both tiers' own functions and prints what depends on a tier's arithmetic alone (a hash of every frame's values,
+each count and final value); the gate
+holds the quick cases' lines to the record's on three targets, and `-D P6_ALL` all 163 by hand, so the f32 and f64
+columns are the library's, as sharira's P6 made its own
+(`sharira/docs/adr/005-two-precision-tiers-f32-first.md`). It replaces the cross-check against gen.py's class T models
+planned for M3. `p6_drift.py --report` renders the record's figures, from which these tables were written.
 
 **The decay factor** (`1.0 - (2.0f64.powf(-elapsed / self.decay_half_life_secs)) as f32`, mood/types.rs:338). The power
 is binary64 and correctly rounded. Narrowed, the power (in [0.5, 1] whenever the factor is at most 0.5) moves by at most
@@ -497,8 +502,9 @@ decimals' in 1,361 of 144,000 tie-grid cases, and the first halving at 1 h and 1
 too, 300,001 ticks against 300,000, where the f32 tier, 0.5 % fast, takes 298,450). A 2.1.0 test or golden row that
 counts ticks can therefore fail in the f64 tier; class F (2) lists each at M12.
 
-**Not measured.** The port's bits in either tier (the library half, M3 onward), 2.1.0's glibc bits (class F (1),
-below), the monitor's token streams and aggregates, belief's world model, contagion rounds, and settings beyond those
+**Not measured.** The library's own damping plan and flow thresholds in P6-05 and P6-10.03, which read the library
+half's copies of code the library runs inline (P6-04's and P6-10.02's sessions hold each copy to `step` and `tick`),
+2.1.0's glibc bits (class F (1), below), the monitor's token streams and aggregates, belief's world model, contagion rounds, and settings beyond those
 listed.
 
 ## What 3.0.0 changes from 2.1.0's bits: class F (1) (measured at M11, 2026-12-11)

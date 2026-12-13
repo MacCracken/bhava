@@ -756,13 +756,14 @@ and printer, `f64_parse_n` and chrono.cyr's RFC 3339, each beside the accurate a
 secureyeoman's too. P5 (`p5_stdlib.cyr`) holds the stdlib's Unicode at the pin to `text_ref.py`, at every recorded
 departure and the sides of each N range in every gate; its sweep of every code point runs by hand (`-D P5_ALL`). P6
 (`scripts/p6_drift.py`) measures the f32 drift of 2.1.0's stateful sessions in a Python model, in binary32, binary64 and
-exact arithmetic, since no module exists before M3. P7 (`p7_cost.cyr`) holds 45 of its 52 timed rows' results to their
+exact arithmetic, since no module existed before M3; its library half (`p6_drift.cyr`, 3.1.1) holds both tiers to
+that model bit for bit. P7 (`p7_cost.cyr`) holds 45 of its 52 timed rows' results to their
 references; its cost record runs by hand (`scripts/p7_cost.py --record`, on this host's x86_64 ELF and a Raspberry Pi
 4's aarch64). `bash scripts/probes/run.sh` builds and runs each probe program on x86_64 ELF, aarch64 (qemu-aarch64
-11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13): twelve programs, P0's two, P1's, P2's, P3's,
-P4's, P5's, P7's, P8's, P10's, P11's and P12's. P9 (`scripts/p9_bundles.py`), P12's name check (`scripts/p12_names.py`)
-and P6 are scripts `gates.sh` runs itself (P6 has no `.cyr` until its library half, `scripts/probes/p6_drift.cyr`, joins
-`run.sh` at M3); `gates.sh` also runs `json_ref.py --xcheck` (§14.11) and the self-test of P7's driver (§14.14). Each
+11.1.4) and x86_64 PE (wine 11.23), so each is part of the gate (§13): thirteen programs, P0's two, P1's, P2's,
+P3's, P4's, P5's, P6's library half (from 3.1.1), P7's, P8's, P10's, P11's and P12's. P9 (`scripts/p9_bundles.py`),
+P12's name check (`scripts/p12_names.py`) and P6's model (`scripts/p6_drift.py`) are scripts `gates.sh` runs itself;
+`gates.sh` also runs `json_ref.py --xcheck` (§14.11) and the self-test of P7's driver (§14.14). Each
 piece was written, then hardened over rounds, seven in bite 1, six to eight in bite 2 and four in bite 3 (built,
 independently verified, fixed and closed; §14.6–§14.14 give each count): a fixer injected faults into a scratch copy, an
 independent re-verifier tried to refute the fix, and from bite 1's fourth round a verifier did the same to the harness.
@@ -1917,11 +1918,12 @@ acceptances and the 21 lowercase and 323 N departures.
 buffer fixed) fails P5 by design, as the 3n + 8 fault does. Review the diff, record it in L3, then re-record
 `p5_stdlib.py`'s departures and run `P5_ALL` on the three targets; never edit the departures only to make P5 pass.
 
-### 14.13 P6, the f32 drift: `scripts/p6_drift.py`
+### 14.13 P6, the f32 drift: `scripts/p6_drift.py` and `scripts/probes/p6_drift.cyr`
 
-`scripts/p6_drift.py` (2,659 lines; `python3 -I -B`, the standard library and MPFR through ctypes) is P6 at M0: no
-module of either tier exists before M3, so it measures bhava 2.1.0's formulas in a Python model, not the port. Like P9
-and P12's name check it is a script gates.sh runs, not a `run.sh` probe (P6 has no `.cyr` until its library half). Its
+`scripts/p6_drift.py` (2,669 lines; `python3 -I -B`, the standard library and MPFR through ctypes) is P6's model,
+written at M0, before any module of either tier existed: it measures bhava 2.1.0's formulas in Python. Like P9 and
+P12's name check it is a script gates.sh runs. Its library half, `scripts/probes/p6_drift.cyr` (a `run.sh` probe from
+3.1.1; below), holds both tiers of the library to it bit for bit. Its
 record, `scripts/p6_drift.expected` (163 cases in 493 lines, under a header holding their sha256), is written only by
 `--record`. gates.sh runs `--self-test` and `--check`, which recomputes the 93 quick cases' 210 lines and holds every
 line to the digest; `--check --all` recomputes all 163, by hand at milestone ends and pin moves. ADR 012's "What f32
@@ -1990,7 +1992,8 @@ threshold and bound results; the f64 stall '-' in P6-02, whose runs end at the f
 value holds its detection). The lines depend only on values, the same on any host with a correct MPFR 4.x and IEEE
 binary64 Python (argued, as for gen.py's digests; measured on one host: MPFR 4.2.2, Python 3.14.10).
 
-**Figures** (model figures; ADR 012's Tables 1 and 2 hold the rest):
+**Figures** (the model's, and since 3.1.1 the library's: the library half below; ADR 012's Tables 1 and 2 hold the
+rest):
 - **Lost decay** (P6-01). The f32 factor is 0, and the call's decay lost (`last_updated` moves on), at every Δt up to
   2 µs at a 60 s half-life, 12 µs at the default 300 s, 154 µs at 1 h, 3,714 µs at 1 day and 26,003 µs at 1 week, where
   60 Hz decays nothing. The f64 tier loses none from 1 µs.
@@ -2032,14 +2035,30 @@ an `all` case's parameter edited (P6-11.04), which `--check --all` finds. **Cost
 1.0–1.8): `--self-test` 2.6–2.9 s and `--check` 3.4–3.7 s, about 6 s on the gate; `--record` 407.9 s and `--check --all`
 406.4 s, single-threaded (P6-03's two hour-long 60 Hz sessions about 50 s each).
 
-**What waits.** The library half (`scripts/probes/p6_drift.cyr`, joining `run.sh` at M3) runs each module's rows on the
-f32 tier's functions on three targets: mood and damping at M3 (gen.py's class T models cross-check the model), rhythm,
-stress, growth and relationship at M5, energy, circadian, flow, preference and `signal_tick` at M6, conviction at M7. At
-M12 the f64 tier's column follows, and class F (2) lists its tie flips. 3.0 keeps the lost and stalled decay,
+**The library half** (3.1.1, 2026-12-13, in three bites; planned for M3 to M7, it came after both tiers had shipped).
+`scripts/probes/p6_drift.cyr` (1,125 lines) includes `[lib.dual]`'s 111 files, then the sessions,
+`scripts/probes/p6_drift_mod.cyr` (1,319 lines, written as an f32-tier file), and their twin, which `run.sh` writes with
+`gen_f64.py . --file` (`p6_drift.twin`): one program runs every case on the f32 tier's `bhv_*` functions and the f64
+tier's `bhv64_*`. For each case it prints the tokens of its record line that depend only on the binary contexts and the
+case's parameters: each tier's hash of every frame's values and labels (`B32=h:`, `B64=h:`, folded as the model's
+Track folds them), values' bits and the counts a tier reaches. `scripts/probes/p6_drift.py` (112 lines), the reference,
+prints those tokens from the record, whose digest `p6_drift.py --check` holds; `run.sh` requires the two outputs equal.
+Where a case had no such token, the record gained one first (`--record`, 145 of 493 lines; none changed): P6-01's f64
+factor and each tier's window hash, P6-02's f64 state, P6-05's per-tier plan hash, the learning valences. The driver
+carries the model's seeded generator and maps the model's mood-state numbers to the library's (Euphoric and Content
+swap). **Measured:** all 163 cases match on both tiers on the three targets: the 93 quick cases' 170 lines in every
+gate, and under `-D P6_ALL` (its `.compile` fact builds it warning-free) all 305 lines by hand, 47 s on x86_64 ELF,
+2 min 46 s under wine and 30 min under qemu on a loaded host. The record's error and flip figures are therefore the
+library's. **Two copies.** The library computes damping's sub-step plan and flow's effective thresholds inline, with no
+function the probe can call; the probe carries copies (`_bhv_p6_plan`, `_bhv_p6_flow_thresholds`), written from the
+library's code with its primitives. P6-04's and P6-10.02's sessions hold them to `step` and `tick`; P6-05's plans and
+P6-10.03's thresholds read the copies alone. A plan helper inside `step` was measured and dropped: `damped_step` 45–50
+ns became 51–56 ns (five interleaved rounds). The library is unchanged. 3.0 keeps the lost and stalled decay,
 documented; "decay at sub-ulp factors" is a 3.2.x backlog item with its own ADR then (maintainer, 2026-12-09).
 
 **Not pinned.**
-- The operation order, held by review alone until M3: a transcription error is shared by all four contexts.
+- The operation order: an error shared by the model's transcription, the library and gen.py's models (which the golden
+  corpus holds to the library row by row) passes every check.
 - A change to `all` lines alone, even by hand with the digest recomputed, passes both steps; `--check --all` finds it.
 - A literal's width at 10 thresholds (energy.rs:134–135, stress.rs:34 and :89, flow.rs:89 and :91–95 but frustration's),
   each compared with an f32 where no binary32 lies between its two roundings (only exact values between them show it).
@@ -2048,7 +2067,8 @@ documented; "decay at sub-ulp factors" is a 3.2.x backlog item with its own ADR 
 - The bounds of five calls no input in range reaches (8 bounds, held by the citation and literal-use checks alone:
   energy.rs:224, preference.rs:56 and :225, stress.rs:56's floor, damping.rs:66's floor of 1).
 - The dt, half-life, τ and elapsed-time guards (some held by mutants) and NaN fallbacks (unreached): not in the battery.
-- The port's bits in either tier (M3 onward), 2.1.0's glibc bits (class F (1), M11), the f64 tier's library (M12).
+- 2.1.0's glibc bits (class F (1), measured at M11 in ADR 012); the library's own damping plan in P6-05 and flow
+  thresholds in P6-10.03 (the probe's copies); the `-D P6_ALL` lines outside the gate (by hand).
 - Settings, seeds and grids beyond the cases; the monitor's token streams and aggregates, belief's world model,
   contagion, `compose_mood_prompt`'s text, active causes, `record_outcome`'s clamp and eviction, `apply_decay`'s
   millisecond fallback (mood/types.rs:330), and the NaN and infinity paths (transcribed, never reached).
@@ -2290,9 +2310,8 @@ M1a, follow it. What they leave waits for the modules they measure:
   value, and the decoder's suite. Its Python half, `text_ref.py --agree`, runs from M0 part 2c (§11); its M0 half, the
   stdlib against `text_ref.py` (§14.12), holds D10's strings, the recorded departures and the N ranges' sides in every
   gate, and sweeps every code point by hand. P7's text rows move to bhava's own `ucd.cyr` and `text.cyr` (§14.14).
-- **M3 on.** P6's library half (`scripts/probes/p6_drift.cyr`, joining `run.sh`) runs each module's rows on the f32
-  tier's functions as the module lands, mood and damping at M3 and the rest at M5 to M7, and the f64 tier's column at
-  M12 (§14.13). P7's library paths are their bench twins', each read against its P7 floor: `apply_decay`, `stimulate_at`
+- **M3 on.** P6's library half (`scripts/probes/p6_drift.cyr`) came at 3.1.1, every case on both tiers at once
+  (§14.13). P7's library paths are their bench twins', each read against its P7 floor: `apply_decay`, `stimulate_at`
   and `stimulate` at M3, sentiment `analyze` and `compose_system_prompt` at M4 (§14.14). Each type's codec over P4's
   documents, with serde derive's verdicts on a whole document, comes at M3, M5 and M6 (§14.11).
 

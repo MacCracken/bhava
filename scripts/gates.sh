@@ -294,11 +294,11 @@ P9ST='^p9_bundles --self-test: ok \((20[5-9]|2[1-9][0-9]|[3-9][0-9]{2}|[0-9]{4,}
 P9ST+='(11[3-9]|1[2-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 113, every one caught
 grep -qE "$P9ST" "$STEP" || fail "p9_bundles.py --self-test (no 'ok' verdict at its floors)"
 # P6, the f32 drift (M0 part 3b, bite 3; port-parity.md §14.13; ADR 012, "What f32 costs"): scripts/p6_drift.py runs
-# bhava 2.1.0's formulas in binary32, binary64 and exact arithmetic (Python and MPFR; no module exists before M3). Its
-# self-test (about 3 s) holds its contexts to exact rounding, its citations to the spec's recorded facts and each
-# planted fault to a changed line; --check (about 3.5 s) recomputes the quick cases against scripts/p6_drift.expected
-# and holds every recorded line to its digest. `--check --all` (about 7 min) runs by hand at milestone ends and pin
-# moves. The floors rise with the counts.
+# bhava 2.1.0's formulas in binary32, binary64 and exact arithmetic (Python and MPFR; run.sh's p6_drift, its library
+# half, holds both tiers of the library to it). Its self-test (about 3 s) holds its contexts to exact rounding, its
+# citations to the spec's recorded facts and each planted fault to a changed line; --check (about 3.5 s) recomputes
+# the quick cases against scripts/p6_drift.expected and holds every recorded line to its digest. `--check --all`
+# (about 7 min) runs by hand at milestone ends and pin moves. The floors rise with the counts.
 PAT='p6_drift' run python3 -I -B scripts/p6_drift.py --self-test
 P6ST='^p6_drift --self-test: ok \((310[89][0-9]|31[1-9][0-9]{2}|3[2-9][0-9]{3}|[4-9][0-9]{4}|[0-9]{6,}) checks: .*; '
 P6ST+='(3[7-9]|[4-9][0-9]|[0-9]{3,}) of \2 mutants caught;'                        # at least 31,080 checks and 37

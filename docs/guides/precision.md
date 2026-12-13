@@ -59,7 +59,9 @@ same input values, and compares their outputs (measured, never gated: plan §6.1
 Binary32 has 24 bits. In a stateful update, a step below a threshold rounds back to the state it started from, so the
 update stops, and well before that it runs at the wrong rate. 2.1.0 has these, and the f32 tier keeps them: 3.0 does
 not change 2.1.0's arithmetic (ADR 012 Decision 1, plan D15). Probe P6 measured each on 2.1.0's formulas
-(`scripts/p6_drift.py`; ADR 012, "What f32 costs", holds the tables). Among them:
+(`scripts/p6_drift.py`; ADR 012, "What f32 costs", holds the tables), and its library half
+(`scripts/probes/p6_drift.cyr`, 3.1.1) runs all 163 of its sessions on both tiers on the three targets: every value of
+every frame is the model's, bit for bit, so the figures below are the library's. Among them:
 
 - **Mood decay** (`apply_decay`): the decay factor is narrowed to binary32. Where it rounds to 0 the call's decay is
   lost, not deferred (at a one-minute half-life, every Δt up to 2 µs), and well above that the factor's relative
@@ -88,8 +90,8 @@ binary64 0.1, not as binary32 0.1 widened). Your results then move as class F (2
 
 ## Not measured
 
-- P6's sessions run by the library itself: P6's figures above are its Python model's, which the golden corpus ties to
-  both tiers row by row but not over P6's long sessions. Its library half (`scripts/probes/p6_drift.cyr`, both tiers on
-  three targets) is an open item for 3.1.x.
+- Two pieces of P6's library half are the probe's copies of code the library runs inline: damping's sub-step plan and
+  flow's effective thresholds. Damping's and flow's sessions hold each copy to the library's `step` and `tick`;
+  P6-05's plan grid and P6-10.03's threshold bounds read the copies alone.
 - Inputs only one tier can hold: the 90,604 f32 rows whose inputs the f64 tier's builders drew at binary64 pair with
   no f64 row.
