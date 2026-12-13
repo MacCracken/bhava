@@ -32,8 +32,20 @@
 #          `apply_rhythms` fed back into one mood: each tier's first tick at ±1 per emotion;
 #   P6-07  circadian alertness and its three modifiers over the chronotypes and UTC offsets: each tier's hash;
 #   P6-08  energy ticks (drain, ramp, seeded) and P6-09 stress ticks on a seeded mood stream: each tier's hash;
-#   P6-10  flow's entry tick for each build rate 0.020 to 0.100 (P6-10.01): each tier's hash of the ticks. The
-#          threshold and bounds cases (P6-10.02, .03) join with P6-11's modules.
+#   P6-10  flow's entry tick for each build rate 0.020 to 0.100: each tier's hash of the ticks; each level and
+#          condition test at its threshold: each tier's results; each clamp, floor and fallback driven past its
+#          bounds: each tier's count and hash of the values and its integer results;
+#   P6-11  relationship decay, growth pressure against its threshold (read through `apply_growth` on a copy of the
+#          ledger), preference decay (`retain`'s tick) and learning (`record_outcome`'s valences), belief conviction
+#          (`reinforce` to its stop, `challenge` to the floor);
+#   P6-12  secureyeoman's `signal_tick` (decay, stress, energy, circadian alertness, flow, `classify`) at irregular Δt
+#          with sentiment bursts: each tier's hash.
+#
+# Two pieces the library computes inline, with no function of their own, are the probe's copies, written from the
+# library's code with its own primitives: damping's sub-step plan (`_bhv_p6_plan`; a helper in `step` cost it 6 ns of
+# about 50) and flow's effective thresholds (`_bhv_p6_flow_thresholds`). P6-04's and P6-10.02's sessions hold them to
+# `step` and `tick`, whose positions, velocities and entry ticks move with them; P6-05's plans and P6-10.03's
+# thresholds are the copies' own.
 #
 #   bash scripts/probes/run.sh p6_drift                          # the twin, the build and the run on three targets
 #   python3 -I -B scripts/gen_f64.py . --file scripts/probes/p6_drift_mod.cyr build/probes/p6_drift_mod64.cyr
@@ -887,6 +899,211 @@ fn _bhvp6_load_cases(): i64 {
     return 0;
 }
 
+# ── P6-10.02 and .03: the thresholds and bounds ──
+
+# Appends ` <key>=` and the thresholds' 25 integers and 7 words of one tier (`g:` binary32 for wide 0, `f:` binary64 for
+# wide 1), comma-separated.
+fn _bhvp6_thresh_tier(key, r: *i64, w: *i64, wide): i64 {
+    _bhvp6_kv(key, "");
+    var i = 0;
+    while (i < 25) {
+        _bhvp6_dec(r[i]);
+        _bhvp6_put(",");
+        i = i + 1;
+    }
+    i = 0;
+    while (i < 7) {
+        if (i > 0) { _bhvp6_put(","); }
+        if (wide == 1) {
+            _bhvp6_put("f:");
+            _bhvp6_hex(w[i], 16);
+        } else {
+            _bhvp6_put("g:");
+            _bhvp6_hex(w[i], 8);
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Appends ` <key>=n<count>:h:<hash>:` and the bounds' 8 integers of one tier.
+fn _bhvp6_bounds_tier(key, h: *i64, r: *i64): i64 {
+    _bhvp6_kn(key, 0, 0);
+    BHV_P6_LEN = BHV_P6_LEN - 1;
+    _bhvp6_put("n");
+    _bhvp6_dec(h[1]);
+    _bhvp6_put(":h:");
+    _bhvp6_hex(h[0], 16);
+    _bhvp6_put(":");
+    var i = 0;
+    while (i < 8) {
+        if (i > 0) { _bhvp6_put(","); }
+        _bhvp6_dec(r[i]);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P6-10.02 and .03 (quick): each tier's results at the thresholds, then past the bounds.
+fn _bhvp6_edge_cases(): i64 {
+    var r32: i64[25];
+    var w32: i64[7];
+    var r64: i64[25];
+    var w64: i64[7];
+    _bhv_p6_thresholds(&r32, &w32);
+    _bhv64_p6_thresholds(&r64, &w64);
+    _bhvp6_open(10, 2, "x", 1);
+    _bhvp6_thresh_tier("B32", &r32, &w32, 0);
+    _bhvp6_thresh_tier("B64", &r64, &w64, 1);
+    _bhvp6_close();
+    var h32: i64[2];
+    var b32: i64[8];
+    var h64: i64[2];
+    var b64: i64[8];
+    _bhv_p6_bounds(&h32, &b32);
+    _bhv64_p6_bounds(&h64, &b64);
+    _bhvp6_open(10, 3, "x", 1);
+    _bhvp6_bounds_tier("B32", &h32, &b32);
+    _bhvp6_bounds_tier("B64", &h64, &b64);
+    _bhvp6_close();
+    return 0;
+}
+
+# ── P6-11: relationship, growth, preference, belief ──
+
+# One relationship case (the model's case_relationship) in each tier, from affinity 0.8 and trust 0.9.
+fn _bhvp6_relationship_case(n, quick, ticks): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var o32: i64[3];
+    var o64: i64[3];
+    var h32 = _bhv_p6_relationship(3, 4, ticks, &o32);
+    var h64 = _bhv64_p6_relationship(3, 4, ticks, &o64);
+    _bhvp6_open(11, n, "", quick);
+    _bhvp6_kv("affinity", "0.8");
+    _bhvp6_kv("trust", "0.9");
+    _bhvp6_kn("ticks", ticks, -1);
+    _bhvp6_kn("B32", o32[0], 0);
+    _bhvp6_kn("B64", o64[0], 0);
+    _bhvp6_kg("aff32", o32[1]);
+    _bhvp6_kg("trust32", o32[2]);
+    _bhvp6_close();
+    return _bhvp6_track(11, n, quick, ticks, h32, h64);
+}
+
+# One growth case (the model's case_growth) in each tier: `_bhv_p6_amount`'s which and its text.
+fn _bhvp6_growth_case(n, quick, which, text, ticks): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var o32: i64[2];
+    var o64: i64[2];
+    var h32 = _bhv_p6_growth(which, ticks, &o32);
+    var h64 = _bhv64_p6_growth(which, ticks, &o64);
+    _bhvp6_open(11, n, "", quick);
+    _bhvp6_kv("amount", text);
+    _bhvp6_kn("ticks", ticks, -1);
+    _bhvp6_kn("B32", o32[0], 0);
+    _bhvp6_kn("B64", o64[0], 0);
+    _bhvp6_kg("p32", o32[1]);
+    _bhvp6_close();
+    return _bhvp6_track(11, n, quick, ticks, h32, h64);
+}
+
+# One preference decay case (the model's case_pref_decay) in each tier: `_bhv_p6_pref_decay`'s which and its rate's
+# text.
+fn _bhvp6_pref_decay_case(n, which, text): i64 {
+    var g32 = _bhv_p6_pref_decay(which, 2000);
+    var g64 = _bhv64_p6_pref_decay(which, 2000);
+    _bhvp6_open(11, n, "", 1);
+    _bhvp6_kv("valence", "0.5");
+    _bhvp6_kv("rate", text);
+    _bhvp6_kn("B32", g32, 0);
+    _bhvp6_kn("B64", g64, 0);
+    _bhvp6_close();
+    return 0;
+}
+
+# One preference learning case (the model's case_pref_learn) in each tier: outcomes in [lo, hi) (lo's text), the
+# first nn of the counts 1,000, 10,000, 100,000 and 1,000,000.
+fn _bhvp6_pref_learn_case(n, quick, lo: f64, lotext, nn, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var ns: i64[4];
+    ns[0] = 1000;
+    ns[1] = 10000;
+    ns[2] = 100000;
+    ns[3] = 1000000;
+    var v32: i64[4];
+    var v64: i64[4];
+    _bhv_p6_pref_learn(lo, 1.0, &ns, nn, BHV_P6_SEED + seed, &v32);
+    _bhv64_p6_pref_learn(lo, 1.0, &ns, nn, BHV_P6_SEED + seed, &v64);
+    _bhvp6_open(11, n, "", quick);
+    _bhvp6_kv("outcomes", "U[");
+    _bhvp6_put(lotext);
+    _bhvp6_put(",1.0]");
+    var j = 0;
+    while (j < nn) {
+        _bhvp6_kn("n", ns[j], -1);
+        _bhvp6_put(":v32=g:");
+        _bhvp6_hex(v32[j], 8);
+        _bhvp6_put(",v64=f:");
+        _bhvp6_hex(v64[j], 16);
+        j = j + 1;
+    }
+    _bhvp6_close();
+    return 0;
+}
+
+# Appends ` <key>=stop<s>:f:<bits>,floor@<j>` for one tier's belief session (`-` for no stop).
+fn _bhvp6_belief_tier(key, o: *i64): i64 {
+    _bhvp6_kv(key, "stop");
+    if (o[0] == 0) { _bhvp6_put("-"); } else { _bhvp6_dec(o[0]); }
+    _bhvp6_put(":f:");
+    _bhvp6_hex(o[1], 16);
+    _bhvp6_put(",floor@");
+    _bhvp6_dec(o[2]);
+    return 0;
+}
+
+# P6-11, in the model's order.
+fn _bhvp6_social_cases(): i64 {
+    _bhvp6_relationship_case(1, 1, 2000);
+    _bhvp6_relationship_case(2, 0, 12000);
+    _bhvp6_growth_case(3, 1, 0, "0.16", 400);
+    _bhvp6_growth_case(4, 0, 1, "0.158", 2000);
+    _bhvp6_growth_case(5, 0, 2, "0.1579", 4000);
+    _bhvp6_pref_decay_case(6, 0, "0.01");
+    _bhvp6_pref_decay_case(7, 1, "0.05");
+    _bhvp6_pref_learn_case(8, 1, -0.2, "-0.2", 2, 11006);
+    _bhvp6_pref_learn_case(9, 0, -0.2, "-0.2", 4, 11007);
+    _bhvp6_pref_learn_case(10, 0, -1.0, "-1.0", 4, 11008);
+    var o32: i64[3];
+    var o64: i64[3];
+    _bhv_p6_belief(400, 200, &o32);
+    _bhv64_p6_belief(400, 200, &o64);
+    _bhvp6_open(11, 11, "", 1);
+    _bhvp6_kn("reinforce", 400, -1);
+    _bhvp6_belief_tier("B32", &o32);
+    _bhvp6_belief_tier("B64", &o64);
+    _bhvp6_close();
+    return 0;
+}
+
+# ── P6-12: secureyeoman's signal_tick ──
+
+# One signal_tick session (the model's case_signal) in each tier.
+fn _bhvp6_signal_case(n, quick, ticks, seed): i64 {
+    if (_bhvp6_runs(quick) == 0) { return 0; }
+    var o32: i64[2];
+    var o64: i64[2];
+    var h32 = _bhv_p6_signal(ticks, BHV_P6_SEED + seed, &o32);
+    var h64 = _bhv64_p6_signal(ticks, BHV_P6_SEED + seed, &o64);
+    _bhvp6_open(12, n, "", quick);
+    _bhvp6_kn("ticks", ticks, -1);
+    _bhvp6_kn("span", o32[0], -1);
+    _bhvp6_put("s");
+    _bhvp6_kn("bursts", o32[1], -1);
+    _bhvp6_close();
+    return _bhvp6_track(12, n, quick, ticks, h32, h64);
+}
+
 # Runs every case in the model's order; returns 0.
 fn main(): i64 {
     _bhvp6_factor_cases();
@@ -897,6 +1114,10 @@ fn main(): i64 {
     _bhvp6_rhythm_cases();
     _bhvp6_circ_cases();
     _bhvp6_load_cases();
+    _bhvp6_edge_cases();
+    _bhvp6_social_cases();
+    _bhvp6_signal_case(1, 1, 360, 12001);
+    _bhvp6_signal_case(2, 0, 10080, 12002);
     return 0;
 }
 

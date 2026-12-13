@@ -605,3 +605,715 @@ fn _bhv_p6_flow_entry(r, cap): i64 {
     }
     return 0;
 }
+
+# ── P6-11: relationship, growth, preference, belief ──
+
+# A relationship decayed `cap` ticks at its default rate from the affinity ai and trust ti (literal indices; the model's
+# case_relationship): per tick both values folded. Writes out[0] the first tick that left both unchanged (0: none),
+# out[1] and out[2] the final affinity's and trust's words. Returns the hash.
+fn _bhv_p6_relationship(ai, ti, cap, out: *i64): i64 {
+    var r: BhvRelationship;
+    bhv_relationship_new(&r, "a", 1, "b", 1);
+    var a0: f32 = _bhv_p6_lit(ai);
+    var t0: f32 = _bhv_p6_lit(ti);
+    r.affinity = a0;
+    r.trust = t0;
+    var hsh = BHV_P6_BASIS;
+    out[0] = 0;
+    var i = 0;
+    while (i < cap) {
+        var pa: f32 = r.affinity;
+        var pt: f32 = r.trust;
+        bhv_relationship_decay(&r);
+        var na: f32 = r.affinity;
+        var nt: f32 = r.trust;
+        if (out[0] == 0 && na == pa && nt == pt) { out[0] = i + 1; }
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(na));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(nt));
+        i = i + 1;
+    }
+    var fa: f32 = r.affinity;
+    var ft: f32 = r.trust;
+    out[1] = _bhv_p6_word(fa);
+    out[2] = _bhv_p6_word(ft);
+    bhv_relationship_drop(&r);
+    return hsh;
+}
+
+# Whether `apply_growth` shifts formality for the ledger at g (growth.rs:152–160), read from the library: a copy of the
+# ledger applied to a Balanced profile, so g keeps its pressure. 1 or 0.
+fn _bhv_p6_shifts(g: *BhvGrowthLedger): i64 {
+    var c: BhvGrowthLedger;
+    _bhv_copy_words(&c, g, sizeof(BhvGrowthLedger));
+    var p: BhvPersonalityProfile;
+    bhv_personality_profile_new(&p, "p", 1);
+    var n = bhv_growth_ledger_apply_growth(&c, &p);
+    bhv_personality_profile_drop(&p);
+    if (n > 0) { return 1; }
+    return 0;
+}
+
+# A growth session (the model's case_growth): from the default ledger, per tick `apply_pressure(formality, amount)`
+# then `decay`, formality's pressure folded. amount is `_bhv_p6_amount`'s. Writes out[0] the first tick `apply_growth`
+# would shift it at the default threshold (0: none), out[1] the final pressure's word. Returns the hash.
+fn _bhv_p6_growth(which, cap, out: *i64): i64 {
+    var g: BhvGrowthLedger;
+    bhv_growth_ledger_default(&g);
+    var amount: f32 = _bhv_p6_amount(which);
+    var hsh = BHV_P6_BASIS;
+    out[0] = 0;
+    var i = 0;
+    while (i < cap) {
+        bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_FORMALITY, amount);
+        bhv_growth_ledger_decay(&g);
+        if (out[0] == 0 && _bhv_p6_shifts(&g) == 1) { out[0] = i + 1; }
+        var p: f32 = bhv_growth_ledger_get_pressure(&g, BHV_TRAIT_KIND_FORMALITY);
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(p));
+        i = i + 1;
+    }
+    var fp: f32 = bhv_growth_ledger_get_pressure(&g, BHV_TRAIT_KIND_FORMALITY);
+    out[1] = _bhv_p6_word(fp);
+    return hsh;
+}
+
+# P6-11's growth amounts: 0 → 0.16, 1 → 0.158, 2 → 0.1579.
+fn _bhv_p6_amount(which): i64 {  # f32
+    if (which == 1) { return f32_from(0.158); }
+    if (which == 2) { return f32_from(0.1579); }
+    return f32_from(0.16);
+}
+
+# A preference store holding the tag "t" learned from n outcomes of v (valence v, n exposures: each update keeps v
+# exactly), into *s. Returns 0.
+fn _bhv_p6_pref(s: *BhvPreferenceStore, v: f32, n): i64 {
+    bhv_preference_store_new(s, 8);
+    var t0: BhvTime;
+    _bhv_p6_time(&t0, 0);
+    var i = 0;
+    while (i < n) {
+        bhv_preference_store_record_outcome(s, "t", 1, v, &t0);
+        i = i + 1;
+    }
+    return 0;
+}
+
+# P6-11's decay session (the model's case_pref_decay): one single-exposure entry of valence 0.5 decayed at the rate
+# (0 → 0.01, 1 → 0.05) each tick. Returns the tick `retain` drops it (0: never, within cap).
+fn _bhv_p6_pref_decay(which, cap): i64 {
+    var rate: f32 = f32_from(0.01);
+    if (which == 1) { rate = f32_from(0.05); }
+    var s: BhvPreferenceStore;
+    _bhv_p6_pref(&s, f32_from(0.5), 1);
+    var gone = 0;
+    var i = 0;
+    while (gone == 0 && i < cap) {
+        bhv_preference_store_decay(&s, rate);
+        if (bhv_preference_store_len(&s) == 0) { gone = i + 1; }
+        i = i + 1;
+    }
+    bhv_preference_store_drop(&s);
+    return gone;
+}
+
+# P6-11's learning session (the model's case_pref_learn): `record_outcome` for one tag, each outcome a binary64 draw
+# uniform in [lo, hi) rounded to this tier; at each of the counts ns[0..nn) the valence's word into out. Returns 0.
+fn _bhv_p6_pref_learn(lo: f64, hi: f64, ns: *i64, nn, seed, out: *i64): i64 {
+    var rng: i64[1];
+    _bhvp6_rng_init(&rng, seed);
+    var s: BhvPreferenceStore;
+    bhv_preference_store_new(&s, 8);
+    var t0: BhvTime;
+    _bhv_p6_time(&t0, 0);
+    var v: f32[1];
+    var n = 0;
+    var j = 0;
+    while (j < nn) {
+        while (n < ns[j]) {
+            var d: f64 = _bhvp6_rng_uniform(&rng, lo, hi);
+            var o: f32 = _bhv_narrow(d);
+            bhv_preference_store_record_outcome(&s, "t", 1, o, &t0);
+            n = n + 1;
+        }
+        bhv_preference_store_preference_for(&s, "t", 1, &v);
+        var x: f32 = v[0];
+        out[j] = _bhv_p6_word(x);
+        j = j + 1;
+    }
+    bhv_preference_store_drop(&s);
+    return 0;
+}
+
+# P6-11's belief session (the model's case_belief): a new belief at INITIAL_CONVICTION reinforced `reinforce` times,
+# then challenged until its conviction is the floor or `cap` challenges. Writes out[0] the first reinforcement that
+# left the conviction unchanged (0: none), out[1] the reinforced conviction widened to binary64 (its bits), out[2] the
+# challenges run. Returns 0.
+fn _bhv_p6_belief(reinforce, cap, out: *i64): i64 {
+    var t0: BhvTime;
+    _bhv_p6_time(&t0, 0);
+    var b: BhvBelief;
+    bhv_belief_new(&b, 0, "b", 1, f32_from(0.5), BHV_BELIEF_INITIAL_CONVICTION, &t0);
+    out[0] = 0;
+    var i = 0;
+    while (i < reinforce) {
+        var v: f32 = b.conviction;
+        bhv_belief_reinforce(&b, "e", 1, &t0);
+        var w: f32 = b.conviction;
+        if (out[0] == 0 && w == v) { out[0] = i + 1; }
+        i = i + 1;
+    }
+    var top: f32 = b.conviction;
+    var tw: f64 = _bhv_widen(top);
+    out[1] = _bhvp6_bits64(tw);
+    var floor: f32 = BHV_BELIEF_CONVICTION_FLOOR;
+    var j = 0;
+    var c: f32 = b.conviction;
+    while (j < cap && c != floor) {
+        bhv_belief_challenge(&b, "e", 1, &t0);
+        c = b.conviction;
+        j = j + 1;
+    }
+    out[2] = j;
+    bhv_belief_drop(&b);
+    return 0;
+}
+
+# ── P6-12: secureyeoman's signal_tick ──
+
+# secureyeoman's `signal_tick` (personality.rs:160–201 at 34af1d83) at now: decay, stress, energy from the mood's
+# exertion, circadian alertness (into a[0]), flow. Returns 0.
+fn _bhv_p6_signal_tick(s: *BhvEmotionalState, st: *BhvStressState, en: *BhvEnergyState,
+    ci: *BhvCircadianRhythm, fl: *BhvFlowState, now: *BhvTime, a: *f32): i64 {
+    bhv_emotional_state_apply_decay(s, now);
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
+    bhv_stress_state_tick(st, mood);
+    var x: f32 = bhv_exertion_from_mood(mood);
+    bhv_energy_state_tick(en, x);
+    var al: f32 = bhv_circadian_rhythm_alertness(ci, now);
+    a[0] = al;
+    var e: f32 = en.energy;
+    bhv_flow_state_tick(fl, mood, e, al);
+    return 0;
+}
+
+# A signal_tick session (the model's case_signal): n ticks from T0 at irregular Δt (1 to 119 s and a seeded fraction),
+# each preceded with probability 1/4 by 1 to 3 `stimulate` calls 1 µs apart (a seeded emotion, intensity a binary64
+# draw in [-0.6, 0.6) rounded to this tier); per tick the six mood values, the load, energy, fitness, fatigue,
+# alertness and flow's accumulator, then `classify`, the stress level, the energy level and the flow phase folded.
+# Writes out[0] the span in whole seconds and out[1] the bursts. Returns the hash.
+fn _bhv_p6_signal(n, seed, out: *i64): i64 {
+    var rng: i64[1];
+    _bhvp6_rng_init(&rng, seed);
+    var z: BhvMoodVector;
+    bhv_mood_vector_neutral(&z);
+    var s: BhvEmotionalState;
+    _bhv_p6_state(&s, &z, &z, 300.0, BHV_P6_T0);
+    var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(&s);
+    var st: BhvStressState;
+    bhv_stress_state_default(&st);
+    var en: BhvEnergyState;
+    bhv_energy_state_default(&en);
+    var ci: BhvCircadianRhythm;
+    bhv_circadian_rhythm_default(&ci);
+    var fl: BhvFlowState;
+    bhv_flow_state_default(&fl);
+    var es: i64[3];
+    var xs: f64[3];
+    var al: f32[1];
+    var hsh = BHV_P6_BASIS;
+    var now = BHV_P6_T0;
+    var last = BHV_P6_T0;
+    var bursts = 0;
+    var t: BhvTime;
+    var i = 0;
+    while (i < n) {
+        now = now + _bhvp6_rng_int(&rng, 1, 119) * 1000000;
+        now = now + _bhvp6_rng_int(&rng, 0, 999999);
+        var nb = 0;
+        if (_bhvp6_rng_int(&rng, 0, 3) == 0) {
+            nb = _bhvp6_rng_int(&rng, 1, 3);
+            var b = 0;
+            while (b < nb) {
+                es[b] = _bhvp6_rng_int(&rng, 0, 5);
+                xs[b] = _bhvp6_rng_uniform(&rng, -0.6, 0.6);
+                b = b + 1;
+            }
+            bursts = bursts + 1;
+        }
+        last = now;
+        var j = 0;
+        while (j < nb) {
+            _bhv_p6_time(&t, now + j);
+            var d: f64 = xs[j];
+            var x: f32 = _bhv_narrow(d);
+            bhv_emotional_state_stimulate_at(&s, es[j], x, &t);
+            j = j + 1;
+        }
+        _bhv_p6_time(&t, now + nb);
+        _bhv_p6_signal_tick(&s, &st, &en, &ci, &fl, &t, &al);
+        var a: f32 = al[0];
+        hsh = _bhv_p6_fold_vector(hsh, mood);
+        var load: f32 = st.load;
+        var e: f32 = en.energy;
+        var fi: f32 = en.fitness;
+        var fa: f32 = en.fatigue;
+        var acc: f32 = fl.accumulator;
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(load));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(e));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(fi));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(fa));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(a));
+        hsh = _bhvp6_fold(hsh, _bhv_p6_word(acc));
+        hsh = _bhvp6_fold(hsh, _bhvp6_state_label(bhv_emotional_state_classify(&s)));
+        hsh = _bhvp6_fold(hsh, bhv_stress_state_level(&st));
+        hsh = _bhvp6_fold(hsh, bhv_energy_state_level(&en));
+        hsh = _bhvp6_fold(hsh, fl.phase);
+        now = now + nb;
+        i = i + 1;
+    }
+    out[0] = (last - BHV_P6_T0) / 1000000;
+    out[1] = bursts;
+    bhv_emotional_state_drop(&s);
+    return hsh;
+}
+
+# ── P6-10.02 and .03: the thresholds and bounds ──
+
+# Flow's effective thresholds (flow.rs:128–145) for the state at s, as bhv_flow_state_check_conditions computes them
+# in src/flow.cyr, with the library's own primitives (it keeps them inline): into out[0..7) the interest, frustration,
+# arousal floor and ceiling (the band turned if it runs the wrong way), dominance, energy and alertness thresholds.
+# Returns 0.
+fn _bhv_p6_flow_thresholds(s: *BhvFlowState, out: *f32): i64 {
+    var low: f32 = f32_from(-1.0);
+    var zero: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    var si: f32 = s.interest_threshold;
+    var sf: f32 = s.frustration_ceiling;
+    var sl: f32 = s.arousal_floor;
+    var sh: f32 = s.arousal_ceiling;
+    var sd: f32 = s.dominance_floor;
+    var se: f32 = s.energy_threshold;
+    var sa: f32 = s.alertness_threshold;
+    var tl: f32 = _bhv_clamp_or(sl, low, one, f32_from(0.1));
+    var th: f32 = _bhv_clamp_or(sh, low, one, f32_from(0.7));
+    if (tl > th) {
+        var turn: f32 = tl;
+        tl = th;
+        th = turn;
+    }
+    var ti: f32 = _bhv_clamp_or(si, low, one, f32_from(0.4));
+    var tf: f32 = _bhv_clamp_or(sf, low, one, f32_from(0.3));
+    var td: f32 = _bhv_clamp_or(sd, low, one, f32_from(0.1));
+    var te: f32 = _bhv_clamp_or(se, zero, one, f32_from(0.3));
+    var ta: f32 = _bhv_clamp_or(sa, zero, one, f32_from(0.3));
+    out[0] = ti;
+    out[1] = tf;
+    out[2] = tl;
+    out[3] = th;
+    out[4] = td;
+    out[5] = te;
+    out[6] = ta;
+    return 0;
+}
+
+# The mood of joy j, arousal a, dominance d, trust t, interest i and frustration f into *out. Returns 0.
+fn _bhv_p6_mood_of(out: *BhvMoodVector, j: f32, a: f32, d: f32, t: f32, i: f32, f: f32): i64 {
+    bhv_mood_vector_neutral(out);
+    bhv_mood_vector_set(out, BHV_EMOTION_JOY, j);
+    bhv_mood_vector_set(out, BHV_EMOTION_AROUSAL, a);
+    bhv_mood_vector_set(out, BHV_EMOTION_DOMINANCE, d);
+    bhv_mood_vector_set(out, BHV_EMOTION_TRUST, t);
+    bhv_mood_vector_set(out, BHV_EMOTION_INTEREST, i);
+    bhv_mood_vector_set(out, BHV_EMOTION_FRUSTRATION, f);
+    return 0;
+}
+
+# Whether `apply_growth` shifts formality at pressure p and threshold th (the model's growth_shifts). 1 or 0.
+fn _bhv_p6_shifts_at(p: f32, th: f32): i64 {
+    var g: BhvGrowthLedger;
+    bhv_growth_ledger_default(&g);
+    g.threshold = th;
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_FORMALITY, p);
+    return _bhv_p6_shifts(&g);
+}
+
+# Whether `decay(rate)` keeps an entry of valence v and n exposures (the model's pref_decay). 1 or 0.
+fn _bhv_p6_retains(v: f32, n, rate: f32): i64 {
+    var s: BhvPreferenceStore;
+    _bhv_p6_pref(&s, v, n);
+    bhv_preference_store_decay(&s, rate);
+    var kept = bhv_preference_store_len(&s);
+    bhv_preference_store_drop(&s);
+    return kept;
+}
+
+# Whether a response at position x and velocity v (zeta 0.3, omega 1.0) is settled at 0.01. 1 or 0.
+fn _bhv_p6_settled(x: f32, v: f32): i64 {
+    var d: BhvDampedResponse;
+    bhv_damped_response_new(&d, f32_from(0.3), f32_from(1.0));
+    d.position = x;
+    d.velocity = v;
+    return bhv_damped_response_is_settled(&d, f32_from(0.01));
+}
+
+# The model's case_thresholds in this tier: r[0..25) its integer results in its order (flow's entry ticks, stress's and
+# energy's levels, classify, growth's test, `retain`, `is_settled`), w[0..7) the words of `blend` at t = -0.5 and 1.5,
+# flow's three accumulators at entry, then stress's load and energy's level after one branch tick. Returns 0.
+fn _bhv_p6_thresholds(r: *i64, w: *i64): i64 {
+    var z: f32 = f32_from(0.0);
+    var lv: f32 = f32_from(0.3);
+    var m: BhvMoodVector;
+    var k = 0;
+    var c = 0;
+    while (c < 3) {
+        var fl: BhvFlowState;
+        bhv_flow_state_default(&fl);
+        var aro: f32 = f32_from(0.1);
+        if (c == 1) { aro = f32_from(0.7); }
+        if (c == 2) { fl.build_rate = z; }
+        _bhv_p6_mood_of(&m, z, aro, f32_from(0.1), z, f32_from(0.4), f32_from(0.3));
+        var entry = 0;
+        var t = 1;
+        while (entry == 0 && t <= 40) {
+            bhv_flow_state_tick(&fl, &m, lv, lv);
+            if (fl.phase == BHV_FLOW_PHASE_ACTIVE) { entry = t; }
+            t = t + 1;
+        }
+        r[k] = entry;
+        k = k + 1;
+        var acc: f32 = fl.accumulator;
+        w[2 + c] = _bhv_p6_word(acc);
+        c = c + 1;
+    }
+    var st: BhvStressState;
+    bhv_stress_state_default(&st);
+    st.load = f32_from(0.9);
+    r[3] = bhv_stress_state_level(&st);
+    st.load = f32_from(0.6);
+    r[4] = bhv_stress_state_level(&st);
+    st.load = f32_from(0.3);
+    r[5] = bhv_stress_state_level(&st);
+    st.load = f32_from(0.29);
+    r[6] = bhv_stress_state_level(&st);
+    bhv_stress_state_default(&st);
+    st.load = f32_from(0.5);
+    _bhv_p6_mood_of(&m, z, f32_from(0.75), z, z, z, z);
+    bhv_stress_state_tick(&st, &m);
+    var sl: f32 = st.load;
+    w[5] = _bhv_p6_word(sl);
+    var en: BhvEnergyState;
+    bhv_energy_state_default(&en);
+    en.energy = f32_from(0.5);
+    bhv_energy_state_tick(&en, f32_from(0.1));
+    var ee: f32 = en.energy;
+    w[6] = _bhv_p6_word(ee);
+    bhv_energy_state_default(&en);
+    en.energy = f32_from(0.9);
+    r[7] = bhv_energy_state_level(&en);
+    en.energy = f32_from(0.6);
+    r[8] = bhv_energy_state_level(&en);
+    en.energy = f32_from(0.3);
+    r[9] = bhv_energy_state_level(&en);
+    en.energy = f32_from(0.1);
+    r[10] = bhv_energy_state_level(&en);
+    en.energy = f32_from(0.09);
+    r[11] = bhv_energy_state_level(&en);
+    var s: BhvEmotionalState;
+    var nz: BhvMoodVector;
+    bhv_mood_vector_neutral(&nz);
+    c = 0;
+    while (c < 3) {
+        var j: f32 = f32_from(0.15);
+        if (c == 1) { j = f32_from(0.6); }
+        if (c == 2) { j = f32_from(0.61); }
+        _bhv_p6_mood_of(&m, j, z, z, z, z, z);
+        _bhv_p6_state(&s, &m, &nz, 300.0, 0);
+        r[12 + c] = _bhvp6_state_label(bhv_emotional_state_classify(&s));
+        bhv_emotional_state_drop(&s);
+        c = c + 1;
+    }
+    r[15] = _bhv_p6_shifts_at(f32_from(3.0), f32_from(3.0));
+    r[16] = _bhv_p6_shifts_at(f32_from(-3.0), f32_from(3.0));
+    r[17] = _bhv_p6_shifts_at(f32_from(0.1), f32_from(0.05));
+    r[18] = _bhv_p6_shifts_at(f32_from(0.08), f32_from(0.05));
+    r[19] = _bhv_p6_retains(f32_from(0.01), 1, z);
+    r[20] = _bhv_p6_retains(f32_from(-0.01), 1, z);
+    r[21] = _bhv_p6_retains(f32_from(0.001), 2, z);
+    r[22] = _bhv_p6_retains(f32_from(0.001), 1, z);
+    r[23] = _bhv_p6_settled(f32_from(0.01), z);
+    r[24] = _bhv_p6_settled(z, f32_from(0.01));
+    var a: BhvMoodVector;
+    _bhv_p6_mood_of(&a, f32_from(0.2), z, z, z, z, z);
+    var b: BhvMoodVector;
+    _bhv_p6_mood_of(&b, f32_from(0.6), z, z, z, z, z);
+    var o: BhvMoodVector;
+    bhv_mood_vector_blend(&o, &a, &b, f32_from(-0.5));
+    var b0: f32 = bhv_mood_vector_get(&o, BHV_EMOTION_JOY);
+    w[0] = _bhv_p6_word(b0);
+    bhv_mood_vector_blend(&o, &a, &b, f32_from(1.5));
+    var b1: f32 = bhv_mood_vector_get(&o, BHV_EMOTION_JOY);
+    w[1] = _bhv_p6_word(b1);
+    return 0;
+}
+
+# The bounds' values, folded and counted: h[0] the hash, h[1] the count. Returns 0.
+fn _bhv_p6_put(h: *i64, x: f32): i64 {
+    h[0] = _bhvp6_fold(h[0], _bhv_p6_word(x));
+    h[1] = h[1] + 1;
+    return 0;
+}
+
+# The energy state's energy, fitness and fatigue into the bounds' values. Returns 0.
+fn _bhv_p6_put_energy(h: *i64, en: *BhvEnergyState, all): i64 {
+    var e: f32 = en.energy;
+    var fi: f32 = en.fitness;
+    var fa: f32 = en.fatigue;
+    if (all == 1) { _bhv_p6_put(h, e); }
+    _bhv_p6_put(h, fi);
+    _bhv_p6_put(h, fa);
+    return 0;
+}
+
+# One damping bound (the model's case_bounds): a response at zeta and omega made by `new`, or at rest with its fields
+# set to them (by_new 0); its zeta and omega, then an impulse of 1.0 and `step(dt)`: its position and velocity. Returns
+# the plan (-1: none).
+fn _bhv_p6_damp_bound(h: *i64, zeta: f32, omega: f32, by_new, dt: f32): i64 {
+    var d: BhvDampedResponse;
+    bhv_damped_response_new(&d, zeta, omega);
+    if (by_new == 0) {
+        d.zeta = zeta;
+        d.omega = omega;
+    }
+    var dz: f32 = d.zeta;
+    var dw: f32 = d.omega;
+    _bhv_p6_put(h, dz);
+    _bhv_p6_put(h, dw);
+    bhv_damped_response_impulse(&d, f32_from(1.0));
+    var plan = _bhv_p6_plan(&d, dt);
+    bhv_damped_response_step(&d, dt);
+    var x: f32 = d.position;
+    var v: f32 = d.velocity;
+    _bhv_p6_put(h, x);
+    _bhv_p6_put(h, v);
+    return plan;
+}
+
+# The model's case_bounds in this tier: h[0] the values' hash, h[1] their count, r[0..8) the integer results (the four
+# damping plans, `last_updated` in µs after `apply_decay` at the two half-lives, whether `decay` keeps the preference at
+# the two rates). Returns 0.
+fn _bhv_p6_bounds(h: *i64, r: *i64): i64 {
+    h[0] = BHV_P6_BASIS;
+    h[1] = 0;
+    var z: f32 = f32_from(0.0);
+    var one: f32 = f32_from(1.0);
+    r[0] = _bhv_p6_damp_bound(h, z, z, 1, f32_from(100.0));
+    r[1] = _bhv_p6_damp_bound(h, f32_from(-1.0), f32_from(-1.0), 0, f32_from(100.0));
+    r[2] = _bhv_p6_damp_bound(h, f32_from(150.0), f32_from(2000.0), 0, f32_from(0.001));
+    r[3] = _bhv_p6_damp_bound(h, f32_from(0.3), one, 1, z);
+    var m: BhvMoodVector;
+    var nz: BhvMoodVector;
+    bhv_mood_vector_neutral(&nz);
+    var s: BhvEmotionalState;
+    var t: BhvTime;
+    var k = 0;
+    while (k < 2) {
+        var hl: f64 = 0.0;
+        if (k == 1) { hl = -1.0; }
+        _bhv_p6_mood_of(&m, f32_from(0.5), z, z, z, z, z);
+        _bhv_p6_state(&s, &m, &nz, hl, 0);
+        _bhv_p6_time(&t, 1000000);
+        bhv_emotional_state_apply_decay(&s, &t);
+        var j: f32 = bhv_mood_vector_get(_bhv_emotional_state_mood_at(&s), BHV_EMOTION_JOY);
+        _bhv_p6_put(h, j);
+        var lu: *BhvTime = _bhv_emotional_state_last_updated_at(&s);
+        r[4 + k] = lu.secs * 1000000 + lu.nanos / 1000;
+        bhv_emotional_state_drop(&s);
+        k = k + 1;
+    }
+    var st: BhvStressState;
+    k = 0;
+    while (k < 2) {
+        bhv_stress_state_default(&st);
+        st.load = f32_from(0.99);
+        if (k == 1) { st.load = f32_from(0.5); }
+        _bhv_p6_mood_of(&m, f32_from(-1.0), one, z, z, z, one);
+        bhv_stress_state_tick(&st, &m);
+        var ld: f32 = st.load;
+        _bhv_p6_put(h, ld);
+        k = k + 1;
+    }
+    var en: BhvEnergyState;
+    bhv_energy_state_default(&en);
+    en.fitness = f32_from(2.0);
+    en.fatigue = f32_from(2.0);
+    en.fitness_tau = z;
+    en.fatigue_tau = z;
+    bhv_energy_state_tick(&en, f32_from(0.5));
+    _bhv_p6_put_energy(h, &en, 0);
+    bhv_energy_state_default(&en);
+    bhv_energy_state_tick(&en, f32_from(1.5));
+    _bhv_p6_put_energy(h, &en, 1);
+    bhv_energy_state_default(&en);
+    bhv_energy_state_tick(&en, f32_from(-0.5));
+    _bhv_p6_put_energy(h, &en, 1);
+    bhv_energy_state_default(&en);
+    en.energy = f32_from(0.5);
+    en.fitness = one;
+    en.fatigue = one;
+    bhv_energy_state_tick(&en, f32_from(-0.5));
+    _bhv_p6_put_energy(h, &en, 1);
+    bhv_energy_state_default(&en);
+    en.fitness = f32_from(6.0);
+    en.fatigue = f32_from(-1.0);
+    bhv_energy_state_tick(&en, f32_from(0.5));
+    _bhv_p6_put_energy(h, &en, 0);
+    bhv_energy_state_default(&en);
+    en.fitness = f32_from(-1.0);
+    en.fatigue = f32_from(6.0);
+    bhv_energy_state_tick(&en, f32_from(0.5));
+    _bhv_p6_put_energy(h, &en, 0);
+    var fl: BhvFlowState;
+    var th: f32[7];
+    k = 0;
+    while (k < 2) {
+        var v: f32 = f32_from(1.5);
+        if (k == 1) { v = f32_from(-1.5); }
+        bhv_flow_state_default(&fl);
+        fl.interest_threshold = v;
+        fl.frustration_ceiling = v;
+        fl.arousal_floor = v;
+        fl.arousal_ceiling = v;
+        fl.dominance_floor = v;
+        fl.energy_threshold = v;
+        fl.alertness_threshold = v;
+        _bhv_p6_flow_thresholds(&fl, &th);
+        var i = 0;
+        while (i < 7) {
+            var x: f32 = th[i];
+            _bhv_p6_put(h, x);
+            i = i + 1;
+        }
+        k = k + 1;
+    }
+    bhv_flow_state_default(&fl);
+    fl.arousal_floor = f32_from(0.8);
+    fl.arousal_ceiling = f32_from(0.2);
+    _bhv_p6_flow_thresholds(&fl, &th);
+    var t2: f32 = th[2];
+    var t3: f32 = th[3];
+    _bhv_p6_put(h, t2);
+    _bhv_p6_put(h, t3);
+    k = 0;
+    while (k < 2) {
+        var rate: f32 = f32_from(1.5);
+        if (k == 1) { rate = f32_from(-0.5); }
+        _bhv_p6_rate_bound(h, rate, r, 6 + k);
+        k = k + 1;
+    }
+    var u: BhvUltradianRhythm;
+    var d: BhvMoodVector;
+    _bhv_p6_time(&t, BHV_P6_T0);
+    k = 0;
+    while (k < 3) {
+        bhv_ultradian_rhythm_default(&u);
+        u.period_secs = 0.5;
+        if (k == 1) { u.period_secs = 0.0; }
+        if (k == 2) { u.period_secs = -1.0; }
+        bhv_ultradian_rhythm_modulate(&d, &u, &t);
+        _bhv_p6_put_at(h, &d, BHV_EMOTION_INTEREST);
+        _bhv_p6_put_at(h, &d, BHV_EMOTION_AROUSAL);
+        k = k + 1;
+    }
+    var b: BhvBiorhythmSet;
+    bhv_default_biorhythm(&b, &t);
+    var tb: BhvTime;
+    k = 0;
+    while (k < 2) {
+        var dus = 1999;
+        if (k == 1) { dus = -1999; }
+        _bhv_p6_time(&tb, BHV_P6_T0 + dus);
+        bhv_biorhythm_set_modulate(&d, &b, &tb);
+        _bhv_p6_put_at(h, &d, BHV_EMOTION_JOY);
+        _bhv_p6_put_at(h, &d, BHV_EMOTION_TRUST);
+        _bhv_p6_put_at(h, &d, BHV_EMOTION_INTEREST);
+        k = k + 1;
+    }
+    bhv_biorhythm_set_drop(&b);
+    var ci: BhvCircadianRhythm;
+    bhv_circadian_rhythm_default(&ci);
+    ci.primary_amplitude = one;
+    ci.secondary_amplitude = one;
+    k = 0;
+    while (k < 24) {
+        _bhv_p6_time(&tb, BHV_P6_T0 + k * 3600000000);
+        var a: f32 = bhv_circadian_rhythm_alertness(&ci, &tb);
+        _bhv_p6_put(h, a);
+        k = k + 1;
+    }
+    var c1: f32 = _bhv_p6_reinforced(f32_from(1.5));
+    _bhv_p6_put(h, c1);
+    var c2: f32 = _bhv_p6_reinforced(f32_from(-0.5));
+    _bhv_p6_put(h, c2);
+    return 0;
+}
+
+# Emotion e of the vector at m into the bounds' values. Returns 0.
+fn _bhv_p6_put_at(h: *i64, m: *BhvMoodVector, e): i64 {
+    var v: f32 = bhv_mood_vector_get(m, e);
+    return _bhv_p6_put(h, v);
+}
+
+# The conviction one `reinforce` makes of c (belief.rs:158), read from the library. Returns its bits.
+fn _bhv_p6_reinforced(c: f32): i64 {  # f32
+    var t0: BhvTime;
+    _bhv_p6_time(&t0, 0);
+    var b: BhvBelief;
+    bhv_belief_new(&b, 0, "b", 1, f32_from(0.5), c, &t0);
+    bhv_belief_reinforce(&b, "e", 1, &t0);
+    var r: f32 = b.conviction;
+    bhv_belief_drop(&b);
+    return r;
+}
+
+# One rate past its bounds (the model's case_bounds): relationship decay from affinity 0.8 and trust 0.9, growth decay
+# from a pressure of 2.0, preference decay of a single-exposure 0.5 (whether it is kept into r[i]; its valence read
+# from a twin entry of two exposures, which decays alike and is never dropped), and the seasonal rhythm's joy and
+# interest at T0 with that sensitivity, into the bounds' values. Returns 0.
+fn _bhv_p6_rate_bound(h: *i64, rate: f32, r: *i64, i): i64 {
+    var rel: BhvRelationship;
+    bhv_relationship_new(&rel, "a", 1, "b", 1);
+    rel.affinity = f32_from(0.8);
+    rel.trust = f32_from(0.9);
+    rel.decay_rate = rate;
+    bhv_relationship_decay(&rel);
+    var ra: f32 = rel.affinity;
+    var rt: f32 = rel.trust;
+    _bhv_p6_put(h, ra);
+    _bhv_p6_put(h, rt);
+    bhv_relationship_drop(&rel);
+    var g: BhvGrowthLedger;
+    bhv_growth_ledger_default(&g);
+    g.decay_rate = rate;
+    bhv_growth_ledger_apply_pressure(&g, BHV_TRAIT_KIND_FORMALITY, f32_from(2.0));
+    bhv_growth_ledger_decay(&g);
+    var gp: f32 = bhv_growth_ledger_get_pressure(&g, BHV_TRAIT_KIND_FORMALITY);
+    _bhv_p6_put(h, gp);
+    r[i] = _bhv_p6_retains(f32_from(0.5), 1, rate);
+    var s: BhvPreferenceStore;
+    _bhv_p6_pref(&s, f32_from(0.5), 2);
+    bhv_preference_store_decay(&s, rate);
+    var v: f32[1];
+    bhv_preference_store_preference_for(&s, "t", 1, &v);
+    var pv: f32 = v[0];
+    _bhv_p6_put(h, pv);
+    bhv_preference_store_drop(&s);
+    var sr: BhvSeasonalRhythm;
+    bhv_seasonal_rhythm_default(&sr);
+    sr.sensitivity = rate;
+    var t: BhvTime;
+    _bhv_p6_time(&t, BHV_P6_T0);
+    var d: BhvMoodVector;
+    bhv_seasonal_rhythm_modulate(&d, &sr, &t);
+    _bhv_p6_put_at(h, &d, BHV_EMOTION_JOY);
+    _bhv_p6_put_at(h, &d, BHV_EMOTION_INTEREST);
+    return 0;
+}

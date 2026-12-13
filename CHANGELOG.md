@@ -17,6 +17,12 @@
   `apply_rhythms` fed back, circadian alertness and its modifiers over every chronotype and UTC offset, energy and stress
   ticks, flow's entry tick per build rate. 158 quick lines on the three targets, 283 under `-D P6_ALL`, every one the
   model's B32 and B64. No library change.
+- **probe P6's library half, bite 3** (2026-12-13) — the rest: P6-10.02 and .03 (each threshold test at its threshold,
+  each clamp and fallback past its bounds), P6-11 (relationship decay, growth against its threshold, preference decay
+  and learning, belief conviction) and P6-12 (secureyeoman's `signal_tick` with sentiment bursts). All 163 of P6's
+  cases now run on the library: 170 quick lines on the three targets, 305 under `-D P6_ALL`, every one the model's B32
+  and B64. Flow's effective thresholds, inline in `check_conditions`, are a probe copy beside damping's plan. No
+  library change.
 
 ### Fixed
 - **CI**: the gate job's limit was 30 minutes, and the f64 tier (3.1.0) made the gate take about 45 on the runner, so

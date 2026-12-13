@@ -8,9 +8,11 @@ It computes nothing. It reads probe P6's record, scripts/p6_drift.expected (writ
 `scripts/p6_drift.py --record`, its digest held by `scripts/p6_drift.py --check` at every gate and by this file), and
 prints, for each case line of the kinds below, the line's id and tag and the tokens that depend only on the binary
 contexts B32 (the f32 tier) and B64 (the f64 tier) and the case's parameters, in the record's order: KEYS names them by
-family and line suffix. A line of a kind not in KEYS, or of a case in LATER, prints nothing (the library half covers it
-in a later bite). A line of a listed kind that lacks one of its keys, a header or digest that is not --record's, or a
-case line of no case's form exits 1, the reason on stderr and nothing on stdout.
+family and line suffix, the first set of alternatives the line has (an empty one: the line prints nothing, as P6-10's
+descriptions of the threshold and bounds cases); a preference learning line adds each count's binary valences
+(LEARNED). A line of a kind not in KEYS prints nothing. A line of a listed kind that has none of its key sets, a header
+or digest that is not --record's, or a case line of no case's form exits 1, the reason on stderr and nothing on
+stdout.
 
 Python standard library only. Nothing here runs Rust (ADR 008).
 """
@@ -43,10 +45,17 @@ KEYS = {
     ("08", "h"): (("frames", "B32", "B64"),),
     ("09", ""): (("ticks",),),
     ("09", "h"): (("frames", "B32", "B64"),),
-    ("10", ""): (("build_rate", "B32", "B64"),),
+    ("10", ""): (("build_rate", "B32", "B64"), ()),
+    ("10", "x"): (("B32", "B64"),),
+    ("11", ""): (("affinity", "trust", "ticks", "B32", "B64", "aff32", "trust32"),
+                 ("amount", "ticks", "B32", "B64", "p32"), ("valence", "rate", "B32", "B64"),
+                 ("reinforce", "B32", "B64"), ("outcomes",)),
+    ("11", "h"): (("frames", "B32", "B64"),),
+    ("12", ""): (("ticks", "span", "bursts"),),
+    ("12", "h"): (("frames", "B32", "B64"),),
 }
-# Cases of a listed family that the library half covers in a later bite: their lines print nothing yet.
-LATER = {"P6-10.02", "P6-10.03"}
+# A learning line's counts (`n=<count>:e32=…,e64=…,v32=…,v64=…`): their binary tokens, v32 and v64.
+LEARNED = re.compile(r"n=(\d+):e32=\S+?,e64=\S+?,v32=(g:[0-9a-f]{8}),v64=(f:[0-9a-f]{16})")
 LINE = re.compile(r"P6-(\d\d)\.(\d\d)([a-z]?) (quick|all) (\S.*)")
 
 
@@ -71,7 +80,7 @@ def lines(every):
         if not m:
             fail(f"a record line of no case's form: {row[:60]!r}")
         fam, num, suffix, tag, rest = m.groups()
-        if f"P6-{fam}.{num}" in LATER or (fam, suffix) not in KEYS or not (every or tag == "quick"):
+        if (fam, suffix) not in KEYS or not (every or tag == "quick"):
             continue
         kv = dict(re.findall(r"(\S+?)=(\S+)", rest))
         for keys in KEYS[(fam, suffix)]:
@@ -79,7 +88,15 @@ def lines(every):
                 break
         else:
             fail(f"P6-{fam}.{num}{suffix} lacks a key of {KEYS[(fam, suffix)]}")
-        out.append(f"P6-{fam}.{num}{suffix} {tag} " + " ".join(f"{k}={kv[k]}" for k in keys))
+        if not keys:
+            continue
+        text = " ".join(f"{k}={kv[k]}" for k in keys)
+        if keys == ("outcomes",):
+            learned = LEARNED.findall(rest)
+            if len(learned) != rest.count(" n="):
+                fail(f"P6-{fam}.{num}{suffix}: a count of no form LEARNED reads")
+            text += "".join(f" n={n}:v32={v32},v64={v64}" for n, v32, v64 in learned)
+        out.append(f"P6-{fam}.{num}{suffix} {tag} {text}")
     return out
 
 

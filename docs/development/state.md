@@ -79,7 +79,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | M12 part 3d: the bridges' f64 rows and harness; the f64 corpus complete | done 2026-12-12 |
 | M12 part 4: class F (2), `docs/guides/precision.md`, `VERSION` 3.1.0; M12 done | done 2026-12-12 (`d493892`, tag 3.1.0) |
 | 3.1.x, P6's library half, bite 1: `scripts/probes/p6_drift.cyr`, P6-01 to P6-05 (mood and damping) | done 2026-12-13 (5b1f153) |
-| 3.1.x, P6's library half, bite 2: P6-06 to P6-09 and P6-10.01 (rhythm, circadian, energy, stress, flow) | done 2026-12-13, uncommitted at this writing |
+| 3.1.x, P6's library half, bite 2: P6-06 to P6-09 and P6-10.01 (rhythm, circadian, energy, stress, flow) | done 2026-12-13 (ef8580c) |
+| 3.1.x, P6's library half, bite 3: P6-10.02 and .03, P6-11, P6-12; all 163 cases on the library | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1050,7 +1051,15 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P6's library half, bite 2 is done (2026-12-13, uncommitted at this writing).** P6-06 to P6-09 and P6-10.01 on the
+**P6's library half, bite 3 is done (2026-12-13, uncommitted at this writing): all 163 cases run on the library.**
+P6-10.02 and .03 (the thresholds and bounds), P6-11 (relationship, growth through `apply_growth` on a copy, preference
+decay and learning through the store, belief) and P6-12 (`signal_tick`): 170 quick lines on the three targets (run.sh)
+and 305 under `-D P6_ALL` (by hand on the three), each the model's B32 and B64, so the record's figures are the
+library's. Flow's effective thresholds, inline in `check_conditions`, are a probe copy beside damping's plan. No
+library change. Next: the docs say measured on the library (`docs/guides/precision.md`, ADR 012's "What f32 costs",
+port-parity.md §14.13, the roadmap), then 3.1.1.
+
+**P6's library half, bite 2 is done (2026-12-13, ef8580c).** P6-06 to P6-09 and P6-10.01 on the
 library (the rhythms, `apply_rhythms` fed back, circadian over every chronotype and offset, energy, stress, flow's
 entry tick per build rate): 158 quick lines on the three targets (run.sh) and 283 under `-D P6_ALL` (by hand on the
 three), each the model's B32 and B64. No library change. P6-10.02 and .03 (the thresholds and bounds, which read
