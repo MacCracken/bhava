@@ -67,6 +67,15 @@ finding checked against the code before any fix. The logic review found no devia
   host: `owned/sort_64` −30% (faster in 7 of 7 rounds), `preference/top_preferences` −14% (7 of 7; f64 −15%, 6 of 7),
   `salience/filter_100` −4% (f64 −9%; 7 of 7 each), `mood/apply_decay` −12% (7 of 7; f64 −8%, 4 of 7, not
   established). Every parity row is unchanged.
+- **types, mood, salience, flow, appraisal: no clamp call where none is needed** — `bhv_mood_vector_set`,
+  `sanitize_dim`, contagion's and salience's clamps write `_bhv_clamp`'s two comparisons in place;
+  `bhv_normalized01_new` and `bhv_balanced11_new` return a value in range first; flow's and appraisal's `clamp_or`
+  sites call only for a value out of range or a NaN. **traits: `compatibility` in one loop.** Interleaved A/B against
+  578a368 on a loaded host, the rows that moved one way in most rounds: `types/balanced11_new` −50% (f64 −39%),
+  `types/normalized01_new` −33% (−39%), `personality/compatibility` −44% (−45%), `salience/classify` −29% (−26%),
+  `flow/check_conditions` −14% (−27%), `mood/contagion` −13% (−16%), `mood/nudge` −20% (−3%). Some untouched mood rows
+  ran a few ns slower (`mood/deviation` +11%), a code-placement effect (docs/benchmarks-rust-v-cyrius.md). Every parity
+  row is unchanged.
 
 ## [3.1.1] — 2026-12-13
 

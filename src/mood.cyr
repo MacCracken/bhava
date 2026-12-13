@@ -52,10 +52,11 @@ fn bhv_mood_vector_get(m: *BhvMoodVector, e): i64 {  # f32
 # zero's sign kept); a NaN value, or an emotion that is no member, leaves the vector as it was. Returns 0.
 fn bhv_mood_vector_set(m: *BhvMoodVector, e, value: f32): i64 {
     if (e < 0 || e >= BHV_EMOTION_COUNT) { return 0; }
-    if (_bhv_is_nan(value) == 1) { return 0; }
-    var lo: f32 = f32_from(-1.0);
-    var hi: f32 = f32_from(1.0);
-    var c: f32 = _bhv_clamp(value, lo, hi);
+    if (value != value) { return 0; }
+    # _bhv_clamp's two comparisons in core's order, in place.
+    var c: f32 = value;
+    if (c < f32_from(-1.0)) { c = f32_from(-1.0); }
+    if (c > f32_from(1.0)) { c = f32_from(1.0); }
     var f: *f32 = m;
     f[e] = c;
     return 0;
@@ -211,10 +212,11 @@ fn bhv_mood_vector_to_json(sb, m: *BhvMoodVector): i64 {
 # `sanitize_dim(v)` (mood/types.rs:75): NaN to 0.0, else `v.clamp(-1.0, 1.0)`. Returns the bits.
 #must_use
 fn _bhv_mood_sanitize_dim(v: f32): i64 {  # f32
-    if (_bhv_is_nan(v) == 1) { return f32_from(0.0); }
-    var lo: f32 = f32_from(-1.0);
-    var hi: f32 = f32_from(1.0);
-    var c: f32 = _bhv_clamp(v, lo, hi);
+    if (v != v) { return f32_from(0.0); }
+    # _bhv_clamp's two comparisons in core's order, in place.
+    var c: f32 = v;
+    if (c < f32_from(-1.0)) { c = f32_from(-1.0); }
+    if (c > f32_from(1.0)) { c = f32_from(1.0); }
     return c;
 }
 
@@ -2154,10 +2156,11 @@ fn bhv_contagion_from_personality(out: *BhvContagionParams, p: *BhvPersonalityPr
 # A parameter as compute_contagion takes it: NaN to 0.0, else clamped to [0, 1]. Returns the bits.
 #must_use
 fn _bhv_contagion_unit(x: f32): i64 {  # f32
-    if (_bhv_is_nan(x) == 1) { return f32_from(0.0); }
-    var lo: f32 = f32_from(0.0);
-    var hi: f32 = f32_from(1.0);
-    var c: f32 = _bhv_clamp(x, lo, hi);
+    if (x != x) { return f32_from(0.0); }
+    # _bhv_clamp's two comparisons in core's order, in place.
+    var c: f32 = x;
+    if (c < f32_from(0.0)) { c = f32_from(0.0); }
+    if (c > f32_from(1.0)) { c = f32_from(1.0); }
     return c;
 }
 

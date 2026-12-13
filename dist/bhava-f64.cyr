@@ -7897,6 +7897,8 @@ fn _bhv_variant_from_json(text, len, names, n): Result {
 # −0 stays −0: ADR 009 row 33), and NaN or ±∞ mapped to 0.0. Returns the bits.
 #must_use
 fn bhv64_normalized01_new(value: f64): f64 {
+    # A value already in range is its own clamp (a NaN or ±∞ fails the test).
+    if (value >= 0.0 && value <= 1.0) { return value; }
     if (_bhv64_is_finite(value) == 1) {
         var r: f64 = _bhv64_clamp(value, 0.0, 1.0);
         return r;
@@ -7969,6 +7971,8 @@ fn bhv64_normalized01_cmp(a: f64, b: f64): i64 {
 # Returns the bits.
 #must_use
 fn bhv64_balanced11_new(value: f64): f64 {
+    # A value already in range is its own clamp (a NaN or ±∞ fails the test).
+    if (value >= -1.0 && value <= 1.0) { return value; }
     if (_bhv64_is_finite(value) == 1) {
         var r: f64 = _bhv64_clamp(value, -1.0, 1.0);
         return r;
@@ -9651,6 +9655,13 @@ fn _bhv64_cosine_similarity(a: *f64, b: *f64, n: i64): f64 {
         mag_b = mag_b + vb * vb;
         k = k + 1;
     }
+    var r: f64 = _bhv64_cosine_of(dot, mag_a, mag_b);
+    return r;
+}
+
+# The cosine similarity's end from its folds: dot, mag_a and mag_b. Returns the bits.
+#must_use
+fn _bhv64_cosine_of(dot: f64, mag_a: f64, mag_b: f64): f64 {
     var eps: f64 = BHV64_CORE_EPSILON;
     var zero_a = 0;
     var zero_b = 0;
@@ -9676,16 +9687,6 @@ fn _bhv64_profile_norms(p: *BhvPersonalityProfile, ks: *i64, n: i64, out: *f64):
         k = k + 1;
     }
     return n;
-}
-
-# Every kind, in TraitKind::ALL order, into ks (room for 15). Returns their number.
-fn _bhv64_profile_all_kinds(ks: *i64): i64 {
-    var k = 0;
-    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
-        ks[k] = k;
-        k = k + 1;
-    }
-    return BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
 }
 
 # Rust's `a.distance(&b)` (traits/profile.rs:152): the Euclidean distance of the normalized levels, `(a - b) * (a - b)`
@@ -9745,13 +9746,22 @@ fn bhv64_personality_profile_compatibility(a: *BhvPersonalityProfile, b: *BhvPer
     var sp = _bhv_span_enter("compatibility", 13);
     defer { _bhv_span_exit(sp); }
     #endif
-    var ks: i64[16];
-    var va: f64[16];
-    var vb: f64[16];
-    var n = _bhv64_profile_all_kinds(&ks);
-    _bhv64_profile_norms(a, &ks, n, &va);
-    _bhv64_profile_norms(b, &ks, n, &vb);
-    var r: f64 = _bhv64_cosine_similarity(&va, &vb, n);
+    # _bhv64_cosine_similarity's folds over TraitKind::ALL, the levels read in the loop.
+    var wa = a.traits;
+    var wb = b.traits;
+    var dot: f64 = 0.0;
+    var mag_a: f64 = 0.0;
+    var mag_b: f64 = 0.0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var va: f64 = _bhv64_trait_norms[_bhv_profile_level(wa, k)];
+        var vb: f64 = _bhv64_trait_norms[_bhv_profile_level(wb, k)];
+        dot = dot + va * vb;
+        mag_a = mag_a + va * va;
+        mag_b = mag_b + vb * vb;
+        k = k + 1;
+    }
+    var r: f64 = _bhv64_cosine_of(dot, mag_a, mag_b);
     return r;
 }
 
@@ -10562,10 +10572,11 @@ fn bhv64_mood_vector_get(m: *Bhv64MoodVector, e): f64 {
 # zero's sign kept); a NaN value, or an emotion that is no member, leaves the vector as it was. Returns 0.
 fn bhv64_mood_vector_set(m: *Bhv64MoodVector, e, value: f64): i64 {
     if (e < 0 || e >= BHV_EMOTION_COUNT) { return 0; }
-    if (_bhv64_is_nan(value) == 1) { return 0; }
-    var lo: f64 = -1.0;
-    var hi: f64 = 1.0;
-    var c: f64 = _bhv64_clamp(value, lo, hi);
+    if (value != value) { return 0; }
+    # _bhv64_clamp's two comparisons in core's order, in place.
+    var c: f64 = value;
+    if (c < -1.0) { c = -1.0; }
+    if (c > 1.0) { c = 1.0; }
     var f: *f64 = m;
     f[e] = c;
     return 0;
@@ -10721,10 +10732,11 @@ fn bhv64_mood_vector_to_json(sb, m: *Bhv64MoodVector): i64 {
 # `sanitize_dim(v)` (mood/types.rs:75): NaN to 0.0, else `v.clamp(-1.0, 1.0)`. Returns the bits.
 #must_use
 fn _bhv64_mood_sanitize_dim(v: f64): f64 {
-    if (_bhv64_is_nan(v) == 1) { return 0.0; }
-    var lo: f64 = -1.0;
-    var hi: f64 = 1.0;
-    var c: f64 = _bhv64_clamp(v, lo, hi);
+    if (v != v) { return 0.0; }
+    # _bhv64_clamp's two comparisons in core's order, in place.
+    var c: f64 = v;
+    if (c < -1.0) { c = -1.0; }
+    if (c > 1.0) { c = 1.0; }
     return c;
 }
 
@@ -12664,10 +12676,11 @@ fn bhv64_contagion_from_personality(out: *Bhv64ContagionParams, p: *BhvPersonali
 # A parameter as compute_contagion takes it: NaN to 0.0, else clamped to [0, 1]. Returns the bits.
 #must_use
 fn _bhv64_contagion_unit(x: f64): f64 {
-    if (_bhv64_is_nan(x) == 1) { return 0.0; }
-    var lo: f64 = 0.0;
-    var hi: f64 = 1.0;
-    var c: f64 = _bhv64_clamp(x, lo, hi);
+    if (x != x) { return 0.0; }
+    # _bhv64_clamp's two comparisons in core's order, in place.
+    var c: f64 = x;
+    if (c < 0.0) { c = 0.0; }
+    if (c > 1.0) { c = 1.0; }
     return c;
 }
 
@@ -18709,10 +18722,16 @@ fn bhv64_appraise(out: *Bhv64AppraisalResult, a: *Bhv64Appraisal, affinity: f64)
     var d0: f64 = a.desirability;
     var p0: f64 = a.praiseworthiness;
     var l0: f64 = a.likelihood;
-    var d: f64 = _bhv64_clamp_or(d0, -one, one, zero);
-    var p: f64 = _bhv64_clamp_or(p0, -one, one, zero);
-    var l: f64 = _bhv64_clamp_or(l0, zero, one, zero);
-    var aff: f64 = _bhv64_clamp_or(affinity, -one, one, zero);
+    # Each input clamp_or'd, one already in range taken as it is: it is its own clamp (a NaN fails the test).
+    var neg: f64 = -one;
+    var d: f64 = d0;
+    if (d0 < neg || d0 > one || d0 != d0) { d = _bhv64_clamp_or(d0, neg, one, zero); }
+    var p: f64 = p0;
+    if (p0 < neg || p0 > one || p0 != p0) { p = _bhv64_clamp_or(p0, neg, one, zero); }
+    var l: f64 = l0;
+    if (l0 < zero || l0 > one || l0 != l0) { l = _bhv64_clamp_or(l0, zero, one, zero); }
+    var aff: f64 = affinity;
+    if (affinity < neg || affinity > one || affinity != affinity) { aff = _bhv64_clamp_or(affinity, neg, one, zero); }
     var ad: f64 = _bhv64_abs(d);
     var ap: f64 = _bhv64_abs(p);
     var good = 0;
@@ -23064,13 +23083,21 @@ fn bhv64_flow_state_check_conditions(out: *BhvFlowConditions, s: *Bhv64FlowState
     var sd: f64 = s.dominance_floor;
     var se: f64 = s.energy_threshold;
     var sa: f64 = s.alertness_threshold;
-    var ti: f64 = _bhv64_clamp_or(si, low, one, 0.4);
-    var tf: f64 = _bhv64_clamp_or(sf, low, one, 0.3);
-    var tl: f64 = _bhv64_clamp_or(sl, low, one, 0.1);
-    var th: f64 = _bhv64_clamp_or(sh, low, one, 0.7);
-    var td: f64 = _bhv64_clamp_or(sd, low, one, 0.1);
-    var te: f64 = _bhv64_clamp_or(se, zero, one, 0.3);
-    var ta: f64 = _bhv64_clamp_or(sa, zero, one, 0.3);
+    # Each threshold clamp_or'd, a setting already in range taken as it is: it is its own clamp (a NaN fails the test).
+    var ti: f64 = si;
+    if (si < low || si > one || si != si) { ti = _bhv64_clamp_or(si, low, one, 0.4); }
+    var tf: f64 = sf;
+    if (sf < low || sf > one || sf != sf) { tf = _bhv64_clamp_or(sf, low, one, 0.3); }
+    var tl: f64 = sl;
+    if (sl < low || sl > one || sl != sl) { tl = _bhv64_clamp_or(sl, low, one, 0.1); }
+    var th: f64 = sh;
+    if (sh < low || sh > one || sh != sh) { th = _bhv64_clamp_or(sh, low, one, 0.7); }
+    var td: f64 = sd;
+    if (sd < low || sd > one || sd != sd) { td = _bhv64_clamp_or(sd, low, one, 0.1); }
+    var te: f64 = se;
+    if (se < zero || se > one || se != se) { te = _bhv64_clamp_or(se, zero, one, 0.3); }
+    var ta: f64 = sa;
+    if (sa < zero || sa > one || sa != sa) { ta = _bhv64_clamp_or(sa, zero, one, 0.3); }
     if (tl > th) {
         var turn: f64 = tl;
         tl = th;
@@ -23444,7 +23471,10 @@ fn bhv64_salience_score_from_json(text, len, out: *Bhv64SalienceScore): Result {
 #must_use
 fn _bhv64_salience_boost(x: f64): f64 {
     var one: f64 = 1.0;
-    var c: f64 = _bhv64_clamp(x, 0.0, one);
+    # _bhv64_clamp's two comparisons in core's order, in place (a NaN passes through, as clamp passes it).
+    var c: f64 = x;
+    if (c < 0.0) { c = 0.0; }
+    if (c > one) { c = one; }
     var r: f64 = one + c;
     return r;
 }

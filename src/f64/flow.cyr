@@ -73,13 +73,21 @@ fn bhv64_flow_state_check_conditions(out: *BhvFlowConditions, s: *Bhv64FlowState
     var sd: f64 = s.dominance_floor;
     var se: f64 = s.energy_threshold;
     var sa: f64 = s.alertness_threshold;
-    var ti: f64 = _bhv64_clamp_or(si, low, one, 0.4);
-    var tf: f64 = _bhv64_clamp_or(sf, low, one, 0.3);
-    var tl: f64 = _bhv64_clamp_or(sl, low, one, 0.1);
-    var th: f64 = _bhv64_clamp_or(sh, low, one, 0.7);
-    var td: f64 = _bhv64_clamp_or(sd, low, one, 0.1);
-    var te: f64 = _bhv64_clamp_or(se, zero, one, 0.3);
-    var ta: f64 = _bhv64_clamp_or(sa, zero, one, 0.3);
+    # Each threshold clamp_or'd, a setting already in range taken as it is: it is its own clamp (a NaN fails the test).
+    var ti: f64 = si;
+    if (si < low || si > one || si != si) { ti = _bhv64_clamp_or(si, low, one, 0.4); }
+    var tf: f64 = sf;
+    if (sf < low || sf > one || sf != sf) { tf = _bhv64_clamp_or(sf, low, one, 0.3); }
+    var tl: f64 = sl;
+    if (sl < low || sl > one || sl != sl) { tl = _bhv64_clamp_or(sl, low, one, 0.1); }
+    var th: f64 = sh;
+    if (sh < low || sh > one || sh != sh) { th = _bhv64_clamp_or(sh, low, one, 0.7); }
+    var td: f64 = sd;
+    if (sd < low || sd > one || sd != sd) { td = _bhv64_clamp_or(sd, low, one, 0.1); }
+    var te: f64 = se;
+    if (se < zero || se > one || se != se) { te = _bhv64_clamp_or(se, zero, one, 0.3); }
+    var ta: f64 = sa;
+    if (sa < zero || sa > one || sa != sa) { ta = _bhv64_clamp_or(sa, zero, one, 0.3); }
     if (tl > th) {
         var turn: f64 = tl;
         tl = th;

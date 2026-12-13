@@ -87,7 +87,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 2: the JSON arena's ceiling; three invariant tests; the threat model's JSON, value and collection rows | done 2026-12-13 (518d5c5) |
 | P(-1) audit, bite 3a: word copies in the array layer and the JSON arena; the cast shims `#inline`; `belief.bcyr`'s rows each in a loop | done 2026-12-13 (d9a519c) |
 | P(-1) audit, bite 3b: the belief, activation and preference scans read their array once | done 2026-12-13 (1353849) |
-| P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13 (578a368) |
+| P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1061,7 +1062,16 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 3c (2026-12-13, uncommitted at this writing).** The stable sort's comparison is written in its
+**P(-1) audit, bite 3d (2026-12-13, uncommitted at this writing).** `MoodVector::set`, `sanitize_dim`, contagion's
+and salience's clamps write `_bhv_clamp`'s two comparisons in place; `Normalized01::new` and `Balanced11::new` return a
+value in range first; flow's and appraisal's `clamp_or` sites call only out of range; `compatibility` folds both
+profiles in one loop (`_bhv_cosine_of` is the cosine's end, `_bhv_profile_all_kinds` gone). No bit moves. Interleaved
+A/B against 578a368 on a host at load 12–30: `balanced11_new` −50%, `normalized01_new` −33%, `compatibility` −44%,
+`salience/classify` −29%, `check_conditions` −14% (f64 −27%), `contagion` −13%, `nudge` −20%, one way in most
+rounds; some untouched mood rows a few ns slower (placement). **Open:** static text re-measured (presets, templates, `_bhv_name_at`), affective's ring lookups;
+the tables and the f64 column re-recorded on a quiet host; a full gate before the patch release.
+
+**P(-1) audit, bite 3c (2026-12-13, 578a368).** The stable sort's comparison is written in its
 merge (two calls a comparison before; tests/owned.tcyr now holds the merge to a stable insertion sort over 400
 arrays, and an unstable mutant fails it), and `apply_decay` reads the active causes once. No bit moves. Interleaved
 A/B against 1353849 on a loaded host, read by round: `sort_64` −30% (7 of 7), `top_preferences` −14% (7 of 7),

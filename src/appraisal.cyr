@@ -278,10 +278,16 @@ fn bhv_appraise(out: *BhvAppraisalResult, a: *BhvAppraisal, affinity: f32): i64 
     var d0: f32 = a.desirability;
     var p0: f32 = a.praiseworthiness;
     var l0: f32 = a.likelihood;
-    var d: f32 = _bhv_clamp_or(d0, -one, one, zero);
-    var p: f32 = _bhv_clamp_or(p0, -one, one, zero);
-    var l: f32 = _bhv_clamp_or(l0, zero, one, zero);
-    var aff: f32 = _bhv_clamp_or(affinity, -one, one, zero);
+    # Each input clamp_or'd, one already in range taken as it is: it is its own clamp (a NaN fails the test).
+    var neg: f32 = -one;
+    var d: f32 = d0;
+    if (d0 < neg || d0 > one || d0 != d0) { d = _bhv_clamp_or(d0, neg, one, zero); }
+    var p: f32 = p0;
+    if (p0 < neg || p0 > one || p0 != p0) { p = _bhv_clamp_or(p0, neg, one, zero); }
+    var l: f32 = l0;
+    if (l0 < zero || l0 > one || l0 != l0) { l = _bhv_clamp_or(l0, zero, one, zero); }
+    var aff: f32 = affinity;
+    if (affinity < neg || affinity > one || affinity != affinity) { aff = _bhv_clamp_or(affinity, neg, one, zero); }
     var ad: f32 = _bhv_abs(d);
     var ap: f32 = _bhv_abs(p);
     var good = 0;

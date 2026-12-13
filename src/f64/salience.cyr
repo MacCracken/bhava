@@ -80,7 +80,10 @@ fn bhv64_salience_score_from_json(text, len, out: *Bhv64SalienceScore): Result {
 #must_use
 fn _bhv64_salience_boost(x: f64): f64 {
     var one: f64 = 1.0;
-    var c: f64 = _bhv64_clamp(x, 0.0, one);
+    # _bhv64_clamp's two comparisons in core's order, in place (a NaN passes through, as clamp passes it).
+    var c: f64 = x;
+    if (c < 0.0) { c = 0.0; }
+    if (c > one) { c = one; }
     var r: f64 = one + c;
     return r;
 }

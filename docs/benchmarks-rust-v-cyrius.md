@@ -762,3 +762,33 @@ old one.
 *`apply_decay`'s gain is small (most rounds 2–12% in f32) and not established in f64; `retrieve_above` sorts few
 entries, and its two logs and an exp per entry are its time (P7).*
 
+## The P(-1) audit, bite 3d (2026-12-13)
+
+No clamp call where none is needed. `MoodVector::set`, the mood's `sanitize_dim`, contagion's parameter clamp and
+salience's boost write `_bhv_clamp`'s two comparisons in place, in core's order, with a NaN tested as `x != x`;
+`Normalized01::new` and `Balanced11::new`, which also map ±∞ to 0, return a value in range before their finite test and
+clamp; flow's seven thresholds and appraisal's four inputs are `clamp_or`'d only when one is out of range or a NaN (a
+value in range is its own clamp, ±0 included). `compatibility` folds the two profiles' levels in one loop, where it
+staged them in four calls. No bit moves (every parity row the same). Interleaved A/B against 578a368, pinned to CPU 10
+of a loaded host (load average 12–30; figures about twice the tables'): seven rounds of every module's bench, then nine
+of mood's and salience's once `set` wrote its clamp in place (a first form that tested the range before calling the
+clamp left `mood/nudge`, whose bench holds the value at its bound, slower in f64). Untouched rows swung ±10–40%, so only
+rows that moved one way in most rounds are read.
+
+| Bench | f32 | f64 |
+|---|---:|---:|
+| `types/balanced11_new` | −50% (7 of 7) | −39% (7 of 7) |
+| `types/normalized01_new` | −33% (7 of 7) | −39% (7 of 7) |
+| `personality/compatibility` | −44% (7 of 7) | −45% (7 of 7) |
+| `flow/check_conditions` | −14% (6 of 7) | −27% (6 of 7) |
+| `flow/tick` | −16% (6 of 7) | −20% (7 of 7) |
+| `salience/classify` | −29% (8 of 9) | −26% (8 of 9) |
+| `salience/filter_100` | −15% (8 of 9) | −2% (6 of 9) |
+| `mood/contagion` | −13% (8 of 9) | −16% (8 of 9) |
+| `mood/nudge` | −20% (6 of 9) | −3% (3 of 9) |
+| `appraisal/positive_event` | −11% (7 of 7) | −11% (2 of 7) |
+
+*In the same nine rounds some mood rows that call nothing this bite changed ran slower: `mood/deviation` +11% (9 of
+9), f64 `intensity` +35% and `blend` +6% (7 of 9 each). As in bite 3a, the edits move the code after them: a placement
+effect of a few ns, not a cost they added. `group_compatibility` reaches the cosine's end through one more call
+(`_bhv_cosine_of`).*

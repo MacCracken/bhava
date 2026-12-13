@@ -23,6 +23,8 @@
 # −0 stays −0: ADR 009 row 33), and NaN or ±∞ mapped to 0.0. Returns the bits.
 #must_use
 fn bhv64_normalized01_new(value: f64): f64 {
+    # A value already in range is its own clamp (a NaN or ±∞ fails the test).
+    if (value >= 0.0 && value <= 1.0) { return value; }
     if (_bhv64_is_finite(value) == 1) {
         var r: f64 = _bhv64_clamp(value, 0.0, 1.0);
         return r;
@@ -95,6 +97,8 @@ fn bhv64_normalized01_cmp(a: f64, b: f64): i64 {
 # Returns the bits.
 #must_use
 fn bhv64_balanced11_new(value: f64): f64 {
+    # A value already in range is its own clamp (a NaN or ±∞ fails the test).
+    if (value >= -1.0 && value <= 1.0) { return value; }
     if (_bhv64_is_finite(value) == 1) {
         var r: f64 = _bhv64_clamp(value, -1.0, 1.0);
         return r;

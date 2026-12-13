@@ -65,6 +65,13 @@ fn _bhv64_cosine_similarity(a: *f64, b: *f64, n: i64): f64 {
         mag_b = mag_b + vb * vb;
         k = k + 1;
     }
+    var r: f64 = _bhv64_cosine_of(dot, mag_a, mag_b);
+    return r;
+}
+
+# The cosine similarity's end from its folds: dot, mag_a and mag_b. Returns the bits.
+#must_use
+fn _bhv64_cosine_of(dot: f64, mag_a: f64, mag_b: f64): f64 {
     var eps: f64 = BHV64_CORE_EPSILON;
     var zero_a = 0;
     var zero_b = 0;
@@ -90,16 +97,6 @@ fn _bhv64_profile_norms(p: *BhvPersonalityProfile, ks: *i64, n: i64, out: *f64):
         k = k + 1;
     }
     return n;
-}
-
-# Every kind, in TraitKind::ALL order, into ks (room for 15). Returns their number.
-fn _bhv64_profile_all_kinds(ks: *i64): i64 {
-    var k = 0;
-    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
-        ks[k] = k;
-        k = k + 1;
-    }
-    return BHV_TRAITS_KIND_TRAIT_KIND_COUNT;
 }
 
 # Rust's `a.distance(&b)` (traits/profile.rs:152): the Euclidean distance of the normalized levels, `(a - b) * (a - b)`
@@ -159,13 +156,22 @@ fn bhv64_personality_profile_compatibility(a: *BhvPersonalityProfile, b: *BhvPer
     var sp = _bhv_span_enter("compatibility", 13);
     defer { _bhv_span_exit(sp); }
     #endif
-    var ks: i64[16];
-    var va: f64[16];
-    var vb: f64[16];
-    var n = _bhv64_profile_all_kinds(&ks);
-    _bhv64_profile_norms(a, &ks, n, &va);
-    _bhv64_profile_norms(b, &ks, n, &vb);
-    var r: f64 = _bhv64_cosine_similarity(&va, &vb, n);
+    # _bhv64_cosine_similarity's folds over TraitKind::ALL, the levels read in the loop.
+    var wa = a.traits;
+    var wb = b.traits;
+    var dot: f64 = 0.0;
+    var mag_a: f64 = 0.0;
+    var mag_b: f64 = 0.0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var va: f64 = _bhv64_trait_norms[_bhv_profile_level(wa, k)];
+        var vb: f64 = _bhv64_trait_norms[_bhv_profile_level(wb, k)];
+        dot = dot + va * vb;
+        mag_a = mag_a + va * va;
+        mag_b = mag_b + vb * vb;
+        k = k + 1;
+    }
+    var r: f64 = _bhv64_cosine_of(dot, mag_a, mag_b);
     return r;
 }
 

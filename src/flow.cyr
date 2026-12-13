@@ -71,13 +71,21 @@ fn bhv_flow_state_check_conditions(out: *BhvFlowConditions, s: *BhvFlowState, m:
     var sd: f32 = s.dominance_floor;
     var se: f32 = s.energy_threshold;
     var sa: f32 = s.alertness_threshold;
-    var ti: f32 = _bhv_clamp_or(si, low, one, f32_from(0.4));
-    var tf: f32 = _bhv_clamp_or(sf, low, one, f32_from(0.3));
-    var tl: f32 = _bhv_clamp_or(sl, low, one, f32_from(0.1));
-    var th: f32 = _bhv_clamp_or(sh, low, one, f32_from(0.7));
-    var td: f32 = _bhv_clamp_or(sd, low, one, f32_from(0.1));
-    var te: f32 = _bhv_clamp_or(se, zero, one, f32_from(0.3));
-    var ta: f32 = _bhv_clamp_or(sa, zero, one, f32_from(0.3));
+    # Each threshold clamp_or'd, a setting already in range taken as it is: it is its own clamp (a NaN fails the test).
+    var ti: f32 = si;
+    if (si < low || si > one || si != si) { ti = _bhv_clamp_or(si, low, one, f32_from(0.4)); }
+    var tf: f32 = sf;
+    if (sf < low || sf > one || sf != sf) { tf = _bhv_clamp_or(sf, low, one, f32_from(0.3)); }
+    var tl: f32 = sl;
+    if (sl < low || sl > one || sl != sl) { tl = _bhv_clamp_or(sl, low, one, f32_from(0.1)); }
+    var th: f32 = sh;
+    if (sh < low || sh > one || sh != sh) { th = _bhv_clamp_or(sh, low, one, f32_from(0.7)); }
+    var td: f32 = sd;
+    if (sd < low || sd > one || sd != sd) { td = _bhv_clamp_or(sd, low, one, f32_from(0.1)); }
+    var te: f32 = se;
+    if (se < zero || se > one || se != se) { te = _bhv_clamp_or(se, zero, one, f32_from(0.3)); }
+    var ta: f32 = sa;
+    if (sa < zero || sa > one || sa != sa) { ta = _bhv_clamp_or(sa, zero, one, f32_from(0.3)); }
     if (tl > th) {
         var turn: f32 = tl;
         tl = th;
