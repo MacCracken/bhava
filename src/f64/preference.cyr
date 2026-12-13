@@ -237,9 +237,10 @@ fn _bhv64_pref_entry(s: *Bhv64PreferenceStore, i): *Bhv64PreferenceEntry {
 
 # Gives back every entry and leaves the store empty, its capacity and bias kept. Returns 0.
 fn bhv64_preference_store_drop(s: *Bhv64PreferenceStore): i64 {
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var k = 0;
     while (k < bhv64_preference_store_len(s)) {
-        bhv64_preference_entry_drop(_bhv64_pref_entry(s, k));
+        bhv64_preference_entry_drop(pe0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv64_preference_store_entries_at(s));
@@ -268,12 +269,13 @@ fn bhv64_preference_store_clone(out: *Bhv64PreferenceStore, s: *Bhv64PreferenceS
 # The index of the entry whose tag is the len bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv64_pref_find(s: *Bhv64PreferenceStore, tag, len): i64 {
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var valid = _bhv_utf8_ok(tag, len);
     var n = bhv64_preference_store_len(s);
     var k = 0;
     while (k < n) {
-        var e: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, k);
-        if (_bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
+        var e: *Bhv64PreferenceEntry = pe0 + k;
+        if ((valid == 0 || e.tag_len == len) && _bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -282,12 +284,13 @@ fn _bhv64_pref_find(s: *Bhv64PreferenceStore, tag, len): i64 {
 # Rust's private `s.evict_weakest()` (preference.rs:274) on a store with an entry: the one nearest to 0 goes, the first
 # of equals, as `evict_min` chooses it (types.rs:252), the last entry into its place. Returns 0.
 fn _bhv64_pref_evict(s: *Bhv64PreferenceStore): i64 {
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var a: *BhvArray = _bhv64_preference_store_entries_at(s);
     var at = 0;
     var least: f64 = 2.0;
     var k = 0;
     while (k < a.len) {
-        var e: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, k);
+        var e: *Bhv64PreferenceEntry = pe0 + k;
         var v: f64 = e.valence;
         var x: f64 = _bhv64_abs(v);
         if (x < least) {
@@ -296,9 +299,9 @@ fn _bhv64_pref_evict(s: *Bhv64PreferenceStore): i64 {
         }
         k = k + 1;
     }
-    var gone: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, at);
+    var gone: *Bhv64PreferenceEntry = pe0 + at;
     bhv64_preference_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv64_pref_entry(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, pe0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -371,6 +374,7 @@ fn bhv64_preference_store_decay(s: *Bhv64PreferenceStore, rate: f64): i64 {
     var sp = _bhv_span_enter("decay", 5);
     defer { _bhv_span_exit(sp); }
     #endif
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var zero: f64 = 0.0;
     var one: f64 = 1.0;
     var r: f64 = _bhv64_clamp_or(rate, zero, one, zero);
@@ -379,13 +383,13 @@ fn bhv64_preference_store_decay(s: *Bhv64PreferenceStore, rate: f64): i64 {
     var w = 0;
     var k = 0;
     while (k < a.len) {
-        var e: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, k);
+        var e: *Bhv64PreferenceEntry = pe0 + k;
         var v: f64 = e.valence;
         var n: f64 = bhv64_balanced11_new(v * keep);
         var x: f64 = _bhv64_abs(n);
         e.valence = n;
         if (x >= 0.01 || e.exposure_count >= 2) {
-            if (w != k) { _bhv_copy_bytes(_bhv64_pref_entry(s, w), e, a.stride); }
+            if (w != k) { _bhv_copy_bytes(pe0 + w, e, a.stride); }
             w = w + 1;
         } else {
             bhv64_preference_entry_drop(e);
@@ -399,6 +403,7 @@ fn bhv64_preference_store_decay(s: *Bhv64PreferenceStore, rate: f64): i64 {
 # The entries whose valence times sign is above 0, the furthest from 0 first and equal ones in their order: the first n
 # (a usize's word) of their addresses into out. Their number, or -1 when the sort's scratch can't be had.
 fn _bhv64_pref_furthest(s: *Bhv64PreferenceStore, n, sign: f64, out: *i64): i64 {
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var len = bhv64_preference_store_len(s);
     if (len == 0 || n == 0) { return 0; }
     var buf, slot = _bhv_scratch_take(len * 16);
@@ -408,7 +413,7 @@ fn _bhv64_pref_furthest(s: *Bhv64PreferenceStore, n, sign: f64, out: *i64): i64 
     var kept = 0;
     var k = 0;
     while (k < len) {
-        var e: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, k);
+        var e: *Bhv64PreferenceEntry = pe0 + k;
         var v: f64 = e.valence;
         var x: f64 = v * sign;
         if (x > 0.0) {
@@ -423,7 +428,7 @@ fn _bhv64_pref_furthest(s: *Bhv64PreferenceStore, n, sign: f64, out: *i64): i64 
     if (e2 != BHV_ERR_NONE) { kept = 0 - 1; }
     k = 0;
     while (k < kept) {
-        out[k] = _bhv64_pref_entry(s, idx[k]);
+        out[k] = pe0 + idx[k];
         k = k + 1;
     }
     _bhv_scratch_give(buf, slot);
@@ -457,11 +462,12 @@ fn bhv64_preference_store_bottom_preferences(s: *Bhv64PreferenceStore, n, out: *
 
 # Rust's `serde_json::to_string(&s)`: `{"entries":[…],"capacity":…,"bias":{…}}`. Returns the whole length.
 fn bhv64_preference_store_to_json(sb, s: *Bhv64PreferenceStore): i64 {
+    var pe0: *Bhv64PreferenceEntry = _bhv64_pref_entry(s, 0);
     var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
     var k = 0;
     while (k < bhv64_preference_store_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv64_preference_entry_to_json(sb, _bhv64_pref_entry(s, k));
+        w = w + bhv64_preference_entry_to_json(sb, pe0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);

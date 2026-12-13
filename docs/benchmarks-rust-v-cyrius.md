@@ -716,3 +716,29 @@ they come after every module that calls them (ADR 015's order), and a one-pass c
 after the definition (a probe: `h` defined before its caller is inlined and left unreachable; after it, called).
 `tests/belief.bcyr` now times each of `bench_system`'s rows in its own loop, where seven tests per call were timed with
 the shortest rows (`cosmic_understanding` 22 ns and `classify_emotion` 7 ns above; 20 and 4 ns here, the medians).*
+
+## The P(-1) audit, bite 3b (2026-12-13)
+
+The belief, activation and preference stores' scans read their record array's address once and step a typed pointer,
+where each record cost three calls (the accessor, the field's and the record's address helpers); the finds test a
+valid tag's length before the byte compare, and the activation scans read the store's decay and half-life once. No bit
+moves (every parity row the same). Interleaved A/B against d9a519c, seven rounds, each side's median, pinned to CPU 10
+of a loaded host (load average 13–21): the absolute figures ran about twice the tables' and only the ratios are read.
+
+| Bench | f32 | f64 |
+|---|---:|---:|
+| `belief/beliefs_of_kind_iterate` | −73% (every round) | −77% (every round) |
+| `belief_emotion/shadow_beliefs_query` | −61% (every round) | −69% (every round) |
+| `belief/coherence_256` | −54% (every round) | −49% |
+| `belief/coherence_64` | −52% | −47% |
+| `actr/rehearse_100` | −23% | −36% |
+| `belief/reinforce_100` | −12% | −23% |
+| `belief/decay_64` | −14% | −19% |
+| `preference/top_preferences` | −13% | −20% |
+| `actr/retrieve_above` | −11% | −8% |
+| `belief/self_model_update`, `world_model_update` | −11%, −16% | −16%, −10% |
+| `belief_emotion/apply_emotion_100` | −9% | −8% |
+| `preference/record_100` | −4% | −17% |
+
+*No row was slower in its median. The rows without "every round" overlapped in at least one round on that host.*
+

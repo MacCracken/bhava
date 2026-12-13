@@ -444,9 +444,10 @@ fn _bhv_bs_belief(s: *BhvBeliefSystem, i): *BhvBelief {
 
 # Gives back every belief and leaves the system empty, its capacity kept. Returns 0.
 fn bhv_belief_system_drop(s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var k = 0;
     while (k < bhv_belief_system_len(s)) {
-        bhv_belief_drop(_bhv_bs_belief(s, k));
+        bhv_belief_drop(bs0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv_belief_system_beliefs_at(s));
@@ -475,12 +476,13 @@ fn bhv_belief_system_clone(out: *BhvBeliefSystem, s: *BhvBeliefSystem): i64 {
 # The index of the belief whose tag is the n bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv_bs_find(s: *BhvBeliefSystem, tag, n): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var valid = _bhv_utf8_ok(tag, n);
     var len = bhv_belief_system_len(s);
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
-        if (_bhv_own_match(tag, n, valid, b.tag, b.tag_len) == 1) { return k; }
+        var b: *BhvBelief = bs0 + k;
+        if ((valid == 0 || b.tag_len == n) && _bhv_own_match(tag, n, valid, b.tag, b.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -498,12 +500,13 @@ fn bhv_belief_system_get(s: *BhvBeliefSystem, tag, n): *BhvBelief {
 # Rust's private `s.evict_weakest()` (belief.rs:426) on a system with a belief: the least sure one goes (one whose
 # conviction is a NaN never, unless every one is; the first of equals), the last into its place. Returns 0.
 fn _bhv_bs_evict(s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
     var at = 0;
     var least: f32 = BHV_CORE_MAX;
     var k = 0;
     while (k < a.len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var c: f32 = b.conviction;
         if (c < least) {
             at = k;
@@ -511,9 +514,9 @@ fn _bhv_bs_evict(s: *BhvBeliefSystem): i64 {
         }
         k = k + 1;
     }
-    var gone: *BhvBelief = _bhv_bs_belief(s, at);
+    var gone: *BhvBelief = bs0 + at;
     bhv_belief_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_bs_belief(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, bs0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -630,11 +633,12 @@ fn bhv_belief_system_beliefs_of_kind(s: *BhvBeliefSystem, kind, out: *i64, cap):
     var sp = _bhv_span_enter("beliefs_of_kind", 15);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     var n = 0;
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         if (b.kind == kind) {
             if (n < cap) { out[n] = b; }
             n = n + 1;
@@ -652,6 +656,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
     var sp = _bhv_span_enter("decay", 5);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
     var r: f32 = _bhv_clamp_or(rate, zero, one, zero);
@@ -659,7 +664,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
     var w = 0;
     var k = 0;
     while (k < a.len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var d0: f32 = b.suppression_depth;
         var c: f32 = b.conviction;
         var d: f32 = _bhv_clamp_or(d0, zero, one, zero);
@@ -667,7 +672,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
         var n: f32 = _bhv_clamp_or(c * (one - loss), zero, one, zero);
         b.conviction = n;
         if (n >= f32_from(0.01) || b.supporting_evidence >= 2) {
-            if (w != k) { _bhv_copy_bytes(_bhv_bs_belief(s, w), b, a.stride); }
+            if (w != k) { _bhv_copy_bytes(bs0 + w, b, a.stride); }
             w = w + 1;
         } else {
             bhv_belief_drop(b);
@@ -686,6 +691,7 @@ fn bhv_belief_system_coherence(s: *BhvBeliefSystem): i64 {  # f32
     var sp = _bhv_span_enter("coherence", 9);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var one: f32 = f32_from(1.0);
     var zero: f32 = f32_from(0.0);
     var all: i64[4];
@@ -701,7 +707,7 @@ fn bhv_belief_system_coherence(s: *BhvBeliefSystem): i64 {  # f32
     var len = bhv_belief_system_len(s);
     k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var v: f32 = b.valence;
         var i = b.kind;
         all[i] = all[i] + 1;
@@ -736,6 +742,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     var sp = _bhv_span_enter("strongest_beliefs", 17);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     if (len == 0 || n == 0) { return Ok(0); }
     var buf, slot = _bhv_scratch_take(len * 16);
@@ -744,7 +751,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     var keys: *f64 = _bhv_sort_keys_at(buf + len * 8);
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var c: f32 = b.conviction;
         keys[k] = _bhv_widen(c);
         idx[k] = k;
@@ -755,7 +762,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     if (_bhv_usize_reached(len, n) == 1) { take = n; }
     k = 0;
     while (e == BHV_ERR_NONE && k < take) {
-        out[k] = _bhv_bs_belief(s, idx[k]);
+        out[k] = bs0 + idx[k];
         k = k + 1;
     }
     _bhv_scratch_give(buf, slot);
@@ -770,11 +777,12 @@ fn bhv_shadow_beliefs(s: *BhvBeliefSystem, threshold: f32, out: *i64, cap): i64 
     var sp = _bhv_span_enter("shadow_beliefs", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     var n = 0;
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var d: f32 = b.suppression_depth;
         if (d > threshold) {
             if (n < cap) { out[n] = b; }
@@ -819,11 +827,12 @@ fn bhv_apply_emotion_to_beliefs(s: *BhvBeliefSystem, emotion, intensity: f32, is
 
 # Rust's `serde_json::to_string(&s)`: `{"beliefs":[…],"capacity":…}`. Returns the whole length.
 fn bhv_belief_system_to_json(sb, s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var w = _bhv_sb_fit(sb, "{\"beliefs\":[", 12);
     var k = 0;
     while (k < bhv_belief_system_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv_belief_to_json(sb, _bhv_bs_belief(s, k));
+        w = w + bhv_belief_to_json(sb, bs0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
@@ -922,6 +931,7 @@ fn bhv_self_model_update_from_beliefs(m: *BhvSelfModel, s: *BhvBeliefSystem): i6
     var sp = _bhv_span_enter("update_from_beliefs", 19);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var p: *f32 = _bhv_self_model_perceived_traits_at(m);
     var n: *i64 = _bhv_self_model_evidence_counts_at(m);
     var w: f32[15];
@@ -936,7 +946,7 @@ fn bhv_self_model_update_from_beliefs(m: *BhvSelfModel, s: *BhvBeliefSystem): i6
     var len = bhv_belief_system_len(s);
     var i = 0;
     while (i < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, i);
+        var b: *BhvBelief = bs0 + i;
         k = _bhv_belief_says(b, &v);
         if (k >= 0) {
             var x: f32 = v[0];
@@ -1084,6 +1094,7 @@ fn bhv_world_model_new(out: *BhvWorldModel): i64 {
 # The valences of the beliefs about the world, then about others, whose tags end in one of the count words, averaged by
 # conviction, in [-1, 1], into *sig, 0 without any conviction; and the conviction into *ev. Returns 0.
 fn _bhv_world_axis(s: *BhvBeliefSystem, words, count, sig: *f32, ev: *f32): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
     var sum: f32 = zero;
@@ -1093,7 +1104,7 @@ fn _bhv_world_axis(s: *BhvBeliefSystem, words, count, sig: *f32, ev: *f32): i64 
     while (kind <= BHV_BELIEF_KIND_OTHER_BELIEF) {
         var k = 0;
         while (k < len) {
-            var b: *BhvBelief = _bhv_bs_belief(s, k);
+            var b: *BhvBelief = bs0 + k;
             if (b.kind == kind) {
                 if (_bhv_belief_tag_in(b.tag, b.tag_len, words, count) == 1) {
                     var v: f32 = b.valence;

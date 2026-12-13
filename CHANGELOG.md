@@ -54,6 +54,13 @@ finding checked against the code before any fix. The logic review found no devia
   tiers), `belief/reinforce_100` 56.0 → 49.9 µs (−11%; f64 −12%), other sentiment rows −6 to −9%; each faster in every
   round. f64 `mood/damped_step` 44 → 51 ns (+16%), which calls neither: a code-placement effect
   (docs/benchmarks-rust-v-cyrius.md). Every parity row is unchanged.
+- **belief, actr, preference: scans read the array once** — each record of a scan cost three calls (the accessor and
+  two address helpers); the scans now step a typed pointer from the array's address, the finds test a valid tag's
+  length first, and the activation scans read the decay and half-life once. Interleaved A/B against d9a519c, seven
+  rounds, medians, a loaded host (ratios only): `belief/beliefs_of_kind_iterate` −73% (f64 −77%),
+  `belief_emotion/shadow_beliefs_query` −61% (−69%), `belief/coherence_256` −54% (−49%), `actr/rehearse_100` −23%
+  (−36%), `belief/reinforce_100` −12% (−23%), `preference/top_preferences` −13% (−20%); no row slower. Every parity
+  row is unchanged.
 
 ## [3.1.1] — 2026-12-13
 

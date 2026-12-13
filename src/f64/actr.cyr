@@ -307,14 +307,16 @@ fn _bhv64_actr_link(s: *Bhv64ActivationStore, i): *Bhv64HebbianLink {
 
 # Gives back every entry and link and leaves the store empty, its capacity and settings kept. Returns 0.
 fn bhv64_activation_store_drop(s: *Bhv64ActivationStore): i64 {
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
+    var ln0: *Bhv64HebbianLink = _bhv64_actr_link(s, 0);
     var k = 0;
     while (k < bhv64_activation_store_len(s)) {
-        bhv64_activation_entry_drop(_bhv64_actr_entry(s, k));
+        bhv64_activation_entry_drop(en0 + k);
         k = k + 1;
     }
     k = 0;
     while (k < bhv64_activation_store_link_count(s)) {
-        bhv64_hebbian_link_drop(_bhv64_actr_link(s, k));
+        bhv64_hebbian_link_drop(ln0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv64_activation_store_entries_at(s));
@@ -355,12 +357,13 @@ fn bhv64_activation_store_clone(out: *Bhv64ActivationStore, s: *Bhv64ActivationS
 # The index of the entry whose tag is the len bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv64_actr_find(s: *Bhv64ActivationStore, tag, len): i64 {
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
     var valid = _bhv_utf8_ok(tag, len);
     var n = bhv64_activation_store_len(s);
     var k = 0;
     while (k < n) {
-        var e: *Bhv64ActivationEntry = _bhv64_actr_entry(s, k);
-        if (_bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
+        var e: *Bhv64ActivationEntry = en0 + k;
+        if ((valid == 0 || e.tag_len == len) && _bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -378,13 +381,17 @@ fn _bhv64_actr_activation(s: *Bhv64ActivationStore, i, now: f64): f64 {
 # `evict_min` chooses it (types.rs:252: a NaN counts as infinite, the first of equals), the last entry into its place;
 # and every link with its tag, the others kept in order. Returns 0.
 fn _bhv64_actr_evict(s: *Bhv64ActivationStore, now: f64): i64 {
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
+    var ln0: *Bhv64HebbianLink = _bhv64_actr_link(s, 0);
     var a: *BhvArray = _bhv64_activation_store_entries_at(s);
     var la: *BhvArray = _bhv64_activation_store_links_at(s);
+    var ad: f64 = s.decay;
+    var ah: f64 = s.recency_half_life;
     var at = 0;
     var least: f64 = BHV64_CORE_INFINITY;
     var k = 0;
     while (k < a.len) {
-        var x: f64 = _bhv64_actr_activation(s, k, now);
+        var x: f64 = bhv64_activation_entry_activation(en0 + k, now, ad, ah);
         if (_bhv64_is_nan(x) == 1) { x = BHV64_CORE_INFINITY; }
         if (k == 0 || x < least) {
             at = k;
@@ -392,23 +399,23 @@ fn _bhv64_actr_evict(s: *Bhv64ActivationStore, now: f64): i64 {
         }
         k = k + 1;
     }
-    var gone: *Bhv64ActivationEntry = _bhv64_actr_entry(s, at);
+    var gone: *Bhv64ActivationEntry = en0 + at;
     var w = 0;
     k = 0;
     while (k < la.len) {
-        var l: *Bhv64HebbianLink = _bhv64_actr_link(s, k);
+        var l: *Bhv64HebbianLink = ln0 + k;
         var ta = _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_a, l.tag_a_len);
         if (ta + _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_b, l.tag_b_len) > 0) {
             bhv64_hebbian_link_drop(l);
         } else {
-            if (w != k) { _bhv_copy_bytes(_bhv64_actr_link(s, w), l, la.stride); }
+            if (w != k) { _bhv_copy_bytes(ln0 + w, l, la.stride); }
             w = w + 1;
         }
         k = k + 1;
     }
     la.len = w;
     bhv64_activation_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv64_actr_entry(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, en0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -453,10 +460,11 @@ fn _bhv64_actr_max_links(capacity): i64 {
 # The index of the link between two tags, either way round, or -1. av and bv: each tag's _bhv_utf8_ok.
 #must_use
 fn _bhv64_actr_find_link(s: *Bhv64ActivationStore, a, an, av, b, bn, bv): i64 {
+    var ln0: *Bhv64HebbianLink = _bhv64_actr_link(s, 0);
     var n = bhv64_activation_store_link_count(s);
     var k = 0;
     while (k < n) {
-        var l: *Bhv64HebbianLink = _bhv64_actr_link(s, k);
+        var l: *Bhv64HebbianLink = ln0 + k;
         if (_bhv_own_match(a, an, av, l.tag_a, l.tag_a_len) == 1) {
             if (_bhv_own_match(b, bn, bv, l.tag_b, l.tag_b_len) == 1) { return k; }
         }
@@ -538,16 +546,19 @@ fn bhv64_activation_store_retrieve_above(s: *Bhv64ActivationStore, threshold: f6
     var sp = _bhv_span_enter("retrieve_above", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
     var n = bhv64_activation_store_len(s);
     if (n == 0) { return Ok(0); }
     var buf, slot = _bhv_scratch_take(n * 16);
     if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
     var idx: *i64 = _bhv_sort_idx_at(buf);
     var keys: *f64 = _bhv_sort_keys_at(buf + n * 8);
+    var ad: f64 = s.decay;
+    var ah: f64 = s.recency_half_life;
     var kept = 0;
     var k = 0;
     while (k < n) {
-        var x: f64 = _bhv64_actr_activation(s, k, now);
+        var x: f64 = bhv64_activation_entry_activation(en0 + k, now, ad, ah);
         if (x >= threshold) {
             keys[k] = x;
             idx[kept] = k;
@@ -560,7 +571,7 @@ fn bhv64_activation_store_retrieve_above(s: *Bhv64ActivationStore, threshold: f6
     while (e == BHV_ERR_NONE && k < kept) {
         var r: *Bhv64ActivatedEntry = _bhv64_activated_entry_at(out, k);
         var y: f64 = keys[idx[k]];
-        r.entry = _bhv64_actr_entry(s, idx[k]);
+        r.entry = en0 + idx[k];
         r.activation = y;
         k = k + 1;
     }
@@ -577,6 +588,8 @@ fn bhv64_activation_store_spread_activation(s: *Bhv64ActivationStore, source, le
     var sp = _bhv_span_enter("spread_activation", 17);
     defer { _bhv_span_exit(sp); }
     #endif
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
+    var ln0: *Bhv64HebbianLink = _bhv64_actr_link(s, 0);
     var zero: f64 = 0.0;
     var five: f64 = 5.0;
     var at = _bhv64_actr_find(s, source, len);
@@ -588,7 +601,7 @@ fn bhv64_activation_store_spread_activation(s: *Bhv64ActivationStore, source, le
     var n = bhv64_activation_store_link_count(s);
     var k = 0;
     while (k < n) {
-        var l: *Bhv64HebbianLink = _bhv64_actr_link(s, k);
+        var l: *Bhv64HebbianLink = ln0 + k;
         var to = 0 - 1;
         if (_bhv_own_match(source, len, valid, l.tag_a, l.tag_a_len) == 1) {
             to = _bhv64_actr_find(s, l.tag_b, l.tag_b_len);
@@ -598,7 +611,7 @@ fn bhv64_activation_store_spread_activation(s: *Bhv64ActivationStore, source, le
         var w: f64 = l.strength;
         var boost: f64 = lent * w * 0.1;
         if (to >= 0 && _bhv64_is_finite(boost) == 1) {
-            var e: *Bhv64ActivationEntry = _bhv64_actr_entry(s, to);
+            var e: *Bhv64ActivationEntry = en0 + to;
             var h: f64 = e.hebbian_boost;
             e.hebbian_boost = _bhv64_clamp(h + boost, zero, five);
         }
@@ -610,20 +623,22 @@ fn bhv64_activation_store_spread_activation(s: *Bhv64ActivationStore, source, le
 # Rust's `serde_json::to_string(&s)`: `{"entries":[…],"links":[…],"capacity":…,"decay":…,"recency_half_life":…}`.
 # Returns the whole length.
 fn bhv64_activation_store_to_json(sb, s: *Bhv64ActivationStore): i64 {
+    var en0: *Bhv64ActivationEntry = _bhv64_actr_entry(s, 0);
+    var ln0: *Bhv64HebbianLink = _bhv64_actr_link(s, 0);
     var d: f64 = s.decay;
     var h: f64 = s.recency_half_life;
     var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
     var k = 0;
     while (k < bhv64_activation_store_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv64_activation_entry_to_json(sb, _bhv64_actr_entry(s, k));
+        w = w + bhv64_activation_entry_to_json(sb, en0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"links\":[", 11);
     k = 0;
     while (k < bhv64_activation_store_link_count(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv64_hebbian_link_to_json(sb, _bhv64_actr_link(s, k));
+        w = w + bhv64_hebbian_link_to_json(sb, ln0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);

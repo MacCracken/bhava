@@ -23856,14 +23856,16 @@ fn _bhv_actr_link(s: *BhvActivationStore, i): *BhvHebbianLink {
 
 # Gives back every entry and link and leaves the store empty, its capacity and settings kept. Returns 0.
 fn bhv_activation_store_drop(s: *BhvActivationStore): i64 {
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
+    var ln0: *BhvHebbianLink = _bhv_actr_link(s, 0);
     var k = 0;
     while (k < bhv_activation_store_len(s)) {
-        bhv_activation_entry_drop(_bhv_actr_entry(s, k));
+        bhv_activation_entry_drop(en0 + k);
         k = k + 1;
     }
     k = 0;
     while (k < bhv_activation_store_link_count(s)) {
-        bhv_hebbian_link_drop(_bhv_actr_link(s, k));
+        bhv_hebbian_link_drop(ln0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv_activation_store_entries_at(s));
@@ -23904,12 +23906,13 @@ fn bhv_activation_store_clone(out: *BhvActivationStore, s: *BhvActivationStore):
 # The index of the entry whose tag is the len bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv_actr_find(s: *BhvActivationStore, tag, len): i64 {
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
     var valid = _bhv_utf8_ok(tag, len);
     var n = bhv_activation_store_len(s);
     var k = 0;
     while (k < n) {
-        var e: *BhvActivationEntry = _bhv_actr_entry(s, k);
-        if (_bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
+        var e: *BhvActivationEntry = en0 + k;
+        if ((valid == 0 || e.tag_len == len) && _bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -23927,13 +23930,17 @@ fn _bhv_actr_activation(s: *BhvActivationStore, i, now: f64): f64 {
 # `evict_min` chooses it (types.rs:252: a NaN counts as infinite, the first of equals), the last entry into its place;
 # and every link with its tag, the others kept in order. Returns 0.
 fn _bhv_actr_evict(s: *BhvActivationStore, now: f64): i64 {
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
+    var ln0: *BhvHebbianLink = _bhv_actr_link(s, 0);
     var a: *BhvArray = _bhv_activation_store_entries_at(s);
     var la: *BhvArray = _bhv_activation_store_links_at(s);
+    var ad: f64 = s.decay;
+    var ah: f64 = s.recency_half_life;
     var at = 0;
     var least: f64 = BHV64_CORE_INFINITY;
     var k = 0;
     while (k < a.len) {
-        var x: f64 = _bhv_actr_activation(s, k, now);
+        var x: f64 = bhv_activation_entry_activation(en0 + k, now, ad, ah);
         if (_bhv64_is_nan(x) == 1) { x = BHV64_CORE_INFINITY; }
         if (k == 0 || x < least) {
             at = k;
@@ -23941,23 +23948,23 @@ fn _bhv_actr_evict(s: *BhvActivationStore, now: f64): i64 {
         }
         k = k + 1;
     }
-    var gone: *BhvActivationEntry = _bhv_actr_entry(s, at);
+    var gone: *BhvActivationEntry = en0 + at;
     var w = 0;
     k = 0;
     while (k < la.len) {
-        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        var l: *BhvHebbianLink = ln0 + k;
         var ta = _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_a, l.tag_a_len);
         if (ta + _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_b, l.tag_b_len) > 0) {
             bhv_hebbian_link_drop(l);
         } else {
-            if (w != k) { _bhv_copy_bytes(_bhv_actr_link(s, w), l, la.stride); }
+            if (w != k) { _bhv_copy_bytes(ln0 + w, l, la.stride); }
             w = w + 1;
         }
         k = k + 1;
     }
     la.len = w;
     bhv_activation_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_actr_entry(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, en0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -24002,10 +24009,11 @@ fn _bhv_actr_max_links(capacity): i64 {
 # The index of the link between two tags, either way round, or -1. av and bv: each tag's _bhv_utf8_ok.
 #must_use
 fn _bhv_actr_find_link(s: *BhvActivationStore, a, an, av, b, bn, bv): i64 {
+    var ln0: *BhvHebbianLink = _bhv_actr_link(s, 0);
     var n = bhv_activation_store_link_count(s);
     var k = 0;
     while (k < n) {
-        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        var l: *BhvHebbianLink = ln0 + k;
         if (_bhv_own_match(a, an, av, l.tag_a, l.tag_a_len) == 1) {
             if (_bhv_own_match(b, bn, bv, l.tag_b, l.tag_b_len) == 1) { return k; }
         }
@@ -24087,16 +24095,19 @@ fn bhv_activation_store_retrieve_above(s: *BhvActivationStore, threshold: f64, n
     var sp = _bhv_span_enter("retrieve_above", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
     var n = bhv_activation_store_len(s);
     if (n == 0) { return Ok(0); }
     var buf, slot = _bhv_scratch_take(n * 16);
     if (buf == 0) { return Err(BHV_ERR_OUT_OF_MEMORY); }
     var idx: *i64 = _bhv_sort_idx_at(buf);
     var keys: *f64 = _bhv_sort_keys_at(buf + n * 8);
+    var ad: f64 = s.decay;
+    var ah: f64 = s.recency_half_life;
     var kept = 0;
     var k = 0;
     while (k < n) {
-        var x: f64 = _bhv_actr_activation(s, k, now);
+        var x: f64 = bhv_activation_entry_activation(en0 + k, now, ad, ah);
         if (x >= threshold) {
             keys[k] = x;
             idx[kept] = k;
@@ -24109,7 +24120,7 @@ fn bhv_activation_store_retrieve_above(s: *BhvActivationStore, threshold: f64, n
     while (e == BHV_ERR_NONE && k < kept) {
         var r: *BhvActivatedEntry = _bhv_activated_entry_at(out, k);
         var y: f64 = keys[idx[k]];
-        r.entry = _bhv_actr_entry(s, idx[k]);
+        r.entry = en0 + idx[k];
         r.activation = y;
         k = k + 1;
     }
@@ -24126,6 +24137,8 @@ fn bhv_activation_store_spread_activation(s: *BhvActivationStore, source, len, n
     var sp = _bhv_span_enter("spread_activation", 17);
     defer { _bhv_span_exit(sp); }
     #endif
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
+    var ln0: *BhvHebbianLink = _bhv_actr_link(s, 0);
     var zero: f64 = 0.0;
     var five: f64 = 5.0;
     var at = _bhv_actr_find(s, source, len);
@@ -24137,7 +24150,7 @@ fn bhv_activation_store_spread_activation(s: *BhvActivationStore, source, len, n
     var n = bhv_activation_store_link_count(s);
     var k = 0;
     while (k < n) {
-        var l: *BhvHebbianLink = _bhv_actr_link(s, k);
+        var l: *BhvHebbianLink = ln0 + k;
         var to = 0 - 1;
         if (_bhv_own_match(source, len, valid, l.tag_a, l.tag_a_len) == 1) {
             to = _bhv_actr_find(s, l.tag_b, l.tag_b_len);
@@ -24147,7 +24160,7 @@ fn bhv_activation_store_spread_activation(s: *BhvActivationStore, source, len, n
         var w: f64 = l.strength;
         var boost: f64 = lent * w * 0.1;
         if (to >= 0 && _bhv64_is_finite(boost) == 1) {
-            var e: *BhvActivationEntry = _bhv_actr_entry(s, to);
+            var e: *BhvActivationEntry = en0 + to;
             var h: f64 = e.hebbian_boost;
             e.hebbian_boost = _bhv64_clamp(h + boost, zero, five);
         }
@@ -24159,20 +24172,22 @@ fn bhv_activation_store_spread_activation(s: *BhvActivationStore, source, len, n
 # Rust's `serde_json::to_string(&s)`: `{"entries":[…],"links":[…],"capacity":…,"decay":…,"recency_half_life":…}`.
 # Returns the whole length.
 fn bhv_activation_store_to_json(sb, s: *BhvActivationStore): i64 {
+    var en0: *BhvActivationEntry = _bhv_actr_entry(s, 0);
+    var ln0: *BhvHebbianLink = _bhv_actr_link(s, 0);
     var d: f64 = s.decay;
     var h: f64 = s.recency_half_life;
     var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
     var k = 0;
     while (k < bhv_activation_store_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv_activation_entry_to_json(sb, _bhv_actr_entry(s, k));
+        w = w + bhv_activation_entry_to_json(sb, en0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"links\":[", 11);
     k = 0;
     while (k < bhv_activation_store_link_count(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv_hebbian_link_to_json(sb, _bhv_actr_link(s, k));
+        w = w + bhv_hebbian_link_to_json(sb, ln0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
@@ -24499,9 +24514,10 @@ fn _bhv_pref_entry(s: *BhvPreferenceStore, i): *BhvPreferenceEntry {
 
 # Gives back every entry and leaves the store empty, its capacity and bias kept. Returns 0.
 fn bhv_preference_store_drop(s: *BhvPreferenceStore): i64 {
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var k = 0;
     while (k < bhv_preference_store_len(s)) {
-        bhv_preference_entry_drop(_bhv_pref_entry(s, k));
+        bhv_preference_entry_drop(pe0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv_preference_store_entries_at(s));
@@ -24530,12 +24546,13 @@ fn bhv_preference_store_clone(out: *BhvPreferenceStore, s: *BhvPreferenceStore):
 # The index of the entry whose tag is the len bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv_pref_find(s: *BhvPreferenceStore, tag, len): i64 {
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var valid = _bhv_utf8_ok(tag, len);
     var n = bhv_preference_store_len(s);
     var k = 0;
     while (k < n) {
-        var e: *BhvPreferenceEntry = _bhv_pref_entry(s, k);
-        if (_bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
+        var e: *BhvPreferenceEntry = pe0 + k;
+        if ((valid == 0 || e.tag_len == len) && _bhv_own_match(tag, len, valid, e.tag, e.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -24544,12 +24561,13 @@ fn _bhv_pref_find(s: *BhvPreferenceStore, tag, len): i64 {
 # Rust's private `s.evict_weakest()` (preference.rs:274) on a store with an entry: the one nearest to 0 goes, the first
 # of equals, as `evict_min` chooses it (types.rs:252), the last entry into its place. Returns 0.
 fn _bhv_pref_evict(s: *BhvPreferenceStore): i64 {
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var a: *BhvArray = _bhv_preference_store_entries_at(s);
     var at = 0;
     var least: f32 = f32_from(2.0);
     var k = 0;
     while (k < a.len) {
-        var e: *BhvPreferenceEntry = _bhv_pref_entry(s, k);
+        var e: *BhvPreferenceEntry = pe0 + k;
         var v: f32 = e.valence;
         var x: f32 = _bhv_abs(v);
         if (x < least) {
@@ -24558,9 +24576,9 @@ fn _bhv_pref_evict(s: *BhvPreferenceStore): i64 {
         }
         k = k + 1;
     }
-    var gone: *BhvPreferenceEntry = _bhv_pref_entry(s, at);
+    var gone: *BhvPreferenceEntry = pe0 + at;
     bhv_preference_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_pref_entry(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, pe0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -24633,6 +24651,7 @@ fn bhv_preference_store_decay(s: *BhvPreferenceStore, rate: f32): i64 {
     var sp = _bhv_span_enter("decay", 5);
     defer { _bhv_span_exit(sp); }
     #endif
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
     var r: f32 = _bhv_clamp_or(rate, zero, one, zero);
@@ -24641,13 +24660,13 @@ fn bhv_preference_store_decay(s: *BhvPreferenceStore, rate: f32): i64 {
     var w = 0;
     var k = 0;
     while (k < a.len) {
-        var e: *BhvPreferenceEntry = _bhv_pref_entry(s, k);
+        var e: *BhvPreferenceEntry = pe0 + k;
         var v: f32 = e.valence;
         var n: f32 = bhv_balanced11_new(v * keep);
         var x: f32 = _bhv_abs(n);
         e.valence = n;
         if (x >= f32_from(0.01) || e.exposure_count >= 2) {
-            if (w != k) { _bhv_copy_bytes(_bhv_pref_entry(s, w), e, a.stride); }
+            if (w != k) { _bhv_copy_bytes(pe0 + w, e, a.stride); }
             w = w + 1;
         } else {
             bhv_preference_entry_drop(e);
@@ -24661,6 +24680,7 @@ fn bhv_preference_store_decay(s: *BhvPreferenceStore, rate: f32): i64 {
 # The entries whose valence times sign is above 0, the furthest from 0 first and equal ones in their order: the first n
 # (a usize's word) of their addresses into out. Their number, or -1 when the sort's scratch can't be had.
 fn _bhv_pref_furthest(s: *BhvPreferenceStore, n, sign: f32, out: *i64): i64 {
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var len = bhv_preference_store_len(s);
     if (len == 0 || n == 0) { return 0; }
     var buf, slot = _bhv_scratch_take(len * 16);
@@ -24670,7 +24690,7 @@ fn _bhv_pref_furthest(s: *BhvPreferenceStore, n, sign: f32, out: *i64): i64 {
     var kept = 0;
     var k = 0;
     while (k < len) {
-        var e: *BhvPreferenceEntry = _bhv_pref_entry(s, k);
+        var e: *BhvPreferenceEntry = pe0 + k;
         var v: f32 = e.valence;
         var x: f32 = v * sign;
         if (x > f32_from(0.0)) {
@@ -24685,7 +24705,7 @@ fn _bhv_pref_furthest(s: *BhvPreferenceStore, n, sign: f32, out: *i64): i64 {
     if (e2 != BHV_ERR_NONE) { kept = 0 - 1; }
     k = 0;
     while (k < kept) {
-        out[k] = _bhv_pref_entry(s, idx[k]);
+        out[k] = pe0 + idx[k];
         k = k + 1;
     }
     _bhv_scratch_give(buf, slot);
@@ -24719,11 +24739,12 @@ fn bhv_preference_store_bottom_preferences(s: *BhvPreferenceStore, n, out: *i64)
 
 # Rust's `serde_json::to_string(&s)`: `{"entries":[…],"capacity":…,"bias":{…}}`. Returns the whole length.
 fn bhv_preference_store_to_json(sb, s: *BhvPreferenceStore): i64 {
+    var pe0: *BhvPreferenceEntry = _bhv_pref_entry(s, 0);
     var w = _bhv_sb_fit(sb, "{\"entries\":[", 12);
     var k = 0;
     while (k < bhv_preference_store_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv_preference_entry_to_json(sb, _bhv_pref_entry(s, k));
+        w = w + bhv_preference_entry_to_json(sb, pe0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
@@ -26372,9 +26393,10 @@ fn _bhv_bs_belief(s: *BhvBeliefSystem, i): *BhvBelief {
 
 # Gives back every belief and leaves the system empty, its capacity kept. Returns 0.
 fn bhv_belief_system_drop(s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var k = 0;
     while (k < bhv_belief_system_len(s)) {
-        bhv_belief_drop(_bhv_bs_belief(s, k));
+        bhv_belief_drop(bs0 + k);
         k = k + 1;
     }
     _bhv_arr_drop(_bhv_belief_system_beliefs_at(s));
@@ -26403,12 +26425,13 @@ fn bhv_belief_system_clone(out: *BhvBeliefSystem, s: *BhvBeliefSystem): i64 {
 # The index of the belief whose tag is the n bytes at tag read lossily, the first if several (a document's), or -1.
 #must_use
 fn _bhv_bs_find(s: *BhvBeliefSystem, tag, n): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var valid = _bhv_utf8_ok(tag, n);
     var len = bhv_belief_system_len(s);
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
-        if (_bhv_own_match(tag, n, valid, b.tag, b.tag_len) == 1) { return k; }
+        var b: *BhvBelief = bs0 + k;
+        if ((valid == 0 || b.tag_len == n) && _bhv_own_match(tag, n, valid, b.tag, b.tag_len) == 1) { return k; }
         k = k + 1;
     }
     return 0 - 1;
@@ -26426,12 +26449,13 @@ fn bhv_belief_system_get(s: *BhvBeliefSystem, tag, n): *BhvBelief {
 # Rust's private `s.evict_weakest()` (belief.rs:426) on a system with a belief: the least sure one goes (one whose
 # conviction is a NaN never, unless every one is; the first of equals), the last into its place. Returns 0.
 fn _bhv_bs_evict(s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var a: *BhvArray = _bhv_belief_system_beliefs_at(s);
     var at = 0;
     var least: f32 = BHV_CORE_MAX;
     var k = 0;
     while (k < a.len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var c: f32 = b.conviction;
         if (c < least) {
             at = k;
@@ -26439,9 +26463,9 @@ fn _bhv_bs_evict(s: *BhvBeliefSystem): i64 {
         }
         k = k + 1;
     }
-    var gone: *BhvBelief = _bhv_bs_belief(s, at);
+    var gone: *BhvBelief = bs0 + at;
     bhv_belief_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, _bhv_bs_belief(s, a.len - 1), a.stride); }
+    if (at != a.len - 1) { _bhv_copy_bytes(gone, bs0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -26558,11 +26582,12 @@ fn bhv_belief_system_beliefs_of_kind(s: *BhvBeliefSystem, kind, out: *i64, cap):
     var sp = _bhv_span_enter("beliefs_of_kind", 15);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     var n = 0;
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         if (b.kind == kind) {
             if (n < cap) { out[n] = b; }
             n = n + 1;
@@ -26580,6 +26605,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
     var sp = _bhv_span_enter("decay", 5);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
     var r: f32 = _bhv_clamp_or(rate, zero, one, zero);
@@ -26587,7 +26613,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
     var w = 0;
     var k = 0;
     while (k < a.len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var d0: f32 = b.suppression_depth;
         var c: f32 = b.conviction;
         var d: f32 = _bhv_clamp_or(d0, zero, one, zero);
@@ -26595,7 +26621,7 @@ fn bhv_belief_system_decay(s: *BhvBeliefSystem, rate: f32): i64 {
         var n: f32 = _bhv_clamp_or(c * (one - loss), zero, one, zero);
         b.conviction = n;
         if (n >= f32_from(0.01) || b.supporting_evidence >= 2) {
-            if (w != k) { _bhv_copy_bytes(_bhv_bs_belief(s, w), b, a.stride); }
+            if (w != k) { _bhv_copy_bytes(bs0 + w, b, a.stride); }
             w = w + 1;
         } else {
             bhv_belief_drop(b);
@@ -26614,6 +26640,7 @@ fn bhv_belief_system_coherence(s: *BhvBeliefSystem): i64 {  # f32
     var sp = _bhv_span_enter("coherence", 9);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var one: f32 = f32_from(1.0);
     var zero: f32 = f32_from(0.0);
     var all: i64[4];
@@ -26629,7 +26656,7 @@ fn bhv_belief_system_coherence(s: *BhvBeliefSystem): i64 {  # f32
     var len = bhv_belief_system_len(s);
     k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var v: f32 = b.valence;
         var i = b.kind;
         all[i] = all[i] + 1;
@@ -26664,6 +26691,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     var sp = _bhv_span_enter("strongest_beliefs", 17);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     if (len == 0 || n == 0) { return Ok(0); }
     var buf, slot = _bhv_scratch_take(len * 16);
@@ -26672,7 +26700,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     var keys: *f64 = _bhv_sort_keys_at(buf + len * 8);
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var c: f32 = b.conviction;
         keys[k] = _bhv_widen(c);
         idx[k] = k;
@@ -26683,7 +26711,7 @@ fn bhv_belief_system_strongest_beliefs(s: *BhvBeliefSystem, n, out: *i64): Resul
     if (_bhv_usize_reached(len, n) == 1) { take = n; }
     k = 0;
     while (e == BHV_ERR_NONE && k < take) {
-        out[k] = _bhv_bs_belief(s, idx[k]);
+        out[k] = bs0 + idx[k];
         k = k + 1;
     }
     _bhv_scratch_give(buf, slot);
@@ -26698,11 +26726,12 @@ fn bhv_shadow_beliefs(s: *BhvBeliefSystem, threshold: f32, out: *i64, cap): i64 
     var sp = _bhv_span_enter("shadow_beliefs", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var len = bhv_belief_system_len(s);
     var n = 0;
     var k = 0;
     while (k < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, k);
+        var b: *BhvBelief = bs0 + k;
         var d: f32 = b.suppression_depth;
         if (d > threshold) {
             if (n < cap) { out[n] = b; }
@@ -26747,11 +26776,12 @@ fn bhv_apply_emotion_to_beliefs(s: *BhvBeliefSystem, emotion, intensity: f32, is
 
 # Rust's `serde_json::to_string(&s)`: `{"beliefs":[…],"capacity":…}`. Returns the whole length.
 fn bhv_belief_system_to_json(sb, s: *BhvBeliefSystem): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var w = _bhv_sb_fit(sb, "{\"beliefs\":[", 12);
     var k = 0;
     while (k < bhv_belief_system_len(s)) {
         if (k > 0) { w = w + _bhv_sb_byte(sb, 44); }
-        w = w + bhv_belief_to_json(sb, _bhv_bs_belief(s, k));
+        w = w + bhv_belief_to_json(sb, bs0 + k);
         k = k + 1;
     }
     w = w + _bhv_sb_fit(sb, "],\"capacity\":", 13);
@@ -26850,6 +26880,7 @@ fn bhv_self_model_update_from_beliefs(m: *BhvSelfModel, s: *BhvBeliefSystem): i6
     var sp = _bhv_span_enter("update_from_beliefs", 19);
     defer { _bhv_span_exit(sp); }
     #endif
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var p: *f32 = _bhv_self_model_perceived_traits_at(m);
     var n: *i64 = _bhv_self_model_evidence_counts_at(m);
     var w: f32[15];
@@ -26864,7 +26895,7 @@ fn bhv_self_model_update_from_beliefs(m: *BhvSelfModel, s: *BhvBeliefSystem): i6
     var len = bhv_belief_system_len(s);
     var i = 0;
     while (i < len) {
-        var b: *BhvBelief = _bhv_bs_belief(s, i);
+        var b: *BhvBelief = bs0 + i;
         k = _bhv_belief_says(b, &v);
         if (k >= 0) {
             var x: f32 = v[0];
@@ -27012,6 +27043,7 @@ fn bhv_world_model_new(out: *BhvWorldModel): i64 {
 # The valences of the beliefs about the world, then about others, whose tags end in one of the count words, averaged by
 # conviction, in [-1, 1], into *sig, 0 without any conviction; and the conviction into *ev. Returns 0.
 fn _bhv_world_axis(s: *BhvBeliefSystem, words, count, sig: *f32, ev: *f32): i64 {
+    var bs0: *BhvBelief = _bhv_bs_belief(s, 0);
     var zero: f32 = f32_from(0.0);
     var one: f32 = f32_from(1.0);
     var sum: f32 = zero;
@@ -27021,7 +27053,7 @@ fn _bhv_world_axis(s: *BhvBeliefSystem, words, count, sig: *f32, ev: *f32): i64 
     while (kind <= BHV_BELIEF_KIND_OTHER_BELIEF) {
         var k = 0;
         while (k < len) {
-            var b: *BhvBelief = _bhv_bs_belief(s, k);
+            var b: *BhvBelief = bs0 + k;
             if (b.kind == kind) {
                 if (_bhv_belief_tag_in(b.tag, b.tag_len, words, count) == 1) {
                     var v: f32 = b.valence;
