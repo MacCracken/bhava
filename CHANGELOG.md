@@ -2,6 +2,36 @@
 
 ## [Unreleased]
 
+The P(-1) audit, bite 1: four read-only reviews (input surfaces, owned data, performance, module logic against
+2.1.0), each finding checked against the code before any fix. The logic review found no deviation from 2.1.0.
+
+### Fixed
+- **relationship, mood, proximity: a removal named by a record's own text** — `bhv_relationship_graph_remove`,
+  `bhv_emotional_state_resolve_cause` and `bhv_proximity_system_remove_location` gave back each match inside the scan,
+  so a name taken from the first match (`r.source`, `c.id`, `r.location_tag`, the natural call) was freed while later
+  records were still compared against it: under poison mode or another thread's allocation a second match stayed.
+  The matches are now swapped behind the rest and given back after the scan.
+- **mood, preference: an input that lies in the container a call changes** — `bhv_emotional_memory_bank_record` read
+  its mood, and `bhv_preference_store_record_outcome` its time, after evicting or growing, so a memory's own mood or an
+  entry's own `last_exposure` read a moved or freed record. Both are copied first.
+- **traits: `bhv_personality_profile_blend` over one of its inputs** — `blend(&a, &a, &b, t)`, which its comment
+  allows, leaked a's old name and description; they are given back now.
+- **mood: a history whose capacity is 0** — `bhv_mood_history_record` divided by the ring's size 0 (SIGFPE); it now
+  keeps one, as 2.1.0's `capacity.max(1)`.
+- **store: a value with an enum field past its enum** — such a field writes nothing and counts -1 (the port's
+  convention for no member), so `_bhv_ps_save` stored a document one byte short per field and reported success. The
+  save now judges the document whole by the builder and refuses it, `BHV_ERR_STORAGE` ("a field holds no variant of
+  its enum"), unsaved.
+- Each fix has a regression test that fails on 3.1.1's code (relationship, mood, proximity, preference, traits and
+  patra_store suites, both tiers).
+
+### Changed
+- Documented contracts Rust's borrow rules enforce: a hit `bhv_proximity_system_evaluate` lends is read only (ADR 009
+  row 3: clone it to change or keep it); `bhv_proximity_system_add_rule`'s rule, `add_active_cause`'s emotions and
+  `bhv_sentiment_monitor_feed`'s bytes may not lie in what the call grows.
+- `state.md`'s Source, Tests, Dependencies and Consumers sections describe 3.1.1, not M0; the architecture overview
+  names jantu 2.1.0.
+
 ## [3.1.1] — 2026-12-13
 
 Probe P6 on the library: all 163 of P6's long sessions (mood decay and its stalls, damping, the rhythms, circadian,

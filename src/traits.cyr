@@ -187,8 +187,8 @@ fn bhv_personality_profile_group_compatibility(a: *BhvPersonalityProfile, b: *Bh
 
 # Rust's `a.blend(&b, t)` (traits/profile.rs:227): a new profile named `<a>+<b>` whose every kind is
 # `a + (b - a) * t` of the two normalized levels, snapped by `from_normalized`; t NaN is 0.0, else clamped to
-# [0.0, 1.0]. *out is written whole once a and b are read (it may be either; its texts are new blocks, never dropped
-# first). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+# [0.0, 1.0]. *out is written whole once a and b are read: when it is a or b its old texts are given back then, else
+# they are not dropped first (its texts are new blocks). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
 fn bhv_personality_profile_blend(out: *BhvPersonalityProfile, a: *BhvPersonalityProfile,
   b: *BhvPersonalityProfile, t: f32): i64 {
     #ifdef BHV_TRACING
@@ -211,6 +211,7 @@ fn bhv_personality_profile_blend(out: *BhvPersonalityProfile, a: *BhvPersonality
     var nl[8];
     var q = _bhv_profile_joined_name(a, b, &nl);
     if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (out == a || out == b) { bhv_personality_profile_drop(out); }
     out.name = q;
     out.name_len = load64(&nl);
     out.description = 0;

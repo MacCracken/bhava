@@ -327,12 +327,48 @@ fn owned(): i64 {
     return 0;
 }
 
+# ── The P(-1) audit (2026-12-13): a removal named by a rule's own tag ──
+
+# Two rules of one place and one of another, the place's removed by the first rule's own tag: the rules taken out are
+# given back only once every one is compared, so under poison mode the second still matches.
+fn aliases(): i64 {
+    test_group("proximity: a removal named by a rule's own tag");
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    fl_poison_enable();
+    var s: Bhv64ProximitySystem;
+    bhv64_proximity_system_new(&s);
+    var t: Bhv64MoodTrigger;
+    var r: Bhv64ProximityRule;
+    var places = "tavern\0market\0tavern\0";
+    var k = 0;
+    while (k < 3) {
+        bhv64_trigger_threatened(&t);
+        bhv64_proximity_rule(&r, places + k * 7, 6, 20.0, &t);
+        bhv64_proximity_system_add_rule(&s, &r);
+        bhv64_proximity_rule_drop(&r);
+        bhv64_mood_trigger_drop(&t);
+        k = k + 1;
+    }
+    assert_eq(bhv64_proximity_system_rule_count(&s), 3, "three rules");
+    var a: *BhvArray = _bhv64_proximity_system_rules_at(&s);
+    var r0: *Bhv64ProximityRule = _bhv64_proximity_rule_at(a.data, 0);
+    assert_eq(bhv64_proximity_system_remove_location(&s, r0.location_tag, r0.location_tag_len), 2, "both taverns go");
+    assert_eq(bhv64_proximity_system_rule_count(&s), 1, "the market stays");
+    bhv64_proximity_system_drop(&s);
+    fl_poison_disable();
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
     falloffs();
     systems();
     owned();
+    aliases();
     return assert_summary();
 }
 

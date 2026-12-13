@@ -455,6 +455,35 @@ fn failures(): i64 {
     return 0;
 }
 
+# ── The P(-1) audit (2026-12-13): an outcome's time that lies in the store ──
+
+# Each outcome of a new tag recorded at the first entry's own last exposure while the store grows: the time is copied
+# before the store changes, so under poison mode each new entry still takes the first one's time.
+fn aliases(): i64 {
+    test_group("preference: an outcome's time that lies in the store");
+    fl_poison_enable();
+    var s: BhvPreferenceStore;
+    bhv_preference_store_new(&s, 100);
+    var t: BhvTime;
+    bhv_time_new(&t, 1781481600, 0);
+    bhv_preference_store_record_outcome(&s, "a", 1, f32_from(0.5), &t);
+    var tags = "bcdefghijklmnopqrstuvwxyzBCDEFGHIJKLMNOP";
+    var bad = 0;
+    var k = 0;
+    while (k < 40) {
+        var e0: *BhvPreferenceEntry = bhv_preference_store_get(&s, "a", 1);
+        bhv_preference_store_record_outcome(&s, tags + k, 1, f32_from(0.5), _bhv_preference_entry_last_exposure_at(e0));
+        var ek: *BhvPreferenceEntry = bhv_preference_store_get(&s, tags + k, 1);
+        var tk: *BhvTime = _bhv_preference_entry_last_exposure_at(ek);
+        if (tk.secs != 1781481600 || tk.nanos != 0) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "growing, each new entry takes the first entry's time");
+    bhv_preference_store_drop(&s);
+    fl_poison_disable();
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -464,6 +493,7 @@ fn main(): i64 {
     stored();
     a_mean();
     failures();
+    aliases();
     return assert_summary();
 }
 

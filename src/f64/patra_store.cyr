@@ -138,7 +138,9 @@ fn _bhv64_ps_code(s: *Bhv64PatraStore, r): i64 {
     return BHV_ERR_NONE;
 }
 
-# Writes the value at p under the id in that table: in place of any there, or, a snapshot, after the id's others.
+# Writes the value at p under the id in that table: in place of any there, or, a snapshot, after the id's others. The
+# document is whole once the builder has room to spare; a writer's total short of the bytes written means a field held
+# no variant (each such field writes nothing and counts -1), and the value is refused, BHV_ERR_STORAGE, unsaved.
 fn _bhv64_ps_save(s: *Bhv64PatraStore, table, id, n, p): i64 {
     var e = bhv_store_id_check(id, n);
     if (e != BHV_ERR_NONE) { return e; }
@@ -147,12 +149,21 @@ fn _bhv64_ps_save(s: *Bhv64PatraStore, table, id, n, p): i64 {
     while (cap > 0) {
         var buf, slot = _bhv_scratch_take(cap);
         if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
-        var w = _bhv64_ps_to_json(bhv_sb_on(&hdr, buf, cap), table, p);
-        if (w <= cap) {
-            e = _bhv64_ps_code(s, _bhv_ps_write(s.db, table, id, n, buf, w));
+        var sb = bhv_sb_on(&hdr, buf, cap);
+        var w = _bhv64_ps_to_json(sb, table, p);
+        var got = bhv_sb_len(sb);
+        if (got < cap) {
+            if (w == got) {
+                e = _bhv64_ps_code(s, _bhv_ps_write(s.db, table, id, n, buf, got));
+            } else {
+                s.last = _BHV_PATRA_NO_DOCUMENT;
+                e = BHV_ERR_STORAGE;
+            }
             cap = 0;
+        } elif (w >= cap) {
+            cap = w + 1;
         } else {
-            cap = w;
+            cap = cap * 2;
         }
         _bhv_scratch_give(buf, slot);
     }

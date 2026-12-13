@@ -304,11 +304,15 @@ fn _bhv_pref_evict(s: *BhvPreferenceStore): i64 {
 # Rust's `s.record_outcome(tag, outcome, now)` (preference.rs:172): how a thing went, -1 to 1 (clamped), joins what is
 # learned about the len bytes at tag (read lossily); a new tag gets an entry, a full store first losing its weakest
 # one. An outcome that is not finite changes nothing. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the store unchanged.
+# The time is copied first, so it may be an entry's own (`e.last_exposure`), which evicting or growing would move.
 fn bhv_preference_store_record_outcome(s: *BhvPreferenceStore, tag, len, outcome: f32, now: *BhvTime): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record_outcome", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var tn: BhvTime;
+    tn.secs = now.secs;
+    tn.nanos = now.nanos;
     if (_bhv_is_finite(outcome) == 0) {
         #ifdef BHV_TRACING
         _bhv_event(SK_WARN, "bhava::preference", "ignoring non-finite preference outcome");
@@ -319,20 +323,20 @@ fn bhv_preference_store_record_outcome(s: *BhvPreferenceStore, tag, len, outcome
     var b: *BhvPreferenceBias = _bhv_preference_store_bias_at(s);
     var at = _bhv_pref_find(s, tag, len);
     if (at >= 0) {
-        _bhv_preference_update(_bhv_pref_entry(s, at), x, b, now);
+        _bhv_preference_update(_bhv_pref_entry(s, at), x, b, &tn);
         return BHV_ERR_NONE;
     }
     var a: *BhvArray = _bhv_preference_store_entries_at(s);
     var ne: BhvPreferenceEntry;
     var zero: f32 = f32_from(0.0);
-    if (bhv_preference_entry_new(&ne, tag, len, zero, 0, now) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (bhv_preference_entry_new(&ne, tag, len, zero, 0, &tn) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
     if (_bhv_usize_reached(a.len, s.capacity) == 1 && a.len > 0) {
         _bhv_pref_evict(s);
     } elif (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
         bhv_preference_entry_drop(&ne);
         return BHV_ERR_OUT_OF_MEMORY;
     }
-    _bhv_preference_update(&ne, x, b, now);
+    _bhv_preference_update(&ne, x, b, &tn);
     _bhv_copy_bytes(_bhv_pref_entry(s, a.len), &ne, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;

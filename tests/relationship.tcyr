@@ -500,6 +500,41 @@ fn owned(): i64 {
     return 0;
 }
 
+# ── The P(-1) audit (2026-12-13): a removal named by a relationship's own names ──
+
+# A graph holding alice -> bob twice (a document may), removed by the first record's own name pointers. The records
+# taken out are given back only once every one is compared; under poison mode a name freed mid-scan would read as fill
+# and leave the second pair behind.
+fn aliases(): i64 {
+    test_group("relationship: a removal named by a relationship's own names");
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    fl_poison_enable();
+    var rel = "\"rel_type\":\"Neutral\",\"affinity\":0.0,\"trust\":0.5,\"interaction_count\":0,\"decay_rate\":0.01}";
+    var sb = _rl_sb();
+    _bhv_sb_cstr(sb, "{\"relationships\":[{\"source\":\"alice\",\"target\":\"bob\",");
+    _bhv_sb_cstr(sb, rel);
+    _bhv_sb_cstr(sb, ",{\"source\":\"carol\",\"target\":\"dave\",");
+    _bhv_sb_cstr(sb, rel);
+    _bhv_sb_cstr(sb, ",{\"source\":\"alice\",\"target\":\"bob\",");
+    _bhv_sb_cstr(sb, rel);
+    _bhv_sb_cstr(sb, "]}");
+    var g: BhvRelationshipGraph;
+    var k1, v1 = bhv_relationship_graph_from_json(load64(sb), bhv_sb_len(sb), &g);
+    assert_eq(is_ok(k1), 1, "a graph with a doubled pair reads");
+    assert_eq(bhv_relationship_graph_len(&g), 3, "all three kept");
+    var r0: *BhvRelationship = bhv_relationship_graph_relationship(&g, 0);
+    var hit = bhv_relationship_graph_remove(&g, r0.source, r0.source_len, r0.target, r0.target_len);
+    assert_eq(hit, 1, "the pair named by its own texts is removed");
+    assert_eq(bhv_relationship_graph_len(&g), 1, "both alice -> bob gone");
+    assert_eq(_rl_get(&g, "carol", "dave") != 0, 1, "carol -> dave kept");
+    bhv_relationship_graph_drop(&g);
+    fl_poison_disable();
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -509,6 +544,7 @@ fn main(): i64 {
     integration();
     ranges();
     owned();
+    aliases();
     return assert_summary();
 }
 

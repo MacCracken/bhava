@@ -140,6 +140,7 @@ fn _bhv_monitor_analyze(m: *BhvSentimentMonitor, from, to): i64 {
 # Rust's `m.feed(chunk)` (monitor.rs:91), the chunk the n bytes at p: each `.`, `!` or `?` in it ends a sentence,
 # which is analyzed with its mark unless it is blank. Only the new bytes are searched, so a call is linear in them.
 # Text left with no end past BHV_MONITOR_MAX_PENDING_BYTES is analyzed as one sentence, so the buffer stays bounded.
+# The bytes at p may not lie in the monitor's own pending text (growing it would move them under the copy).
 # Ok(the number of results added, the last of the monitor's); Err(BHV_ERR_OUT_OF_MEMORY) with the monitor unchanged.
 fn bhv_sentiment_monitor_feed(m: *BhvSentimentMonitor, p, n): Result {
     #ifdef BHV_TRACING

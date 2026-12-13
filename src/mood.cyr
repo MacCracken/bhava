@@ -887,8 +887,9 @@ fn _bhv_emotional_state_find_cause(s: *BhvEmotionalState, id, len): i64 {
 # Rust's `s.add_active_cause(cause_id, emotions)` (mood/types.rs:453): the n emotions at es (members only; Rust's
 # type has no other) merged into the cause whose id is the `len` bytes at id read lossily, each one it lacks appended
 # in order; or, when there is none, a new cause holding them once each, in order of first appearance, after evicting
-# the oldest cause when MAX_ACTIVE_CAUSES (64) are held. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state
-# unchanged (nothing evicted).
+# the oldest cause when MAX_ACTIVE_CAUSES (64) are held. es may not lie in the state's causes (growing a cause's
+# emotions would move them under the read). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state unchanged (nothing
+# evicted).
 fn bhv_emotional_state_add_active_cause(s: *BhvEmotionalState, id, len, es: *i64, n: i64): i64 {
     var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
     var at = _bhv_emotional_state_find_cause(s, id, len);
@@ -941,24 +942,34 @@ fn bhv_emotional_state_add_active_cause(s: *BhvEmotionalState, id, len, es: *i64
 }
 
 # Rust's `s.resolve_cause(cause_id)` (mood/types.rs:481): every cause whose id is the `len` bytes at id read lossily
-# removed (`retain`, the rest in order) and given back. 1 when any was, else 0.
+# removed (`retain`, the rest in order) and given back. 1 when any was, else 0. The id may be a cause's own (`c.id`):
+# the causes removed are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv_emotional_state_resolve_cause(s: *BhvEmotionalState, id, len): i64 {
     var a: *BhvArray = _bhv_emotional_state_active_causes_at(s);
     var valid = _bhv_utf8_ok(id, len);
+    var t: BhvActiveCause;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
-        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 1) {
-            _bhv_active_cause_drop(c);
-        } else {
-            if (w != k) { _bhv_copy_words(_bhv_active_cause_at(a.data, w), c, sizeof(BhvActiveCause)); }
+        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 0) {
+            if (w != k) {
+                var q: *BhvActiveCause = _bhv_active_cause_at(a.data, w);
+                _bhv_copy_words(&t, q, sizeof(BhvActiveCause));
+                _bhv_copy_words(q, c, sizeof(BhvActiveCause));
+                _bhv_copy_words(c, &t, sizeof(BhvActiveCause));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var removed = 0;
     if (w < a.len) { removed = 1; }
+    k = w;
+    while (k < a.len) {
+        _bhv_active_cause_drop(_bhv_active_cause_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     return removed;
 }
@@ -1183,9 +1194,11 @@ fn bhv_mood_history_snapshots(h: *BhvMoodHistory, out: *i64): i64 {
 # past the capacity. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the history unchanged.
 fn _bhv_mood_history_grow(h: *BhvMoodHistory): i64 {
     var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var cap = h.capacity;
+    if (cap == 0) { cap = 1; }
     var n = a.cap * 2;
     if (n < 8) { n = 8; }
-    if (_bhv_usize_reached(n, h.capacity) == 1) { n = h.capacity; }
+    if (_bhv_usize_reached(n, cap) == 1) { n = cap; }
     if (n > _BHV_ARR_MAX_BYTES / a.stride) { return BHV_ERR_OUT_OF_MEMORY; }
     var p = _bhv_alloc(n * a.stride);
     if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
@@ -1201,19 +1214,21 @@ fn _bhv_mood_history_grow(h: *BhvMoodHistory): i64 {
     return BHV_ERR_NONE;
 }
 
-# Rust's `h.record(snapshot)` (mood/history.rs:62): the oldest dropped while the length is at least the capacity, then
-# a copy of the snapshot at s (which may not lie in the history) appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with
-# the history unchanged.
+# Rust's `h.record(snapshot)` (mood/history.rs:62): the oldest dropped while the length is at least the capacity (1 for
+# a capacity of 0: `capacity.max(1)`), then a copy of the snapshot at s (which may not lie in the history) appended.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the history unchanged.
 fn bhv_mood_history_record(h: *BhvMoodHistory, s: *BhvMoodSnapshot): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record", 6);
     defer { _bhv_span_exit(sp); }
     #endif
     var a: *BhvArray = _bhv_mood_history_snapshots_at(h);
-    if (_bhv_usize_reached(a.len, h.capacity) == 0 && a.len == a.cap) {
+    var cap = h.capacity;
+    if (cap == 0) { cap = 1; }
+    if (_bhv_usize_reached(a.len, cap) == 0 && a.len == a.cap) {
         if (_bhv_mood_history_grow(h) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
     }
-    while (_bhv_usize_reached(a.len, h.capacity) == 1) {
+    while (_bhv_usize_reached(a.len, cap) == 1) {
         h.head = (h.head + 1) % a.cap;
         a.len = a.len - 1;
     }
@@ -1709,19 +1724,22 @@ fn bhv_emotional_memory_bank_clone(out: *BhvEmotionalMemoryBank, b: *BhvEmotiona
 # Rust's `b.record(tag, mood, intensity)` (mood/memory.rs:73): the intensity sanitized (NaN 0.0, else clamped to
 # [0, 1]). A memory whose tag is the `len` bytes at tag (read lossily) takes the mood and intensity; else, while the
 # bank holds its capacity, the weakest memory by `total_cmp` (the first of equals) is swap-removed, and the new memory
-# appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the bank unchanged.
+# appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the bank unchanged. The mood is copied first, so it may be a
+# memory's own (`m.mood`), which growing or evicting would move or overwrite.
 fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: *BhvMoodVector,
   intensity: f32): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record", 6);
     defer { _bhv_span_exit(sp); }
     #endif
+    var mv: BhvMoodVector;
+    _bhv_copy_words(&mv, mood, sizeof(BhvMoodVector));
     var x: f32 = _bhv_memory_sanitize(intensity);
     var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
     var at = _bhv_memory_bank_find(b, tag, len);
     if (at >= 0) {
         var ex: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, at);
-        _bhv_copy_words(_bhv_emotional_memory_mood_at(ex), mood, sizeof(BhvMoodVector));
+        _bhv_copy_words(_bhv_emotional_memory_mood_at(ex), &mv, sizeof(BhvMoodVector));
         ex.intensity = x;
         return BHV_ERR_NONE;
     }
@@ -1758,7 +1776,7 @@ fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: 
     var nm: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, a.len);
     nm.tag = q;
     nm.tag_len = load64(&nl);
-    _bhv_copy_words(_bhv_emotional_memory_mood_at(nm), mood, sizeof(BhvMoodVector));
+    _bhv_copy_words(_bhv_emotional_memory_mood_at(nm), &mv, sizeof(BhvMoodVector));
     nm.intensity = x;
     a.len = a.len + 1;
     return BHV_ERR_NONE;

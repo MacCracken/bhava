@@ -1472,6 +1472,27 @@ fn profile_markdown_edges(): i64 {
     return 0;
 }
 
+# ── The P(-1) audit (2026-12-13): a blend written over one of its inputs ──
+
+# blend(&a, &a, &b): a's old name and description are given back when the blend takes their place.
+fn profile_blend_over(): i64 {
+    test_group("traits: a blend written over one of its inputs");
+    _bhv_alloc_track(1);
+    var live = _bhv_alloc_live;
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    bhv_personality_profile_new(&a, "alice", 5);
+    bhv_personality_profile_set_description(&a, "desc", 4);
+    bhv_personality_profile_new(&b, "bob", 3);
+    assert_eq(bhv_personality_profile_blend(&a, &a, &b, f32_from(0.5)), BHV_ERR_NONE, "the blend over a");
+    assert_eq(_bhv_alloc_live - live, 2, "a's new name and b's, nothing of a's old texts");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    assert_eq(_bhv_alloc_live, live, "every block given back");
+    _bhv_alloc_track(0);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -1509,6 +1530,7 @@ fn main(): i64 {
     profile_cosine();
     profile_group_compatibility();
     profile_blend();
+    profile_blend_over();
     profile_mutate();
     profile_mutate_more();
     profile_serde();

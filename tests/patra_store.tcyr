@@ -335,6 +335,17 @@ fn the_snapshots(): i64 {
     e = bhv_patra_store_load_snapshots(&s, "s", 1, 10, &l);
     assert_eq(e * 100 + bhv_store_snapshots_len(&l) * 10 + l.skipped, 21, "a damaged snapshot left out, and said so");
     bhv_store_snapshots_drop(&l);
+    # The P(-1) audit (2026-12-13): a state a caller set past the enum writes no whole document, so nothing is saved.
+    var keep = sn.state;
+    sn.state = 99;
+    var err: BhvError;
+    e = bhv_patra_store_append_snapshot(&s, "odd", 3, &sn);
+    bhv_patra_store_error(&s, &err);
+    assert_eq(e * 100 + err.alen, 836, "a state past the enum is refused, and says why");
+    sn.state = keep;
+    e = bhv_patra_store_load_snapshots(&s, "odd", 3, 10, &l);
+    assert_eq(e * 10 + bhv_store_snapshots_len(&l), 0, "nothing saved");
+    bhv_store_snapshots_drop(&l);
     bhv_emotional_state_drop(&st);
     _ps_gone(&s);
     return 0;

@@ -9770,8 +9770,8 @@ fn bhv64_personality_profile_group_compatibility(a: *BhvPersonalityProfile, b: *
 
 # Rust's `a.blend(&b, t)` (traits/profile.rs:227): a new profile named `<a>+<b>` whose every kind is
 # `a + (b - a) * t` of the two normalized levels, snapped by `from_normalized`; t NaN is 0.0, else clamped to
-# [0.0, 1.0]. *out is written whole once a and b are read (it may be either; its texts are new blocks, never dropped
-# first). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
+# [0.0, 1.0]. *out is written whole once a and b are read: when it is a or b its old texts are given back then, else
+# they are not dropped first (its texts are new blocks). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched.
 fn bhv64_personality_profile_blend(out: *BhvPersonalityProfile, a: *BhvPersonalityProfile,
   b: *BhvPersonalityProfile, t: f64): i64 {
     #ifdef BHV_TRACING
@@ -9794,6 +9794,7 @@ fn bhv64_personality_profile_blend(out: *BhvPersonalityProfile, a: *BhvPersonali
     var nl[8];
     var q = _bhv_profile_joined_name(a, b, &nl);
     if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (out == a || out == b) { bhv_personality_profile_drop(out); }
     out.name = q;
     out.name_len = load64(&nl);
     out.description = 0;
@@ -11391,8 +11392,9 @@ fn _bhv64_emotional_state_find_cause(s: *Bhv64EmotionalState, id, len): i64 {
 # Rust's `s.add_active_cause(cause_id, emotions)` (mood/types.rs:453): the n emotions at es (members only; Rust's
 # type has no other) merged into the cause whose id is the `len` bytes at id read lossily, each one it lacks appended
 # in order; or, when there is none, a new cause holding them once each, in order of first appearance, after evicting
-# the oldest cause when MAX_ACTIVE_CAUSES (64) are held. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state
-# unchanged (nothing evicted).
+# the oldest cause when MAX_ACTIVE_CAUSES (64) are held. es may not lie in the state's causes (growing a cause's
+# emotions would move them under the read). BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the state unchanged (nothing
+# evicted).
 fn bhv64_emotional_state_add_active_cause(s: *Bhv64EmotionalState, id, len, es: *i64, n: i64): i64 {
     var a: *BhvArray = _bhv64_emotional_state_active_causes_at(s);
     var at = _bhv64_emotional_state_find_cause(s, id, len);
@@ -11445,24 +11447,34 @@ fn bhv64_emotional_state_add_active_cause(s: *Bhv64EmotionalState, id, len, es: 
 }
 
 # Rust's `s.resolve_cause(cause_id)` (mood/types.rs:481): every cause whose id is the `len` bytes at id read lossily
-# removed (`retain`, the rest in order) and given back. 1 when any was, else 0.
+# removed (`retain`, the rest in order) and given back. 1 when any was, else 0. The id may be a cause's own (`c.id`):
+# the causes removed are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv64_emotional_state_resolve_cause(s: *Bhv64EmotionalState, id, len): i64 {
     var a: *BhvArray = _bhv64_emotional_state_active_causes_at(s);
     var valid = _bhv_utf8_ok(id, len);
+    var t: BhvActiveCause;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var c: *BhvActiveCause = _bhv_active_cause_at(a.data, k);
-        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 1) {
-            _bhv_active_cause_drop(c);
-        } else {
-            if (w != k) { _bhv_copy_words(_bhv_active_cause_at(a.data, w), c, sizeof(BhvActiveCause)); }
+        if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 0) {
+            if (w != k) {
+                var q: *BhvActiveCause = _bhv_active_cause_at(a.data, w);
+                _bhv_copy_words(&t, q, sizeof(BhvActiveCause));
+                _bhv_copy_words(q, c, sizeof(BhvActiveCause));
+                _bhv_copy_words(c, &t, sizeof(BhvActiveCause));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var removed = 0;
     if (w < a.len) { removed = 1; }
+    k = w;
+    while (k < a.len) {
+        _bhv_active_cause_drop(_bhv_active_cause_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     return removed;
 }
@@ -11687,9 +11699,11 @@ fn bhv64_mood_history_snapshots(h: *Bhv64MoodHistory, out: *i64): i64 {
 # past the capacity. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the history unchanged.
 fn _bhv64_mood_history_grow(h: *Bhv64MoodHistory): i64 {
     var a: *BhvArray = _bhv64_mood_history_snapshots_at(h);
+    var cap = h.capacity;
+    if (cap == 0) { cap = 1; }
     var n = a.cap * 2;
     if (n < 8) { n = 8; }
-    if (_bhv_usize_reached(n, h.capacity) == 1) { n = h.capacity; }
+    if (_bhv_usize_reached(n, cap) == 1) { n = cap; }
     if (n > _BHV_ARR_MAX_BYTES / a.stride) { return BHV_ERR_OUT_OF_MEMORY; }
     var p = _bhv_alloc(n * a.stride);
     if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
@@ -11705,19 +11719,21 @@ fn _bhv64_mood_history_grow(h: *Bhv64MoodHistory): i64 {
     return BHV_ERR_NONE;
 }
 
-# Rust's `h.record(snapshot)` (mood/history.rs:62): the oldest dropped while the length is at least the capacity, then
-# a copy of the snapshot at s (which may not lie in the history) appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with
-# the history unchanged.
+# Rust's `h.record(snapshot)` (mood/history.rs:62): the oldest dropped while the length is at least the capacity (1 for
+# a capacity of 0: `capacity.max(1)`), then a copy of the snapshot at s (which may not lie in the history) appended.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the history unchanged.
 fn bhv64_mood_history_record(h: *Bhv64MoodHistory, s: *Bhv64MoodSnapshot): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record", 6);
     defer { _bhv_span_exit(sp); }
     #endif
     var a: *BhvArray = _bhv64_mood_history_snapshots_at(h);
-    if (_bhv_usize_reached(a.len, h.capacity) == 0 && a.len == a.cap) {
+    var cap = h.capacity;
+    if (cap == 0) { cap = 1; }
+    if (_bhv_usize_reached(a.len, cap) == 0 && a.len == a.cap) {
         if (_bhv64_mood_history_grow(h) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
     }
-    while (_bhv_usize_reached(a.len, h.capacity) == 1) {
+    while (_bhv_usize_reached(a.len, cap) == 1) {
         h.head = (h.head + 1) % a.cap;
         a.len = a.len - 1;
     }
@@ -12213,19 +12229,22 @@ fn bhv64_emotional_memory_bank_clone(out: *Bhv64EmotionalMemoryBank, b: *Bhv64Em
 # Rust's `b.record(tag, mood, intensity)` (mood/memory.rs:73): the intensity sanitized (NaN 0.0, else clamped to
 # [0, 1]). A memory whose tag is the `len` bytes at tag (read lossily) takes the mood and intensity; else, while the
 # bank holds its capacity, the weakest memory by `total_cmp` (the first of equals) is swap-removed, and the new memory
-# appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the bank unchanged.
+# appended. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the bank unchanged. The mood is copied first, so it may be a
+# memory's own (`m.mood`), which growing or evicting would move or overwrite.
 fn bhv64_emotional_memory_bank_record(b: *Bhv64EmotionalMemoryBank, tag, len, mood: *Bhv64MoodVector,
   intensity: f64): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record", 6);
     defer { _bhv_span_exit(sp); }
     #endif
+    var mv: Bhv64MoodVector;
+    _bhv_copy_words(&mv, mood, sizeof(Bhv64MoodVector));
     var x: f64 = _bhv64_memory_sanitize(intensity);
     var a: *BhvArray = _bhv64_emotional_memory_bank_memories_at(b);
     var at = _bhv64_memory_bank_find(b, tag, len);
     if (at >= 0) {
         var ex: *Bhv64EmotionalMemory = _bhv64_emotional_memory_at(a.data, at);
-        _bhv_copy_words(_bhv64_emotional_memory_mood_at(ex), mood, sizeof(Bhv64MoodVector));
+        _bhv_copy_words(_bhv64_emotional_memory_mood_at(ex), &mv, sizeof(Bhv64MoodVector));
         ex.intensity = x;
         return BHV_ERR_NONE;
     }
@@ -12262,7 +12281,7 @@ fn bhv64_emotional_memory_bank_record(b: *Bhv64EmotionalMemoryBank, tag, len, mo
     var nm: *Bhv64EmotionalMemory = _bhv64_emotional_memory_at(a.data, a.len);
     nm.tag = q;
     nm.tag_len = load64(&nl);
-    _bhv_copy_words(_bhv64_emotional_memory_mood_at(nm), mood, sizeof(Bhv64MoodVector));
+    _bhv_copy_words(_bhv64_emotional_memory_mood_at(nm), &mv, sizeof(Bhv64MoodVector));
     nm.intensity = x;
     a.len = a.len + 1;
     return BHV_ERR_NONE;
@@ -16758,6 +16777,7 @@ fn _bhv64_monitor_analyze(m: *Bhv64SentimentMonitor, from, to): i64 {
 # Rust's `m.feed(chunk)` (monitor.rs:91), the chunk the n bytes at p: each `.`, `!` or `?` in it ends a sentence,
 # which is analyzed with its mark unless it is blank. Only the new bytes are searched, so a call is linear in them.
 # Text left with no end past BHV_MONITOR_MAX_PENDING_BYTES is analyzed as one sentence, so the buffer stays bounded.
+# The bytes at p may not lie in the monitor's own pending text (growing it would move them under the copy).
 # Ok(the number of results added, the last of the monitor's); Err(BHV_ERR_OUT_OF_MEMORY) with the monitor unchanged.
 fn bhv64_sentiment_monitor_feed(m: *Bhv64SentimentMonitor, p, n): Result {
     #ifdef BHV_TRACING
@@ -18045,7 +18065,8 @@ fn bhv64_relationship_graph_record_interaction(g: *Bhv64RelationshipGraph, sourc
 }
 
 # Rust's `g.remove(source, target)` (relationship.rs:178): every relationship between the two taken out, the rest in
-# their order. 1 when there was one, else 0.
+# their order. 1 when there was one, else 0. The names may be a relationship's own (`r.source`, `r.target`): the
+# relationships taken out are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv64_relationship_graph_remove(g: *Bhv64RelationshipGraph, source, sn, target, tn): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("remove", 6);
@@ -18054,21 +18075,30 @@ fn bhv64_relationship_graph_remove(g: *Bhv64RelationshipGraph, source, sn, targe
     var a: *BhvArray = _bhv64_relationship_graph_relationships_at(g);
     var sv = _bhv_utf8_ok(source, sn);
     var tv = _bhv_utf8_ok(target, tn);
+    var t: Bhv64Relationship;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var r: *Bhv64Relationship = _bhv64_relationship_at(a.data, k);
         var hit = _bhv_own_match(source, sn, sv, r.source, r.source_len);
         if (hit == 1) { hit = _bhv_own_match(target, tn, tv, r.target, r.target_len); }
-        if (hit == 1) {
-            bhv64_relationship_drop(r);
-        } else {
-            if (w != k) { _bhv_copy_bytes(_bhv64_relationship_at(a.data, w), r, sizeof(Bhv64Relationship)); }
+        if (hit == 0) {
+            if (w != k) {
+                var q: *Bhv64Relationship = _bhv64_relationship_at(a.data, w);
+                _bhv_copy_bytes(&t, q, sizeof(Bhv64Relationship));
+                _bhv_copy_bytes(q, r, sizeof(Bhv64Relationship));
+                _bhv_copy_bytes(r, &t, sizeof(Bhv64Relationship));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var gone = a.len - w;
+    k = w;
+    while (k < a.len) {
+        bhv64_relationship_drop(_bhv64_relationship_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     if (gone > 0) { return 1; }
     return 0;
@@ -21020,7 +21050,8 @@ fn bhv64_proximity_system_clone(out: *Bhv64ProximitySystem, s: *Bhv64ProximitySy
 }
 
 # Rust's `s.add_rule(rule)` (proximity.rs:97): *r after the others. The system takes its tag and trigger over (Rust
-# moves it): *r is left with empty ones. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system and *r unchanged.
+# moves it): *r is left with empty ones; it may not lie in the system (growing the rules would move it under the write).
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system and *r unchanged.
 fn bhv64_proximity_system_add_rule(s: *Bhv64ProximitySystem, r: *Bhv64ProximityRule): i64 {
     var e = _bhv_arr_push(_bhv64_proximity_system_rules_at(s), r);
     if (e != BHV_ERR_NONE) { return e; }
@@ -21043,6 +21074,8 @@ fn bhv64_proximity_system_rule_count(s: *Bhv64ProximitySystem): i64 {
 # Rust's `s.evaluate(location_tag, distance)` (proximity.rs:113) into the hits at out as far as its cap entries go: each
 # rule of the place the n bytes at tag name whose intensity at that distance is f64's epsilon or more, in order, its
 # tag and trigger lent by the rule until the system's rules change. Returns how many there are (cap 0 only counts them).
+# A lent hit is read only: its trigger shares the rule's blocks, so `bhv64_mood_trigger_respond` or `_drop` on it would
+# leave the rule holding a freed block. To change or keep one, take `bhv64_proximity_hit_clone`'s copy (ADR 009 row 3).
 fn bhv64_proximity_system_evaluate(s: *Bhv64ProximitySystem, tag, n, distance: f64, out: *Bhv64ProximityHit, cap): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("evaluate", 8);
@@ -21096,7 +21129,8 @@ fn bhv64_proximity_system_evaluate_many(s: *Bhv64ProximitySystem, ps: *Bhv64Prox
 }
 
 # Rust's `s.remove_location(location_tag)` (proximity.rs:147): every rule of the place the n bytes at tag name taken out
-# and given back, the rest in their order. Returns how many there were.
+# and given back, the rest in their order. Returns how many there were. The tag may be a rule's own (`r.location_tag`):
+# the rules taken out are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv64_proximity_system_remove_location(s: *Bhv64ProximitySystem, tag, n): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("remove_location", 15);
@@ -21104,19 +21138,28 @@ fn bhv64_proximity_system_remove_location(s: *Bhv64ProximitySystem, tag, n): i64
     #endif
     var a: *BhvArray = _bhv64_proximity_system_rules_at(s);
     var valid = _bhv_utf8_ok(tag, n);
+    var t: Bhv64ProximityRule;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var r: *Bhv64ProximityRule = _bhv64_proximity_rule_at(a.data, k);
-        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 1) {
-            bhv64_proximity_rule_drop(r);
-        } else {
-            if (w != k) { _bhv_copy_bytes(_bhv64_proximity_rule_at(a.data, w), r, a.stride); }
+        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 0) {
+            if (w != k) {
+                var q: *Bhv64ProximityRule = _bhv64_proximity_rule_at(a.data, w);
+                _bhv_copy_bytes(&t, q, sizeof(Bhv64ProximityRule));
+                _bhv_copy_bytes(q, r, sizeof(Bhv64ProximityRule));
+                _bhv_copy_bytes(r, &t, sizeof(Bhv64ProximityRule));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var gone = a.len - w;
+    k = w;
+    while (k < a.len) {
+        bhv64_proximity_rule_drop(_bhv64_proximity_rule_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     return gone;
 }
@@ -24562,11 +24605,15 @@ fn _bhv64_pref_evict(s: *Bhv64PreferenceStore): i64 {
 # Rust's `s.record_outcome(tag, outcome, now)` (preference.rs:172): how a thing went, -1 to 1 (clamped), joins what is
 # learned about the len bytes at tag (read lossily); a new tag gets an entry, a full store first losing its weakest
 # one. An outcome that is not finite changes nothing. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the store unchanged.
+# The time is copied first, so it may be an entry's own (`e.last_exposure`), which evicting or growing would move.
 fn bhv64_preference_store_record_outcome(s: *Bhv64PreferenceStore, tag, len, outcome: f64, now: *BhvTime): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("record_outcome", 14);
     defer { _bhv_span_exit(sp); }
     #endif
+    var tn: BhvTime;
+    tn.secs = now.secs;
+    tn.nanos = now.nanos;
     if (_bhv64_is_finite(outcome) == 0) {
         #ifdef BHV_TRACING
         _bhv_event(SK_WARN, "bhava::preference", "ignoring non-finite preference outcome");
@@ -24577,20 +24624,20 @@ fn bhv64_preference_store_record_outcome(s: *Bhv64PreferenceStore, tag, len, out
     var b: *Bhv64PreferenceBias = _bhv64_preference_store_bias_at(s);
     var at = _bhv64_pref_find(s, tag, len);
     if (at >= 0) {
-        _bhv64_preference_update(_bhv64_pref_entry(s, at), x, b, now);
+        _bhv64_preference_update(_bhv64_pref_entry(s, at), x, b, &tn);
         return BHV_ERR_NONE;
     }
     var a: *BhvArray = _bhv64_preference_store_entries_at(s);
     var ne: Bhv64PreferenceEntry;
     var zero: f64 = 0.0;
-    if (bhv64_preference_entry_new(&ne, tag, len, zero, 0, now) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
+    if (bhv64_preference_entry_new(&ne, tag, len, zero, 0, &tn) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
     if (_bhv_usize_reached(a.len, s.capacity) == 1 && a.len > 0) {
         _bhv64_pref_evict(s);
     } elif (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
         bhv64_preference_entry_drop(&ne);
         return BHV_ERR_OUT_OF_MEMORY;
     }
-    _bhv64_preference_update(&ne, x, b, now);
+    _bhv64_preference_update(&ne, x, b, &tn);
     _bhv_copy_bytes(_bhv64_pref_entry(s, a.len), &ne, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;

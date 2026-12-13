@@ -276,10 +276,10 @@ The correctness record lives beside the library, never inside it:
 |---|---|---|
 | Cyrius stdlib | 6.7.18 | bayan (JSON), sakshi + log (tracing), freelist and atomic (owned data), chrono (the clock), result, string, fmt, io |
 | patra | 1.16.6 | the store (bundle `store`) |
-| jantu | 2.0.2 | creature behavior (bundle `instinct`) |
+| jantu | 2.1.0 | creature behavior (bundle `instinct`; its f64 tier for `instinct64`) |
 | bodh | 2.0.2 | psychology math (bundle `psychology`) |
 | sangha | 2.0.2 | sociology math (bundle `sociology`) |
-| sharira | 2.1.2 | body and biomechanics (bundle `physiology`) |
+| sharira | 2.1.2 | body and biomechanics (bundle `physiology`; its f64 tier for `physiology64`) |
 | jivanu | 2.0.3 | microbiology (bundle `microbiology`) |
 | tanmatra | 2.1.0 | atomic time and simulation clocks (bundle `atomic_time`) |
 | mastishk | 2.0.2 | neurotransmitter dynamics (bundle `neuroscience`) |

@@ -341,7 +341,8 @@ fn bhv64_relationship_graph_record_interaction(g: *Bhv64RelationshipGraph, sourc
 }
 
 # Rust's `g.remove(source, target)` (relationship.rs:178): every relationship between the two taken out, the rest in
-# their order. 1 when there was one, else 0.
+# their order. 1 when there was one, else 0. The names may be a relationship's own (`r.source`, `r.target`): the
+# relationships taken out are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv64_relationship_graph_remove(g: *Bhv64RelationshipGraph, source, sn, target, tn): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("remove", 6);
@@ -350,21 +351,30 @@ fn bhv64_relationship_graph_remove(g: *Bhv64RelationshipGraph, source, sn, targe
     var a: *BhvArray = _bhv64_relationship_graph_relationships_at(g);
     var sv = _bhv_utf8_ok(source, sn);
     var tv = _bhv_utf8_ok(target, tn);
+    var t: Bhv64Relationship;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var r: *Bhv64Relationship = _bhv64_relationship_at(a.data, k);
         var hit = _bhv_own_match(source, sn, sv, r.source, r.source_len);
         if (hit == 1) { hit = _bhv_own_match(target, tn, tv, r.target, r.target_len); }
-        if (hit == 1) {
-            bhv64_relationship_drop(r);
-        } else {
-            if (w != k) { _bhv_copy_bytes(_bhv64_relationship_at(a.data, w), r, sizeof(Bhv64Relationship)); }
+        if (hit == 0) {
+            if (w != k) {
+                var q: *Bhv64Relationship = _bhv64_relationship_at(a.data, w);
+                _bhv_copy_bytes(&t, q, sizeof(Bhv64Relationship));
+                _bhv_copy_bytes(q, r, sizeof(Bhv64Relationship));
+                _bhv_copy_bytes(r, &t, sizeof(Bhv64Relationship));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var gone = a.len - w;
+    k = w;
+    while (k < a.len) {
+        bhv64_relationship_drop(_bhv64_relationship_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     if (gone > 0) { return 1; }
     return 0;

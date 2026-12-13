@@ -2328,6 +2328,79 @@ fn tendency_owned(): i64 {
     return 0;
 }
 
+# ── The P(-1) audit (2026-12-13): inputs that lie in what the call changes ──
+
+# A cause resolved by its own id (a document may hold two of one id), a memory recorded with a memory's own mood while
+# the bank evicts or grows, and a history whose capacity field is 0. Under poison mode a freed or moved input reads as
+# fill.
+fn audit_aliases(): i64 {
+    test_group("mood: inputs that lie in what the call changes");
+    fl_poison_enable();
+    var zv = "{\"joy\":0.0,\"arousal\":0.0,\"dominance\":0.0,\"trust\":0.0,\"interest\":0.0,\"frustration\":0.0}";
+    var sb = _md_sb();
+    _bhv_sb_cstr(sb, "{\"mood\":");
+    _bhv_sb_cstr(sb, zv);
+    _bhv_sb_cstr(sb, ",\"baseline\":");
+    _bhv_sb_cstr(sb, zv);
+    _bhv_sb_cstr(sb, ",\"decay_half_life_secs\":300.0,\"last_updated\":\"2026-01-01T00:00:00Z\",\"active_causes\":[");
+    _bhv_sb_cstr(sb, "{\"id\":\"grief\",\"emotions\":[\"Joy\"]},{\"id\":\"work\",\"emotions\":[\"Trust\"]},");
+    _bhv_sb_cstr(sb, "{\"id\":\"grief\",\"emotions\":[\"Trust\"]}]}");
+    var st: BhvEmotionalState;
+    var t, v = bhv_emotional_state_from_json(load64(sb), bhv_sb_len(sb), &st);
+    assert_eq(is_ok(t) + bhv_emotional_state_cause_count(&st), 4, "a state with a doubled cause reads, all three");
+    var c0: *BhvActiveCause = bhv_emotional_state_cause(&st, 0);
+    assert_eq(bhv_emotional_state_resolve_cause(&st, c0.id, c0.id_len), 1, "the cause named by its own id resolves");
+    assert_eq(bhv_emotional_state_cause_count(&st), 1, "both griefs gone, work kept");
+    bhv_emotional_state_drop(&st);
+
+    var b: BhvEmotionalMemoryBank;
+    bhv_emotional_memory_bank_new(&b, 2);
+    var ma: BhvMoodVector;
+    var mb: BhvMoodVector;
+    bhv_mood_vector_neutral(&ma);
+    bhv_mood_vector_neutral(&mb);
+    ma.joy = f32_from(0.5);
+    mb.joy = f32_from(-0.25);
+    bhv_emotional_memory_bank_record(&b, "a", 1, &ma, f32_from(0.1));
+    bhv_emotional_memory_bank_record(&b, "b", 1, &mb, f32_from(0.9));
+    var m0: *BhvEmotionalMemory = _bhv_memory_bank_at(&b, 0);
+    bhv_emotional_memory_bank_record(&b, "c", 1, _bhv_emotional_memory_mood_at(m0), f32_from(0.5));
+    var out: BhvMoodVector;
+    bhv_emotional_memory_bank_recall(&b, "c", 1, &out);
+    var j: f32 = out.joy;
+    assert_eq(_bhv_total_key(j) == _bhv_total_key(f32_from(0.25)), 1, "evicting a, c takes a's mood (0.5 at 0.5)");
+    bhv_emotional_memory_bank_drop(&b);
+
+    bhv_emotional_memory_bank_new(&b, 100);
+    ma.joy = f32_from(0.75);
+    bhv_emotional_memory_bank_record(&b, "a", 1, &ma, f32_from(1.0));
+    var tags = "bcdefghijklmnopqrstuvwxyzBCDEFGHIJKLMNOP";
+    var bad = 0;
+    var k = 0;
+    while (k < 40) {
+        m0 = _bhv_memory_bank_at(&b, 0);
+        bhv_emotional_memory_bank_record(&b, tags + k, 1, _bhv_emotional_memory_mood_at(m0), f32_from(1.0));
+        bhv_emotional_memory_bank_recall(&b, tags + k, 1, &out);
+        j = out.joy;
+        if (_bhv_total_key(j) != _bhv_total_key(f32_from(0.75))) { bad = bad + 1; }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "growing, each new memory takes the first memory's mood");
+    bhv_emotional_memory_bank_drop(&b);
+
+    var h: BhvMoodHistory;
+    bhv_mood_history_new(&h, 4);
+    h.capacity = 0;
+    bhv_emotional_state_new(&st);
+    _md_rec(&h, &st);
+    _md_rec(&h, &st);
+    assert_eq(bhv_mood_history_len(&h), 1, "a capacity of 0 keeps one, as Rust's capacity.max(1)");
+    bhv_mood_history_drop(&h);
+    bhv_emotional_state_drop(&st);
+    fl_poison_disable();
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -2371,6 +2444,7 @@ fn main(): i64 {
     prompts();
     tendencies();
     tendency_owned();
+    audit_aliases();
     return assert_summary();
 }
 

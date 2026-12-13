@@ -285,7 +285,8 @@ fn bhv_proximity_system_clone(out: *BhvProximitySystem, s: *BhvProximitySystem):
 }
 
 # Rust's `s.add_rule(rule)` (proximity.rs:97): *r after the others. The system takes its tag and trigger over (Rust
-# moves it): *r is left with empty ones. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system and *r unchanged.
+# moves it): *r is left with empty ones; it may not lie in the system (growing the rules would move it under the write).
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with the system and *r unchanged.
 fn bhv_proximity_system_add_rule(s: *BhvProximitySystem, r: *BhvProximityRule): i64 {
     var e = _bhv_arr_push(_bhv_proximity_system_rules_at(s), r);
     if (e != BHV_ERR_NONE) { return e; }
@@ -308,6 +309,8 @@ fn bhv_proximity_system_rule_count(s: *BhvProximitySystem): i64 {
 # Rust's `s.evaluate(location_tag, distance)` (proximity.rs:113) into the hits at out as far as its cap entries go: each
 # rule of the place the n bytes at tag name whose intensity at that distance is f32's epsilon or more, in order, its
 # tag and trigger lent by the rule until the system's rules change. Returns how many there are (cap 0 only counts them).
+# A lent hit is read only: its trigger shares the rule's blocks, so `bhv_mood_trigger_respond` or `_drop` on it would
+# leave the rule holding a freed block. To change or keep one, take `bhv_proximity_hit_clone`'s copy (ADR 009 row 3).
 fn bhv_proximity_system_evaluate(s: *BhvProximitySystem, tag, n, distance: f32, out: *BhvProximityHit, cap): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("evaluate", 8);
@@ -361,7 +364,8 @@ fn bhv_proximity_system_evaluate_many(s: *BhvProximitySystem, ps: *BhvProximityP
 }
 
 # Rust's `s.remove_location(location_tag)` (proximity.rs:147): every rule of the place the n bytes at tag name taken out
-# and given back, the rest in their order. Returns how many there were.
+# and given back, the rest in their order. Returns how many there were. The tag may be a rule's own (`r.location_tag`):
+# the rules taken out are swapped behind the rest and given back only once the scan has compared every one.
 fn bhv_proximity_system_remove_location(s: *BhvProximitySystem, tag, n): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("remove_location", 15);
@@ -369,19 +373,28 @@ fn bhv_proximity_system_remove_location(s: *BhvProximitySystem, tag, n): i64 {
     #endif
     var a: *BhvArray = _bhv_proximity_system_rules_at(s);
     var valid = _bhv_utf8_ok(tag, n);
+    var t: BhvProximityRule;
     var w = 0;
     var k = 0;
     while (k < a.len) {
         var r: *BhvProximityRule = _bhv_proximity_rule_at(a.data, k);
-        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 1) {
-            bhv_proximity_rule_drop(r);
-        } else {
-            if (w != k) { _bhv_copy_bytes(_bhv_proximity_rule_at(a.data, w), r, a.stride); }
+        if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 0) {
+            if (w != k) {
+                var q: *BhvProximityRule = _bhv_proximity_rule_at(a.data, w);
+                _bhv_copy_bytes(&t, q, sizeof(BhvProximityRule));
+                _bhv_copy_bytes(q, r, sizeof(BhvProximityRule));
+                _bhv_copy_bytes(r, &t, sizeof(BhvProximityRule));
+            }
             w = w + 1;
         }
         k = k + 1;
     }
     var gone = a.len - w;
+    k = w;
+    while (k < a.len) {
+        bhv_proximity_rule_drop(_bhv_proximity_rule_at(a.data, k));
+        k = k + 1;
+    }
     a.len = w;
     return gone;
 }

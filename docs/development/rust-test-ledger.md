@@ -1225,7 +1225,7 @@
 | `src/storage.rs` | `test_append_and_load_snapshots` | M9 | ported: `tests/patra_store.tcyr:279` |
 | `src/storage.rs` | `test_load_snapshots_with_limit` | M9 | ported: `tests/patra_store.tcyr:279` |
 | `src/storage.rs` | `test_append_snapshot_seq_per_id` | M9 | ported: `tests/patra_store.tcyr:279` |
-| `src/storage.rs` | `test_append_snapshot_concurrent_connections` | M9 | ported: `tests/patra_store.tcyr:368` |
+| `src/storage.rs` | `test_append_snapshot_concurrent_connections` | M9 | ported: `tests/patra_store.tcyr:379` |
 | `src/storage.rs` | `test_busy_timeout_set` | M9 | not carried: ADR 009 row 22 (SQLite's busy timeout; ADR 013) |
 | `src/storage.rs` | `test_load_snapshots_huge_limit` | M9 | ported: `tests/patra_store.tcyr:280` |
 | `src/storage.rs` | `test_corrupt_rows_return_none` | M9 | ported: `tests/patra_store.tcyr:280` |

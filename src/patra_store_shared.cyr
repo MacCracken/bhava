@@ -27,6 +27,10 @@ const _BHV_PATRA_NO_CODE = 0 - 1;
 # No code of patra's: a block of bhava's own could not be had.
 const _BHV_PATRA_NO_MEMORY = 0 - 2;
 
+# No code of patra's: the value holds a field that is no variant of its enum (a caller set it; Rust's type cannot), so
+# its document could not be written whole, and nothing was saved.
+const _BHV_PATRA_NO_DOCUMENT = 0 - 3;
+
 # The tables' names, NUL-separated.
 #must_use
 fn _bhv_ps_names(): i64 {
@@ -44,6 +48,7 @@ fn bhv_patra_error_str(code): i64 {
         PATRA_ERR_EXISTS => { return "the table already exists"; }
         PATRA_ERR_NOTFOUND => { return "a table is missing"; }
         PATRA_ERR_PAGE => { return "a page of the database is damaged"; }
+        _BHV_PATRA_NO_DOCUMENT => { return "a field holds no variant of its enum"; }
         _ => { return "patra refused a statement"; }
     }
     return 0;
