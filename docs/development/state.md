@@ -83,7 +83,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | 3.1.x, P6's library half, bite 2: P6-06 to P6-09 and P6-10.01 (rhythm, circadian, energy, stress, flow) | done 2026-12-13 (ef8580c) |
 | 3.1.x, P6's library half, bite 3: P6-10.02 and .03, P6-11, P6-12; all 163 cases on the library | done 2026-12-13 (e4045dd) |
 | 3.1.1: the docs give P6's figures as the library's; `VERSION` 3.1.1 | done 2026-12-13 (b153ee2, tag 3.1.1) |
-| P(-1) audit, bite 1: four read-only reviews; the memory-safety fixes and their regression tests; `state.md`'s stale sections | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 1: four read-only reviews; the memory-safety fixes and their regression tests; `state.md`'s stale sections | done 2026-12-13 (030e2aa) |
+| P(-1) audit, bite 2: the JSON arena's ceiling; three invariant tests; the threat model's JSON, value and collection rows | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1057,7 +1058,18 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 1 (2026-12-13, uncommitted at this writing).** Four read-only reviewers: input surfaces, owned
+**P(-1) audit, bite 2 (2026-12-13, uncommitted at this writing).** The JSON reader's freelist arena now stops at
+its stated ceiling: after a try at 96 times the text it took 192 times, and now takes 128 times plus 64 KiB
+(`_bhv_json_arena_next`, tests/json.tcyr). Three tests pin invariants that golden rows do not hold, each checked
+against a mutant: `compose_system_prompt`'s all-Balanced test against 2.1.0's empty-disposition test (tests/ai.tcyr,
+every trait at every level), intuition's sources in SignalSource::ALL's order (tests/intuition.tcyr), actr's inline
+spreading against a stored self-link (tests/actr.tcyr). The threat model's rows say what is enforced: the JSON
+reader's memory bound, the readers that clamp or cap only where 2.1.0's do (the mood vector, the memory bank, the
+history, the preference, activation and belief stores), and causes and strategies read whole. **Open:** the
+performance findings (A/B on a quiet host) and the f64 bench column; for the maintainer, a document size limit
+(store loads, the import), a trim for the scratch pool, `from_ocean`'s `round` rewrite.
+
+**P(-1) audit, bite 1 (2026-12-13, 030e2aa).** Four read-only reviewers: input surfaces, owned
 data, performance, module logic against 2.1.0 (no deviation found). Fixed, each with a regression test that fails on
 3.1.1: three removals by a record's own name (use after free), the memory bank's mood and preference's time read
 after the container changed, `blend` over its input (leak), a history of capacity 0 (SIGFPE), and the store saving a

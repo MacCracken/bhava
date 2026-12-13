@@ -24,8 +24,8 @@
 #    and refuses a raw control byte in a string, as serde_json does anywhere (ADR 011 Decision 5; probe P4).
 # 2. **The document** (`_bhv_json_open` / `_bhv_json_close`): bayan parses the rewritten text into an arena, first one
 #    inside the document's own storage (the caller's stack), then, for a larger tree, a freelist block that starts at
-#    24 times the text and doubles up to 128 times. The arena and the rewritten text are released at close: a read
-#    keeps nothing past its call, and the global heap is never touched (tests/json.tcyr).
+#    24 times the text and doubles, never past 128 times (plus 64 KiB). The arena and the rewritten text are released
+#    at close: a read keeps nothing past its call, and the global heap is never touched (tests/json.tcyr).
 # 3. **The readers** take values from the tree by serde's rules for each Rust type; each returns 1, or 0 where serde
 #    would refuse the value, and a codec turns a 0 into Err(BHV_ERR_DESERIALIZE):
 #    - an f32 (f64): any JSON number, as the binary32 (binary64) nearest its decimal text (ADR 009 row 31). A number
@@ -527,9 +527,10 @@ const _BHV_JSON_INLINE = 4096;
 # which the i32 reader reads (_bhv_jr_i32), then the inline arena (+128).
 const _BHV_JSON_DOC = 4224;
 
-# A freelist arena starts at this many bytes per byte of rewritten text, plus _BHV_JSON_ARENA_PAD, and doubles up to
-# _BHV_JSON_ARENA_LIMIT per byte (plus 64 KiB): a tree is at most 88 times its text (pramana measured: an empty
-# container costs 176 bytes for its 2), so the doubling stops by 128 times.
+# A freelist arena starts at this many bytes per byte of rewritten text, plus _BHV_JSON_ARENA_PAD, and doubles, the
+# last try clamped to _BHV_JSON_ARENA_LIMIT per byte (plus 64 KiB; _bhv_json_arena_next): a tree is at most 88 times
+# its text (pramana measured: an empty container costs 176 bytes for its 2), so the third try, at 96 times, holds any
+# tree, and the ceiling bounds the measurement's error.
 const _BHV_JSON_ARENA_FACTOR = 24;
 const _BHV_JSON_ARENA_PAD = 4096;
 const _BHV_JSON_ARENA_LIMIT = 128;
@@ -586,6 +587,16 @@ fn _bhv_bump_on(a, st, buf, cap): i64 {
     store64(a + 24, &_bhv_bump_reset);
     store64(a + 32, st);
     return a;
+}
+
+# The freelist arena's next size after a try of cap bytes ran out, under a ceiling of limit bytes: twice cap, clamped
+# to limit, or 0 once cap has reached it.
+#must_use
+#pure
+fn _bhv_json_arena_next(cap, limit): i64 {
+    if (cap >= limit) { return 0; }
+    if (cap > limit - cap) { return limit; }
+    return 2 * cap;
 }
 
 # Parses doc's rewritten text into a tree in the arena [buf, buf + cap): 1 with the root stored, 0 when bayan refused
@@ -660,8 +671,8 @@ fn _bhv_json_open(doc, text, n): i64 {
         _bhv_free(ab);
         store64(doc + 8, 0);
         if (r == 0) { return BHV_ERR_DESERIALIZE; }
-        if (cap >= limit) { return BHV_ERR_OUT_OF_MEMORY; }
-        cap = 2 * cap;
+        cap = _bhv_json_arena_next(cap, limit);
+        if (cap == 0) { return BHV_ERR_OUT_OF_MEMORY; }
     }
     return BHV_ERR_OUT_OF_MEMORY;
 }

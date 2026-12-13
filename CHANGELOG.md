@@ -2,8 +2,8 @@
 
 ## [Unreleased]
 
-The P(-1) audit, bite 1: four read-only reviews (input surfaces, owned data, performance, module logic against
-2.1.0), each finding checked against the code before any fix. The logic review found no deviation from 2.1.0.
+The P(-1) audit: four read-only reviews (input surfaces, owned data, performance, module logic against 2.1.0), each
+finding checked against the code before any fix. The logic review found no deviation from 2.1.0.
 
 ### Fixed
 - **relationship, mood, proximity: a removal named by a record's own text** — `bhv_relationship_graph_remove`,
@@ -24,6 +24,9 @@ The P(-1) audit, bite 1: four read-only reviews (input surfaces, owned data, per
   its enum"), unsaved.
 - Each fix has a regression test that fails on 3.1.1's code (relationship, mood, proximity, preference, traits and
   patra_store suites, both tiers).
+- **json: the arena's ceiling** — a document whose tree outgrew a try at 96 times its text got a try at 192 times,
+  past the stated ceiling of 128 times plus 64 KiB; the last try is now clamped to it (`_bhv_json_arena_next`). No
+  tree measured needs more than 88 times, so no read changes.
 
 ### Changed
 - Documented contracts Rust's borrow rules enforce: a hit `bhv_proximity_system_evaluate` lends is read only (ADR 009
@@ -31,6 +34,12 @@ The P(-1) audit, bite 1: four read-only reviews (input surfaces, owned data, per
   `bhv_sentiment_monitor_feed`'s bytes may not lie in what the call grows.
 - `state.md`'s Source, Tests, Dependencies and Consumers sections describe 3.1.1, not M0; the architecture overview
   names jantu 2.1.0.
+- The threat model says what is enforced: a JSON read's memory (the rewritten text and an arena of up to 128 times
+  it, released at return; no size bound below 2^29 − 1 bytes), values and caps held on read only where 2.1.0's
+  readers sanitize (mood vector, memory bank, history, preference, activation and belief stores), and a document's
+  relationship values, causes and strategies read as written, as in 2.1.0.
+- Tests pin three invariants that golden rows do not hold: `compose_system_prompt`'s all-Balanced test, intuition's
+  source order, actr's inline spreading (ai, intuition and actr suites, both tiers).
 
 ## [3.1.1] — 2026-12-13
 

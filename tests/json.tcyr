@@ -120,6 +120,38 @@ fn json_i32(): i64 {
     return 0;
 }
 
+# The freelist arena's sizes for a rewritten text of m bytes: each try at most the ceiling, the last try the ceiling
+# itself, and no more than six tries.
+fn _js_arena_tries(m): i64 {
+    var cap = _BHV_JSON_ARENA_FACTOR * m + _BHV_JSON_ARENA_PAD;
+    var limit = _BHV_JSON_ARENA_LIMIT * m + 65536;
+    var tries = 0;
+    var last = 0;
+    while (cap != 0 && tries < 64) {
+        if (cap > limit) { return 0 - 1; }
+        last = cap;
+        tries = tries + 1;
+        cap = _bhv_json_arena_next(cap, limit);
+    }
+    if (last != limit || tries > 6) { return 0 - 1; }
+    return tries;
+}
+
+# The arena's doubling stops at its ceiling: a try past 96 times the text is clamped to 128 times (plus 64 KiB), where
+# it was 192 times, and the doubling never overflows.
+fn json_arena_ceiling(): i64 {
+    test_group("json: the arena's ceiling");
+    assert_eq(_js_arena_tries(0), 5, "an empty text: 4 KiB to 64 KiB");
+    assert_eq(_js_arena_tries(1000), 4, "1,000 bytes: the fourth try clamped to the ceiling");
+    assert_eq(_js_arena_tries(1000000), 4, "1,000,000 bytes: 24, 48, 96, then 128 times");
+    assert_eq(_js_arena_tries(1073741823), 4, "the largest rewritten text, 2^30 - 1 bytes");
+    assert_eq(_bhv_json_arena_next(96016384, 128065536), 128065536, "96 times, then the ceiling, not 192 times");
+    assert_eq(_bhv_json_arena_next(128065536, 128065536), 0, "at the ceiling: no further try");
+    assert_eq(_bhv_json_arena_next(2305843009213693952, 4611686018427387903), 4611686018427387903,
+      "2^61 under 2^62 - 1: the ceiling, without overflow");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -127,6 +159,7 @@ fn main(): i64 {
     json_big_document();
     json_out_of_memory();
     json_i32();
+    json_arena_ceiling();
     return assert_summary();
 }
 

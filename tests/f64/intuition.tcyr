@@ -679,6 +679,38 @@ fn failures(): i64 {
     return 0;
 }
 
+# Cyrius (P(-1) audit): the sources come out in SignalSource::ALL's order. 2.1.0 lists them as first seen
+# (intuition.rs:427–437) and reads the six inputs in ALL's order (intuition.rs:351–421); the port keeps a set and lists
+# it ascending, which agrees only while that holds. A tag every input names, the inputs filled from the last to the
+# first, lists all six, from MemoryActivation to AestheticSensitivity.
+fn sources_in_order(): i64 {
+    test_group("intuition: the sources in SignalSource::ALL's order");
+    var p: Bhv64IntuitionProfile;
+    var one: f64 = 1.0;
+    var half: f64 = 0.5;
+    var hot: f64 = 3.0;
+    var out: Bhv64IntuitiveSignal[1];
+    _in_new();
+    _in_profile(&p, one, one, one);
+    bhv64_aesthetic_signals_push(_in_e(), "z", 1, half);
+    bhv64_perception_signals_push(_in_p(), "z", 1, half);
+    bhv64_affective_signals_push(_in_f(), "z", 1, half);
+    bhv64_micro_expression_signals_push(_in_m(), "z", 1, half, BHV_EMOTION_JOY);
+    _in_salient("z", one, half);
+    bhv64_activation_signals_push(_in_a(), "z", 1, hot);
+    assert_eq(_in_run(&p, &out, 1), 1, "one tag");
+    var g: *Bhv64IntuitiveSignal = _bhv64_intuitive_signal_at(&out, 0);
+    var order = 0;
+    var k = 0;
+    while (k < 6) {
+        order = order * 10 + bhv64_intuitive_signal_source(g, k);
+        k = k + 1;
+    }
+    assert_eq(g.source_count * 1000000 + order, 6012345, "all six, in ALL's order");
+    _in_drop();
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -688,6 +720,7 @@ fn main(): i64 {
     synthesis();
     robust();
     ties();
+    sources_in_order();
     many();
     shadows();
     overrides();

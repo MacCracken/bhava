@@ -225,6 +225,38 @@ fn prompts(): i64 {
     return 0;
 }
 
+# Cyrius (P(-1) audit): compose_system_prompt adds the personality's newline unless every trait is Balanced, where
+# 2.1.0 tests whether `profile.compose_prompt()` is empty (ai.rs:76). The two agree because only a Balanced trait has
+# no behavior (traits/descriptions.rs:104). A profile with one trait at each level: the disposition is empty exactly
+# when that trait is Balanced, and the prompt is the identity, then a newline and the disposition when there is one.
+fn prompts_all_balanced(): i64 {
+    test_group("ai: compose_system_prompt's all-Balanced test");
+    var c: BhvIdentityContent;
+    _ai_identity(&c);
+    var id = bhv_compose_identity_prompt(_ai_sb(), &c);
+    var p: BhvPersonalityProfile;
+    var bad = 0;
+    var k = 0;
+    while (k < BHV_TRAITS_KIND_TRAIT_KIND_COUNT) {
+        var l = 0;
+        while (l < BHV_TRAIT_LEVEL_COUNT) {
+            bhv_personality_profile_new(&p, "T", 1);
+            bhv_personality_profile_set_trait(&p, k, l);
+            var d = bhv_personality_profile_compose_prompt(_ai_sb(), &p);
+            var n = bhv64_compose_system_prompt(_ai_sb(), &p, &c, 0, 0, 0);
+            var want = id;
+            if (d > 0) { want = id + 1 + d; }
+            if ((d == 0) != (l == BHV_TRAIT_LEVEL_BALANCED) || n != want) { bad = bad + 1; }
+            bhv_personality_profile_drop(&p);
+            l = l + 1;
+        }
+        k = k + 1;
+    }
+    assert_eq(bad, 0, "every trait at every level: empty only when Balanced, the newline only before a disposition");
+    bhv_identity_content_drop(&c);
+    return 0;
+}
+
 # The joy that feedback of the C string t leaves in a new state at the scale.
 fn _ai_joy(t, scale: f64): f64 {
     var s: Bhv64EmotionalState;
@@ -433,6 +465,7 @@ fn main(): i64 {
     _bhv_scratch_give(pool, slot);
     configs();
     prompts();
+    prompts_all_balanced();
     feedback();
     metadata();
     wall_clock();

@@ -518,6 +518,44 @@ fn failures(): i64 {
     return 0;
 }
 
+# Cyrius (P(-1) audit): spread_activation lends inline, where 2.1.0 gathers every link's boost before it lends any
+# (actr.rs:262–286). The two agree because each boost reads only the source's activation, taken once before anything
+# is lent. A stored self-link, which 2.1.0's reader keeps, comes first here, and the target is linked twice. The target
+# gains two boosts of the source's activation from before the source lent itself anything, added in link order.
+fn spreading_inline(): i64 {
+    test_group("actr: spread_activation lends inline");
+    var sb = bhv_sb_on(&_ar_hdr2, &_ar_buf2, 4096);
+    _bhv_sb_cstr(sb, "{\"entries\":[{\"tag\":\"s\",\"count\":5,\"first_seen\":0.0,\"last_seen\":10.0,");
+    _bhv_sb_cstr(sb, "\"hebbian_boost\":0.0},{\"tag\":\"t\",\"count\":1,\"first_seen\":0.0,\"last_seen\":10.0,");
+    _bhv_sb_cstr(sb, "\"hebbian_boost\":0.25}],\"links\":[{\"tag_a\":\"s\",\"tag_b\":\"s\",\"strength\":1.0},");
+    _bhv_sb_cstr(sb, "{\"tag_a\":\"s\",\"tag_b\":\"t\",\"strength\":0.5},{\"tag_a\":\"t\",\"tag_b\":\"s\",");
+    _bhv_sb_cstr(sb, "\"strength\":0.75}],\"capacity\":10,\"decay\":0.5,\"recency_half_life\":300.0}");
+    var s: BhvActivationStore;
+    var t, v = bhv_activation_store_from_json(&_ar_buf2, bhv_sb_len(sb), &s);
+    assert_eq(is_ok(t) == 1 && bhv_activation_store_link_count(&s) == 3, 1, "read, the self-link kept");
+    var now: f64 = 12.0;
+    var lent: f64 = _ar_at(&s, "s", now);
+    assert_eq(lent > 0.0, 1, "the source's activation is above 0");
+    bhv_activation_store_spread_activation(&s, "s", 1, now);
+    var self_w: f64 = 1.0;
+    var ab: f64 = 0.5;
+    var ba: f64 = 0.75;
+    var zero: f64 = 0.0;
+    var own: f64 = zero + lent * self_w * 0.1;
+    var gain: f64 = 0.25;
+    gain = gain + lent * ab * 0.1;
+    gain = gain + lent * ba * 0.1;
+    var es: *BhvActivationEntry = _bhv_actr_entry(&s, 0);
+    var et: *BhvActivationEntry = _bhv_actr_entry(&s, 1);
+    var hs: f64 = es.hebbian_boost;
+    var ht: f64 = et.hebbian_boost;
+    assert_eq(_bhv64_total_key(hs) == _bhv64_total_key(own), 1, "the source lent itself a tenth of its activation");
+    assert_eq(_bhv64_total_key(ht) == _bhv64_total_key(gain), 1,
+      "the target: both boosts of the activation from before, in link order");
+    bhv_activation_store_drop(&s);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -525,6 +563,7 @@ fn main(): i64 {
     rehearsing();
     links();
     spreading();
+    spreading_inline();
     stored();
     bounds();
     failures();
