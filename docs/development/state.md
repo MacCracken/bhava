@@ -5,8 +5,8 @@
 
 ## Version
 
-**3.1.1** in `VERSION` (tagged at `b153ee2`, released 2026-12-13): probe P6 on the library. The deep P(-1) audit
-is under way (started 2026-12-13). **3.1.0** (M12,
+**3.1.2** in `VERSION` (2026-12-13, to be tagged): the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
+2026-12-13) is probe P6 on the library. **3.1.0** (M12,
 2026-12-12; tagged at `d493892`, released 2026-12-13) is the Cyrius port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
 
@@ -90,7 +90,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13 (578a368) |
 | P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13 (d4169b0; full gate passed, 2,390 s) |
 | P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13 (b329143) |
-| P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13 (07b0202) |
+| 3.1.2: the audit's release; `VERSION` 3.1.2 | done 2026-12-13, uncommitted at this writing; the full gate passed (2,096 s) |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -639,17 +640,18 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 - **Rust spec:** 33,903 lines in `rust-old/src/`, of which 11,237 are library code; frozen and read as text, with what
   the tooling reads recorded in `scripts/oracle/spec_facts.txt` (D17).
-- **Cyrius port (3.1.1):** 89 files and 35,071 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
+- **Cyrius port (3.1.2):** 89 files and 35,253 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
   generated `_data.cyr` files, the shared math, text, time, JSON and owned-data layers, and the vendored primitives
-  and printer), and the f64 tier's 42 generated twins in `src/f64/` (20,522 lines). Surface parity carries 1,398 items
+  and printer), and the f64 tier's 42 generated twins in `src/f64/` (20,661 lines). Surface parity carries 1,398 items
   of 58 modules (24 not carried, ADR 009).
 
 ## Tests
 
-At 3.1.1 (the gate on b153ee2, 2026-12-13): 338,582 f32 golden rows and 165,427 f64 rows, every one at 0 ulp on x86_64
-ELF, PE and aarch64; 54 suites and their 44 f64 twins (98 corpus runs, every function executed: 1,982 of 1,982); the
-Rust test ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench files and 36 f64 twins, every criterion bench with
-an f32 figure in `docs/benchmarks-rust-v-cyrius.md` and no f64 figure recorded yet; 13 probes on three targets.
+At 3.1.2 (the release gate on 07b0202 and the release's files, 2026-12-13, 2,096 s): 338,582 f32 golden rows and
+165,427 f64 rows, every one at 0 ulp on x86_64 ELF, PE and aarch64; 54 suites and their 44 f64 twins (98 corpus runs,
+every function executed: 1,982 of 1,982); the Rust test ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench
+files and 36 f64 twins, every criterion bench with a figure in both tiers' columns of
+`docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets, 49 checks.
 
 ## Dependencies
 
@@ -1064,7 +1066,14 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, post-review benchmarks (2026-12-13, uncommitted at this writing).** The bench record's Cyrius figures,
+**3.1.2 is prepared (2026-12-13, uncommitted at this writing): the P(-1) audit's release.** `VERSION` 3.1.2, the
+CHANGELOG's `[3.1.2]`, the roadmap's 3.1.2 section (and its 3.0.x line on the audit), the plan's tracking row, README
+and the migration guide's `tag`, the bundles' version lines. No library change since 07b0202. The full gate passed on
+the release's tree (07b0202 and these files, 2,096 s, every step exiting 0). **For the maintainer:** the commit and the
+tag 3.1.2, and the zugot recipe, outside this repository. **Next:** P(-1) step 5,
+external research; the maintainer's three decisions.
+
+**P(-1) audit, post-review benchmarks (2026-12-13, 07b0202).** The bench record's Cyrius figures,
 both tiers, re-recorded at b329143: the minimum of three runs pinned to CPU 10 at load 1.6–2.1, every bench in each
 round; 181 rows changed, the f64 column filled (archetype and presets, shared, marked so; the two benches 2.1.0 has
 and the port does not carry, ADR 009 row 29, marked in both columns), patra_store's disk-bound rows kept from M9.

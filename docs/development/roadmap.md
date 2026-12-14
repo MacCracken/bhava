@@ -74,7 +74,7 @@ Each milestone splits into verified parts of about one module each, and ends wit
 
 ## 3.0.x — after the release (plan §12)
 
-- The P(-1) audit → 3.0.1 (every sibling needed one).
+- The P(-1) audit → 3.1.2 (every sibling needed one; below).
 - The maintainer deletes `rust-old/`; `surface_parity.py` and `rust_test_ledger.py` retire (their records stay).
 - The zugot recipe moves to the Cyrius bundle; a crates.io deprecation notice for 2.x.
 - Follow the upstream drafts (plan §10).
@@ -100,6 +100,17 @@ counterparts of `[lib.store]` and `[lib.full]` is settled at M12 (ADR 012 Decisi
 *Done 2026-12-13.* Probe P6's library half, `scripts/probes/p6_drift.cyr`, a `run.sh` probe on three targets: all 163
 of P6's long sessions run on both tiers and match the model's binary32 and binary64 contexts bit for bit, so ADR 012's
 "What f32 costs" and `docs/guides/precision.md` give the library's figures (port-parity.md §14.13). No library change.
+
+## 3.1.2 — the P(-1) audit
+
+*Done 2026-12-13.* The deep scaffold-hardening pass: four read-only reviews (input surfaces, owned data, performance,
+module logic against 2.1.0); the memory-safety fixes they found (a removal named by a record's own text, inputs that
+lie in the container a call changes, `blend` over its input, a history of capacity 0, the store and a field past its
+enum), each with a regression test; the JSON arena's ceiling; three tests that pin invariants no golden row holds; the
+threat model's rows as enforced; and performance work that moves no bit, with the bench record re-recorded and its f64
+column filled (docs/benchmarks-rust-v-cyrius.md). Left: P(-1) step 5 (external research); generated length tables for
+the name lists and the library's texts; and the maintainer's three decisions (a document size limit for store loads
+and the import, a trim for the scratch pool, `from_ocean`'s `round` rewrite).
 
 ## 3.2.x — the model-accuracy backlog (was "v3.0 — Deferred", plan D15)
 

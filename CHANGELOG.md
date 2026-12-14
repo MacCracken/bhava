@@ -1,9 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [3.1.2] — 2026-12-13
 
 The P(-1) audit: four read-only reviews (input surfaces, owned data, performance, module logic against 2.1.0), each
-finding checked against the code before any fix. The logic review found no deviation from 2.1.0.
+finding checked against the code before any fix. The logic review found no deviation from 2.1.0. The fixes below are
+memory-safety and robustness fixes for calls 2.1.0's borrow rules or types rule out, each with a regression test that
+fails on 3.1.1; the performance work moves no bit (every golden row of both tiers, at 0 ulp on x86_64 Linux, x86_64
+Windows and aarch64 Linux, is the same). No public function's signature changed.
 
 ### Fixed
 - **relationship, mood, proximity: a removal named by a record's own text** — `bhv_relationship_graph_remove`,
