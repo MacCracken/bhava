@@ -5,7 +5,7 @@
 
 ## Version
 
-**3.1.2** in `VERSION` (2026-12-13, to be tagged): the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
+**3.1.2** in `VERSION` (tagged at `1a4f4df`, released 2026-12-13): the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
 2026-12-13) is probe P6 on the library. **3.1.0** (M12,
 2026-12-12; tagged at `d493892`, released 2026-12-13) is the Cyrius port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
@@ -91,7 +91,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13 (d4169b0; full gate passed, 2,390 s) |
 | P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13 (b329143) |
 | P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13 (07b0202) |
-| 3.1.2: the audit's release; `VERSION` 3.1.2 | done 2026-12-13, uncommitted at this writing; the full gate passed (2,096 s) |
+| 3.1.2: the audit's release; `VERSION` 3.1.2 | done 2026-12-13 (1a4f4df, tag 3.1.2; the full gate passed, 2,096 s) |
+| P(-1) step 5, external research: the roadmap's research list | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1066,7 +1067,14 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**3.1.2 is prepared (2026-12-13, uncommitted at this writing): the P(-1) audit's release.** `VERSION` 3.1.2, the
+**P(-1) step 5, external research (2026-12-13, uncommitted at this writing).** Done in the session, not by agents:
+the models the modules name checked against their sources, each candidate against the code. The roadmap's 3.2.x
+section gains a list: ACT-R's fan effect (`spread_activation` ignores the source's link count) and sentiment's VADER
+heuristics (exclamation, capitals, dampeners, a contrastive "but") as behavior changes for 3.2.x; ACT-R's retrieval
+probability and latency and OCC's ten missing types as append-only additions; Gross's antecedent families left to the
+consumer. Docs only. **Open:** the deferred length tables; the maintainer's three decisions.
+
+**3.1.2 is released (2026-12-13, 1a4f4df): the P(-1) audit.** `VERSION` 3.1.2, the
 CHANGELOG's `[3.1.2]`, the roadmap's 3.1.2 section (and its 3.0.x line on the audit), the plan's tracking row, README
 and the migration guide's `tag`, the bundles' version lines. No library change since 07b0202. The full gate passed on
 the release's tree (07b0202 and these files, 2,096 s, every step exiting 0). **For the maintainer:** the commit and the

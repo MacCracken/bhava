@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The roadmap's 3.2.x section lists the P(-1) research step's findings: ACT-R's fan effect and sentiment's VADER
+  heuristics (behavior changes, each to its ADR); ACT-R's retrieval probability and latency and OCC's ten missing
+  emotion types (append-only additions); Gross's antecedent regulation left to the consumer.
+
 ## [3.1.2] — 2026-12-13
 
 The P(-1) audit: four read-only reviews (input surfaces, owned data, performance, module logic against 2.1.0), each

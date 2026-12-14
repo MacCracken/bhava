@@ -145,6 +145,38 @@ golden-row update, under a benchmark regression gate against the Cyrius record.
 - **ai** — untrusted `spirit` text is spliced into the system prompt without delimiting (threat model assigns sanitization to consumers; consider a fenced section).
 - **monitor** — `results()` retains every sentence until `reset()`; consider running aggregates.
 
+### From the P(-1) research (3.1.2, 2026-12-13)
+
+P(-1) step 5 checked the models the modules name against their sources. Behavior changes, each in 3.2.x with its ADR,
+golden rows and the consumer's review:
+- **actr — the fan effect.** ACT-R's associative strength falls with the source's fan, S_ji = S − ln(fan_j), so a
+  source linked to many chunks lends each less ([the fan effect](https://www.wikipedia.org/wiki/Fan_effect); an ACT-R
+  account in [PMC3259266](https://pmc.ncbi.nlm.nih.gov/articles/PMC3259266)). `spread_activation` lends every
+  linked chunk `activation × strength × 0.1` however many links the source has. Candidate: scale each loan by the
+  source's link count.
+- **sentiment — VADER's intensity heuristics** ([Hutto & Gilbert 2014](https://doi.org/10.1609/icwsm.v8i1.14550)):
+  exclamation marks raise intensity without flipping polarity (+0.292 each in VADER); ALL-CAPS emphasis on a sentiment
+  word among lowercase ones raises it (+0.733); dampeners ("kind of", "slightly") beside the boosters; a contrastive
+  "but", after which the text dominates. bhava lowercases a text before it scores it, so capitals are lost, and its
+  six modifiers are all boosters. VADER's but-weights (×0.5 before, ×1.5 after) are a secondary source's, to check
+  against vaderSentiment's code when built.
+
+Additions (append-only, no existing result changes; demand-gated):
+- **actr — retrieval probability and latency.** ACT-R's activation noise (`:ans`, s), retrieval threshold τ and
+  latency t = F·e^(−A), a failure taking F·e^(−τ) ([Velde et al. 2022](https://dspace.library.uu.nl/bitstream/handle/1874/426050/Topics_in_Cognitive_Science_2022_Velde_Capturing_Dynamic_Performance_in_a_Cognitive_Model_Estimating_ACT_R_Memory.pdf?sequence=1)):
+  pure functions over an activation; the logistic retrieval probability to be checked against Anderson's text.
+- **appraisal — OCC's other ten emotion types.** OCC specifies 22 types in six groups (Ortony, Clore & Collins 1988;
+  [Clore & Ortony 2013](https://users.cs.northwestern.edu/~ortony/Andrew_Ortony_files/2013%20-%20OCC%20and%20constructionism.pdf));
+  `BHV_APPRAISED_EMOTION_*` has twelve and produces ten. Missing: the fortunes of others (happy-for, pity, gloating,
+  resentment: the event's desirability for another, with the affinity the appraisal already takes), the confirmed
+  prospects (satisfaction, fears-confirmed, beside Relief and Disappointment's prior expectation above), the
+  compounds gratification and remorse, and attraction (love, hate). New enum members after the twelve.
+- **regulation — Gross's antecedent families: no change.** Gross's process model regulates at five points (situation
+  selection, situation modification, attentional deployment, cognitive change, response modulation;
+  [Gross 2002](https://www.psychiatry.wisc.edu/courses/Nitschke/seminar/gross_2002_psychophys.pdf)). The four strategies
+  cover the last three (Distract, Reappraise, Suppress) and Accept; selecting or modifying the situation is the
+  consumer's act in its world, not a transform of a mood.
+
 ## Research
 
 ### Unified Consciousness Model Paper
