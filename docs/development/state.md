@@ -89,7 +89,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 3b: the belief, activation and preference scans read their array once | done 2026-12-13 (1353849) |
 | P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13 (578a368) |
 | P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13 (d4169b0; full gate passed, 2,390 s) |
-| P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13 (b329143) |
+| P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1063,7 +1064,16 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 3e (2026-12-13, uncommitted at this writing).** `_bhv_name_at` scans past each name in place;
+**P(-1) audit, post-review benchmarks (2026-12-13, uncommitted at this writing).** The bench record's Cyrius figures,
+both tiers, re-recorded at b329143: the minimum of three runs pinned to CPU 10 at load 1.6–2.1, every bench in each
+round; 181 rows changed, the f64 column filled (archetype and presets, shared, marked so; the two benches 2.1.0 has
+and the port does not carry, ADR 009 row 29, marked in both columns), patra_store's disk-bound rows kept from M9.
+Every large move is one of the audit's bites (`beliefs_of_kind_iterate` 650 → 133 ns, `owned/push_1000` 77.2 →
+38.7 µs). **Open:** the full gate before the patch release; the roadmap's next steps (P(-1) step 5, external research;
+the deferred generated length tables); for the maintainer, a document size limit, a trim for the scratch pool,
+`from_ocean`'s `round` rewrite.
+
+**P(-1) audit, bite 3e (2026-12-13, b329143).** `_bhv_name_at` scans past each name in place;
 a preset's identity texts are copied without the lossy reading's check (`_bhv_own_known`,
 `_bhv_identity_content_set_known`; tests/presets.tcyr checks every one is UTF-8); `compute_affective_metrics` and its
 autocorrelation walk the history ring with a wrapping slot. No bit moves. Interleaved A/B against d4169b0, two runs:

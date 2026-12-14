@@ -42,6 +42,10 @@ finding checked against the code before any fix. The logic review found no devia
   source order, actr's inline spreading (ai, intuition and actr suites, both tiers).
 - `tests/belief.bcyr` times each of `bench_system`'s rows in its own loop: seven tests per call were timed with the
   shortest rows (`belief/cosmic_understanding`, `belief_emotion/classify_emotion`).
+- **The bench record re-recorded after the audit, its f64 column filled** (docs/benchmarks-rust-v-cyrius.md): every
+  Cyrius figure, both tiers, the minimum of three runs pinned to one CPU of a quiet host (load 1.6–2.1); 181 rows
+  changed, patra_store's disk-bound rows kept. Shared modules (archetype, presets) have one figure, marked "shared" in
+  the f64 column.
 
 ### Performance
 - **owned, json: copies a word at a time** — record pushes, array growth, the arena, the stable sort's last pass and the

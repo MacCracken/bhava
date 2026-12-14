@@ -20,6 +20,13 @@ against.
 
 Figures are ns per call. "—" is a twin not yet landed.
 
+**Re-recorded 2026-12-13, after the P(-1) audit** (b329143): every Cyrius figure in the module tables and in the
+Cyrius-only table, both tiers (patra_store's disk-bound rows kept from M9), is the minimum of three runs pinned to CPU
+10 of the x86_64 ELF host at load average 1.6–2.1, each round running every bench before the next. The f64 column is
+the f64 tier's twin of each bench (`tests/f64/`, from `gen_f64.py`); "shared" marks a module both tiers share
+(archetype, presets), whose one figure is the f32 column's. The note under each table gives the figures' history at
+its writing and may quote earlier ones; the audit's sections at the end give its A/B runs.
+
 ## P7, the floors (M0 part 3b, bite 3)
 
 P7's record, 2026-12-09 (`scripts/p7_cost.py --record`, run by hand; `docs/development/port-parity.md` §14.14), gives
@@ -87,9 +94,9 @@ plain narrowings, each row's spread, sharira P9's figures and the ratios.
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `types/normalized01_new` | 0.54 | 9 | — |
-| `types/balanced11_new` | 0.55 | 8 | — |
-| `types/normalized01_get` | 0.50 | 3 | — |
+| `types/normalized01_new` | 0.54 | 5 | 5 |
+| `types/balanced11_new` | 0.55 | 5 | 5 |
+| `types/normalized01_get` | 0.50 | 3 | 3 |
 
 *M1a part 3 (2026-12-10), `tests/types.bcyr`: the minimum of three runs, x86_64 ELF, a quiet host, beside the loop's
 floor of 2 ns (`noop`). Rust's figures are an inlined call under criterion's `black_box`; each Cyrius call is a real
@@ -99,12 +106,12 @@ call, `new` making two more (`_bhv_is_finite`, `_bhv_clamp`). `bench` reports wh
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `zodiac/sign_profile` | 22.4 | 215 | — |
-| `zodiac/sign_element` | 0.51 | 8 | — |
-| `zodiac/sign_modality` | 0.56 | 7 | — |
-| `zodiac/detect_aspects` | 1,138 | 1,231 | — |
-| `zodiac/manifest_full` | 1,946 | 5,614 | — |
-| `zodiac/manifest_sun_only` | 274 | 980 | — |
+| `zodiac/sign_profile` | 22.4 | 139 | 139 |
+| `zodiac/sign_element` | 0.51 | 8 | 8 |
+| `zodiac/sign_modality` | 0.56 | 7 | 7 |
+| `zodiac/detect_aspects` | 1,138 | 1,218 | 1,222 |
+| `zodiac/manifest_full` | 1,946 | 5,844 | 5,449 |
+| `zodiac/manifest_sun_only` | 274 | 951 | 981 |
 
 *M8 (2026-12-11), `tests/zodiac.bcyr`, the minimum of seven runs, x86_64 ELF. `sign_profile` and the two manifestations
 give back what they made, as criterion's routines do. Gathering the placed planets first and matching an aspect's two
@@ -115,8 +122,8 @@ planets as one number took `detect_aspects` from 1,669 to 1,261 ns (−24%) and 
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `curves/exponential_decay` | 9.40 | 46 | — |
-| `curves/logistic_evaluate` | 10.6 | 52 | — |
+| `curves/exponential_decay` | 9.40 | 48 | 48 |
+| `curves/logistic_evaluate` | 10.6 | 53 | 53 |
 
 *M1a part 4 (2026-12-10), `tests/curves.bcyr`: the minimum of three runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 Each is one correctly rounded `exp` (P7-05.07 and P7-05.08's floor, 40.7 ns, above) plus the call; Rust's is
@@ -126,9 +133,9 @@ glibc's `exp`, which is not correctly rounded (ADR 010).*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `traits/behavior_lookup` | 2.16 | 6 | — |
-| `traits/level_name` | 3.82 | 6 | — |
-| `traits/level_from_numeric` | 11.2 | 6 | — |
+| `traits/behavior_lookup` | 2.16 | 6 | 6 |
+| `traits/level_name` | 3.82 | 6 | 6 |
+| `traits/level_from_numeric` | 11.2 | 6 | 7 |
 
 *M2 part 1 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF, loop floor 2 ns. The two lookups
 read tables of C strings filled once at start (10 and 13 ns through the generated 75-arm `match`, a compare chain);
@@ -139,15 +146,15 @@ which criterion's inlined closure does not pay.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `personality/compose_prompt` | 123 | 208 | — |
-| `personality/behavioral_instructions` | 58.9 | 46 | — |
-| `personality/active_traits` | 23.0 | 36 | — |
-| `personality/distance` | 12.4 | 90 | — |
-| `personality/compatibility` | 16.8 | 211 | — |
-| `personality/blend` | 107 | 530 | — |
-| `personality/group_average` | 9.27 | 27 | — |
-| `personality/mutate_toward` | 90.5 | 247 | — |
-| `personality/group_compatibility` | 9.36 | 86 | — |
+| `personality/compose_prompt` | 123 | 216 | 214 |
+| `personality/behavioral_instructions` | 58.9 | 50 | 48 |
+| `personality/active_traits` | 23.0 | 34 | 35 |
+| `personality/distance` | 12.4 | 92 | 89 |
+| `personality/compatibility` | 16.8 | 135 | 136 |
+| `personality/blend` | 107 | 544 | 526 |
+| `personality/group_average` | 9.27 | 27 | 26 |
+| `personality/mutate_toward` | 90.5 | 258 | 249 |
+| `personality/group_compatibility` | 9.36 | 89 | 91 |
 
 *M2 part 2 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF, loop floor 2 ns. A level's
 `normalized()` comes from a five-entry table (`distance` 554 ns through `numeric()` and the integer conversion); text
@@ -159,29 +166,29 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `mood/stimulate` | 1,845 | 1,773 | — |
-| `mood/intensity` | 6.15 | 30 | — |
-| `mood/blend` | 7.21 | 33 | — |
-| `mood/decay` | 5.62 | 23 | — |
-| `mood/dominant_emotion` | 3.53 | 17 | — |
-| `mood/nudge` | 1.66 | 16 | — |
-| `mood/deviation` | 2.30 | 35 | — |
-| `mood/apply_decay` | 50.8 | 334 | — |
-| `mood/classify` | 8.53 | 55 | — |
-| `mood/apply_trigger` | 1,446 | 1,827 | — |
-| `mood/snapshot` | 16.2 | 112 | — |
-| `mood/mood_trait_influence` | 3.83 | 10 | — |
-| `mood/history_record` | 81.7 | 149 | — |
-| `mood/history_deviation_trend` | 50.9 | 276 | — |
-| `mood/derive_baseline` | 67.0 | 127 | — |
-| `mood/compose_mood_prompt` | 277 | 189 | — |
-| `mood/mood_tone_guide` | 1.08 | 3 | — |
-| `mood/action_tendency` | 6.58 | 51 | — |
-| `mood/contagion` | 11.0 | 145 | — |
-| `mood/compound_emotions` | 26.6 | 24 | — |
-| `mood/damped_step` | 8.70 | 48 | — |
-| `mood/memory_recall` | 58.9 | 411 | — |
-| `mood/adaptive_baseline_adapt` | 19.6 | 88 | — |
+| `mood/stimulate` | 1,845 | 1,749 | 1,755 |
+| `mood/intensity` | 6.15 | 30 | 31 |
+| `mood/blend` | 7.21 | 38 | 34 |
+| `mood/decay` | 5.62 | 24 | 23 |
+| `mood/dominant_emotion` | 3.53 | 17 | 25 |
+| `mood/nudge` | 1.66 | 14 | 13 |
+| `mood/deviation` | 2.30 | 36 | 34 |
+| `mood/apply_decay` | 50.8 | 314 | 318 |
+| `mood/classify` | 8.53 | 57 | 69 |
+| `mood/apply_trigger` | 1,446 | 1,816 | 1,821 |
+| `mood/snapshot` | 16.2 | 112 | 124 |
+| `mood/mood_trait_influence` | 3.83 | 11 | 11 |
+| `mood/history_record` | 81.7 | 149 | 168 |
+| `mood/history_deviation_trend` | 50.9 | 285 | 280 |
+| `mood/derive_baseline` | 67.0 | 127 | 128 |
+| `mood/compose_mood_prompt` | 277 | 206 | 217 |
+| `mood/mood_tone_guide` | 1.08 | 3 | 3 |
+| `mood/action_tendency` | 6.58 | 51 | 48 |
+| `mood/contagion` | 11.0 | 94 | 92 |
+| `mood/compound_emotions` | 26.6 | 24 | 23 |
+| `mood/damped_step` | 8.70 | 42 | 51 |
+| `mood/memory_recall` | 58.9 | 398 | 400 |
+| `mood/adaptive_baseline_adapt` | 19.6 | 90 | 98 |
 
 *M3 part 6 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF: every mood twin is in.
 `compose_mood_prompt` writes into a rewound caller builder where 2.1.0's `format!` allocates a String (189 against
@@ -215,14 +222,14 @@ dimension read through a typed pointer.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `sentiment/positive_short` | 191 | 646 | — |
-| `sentiment/negative_medium` | 499 | 1,305 | — |
-| `sentiment/neutral_long` | 664 | 1,092 | — |
-| `sentiment/mixed_emotions` | 688 | 1,532 | — |
-| `sentiment/keyword_dense` | 1,272 | 2,410 | — |
-| `sentiment/negation` | 371 | 916 | — |
-| `sentiment/intensifiers` | 959 | 1,224 | — |
-| `sentiment/sentences_3` | 857 | 2,477 | — |
+| `sentiment/positive_short` | 191 | 565 | 561 |
+| `sentiment/negative_medium` | 499 | 1,141 | 1,156 |
+| `sentiment/neutral_long` | 664 | 1,041 | 1,056 |
+| `sentiment/mixed_emotions` | 688 | 1,369 | 1,406 |
+| `sentiment/keyword_dense` | 1,272 | 1,886 | 1,921 |
+| `sentiment/negation` | 371 | 827 | 852 |
+| `sentiment/intensifiers` | 959 | 1,124 | 1,112 |
+| `sentiment/sentences_3` | 857 | 2,349 | 2,405 |
 
 *M4 part 3 (2026-12-10), `tests/sentiment.bcyr`, the minimum of four runs, x86_64 ELF: each result is given back inside
 the timing. `neutral_long` matches nothing and allocates nothing; the others make a block for their emotions and one for
@@ -233,13 +240,13 @@ where 2.1.0 makes a String.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `archetype/compose_preamble` | 261 | 191 | — |
-| `archetype/compose_identity_2_layers` | 370 | 418 | — |
-| `archetype/compose_identity_5_layers` | 428 | 726 | — |
-| `archetype/validate` | 44.6 | 102 | — |
-| `archetype/template_apply` | 108 | 835 | — |
-| `archetype/crew_prompt_3` | 652 | 1,622 | — |
-| `archetype/merge` | 289 | 592 | — |
+| `archetype/compose_preamble` | 261 | 195 | shared |
+| `archetype/compose_identity_2_layers` | 370 | 409 | shared |
+| `archetype/compose_identity_5_layers` | 428 | 704 | shared |
+| `archetype/validate` | 44.6 | 112 | shared |
+| `archetype/template_apply` | 108 | 831 | shared |
+| `archetype/crew_prompt_3` | 652 | 1,582 | shared |
+| `archetype/merge` | 289 | 568 | shared |
 
 *M4 part 1 (2026-12-10), `tests/archetype.bcyr`, the minimum of three runs, x86_64 ELF: the preamble is one copied
 constant; each prompt writes into a rewound caller builder where 2.1.0 allocates a String; `template_apply` and `merge`
@@ -250,9 +257,9 @@ allocate their five texts and give them back inside the timing, as criterion dro
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `presets/get_preset` | 62.5 | 1,051 | — |
-| `presets/list_presets` | 0.39 | 12 | — |
-| `presets/preset_full_prompt` | 599 | 2,211 | — |
+| `presets/get_preset` | 62.5 | 783 | shared |
+| `presets/list_presets` | 0.39 | 11 | shared |
+| `presets/preset_full_prompt` | 599 | 1,920 | shared |
 
 *M4 part 2 (2026-12-10), `tests/presets.bcyr`, the minimum of three runs, x86_64 ELF: `get_preset` makes four owned
 texts (474 bytes) and gives them back inside the timing, as criterion drops each result there; `list_presets`
@@ -262,8 +269,8 @@ writes the ids into the caller's words where 2.1.0 returns a static slice.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `appraisal/positive_event` | 21.6 | 176 | — |
-| `appraisal/complex_appraisal` | 22.8 | 215 | — |
+| `appraisal/positive_event` | 21.6 | 165 | 173 |
+| `appraisal/complex_appraisal` | 22.8 | 192 | 204 |
 
 *M5 part 1 (2026-12-10), `tests/appraisal.bcyr`, the minimum of seven runs, x86_64 ELF: each result's list of emotions
 is made and given back inside the timing, as criterion drops its `Vec` there.*
@@ -272,9 +279,9 @@ is made and given back inside the timing, as criterion drops its `Vec` there.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `ocean/to_ocean` | 6.33 | 65 | — |
-| `ocean/from_ocean` | 61.8 | 622 | — |
-| `ocean/entropy` | 16.9 | 58 | — |
+| `ocean/to_ocean` | 6.33 | 67 | 60 |
+| `ocean/from_ocean` | 61.8 | 611 | 596 |
+| `ocean/entropy` | 16.9 | 60 | 62 |
 
 *M2 part 3 (2026-12-10), `tests/traits.bcyr`: the minimum of three runs, x86_64 ELF. `entropy` reads its 15 possible
 `q * q.ln()` terms and `ln 5` from a table filled once by the same operations (367 ns with four or five correctly
@@ -286,7 +293,7 @@ table and makes five clamp calls.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `spirit/compose_prompt` | 239 | 846 | — |
+| `spirit/compose_prompt` | 239 | 849 | 828 |
 
 *M4 part 2 (2026-12-10), `tests/spirit.bcyr`, the minimum of three runs, x86_64 ELF: the prompt goes into a rewound
 caller builder. It was 1.44 µs while each `{:.1}` built three big numbers.*
@@ -295,8 +302,8 @@ caller builder. It was 1.44 µs while each `{:.1}` built three big numbers.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `relationship/record_interaction` | 41.2 | 288 | — |
-| `relationship/decay_10` | 313 | 501 | — |
+| `relationship/record_interaction` | 41.2 | 210 | 206 |
+| `relationship/decay_10` | 313 | 476 | 474 |
 
 *M5 part 1 (2026-12-10), `tests/relationship.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the graph,
 as criterion's routines, which own theirs, do. In `decay_10` that is most of it: ten ticks alone took 166 ns, the
@@ -306,8 +313,8 @@ minimum of three runs of the same loop without the drop.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `markdown/to_markdown` | 762 | 472 | — |
-| `markdown/from_markdown` | 2,353 | 3,720 | — |
+| `markdown/to_markdown` | 762 | 486 | 489 |
+| `markdown/from_markdown` | 2,353 | 3,464 | 3,741 |
 
 *M2 part 3 (2026-12-10), `tests/traits.bcyr`, 10^5 calls, x86_64 ELF, the minimum of three runs. The writer copies one
 of 75 table rows built once per kind (1.59 µs writing each row's five pieces); the reader finds `\n` and `|` eight
@@ -318,11 +325,11 @@ each whole line). It allocates three blocks per call: the name, the gathered lin
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `ai/compose_system_prompt` | 579 | 859 | — |
-| `ai/compose_system_prompt_minimal` | 403 | 577 | — |
-| `ai/apply_sentiment_feedback` | 1,900 | 2,827 | — |
-| `ai/build_personality_metadata` | 244 | 949 | — |
-| `ai/feedback_from_outcome` | 1,494 | 2,221 | — |
+| `ai/compose_system_prompt` | 579 | 837 | 841 |
+| `ai/compose_system_prompt_minimal` | 403 | 575 | 578 |
+| `ai/apply_sentiment_feedback` | 1,900 | 2,725 | 2,695 |
+| `ai/build_personality_metadata` | 244 | 777 | 786 |
+| `ai/feedback_from_outcome` | 1,494 | 2,067 | 2,130 |
 
 *M4 part 4 (2026-12-10), `tests/ai.bcyr`, the minimum of seven runs, x86_64 ELF: the prompts go into a rewound caller
 builder where 2.1.0 allocates a String; the two feedbacks read the wall clock (P7-06.01, 1,334 ns here) once each: 47%
@@ -332,9 +339,9 @@ of `apply_sentiment_feedback`, whose text has one emotion, and 60% of `feedback_
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `monitor/feed_sentence` | 360 | 1,056 | — |
-| `monitor/feed_and_apply` | 1,885 | 2,767 | — |
-| `monitor/streaming_10_tokens` | 4,092 | 6,746 | — |
+| `monitor/feed_sentence` | 360 | 1,075 | 1,010 |
+| `monitor/feed_and_apply` | 1,885 | 2,742 | 2,686 |
+| `monitor/streaming_10_tokens` | 4,092 | 6,850 | 6,598 |
 
 *M4 part 4 (2026-12-10), `tests/monitor.bcyr`, the minimum of seven runs, x86_64 ELF: each call's results are given back
 inside the timing, where criterion makes its monitor outside it. The wall clock (P7-06.01, 1,334 ns here) is read once
@@ -344,12 +351,12 @@ for `feed_and_apply`'s one emotion (48%) and twice in `streaming_10_tokens` (40%
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `serde/personality_serialize` | 481 | 1,106 | — |
-| `serde/personality_deserialize` | 1,278 | 14,074 | — |
-| `serde/mood_serialize` | 123 | 1,457 | — |
-| `serde/mood_deserialize` | 180 | 4,726 | — |
-| `serde/emotional_state_serialize` | 585 | 2,869 | — |
-| `serde/emotional_state_deserialize` | 628 | 13,530 | — |
+| `serde/personality_serialize` | 481 | 1,143 | 1,150 |
+| `serde/personality_deserialize` | 1,278 | 12,643 | 12,509 |
+| `serde/mood_serialize` | 123 | 1,370 | 1,478 |
+| `serde/mood_deserialize` | 180 | 4,603 | 4,741 |
+| `serde/emotional_state_serialize` | 585 | 2,727 | 2,732 |
+| `serde/emotional_state_deserialize` | 628 | 13,170 | 13,222 |
 
 *M2 part 2 (2026-12-10), `tests/traits.bcyr`, 10^5 calls, x86_64 ELF. The writer reads the names from tables (5.1 µs
 through the NUL-separated lists). Of the reader's 14.1 µs, 11.4 are the JSON layer's open and close of the 380-byte
@@ -365,10 +372,10 @@ time.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `rhythm/ultradian_modulate` | 15.4 | 750 | — |
-| `rhythm/seasonal_modulate` | 17.1 | 188 | — |
-| `rhythm/biorhythm_modulate` | 57.9 | 474 | — |
-| `rhythm/apply_all_rhythms` | 111 | 1,830 | — |
+| `rhythm/ultradian_modulate` | 15.4 | 711 | 699 |
+| `rhythm/seasonal_modulate` | 17.1 | 165 | 166 |
+| `rhythm/biorhythm_modulate` | 57.9 | 439 | 442 |
+| `rhythm/apply_all_rhythms` | 111 | 1,648 | 1,626 |
 
 *M5 part 3 (2026-12-10), `tests/rhythm.bcyr`, the minimum of seven runs, x86_64 ELF, at a fixed time: one, one, three
 and five correctly rounded sines and cosines (ADR 010) where 2.1.0 calls glibc's. P7's floors put them at 87%, 42%, 53%
@@ -378,9 +385,9 @@ and 54% of the four: the ultradian sine's argument is a Unix time's phase, whose
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `energy/tick_exertion` | 11.2 | 181 | — |
-| `energy/performance` | 2.77 | 23 | — |
-| `energy/exertion_from_mood` | 4.16 | 51 | — |
+| `energy/tick_exertion` | 11.2 | 169 | 148 |
+| `energy/performance` | 2.77 | 21 | 13 |
+| `energy/exertion_from_mood` | 4.16 | 48 | 51 |
 
 *M6 part 1 (2026-12-10), `tests/energy.bcyr`, the minimum of seven runs, x86_64 ELF. A tick's two correctly rounded
 exponentials (ADR 010; 54.9 ns each, P7-02.01) are 61% of it. The performance is a new state's, as in 2.1.0's: its
@@ -390,9 +397,9 @@ exponential is e^-0, which takes the short way out. One state ticks on where cri
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `circadian/alertness` | 40.9 | 267 | — |
-| `circadian/mood_modulation` | 47.6 | 325 | — |
-| `circadian/decay_rate_modifier` | 40.9 | 271 | — |
+| `circadian/alertness` | 40.9 | 249 | 244 |
+| `circadian/mood_modulation` | 47.6 | 290 | 275 |
+| `circadian/decay_rate_modifier` | 40.9 | 250 | 248 |
 
 *M6 part 1 (2026-12-10), `tests/circadian.bcyr`, the minimum of seven runs, x86_64 ELF, at a fixed time. Each takes two
 correctly rounded cosines (80.3 ns each, P7-05.05), 49% to 60% of the three, where 2.1.0 calls glibc's.*
@@ -401,8 +408,8 @@ correctly rounded cosines (80.3 ns each, P7-05.05), 49% to 60% of the three, whe
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `flow/tick` | 9.77 | 72 | — |
-| `flow/check_conditions` | 2.00 | 54 | — |
+| `flow/tick` | 9.77 | 55 | 55 |
+| `flow/check_conditions` | 2.00 | 40 | 40 |
 
 *M6 part 2 (2026-12-10), `tests/flow.bcyr`, the minimum of seven runs, x86_64 ELF: the conditions check all seven
 thresholds at every use, as 2.1.0's do. One state ticks on, in flow, where criterion gives each tick a new one.*
@@ -411,8 +418,8 @@ thresholds at every use, as 2.1.0's do. One state ticks on, in flow, where crite
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `eq/overall` | 0.63 | 9 | — |
-| `eq/compose_prompt` | 246 | 710 | — |
+| `eq/overall` | 0.63 | 8 | 8 |
+| `eq/compose_prompt` | 246 | 639 | 635 |
 
 *M5 part 6 (2026-12-10), `tests/eq.bcyr`, the minimum of seven runs, x86_64 ELF: the prompt goes into a rewound caller
 builder where 2.1.0 allocates a String.*
@@ -421,8 +428,8 @@ builder where 2.1.0 allocates a String.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `display_rules/apply_professional` | 19.5 | 145 | — |
-| `display_rules/apply_celebration` | 19.9 | 141 | — |
+| `display_rules/apply_professional` | 19.5 | 133 | 129 |
+| `display_rules/apply_celebration` | 19.9 | 133 | 127 |
 
 *M5 part 6 (2026-12-10), `tests/display_rules.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the
 regulated mood, which criterion's routine owns.*
@@ -431,7 +438,7 @@ regulated mood, which criterion's routine owns.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `microexpr/detect` | 52.8 | 201 | — |
+| `microexpr/detect` | 52.8 | 182 | 204 |
 
 *M5 part 4 (2026-12-10), `tests/microexpr.bcyr`, the minimum of seven runs, x86_64 ELF: both time dropping the regulated
 mood, which criterion's routine owns; the detection itself allocates nothing here, where 2.1.0 makes a `Vec`.*
@@ -440,9 +447,9 @@ mood, which criterion's routine owns; the detection itself allocates nothing her
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `affective/snapshot_complexity` | 2.94 | 24 | — |
-| `affective/snapshot_granularity` | 9.91 | 200 | — |
-| `affective/compute_metrics_50` | 1,433 | 20,108 | — |
+| `affective/snapshot_complexity` | 2.94 | 22 | 35 |
+| `affective/snapshot_granularity` | 9.91 | 184 | 160 |
+| `affective/compute_metrics_50` | 1,433 | 16,797 | 16,885 |
 
 *M5 part 4 (2026-12-10), `tests/affective.bcyr`, the minimum of seven runs, x86_64 ELF. An entropy takes a correctly
 rounded logarithm for each emotion (62.4 ns, P7-02.02; ADR 010): two of them are 62% of `snapshot_granularity`, 98 are
@@ -453,7 +460,7 @@ rounded logarithm for each emotion (62.4 ns, P7-02.02; ADR 010): two of them are
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `proximity/evaluate_20_rules` | 226 | 559 | — |
+| `proximity/evaluate_20_rules` | 226 | 422 | 421 |
 
 *M5 part 5 (2026-12-10), `tests/proximity.bcyr`, the minimum of seven runs, x86_64 ELF: the four hits borrow their rules'
 tags and triggers (ADR 009 row 3) and nothing is allocated, where 2.1.0 copies each and drops it inside the timing.*
@@ -462,8 +469,8 @@ tags and triggers (ADR 009 row 3) and nothing is allocated, where 2.1.0 copies e
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `reasoning/select_strategy` | 6.68 | 69 | — |
-| `reasoning/all_scores` | 35.1 | 103 | — |
+| `reasoning/select_strategy` | 6.68 | 66 | 66 |
+| `reasoning/all_scores` | 35.1 | 100 | 99 |
 
 *M5 part 5 (2026-12-10), `tests/reasoning.bcyr`, the minimum of seven runs, x86_64 ELF: the sorted scores go into the
 caller's arrays, where 2.1.0 makes a `Vec`.*
@@ -472,7 +479,7 @@ caller's arrays, where 2.1.0 makes a `Vec`.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `salience/classify` | 3.60 | 55 | — |
+| `salience/classify` | 3.60 | 38 | 44 |
 
 *M6 part 2 (2026-12-10), `tests/salience.bcyr`, the minimum of seven runs, x86_64 ELF. The filter on a hundred
 memories, which 2.1.0 has no bench of (`salience/filter_100`), takes 14.7 µs.*
@@ -481,8 +488,8 @@ memories, which 2.1.0 has no bench of (`salience/filter_100`), takes 14.7 µs.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `actr/rehearse_100` | 9,658 | 61,387 | — |
-| `actr/retrieve_above` | 618 | 11,265 | — |
+| `actr/rehearse_100` | 9,658 | 36,780 | 36,517 |
+| `actr/retrieve_above` | 618 | 10,364 | 10,301 |
 
 *M6 part 3 (2026-12-10), `tests/actr.bcyr`, the minimum of seven runs, x86_64 ELF. `rehearse_100` makes a store,
 formats and rehearses a hundred tags, half of them new, each searched for from the first entry, and drops the store, as
@@ -493,8 +500,8 @@ of fifty entries, then sorts the rest and fills the caller's array.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `preference/record_100` | 12,073 | 64,711 | — |
-| `preference/top_preferences` | 181 | 2,272 | — |
+| `preference/record_100` | 12,073 | 41,293 | 41,015 |
+| `preference/top_preferences` | 181 | 1,231 | 1,215 |
 
 *M6 part 3 (2026-12-10), `tests/preference.bcyr`, the minimum of seven runs, x86_64 ELF. `record_100` is
 `rehearse_100`'s shape; `top_preferences` sorts 24 of fifty by binary64 keys through an index array, then writes ten
@@ -504,14 +511,14 @@ addresses.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `belief/reinforce_100` | 14,535 | 57,824 | — |
-| `belief/coherence_64` | 73.7 | 874 | — |
-| `belief/coherence_256` | 178 | 3,596 | — |
-| `belief/beliefs_of_kind_iterate` | 22.9 | 650 | — |
-| `belief/self_model_update` | 70.7 | 540 | — |
-| `belief/world_model_update` | 118 | 617 | — |
-| `belief/cosmic_understanding` | 2.06 | 22 | — |
-| `belief/decay_64` | 2,602 | 9,306 | — |
+| `belief/reinforce_100` | 14,535 | 37,960 | 38,322 |
+| `belief/coherence_64` | 73.7 | 392 | 397 |
+| `belief/coherence_256` | 178 | 1,446 | 1,433 |
+| `belief/beliefs_of_kind_iterate` | 22.9 | 133 | 133 |
+| `belief/self_model_update` | 70.7 | 478 | 468 |
+| `belief/world_model_update` | 118 | 545 | 531 |
+| `belief/cosmic_understanding` | 2.06 | 19 | 21 |
+| `belief/decay_64` | 2,602 | 7,651 | 8,041 |
 
 *M7 part 1 (2026-12-10), `tests/belief.bcyr`, the minimum of seven runs, x86_64 ELF. `reinforce_100` makes a system,
 formats a hundred tags over thirty beliefs and drops the system, as criterion's routine does; `decay_64` drops the
@@ -521,10 +528,10 @@ system it decayed. The models match a tag against their keywords in 16-byte cell
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `belief_emotion/classify_emotion` | 0.51 | 7 | — |
-| `belief_emotion/apply_emotion_100` | 16,384 | 102,169 | — |
-| `belief_emotion/shadow_beliefs_query` | 515 | 343 | — |
-| `belief_emotion/decay_with_shadow` | 2,523 | 9,384 | — |
+| `belief_emotion/classify_emotion` | 0.51 | 4 | 4 |
+| `belief_emotion/apply_emotion_100` | 16,384 | 72,863 | 71,347 |
+| `belief_emotion/shadow_beliefs_query` | 515 | 97 | 95 |
+| `belief_emotion/decay_with_shadow` | 2,523 | 7,895 | 7,980 |
 
 *M7 part 1 (2026-12-10), `tests/belief.bcyr`, the minimum of seven runs, x86_64 ELF. `shadow_beliefs_query` is under
 Rust's: it writes the beliefs' addresses where 2.1.0 clones each tag.*
@@ -533,10 +540,10 @@ Rust's: it writes the beliefs' addresses where 2.1.0 clones each tag.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `intuition/synthesize_5_tags_3_sources` | 1,073 | 3,393 | — |
-| `intuition/synthesize_20_tags` | 4,376 | 7,060 | — |
-| `intuition/profile_from_personality` | 6.33 | 52 | — |
-| `intuition/active_layer` | 4.64 | 35 | — |
+| `intuition/synthesize_5_tags_3_sources` | 1,073 | 3,135 | 3,030 |
+| `intuition/synthesize_20_tags` | 4,376 | 6,233 | 6,177 |
+| `intuition/profile_from_personality` | 6.33 | 50 | 51 |
+| `intuition/active_layer` | 4.64 | 35 | 34 |
 
 *M7 part 2 (2026-12-11), `tests/intuition.bcyr`, the minimum of seven runs, x86_64 ELF. 2.1.0's signals own their tags;
 the twin's are lent by the inputs. Of `synthesize_5_tags_3_sources`, about 1,030 ns are its five correctly rounded
@@ -546,11 +553,11 @@ exponentials (57 ns each) and five powers (148 ns).*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `aesthetic/record_exposure` | 1,442 | 280 | — |
-| `aesthetic/record_exposure_50` | 1,838 | 343 | — |
-| `aesthetic/crystallize_beliefs` | 653 | 3,594 | — |
-| `aesthetic/aesthetic_trait_pressure` | 13.5 | 199 | — |
-| `aesthetic/aesthetic_mood_shift` | 9.64 | 41 | — |
+| `aesthetic/record_exposure` | 1,442 | 282 | 265 |
+| `aesthetic/record_exposure_50` | 1,838 | 279 | 276 |
+| `aesthetic/crystallize_beliefs` | 653 | 3,002 | 3,152 |
+| `aesthetic/aesthetic_trait_pressure` | 13.5 | 199 | 199 |
+| `aesthetic/aesthetic_mood_shift` | 9.64 | 37 | 40 |
 
 *M7 part 2 (2026-12-11), `tests/aesthetic.bcyr`, the minimum of seven runs, x86_64 ELF. The first two meet a profile
 made outside the timing and drop it inside, as criterion's routines do, sixteen at a time; both time 2.1.0's
@@ -562,13 +569,13 @@ to 3,632 ns (−17%).*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `environment/modifiers_indoor` | 17.4 | 79 | — |
-| `environment/modifiers_storm` | 24.1 | 131 | — |
-| `environment/modifiers_extreme` | 25.3 | 229 | — |
-| `environment/apply_environment` | 19.9 | not carried | — |
-| `environment/environment_adjusted` | 22.8 | 245 | — |
-| `environment/heat_index` | 2.92 | 25 | — |
-| `environment/wind_chill` | 6.63 | 147 | — |
+| `environment/modifiers_indoor` | 17.4 | 78 | 75 |
+| `environment/modifiers_storm` | 24.1 | 130 | 131 |
+| `environment/modifiers_extreme` | 25.3 | 224 | 226 |
+| `environment/apply_environment` | 19.9 | not carried | not carried |
+| `environment/environment_adjusted` | 22.8 | 232 | 233 |
+| `environment/heat_index` | 2.92 | 26 | 22 |
+| `environment/wind_chill` | 6.63 | 150 | 141 |
 
 *M6 part 4 (2026-12-10), `tests/environment.bcyr`, the minimum of seven runs, x86_64 ELF. The wind chill is nearly all
 one correctly rounded power (ADR 010; 137.3 ns, P7-05.15). `apply_environment`, deprecated in 2.1.0, is not carried: its
@@ -578,10 +585,10 @@ bench is attributed to ADR 009 row 29.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `psychology/affect_from_mood` | 4.18 | 32 | — |
-| `psychology/classify_mood` | 18.1 | 67 | — |
-| `psychology/base_level_activation` | 211 | 402 | — |
-| `psychology/yerkes_dodson_performance` | 5.31 | 31 | — |
+| `psychology/affect_from_mood` | 4.18 | 31 | 29 |
+| `psychology/classify_mood` | 18.1 | 65 | 65 |
+| `psychology/base_level_activation` | 211 | 419 | 415 |
+| `psychology/yerkes_dodson_performance` | 5.31 | 28 | 27 |
 
 *M10 part 2 (2026-12-11), `tests/psychology.bcyr`, the minimum of five runs, x86_64 ELF. Nearly all of each is bodh
 2.0.2's: the base level is five correctly rounded inverse square roots and a logarithm (its `_bdh_cr_rsqrt`).*
@@ -590,10 +597,10 @@ bench is attributed to ADR 009 row 29.*
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `sociology/hatfield_contagion_10` | 354 | 1,406 | — |
-| `sociology/shapley_4_players` | 164 | 447 | — |
-| `sociology/clustering_coefficient` | 406 | 1,761 | — |
-| `sociology/groupthink_risk` | 5.62 | 53 | — |
+| `sociology/hatfield_contagion_10` | 354 | 1,405 | 1,407 |
+| `sociology/shapley_4_players` | 164 | 454 | 447 |
+| `sociology/clustering_coefficient` | 406 | 1,683 | 1,673 |
+| `sociology/groupthink_risk` | 5.62 | 55 | 56 |
 
 *M10 part 3 (2026-12-11), `tests/sociology.bcyr`, the minimum of five runs, x86_64 ELF; each adjacency is built
 before the timed loop, as 2.1.0's is. The Hatfield step copies its ten states into scratch and validates them in
@@ -604,10 +611,10 @@ sangha; the clustering coefficient sorts its pairs twice and builds and drops a 
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `physiology/mood_from_fatigue` | 3.10 | 36 | — |
-| `physiology/anxiety_from_balance` | 3.92 | 35 | — |
-| `physiology/arousal_from_gait` | 3.61 | 66 | — |
-| `physiology/metabolic_load` | 15.5 | 137 | — |
+| `physiology/mood_from_fatigue` | 3.10 | 35 | 37 |
+| `physiology/anxiety_from_balance` | 3.92 | 34 | 35 |
+| `physiology/arousal_from_gait` | 3.61 | 66 | 59 |
+| `physiology/metabolic_load` | 15.5 | 141 | 140 |
 
 *M10 part 4 (2026-12-11), `tests/physiology.bcyr`, the minimum of five runs, x86_64 ELF. The gait's arousal is one
 correctly rounded binary32 exp (P7-02.01's 54.9 ns), the metabolic load one correctly rounded binary64 pow inside
@@ -617,10 +624,10 @@ sharira (P7-02.06's 130.6 ns). The f64 twins, run once on sharira 2.1.2's f64 ti
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `microbiology/sickness_mood` | 2.59 | 45 | — |
-| `microbiology/contagion_avoidance` | 10.2 | 86 | — |
-| `microbiology/drug_cognitive_effect` | 18.3 | 199 | — |
-| `microbiology/temperature_stress` | 7.55 | 69 | — |
+| `microbiology/sickness_mood` | 2.59 | 41 | 39 |
+| `microbiology/contagion_avoidance` | 10.2 | 73 | 72 |
+| `microbiology/drug_cognitive_effect` | 18.3 | 168 | 170 |
+| `microbiology/temperature_stress` | 7.55 | 57 | 58 |
 
 *M10 part 5 (2026-12-11), `tests/microbiology.bcyr`, the minimum of five runs, x86_64 ELF. Contagion avoidance is one
 correctly rounded binary64 exp (P7-05.09's 40.7 ns), the drug's effect one correctly rounded pow inside jivanu.*
@@ -629,10 +636,10 @@ correctly rounded binary64 exp (P7-05.09's 40.7 ns), the drug's effect one corre
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `atomic_time/simulation_seconds` | 0.52 | 7 | — |
-| `atomic_time/circadian_hour_of_day` | 4.35 | 25 | — |
-| `atomic_time/growth_rate_scale_sim` | 2.39 | 12 | — |
-| `atomic_time/delta_seconds` | 4.71 | 21 | — |
+| `atomic_time/simulation_seconds` | 0.52 | 5 | 6 |
+| `atomic_time/circadian_hour_of_day` | 4.35 | 22 | 23 |
+| `atomic_time/growth_rate_scale_sim` | 2.39 | 10 | 10 |
+| `atomic_time/delta_seconds` | 4.71 | 19 | 20 |
 
 *M10 part 6 (2026-12-11), `tests/atomic_time.bcyr`, the minimum of five runs, x86_64 ELF; each context made before the
 timed loop, as 2.1.0's is. The hour of the day is one exact `rem_euclid` (`_bhv64_rem_euclid`).*
@@ -641,12 +648,12 @@ timed loop, as 2.1.0's is. The hour of the day is one exact `rem_euclid` (`_bhv6
 
 | Bench | Rust 2.1.0 | Cyrius f32 | Cyrius f64 |
 |---|---:|---:|---:|
-| `neuroscience/mood_from_brain` | 9.84 | 81 | — |
-| `neuroscience/stress_from_brain` | 3.01 | 22 | — |
-| `neuroscience/energy_from_brain` | 3.91 | 34 | — |
-| `neuroscience/flow_from_brain` | 3.04 | 21 | — |
-| `neuroscience/apply_brain_state` | 22.5 | not carried | — |
-| `neuroscience/brain_adjusted` | 46.4 | 241 | — |
+| `neuroscience/mood_from_brain` | 9.84 | 70 | 70 |
+| `neuroscience/stress_from_brain` | 3.01 | 19 | 19 |
+| `neuroscience/energy_from_brain` | 3.91 | 32 | 32 |
+| `neuroscience/flow_from_brain` | 3.04 | 19 | 20 |
+| `neuroscience/apply_brain_state` | 22.5 | not carried | not carried |
+| `neuroscience/brain_adjusted` | 46.4 | 207 | 216 |
 
 *M10 part 7 (2026-12-11), `tests/neuroscience.bcyr`, the minimum of five runs, x86_64 ELF, on mastishk 2.0.2's
 default brain's effect. `apply_brain_state`, deprecated in 2.1.0, is not carried: its bench is attributed to ADR 009
@@ -659,19 +666,19 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 
 | Bench | Cyrius | Reading |
 |---|---:|---|
-| `logging/span_filtered` | 8 | a span pair with spans off (`-D BHV_TRACING`, the level above INFO), M1a part 2 |
-| `logging/span_sakshi_ungated` | 140 | sakshi 2.5.10's own pair at the same level, which tests no level (L6) |
-| `text/is_alphabetic` | 207 | one property lookup off the fast path (U+05D0); P7-06.03, the stdlib's `unicode_category`, is 771.6 |
-| `text/char_lowercase` | 215 | one char's lowercase from `src/ucd.cyr`'s runs (U+0410); P7-06.04, `unicode_to_lower`, is 420.2 |
-| `text/to_lowercase_64` | 3,306 | `str::to_lowercase` of 64 bytes of Latin, Cyrillic and Latin-1 capitals, no Σ (M1b part 1) |
-| `text/to_lowercase_64_sigma` | 8,582 | the same with Greek and its Σ, so Final_Sigma's context is read for every char |
-| `time/write` | 253 | chrono's RFC 3339 text of an instant with nanoseconds (M1b part 2) |
-| `time/read` | 418 | the same text read back |
-| `time/sub_micros` | 34 | `(now - then).num_microseconds()`, `apply_decay`'s step |
-| `owned/sort_64` | 4,035 | `_bhv_sort_stable` of 64 keys with ties and a NaN, descending (M1b part 4) |
-| `owned/push_1000` | 77,219 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
-| `stress/tick` | 31 | `StressState::tick` on one stressed mood (M5 part 2) |
-| `regulation/regulate_at_cap` | 90 | `RegulatedMood::regulate`, a suppression, the history at its cap of 256 |
+| `logging/span_filtered` | 7 | a span pair with spans off (`-D BHV_TRACING`, the level above INFO), M1a part 2 |
+| `logging/span_sakshi_ungated` | 147 | sakshi 2.5.10's own pair at the same level, which tests no level (L6) |
+| `text/is_alphabetic` | 213 | one property lookup off the fast path (U+05D0); P7-06.03, the stdlib's `unicode_category`, is 771.6 |
+| `text/char_lowercase` | 224 | one char's lowercase from `src/ucd.cyr`'s runs (U+0410); P7-06.04, `unicode_to_lower`, is 420.2 |
+| `text/to_lowercase_64` | 2,702 | `str::to_lowercase` of 64 bytes of Latin, Cyrillic and Latin-1 capitals, no Σ (M1b part 1) |
+| `text/to_lowercase_64_sigma` | 8,884 | the same with Greek and its Σ, so Final_Sigma's context is read for every char |
+| `time/write` | 250 | chrono's RFC 3339 text of an instant with nanoseconds (M1b part 2) |
+| `time/read` | 430 | the same text read back |
+| `time/sub_micros` | 35 | `(now - then).num_microseconds()`, `apply_decay`'s step |
+| `owned/sort_64` | 3,797 | `_bhv_sort_stable` of 64 keys with ties and a NaN, descending (M1b part 4) |
+| `owned/push_1000` | 38,650 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
+| `stress/tick` | 34 | `StressState::tick` on one stressed mood (M5 part 2) |
+| `regulation/regulate_at_cap` | 81 | `RegulatedMood::regulate`, a suppression, the history at its cap of 256 |
 | `patra_store/save_profile` | 10,261,000 | one profile saved over the last, brought to the disk (M9); ext4 on a SATA drive, the minimum of five runs, as the six below |
 | `patra_store/load_profile_10` | 64,200 | loaded, among 10 |
 | `patra_store/load_profile_1000` | 662,000 | loaded, among 1,000: no index, so the whole table is read (ADR 013) |
@@ -693,8 +700,8 @@ Two changes that move no bits (every parity row the same): the array layer's cop
 the sort's last pass, the JSON arena's realloc) move eight bytes at a time through `_bhv_copy_bytes` instead of the
 stdlib's byte-at-a-time `memcpy`, and the cast shims (`_bhv_widen`, `_bhv_narrow` and the f64 tier's identities) are
 `#inline`. Interleaved A/B against 518d5c5, five rounds, each side's median, x86_64 ELF, load average 1–3; "every
-round" marks a row whose every new run beat every old one. The module tables above are not re-recorded: their figures
-predate this bite.
+round" marks a row whose every new run beat every old one. The module tables above were re-recorded after the audit
+(the note at the top).
 
 | Bench | Before | After | Change |
 |---|---:|---:|---:|
