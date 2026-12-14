@@ -5,7 +5,8 @@
 
 ## Version
 
-**3.1.2** in `VERSION` (tagged at `1a4f4df`, released 2026-12-13): the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
+**3.1.3** in `VERSION` (2026-12-13, to be tagged): the store's document size limit and the audit's research list.
+**3.1.2** (tagged at `1a4f4df`, released 2026-12-13) is the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
 2026-12-13) is probe P6 on the library. **3.1.0** (M12,
 2026-12-12; tagged at `d493892`, released 2026-12-13) is the Cyrius port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
 until it is done (3.1.0, M12).
@@ -92,7 +93,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13 (b329143) |
 | P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13 (07b0202) |
 | 3.1.2: the audit's release; `VERSION` 3.1.2 | done 2026-12-13 (1a4f4df, tag 3.1.2; the full gate passed, 2,096 s) |
-| P(-1) step 5, external research: the roadmap's research list | done 2026-12-13, uncommitted at this writing |
+| P(-1) step 5, external research: the roadmap's research list | done 2026-12-13 |
+| 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13, uncommitted at this writing; the full gate passed (2,201 s) |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -648,9 +650,9 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 ## Tests
 
-At 3.1.2 (the release gate on 07b0202 and the release's files, 2026-12-13, 2,096 s): 338,582 f32 golden rows and
+At 3.1.3 (the release gate on 1a4f4df and the release's files, 2026-12-13, 2,201 s): 338,582 f32 golden rows and
 165,427 f64 rows, every one at 0 ulp on x86_64 ELF, PE and aarch64; 54 suites and their 44 f64 twins (98 corpus runs,
-every function executed: 1,982 of 1,982); the Rust test ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench
+every function executed: 1,986 of 1,986); the Rust test ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench
 files and 36 f64 twins, every criterion bench with a figure in both tiers' columns of
 `docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets, 49 checks.
 
@@ -1067,7 +1069,16 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) step 5, external research (2026-12-13, uncommitted at this writing).** Done in the session, not by agents:
+**3.1.3 is prepared (2026-12-13, uncommitted at this writing): the store's document size limit.** The maintainer's
+decision (2026-12-13): the limit applies to the store and the import only, 16 MiB by default and settable per store,
+and a save past it is refused too. `BhvPatraStore` gains `max_document` (`bhv_patra_store_set_max_document`,
+`bhv_patra_store_max_document`, `BHV_PATRA_MAX_DOCUMENT_DEFAULT`); a load past it answers `BHV_ERR_STORAGE` ("a
+document past the store's size limit"), a snapshot list skips one, the import counts one unreadable (ADR 009 row 42;
+tests/patra_store.tcyr, both tiers). The threat model, the migration guide, the roadmap's 3.1.3 section, the plan's
+row, `VERSION` 3.1.3, the bundles. The full gate passed on the release's tree (1a4f4df and these files, 2,201 s, every step
+exiting 0). **For the maintainer:** the commit, the tag 3.1.3 and the zugot recipe. **Left:** a trim for the scratch pool, `from_ocean`'s `round` rewrite, the length tables.
+
+**P(-1) step 5, external research (2026-12-13; released in 3.1.3).** Done in the session, not by agents:
 the models the modules name checked against their sources, each candidate against the code. The roadmap's 3.2.x
 section gains a list: ACT-R's fan effect (`spread_activation` ignores the source's link count) and sentiment's VADER
 heuristics (exclamation, capitals, dampeners, a contrastive "but") as behavior changes for 3.2.x; ACT-R's retrieval

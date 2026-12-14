@@ -20,7 +20,7 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.1.2"
+tag = "3.1.3"
 modules = ["dist/bhava.cyr"]
 ```
 
@@ -202,6 +202,9 @@ whole program.
 - An id longer than 255 bytes, holding a NUL, or not UTF-8 is refused.
 - `open_in_memory` is not carried: open a scratch file and remove it afterwards (row 23).
 - There is no busy timeout: a statement on a locked file waits for the lock (row 22).
+- A store has a document size limit, 16 MiB when it opens (from 3.1.3; row 42): a save past it is refused
+  (`BHV_ERR_STORAGE`), a load refuses one unread, a list of snapshots skips one, and the import leaves one out. Change
+  it with `bhv_patra_store_set_max_document(&s, bytes)`; 0 is no limit, as 2.1.0 had.
 - Each handle belongs to the thread that opened it (2.1.0's `!Sync`). Call `patra_init()` once on the main thread,
   before opening any store.
 
@@ -238,6 +241,7 @@ observe are:
 | `clamp` of a zero between zero bounds | left open by Rust | core's two comparisons in order: `clamp(−0, +0, 1)` is −0 | 33 |
 | a text parameter's bytes that are not UTF-8 | impossible (`&str`) | read as `String::from_utf8_lossy` reads them: each ill-formed run is one U+FFFD | 15 |
 | usize parameters | `usize` | the i64's word read unsigned: −1 is `usize::MAX` | 39 |
+| a stored document's size | any | at most the store's limit, 16 MiB unless changed (3.1.3) | 42 |
 | `neuroscience` | mastishk 1.3.0's f32 state | mastishk 2.0's f64 state; the effect's values differ by design | 24 |
 | `instinct_layer_score` with a NaN priority | depended on the NaN's place | jantu 2.0's rule: NaN ranks below every number | 36 |
 | trimmed mean, n ≥ 10 | core's selection order | sangha 2.0's ascending total order | 35 |

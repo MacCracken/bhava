@@ -112,6 +112,13 @@ column filled (docs/benchmarks-rust-v-cyrius.md). Left: P(-1) step 5 (external r
 the name lists and the library's texts; and the maintainer's three decisions (a document size limit for store loads
 and the import, a trim for the scratch pool, `from_ocean`'s `round` rewrite).
 
+## 3.1.3 — the store's document size limit
+
+*Done 2026-12-13.* The first of the audit's three decisions for the maintainer: a `BhvPatraStore` refuses a document
+past its size limit, 16 MiB when it opens and settable per store (ADR 009 row 42), on saves, loads, snapshot lists
+and the import; the codecs called directly keep 2.1.0's behavior. And the audit's research step, its list in the
+3.2.x section below. Left: a trim for the scratch pool, `from_ocean`'s `round` rewrite, the generated length tables.
+
 ## 3.2.x — the model-accuracy backlog (was "v3.0 — Deferred", plan D15)
 
 3.0 matches 2.1.0's behavior, so that parity proves the port. Each change below lands in 3.2.x with its own ADR and

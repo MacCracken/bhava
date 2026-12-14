@@ -631,6 +631,47 @@ fn failures(): i64 {
     return 0;
 }
 
+# Cyrius (ADR 009 row 42, 3.1.3): the store's document size limit. 16 MiB when it opens; a save past it is refused
+# with its reason and saves nothing; a load past it is refused unread, and loads again with no limit; a list of
+# snapshots skips one past it; the import leaves every document past it out, counted unreadable.
+fn the_limit(): i64 {
+    test_group("patra_store: the document size limit");
+    var s: BhvPatraStore;
+    var err: BhvError;
+    var rep: BhvImportReport;
+    var st: BhvEmotionalState;
+    var sn: BhvMoodSnapshot;
+    var l: BhvStoreSnapshots;
+    _ps_new(&s, "limit");
+    assert_eq(bhv_patra_store_max_document(&s), 16777216, "16 MiB when it opens");
+    assert_eq(_ps_put(&s, "a", "Small", BHV_TRAIT_LEVEL_HIGH), BHV_ERR_NONE, "a profile saved");
+    bhv_patra_store_set_max_document(&s, 20);
+    var e = _ps_put(&s, "b", "Past the limit", BHV_TRAIT_LEVEL_LOW);
+    bhv_patra_store_error(&s, &err);
+    var said = "a document past the store's size limit";
+    var same = err.alen == strlen(said) && memeq(err.a, said, err.alen) == 1;
+    assert_eq(e * 10 + same, 81, "a save past it: BHV_ERR_STORAGE, and why");
+    assert_eq(_ps_seen(&s, "b", "Past the limit"), BHV_ERR_NONE, "and nothing saved");
+    assert_eq(_ps_seen(&s, "a", "Small"), BHV_ERR_STORAGE, "a load past it is refused");
+    bhv_patra_store_set_max_document(&s, 0);
+    assert_eq(_ps_seen(&s, "a", "Small"), 131, "with no limit it loads");
+    bhv_patra_store_set_max_document(&s, 0 - 5);
+    assert_eq(bhv_patra_store_max_document(&s), 0, "a negative limit is none");
+    bhv_emotional_state_new(&st);
+    _ps_feel(&st, &sn, BHV_EMOTION_JOY, f32_from(0.5));
+    bhv_patra_store_append_snapshot(&s, "c", 1, &sn);
+    bhv_patra_store_set_max_document(&s, 20);
+    assert_eq(bhv_patra_store_load_snapshots(&s, "c", 1, 10, &l), BHV_ERR_NONE, "snapshots listed");
+    assert_eq(bhv_store_snapshots_len(&l) * 10 + l.skipped, 1, "the one past the limit skipped");
+    bhv_store_snapshots_drop(&l);
+    bhv_patra_store_set_max_document(&s, 1);
+    assert_eq(bhv_patra_store_import(&s, "tests/fixtures/export_v2.txt", &rep), BHV_ERR_NONE, "an import");
+    var got = rep.imported * 100 + rep.refused_ids * 10 + rep.unreadable;
+    assert_eq(got, 23, "the long id refused, the other 13 left out");
+    _ps_gone(&s);
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -644,6 +685,7 @@ fn main(): i64 {
     together();
     refused();
     moved();
+    the_limit();
     rolled_back();
     failures();
     return assert_summary();

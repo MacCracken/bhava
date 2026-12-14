@@ -31,6 +31,13 @@ const _BHV_PATRA_NO_MEMORY = 0 - 2;
 # its document could not be written whole, and nothing was saved.
 const _BHV_PATRA_NO_DOCUMENT = 0 - 3;
 
+# No code of patra's: a document past the store's size limit (bhv_patra_store_set_max_document), which a save does not
+# write and a load does not read.
+const _BHV_PATRA_TOO_LARGE = 0 - 4;
+
+# A store's document size limit when it opens, in bytes: 16 MiB (the maintainer, 2026-12-13; ADR 009 row 42).
+const BHV_PATRA_MAX_DOCUMENT_DEFAULT = 16777216;
+
 # The tables' names, NUL-separated.
 #must_use
 fn _bhv_ps_names(): i64 {
@@ -49,6 +56,7 @@ fn bhv_patra_error_str(code): i64 {
         PATRA_ERR_NOTFOUND => { return "a table is missing"; }
         PATRA_ERR_PAGE => { return "a page of the database is damaged"; }
         _BHV_PATRA_NO_DOCUMENT => { return "a field holds no variant of its enum"; }
+        _BHV_PATRA_TOO_LARGE => { return "a document past the store's size limit"; }
         _ => { return "patra refused a statement"; }
     }
     return 0;

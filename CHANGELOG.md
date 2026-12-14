@@ -1,11 +1,24 @@
 # Changelog
 
-## [Unreleased]
+## [3.1.3] — 2026-12-13
+
+The store's document size limit, the first of the P(-1) audit's three decisions for the maintainer, and the audit's
+research step. Every golden row is unchanged; the codecs called directly keep 2.1.0's behavior.
+
+### Added
+- **patra_store: a document size limit** (ADR 009 row 42; the maintainer, 2026-12-13) — a `BhvPatraStore` opens with
+  `BHV_PATRA_MAX_DOCUMENT_DEFAULT` (16 MiB), set by `bhv_patra_store_set_max_document(s, bytes)` (0 or less: none)
+  and read by `bhv_patra_store_max_document(s)`. A save whose document is longer is refused, `BHV_ERR_STORAGE` ("a
+  document past the store's size limit"), unsaved; a load refuses one unread; `load_snapshots` skips one as it skips
+  a row that fails to decode; the import leaves one out, counted unreadable. A JSON read takes 20 to 80 bytes of memory
+  per input byte, so one oversized row could take gigabytes before a load answered. Tests: tests/patra_store.tcyr,
+  both tiers.
 
 ### Changed
 - The roadmap's 3.2.x section lists the P(-1) research step's findings: ACT-R's fan effect and sentiment's VADER
   heuristics (behavior changes, each to its ADR); ACT-R's retrieval probability and latency and OCC's ten missing
   emotion types (append-only additions); Gross's antecedent regulation left to the consumer.
+- The threat model's JSON, store and import rows and the migration guide's storage section name the limit.
 
 ## [3.1.2] — 2026-12-13
 
