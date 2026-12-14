@@ -76,6 +76,12 @@ finding checked against the code before any fix. The logic review found no devia
   `flow/check_conditions` −14% (−27%), `mood/contagion` −13% (−16%), `mood/nudge` −20% (−3%). Some untouched mood rows
   ran a few ns slower (`mood/deviation` +11%), a code-placement effect (docs/benchmarks-rust-v-cyrius.md). Every parity
   row is unchanged.
+- **json, presets, affective: known text and the ring walked once** — `_bhv_name_at` scans past each name in place
+  (a `strlen` call per name before); a preset's identity texts, generated UTF-8, are copied without the lossy
+  reading's check (tests/presets.tcyr checks each); `compute_affective_metrics` walks the history ring with a wrapping
+  slot. Interleaved A/B against d4169b0, two runs of seven rounds: `zodiac/sign_profile` −33 to −35% (both tiers),
+  `presets/get_preset` −15 to −18%, `affective/compute_metrics_50` −8 to −13% (f64 −10%), `preset_full_prompt` −7 to
+  −9%; each faster in six or seven rounds of each run. Every parity row is unchanged.
 
 ## [3.1.1] — 2026-12-13
 

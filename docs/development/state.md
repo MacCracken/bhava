@@ -88,7 +88,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, bite 3a: word copies in the array layer and the JSON arena; the cast shims `#inline`; `belief.bcyr`'s rows each in a loop | done 2026-12-13 (d9a519c) |
 | P(-1) audit, bite 3b: the belief, activation and preference scans read their array once | done 2026-12-13 (1353849) |
 | P(-1) audit, bite 3c: the stable sort compares in its merge; `apply_decay` reads the causes once | done 2026-12-13 (578a368) |
-| P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13, uncommitted at this writing |
+| P(-1) audit, bite 3d: no clamp call for a value in range; `compatibility` in one loop | done 2026-12-13 (d4169b0; full gate passed, 2,390 s) |
+| P(-1) audit, bite 3e: names scanned in place; the presets' known text; affective walks the ring | done 2026-12-13, uncommitted at this writing |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1062,7 +1063,17 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**P(-1) audit, bite 3d (2026-12-13, uncommitted at this writing).** `MoodVector::set`, `sanitize_dim`, contagion's
+**P(-1) audit, bite 3e (2026-12-13, uncommitted at this writing).** `_bhv_name_at` scans past each name in place;
+a preset's identity texts are copied without the lossy reading's check (`_bhv_own_known`,
+`_bhv_identity_content_set_known`; tests/presets.tcyr checks every one is UTF-8); `compute_affective_metrics` and its
+autocorrelation walk the history ring with a wrapping slot. No bit moves. Interleaved A/B against d4169b0, two runs:
+`sign_profile` −33 to −35%, `get_preset` −15 to −18%, `compute_metrics_50` −8 to −13%; `template_apply`, back on its
+own code after a first form added a call, within placement. This ends the performance findings that keep every bit;
+`from_ocean`'s `round` rewrite stays the maintainer's call. **Open:** the bench tables and the f64 column re-recorded
+on a quiet host; generated length tables for the name lists, the presets' profile texts and the templates (a generator
+change, deferred); the full gate before the patch release.
+
+**P(-1) audit, bite 3d (2026-12-13, d4169b0; the full gate passed at it, 2,390 s).** `MoodVector::set`, `sanitize_dim`, contagion's
 and salience's clamps write `_bhv_clamp`'s two comparisons in place; `Normalized01::new` and `Balanced11::new` return a
 value in range first; flow's and appraisal's `clamp_or` sites call only out of range; `compatibility` folds both
 profiles in one loop (`_bhv_cosine_of` is the cosine's end, `_bhv_profile_all_kinds` gone). No bit moves. Interleaved

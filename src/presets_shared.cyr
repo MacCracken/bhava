@@ -84,7 +84,8 @@ fn _bhv_preset_make(out: *BhvPersonalityPreset, k): i64 {
     var end = _bhv_preset_first_at(k + 1);
     while (j < end && e == BHV_ERR_NONE) {
         s = _bhv_preset_pair_text(j);
-        e = bhv_identity_content_set(ic, _bhv_preset_pair_layer(j), s, strlen(s));
+        # The preset's own text, generated UTF-8 (tests/presets.tcyr): copied without the lossy reading's check.
+        e = _bhv_identity_content_set_known(ic, _bhv_preset_pair_layer(j), s, strlen(s));
         j = j + 1;
     }
     if (e != BHV_ERR_NONE) {

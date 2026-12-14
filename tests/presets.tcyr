@@ -346,6 +346,23 @@ fn failures(): i64 {
     return 0;
 }
 
+# Cyrius (P(-1) audit): a preset's identity texts are copied without the lossy reading's UTF-8 check
+# (_bhv_own_known), which holds only while every one of them is UTF-8: each pair's text is checked here.
+fn texts_utf8(): i64 {
+    test_group("presets: every identity text is UTF-8");
+    var end = _bhv_preset_first_at(BHV_PRESET_COUNT);
+    var bad = 0;
+    var j = 0;
+    while (j < end) {
+        var s = _bhv_preset_pair_text(j);
+        if (_bhv_utf8_ok(s, strlen(s)) != 1) { bad = bad + 1; }
+        j = j + 1;
+    }
+    assert_eq(end > 0, 1, "the presets hold identity texts");
+    assert_eq(bad, 0, "each is UTF-8");
+    return 0;
+}
+
 # Runs every group and returns the failure count.
 fn main(): i64 {
     alloc_init();
@@ -354,6 +371,7 @@ fn main(): i64 {
     profiles();
     identities();
     failures();
+    texts_utf8();
     return assert_summary();
 }
 

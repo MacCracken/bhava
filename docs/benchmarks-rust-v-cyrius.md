@@ -792,3 +792,29 @@ rows that moved one way in most rounds are read.
 9), f64 `intensity` +35% and `blend` +6% (7 of 9 each). As in bite 3a, the edits move the code after them: a placement
 effect of a few ns, not a cost they added. `group_compatibility` reaches the cosine's end through one more call
 (`_bhv_cosine_of`).*
+
+## The P(-1) audit, bite 3e (2026-12-13)
+
+Text the library already knows and the history ring walked once. `_bhv_name_at` (every enum's name, Display and JSON
+variant) steps past each name with a scan in place, where it called `strlen` per name; a preset's identity texts,
+generated UTF-8 (tests/presets.tcyr checks each), are copied without the lossy reading's check (`_bhv_own_known`,
+`_bhv_identity_content_set_known`); `compute_affective_metrics` and its autocorrelation walk the history ring with a
+wrapping slot, where each snapshot was found by `bhv_mood_history_get` (three calls and a division). No bit moves
+(every parity row the same). Interleaved A/B against d4169b0, seven rounds, pinned to CPU 10, twice: at load average
+2–5 (figures near the tables') and, after the fix below, at 6–7.
+
+| Bench | First run | Second run |
+|---|---:|---:|
+| `zodiac/sign_profile` (f32; f64) | −33%; −34% (7 of 7 each) | −35% (7 of 7) |
+| `presets/get_preset` | −18% (7 of 7) | −15% (7 of 7) |
+| `affective/compute_metrics_50` (f32; f64) | −13% (7 of 7); −10% (6 of 7) | −8% (6 of 7) |
+| `presets/preset_full_prompt` | −9% (7 of 7) | −7% (6 of 7) |
+| `zodiac/manifest_full` (f32; f64) | −7%; −6% (7 of 7 each) | +1% (4 of 7) |
+| `archetype/template_apply` | +6% (0 of 7) | +5% (2 of 7) |
+
+*The first run's `template_apply` was slower in every round: the public `bhv_identity_content_set` and `_bhv_own_text`
+had become wrappers over the new paths, a call more each. Both have their own bodies again, and `template_apply` runs
+the code it ran before; what is left of its +5%, and the zodiac rows that moved the other way between the runs
+(`detect_aspects`, `manifest_sun_only`), is placement. A template's text is the caller's to build, so `apply` keeps
+the lossy reading.*
+

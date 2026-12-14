@@ -77,12 +77,6 @@ fn bhv_snapshot_granularity(m: *BhvMoodVector): i64 {  # f32
     return entropy;
 }
 
-# The mood of history h's snapshot i, the oldest 0.
-#must_use
-fn _bhv_affective_mood(h: *BhvMoodHistory, i): *BhvMoodVector {
-    return _bhv_mood_snapshot_mood_at(bhv_mood_history_get(h, i));
-}
-
 # `lag1_autocorrelation(&values)` (affective.rs:203) of each dimension over the history: how far each value's distance
 # from the mean follows the one before it. 2.1.0 takes one dimension at a time; the six are walked together here, each
 # sum still in the snapshots' order, so a snapshot is looked up twice and not twelve times. For each dimension e, 1 in
@@ -107,9 +101,14 @@ fn _bhv_lag1_autocorrelations(h: *BhvMoodHistory, out: *f32, ok: *i64): i64 {
         e = e + 1;
     }
     if (n < 2) { return 0; }
+    # The ring walked oldest first with a wrapping slot (no division per snapshot).
+    var ha: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var s0: *BhvMoodSnapshot = _bhv_mood_snapshot_at(ha.data, 0);
+    var start = _bhv_mood_history_slot(h, 0);
+    var slot = start;
     var i = 0;
     while (i < n) {
-        var f: *f32 = _bhv_affective_mood(h, i);
+        var f: *f32 = _bhv_mood_snapshot_mood_at(s0 + slot);
         e = 0;
         while (e < BHV_EMOTION_COUNT) {
             var x: f32 = f[e];
@@ -117,6 +116,8 @@ fn _bhv_lag1_autocorrelations(h: *BhvMoodHistory, out: *f32, ok: *i64): i64 {
             mean[e] = s + x;
             e = e + 1;
         }
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     var count: f32 = _bhv_of_int(n);
@@ -126,9 +127,10 @@ fn _bhv_lag1_autocorrelations(h: *BhvMoodHistory, out: *f32, ok: *i64): i64 {
         mean[e] = t / count;
         e = e + 1;
     }
+    slot = start;
     i = 0;
     while (i < n) {
-        var g: *f32 = _bhv_affective_mood(h, i);
+        var g: *f32 = _bhv_mood_snapshot_mood_at(s0 + slot);
         e = 0;
         while (e < BHV_EMOTION_COUNT) {
             var y: f32 = g[e];
@@ -144,6 +146,8 @@ fn _bhv_lag1_autocorrelations(h: *BhvMoodHistory, out: *f32, ok: *i64): i64 {
             last[e] = d;
             e = e + 1;
         }
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     var found = 0;
@@ -183,9 +187,13 @@ fn bhv_compute_affective_metrics(out: *BhvAffectiveMetrics, h: *BhvMoodHistory):
     var gs: f32 = -zero;
     var ds: f32 = -zero;
     var last: *BhvMoodVector = 0;
+    # The ring walked oldest first with a wrapping slot (no division per snapshot).
+    var ha: *BhvArray = _bhv_mood_history_snapshots_at(h);
+    var s0: *BhvMoodSnapshot = _bhv_mood_snapshot_at(ha.data, 0);
+    var slot = _bhv_mood_history_slot(h, 0);
     var i = 0;
     while (i < n) {
-        var m: *BhvMoodVector = _bhv_affective_mood(h, i);
+        var m: *BhvMoodVector = _bhv_mood_snapshot_mood_at(s0 + slot);
         var c: f32 = bhv_snapshot_complexity(m);
         var g: f32 = bhv_snapshot_granularity(m);
         cs = cs + c;
@@ -195,6 +203,8 @@ fn bhv_compute_affective_metrics(out: *BhvAffectiveMetrics, h: *BhvMoodHistory):
             ds = ds + d;
         }
         last = m;
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     out.complexity = cs / count;

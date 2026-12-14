@@ -228,6 +228,20 @@ fn bhv_identity_content_set(c: *BhvIdentityContent, layer, p, n): i64 {
     return BHV_ERR_NONE;
 }
 
+# bhv_identity_content_set of n bytes the library holds as UTF-8, copied as they are (_bhv_own_known): a preset's.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *c unchanged.
+fn _bhv_identity_content_set_known(c: *BhvIdentityContent, layer, p, n): i64 {
+    if (_bhv_is_layer(layer) == 0) { return BHV_ERR_NONE; }
+    var nl[8];
+    var q = _bhv_own_known(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var w: *i64 = c;
+    _bhv_own_free(w[2 * layer]);
+    w[2 * layer] = q;
+    w[2 * layer + 1] = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
 # Rust's `content.clear(layer)` (archetype.rs:125): the layer has no content, its text given back. Returns 0.
 fn bhv_identity_content_clear(c: *BhvIdentityContent, layer): i64 {
     if (_bhv_is_layer(layer) == 0) { return 0; }

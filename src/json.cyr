@@ -212,7 +212,9 @@ fn _bhv_name_at(names, n, k): i64 {
     var name = names;
     var j = 0;
     while (j < k) {
-        name = name + strlen(name) + 1;
+        # Past one name and its NUL, scanned in place (a strlen call per name was most of a short lookup).
+        while (load8(name) != 0) { name = name + 1; }
+        name = name + 1;
         j = j + 1;
     }
     return name;

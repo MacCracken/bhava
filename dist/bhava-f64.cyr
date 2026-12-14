@@ -5993,6 +5993,22 @@ fn _bhv_own_text(p, n, lenp): i64 {
     return q;
 }
 
+# _bhv_own_text of n bytes known to be UTF-8 (the library's own text, generated from 2.1.0's literals;
+# tests/presets.tcyr checks the presets'): the copy, without the check such text always passes. Its length into *lenp;
+# 0 when the block can't be had, *lenp untouched.
+#must_use
+fn _bhv_own_known(p, n, lenp): i64 {
+    if (p == 0 || n <= 0) {
+        store64(lenp, 0);
+        return &_bhv_empty_text;
+    }
+    var same = _bhv_alloc(n);
+    if (same == 0) { return 0; }
+    _bhv_copy_bytes(same, p, n);
+    store64(lenp, n);
+    return same;
+}
+
 # Gives back a text _bhv_own_text made; 0 and the shared empty text are ignored. Returns 0.
 fn _bhv_own_free(q): i64 {
     if (q == 0 || q == &_bhv_empty_text) { return 0; }
@@ -6495,7 +6511,9 @@ fn _bhv_name_at(names, n, k): i64 {
     var name = names;
     var j = 0;
     while (j < k) {
-        name = name + strlen(name) + 1;
+        # Past one name and its NUL, scanned in place (a strlen call per name was most of a short lookup).
+        while (load8(name) != 0) { name = name + 1; }
+        name = name + 1;
         j = j + 1;
     }
     return name;
@@ -13826,6 +13844,20 @@ fn bhv_identity_content_set(c: *BhvIdentityContent, layer, p, n): i64 {
     return BHV_ERR_NONE;
 }
 
+# bhv_identity_content_set of n bytes the library holds as UTF-8, copied as they are (_bhv_own_known): a preset's.
+# BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *c unchanged.
+fn _bhv_identity_content_set_known(c: *BhvIdentityContent, layer, p, n): i64 {
+    if (_bhv_is_layer(layer) == 0) { return BHV_ERR_NONE; }
+    var nl[8];
+    var q = _bhv_own_known(p, n, &nl);
+    if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
+    var w: *i64 = c;
+    _bhv_own_free(w[2 * layer]);
+    w[2 * layer] = q;
+    w[2 * layer + 1] = load64(&nl);
+    return BHV_ERR_NONE;
+}
+
 # Rust's `content.clear(layer)` (archetype.rs:125): the layer has no content, its text given back. Returns 0.
 fn bhv_identity_content_clear(c: *BhvIdentityContent, layer): i64 {
     if (_bhv_is_layer(layer) == 0) { return 0; }
@@ -15246,7 +15278,8 @@ fn _bhv_preset_make(out: *BhvPersonalityPreset, k): i64 {
     var end = _bhv_preset_first_at(k + 1);
     while (j < end && e == BHV_ERR_NONE) {
         s = _bhv_preset_pair_text(j);
-        e = bhv_identity_content_set(ic, _bhv_preset_pair_layer(j), s, strlen(s));
+        # The preset's own text, generated UTF-8 (tests/presets.tcyr): copied without the lossy reading's check.
+        e = _bhv_identity_content_set_known(ic, _bhv_preset_pair_layer(j), s, strlen(s));
         j = j + 1;
     }
     if (e != BHV_ERR_NONE) {
@@ -20578,12 +20611,6 @@ fn bhv64_snapshot_granularity(m: *Bhv64MoodVector): f64 {
     return entropy;
 }
 
-# The mood of history h's snapshot i, the oldest 0.
-#must_use
-fn _bhv64_affective_mood(h: *Bhv64MoodHistory, i): *Bhv64MoodVector {
-    return _bhv64_mood_snapshot_mood_at(bhv64_mood_history_get(h, i));
-}
-
 # `lag1_autocorrelation(&values)` (affective.rs:203) of each dimension over the history: how far each value's distance
 # from the mean follows the one before it. 2.1.0 takes one dimension at a time; the six are walked together here, each
 # sum still in the snapshots' order, so a snapshot is looked up twice and not twelve times. For each dimension e, 1 in
@@ -20608,9 +20635,14 @@ fn _bhv64_lag1_autocorrelations(h: *Bhv64MoodHistory, out: *f64, ok: *i64): i64 
         e = e + 1;
     }
     if (n < 2) { return 0; }
+    # The ring walked oldest first with a wrapping slot (no division per snapshot).
+    var ha: *BhvArray = _bhv64_mood_history_snapshots_at(h);
+    var s0: *Bhv64MoodSnapshot = _bhv64_mood_snapshot_at(ha.data, 0);
+    var start = _bhv64_mood_history_slot(h, 0);
+    var slot = start;
     var i = 0;
     while (i < n) {
-        var f: *f64 = _bhv64_affective_mood(h, i);
+        var f: *f64 = _bhv64_mood_snapshot_mood_at(s0 + slot);
         e = 0;
         while (e < BHV_EMOTION_COUNT) {
             var x: f64 = f[e];
@@ -20618,6 +20650,8 @@ fn _bhv64_lag1_autocorrelations(h: *Bhv64MoodHistory, out: *f64, ok: *i64): i64 
             mean[e] = s + x;
             e = e + 1;
         }
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     var count: f64 = _bhv64_of_int(n);
@@ -20627,9 +20661,10 @@ fn _bhv64_lag1_autocorrelations(h: *Bhv64MoodHistory, out: *f64, ok: *i64): i64 
         mean[e] = t / count;
         e = e + 1;
     }
+    slot = start;
     i = 0;
     while (i < n) {
-        var g: *f64 = _bhv64_affective_mood(h, i);
+        var g: *f64 = _bhv64_mood_snapshot_mood_at(s0 + slot);
         e = 0;
         while (e < BHV_EMOTION_COUNT) {
             var y: f64 = g[e];
@@ -20645,6 +20680,8 @@ fn _bhv64_lag1_autocorrelations(h: *Bhv64MoodHistory, out: *f64, ok: *i64): i64 
             last[e] = d;
             e = e + 1;
         }
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     var found = 0;
@@ -20684,9 +20721,13 @@ fn bhv64_compute_affective_metrics(out: *Bhv64AffectiveMetrics, h: *Bhv64MoodHis
     var gs: f64 = -zero;
     var ds: f64 = -zero;
     var last: *Bhv64MoodVector = 0;
+    # The ring walked oldest first with a wrapping slot (no division per snapshot).
+    var ha: *BhvArray = _bhv64_mood_history_snapshots_at(h);
+    var s0: *Bhv64MoodSnapshot = _bhv64_mood_snapshot_at(ha.data, 0);
+    var slot = _bhv64_mood_history_slot(h, 0);
     var i = 0;
     while (i < n) {
-        var m: *Bhv64MoodVector = _bhv64_affective_mood(h, i);
+        var m: *Bhv64MoodVector = _bhv64_mood_snapshot_mood_at(s0 + slot);
         var c: f64 = bhv64_snapshot_complexity(m);
         var g: f64 = bhv64_snapshot_granularity(m);
         cs = cs + c;
@@ -20696,6 +20737,8 @@ fn bhv64_compute_affective_metrics(out: *Bhv64AffectiveMetrics, h: *Bhv64MoodHis
             ds = ds + d;
         }
         last = m;
+        slot = slot + 1;
+        if (slot == ha.cap) { slot = 0; }
         i = i + 1;
     }
     out.complexity = cs / count;
