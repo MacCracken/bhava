@@ -37,6 +37,6 @@ clean P2_FULL_POW13,P2_FULL_EXP,P2_HEAD
 run P2_FULL_POW13,P2_FULL_EXP,P2_HEAD p2_midpoints.head-several.expected
 
 # A typed f64 global initialized with a hex literal below 2^52, a positive f64 subnormal's bits (0x0000000000000001
-# and 0x000FFFFFFFFFFFFF), warns once each, and keeps the bits (the run prints them); 6.7.18's text.
+# and 0x000FFFFFFFFFFFFF), warns once each, and keeps the bits (the run prints them); 6.7.24's text.
 warn P2_HEX_SUB 2 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 run P2_HEX_SUB p2_midpoints.hexsub.expected

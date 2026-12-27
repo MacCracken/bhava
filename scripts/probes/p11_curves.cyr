@@ -54,8 +54,6 @@
 #   cyrius build scripts/probes/p11_curves.cyr build/probes/p11_curves && ./build/probes/p11_curves
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
 include "scripts/probes/p11_curves_mod.cyr"

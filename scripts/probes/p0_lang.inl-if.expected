@@ -1,0 +1,2 @@
+P0-07.13 #inline fn { var t = a + b; if (a > b) { return a; } return t; } at (5, 2) = 5
+P0-07.14 the same at (2, 5) = 7

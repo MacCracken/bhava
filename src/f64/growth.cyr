@@ -255,6 +255,6 @@ fn bhv64_growth_ledger_from_json(text, len, out: *Bhv64GrowthLedger): Result {
     if (e == BHV_ERR_NONE && _bhv64_jr_growth_ledger(&doc, _bhv_json_root(&doc), &t) == 0) { e = BHV_ERR_DESERIALIZE; }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) { return Err(e); }
-    _bhv_copy_bytes(out, &t, sizeof(Bhv64GrowthLedger));
+    memcpy(out, &t, sizeof(Bhv64GrowthLedger));
     return Ok(0);
 }

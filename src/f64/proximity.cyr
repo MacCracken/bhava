@@ -282,7 +282,7 @@ fn bhv64_proximity_system_clone(out: *Bhv64ProximitySystem, s: *Bhv64ProximitySy
         bhv64_proximity_system_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(Bhv64ProximitySystem));
+    memcpy(out, &c, sizeof(Bhv64ProximitySystem));
     return BHV_ERR_NONE;
 }
 
@@ -383,9 +383,9 @@ fn bhv64_proximity_system_remove_location(s: *Bhv64ProximitySystem, tag, n): i64
         if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 0) {
             if (w != k) {
                 var q: *Bhv64ProximityRule = _bhv64_proximity_rule_at(a.data, w);
-                _bhv_copy_bytes(&t, q, sizeof(Bhv64ProximityRule));
-                _bhv_copy_bytes(q, r, sizeof(Bhv64ProximityRule));
-                _bhv_copy_bytes(r, &t, sizeof(Bhv64ProximityRule));
+                memcpy(&t, q, sizeof(Bhv64ProximityRule));
+                memcpy(q, r, sizeof(Bhv64ProximityRule));
+                memcpy(r, &t, sizeof(Bhv64ProximityRule));
             }
             w = w + 1;
         }
@@ -445,6 +445,6 @@ fn bhv64_proximity_system_from_json(text, len, out: *Bhv64ProximitySystem): Resu
         bhv64_proximity_system_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(Bhv64ProximitySystem));
+    memcpy(out, &s, sizeof(Bhv64ProximitySystem));
     return Ok(0);
 }

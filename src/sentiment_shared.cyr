@@ -441,7 +441,7 @@ fn bhv_sentiment_config_clone(out: *BhvSentimentConfig, src: *BhvSentimentConfig
         }
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvSentimentConfig));
+    memcpy(out, &c, sizeof(BhvSentimentConfig));
     return BHV_ERR_NONE;
 }
 
@@ -523,6 +523,6 @@ fn bhv_sentiment_config_from_json(text, len, out: *BhvSentimentConfig): Result {
         bhv_sentiment_config_drop(&c);
         return Err(e);
     }
-    _bhv_copy_words(out, &c, sizeof(BhvSentimentConfig));
+    memcpy(out, &c, sizeof(BhvSentimentConfig));
     return Ok(0);
 }

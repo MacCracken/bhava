@@ -10,12 +10,8 @@
 # from the optimizer; docs/benchmarks-rust-v-cyrius.md holds 2.1.0's recorded times beside these.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -132,7 +128,7 @@ fn bench_vector(name, which, a: *BhvMoodVector, b: *BhvMoodVector, n: i64): i64 
 fn bench_state(name, which, s: *BhvEmotionalState, t: *BhvMoodTrigger, n: i64): i64 {
     var m0: BhvMoodVector;
     var mood: *BhvMoodVector = _bhv_emotional_state_mood_at(s);
-    _bhv_copy_words(&m0, mood, sizeof(BhvMoodVector));
+    memcpy(&m0, mood, sizeof(BhvMoodVector));
     var lp: *BhvTime = _bhv_emotional_state_last_updated_at(s);
     var l0: BhvTime;
     l0.secs = lp.secs;
@@ -150,14 +146,14 @@ fn bench_state(name, which, s: *BhvEmotionalState, t: *BhvMoodTrigger, n: i64): 
             var d: f32 = bhv_emotional_state_deviation(s);
             _mb_sink = d;
         } elif (which == 2) {
-            _bhv_copy_words(mood, &m0, sizeof(BhvMoodVector));
+            memcpy(mood, &m0, sizeof(BhvMoodVector));
             lp.secs = l0.secs;
             lp.nanos = l0.nanos;
             bhv_emotional_state_apply_decay(s, &future);
         } elif (which == 3) {
             _mb_sink = bhv_emotional_state_classify(s);
         } else {
-            _bhv_copy_words(mood, &m0, sizeof(BhvMoodVector));
+            memcpy(mood, &m0, sizeof(BhvMoodVector));
             bhv_emotional_state_apply_trigger(s, t);
         }
         i = i + 1;
@@ -285,7 +281,7 @@ fn bench_part5(n: i64): i64 {
     bench_batch_start(ds);
     i = 0;
     while (i < n) {
-        _bhv_copy_words(&d, &d0, sizeof(BhvDampedResponse));
+        memcpy(&d, &d0, sizeof(BhvDampedResponse));
         bhv_damped_response_step(&d, dt);
         i = i + 1;
     }
@@ -413,7 +409,7 @@ fn bench_part6(n: i64): i64 {
     bench_batch_start(ad);
     i = 0;
     while (i < n) {
-        _bhv_copy_words(&ab, &ab0, sizeof(BhvAdaptiveBaseline));
+        memcpy(&ab, &ab0, sizeof(BhvAdaptiveBaseline));
         bhv_adaptive_baseline_adapt(&ab, &pos);
         i = i + 1;
     }

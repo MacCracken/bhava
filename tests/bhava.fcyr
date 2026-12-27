@@ -25,12 +25,8 @@
 # display rules, and eq's and display_rules' readers. The store joins at M9.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -2260,10 +2256,12 @@ fn fz_tastes(data, len): i64 {
     return 0;
 }
 
+# A profile's two texts, 16 KiB each, taken in main: as static data they took a --bounds build past the compiler's
+# advisory line of 131,072 bytes.
 var _fz_zo_hdr[3];
-var _fz_zo: u8[16384];
+var _fz_zo = 0;
 var _fz_zo_hdr2[3];
-var _fz_zo2: u8[16384];
+var _fz_zo2 = 0;
 
 # zodiac's readers, ZodiacSign, Element, Modality, Planet, AspectKind, NatalChart, Aspect and ManifestedProfile: a chart
 # read from the input, or filled by its bytes, manifests; its mood stays in [-1, 1] and its burnout above its fatigue
@@ -2318,14 +2316,14 @@ fn fz_charts(data, len): i64 {
     var lo: f32 = s.threshold_fatigue;
     if (!(hi > lo && hi <= f32_from(1.0))) { fz_fail("burnout before tiredness"); }
     if (len % 8 == 0) {
-        var n = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr, &_fz_zo, 16384), &p);
+        var n = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr, _fz_zo, 16384), &p);
         var q: BhvManifestedProfile;
-        var t8, v8 = bhv_manifested_profile_from_json(&_fz_zo, n, &q);
+        var t8, v8 = bhv_manifested_profile_from_json(_fz_zo, n, &q);
         if (is_ok(t8) == 0) {
             fz_fail("a profile's own JSON is refused");
         } else {
-            var w = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr2, &_fz_zo2, 16384), &q);
-            if (w != n || memeq(&_fz_zo, &_fz_zo2, n) == 0) { fz_fail("a profile reads back changed"); }
+            var w = bhv_manifested_profile_to_json(bhv_sb_on(&_fz_zo_hdr2, _fz_zo2, 16384), &q);
+            if (w != n || memeq(_fz_zo, _fz_zo2, n) == 0) { fz_fail("a profile reads back changed"); }
             bhv_manifested_profile_drop(&q);
         }
     }
@@ -2507,6 +2505,12 @@ fn fz_seed(k): i64 {
 # four times. Every JSON reader must accept some input.
 fn main(): i64 {
     alloc_init();
+    _fz_zo = alloc(16384);
+    _fz_zo2 = alloc(16384);
+    if (_fz_zo == 0 || _fz_zo2 == 0) {
+        println("fuzz: no memory for the harness");
+        return 1;
+    }
     _bhv_alloc_track(1);
     # The scratch pool keeps its buffers for the next call: made now, at more than any input needs, they are no blocks
     # that an input keeps. Two, since a filter holds one while its sort takes another.

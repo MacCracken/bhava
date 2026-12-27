@@ -7,11 +7,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (P0-01), so these are
 # the only way to a nested field's or an array record's address. Each helper's parameter is untyped, so its
-# arithmetic is in bytes. Each offset is the preceding fields' sizes, written
-# so that gen_f64.py's renaming gives the f64 twin's (`sizeof(f64)`, a nested struct's `sizeof`); tests/layout.tcyr
-# checks every one (ADR 015).
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# arithmetic is in bytes; the numbers are the compiler's (`offsetof`, `sizeof`). gen_f64.py's
+# renaming of the struct gives the f64 twin's; tests/layout.tcyr checks every one (ADR 015).
 
 # Bhv64ThresholdClassifier: 32 bytes in the f64 tier.
 
@@ -80,7 +77,7 @@ fn _bhv64_mood_trigger_at(base, i): *Bhv64MoodTrigger {
 #must_use
 #pure
 fn _bhv64_mood_trigger_responses_at(p): *BhvArray {
-    return p + 16;
+    return p + offsetof(Bhv64MoodTrigger, responses);
 }
 
 # Bhv64EmotionalState: 104 bytes in the f64 tier.
@@ -96,28 +93,28 @@ fn _bhv64_emotional_state_at(base, i): *Bhv64EmotionalState {
 #must_use
 #pure
 fn _bhv64_emotional_state_mood_at(p): *Bhv64MoodVector {
-    return p + 0;
+    return p + offsetof(Bhv64EmotionalState, mood);
 }
 
 # The address of `baseline` (Bhv64MoodVector) in the Bhv64EmotionalState at p.
 #must_use
 #pure
 fn _bhv64_emotional_state_baseline_at(p): *Bhv64MoodVector {
-    return p + sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64EmotionalState, baseline);
 }
 
 # The address of `last_updated` (BhvTime) in the Bhv64EmotionalState at p.
 #must_use
 #pure
 fn _bhv64_emotional_state_last_updated_at(p): *BhvTime {
-    return p + 8 + 2 * sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64EmotionalState, last_updated);
 }
 
 # The address of `active_causes` (BhvArray) in the Bhv64EmotionalState at p.
 #must_use
 #pure
 fn _bhv64_emotional_state_active_causes_at(p): *BhvArray {
-    return p + 8 + 2 * sizeof(Bhv64MoodVector) + sizeof(BhvTime);
+    return p + offsetof(Bhv64EmotionalState, active_causes);
 }
 
 # Bhv64MoodSnapshot: 52 bytes in the f64 tier.
@@ -133,14 +130,14 @@ fn _bhv64_mood_snapshot_at(base, i): *Bhv64MoodSnapshot {
 #must_use
 #pure
 fn _bhv64_mood_snapshot_mood_at(p): *Bhv64MoodVector {
-    return p + 0;
+    return p + offsetof(Bhv64MoodSnapshot, mood);
 }
 
 # The address of `timestamp` (BhvTime) in the Bhv64MoodSnapshot at p.
 #must_use
 #pure
 fn _bhv64_mood_snapshot_timestamp_at(p): *BhvTime {
-    return p + 8 + sizeof(Bhv64MoodVector) + sizeof(f64);
+    return p + offsetof(Bhv64MoodSnapshot, timestamp);
 }
 
 # Bhv64MoodHistory: 48 bytes in the f64 tier.
@@ -156,7 +153,7 @@ fn _bhv64_mood_history_at(base, i): *Bhv64MoodHistory {
 #must_use
 #pure
 fn _bhv64_mood_history_snapshots_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64MoodHistory, snapshots);
 }
 
 # Bhv64EmotionalMemory: 44 bytes in the f64 tier.
@@ -172,7 +169,7 @@ fn _bhv64_emotional_memory_at(base, i): *Bhv64EmotionalMemory {
 #must_use
 #pure
 fn _bhv64_emotional_memory_mood_at(p): *Bhv64MoodVector {
-    return p + 16;
+    return p + offsetof(Bhv64EmotionalMemory, mood);
 }
 
 # Bhv64EmotionalMemoryBank: 40 bytes in the f64 tier.
@@ -188,7 +185,7 @@ fn _bhv64_emotional_memory_bank_at(base, i): *Bhv64EmotionalMemoryBank {
 #must_use
 #pure
 fn _bhv64_emotional_memory_bank_memories_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64EmotionalMemoryBank, memories);
 }
 
 # Bhv64ContagionParams: 8 bytes in the f64 tier.
@@ -222,14 +219,14 @@ fn _bhv64_adaptive_baseline_at(base, i): *Bhv64AdaptiveBaseline {
 #must_use
 #pure
 fn _bhv64_adaptive_baseline_core_at(p): *Bhv64MoodVector {
-    return p + 0;
+    return p + offsetof(Bhv64AdaptiveBaseline, core);
 }
 
 # The address of `adapted` (Bhv64MoodVector) in the Bhv64AdaptiveBaseline at p.
 #must_use
 #pure
 fn _bhv64_adaptive_baseline_adapted_at(p): *Bhv64MoodVector {
-    return p + sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64AdaptiveBaseline, adapted);
 }
 
 # Bhv64ActionTendency: 12 bytes in the f64 tier.
@@ -281,21 +278,21 @@ fn _bhv64_spirit_at(base, i): *Bhv64Spirit {
 #must_use
 #pure
 fn _bhv64_spirit_passions_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64Spirit, passions);
 }
 
 # The address of `inspirations` (BhvArray) in the Bhv64Spirit at p.
 #must_use
 #pure
 fn _bhv64_spirit_inspirations_at(p): *BhvArray {
-    return p + sizeof(BhvArray);
+    return p + offsetof(Bhv64Spirit, inspirations);
 }
 
 # The address of `pains` (BhvArray) in the Bhv64Spirit at p.
 #must_use
 #pure
 fn _bhv64_spirit_pains_at(p): *BhvArray {
-    return p + 2 * sizeof(BhvArray);
+    return p + offsetof(Bhv64Spirit, pains);
 }
 
 # Bhv64SentimentResult: 96 bytes in the f64 tier.
@@ -311,21 +308,21 @@ fn _bhv64_sentiment_result_at(base, i): *Bhv64SentimentResult {
 #must_use
 #pure
 fn _bhv64_sentiment_result_emotions_at(p): *BhvArray {
-    return p + 2 * sizeof(f64);
+    return p + offsetof(Bhv64SentimentResult, emotions);
 }
 
 # The address of `matched_keywords` (BhvArray) in the Bhv64SentimentResult at p.
 #must_use
 #pure
 fn _bhv64_sentiment_result_matched_keywords_at(p): *BhvArray {
-    return p + 2 * sizeof(f64) + sizeof(BhvArray);
+    return p + offsetof(Bhv64SentimentResult, matched_keywords);
 }
 
 # The address of `texts` (BhvArena) in the Bhv64SentimentResult at p.
 #must_use
 #pure
 fn _bhv64_sentiment_result_texts_at(p): *BhvArena {
-    return p + 2 * sizeof(f64) + 2 * sizeof(BhvArray);
+    return p + offsetof(Bhv64SentimentResult, texts);
 }
 
 # Bhv64SentenceResult: 112 bytes in the f64 tier.
@@ -341,7 +338,7 @@ fn _bhv64_sentence_result_at(base, i): *Bhv64SentenceResult {
 #must_use
 #pure
 fn _bhv64_sentence_result_sentiment_at(p): *Bhv64SentimentResult {
-    return p + 16;
+    return p + offsetof(Bhv64SentenceResult, sentiment);
 }
 
 # Bhv64DocumentResult: 128 bytes in the f64 tier.
@@ -357,14 +354,14 @@ fn _bhv64_document_result_at(base, i): *Bhv64DocumentResult {
 #must_use
 #pure
 fn _bhv64_document_result_aggregate_at(p): *Bhv64SentimentResult {
-    return p + 0;
+    return p + offsetof(Bhv64DocumentResult, aggregate);
 }
 
 # The address of `sentences` (BhvArray) in the Bhv64DocumentResult at p.
 #must_use
 #pure
 fn _bhv64_document_result_sentences_at(p): *BhvArray {
-    return p + sizeof(Bhv64SentimentResult);
+    return p + offsetof(Bhv64DocumentResult, sentences);
 }
 
 # Bhv64SentimentMonitor: 252 bytes in the f64 tier.
@@ -380,21 +377,21 @@ fn _bhv64_sentiment_monitor_at(base, i): *Bhv64SentimentMonitor {
 #must_use
 #pure
 fn _bhv64_sentiment_monitor_buffer_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64SentimentMonitor, buffer);
 }
 
 # The address of `results` (BhvArray) in the Bhv64SentimentMonitor at p.
 #must_use
 #pure
 fn _bhv64_sentiment_monitor_results_at(p): *BhvArray {
-    return p + sizeof(BhvArray);
+    return p + offsetof(Bhv64SentimentMonitor, results);
 }
 
 # The address of `config` (BhvSentimentConfig) in the Bhv64SentimentMonitor at p.
 #must_use
 #pure
 fn _bhv64_sentiment_monitor_config_at(p): *BhvSentimentConfig {
-    return p + 2 * sizeof(BhvArray);
+    return p + offsetof(Bhv64SentimentMonitor, config);
 }
 
 # Bhv64MonitorSummary: 36 bytes in the f64 tier.
@@ -428,21 +425,21 @@ fn _bhv64_personality_metadata_at(base, i): *Bhv64PersonalityMetadata {
 #must_use
 #pure
 fn _bhv64_personality_metadata_active_traits_at(p): *BhvArray {
-    return p + 48;
+    return p + offsetof(Bhv64PersonalityMetadata, active_traits);
 }
 
 # The address of `group_averages` (BhvArray) in the Bhv64PersonalityMetadata at p.
 #must_use
 #pure
 fn _bhv64_personality_metadata_group_averages_at(p): *BhvArray {
-    return p + 48 + sizeof(BhvArray);
+    return p + offsetof(Bhv64PersonalityMetadata, group_averages);
 }
 
 # The address of `texts` (BhvArena) in the Bhv64PersonalityMetadata at p.
 #must_use
 #pure
 fn _bhv64_personality_metadata_texts_at(p): *BhvArena {
-    return p + 48 + 2 * sizeof(BhvArray);
+    return p + offsetof(Bhv64PersonalityMetadata, texts);
 }
 
 # Bhv64Relationship: 60 bytes in the f64 tier.
@@ -467,7 +464,7 @@ fn _bhv64_relationship_graph_at(base, i): *Bhv64RelationshipGraph {
 #must_use
 #pure
 fn _bhv64_relationship_graph_relationships_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64RelationshipGraph, relationships);
 }
 
 # Bhv64Appraisal: 52 bytes in the f64 tier.
@@ -492,14 +489,14 @@ fn _bhv64_appraisal_result_at(base, i): *Bhv64AppraisalResult {
 #must_use
 #pure
 fn _bhv64_appraisal_result_emotions_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64AppraisalResult, emotions);
 }
 
 # The address of `mood_delta` (Bhv64MoodVector) in the Bhv64AppraisalResult at p.
 #must_use
 #pure
 fn _bhv64_appraisal_result_mood_delta_at(p): *Bhv64MoodVector {
-    return p + sizeof(BhvArray);
+    return p + offsetof(Bhv64AppraisalResult, mood_delta);
 }
 
 # Bhv64StressState: 20 bytes in the f64 tier.
@@ -533,21 +530,21 @@ fn _bhv64_regulated_mood_at(base, i): *Bhv64RegulatedMood {
 #must_use
 #pure
 fn _bhv64_regulated_mood_felt_at(p): *Bhv64MoodVector {
-    return p + 0;
+    return p + offsetof(Bhv64RegulatedMood, felt);
 }
 
 # The address of `expressed` (Bhv64MoodVector) in the Bhv64RegulatedMood at p.
 #must_use
 #pure
 fn _bhv64_regulated_mood_expressed_at(p): *Bhv64MoodVector {
-    return p + sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64RegulatedMood, expressed);
 }
 
 # The address of `strategies` (BhvArray) in the Bhv64RegulatedMood at p.
 #must_use
 #pure
 fn _bhv64_regulated_mood_strategies_at(p): *BhvArray {
-    return p + 2 * sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64RegulatedMood, strategies);
 }
 
 # Bhv64GrowthLedger: 68 bytes in the f64 tier.
@@ -599,14 +596,14 @@ fn _bhv64_biorhythm_set_at(base, i): *Bhv64BiorhythmSet {
 #must_use
 #pure
 fn _bhv64_biorhythm_set_cycles_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64BiorhythmSet, cycles);
 }
 
 # The address of `epoch` (BhvTime) in the Bhv64BiorhythmSet at p.
 #must_use
 #pure
 fn _bhv64_biorhythm_set_epoch_at(p): *BhvTime {
-    return p + sizeof(BhvArray);
+    return p + offsetof(Bhv64BiorhythmSet, epoch);
 }
 
 # Bhv64MicroExpression: 24 bytes in the f64 tier.
@@ -640,7 +637,7 @@ fn _bhv64_proximity_rule_at(base, i): *Bhv64ProximityRule {
 #must_use
 #pure
 fn _bhv64_proximity_rule_trigger_at(p): *Bhv64MoodTrigger {
-    return p + 16;
+    return p + offsetof(Bhv64ProximityRule, trigger);
 }
 
 # Bhv64ProximityHit: 76 bytes in the f64 tier.
@@ -656,7 +653,7 @@ fn _bhv64_proximity_hit_at(base, i): *Bhv64ProximityHit {
 #must_use
 #pure
 fn _bhv64_proximity_hit_trigger_at(p): *Bhv64MoodTrigger {
-    return p + 16;
+    return p + offsetof(Bhv64ProximityHit, trigger);
 }
 
 # Bhv64ProximitySystem: 32 bytes in the f64 tier.
@@ -672,7 +669,7 @@ fn _bhv64_proximity_system_at(base, i): *Bhv64ProximitySystem {
 #must_use
 #pure
 fn _bhv64_proximity_system_rules_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64ProximitySystem, rules);
 }
 
 # Bhv64ProximityPlace: 20 bytes in the f64 tier.
@@ -715,7 +712,7 @@ fn _bhv64_cultural_context_at(base, i): *Bhv64CulturalContext {
 #must_use
 #pure
 fn _bhv64_cultural_context_rules_at(p): *BhvArray {
-    return p + 16;
+    return p + offsetof(Bhv64CulturalContext, rules);
 }
 
 # Bhv64EnergyState: 36 bytes in the f64 tier.
@@ -767,7 +764,7 @@ fn _bhv64_salient_memory_at(base, i): *Bhv64SalientMemory {
 #must_use
 #pure
 fn _bhv64_salient_memory_score_at(p): *Bhv64SalienceScore {
-    return p + 8;
+    return p + offsetof(Bhv64SalientMemory, score);
 }
 
 # Bhv64ActivationEntry: 48 bytes in the f64 tier.
@@ -801,14 +798,14 @@ fn _bhv64_activation_store_at(base, i): *Bhv64ActivationStore {
 #must_use
 #pure
 fn _bhv64_activation_store_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64ActivationStore, entries);
 }
 
 # The address of `links` (BhvArray) in the Bhv64ActivationStore at p.
 #must_use
 #pure
 fn _bhv64_activation_store_links_at(p): *BhvArray {
-    return p + sizeof(BhvArray);
+    return p + offsetof(Bhv64ActivationStore, links);
 }
 
 # Bhv64ActivatedEntry: 16 bytes in the f64 tier.
@@ -833,7 +830,7 @@ fn _bhv64_preference_entry_at(base, i): *Bhv64PreferenceEntry {
 #must_use
 #pure
 fn _bhv64_preference_entry_last_exposure_at(p): *BhvTime {
-    return p + 24;
+    return p + offsetof(Bhv64PreferenceEntry, last_exposure);
 }
 
 # Bhv64PreferenceBias: 8 bytes in the f64 tier.
@@ -858,14 +855,14 @@ fn _bhv64_preference_store_at(base, i): *Bhv64PreferenceStore {
 #must_use
 #pure
 fn _bhv64_preference_store_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64PreferenceStore, entries);
 }
 
 # The address of `bias` (Bhv64PreferenceBias) in the Bhv64PreferenceStore at p.
 #must_use
 #pure
 fn _bhv64_preference_store_bias_at(p): *Bhv64PreferenceBias {
-    return p + 8 + sizeof(BhvArray);
+    return p + offsetof(Bhv64PreferenceStore, bias);
 }
 
 # Bhv64ActiveWindow: 20 bytes in the f64 tier.
@@ -890,7 +887,7 @@ fn _bhv64_active_hours_schedule_at(base, i): *Bhv64ActiveHoursSchedule {
 #must_use
 #pure
 fn _bhv64_active_hours_schedule_windows_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64ActiveHoursSchedule, windows);
 }
 
 # Bhv64Environment: 40 bytes in the f64 tier.
@@ -924,21 +921,21 @@ fn _bhv64_belief_at(base, i): *Bhv64Belief {
 #must_use
 #pure
 fn _bhv64_belief_source_memories_at(p): *BhvArray {
-    return p + 40;
+    return p + offsetof(Bhv64Belief, source_memories);
 }
 
 # The address of `formed_at` (BhvTime) in the Bhv64Belief at p.
 #must_use
 #pure
 fn _bhv64_belief_formed_at_at(p): *BhvTime {
-    return p + 40 + sizeof(BhvArray);
+    return p + offsetof(Bhv64Belief, formed_at);
 }
 
 # The address of `last_updated` (BhvTime) in the Bhv64Belief at p.
 #must_use
 #pure
 fn _bhv64_belief_last_updated_at(p): *BhvTime {
-    return p + 40 + sizeof(BhvArray) + sizeof(BhvTime);
+    return p + offsetof(Bhv64Belief, last_updated);
 }
 
 # Bhv64BeliefSystem: 40 bytes in the f64 tier.
@@ -954,7 +951,7 @@ fn _bhv64_belief_system_at(base, i): *Bhv64BeliefSystem {
 #must_use
 #pure
 fn _bhv64_belief_system_beliefs_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64BeliefSystem, beliefs);
 }
 
 # Bhv64TraitSignals: 60 bytes in the f64 tier.
@@ -979,14 +976,14 @@ fn _bhv64_self_model_at(base, i): *Bhv64SelfModel {
 #must_use
 #pure
 fn _bhv64_self_model_perceived_traits_at(p): *Bhv64TraitSignals {
-    return p + 0;
+    return p + offsetof(Bhv64SelfModel, perceived_traits);
 }
 
 # The address of `evidence_counts` (BhvTraitCounts) in the Bhv64SelfModel at p.
 #must_use
 #pure
 fn _bhv64_self_model_evidence_counts_at(p): *BhvTraitCounts {
-    return p + sizeof(Bhv64TraitSignals);
+    return p + offsetof(Bhv64SelfModel, evidence_counts);
 }
 
 # Bhv64WorldModel: 16 bytes in the f64 tier.
@@ -1047,7 +1044,7 @@ fn _bhv64_tag_signal_at(base, i): *Bhv64TagSignal {
 #must_use
 #pure
 fn _bhv64_tag_signal_score_at(p): *Bhv64SalienceScore {
-    return p + 32;
+    return p + offsetof(Bhv64TagSignal, score);
 }
 
 # Bhv64ActivationSignals: 32 bytes in the f64 tier.
@@ -1063,7 +1060,7 @@ fn _bhv64_activation_signals_at(base, i): *Bhv64ActivationSignals {
 #must_use
 #pure
 fn _bhv64_activation_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64ActivationSignals, entries);
 }
 
 # Bhv64SalienceSignals: 32 bytes in the f64 tier.
@@ -1079,7 +1076,7 @@ fn _bhv64_salience_signals_at(base, i): *Bhv64SalienceSignals {
 #must_use
 #pure
 fn _bhv64_salience_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64SalienceSignals, entries);
 }
 
 # Bhv64MicroExpressionSignals: 32 bytes in the f64 tier.
@@ -1095,7 +1092,7 @@ fn _bhv64_micro_expression_signals_at(base, i): *Bhv64MicroExpressionSignals {
 #must_use
 #pure
 fn _bhv64_micro_expression_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64MicroExpressionSignals, entries);
 }
 
 # Bhv64AffectiveSignals: 32 bytes in the f64 tier.
@@ -1111,7 +1108,7 @@ fn _bhv64_affective_signals_at(base, i): *Bhv64AffectiveSignals {
 #must_use
 #pure
 fn _bhv64_affective_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64AffectiveSignals, entries);
 }
 
 # Bhv64PerceptionSignals: 32 bytes in the f64 tier.
@@ -1127,7 +1124,7 @@ fn _bhv64_perception_signals_at(base, i): *Bhv64PerceptionSignals {
 #must_use
 #pure
 fn _bhv64_perception_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64PerceptionSignals, entries);
 }
 
 # Bhv64AestheticSignals: 32 bytes in the f64 tier.
@@ -1143,7 +1140,7 @@ fn _bhv64_aesthetic_signals_at(base, i): *Bhv64AestheticSignals {
 #must_use
 #pure
 fn _bhv64_aesthetic_signals_entries_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64AestheticSignals, entries);
 }
 
 # Bhv64IntuitionGroup: 68 bytes in the f64 tier.
@@ -1186,14 +1183,14 @@ fn _bhv64_aesthetic_profile_at(base, i): *Bhv64AestheticProfile {
 #must_use
 #pure
 fn _bhv64_aesthetic_profile_preferences_at(p): *Bhv64PreferenceStore {
-    return p + 0;
+    return p + offsetof(Bhv64AestheticProfile, preferences);
 }
 
 # The address of `exposure_counts` (BhvExposureCounts) in the Bhv64AestheticProfile at p.
 #must_use
 #pure
 fn _bhv64_aesthetic_profile_exposure_counts_at(p): *BhvExposureCounts {
-    return p + sizeof(Bhv64PreferenceStore);
+    return p + offsetof(Bhv64AestheticProfile, exposure_counts);
 }
 
 # Bhv64Aspect: 32 bytes in the f64 tier.
@@ -1218,95 +1215,77 @@ fn _bhv64_manifested_profile_at(base, i): *Bhv64ManifestedProfile {
 #must_use
 #pure
 fn _bhv64_manifested_profile_personality_at(p): *BhvPersonalityProfile {
-    return p + 0;
+    return p + offsetof(Bhv64ManifestedProfile, personality);
 }
 
 # The address of `mood_baseline` (Bhv64MoodVector) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_mood_baseline_at(p): *Bhv64MoodVector {
-    return p + sizeof(BhvPersonalityProfile);
+    return p + offsetof(Bhv64ManifestedProfile, mood_baseline);
 }
 
 # The address of `spirit` (Bhv64Spirit) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_spirit_at(p): *Bhv64Spirit {
-    return p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector);
+    return p + offsetof(Bhv64ManifestedProfile, spirit);
 }
 
 # The address of `display_context` (Bhv64CulturalContext) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_display_context_at(p): *Bhv64CulturalContext {
-    return p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
+    return p + offsetof(Bhv64ManifestedProfile, display_context);
 }
 
 # The address of `energy` (Bhv64EnergyState) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_energy_at(p): *Bhv64EnergyState {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, energy);
 }
 
 # The address of `stress` (Bhv64StressState) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_stress_at(p): *Bhv64StressState {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, stress);
 }
 
 # The address of `growth` (Bhv64GrowthLedger) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_growth_at(p): *Bhv64GrowthLedger {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState) + sizeof(Bhv64StressState);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, growth);
 }
 
 # The address of `eq` (Bhv64EqProfile) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_eq_at(p): *Bhv64EqProfile {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState) + sizeof(Bhv64StressState);
-    at = at + sizeof(Bhv64GrowthLedger);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, eq);
 }
 
 # The address of `flow` (Bhv64FlowState) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_flow_at(p): *Bhv64FlowState {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState) + sizeof(Bhv64StressState);
-    at = at + sizeof(Bhv64GrowthLedger) + sizeof(Bhv64EqProfile);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, flow);
 }
 
 # The address of `preference_bias` (Bhv64PreferenceBias) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_preference_bias_at(p): *Bhv64PreferenceBias {
-    var at = p + 8 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState) + sizeof(Bhv64StressState);
-    at = at + sizeof(Bhv64GrowthLedger) + sizeof(Bhv64EqProfile) + sizeof(Bhv64FlowState);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, preference_bias);
 }
 
 # The address of `aspects` (BhvArray) in the Bhv64ManifestedProfile at p.
 #must_use
 #pure
 fn _bhv64_manifested_profile_aspects_at(p): *BhvArray {
-    var at = p + 24 + sizeof(BhvPersonalityProfile) + sizeof(Bhv64MoodVector) + sizeof(Bhv64Spirit);
-    at = at + sizeof(Bhv64CulturalContext) + sizeof(Bhv64EnergyState) + sizeof(Bhv64StressState);
-    at = at + sizeof(Bhv64GrowthLedger) + sizeof(Bhv64EqProfile) + sizeof(Bhv64FlowState) + sizeof(Bhv64PreferenceBias);
-    return at;
+    return p + offsetof(Bhv64ManifestedProfile, aspects);
 }
 
 # Bhv64StoreSnapshots: 40 bytes in the f64 tier.
@@ -1322,5 +1301,5 @@ fn _bhv64_store_snapshots_at(base, i): *Bhv64StoreSnapshots {
 #must_use
 #pure
 fn _bhv64_store_snapshots_snapshots_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(Bhv64StoreSnapshots, snapshots);
 }

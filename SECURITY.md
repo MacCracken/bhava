@@ -12,7 +12,7 @@ back to the caller as a `BHV_ERR_*` code.
 | Area | Risk | Mitigation |
 |------|------|------------|
 | Prompt composition | Prompt injection via trait, identity or spirit content | Consumer responsibility; bhava composes text, the caller validates what it sends |
-| JSON readers | Crafted documents | The whole document is checked before any field is read: UTF-8, nesting depth (128), repeated keys, numbers; a refused read leaves its output untouched and keeps no memory; every reader is fuzzed |
+| JSON readers | Crafted documents | The whole document is checked before any field is read: UTF-8, nesting depth (512), syntax; a repeated field, a number past binary64's range in a field and an integer outside its field's type are refused. A float inside binary64's range is held to the field's own range only where 2.1.0's reader did so (a mood vector's dimensions are clamped): a relationship's trust of `5.0` is kept, and `1e39` in an `f32` field reads as +∞, so a caller that loads untrusted documents checks them. A refused read leaves its output untouched and keeps no memory; every reader is fuzzed |
 | Markdown profiles | Malformed input | Unknown traits and levels read as Balanced; a missing name is refused; fuzzed |
 | Sentiment text | Adversarial or ill-formed input | Bytes read as `String::from_utf8_lossy` reads them; a single scan against static lexicons, no regex, no recursion; fuzzed |
 | Streaming monitor | Unbounded buffer growth | Text with no sentence end past 64 KiB is analyzed as one sentence; `reset` clears the results |

@@ -583,7 +583,7 @@ fn _bhv_manifested_profile_take(p: *BhvManifestedProfile, as: *BhvAspect, n): i6
     var a: *BhvArray = _bhv_manifested_profile_aspects_at(p);
     var e = _bhv_arr_reserve(a, n);
     if (e != BHV_ERR_NONE) { return e; }
-    _bhv_copy_bytes(a.data, as, n * a.stride);
+    memcpy(a.data, as, n * a.stride);
     a.len = n;
     return BHV_ERR_NONE;
 }
@@ -591,7 +591,7 @@ fn _bhv_manifested_profile_take(p: *BhvManifestedProfile, as: *BhvAspect, n): i6
 # Rust's derived `p.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv_manifested_profile_clone(out: *BhvManifestedProfile, p: *BhvManifestedProfile): i64 {
     var r: BhvManifestedProfile;
-    _bhv_copy_bytes(&r, p, sizeof(BhvManifestedProfile));
+    memcpy(&r, p, sizeof(BhvManifestedProfile));
     _bhv_manifested_profile_blank(&r);
     var who: *BhvPersonalityProfile = _bhv_manifested_profile_personality_at(&r);
     var ctx: *BhvCulturalContext = _bhv_manifested_profile_display_context_at(&r);
@@ -606,7 +606,7 @@ fn bhv_manifested_profile_clone(out: *BhvManifestedProfile, p: *BhvManifestedPro
         bhv_manifested_profile_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvManifestedProfile));
+    memcpy(out, &r, sizeof(BhvManifestedProfile));
     return BHV_ERR_NONE;
 }
 
@@ -683,7 +683,7 @@ fn bhv_natal_chart_manifest(out: *BhvManifestedProfile, c: *BhvNatalChart): i64 
         bhv_manifested_profile_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvManifestedProfile));
+    memcpy(out, &r, sizeof(BhvManifestedProfile));
     return BHV_ERR_NONE;
 }
 
@@ -792,6 +792,6 @@ fn bhv_manifested_profile_from_json(text, len, out: *BhvManifestedProfile): Resu
         bhv_manifested_profile_drop(&r);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvManifestedProfile));
+    memcpy(out, &r, sizeof(BhvManifestedProfile));
     return Ok(0);
 }

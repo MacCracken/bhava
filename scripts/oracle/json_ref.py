@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """serde_json 1.0.154's text and number reading as bhava 2.1.0 uses them, and JavaScript's text of the same numbers,
-modelled in Python integers (ADR 011 Decisions 2, 3 and 8; port plan §5 step 9, probe P4). M1b's src/fmtf.cyr and
-src/json.cyr are checked against it.
+modelled in Python integers (ADR 011 Decisions 2, 3 and 8; port plan §5 step 9, probe P4). The stdlib's float writers
+(src/fmtf.cyr up to 3.1.3) and src/json.cyr are checked against it.
 
     python3 -I -B scripts/oracle/json_ref.py                    # the self-test (also --self-test)
     python3 -I -B scripts/oracle/json_ref.py --xcheck [selah]   # selah's recorded serde_json float text (non-gating)

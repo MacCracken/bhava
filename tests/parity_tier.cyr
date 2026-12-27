@@ -2745,7 +2745,7 @@ fn _par_mon_stream(m: *BhvSentimentMonitor): i64 {
             var c: BhvSentimentMonitor;
             if (bhv_sentiment_monitor_clone(&c, m) != BHV_ERR_NONE) { return 0 - 1; }
             bhv_sentiment_monitor_drop(m);
-            _bhv_copy_bytes(m, &c, sizeof(BhvSentimentMonitor));
+            memcpy(m, &c, sizeof(BhvSentimentMonitor));
         }
         var op = _par_in(k);
         k = k + 1;
@@ -3836,7 +3836,7 @@ fn _par_growth(fp, fl): i64 {
             bhv_growth_ledger_apply_pressure(&l, BHV_TRAIT_KIND_FORMALITY, a);
             bhv_growth_ledger_decay(&l);
             var c: BhvGrowthLedger;
-            _bhv_copy_bytes(&c, &l, sizeof(BhvGrowthLedger));
+            memcpy(&c, &l, sizeof(BhvGrowthLedger));
             if (bhv_personality_profile_new(&p, "", 0) != BHV_ERR_NONE) { return 0 - 1; }
             if (bhv_growth_ledger_apply_growth(&c, &p) == 1 && first == 0) { first = k + 1; }
             bhv_personality_profile_drop(&p);
@@ -6047,7 +6047,7 @@ fn _par_signal_tick(fp, fl): i64 {
     var now: BhvTime;
     bhv_time_new(&now, 1782043200, 0);
     bhv_emotional_state_new(&es);
-    _bhv_copy_words(_bhv_emotional_state_last_updated_at(&es), &now, sizeof(BhvTime));
+    memcpy(_bhv_emotional_state_last_updated_at(&es), &now, sizeof(BhvTime));
     bhv_stress_state_new(&st);
     bhv_energy_state_new(&en);
     bhv_circadian_rhythm_new(&ci);

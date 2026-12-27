@@ -1,0 +1,2 @@
+P0-07.11 #inline fn (p: *BhvP0Two, b, c, d, e, f) { p.b = ...; return p.a + 1; } at a = 4 = 5
+P0-07.12 p.b after that call, 2 * 3 + 4 - 5 * 6 = -20

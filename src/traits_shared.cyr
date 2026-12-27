@@ -60,7 +60,7 @@ struct BhvTraitValue {
 
 # The variants' Rust names, NUL-separated in declaration order: their JSON (serde's derive writes the name). The
 # list is one literal past 120 columns, so lint passes over its line (`#skip-lint`): a Cyrius literal cannot be split,
-# since a backslash before the newline keeps the newline (probed at 6.7.18).
+# since a backslash before the newline keeps the newline (probed at 6.7.24).
 const _BHV_TRAIT_KIND_NAMES = "Formality\0Humor\0Verbosity\0Directness\0Warmth\0Empathy\0Patience\0Confidence\0Creativity\0RiskTolerance\0Curiosity\0Skepticism\0Autonomy\0Pedagogy\0Precision\0";  #skip-lint
 
 #must_use
@@ -787,7 +787,8 @@ fn _bhv_trait_kind_of_name(p, n): i64 {
 
 # The trait map node v as `trait_array_serde` reads it (traits/profile.rs:21): a JSON object whose keys are TraitKind
 # names and whose values are TraitLevel unit variants, every kind it leaves out Balanced; into *wp as a packed word.
-# A repeated key is bayan's refusal before this runs (ADR 009 row 19). 1, or 0.
+# A kind the object repeats keeps its last value, as serde's HashMap does (ADR 009 row 19), once every one of them has
+# read as a level. 1, or 0.
 #must_use
 fn _bhv_jr_trait_map(v, wp): i64 {
     if (v == 0 || bayan_json_v_tag(v) != JTAG_OBJ) { return 0; }
@@ -1008,7 +1009,7 @@ fn bhv_personality_profile_from_markdown(md, len, out: *BhvPersonalityProfile): 
                 store8(scratch + sw, 10);
                 sw = sw + 1;
             }
-            _bhv_copy_bytes(scratch + sw, tp, t);
+            memcpy(scratch + sw, tp, t);
             sw = sw + t;
             count = count + 1;
         }

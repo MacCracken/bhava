@@ -1,10 +1,11 @@
 # Port parity: measured baselines and probe results
 
-The port plan's record of what was measured (§5 step 9). Each section names the part that measured it, the date, the
-toolchain (cyrius 6.7.18 throughout) and the host (x86_64 Linux; aarch64 under qemu-aarch64 11.1.4, and P7's costs on a
-Raspberry Pi 4 too, §14.14; x86_64 PE under wine 11.23). The probes' sources are in `scripts/probes/`, run by
-`bash scripts/probes/run.sh`; the reference tooling is in `scripts/oracle/` (its README lists the commands and the
-generated files). Nothing here runs Rust.
+The port plan's record of what was measured (§5 step 9). Sections 1 to 15 were measured on cyrius 6.7.18, bhava's
+toolchain up to 3.1.3, and name the versions of that time; **section 16 has what changed at 6.7.24, the pin since
+3.2.0**. Each section names the part that measured it, the date and the host (x86_64 Linux; aarch64 under qemu-aarch64
+11.1.4, and P7's costs on a Raspberry Pi 4 too, §14.14; x86_64 PE under wine 11.23). The probes' sources are in
+`scripts/probes/`, run by `bash scripts/probes/run.sh`; the reference tooling is in `scripts/oracle/` (its README lists
+the commands and the generated files). Nothing here runs Rust.
 
 ## 1. P1, the math check (M0 part 2a, 2026-12-07)
 
@@ -2332,7 +2333,125 @@ full `cr_verify.py` run (§5; `--quick` passes), P9's `--no-dce` (§14.7) and `p
 move). gates.sh holds P9's self-test to the re-pin's counts (§14.7), and CI fetches kimiya 2.0.2, held to `KIMIYA_TAG`
 by a gates.sh step (§13).
 
-**Pending: the toolchain pin move** past 6.7.18, scheduled. It stops P12's gate step by design (`TOOLCHAIN`, §14.6)
-until §14.6's re-arm procedure re-measures the name check's rules at the new release. A stdlib that changes P4's or P5's
-lines fails them; reviewed and re-recorded, those lines are the move's evidence (§14.11, §14.12). `-D P5_ALL` and
-`p6_drift.py --check --all` run by hand at it (§14.12, §14.13).
+**The toolchain pin move** past 6.7.18 came at 3.2.0 (§16).
+
+## 16. The move to cyrius 6.7.24 (3.2.0, 2026-12-26)
+
+bhava 3.2.0 pins cyrius 6.7.24, with bayan 1.11.7, sakshi 2.7.1, patra 1.17.3 and ganita 1.5.1 in its stdlib and the
+siblings at the tags of `docs/development/dependency-watch.md`. Every probe was run again and its record brought to what
+6.7.24 does; this section lists what changed, by the section it changes. A fact of §1 to §14 that this section does not
+name was measured again by its probe and holds, unless its text says it is not pinned. Values are the same on x86_64
+ELF, aarch64 and PE unless a line says otherwise.
+
+**§1, P1.**
+- `f64_max` and `f64_min` ignore a NaN second operand, as Rust's do (P1-01).
+- A float literal beside an f32 is an f32: `x < 0.5` compares values (P1-04.40, .41).
+- `%` on a float warns; the stdlib has `f64_fmod`, `f64_rem_euclid` and `f32_fmod`, exact (P1-14, P1-23).
+- An f32 assigned to an f64 is widened exactly (P1-24.29).
+- A decimal literal is rounded once into a typed f32: 1.0000000596046448 gives 0x3F800001 (P1-39.27).
+
+**§2 and §5, the math layer.** bhava's copy of kimiya's kernels is gone. `src/crf32.cyr`'s eight names call ganita's
+correctly rounded tier (ADR 010). Every math row of the parity corpus keeps its value, and `cr_verify.py` holds the same
+names. Two things differ, and neither shows in a golden row:
+- On aarch64, pow and powf of a quiet NaN with a signaling NaN exponent give the base, as on x86_64, where 3.1.3 gave
+  the exponent quieted. No NaN payload differs between the targets now (`cr_verify.py --quick` reported 35). A scratch
+  probe called 25 functions of `src/crf32.cyr` and `src/mathx.cyr` on 28 special values, the nine that take two on all
+  784 pairs. Built with 3.1.3 and with 3.2.0, it printed the same 7,504 lines on x86_64 ELF and on PE; on aarch64 36
+  differ, all of this kind. An invalid operation on arguments that are no NaN gives what it gave in 3.1.3, on every
+  target: the positive default NaN, and 0xFFF8000000000000 from `_bhv64_rem_euclid`.
+- `_bhv_f32_is_mid`, which the library no longer has, lives in `scripts/probes/f32_mid.cyr` for the probes that count
+  midpoints.
+
+**§9, compiler facts** (P0F, `scripts/probes/p0_forms.cyr`, whose header has the whole list).
+- Of the 18 mixed-precision forms §9 starts with, `x < 0.5`, `x == 0.5`, `0.5 < x` and `x + 0.25` are right and silent,
+  `var e: f64 = x` and a `: f64` fn returning an f32 are right (an exact widening), `x < 1`, `x < d`, `d < 1`, `x % x`
+  and `if (x)` warn, and an `# f32` fn's result as an operand is still an integer.
+- 53 of the forms P0F measures began to warn between 6.7.20 and 6.7.23: a comparison of an f32 with an integer (20
+  forms) or an f64 (3), of an f64 with an integer (1), an f32 right of an integer in arithmetic (6), `%` (2), a truth
+  test (12), and an integer constant into a float slot (9).
+- An untyped local given a name, a field, an element or a deref of a float keeps the float's type; given an expression
+  or a builtin's result it is still an integer that holds the bits (group 09).
+- A struct redefined with only an 8-byte field's type changed warns; the first definition still wins.
+- What still has no warning, for each of which `gen_f64.py --check` is the guard: an integer variable, `(7)`, `3 + 4` or
+  `-K` into a float slot; an f64 returned from an `# f32` fn; an f64 into an f32, rounded.
+
+**§14.1, P0** (`p0_lang.cyr`).
+- `s.f = g(t.e)` stores the call's result (P0-05); a captured f32 or f64 is a float (P0-11); `fn f(): f32`, `const K:
+  f32` and an f32 type argument compile (P0-08); a struct field may be a fixed-size array (P0-03.12 to .14); a struct as
+  a `Result` payload is refused at every size (P0-10).
+- `#inline` takes 64 body tokens and 6 parameters, `*T` ones, `if`, early returns and locals included (P0-07).
+- A stray `#must_use` or `#inline` before a `var`, `const`, `struct` or `enum` is dropped with a warning; `#deprecated`
+  marks a `const` (P0-06).
+
+**§14.2, P2.** The scan program calls the library's names over ganita's tier; the default build, the head runs and the
+reference agree on every line, hashes included. The four full scans were not run again.
+
+**§14.3, P8.** PE differs from Linux on 7 of the common lines, 14 before. `getenv` reads an empty value and one of 4,096
+bytes or more; a file held open can be renamed and unlinked (its name stays until the last descriptor closes, P8-08.05);
+`file_exists` of a directory is 1. A rename onto an open file still gives −13 under wine (P8-06.09, .10). Under wine
+10.0 the same four lines differ as before (`p8_targets.wine-before-11.12`).
+
+**§14.6, P12.** `scripts/p12_matrix.py`, run on 6.7.24, compiles the measured texts again and prints `matrix: ok`, so
+the name check's reading rules hold, with these changes in it: a redefined struct with only an 8-byte field's type
+changed warns; a second `#else`, or an `#elif` after one, is an error; an included file's `kernel;`, `shared;` or
+`object;` is refused; an attribute before a `var` is dropped with a warning; and `const fn f` beside `fn f` warns as two
+fns do. Two flags whose PP_HASH is one are still one flag.
+
+**§14.7, P9.** Dead-code elimination now drops the static data and the string literals that only dead code reads (cyrius
+6.7.21), so a binary holds what the program uses, and `p9_bundles.py`'s rule that each bundle adds something reads the
+static data and the count of dead fns. An x86_64 or aarch64 ELF's globals sit in `.data` and `.bss` since 6.7.20, and
+the static data below is their sum. `--all --check` built and ran all 117 clean, with no advisory. The self-test has 213
+cases and 115 mutants, and gates.sh's floors are those. x86_64 ELF, bytes:
+
+| Set | Binary | Static data | Dead fns |
+|---|---|---|---|
+| core | 89,560 | 43,104 | 4,124 |
+| instinct | 97,752 | 45,104 | 4,665 |
+| psychology | 93,656 | 43,856 | 4,440 |
+| sociology | 93,656 | 43,280 | 4,515 |
+| physiology | 93,656 | 43,776 | 4,879 |
+| microbiology | 93,656 | 43,728 | 4,521 |
+| neuroscience | 93,656 | 43,664 | 5,017 |
+| atomic_time | 97,832 | 43,728 | 4,450 |
+| store | 97,752 | 46,080 | 4,535 |
+| the seven bridges | 106,024 | 48,496 | 7,743 |
+| full | 114,216 | 51,472 | 8,154 |
+
+With nothing dropped (`--no-dce`) the core has 95,760 bytes of static data and `full` 131,424, which passes the
+advisory's line by 352 on x86_64 ELF alone; no other set of the gate's eleven prints it.
+
+**§14.8, P10** (patra 1.17.3).
+- A load or a remove by an id of 256 bytes is an error (it answered not found), and an id holding a NUL is refused by
+  every member (it was stored cut at the NUL): P10-03.29, .30, .32 to .34. bhava refuses both ids before a statement, as
+  before.
+- A dyn held in a record's field can be returned (P10-05.04).
+
+**§14.9, P3.** The global heap does not grow with an open and close of the store (P3-04.04 = 0 0 0, 512 32 0 before),
+and patra keeps no block after the first transaction (P3-04.02). `poison_sweep()` stops at its list's own count, so the
+probe's copy of its guard is gone; with the live list linked back on itself in a scratch copy, P3 ends on all three
+targets and fails. fl_alloc checks a freed block's fill when it takes the block again; `_bhv_p3_unfilled` stays for a
+block nothing takes again.
+
+**§14.11, P4** (bayan 1.11.7).
+- A tree node of an integer from 2^63 to 2^64 − 1 is UINT, `-0` is a FLOAT with its sign, and raw control bytes and
+  invalid UTF-8 in a string are refused. `1e400` is refused unless the caller asks to keep it, as bhava's readers do, to
+  judge it only in a member they read. A number keeps its text, which the f32 reader parses once.
+- The nesting limit is 128 levels unless the caller asks for more; bhava's readers ask for 512.
+- The stdlib's float parse is exact at any exponent length. bayan's own float printer is still Grisu2, whose text is not
+  serde_json's everywhere; bhava prints with `lib/float_text.cyr`.
+
+**§14.12, P5** (`lib/unicode`, Unicode 18.0.0). The stdlib's text agrees with Rust 1.100's at 47 of the probe's 50
+lines, 11 before. The three that differ: a case fold is no lowercase (P5-02.01, .02), and `unicode_to_lower` gives
+U+0130's simple mapping, one code point for Rust's two (P5-04.01); `str_lower_unicode` gives both. The generated tables
+§10 describes are only the reference that `src/text.cyr` is held to now.
+
+**§14.14, P7.** The probe has 46 rows (52 before): the six that forced the accurate paths of bhava's own copy of the
+kernels (P7-04.03 to .08) are gone with it. Its results are held on the three targets as before; its cost record
+(`--record`) was not made again, so §14.14's times are 6.7.18's.
+
+**By hand, at the move.** What no gate runs was run once on 6.7.24: the full `cr_verify.py` (7,859,294 arguments on
+x86_64 ELF, aarch64 and PE, every result correctly rounded and the same on the three, 309 s); `p9_bundles.py --all
+--check` (117 builds clean) and `--no-dce` (33); `p6_drift.py --check --all` (all 163 cases as recorded); P5's `-D
+P5_ALL` sweep of every code point on the three targets (401 lines, 390 before, each as `p5_stdlib.py --all` has it);
+`p12_matrix.py`, with the functions §14.6 names read again at the tag; and P3 with its live list linked back on itself.
+P7's cost record and P2's four scans were not made again.

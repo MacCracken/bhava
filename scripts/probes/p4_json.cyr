@@ -1,23 +1,24 @@
-# Probe 4 (port plan §5 step 9, P4): JSON at the pin. bayan 1.11.1's tree parser (`bayan_json_v_parse_ctx`, the path
-# src/json.cyr takes at M1b), the stdlib's `f64_parse_n` behind it, bayan's printer (`bayan_f64_to_json`) and
+# Probe 4 (port plan §5 step 9, P4): JSON at the pin. bayan 1.11.7's tree parser (`bayan_json_v_parse_ctx`, the path
+# src/json.cyr takes), the stdlib's `f64_parse_n` behind it, bayan's printer (`bayan_f64_to_json`) and
 # chrono.cyr's RFC 3339 (`iso8601`, `iso8601_parse`), measured against the accurate answers: the binary64 and binary32
 # nearest a number's text, serde_json 1.0.154's and JavaScript's text of a binary32 (secureyeoman's two forms, ADR 011
-# Context) and chrono 0.4.45's RFC 3339. It builds no module: json.cyr, fmtf.cyr and time.cyr are M1b's.
+# Context) and chrono 0.4.45's RFC 3339. It builds no module: json.cyr and time.cyr have their own suites.
 #
 # Its reference is scripts/probes/p4_json.py (MPFR through scripts/oracle/mpfr_ref.py; scripts/oracle/json_ref.py and
 # rfc3339_ref.py), which models what bayan and chrono.cyr do from their source and prints the lines every target must
 # print; its docstring gives each line's form. The groups:
-#   P4-01  number tokens, each parsed alone: INT or FLOAT, bayan's binary64, the binary32 a reader takes (a FLOAT
-#          narrowed once, an INT through `_bhv_of_int`) and `via_f64`, the INT's `f64_from` narrowed (the coercion an
-#          f32 reader must not take), beside MPFR's nearest binary64 and binary32 and whether each is that; the grammar
-#          refusals; I/2026-11-17's two tokens of about 1 MB, built here.
-#   P4-02  documents: duplicate keys, surrogate escapes, raw control bytes, invalid UTF-8 (copied as it is), escapes,
+#   P4-01  number tokens, each parsed alone: INT, UINT (2^63 to 2^64 − 1) or FLOAT, bayan's binary64, the binary32 a
+#          narrowing reader takes (a FLOAT narrowed once, an INT through `_bhv_of_int`; src/json.cyr reads a FLOAT's
+#          text instead) and `via_f64`, the INT's `f64_from` narrowed (the coercion an f32 reader must not take),
+#          beside MPFR's nearest binary64 and binary32 and whether each is that; the grammar and range refusals;
+#          I/2026-11-17's two tokens of about 1 MB, built here.
+#   P4-02  documents: duplicate keys, surrogate escapes, raw control bytes and invalid UTF-8 (refused), escapes,
 #          whitespace, trailing content, the 128-level cap; each read (a one-line dump) or refused (message, offset).
 #   P4-03  binary32 values in families: serde_json's text and JavaScript's (the binary32 widened, Number::toString),
-#          each parsed and read as an f32 reader at the pin reads it; one hashed line a family, then a line for each
+#          each parsed and read as that narrowing reader reads it; one hashed line a family, then a line for each
 #          text that does not read back to its value.
 #   P4-04  `f64_parse_n` through bayan at large: three families of 4,096 generated tokens (splitmix64, the same stream
-#          as the reference's), hashed, with the binary64s that are binary32 midpoints counted (`_bhv_f32_is_mid`).
+#          as the reference's), hashed, with the binary64s that are binary32 midpoints counted (`_bhv_probe_is_mid`).
 #   P4-05  secureyeoman's five documents (EmotionalState, StressState, EnergyState, FlowState, CircadianRhythm) in three
 #          forms (serde_json's; JavaScript's of the `Value`, members by name or in declaration order) and three value
 #          sets. The document is built here (`_bhv_p4_build`) from its leaves' texts, by this file's own layout and
@@ -27,17 +28,16 @@
 #          of whole seconds against this file's own RFC 3339 writer (`_bhv_p4_rfc`, held to rfc3339_ref by the hashes).
 #   P4-07  bayan's printer beside serde_json's f64 text.
 # A hash is probe P2's step: from FNV-1a's offset basis, each 64-bit word w makes m = (h ^ w) · 1099511628211 mod 2^64
-# and h = m ^ (m >> 32); a text folds its length, then each byte. Each line is one write (P8's rule). It prints 220
-# lines (P4-01 49, -02 55, -03 21, -04 3, -05 45, -06 28, -07 19), identical on x86_64 ELF, aarch64 and PE (measured
-# 2026-12-09: 0.09 s on ELF, 0.82 s under qemu-aarch64, 0.14 s under a running wineserver; the reference 1.3 s).
+# and h = m ^ (m >> 32); a text folds its length, then each byte. Each line is one write (P8's rule). It prints 212
+# lines (P4-01 51, -02 55, -03 11, -04 3, -05 45, -06 28, -07 19), identical on x86_64 ELF, aarch64 and PE (0.09 s on
+# ELF, 0.82 s under qemu-aarch64, 0.14 s under a running wineserver; the reference 1.3 s).
 #
 # The table (between the table markers, below) is `p4_json.py --table`'s output, pasted after review: the tokens and
 # their MPFR values, the cases, each binary32 with its two texts, each document's leaves, rfc3339_ref's answers and
-# serde_json's f64 texts. The reference refuses a stale table by name. Includes: lib/bayan.cyr directly (a locked leaf
-# the sibling bundles vendor; it joins `[deps] stdlib` with json.cyr at M1b) and src/'s math layer for `_bhv_narrow`,
-# `_bhv_of_int` and `_bhv_f32_is_mid`. chrono.cyr is in `[deps] stdlib`. Every plain build in this tree, this one too,
-# notes that 30 lib/ files, bayan.cyr among them, are outside the declared footprint (a `--features` build lists fewer):
-# a note, not a warning.
+# serde_json's f64 texts. The reference refuses a stale table by name. Includes: lib/bayan.cyr directly, src/'s math
+# layer for `_bhv_narrow` and `_bhv_of_int`, and f32_mid.cyr for `_bhv_probe_is_mid`. bayan and chrono.cyr are leaves of
+# `[deps] stdlib`. A plain build in this tree, this one too, notes the lib/ files outside the declared footprint (the
+# features' and their closure's): a note, not a warning.
 #
 # -D P4_DUMP (by hand; its fact is `clean`) also prints, before each hashed line, its items as `D <id> …`, the form
 # `p4_json.py --dump <id>` prints, so a failing hash is found by a diff.
@@ -47,10 +47,9 @@
 
 include "lib/bayan.cyr"
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
+include "scripts/probes/f32_mid.cyr"
 
 const BHV_P4_FNV_BASIS = 0xCBF29CE484222325;
 const BHV_P4_FNV_PRIME = 1099511628211;
@@ -134,6 +133,14 @@ fn _bhv_p4_int(v): i64 {
         _bhv_p4_putc(load8(&buf + n));
     }
     return 0;
+}
+
+# Appends the 64 bits of v read as unsigned, in decimal.
+fn _bhv_p4_uint(v): i64 {
+    if (v >= 0) { return _bhv_p4_int(v); }
+    var q = (v >> 1) / 5;
+    _bhv_p4_int(q);
+    return _bhv_p4_putc(48 + (v - q * 10));
 }
 
 # Bytes as a quoted text writes them: `"` and `\` after a backslash, 0x20–0x7E as they are, every other byte `\xNN`.
@@ -266,15 +273,16 @@ fn _bhv_p4_refused(): i64 {
     return 0;
 }
 
-# A node's tag (7 for 0, a refusal or an absent member) and word (an INT's value, a FLOAT's bits; a refusal's offset).
+# A node's tag (8 for 0, a refusal or an absent member) and word (an INT's value, a UINT's or a FLOAT's bits; a
+# refusal's offset).
 fn _bhv_p4_tag(v): i64 {
-    if (v == 0) { return 7; }
+    if (v == 0) { return 8; }
     return bayan_json_v_tag(v);
 }
 
 fn _bhv_p4_word(v): i64 {
     var t = _bhv_p4_tag(v);
-    if (t == JTAG_INT || t == JTAG_FLOAT) { return load64(v + 8); }
+    if (t == JTAG_INT || t == JTAG_UINT || t == JTAG_FLOAT) { return load64(v + 8); }
     return 0;
 }
 
@@ -282,6 +290,7 @@ fn _bhv_p4_tagname(t): i64 {
     if (t == JTAG_NULL) { return "null"; }
     if (t == JTAG_BOOL) { return "bool"; }
     if (t == JTAG_INT) { return "int"; }
+    if (t == JTAG_UINT) { return "uint"; }
     if (t == JTAG_FLOAT) { return "float"; }
     if (t == JTAG_STR) { return "str"; }
     if (t == JTAG_ARR) { return "arr"; }
@@ -289,7 +298,8 @@ fn _bhv_p4_tagname(t): i64 {
     return "absent";
 }
 
-# The binary32 an f32 reader at the pin takes (a FLOAT narrowed once, an INT through _bhv_of_int), or -1.
+# The binary32 a narrowing reader takes (a FLOAT narrowed once, an INT through _bhv_of_int, a UINT through
+# f32_from_u64), or -1. src/json.cyr reads a FLOAT's text instead, by f32_parse_n.
 fn _bhv_p4_rd32(v): i64 {
     var t = _bhv_p4_tag(v);
     if (t == JTAG_FLOAT) {
@@ -298,10 +308,11 @@ fn _bhv_p4_rd32(v): i64 {
         return _bhv_narrow(d) & 0xFFFFFFFF;
     }
     if (t == JTAG_INT) { return _bhv_of_int(load64(v + 8)) & 0xFFFFFFFF; }
+    if (t == JTAG_UINT) { return f32_from_u64(load64(v + 8)) & 0xFFFFFFFF; }
     return 0 - 1;
 }
 
-# An f64 reader's binary64 (a FLOAT's bits, an INT by f64_from), or -1.
+# An f64 reader's binary64 (a FLOAT's bits, an INT by f64_from, a UINT by f64_from_u64), or -1.
 fn _bhv_p4_rd64(v): i64 {
     var t = _bhv_p4_tag(v);
     if (t == JTAG_FLOAT) { return load64(v + 8); }
@@ -309,16 +320,21 @@ fn _bhv_p4_rd64(v): i64 {
         var d: f64 = f64_from(load64(v + 8));
         return load64(&d);
     }
+    if (t == JTAG_UINT) { return f64_from_u64(load64(v + 8)); }
     return 0 - 1;
 }
 
-# `<node>`: int n, float bits, a tag's name, or the refusal.
+# `<node>`: int n, uint n, float bits, a tag's name, or the refusal.
 fn _bhv_p4_node(v): i64 {
     if (v == 0) { return _bhv_p4_refused(); }
     var t = bayan_json_v_tag(v);
     if (t == JTAG_INT) {
         _bhv_p4_puts("int ");
         return _bhv_p4_int(load64(v + 8));
+    }
+    if (t == JTAG_UINT) {
+        _bhv_p4_puts("uint ");
+        return _bhv_p4_uint(load64(v + 8));
     }
     if (t == JTAG_FLOAT) {
         _bhv_p4_puts("float ");
@@ -327,7 +343,7 @@ fn _bhv_p4_node(v): i64 {
     return _bhv_p4_puts(_bhv_p4_tagname(t));
 }
 
-# One line's dump of a tree: null, true, false, int N, float 0x…, str "…", […], {"key":…}.
+# One line's dump of a tree: null, true, false, int N, uint N, float 0x…, str "…", […], {"key":…}.
 fn _bhv_p4_dump(v): i64 {
     var t = bayan_json_v_tag(v);
     if (t == JTAG_NULL) { return _bhv_p4_puts("null"); }
@@ -335,7 +351,7 @@ fn _bhv_p4_dump(v): i64 {
         if (bayan_json_v_bool(v) == 1) { return _bhv_p4_puts("true"); }
         return _bhv_p4_puts("false");
     }
-    if (t == JTAG_INT || t == JTAG_FLOAT) { return _bhv_p4_node(v); }
+    if (t == JTAG_INT || t == JTAG_UINT || t == JTAG_FLOAT) { return _bhv_p4_node(v); }
     if (t == JTAG_STR) {
         var s = bayan_json_v_str(v);
         _bhv_p4_puts("str ");
@@ -439,6 +455,17 @@ fn _bhv_p4_g01(): i64 {
             _bhv_p4_hex(b32, 8);
             _bhv_p4_puts(" via_f64 ");
             _bhv_p4_hex(_bhv_narrow(d), 8);
+        } elif (bayan_json_v_tag(v) == JTAG_UINT) {
+            b64 = _bhv_p4_rd64(v);
+            b32 = _bhv_p4_rd32(v);
+            var ud: f64 = 0.0;
+            store64(&ud, b64);
+            _bhv_p4_puts("uint ");
+            _bhv_p4_uint(load64(v + 8));
+            _bhv_p4_puts(" of_uint ");
+            _bhv_p4_hex(b32, 8);
+            _bhv_p4_puts(" via_f64 ");
+            _bhv_p4_hex(_bhv_narrow(ud), 8);
         } else {
             b64 = load64(v + 8);
             b32 = _bhv_p4_rd32(v);
@@ -776,7 +803,7 @@ fn _bhv_p4_g04(): i64 {
                 n32 = _bhv_p4_rd32(v);
                 var d: f64 = 0.0;
                 store64(&d, w);
-                mid = mid + _bhv_f32_is_mid(d);
+                mid = mid + _bhv_probe_is_mid(d);
             }
             h32 = _bhv_p4_fold(h32, n32);
             if (BHV_P4_DUMP == 1) {
@@ -1632,6 +1659,8 @@ fn _bhv_p4_tab01(): i64 {
     _bhv_p4_tok("0x10", 4, 0x0000000000000000, 0x00000000, 0);
     _bhv_p4_tok_big(1);
     _bhv_p4_tok_big(2);
+    _bhv_p4_tok("18446744073709551615", 20, 0x43f0000000000000, 0x5f800000, 1);
+    _bhv_p4_tok("18446744073709551616", 20, 0x43f0000000000000, 0x5f800000, 1);
     return 0;
 }
 

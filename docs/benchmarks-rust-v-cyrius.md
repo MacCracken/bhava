@@ -27,6 +27,10 @@ the f64 tier's twin of each bench (`tests/f64/`, from `gen_f64.py`); "shared" ma
 (archetype, presets), whose one figure is the f32 column's. The note under each table gives the figures' history at
 its writing and may quote earlier ones; the audit's sections at the end give its A/B runs.
 
+**Not re-recorded at 3.2.0** (2026-12-26, cyrius 6.7.24): the tables are the audit's, on cyrius 6.7.18. What the move
+did to them is the last section's A/B, where the rows of the layers that changed fell by 14% to 88%. P7's
+record is 6.7.18's too.
+
 ## P7, the floors (M0 part 3b, bite 3)
 
 P7's record, 2026-12-09 (`scripts/p7_cost.py --record`, run by hand; `docs/development/port-parity.md` §14.14), gives
@@ -667,9 +671,9 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | Bench | Cyrius | Reading |
 |---|---:|---|
 | `logging/span_filtered` | 7 | a span pair with spans off (`-D BHV_TRACING`, the level above INFO), M1a part 2 |
-| `logging/span_sakshi_ungated` | 147 | sakshi 2.5.10's own pair at the same level, which tests no level (L6) |
+| `logging/span_sakshi_ungated` | 147 | sakshi 2.5.10's own ungated pair at the same level (L6) |
 | `text/is_alphabetic` | 213 | one property lookup off the fast path (U+05D0); P7-06.03, the stdlib's `unicode_category`, is 771.6 |
-| `text/char_lowercase` | 224 | one char's lowercase from `src/ucd.cyr`'s runs (U+0410); P7-06.04, `unicode_to_lower`, is 420.2 |
+| `text/char_lowercase` | 224 | one char's lowercase (U+0410), from bhava's own tables until 3.2.0; P7-06.04, the stdlib's of 6.7.18, is 420.2 |
 | `text/to_lowercase_64` | 2,702 | `str::to_lowercase` of 64 bytes of Latin, Cyrillic and Latin-1 capitals, no Σ (M1b part 1) |
 | `text/to_lowercase_64_sigma` | 8,884 | the same with Greek and its Σ, so Final_Sigma's context is read for every char |
 | `time/write` | 250 | chrono's RFC 3339 text of an instant with nanoseconds (M1b part 2) |
@@ -825,3 +829,45 @@ the code it ran before; what is left of its +5%, and the zodiac rows that moved 
 (`detect_aspects`, `manifest_sun_only`), is placement. A template's text is the caller's to build, so `apply` keeps
 the lossy reading.*
 
+## The move to cyrius 6.7.24 (3.2.0, 2026-12-26)
+
+3.1.3 as released, on cyrius 6.7.18, against 3.2.0 on 6.7.24: the compiler, its stdlib and bhava's shared layers all
+moved, and the change is not split between them. Every golden row of a computed value is the same. Interleaved A/B,
+x86_64 ELF, pinned to CPU 13 of a loaded host (load average 15–50): each bench file on the old copy, then on the new,
+five rounds (fourteen for `owned` and `belief`), all 182 rows of the f32 suites but the store's. A figure is each side's
+best round, in ns, so only the ratios are read; the last column counts the rounds in which the new run beat the old one
+beside it.
+
+| Bench | 3.1.3 | 3.2.0 | Change | Rounds faster |
+|---|---:|---:|---:|---:|
+| `text/is_alphabetic` | 447 | 52 | −88% | 5 of 5 |
+| `text/char_lowercase` | 407 | 70 | −83% | 5 of 5 |
+| `logging/span_filtered` | 41 | 11 | −73% | 5 of 5 |
+| `text/to_lowercase_64` | 5,132 | 1,733 | −66% | 5 of 5 |
+| `belief/decay_64` | 10,889 | 3,778 | −65% | 14 of 14 |
+| `serde/emotional_state_deserialize` | 35,271 | 12,595 | −64% | 5 of 5 |
+| `serde/personality_deserialize` | 31,565 | 12,616 | −60% | 5 of 5 |
+| `serde/mood_deserialize` | 12,229 | 5,357 | −56% | 4 of 5 |
+| `owned/push_1000` | 50,663 | 23,270 | −54% | 14 of 14 |
+| `serde/mood_serialize` | 3,574 | 1,649 | −54% | 4 of 5 |
+| `serde/emotional_state_serialize` | 6,497 | 3,423 | −47% | 5 of 5 |
+| `time/sub_micros` | 88 | 49 | −44% | 5 of 5 |
+| `personality/compatibility` | 274 | 163 | −41% | 4 of 5 |
+| `actr/retrieve_above` | 18,272 | 12,289 | −33% | 4 of 5 |
+| `mood/apply_decay` | 734 | 500 | −32% | 5 of 5 |
+| `time/read` | 1,129 | 790 | −30% | 5 of 5 |
+| `salience/filter_100` | 23,139 | 16,966 | −27% | 5 of 5 |
+| `time/write` | 518 | 422 | −19% | 4 of 5 |
+| `serde/personality_serialize` | 2,187 | 1,813 | −17% | 4 of 5 |
+| `sentiment/keyword_dense` | 2,682 | 2,290 | −15% | 3 of 5 |
+| `owned/sort_64` | 5,247 | 4,505 | −14% | 11 of 14 |
+| `text/to_lowercase_64_sigma` | 13,353 | 11,477 | −14% | 5 of 5 |
+| `preference/top_preferences` | 2,420 | 2,084 | −14% | 5 of 5 |
+
+*The median row takes 34% less. No row is slower by more than 2%: `spirit/compose_prompt` and
+`intuition/synthesize_5_tags_3_sources` (+1.5% each) and `intuition/synthesize_20_tags` (+0.9%), all within that host's
+noise.*
+
+The example a consumer starts from, `docs/examples/npc_personality.cyr`, is a binary of 214,392 bytes (665,720 at 3.1.3;
+x86_64 ELF). Its static data grew, 58,632 to 77,968 bytes: ganita keeps the exp, ln and sine tables as arrays, where
+bhava's copy kept them as text in read-only data.

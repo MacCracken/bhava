@@ -7,12 +7,8 @@
 # moods of every kind, and the five presets; the last group checks rules Rust cannot write, and failed allocations.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"

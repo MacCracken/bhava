@@ -56,8 +56,19 @@ fn _par_module_done(mp, ml) {
 }
 
 # trait_reliability's items: bodh's flat binary32 matrix, in both tiers (bhv_trait_reliability is one function,
-# src/psychology_shared.cyr), so this buffer and the row's reader are here, never transformed.
-var _pb_items: f32[2048];
+# src/psychology_shared.cyr), so this buffer and the row's reader are here, never transformed. On the heap, as the tier
+# file's are.
+var _pb_items: *f32 = 0;
+
+fn _pb_items_room(): *f32 {
+    return alloc(4 * 2048);
+}
+
+# Takes the harness's buffers, once, before any row: 1, or 0 when one can't be had.
+fn _pb_alloc(): i64 {
+    _pb_items = _pb_items_room();
+    return _pb_items != 0 && _pb_tier_alloc();
+}
 
 # A trait_reliability row: its item count and respondents, then the items (`g:` tokens, both tiers); its f64 result. 1,
 # or -1 for more than 2,048 items.
@@ -70,7 +81,7 @@ fn _pb_reliability_row(): i64 {
         _pb_items[j] = x;
         j = j + 1;
     }
-    var r: f64 = bhv_trait_reliability(&_pb_items, _par_in(0), _par_in(1));
+    var r: f64 = bhv_trait_reliability(_pb_items, _par_in(0), _par_in(1));
     _par_got_f(r);
     return 1;
 }

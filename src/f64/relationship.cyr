@@ -74,7 +74,7 @@ fn bhv64_relationship_clone(out: *Bhv64Relationship, r: *Bhv64Relationship): i64
     c.affinity = r.affinity;
     c.trust = r.trust;
     c.decay_rate = r.decay_rate;
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64Relationship));
+    memcpy(out, &c, sizeof(Bhv64Relationship));
     return BHV_ERR_NONE;
 }
 
@@ -189,7 +189,7 @@ fn _bhv64_jr_relationship(doc, v, out: *Bhv64Relationship): i64 {
     r.affinity = xs[0];
     r.trust = xs[1];
     r.decay_rate = xs[2];
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64Relationship));
+    memcpy(out, &r, sizeof(Bhv64Relationship));
     return BHV_ERR_NONE;
 }
 
@@ -266,7 +266,7 @@ fn bhv64_relationship_graph_clone(out: *Bhv64RelationshipGraph, g: *Bhv64Relatio
         bhv64_relationship_graph_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(Bhv64RelationshipGraph));
+    memcpy(out, &c, sizeof(Bhv64RelationshipGraph));
     return BHV_ERR_NONE;
 }
 
@@ -311,7 +311,7 @@ fn bhv64_relationship_graph_upsert(g: *Bhv64RelationshipGraph, r: *Bhv64Relation
     } else {
         var old: *Bhv64Relationship = _bhv64_relationship_at(a.data, k);
         bhv64_relationship_drop(old);
-        _bhv_copy_bytes(old, r, sizeof(Bhv64Relationship));
+        memcpy(old, r, sizeof(Bhv64Relationship));
     }
     r.source = &_bhv_empty_text;
     r.source_len = 0;
@@ -361,9 +361,9 @@ fn bhv64_relationship_graph_remove(g: *Bhv64RelationshipGraph, source, sn, targe
         if (hit == 0) {
             if (w != k) {
                 var q: *Bhv64Relationship = _bhv64_relationship_at(a.data, w);
-                _bhv_copy_bytes(&t, q, sizeof(Bhv64Relationship));
-                _bhv_copy_bytes(q, r, sizeof(Bhv64Relationship));
-                _bhv_copy_bytes(r, &t, sizeof(Bhv64Relationship));
+                memcpy(&t, q, sizeof(Bhv64Relationship));
+                memcpy(q, r, sizeof(Bhv64Relationship));
+                memcpy(r, &t, sizeof(Bhv64Relationship));
             }
             w = w + 1;
         }
@@ -605,6 +605,6 @@ fn bhv64_relationship_graph_from_json(text, len, out: *Bhv64RelationshipGraph): 
         bhv64_relationship_graph_drop(&g);
         return Err(e);
     }
-    _bhv_copy_words(out, &g, sizeof(Bhv64RelationshipGraph));
+    memcpy(out, &g, sizeof(Bhv64RelationshipGraph));
     return Ok(0);
 }

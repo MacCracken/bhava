@@ -1,7 +1,8 @@
 # P8's PE answers under a wine older than 11.12: run.sh puts each line below in place of the line of
 # p8_targets.expected-win that has its fact id, when the wine it runs is older than 11.12 (the file's name says so).
 # Measured on 2026-12-12 under Ubuntu 26.04's wine 10.0 (10.0~repack-12ubuntu1, the CI runner image's), in a container,
-# on the gate's own PE build of p8_targets.cyr: these four lines differ, and no other.
+# on the gate's own PE build of p8_targets.cyr: these four lines differ, and no other. The same on 2026-12-26 with the
+# build of cyrius 6.7.24.
 #
 # Until wine 11.12 (wine commit 93939c06, "server: Fix returned status for NtUnlockFile on unlocked range", Wine bug
 # 59711), wineserver's unlock_fd answered an unlock of a range the handle does not hold STATUS_FILE_LOCK_CONFLICT where

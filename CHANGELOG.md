@@ -1,5 +1,72 @@
 # Changelog
 
+## [3.2.0] — 2026-12-26
+
+The toolchain moves from cyrius 6.7.18 to 6.7.24. Every fault bhava had reported upstream (the port plan's §10, rows
+L1–L39) is resolved there or closed, so the code bhava carried in the stdlib's place is gone, and the core's bundle is
+28,309 lines (1,130,500 bytes), 32,468 before (1,494,559). No public name was added, removed or changed. No golden row
+of a computed value moved: the eight that did (six in the f32 tier's files, two in the f64 tier's) are JSON reads bhava
+refused and 2.1.0 takes, and they now read as in 2.1.0. The six rows at the old nesting cap gave way to rows at the new
+one, and the corpus is 30 rows longer (504,039).
+
+A consumer builds with cyrius 6.7.24, the release this one is tested on. `dist/bhava.deps` names five more stdlib
+leaves (`ganita`, `math`, `float_text`, `unicode`, `sort`) and no longer `vec`; `cyrius deps` takes them from it. The
+exp, ln and sine tables are now ganita's arrays, static data where bhava's copy was text in read-only data: the example
+`docs/examples/npc_personality.cyr` holds 77,968 bytes of it, 58,632 before, so a program near the compiler's advisory
+line of 131,072 bytes may see the warning.
+
+### Added
+- **json: a repeated key is read as 2.1.0 reads it** (ADR 009 row 19) — a trait a personality document names twice keeps
+  its last level, and a repeated key in a member the type does not have is skipped. Both refused the document before. A
+  field of a type named twice still refuses it, as in 2.1.0.
+- **json: how deep a skipped member may nest** (row 20) — a document is read up to 512 levels deep, 128 before. A level
+  takes up to about 1 KiB of the caller's stack while the document is read. A lone surrogate escape still refuses the
+  document, where 2.1.0 skips one.
+
+### Fixed
+- **logging: a span sakshi refuses** — with 16 spans open, sakshi opens no more; the exit of the one it refused closed
+  the span around it. It closes nothing now (tests/logging.tcyr).
+- **logging, on Windows: a long `BHAVA_LOG`** — a value of 4,096 bytes or more read as unset; it is parsed now, by the
+  stdlib's `getenv` (cyrius 6.7.19).
+
+### Changed
+- **The math is ganita's** (ADR 010) — `exp`, `ln`, `pow`, `sin` and `cos`, correctly rounded, in place of the copy of
+  kimiya's kernels (`src/crmath.cyr`, `src/crmath_data.cyr`). Every math row of both tiers keeps its value. On aarch64
+  `pow` of a quiet NaN with a signaling NaN exponent is now the base, as on x86_64; it was the exponent, quieted.
+- **The float printer, the Unicode tables, the stable sort and the exact remainder are the stdlib's** — `src/fmtf.cyr`
+  and `src/ucd.cyr` are gone, with `scripts/vendor_crmath.py` and `scripts/vendor_fmtf.py`. The JSON layer reads a
+  document through bayan once, where it rewrote the text first, so a read holds the tree's block alone: 24 times
+  the text plus 4 KiB, or 48 times plus 8 KiB for a tree that needs more (one measures at most 40 bytes per byte of
+  text). A small document's tree sits on the caller's stack.
+- **bhava stays its own** where the stdlib does less than 2.1.0: the RFC 3339 reader and writer (the stdlib's reader
+  refuses 295 of the 1,823 texts of chrono's rows that chrono reads, and reads 9 it refuses), and the allocation hook
+  the out-of-memory tests use.
+- **The siblings' tags** — jantu 2.2.0, bodh 2.1.0, sangha 2.0.3, sharira 2.2.0, jivanu 2.1.0, mastishk 2.1.0,
+  tanmatra 2.2.0 and patra 1.17.3.
+- **The probes, run again on 6.7.24** (docs/development/port-parity.md §16 lists what the toolchain changed, section by
+  section). The name check's rules were measured again (`scripts/p12_matrix.py`). `scripts/p9_bundles.py` reads a
+  binary's static data as `.data` and `.bss` together, where an ELF keeps its globals since cyrius 6.7.20.
+- **CLAUDE.md, the ADRs, the port plan and the guides** say what holds at 6.7.24; an ADR's text of its time is kept,
+  with a dated note.
+- **CI and the release job download the toolchain's installer, then run it**: a pipe into `sh` could run half a script
+  and pass when the download failed. CI no longer clones kimiya.
+- **The bridges' parity harness and the core's fuzz harness keep their large buffers on the heap**: with ganita's tables
+  in the program too, they took it past the compiler's advisory line, which the gates count as a warning.
+- **Tests hold the bounds of the JSON integer fields** — an integer from 2^63 to 2^64 − 1 in a `u8` or `u32` field is
+  refused (tests/json.tcyr), and so is one past the type in an active window's `end_hour` and in a belief's
+  `contradicting_evidence`, the two fields whose bound no golden row held (both tiers).
+- **A test holds the exit of a span the level kept shut**: it closes no other span (tests/logging.tcyr). The check ran
+  with no span open, where an exit has nothing to close, so it passed whatever the exit did.
+- `LICENSE`'s notice says "version 3 of the License only", as the manifest does (GPL-3.0-only).
+
+### Performance
+- 3.1.3 on cyrius 6.7.18 against 3.2.0 on 6.7.24, interleaved, each side's best of five rounds or more on a loaded host
+  (docs/benchmarks-rust-v-cyrius.md, the last section): the median of 182 rows takes 34% less, and none is slower by
+  more than 2%. `text/is_alphabetic` 447 → 52 ns, `text/char_lowercase` 407 → 70 ns, `serde/personality_deserialize`
+  31.6 → 12.6 µs, `serde/mood_deserialize` 12.2 → 5.4 µs, `belief/decay_64` 10.9 → 3.8 µs, `owned/push_1000`
+  50.7 → 23.3 µs, `time/read` 1.13 → 0.79 µs, `owned/sort_64` 5.2 → 4.5 µs.
+- The example a consumer starts from is a binary of 214,392 bytes, 665,720 before (x86_64 ELF).
+
 ## [3.1.3] — 2026-12-13
 
 The store's document size limit, the first of the P(-1) audit's three decisions for the maintainer, and the audit's

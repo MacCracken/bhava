@@ -348,7 +348,7 @@ fn bhv_activation_store_clone(out: *BhvActivationStore, s: *BhvActivationStore):
         bhv_activation_store_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvActivationStore));
+    memcpy(out, &c, sizeof(BhvActivationStore));
     return BHV_ERR_NONE;
 }
 
@@ -406,14 +406,14 @@ fn _bhv_actr_evict(s: *BhvActivationStore, now: f64): i64 {
         if (ta + _bhv_own_match(gone.tag, gone.tag_len, 1, l.tag_b, l.tag_b_len) > 0) {
             bhv_hebbian_link_drop(l);
         } else {
-            if (w != k) { _bhv_copy_bytes(ln0 + w, l, la.stride); }
+            if (w != k) { memcpy(ln0 + w, l, la.stride); }
             w = w + 1;
         }
         k = k + 1;
     }
     la.len = w;
     bhv_activation_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, en0 + (a.len - 1), a.stride); }
+    if (at != a.len - 1) { memcpy(gone, en0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -443,7 +443,7 @@ fn bhv_activation_store_rehearse(s: *BhvActivationStore, tag, len, now: f64): i6
         bhv_activation_entry_drop(&ne);
         return BHV_ERR_OUT_OF_MEMORY;
     }
-    _bhv_copy_bytes(_bhv_actr_entry(s, a.len), &ne, a.stride);
+    memcpy(_bhv_actr_entry(s, a.len), &ne, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -514,13 +514,13 @@ fn bhv_activation_store_strengthen_link(s: *BhvActivationStore, tag_a, an, tag_b
         }
         var gone: *BhvHebbianLink = _bhv_actr_link(s, weak);
         bhv_hebbian_link_drop(gone);
-        if (weak != a.len - 1) { _bhv_copy_bytes(gone, _bhv_actr_link(s, a.len - 1), a.stride); }
+        if (weak != a.len - 1) { memcpy(gone, _bhv_actr_link(s, a.len - 1), a.stride); }
         a.len = a.len - 1;
     } elif (_bhv_arr_reserve(a, a.len + 1) != BHV_ERR_NONE) {
         bhv_hebbian_link_drop(&nl);
         return BHV_ERR_OUT_OF_MEMORY;
     }
-    _bhv_copy_bytes(_bhv_actr_link(s, a.len), &nl, a.stride);
+    memcpy(_bhv_actr_link(s, a.len), &nl, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -684,7 +684,7 @@ fn _bhv_jr_activation_store(doc, v, s: *BhvActivationStore): i64 {
         var r = _bhv_jr_activation_entry(doc, bayan_json_v_arr_get(es, k), &te);
         if (r != 1) { return _bhv_jr_code(r); }
         if (k < keep) {
-            _bhv_copy_bytes(_bhv_actr_entry(s, k), &te, ea.stride);
+            memcpy(_bhv_actr_entry(s, k), &te, ea.stride);
             ea.len = k + 1;
         } else {
             bhv_activation_entry_drop(&te);
@@ -697,7 +697,7 @@ fn _bhv_jr_activation_store(doc, v, s: *BhvActivationStore): i64 {
         var q = _bhv_jr_hebbian_link(doc, bayan_json_v_arr_get(ls, k), &tl);
         if (q != 1) { return _bhv_jr_code(q); }
         if (k < keep_l) {
-            _bhv_copy_bytes(_bhv_actr_link(s, k), &tl, la.stride);
+            memcpy(_bhv_actr_link(s, k), &tl, la.stride);
             la.len = k + 1;
         } else {
             bhv_hebbian_link_drop(&tl);
@@ -720,6 +720,6 @@ fn bhv_activation_store_from_json(text, len, out: *BhvActivationStore): Result {
         bhv_activation_store_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(BhvActivationStore));
+    memcpy(out, &s, sizeof(BhvActivationStore));
     return Ok(0);
 }

@@ -137,9 +137,9 @@ fn bhv_active_hours_schedule_clone(out: *BhvActiveHoursSchedule, s: *BhvActiveHo
     var a: *BhvArray = _bhv_active_hours_schedule_windows_at(s);
     var ca: *BhvArray = _bhv_active_hours_schedule_windows_at(&c);
     if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+    memcpy(ca.data, a.data, a.len * a.stride);
     ca.len = a.len;
-    _bhv_copy_bytes(out, &c, sizeof(BhvActiveHoursSchedule));
+    memcpy(out, &c, sizeof(BhvActiveHoursSchedule));
     return BHV_ERR_NONE;
 }
 
@@ -251,7 +251,7 @@ fn _bhv_jr_active_hours(doc, v, s: *BhvActiveHoursSchedule): i64 {
     var ws = slots[0];
     var n = _bhv_jr_len(ws);
     if (n < 0) { return BHV_ERR_DESERIALIZE; }
-    if (_bhv_jr_i32(doc, slots[1], &off) == 0) { return BHV_ERR_DESERIALIZE; }
+    if (_bhv_jr_i32(slots[1], &off) == 0) { return BHV_ERR_DESERIALIZE; }
     if (_bhv_jr_num(doc, slots[2], &x) == 0) { return BHV_ERR_DESERIALIZE; }
     s.timezone_offset_secs = load64(&off);
     s.default_activation = x[0];
@@ -278,7 +278,7 @@ fn bhv_active_hours_schedule_from_json(text, len, out: *BhvActiveHoursSchedule):
         bhv_active_hours_schedule_drop(&s);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &s, sizeof(BhvActiveHoursSchedule));
+    memcpy(out, &s, sizeof(BhvActiveHoursSchedule));
     return Ok(0);
 }
 
@@ -292,7 +292,7 @@ fn _bhv_active_hours_one(out: *BhvActiveHoursSchedule, a, b): i64 {
     bhv_active_hours_schedule_default(&s);
     bhv_active_window_new(&w, a, b, f32_from(1.0));
     if (bhv_active_hours_schedule_add_window(&s, &w) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_bytes(out, &s, sizeof(BhvActiveHoursSchedule));
+    memcpy(out, &s, sizeof(BhvActiveHoursSchedule));
     return BHV_ERR_NONE;
 }
 

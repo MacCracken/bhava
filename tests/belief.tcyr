@@ -6,12 +6,8 @@
 # last groups check a system's bounds over a long run and fail each allocation in turn.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -745,6 +741,23 @@ fn suppressed(): i64 {
     return 0;
 }
 
+# A belief whose contradicting_evidence is the JSON number `count`, read: 1 when the field is `want`, 2 when it is
+# another, 0 when the read refuses it.
+fn _bl_against(count, want): i64 {
+    var sb = bhv_sb_on(&_bl_hdr, &_bl_buf, 1024);
+    var n = _bhv_sb_cstr(sb, "{\"kind\":\"SelfBelief\",\"tag\":\"test\",\"valence\":0.5,\"conviction\":0.5,");
+    n = n + _bhv_sb_cstr(sb, "\"supporting_evidence\":1,\"source_memories\":[],\"contradicting_evidence\":");
+    n = n + _bhv_sb_cstr(sb, count);
+    n = n + _bhv_sb_cstr(sb, ",\"formed_at\":\"2026-03-25T00:00:00Z\",\"last_updated\":\"2026-03-25T00:00:00Z\"}");
+    var q: BhvBelief;
+    var t, v = bhv_belief_from_json(&_bl_buf, n, &q);
+    if (is_ok(t) == 0) { return 0; }
+    var got = q.contradicting_evidence;
+    bhv_belief_drop(&q);
+    if (got == want) { return 1; }
+    return 2;
+}
+
 # rust src/belief.rs: test_serde_belief, test_serde_belief_system, test_serde_self_model, test_serde_world_model
 # rust src/belief.rs: test_serde_belief_kind, test_serde_insight_event, test_serde_emotion_category
 # rust src/belief.rs: test_serde_belief_with_suppression_depth, test_serde_enforces_capacity
@@ -773,6 +786,9 @@ fn stored(): i64 {
     d = q.suppression_depth;
     assert_eq(is_ok(t1) + (d == f32_from(0.0)), 2, "one from before depths: 0");
     bhv_belief_drop(&q);
+    assert_eq(_bl_against("4294967295", 4294967295), 1, "contradicting evidence up to u32::MAX");
+    assert_eq(_bl_against("4294967296", 0), 0, "2^32 is past it");
+    assert_eq(_bl_against("18446744073709551615", 0), 0, "and so is u64::MAX");
     var s: BhvBeliefSystem;
     var r: BhvBeliefSystem;
     bhv_belief_system_new(&s, 32);

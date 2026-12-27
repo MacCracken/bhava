@@ -269,7 +269,7 @@ fn bhv64_spirit_clone(out: *Bhv64Spirit, src: *Bhv64Spirit): i64 {
         bhv64_spirit_drop(&r);
         return e;
     }
-    _bhv_copy_words(out, &r, sizeof(Bhv64Spirit));
+    memcpy(out, &r, sizeof(Bhv64Spirit));
     return BHV_ERR_NONE;
 }
 
@@ -492,7 +492,7 @@ fn _bhv64_jr_spirit(doc, v, out: *Bhv64Spirit): i64 {
         bhv64_spirit_drop(&r);
         return e;
     }
-    _bhv_copy_words(out, &r, sizeof(Bhv64Spirit));
+    memcpy(out, &r, sizeof(Bhv64Spirit));
     return BHV_ERR_NONE;
 }
 

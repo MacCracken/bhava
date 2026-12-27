@@ -1,23 +1,20 @@
 # Probe P0's compile-time facts for the mixed-precision forms (scripts/probes/run.sh): each -D variant adds one form of
 # scripts/probes/p0_forms.cyr to its warning-free main build, built for x86_64 ELF (the front end warns). Each `warn`
 # of one name is exactly one warning line with the text given; each `refuse` is a build that fails with it. At the end,
-# a `clean` fact builds P0F_RUN alone, and six `run` facts run warned forms on each target and pin what they compute,
+# a `clean` fact builds P0F_RUN alone, and 13 `run` facts run warned forms on each target and pin what they compute,
 # each after a `warn` on the same names. The forms
 # (x, y, a: f32; d, e, h: f64; n: i64 unless a line says it is an untyped parameter; u, w untyped; K an integer const,
 # 1; E an enum member, 7; G a typed global; v a *f64 unless a line says *f32; p a record of type S with an f32 field s
 # and an f64 field w; f an `# f32` fn; gi a `: i64` fn returning an f64):
 
-# an f32 compared with a literal: x < 0.5 * a, 0.5 < x (01.17 is a silent form, P0F-01.17)
-facts 80
-warn P0F_01_18 1 f64 arithmetic with a non-f64 right operand
-warn P0F_01_19 1 comparison mixes f64 and integer operands
+facts 94
 
 # an f64 beside an integer or an f32: d < 1, d > n, n < d, n == d, d < x
 warn P0F_02_04 1 comparison mixes f64 and integer operands
 warn P0F_02_05 1 comparison mixes f64 and integer operands
 warn P0F_02_06 1 comparison mixes f64 and integer operands
 warn P0F_02_07 1 comparison mixes f64 and integer operands
-warn P0F_02_08 1 comparison mixes f64 and integer operands
+warn P0F_02_08 1 comparison mixes f64 and f32 operands
 
 # an f64 builtin's result on an untyped argument as a comparison's whole left operand: sqrt, abs, ceil, floor, trunc,
 # neg, add, sub, mul, div, round, exp, exp2, ln, log2, sin, cos, atan (f64_from's is silent: P0F-04.20)
@@ -40,37 +37,25 @@ warn P0F_04_56 1 comparison mixes f64 and integer operands
 warn P0F_04_57 1 comparison mixes f64 and integer operands
 warn P0F_04_58 1 comparison mixes f64 and integer operands
 
-# arithmetic: x + 0.25, x + n, x + d, x * f(x); d + n, d * x, 0.5 * a; n + d, *v + h, 2 * d, 0 - d; x * 0.5; x * n
-# with n an untyped parameter (n * x is silent: P0F-05.20)
-warn P0F_05_07 1 f32 arithmetic with a non-f32 right operand
+# arithmetic: x + n, x + d, x * f(x); d + n, d * x; n + d, *v + h, 2 * d, 0 - d; x * n with n an untyped parameter
+# (n * x is one of P0F_ARITH's forms: P0F-05.20)
 warn P0F_05_08 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_09 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_10 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_11 1 f64 arithmetic with a non-f64 right operand
-warn P0F_05_12 1 f64 arithmetic with a non-f64 right operand
-warn P0F_05_13 1 f64 arithmetic with a non-f64 right operand
+warn P0F_05_12 1 f64 arithmetic with an f32 right operand
 warn P0F_05_14 1 integer arithmetic with an f64 right operand
 warn P0F_05_15 1 integer arithmetic with an f64 right operand
 warn P0F_05_16 1 integer arithmetic with an f64 right operand
 warn P0F_05_17 1 integer arithmetic with an f64 right operand
-warn P0F_05_19 1 f32 arithmetic with a non-f32 right operand
 warn P0F_05_21 1 f32 arithmetic with a non-f32 right operand
 
 # an integer into a float slot. The warning judges only a value that is wholly one integer literal or a literal's
-# negation, or one integer const or enum member name, and only when that value is nonzero with magnitude below 2^52
-# (a hex literal's value is its bits read as a signed i64): var e: f64 = 7, var f: f32 = 7, g(7); p.s = 7, p.w = 7,
-# v[0] = 7 (v: *f32), v[0] = 7, *v = 7 (v: *f32); f(7); var f: f32 = 4503599627370495 (2^52 - 1); var f: f32 = -7,
-# var f: f32 = -4503599627370495, var e: f64 = 0xFFF8000000000000, var e: f64 = 0xFFF0000000000001; var f: f32 = K,
-# var e: f64 = E; var p = S { 0, 0.5, 0.5, 7, 0.25 } (7 into the f32 field s); e = 7 (e: f64); var G: f64 = 7 at the
-# top level; var f: f32 = 0x3F800000. Silent, and each keeping its bits: an integer variable: a parameter in every
-# slot (P0F-07.10-.12, .16-.19, .26-.27, .31-.32, P0F-08.08-.09, .12, and assigned, P0F-07.65, and into a struct
-# literal's field, .66; a typed global's initializer cannot name one), and a local (P0F-07.55-.56) or a global (.47)
-# into a variable; a literal stored through a *f64's *v (P0F-07.20) or returned (P0F-08.10-.11); (7), 3 + 4 and -K
-# (P0F-07.41-.43), and (7) in a struct literal (.61); a literal, its negation or a const of magnitude 2^52 or more
-# (P0F-07.34-.36, .44, .46, .48); 0, whose bits are +0.0's (P0F-07.45); and a literal passed to a builtin's float
-# parameter, which computes on its bits (f64_sqrt(4), f64_floor(7): P0F-07.57-.58; f32_from(7) and f32_from(n), which
-# read the integer's bits as a binary64: P0F-07.38-.40), while f64_from(7), whose parameter is an integer, converts
-# (P0F-07.59)
+# negation, or one integer const or enum member name; p0_forms.cyr's header has its rule and the forms it leaves
+# silent. Here, in order: var e: f64 = 7, var f: f32 = 7, g(7); p.s = 7, p.w = 7, v[0] = 7 (v: *f32), v[0] = 7,
+# *v = 7 (v: *f32); f(7); var f: f32 = 4503599627370495 (2^52 - 1); var f: f32 = -7, var f: f32 = -4503599627370495;
+# var f: f32 = K, var e: f64 = E; var p = S { 0, 0.5, 0.5, 7, 0.25 } (7 into the f32 field s); e = 7 (e: f64);
+# var G: f64 = 7 at the top level; var f: f32 = 0x3F800000. P0F_SLOT, below, has nine more
 warn P0F_07_13 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_14 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_15 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
@@ -83,8 +68,6 @@ warn P0F_07_33 1 an integer stored into an f64/f32 slot keeps its integer bits (
 warn P0F_07_37 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_49 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_50 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
-warn P0F_07_51 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
-warn P0F_07_52 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_53 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_54 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
 warn P0F_07_60 1 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
@@ -103,6 +86,18 @@ refuse P0F_07_76 duplicate variable
 warn P0F_08_07 1 comparison mixes f64 and integer operands
 warn P0F_09_13 1 comparison mixes f64 and integer operands
 
+# the forms under one name for each warning's text (the counts are the number of forms; p0_forms.cyr has each form's fn
+# under its name): an f32 beside an integer in a comparison; an f32 beside an f64; an f64 beside an integer; an f32
+# right of an integer in arithmetic; `%` on two f32 values; a float tested for truth; an integer constant of 2^52 or
+# more in an f32 slot, one through a *f64's *v or returned from a `: f64` fn, and one to a builtin's f64 argument
+warn P0F_CMP_INT 20 comparison mixes f32 and integer operands
+warn P0F_CMP_F64 3 comparison mixes f64 and f32 operands
+warn P0F_CMP_D 1 comparison mixes f64 and integer operands
+warn P0F_ARITH 6 integer arithmetic with an f32 right operand
+warn P0F_REM 2 `%` on an f32 is the integer remainder of its bits (call f32_fmod)
+warn P0F_TRUTH 12 a truth test of a float tests its bits (-0.0 is true) - compare with 0.0
+warn P0F_SLOT 9 an integer stored into an f64/f32 slot keeps its integer bits (write a float literal)
+
 # through a *f64: *v < h, *v < 0.5, *v += h
 warn P0F_10_07 1 comparison mixes f64 and integer operands
 warn P0F_10_08 1 comparison mixes f64 and integer operands
@@ -119,9 +114,9 @@ clean P0F_RUN
 # (each with its own -D). Each `run` follows a `warn` on the same names: a run ignores warnings, so that build's
 # warnings are pinned there, one for each form and none from P0F_RUN's calls (each form's own fact above pins its
 # text; the `warn` here, a text all its warnings share).
-# x < 0.5 * a, 0.5 < x, d < 1, x + 0.25, x * 0.5, and *v < h, *v < 0.5 (on 0.25 and -NaN), *v += h through a *f64:
-warn P0F_RUN,P0F_01_18,P0F_01_19,P0F_02_04,P0F_05_07,P0F_05_19,P0F_10_07,P0F_10_08,P0F_10_09 8 operand
-run P0F_RUN,P0F_01_18,P0F_01_19,P0F_02_04,P0F_05_07,P0F_05_19,P0F_10_07,P0F_10_08,P0F_10_09 p0_forms.warned.expected
+# d < 1, and *v < h, *v < 0.5 (on 0.25 and -NaN), *v += h through a *f64:
+warn P0F_RUN,P0F_02_04,P0F_10_07,P0F_10_08,P0F_10_09 4 operand
+run P0F_RUN,P0F_02_04,P0F_10_07,P0F_10_08,P0F_10_09 p0_forms.warned.expected
 # an integer literal into a variable or a parameter: 7 into var e: f64, var f: f32, g's f64 parameter and f's f32
 # one, and 2^52 - 1 into var f: f32 (its whole word):
 warn P0F_RUN,P0F_07_13,P0F_07_14,P0F_07_15,P0F_07_33,P0F_07_37 5 an integer stored into an f64/f32 slot
@@ -131,10 +126,9 @@ run P0F_RUN,P0F_07_13,P0F_07_14,P0F_07_15,P0F_07_33,P0F_07_37 p0_forms.vars.expe
 # change; the struct literal writes p.t after p.s, so its p.t shows only that the literal was copied:
 warn P0F_RUN,P0F_07_21,P0F_07_22,P0F_07_23,P0F_07_24,P0F_07_25,P0F_07_60 6 an integer stored into an f64/f32 slot
 run P0F_RUN,P0F_07_21,P0F_07_22,P0F_07_23,P0F_07_24,P0F_07_25,P0F_07_60 p0_forms.stores.expected
-# a negative value of magnitude below 2^52: -7 and -(2^52 - 1) into var f: f32 (its whole word), and the hex
-# patterns 0xFFF8000000000000 and 0xFFF0000000000001 (-2^51 and -(2^52 - 1) as signed i64s) into var e: f64:
-warn P0F_RUN,P0F_07_49,P0F_07_50,P0F_07_51,P0F_07_52 4 an integer stored into an f64/f32 slot
-run P0F_RUN,P0F_07_49,P0F_07_50,P0F_07_51,P0F_07_52 p0_forms.negs.expected
+# a negative value: -7 and -(2^52 - 1) into var f: f32 (its whole word):
+warn P0F_RUN,P0F_07_49,P0F_07_50 2 an integer stored into an f64/f32 slot
+run P0F_RUN,P0F_07_49,P0F_07_50 p0_forms.negs.expected
 # other spellings of a store into a variable: 7 assigned (e = 7, e: f64) and given to a typed global (var G: f64 = 7),
 # and the hex binary32 pattern 0x3F800000 into var f: f32 (its whole word):
 warn P0F_RUN,P0F_07_62,P0F_07_63,P0F_07_64 3 an integer stored into an f64/f32 slot
@@ -142,3 +136,18 @@ run P0F_RUN,P0F_07_62,P0F_07_63,P0F_07_64 p0_forms.spellings.expected
 # an integer const and an enum member: K into var f: f32 (its whole word), E into var e: f64:
 warn P0F_RUN,P0F_07_53,P0F_07_54 2 an integer stored into an f64/f32 slot
 run P0F_RUN,P0F_07_53,P0F_07_54 p0_forms.names.expected
+# the forms under one name for each warning's text, a line or more for each:
+warn P0F_RUN,P0F_CMP_INT 20 comparison mixes f32 and integer operands
+run P0F_RUN,P0F_CMP_INT p0_forms.cmpint.expected
+warn P0F_RUN,P0F_CMP_F64 3 comparison mixes f64 and f32 operands
+run P0F_RUN,P0F_CMP_F64 p0_forms.cmpf64.expected
+warn P0F_RUN,P0F_CMP_D 1 comparison mixes f64 and integer operands
+run P0F_RUN,P0F_CMP_D p0_forms.cmpd.expected
+warn P0F_RUN,P0F_ARITH 6 integer arithmetic with an f32 right operand
+run P0F_RUN,P0F_ARITH p0_forms.arith.expected
+warn P0F_RUN,P0F_REM 2 `%` on an f32 is the integer remainder of its bits (call f32_fmod)
+run P0F_RUN,P0F_REM p0_forms.rem.expected
+warn P0F_RUN,P0F_TRUTH 12 a truth test of a float tests its bits (-0.0 is true) - compare with 0.0
+run P0F_RUN,P0F_TRUTH p0_forms.truth.expected
+warn P0F_RUN,P0F_SLOT 9 an integer stored into an f64/f32 slot
+run P0F_RUN,P0F_SLOT p0_forms.slot.expected

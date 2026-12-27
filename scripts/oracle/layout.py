@@ -4,7 +4,7 @@
     python3 -I -B scripts/oracle/layout.py --check .       # all three are current
     python3 -I -B scripts/oracle/layout.py --self-test .   # compile and run a sample, its f64 twins too
 
-Cyrius 6.7.18 refuses `&p.f` for a field, and a typed pointer plus an integer steps by the pointee's size, silently
+Cyrius refuses `&p.f` for a field, and a typed pointer plus an integer steps by the pointee's size, silently
 (probe P0-01). So a pointer to a nested struct field (an EmotionalState's `mood`, a MoodTrigger's `responses` array)
 and the address of a record in a strided array come only from generated helpers, which this script writes from the
 struct declarations of [lib]'s files themselves:
@@ -14,13 +14,12 @@ struct declarations of [lib]'s files themselves:
 
 sharira's scripts/oracle/layout.py, with one change of form (ADR 015). sharira writes each tier's helpers with byte
 offsets, the f64 tier's from its own model, and its gen_f64.py swaps the files. bhava writes two files and lets the f64
-transform (scripts/gen_f64.py, unchanged) do the rest:
+transform (scripts/gen_f64.py) do the rest:
 - `src/layout.cyr` — the f32 tier's structs (those of the files gen_f64.py transforms), a tier module like any other:
-  each offset is the sum of the preceding fields' sizes, each written as the transform reads it (`sizeof(f32)` for a
-  binary32 field, `sizeof(BhvMoodVector)` for a nested struct, 8 for an integer, untyped, f64 or pointer field), so
-  the transform's own renaming (`f32` → `f64`, `BhvMoodVector` → `Bhv64MoodVector`) gives the f64 twin's offsets;
+  each offset is the compiler's, `offsetof(BhvMoodSnapshot, mood)` (cyrius 6.7.21 and later), so the transform's own
+  renaming of the struct (`BhvMoodSnapshot` → `Bhv64MoodSnapshot`) gives the f64 twin's;
 - `src/layout_shared_data.cyr` — the structs of the shared files (no f32 in them, so one layout serves both tiers),
-  with byte offsets; a generated shared file.
+  the same way; a generated shared file.
 Both go at the end of [lib], after every struct they name; a module calls a helper before its definition, as Cyrius
 allows.
 
@@ -58,12 +57,10 @@ HEAD = ("# {file} — the field-address and record-address helpers of {what}.\n"
         "# Regenerate: python3 -I -B scripts/oracle/layout.py --write .\n#\n"
         "# Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (P0-01), so these are\n"
         "# the only way to a nested field's or an array record's address. Each helper's parameter is untyped, so its\n"
-        "# arithmetic is in bytes. {how}\n"
-        "#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md\n"
-        "#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged\n")
-HOW_TIER = ("Each offset is the preceding fields' sizes, written\n# so that gen_f64.py's renaming gives the f64 "
-            "twin's (`sizeof(f32)`, a nested struct's `sizeof`); tests/layout.tcyr\n# checks every one (ADR 015).")
-HOW_SHARED = ("These structs hold no binary32, so one layout serves\n# both tiers; tests/layout.tcyr checks every one "
+        "# arithmetic is in bytes; the numbers are the compiler's (`offsetof`, `sizeof`). {how}\n")
+HOW_TIER = ("gen_f64.py's\n# renaming of the struct gives the f64 twin's; tests/layout.tcyr checks every one "
+            "(ADR 015).")
+HOW_SHARED = ("These\n# structs hold no binary32, so one layout serves both tiers; tests/layout.tcyr checks every one "
               "(ADR 015).")
 
 
@@ -163,7 +160,7 @@ def array_helper(lay, n):
 
 
 def helpers(lay, names, symbolic):
-    """The helpers of the structs `names`: offsets as `sizeof` sums (symbolic, a tier file) or bytes (shared)."""
+    """The helpers of the structs `names`, a tier file's (symbolic) or the shared one's."""
     lines = []
     for n in names:
         size, rows = lay[n]
@@ -171,15 +168,11 @@ def helpers(lay, names, symbolic):
         lines.append(f"\n# The address of record i of a strided {n} array at base.")
         lines.append("#must_use\n#pure")
         lines.append(f"fn {array_helper(lay, n)}(base, i): *{n} {{\n    return base + i * sizeof({n});\n}}")
-        for k, (f, t, off, sz, nested) in enumerate(rows):
+        for f, t, _, _, nested in rows:
             if nested:
-                at = expr("p", rows[:k]) if symbolic else (f"p + {off}")
                 lines.append(f"\n# The address of `{f}` ({t}) in the {n} at p.")
                 lines.append("#must_use\n#pure")
-                one = f"    return {at};"
-                if len(one) + 2 * len(RENAMED.findall(one)) > 120:
-                    one = "\n".join(stepped("at", at) + ["    return at;"])
-                lines.append(f"fn {field_helper(n, f)}(p): *{t} {{\n{one}\n}}")
+                lines.append(f"fn {field_helper(n, f)}(p): *{t} {{\n    return p + offsetof({n}, {f});\n}}")
     return "\n".join(lines)
 
 
@@ -327,7 +320,7 @@ def self_test(root):
         return 1
     names = [n for n, _ in structs]
     symbolic = {n: n in SAMPLE_TIER for n in names}
-    incl = ["src/constants.cyr", "src/crmath_data.cyr", "src/crmath.cyr", "src/crf32.cyr", "src/mathx.cyr"]
+    incl = ["src/constants.cyr", "src/crf32.cyr", "src/mathx.cyr"]
     test = layout_test(lay, names, symbolic, incl, "layout_selftest.tcyr — layout.py's sample against the compiler.")
     head, rest = test.split("\n# Checks every size", 1)
     text = (head + "\n" + SAMPLE + helpers(lay, ["BhvLtPair"], False) + "\n" + helpers(lay, list(SAMPLE_TIER), True)

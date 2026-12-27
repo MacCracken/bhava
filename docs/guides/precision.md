@@ -14,8 +14,8 @@ bhava 3.1.0 ships every module twice, from one source (ADR 012; port plan D1):
 Enum members, error codes and integer constants (`BHV_*`) are the same in both tiers. The f64 islands of 2.1.0 (actr,
 curves, rhythm, circadian, the decay half-life, the bridges' f64 sides) compute the same binary64 values in both.
 Both tiers give the same bits on every target (x86_64 Linux, x86_64 Windows, aarch64 Linux). Each is replayed against
-its own golden rows, the formula evaluated with every operation correctly rounded at its precision: 338,582 rows for
-the f32 tier and 165,427 for the f64 tier, every one at 0 ulp.
+its own golden rows, the formula evaluated with every operation correctly rounded at its precision: 338,607 rows for
+the f32 tier and 165,432 for the f64 tier, every one at 0 ulp.
 
 ## Which to take
 

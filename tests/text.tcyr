@@ -1,18 +1,15 @@
-# bhava — src/text.cyr and src/ucd.cyr: the decoder, the properties and lowercase, by name
+# bhava — src/text.cyr: the decoder, the properties, lowercase and fixed decimals, by name
 # Stdlib auto-included via cyrius.cyml
 #
 # 2.1.0 has no text module and no text test: its text goes through Rust's char and str methods. tests/golden/text.tsv
-# holds the decoder (7,100 rows) and `str::to_lowercase` (197), and tests/golden/ucd.tsv every scalar value through the
-# six properties and the lowercase map, against scripts/oracle/text_ref.py. This suite reads a few of those cases by
-# name, and checks what the rows do not reach: the UTF-8 encoder over each width's edges, and a builder too small.
+# holds the decoder (7,100 rows), `str::to_lowercase` (197) and `{:.N}` (3,468), and tests/golden/ucd.tsv every scalar
+# value through the six properties and the lowercase map, against scripts/oracle/text_ref.py. This suite reads a few of
+# those cases by name, and checks what the rows do not reach: the UTF-8 encoder over each width's edges, a builder too
+# small, and `{:.N}`'s longest text and the decimals past its bounds.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 
 var _tt_hdr[3];
@@ -85,14 +82,14 @@ fn text_properties(): i64 {
     assert_eq(_bhv_is_ws(12288), 1, "U+3000 is whitespace");
     assert_eq(_bhv_is_ws(133), 1, "U+0085 is whitespace");
     assert_eq(_bhv_is_ws(65279), 0, "U+FEFF is not");
-    assert_eq(_bhv_is_alpha(1488), 1, "א is alphabetic");
-    assert_eq(_bhv_is_numeric(1633), 1, "Arabic-Indic one is numeric");
-    assert_eq(_bhv_is_numeric(189), 1, "½ is numeric (No)");
+    assert_eq(_bhv_is_alnum(1488), 1, "א is alphanumeric (a letter)");
+    assert_eq(_bhv_is_alnum(1633), 1, "Arabic-Indic one is alphanumeric (Nd)");
+    assert_eq(_bhv_is_alnum(189), 1, "½ is alphanumeric (No)");
     assert_eq(_bhv_is_alnum(95), 0, "`_` is not alphanumeric");
-    assert_eq(_bhv_is_cased(170), 1, "ª is cased");
-    assert_eq(_bhv_is_case_ignorable(39), 1, "`'` is case-ignorable");
-    assert_eq(_bhv_is_case_ignorable(837), 1, "U+0345 is case-ignorable (and cased)");
-    assert_eq(_bhv_is_cased(837), 1, "U+0345 is cased");
+    assert_eq(unicode_is_cased(170), 1, "ª is cased");
+    assert_eq(unicode_is_case_ignorable(39), 1, "`'` is case-ignorable");
+    assert_eq(unicode_is_case_ignorable(837), 1, "U+0345 is case-ignorable (and cased)");
+    assert_eq(unicode_is_cased(837), 1, "U+0345 is cased");
     return 0;
 }
 
@@ -108,66 +105,59 @@ fn text_small_buffer(): i64 {
     return 0;
 }
 
-# 1 when `{:.prec}` of (−1)^neg × m × 2^e is the same text from _bhv_text_fixed_parts and from the bignum.
-fn _tt_fixed_same(neg, m, e, prec): i64 {
-    var ha[24];
-    var hb[24];
-    var ba[360];
-    var bb[360];
-    var sa = bhv_sb_on(&ha, &ba, 360);
-    var sb = bhv_sb_on(&hb, &bb, 360);
-    var wa = _bhv_text_fixed_parts(sa, neg, m, e, prec);
-    var wb = _bhv_text_fixed_big(sb, neg, m, e, prec);
-    if (wa != wb || wa != bhv_sb_len(sa)) { return 0; }
-    return memeq(&ba, &bb, wa);
+# 1 when `{:.prec}` of x is the C string `want`, and the length returned is its own, in the f64 tier's printer.
+fn _tt_fixed64(x: f64, prec, want): i64 {
+    var hdr[24];
+    var buf[400];
+    var sb = bhv_sb_on(&hdr, &buf, 400);
+    if (_bhv64_text_fixed(sb, x, prec) != strlen(want)) { return 0; }
+    if (bhv_sb_len(sb) != strlen(want)) { return 0; }
+    return memeq(&buf, want, strlen(want));
 }
 
-# Cyrius: the integer path of `{:.N}` against the bignum at every prec it takes (0 to 3) and one past it: seeded
-# mantissas of 1 to 53 bits at every exponent from -80 to 2, and exact ties, whose mantissa is odd at e = -1 … -4.
-fn text_fixed_paths(): i64 {
-    test_group("text: {:.N} by integers and by the bignum");
-    var bad = 0;
-    var x = 0x2545F4914F6CDD1D;
-    var e = 0 - 80;
-    while (e <= 2) {
-        var r = 0;
-        while (r < 60) {
-            x = x ^ (x << 13);
-            x = x ^ (x >> 7);
-            x = x ^ (x << 17);
-            var m = x >> (11 + r % 53);
-            var prec = 0;
-            while (prec <= 4) {
-                if (_tt_fixed_same(r % 2, m, e, prec) == 0) { bad = bad + 1; }
-                prec = prec + 1;
-            }
-            r = r + 1;
-        }
-        e = e + 1;
-    }
-    assert_eq(bad, 0, "seeded values at every exponent");
-    bad = 0;
-    var q = 1;
-    while (q < 4000) {
-        var k = 1;
-        while (k <= 4) {
-            var pr = 0;
-            while (pr <= 3) {
-                if (_tt_fixed_same(0, q, 0 - k, pr) == 0) { bad = bad + 1; }
-                pr = pr + 1;
-            }
-            k = k + 1;
-        }
-        q = q + 2;
-    }
-    var top = 0x1FFFFFFFFFFFFF;
-    e = 0 - 70;
-    while (e <= 0) {
-        var same = _tt_fixed_same(1, top, e, 3) + _tt_fixed_same(0, 0, e, 3) + _tt_fixed_same(0, 1, e, 0);
-        if (same != 3) { bad = bad + 1; }
-        e = e + 1;
-    }
-    assert_eq(bad, 0, "ties, the largest mantissa, 0 and 1");
+# The f32 tier's _tt_fixed64.
+fn _tt_fixed32(x: f32, prec, want): i64 {
+    var hdr[24];
+    var buf[80];
+    var sb = bhv_sb_on(&hdr, &buf, 80);
+    if (_bhv_text_fixed(sb, x, prec) != strlen(want)) { return 0; }
+    if (bhv_sb_len(sb) != strlen(want)) { return 0; }
+    return memeq(&buf, want, strlen(want));
+}
+
+# Rust's `{:.N}` by hand: exact ties go to even, the sign of −0 and of a value that rounds to zero is written, the
+# decimals are the value's own past its last digit, and prec is held in 0 … 30.
+fn text_fixed(): i64 {
+    test_group("text: {:.N} by hand");
+    assert_eq(_tt_fixed64(0.5, 0, "0"), 1, "0.5 at no decimals: the tie goes to even");
+    assert_eq(_tt_fixed64(1.5, 0, "2"), 1, "1.5: to even, upward");
+    assert_eq(_tt_fixed64(2.5, 0, "2"), 1, "2.5: to even, downward");
+    assert_eq(_tt_fixed64(0.125, 2, "0.12"), 1, "0.125 at two");
+    assert_eq(_tt_fixed64(0.375, 2, "0.38"), 1, "0.375 at two");
+    assert_eq(_tt_fixed64(1.005, 2, "1.00"), 1, "1.005 is below its tie");
+    assert_eq(_tt_fixed64(0.0 - 0.004, 2, "-0.00"), 1, "a negative value that rounds to zero keeps its sign");
+    assert_eq(_tt_fixed64(0.1, 30, "0.100000000000000005551115123126"), 1, "0.1 at thirty");
+    assert_eq(_tt_fixed64(0.1, 31, "0.100000000000000005551115123126"), 1, "thirty-one reads as thirty");
+    assert_eq(_tt_fixed64(0.1, 1000000, "0.100000000000000005551115123126"), 1, "and so does a million");
+    assert_eq(_tt_fixed64(1.5, 0 - 1, "2"), 1, "a negative prec reads as 0");
+    assert_eq(_tt_fixed64(BHV64_CORE_NAN, 2, "NaN"), 1, "NaN");
+    assert_eq(_tt_fixed64(BHV64_CORE_INFINITY, 2, "inf"), 1, "inf");
+    var hdr[24];
+    var buf[400];
+    var sb = bhv_sb_on(&hdr, &buf, 400);
+    var low: f64 = 0xFFEFFFFFFFFFFFFF;
+    assert_eq(_bhv64_text_fixed(sb, low, 30), 341, "-f64::MAX at thirty, the longest: 341 bytes");
+    assert_eq(memeq(&buf, "-179769313486231570814527423731704356798", 40), 1, "its first digits");
+    assert_eq(memeq(&buf + 301, "124858368.000000000000000000000000000000", 40), 1, "its last, and thirty zeros");
+    var half: f32 = f32_from(2.5);
+    assert_eq(_tt_fixed32(half, 0, "2"), 1, "an f32 tie goes to even");
+    var tenth: f32 = f32_to(0x3DCCCCCD);
+    assert_eq(_tt_fixed32(tenth, 30, "0.100000001490116119384765625000"), 1, "an f32's own value, not its text's");
+    assert_eq(_tt_fixed32(tenth, 31, "0.100000001490116119384765625000"), 1, "thirty-one reads as thirty");
+    assert_eq(_tt_fixed32(tenth, 0 - 5, "0"), 1, "a negative prec reads as 0");
+    var least: f32 = f32_to(0xFF7FFFFF);
+    var want32 = "-340282346638528859811704183484516925440.000000000000000000000000000000";
+    assert_eq(_tt_fixed32(least, 30, want32), 1, "-f32::MAX at thirty, the longest: 71 bytes");
     return 0;
 }
 
@@ -178,7 +168,7 @@ fn main(): i64 {
     text_lowercase();
     text_properties();
     text_small_buffer();
-    text_fixed_paths();
+    text_fixed();
     return assert_summary();
 }
 

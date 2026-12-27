@@ -100,7 +100,7 @@ fn bhv64_appraisal_clone(out: *Bhv64Appraisal, a: *Bhv64Appraisal): i64 {
     c.desirability = a.desirability;
     c.praiseworthiness = a.praiseworthiness;
     c.likelihood = a.likelihood;
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64Appraisal));
+    memcpy(out, &c, sizeof(Bhv64Appraisal));
     return BHV_ERR_NONE;
 }
 
@@ -156,7 +156,7 @@ fn _bhv64_jr_appraisal(doc, v, out: *Bhv64Appraisal): i64 {
     a.desirability = xs[0];
     a.praiseworthiness = xs[1];
     a.likelihood = xs[2];
-    _bhv_copy_bytes(out, &a, sizeof(Bhv64Appraisal));
+    memcpy(out, &a, sizeof(Bhv64Appraisal));
     return BHV_ERR_NONE;
 }
 
@@ -208,12 +208,12 @@ fn bhv64_appraisal_result_clone(out: *Bhv64AppraisalResult, r: *Bhv64AppraisalRe
     var ca: *BhvArray = _bhv64_appraisal_result_emotions_at(&c);
     if (a.len > 0) {
         if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-        _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+        memcpy(ca.data, a.data, a.len * a.stride);
         ca.len = a.len;
     }
     var from: *Bhv64MoodVector = _bhv64_appraisal_result_mood_delta_at(r);
-    _bhv_copy_bytes(_bhv64_appraisal_result_mood_delta_at(&c), from, sizeof(Bhv64MoodVector));
-    _bhv_copy_words(out, &c, sizeof(Bhv64AppraisalResult));
+    memcpy(_bhv64_appraisal_result_mood_delta_at(&c), from, sizeof(Bhv64MoodVector));
+    memcpy(out, &c, sizeof(Bhv64AppraisalResult));
     return BHV_ERR_NONE;
 }
 
@@ -253,7 +253,7 @@ fn bhv64_appraisal_result_from_json(text, len, out: *Bhv64AppraisalResult): Resu
         bhv64_appraisal_result_drop(&r);
         return Err(e);
     }
-    _bhv_copy_words(out, &r, sizeof(Bhv64AppraisalResult));
+    memcpy(out, &r, sizeof(Bhv64AppraisalResult));
     return Ok(0);
 }
 
@@ -412,7 +412,7 @@ fn bhv64_appraise(out: *Bhv64AppraisalResult, a: *Bhv64Appraisal, affinity: f64)
         f[k] = _bhv64_clamp(y, -one, one);
         k = k + 1;
     }
-    _bhv_copy_words(out, &r, sizeof(Bhv64AppraisalResult));
+    memcpy(out, &r, sizeof(Bhv64AppraisalResult));
     return BHV_ERR_NONE;
 }
 

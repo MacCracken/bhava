@@ -85,7 +85,7 @@ fn bhv64_sentiment_result_clone(out: *Bhv64SentimentResult, src: *Bhv64Sentiment
     var b: *BhvArray = _bhv64_sentiment_result_emotions_at(&r);
     var e = _bhv_arr_reserve(b, a.len);
     if (e == BHV_ERR_NONE) {
-        _bhv_copy_bytes(b.data, a.data, a.len * sizeof(Bhv64MoodResponse));
+        memcpy(b.data, a.data, a.len * sizeof(Bhv64MoodResponse));
         b.len = a.len;
         var ks: *BhvArray = _bhv64_sentiment_result_matched_keywords_at(&r);
         var ar: *BhvArena = _bhv64_sentiment_result_texts_at(&r);
@@ -95,7 +95,7 @@ fn bhv64_sentiment_result_clone(out: *Bhv64SentimentResult, src: *Bhv64Sentiment
         bhv64_sentiment_result_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64SentimentResult));
+    memcpy(out, &r, sizeof(Bhv64SentimentResult));
     return BHV_ERR_NONE;
 }
 
@@ -369,7 +369,7 @@ fn bhv64_analyze_with_config(out: *Bhv64SentimentResult, p, n, cfg: *BhvSentimen
         bhv64_sentiment_result_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64SentimentResult));
+    memcpy(out, &r, sizeof(Bhv64SentimentResult));
     return BHV_ERR_NONE;
 }
 
@@ -458,7 +458,7 @@ fn bhv64_document_result_clone(out: *Bhv64DocumentResult, src: *Bhv64DocumentRes
         bhv64_document_result_drop(&d);
         return e;
     }
-    _bhv_copy_bytes(out, &d, sizeof(Bhv64DocumentResult));
+    memcpy(out, &d, sizeof(Bhv64DocumentResult));
     return BHV_ERR_NONE;
 }
 
@@ -515,7 +515,7 @@ fn bhv64_analyze_sentences_with_config(out: *Bhv64DocumentResult, p, n, cfg: *Bh
         bhv64_document_result_drop(&d);
         return e;
     }
-    _bhv_copy_bytes(out, &d, sizeof(Bhv64DocumentResult));
+    memcpy(out, &d, sizeof(Bhv64DocumentResult));
     return BHV_ERR_NONE;
 }
 
@@ -726,7 +726,7 @@ fn bhv64_sentiment_result_from_json(text, len, out: *Bhv64SentimentResult): Resu
         bhv64_sentiment_result_drop(&r);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64SentimentResult));
+    memcpy(out, &r, sizeof(Bhv64SentimentResult));
     return Ok(0);
 }
 
@@ -744,7 +744,7 @@ fn bhv64_sentence_result_from_json(text, len, out: *Bhv64SentenceResult): Result
         bhv64_sentence_result_drop(&s);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &s, sizeof(Bhv64SentenceResult));
+    memcpy(out, &s, sizeof(Bhv64SentenceResult));
     return Ok(0);
 }
 
@@ -760,6 +760,6 @@ fn bhv64_document_result_from_json(text, len, out: *Bhv64DocumentResult): Result
         bhv64_document_result_drop(&d);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &d, sizeof(Bhv64DocumentResult));
+    memcpy(out, &d, sizeof(Bhv64DocumentResult));
     return Ok(0);
 }

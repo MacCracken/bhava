@@ -134,13 +134,13 @@ fn bhv64_regulated_mood_from_state(out: *Bhv64RegulatedMood, s: *Bhv64EmotionalS
     var a: Bhv64RegulationStrategy;
     var mood: *Bhv64MoodVector = _bhv64_emotional_state_mood_at(s);
     var hist: *BhvArray = _bhv64_regulated_mood_strategies_at(&m);
-    _bhv_copy_bytes(_bhv64_regulated_mood_felt_at(&m), mood, sizeof(Bhv64MoodVector));
-    _bhv_copy_bytes(_bhv64_regulated_mood_expressed_at(&m), mood, sizeof(Bhv64MoodVector));
+    memcpy(_bhv64_regulated_mood_felt_at(&m), mood, sizeof(Bhv64MoodVector));
+    memcpy(_bhv64_regulated_mood_expressed_at(&m), mood, sizeof(Bhv64MoodVector));
     _bhv_arr_init(hist, sizeof(Bhv64RegulationStrategy));
     m.gone = 0;
     bhv64_regulation_strategy_accept(&a);
     if (_bhv_arr_push(hist, &a) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_words(out, &m, sizeof(Bhv64RegulatedMood));
+    memcpy(out, &m, sizeof(Bhv64RegulatedMood));
     return BHV_ERR_NONE;
 }
 
@@ -155,13 +155,13 @@ fn bhv64_regulated_mood_clone(out: *Bhv64RegulatedMood, m: *Bhv64RegulatedMood):
     var c: Bhv64RegulatedMood;
     var n = bhv64_regulated_mood_strategy_count(m);
     var ca: *BhvArray = _bhv64_regulated_mood_strategies_at(&c);
-    _bhv_copy_words(&c, m, sizeof(Bhv64RegulatedMood));
+    memcpy(&c, m, sizeof(Bhv64RegulatedMood));
     _bhv_arr_init(ca, sizeof(Bhv64RegulationStrategy));
     c.gone = 0;
     if (_bhv_arr_reserve(ca, n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    if (n > 0) { _bhv_copy_bytes(ca.data, bhv64_regulated_mood_strategy(m, 0), n * ca.stride); }
+    if (n > 0) { memcpy(ca.data, bhv64_regulated_mood_strategy(m, 0), n * ca.stride); }
     ca.len = n;
-    _bhv_copy_words(out, &c, sizeof(Bhv64RegulatedMood));
+    memcpy(out, &c, sizeof(Bhv64RegulatedMood));
     return BHV_ERR_NONE;
 }
 
@@ -196,7 +196,7 @@ fn _bhv64_regulated_mood_room(m: *Bhv64RegulatedMood, gone): i64 {
         }
         if (move > 0) {
             a.len = a.len - move;
-            _bhv_copy_bytes(a.data, _bhv64_regulation_strategy_at(a.data, move), a.len * a.stride);
+            memmove(a.data, _bhv64_regulation_strategy_at(a.data, move), a.len * a.stride);
             gone = 0;
         }
     }
@@ -258,7 +258,7 @@ fn bhv64_regulated_mood_regulate(m: *Bhv64RegulatedMood, strategy: *Bhv64Regulat
         bhv64_mood_vector_decay(shown, by);
     }
     var hist: *BhvArray = _bhv64_regulated_mood_strategies_at(m);
-    _bhv_copy_bytes(_bhv64_regulation_strategy_at(hist.data, hist.len), &s, hist.stride);
+    memcpy(_bhv64_regulation_strategy_at(hist.data, hist.len), &s, hist.stride);
     hist.len = hist.len + 1;
     return BHV_ERR_NONE;
 }
@@ -334,7 +334,7 @@ fn bhv64_regulated_mood_from_json(text, len, out: *Bhv64RegulatedMood): Result {
         bhv64_regulated_mood_drop(&m);
         return Err(e);
     }
-    _bhv_copy_words(out, &m, sizeof(Bhv64RegulatedMood));
+    memcpy(out, &m, sizeof(Bhv64RegulatedMood));
     return Ok(0);
 }
 

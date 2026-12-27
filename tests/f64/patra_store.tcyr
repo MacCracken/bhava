@@ -7,12 +7,8 @@
 
 include "lib/patra.cyr"
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -535,8 +531,8 @@ fn moved(): i64 {
     return 0;
 }
 
-# A refused import, then another writer, then an append (UPSTREAM(L39)'s case): patra 1.16.6 remembers the page its
-# rolled-back transaction added, and takes it for the table's last once the file's generation is the one it had then.
+# A refused import, then another writer, then an append: patra before 1.17.1 remembered the page its rolled-back
+# transaction added, and took it for the table's last once the file's generation was the one it had then.
 fn rolled_back(): i64 {
     test_group("patra_store: an append after a refused import");
     var s: Bhv64PatraStore;
@@ -562,8 +558,9 @@ fn rolled_back(): i64 {
     }
     var e = bhv64_patra_store_import(&s, cut, &rep);
     assert_eq(e * 100 + _ps_numbers(&t, "x", 1), BHV_ERR_DESERIALIZE * 100 + 12, "refused, and undone");
+    # Three saves and a snapshot: as many commits as the transaction had statements that wrote.
     k = 0;
-    while (k < 5) {
+    while (k < 3) {
         _ps_put(&t, "p", "P", BHV_TRAIT_LEVEL_LOW);
         k = k + 1;
     }

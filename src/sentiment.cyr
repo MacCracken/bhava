@@ -83,7 +83,7 @@ fn bhv_sentiment_result_clone(out: *BhvSentimentResult, src: *BhvSentimentResult
     var b: *BhvArray = _bhv_sentiment_result_emotions_at(&r);
     var e = _bhv_arr_reserve(b, a.len);
     if (e == BHV_ERR_NONE) {
-        _bhv_copy_bytes(b.data, a.data, a.len * sizeof(BhvMoodResponse));
+        memcpy(b.data, a.data, a.len * sizeof(BhvMoodResponse));
         b.len = a.len;
         var ks: *BhvArray = _bhv_sentiment_result_matched_keywords_at(&r);
         var ar: *BhvArena = _bhv_sentiment_result_texts_at(&r);
@@ -93,7 +93,7 @@ fn bhv_sentiment_result_clone(out: *BhvSentimentResult, src: *BhvSentimentResult
         bhv_sentiment_result_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    memcpy(out, &r, sizeof(BhvSentimentResult));
     return BHV_ERR_NONE;
 }
 
@@ -367,7 +367,7 @@ fn bhv_analyze_with_config(out: *BhvSentimentResult, p, n, cfg: *BhvSentimentCon
         bhv_sentiment_result_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    memcpy(out, &r, sizeof(BhvSentimentResult));
     return BHV_ERR_NONE;
 }
 
@@ -456,7 +456,7 @@ fn bhv_document_result_clone(out: *BhvDocumentResult, src: *BhvDocumentResult): 
         bhv_document_result_drop(&d);
         return e;
     }
-    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    memcpy(out, &d, sizeof(BhvDocumentResult));
     return BHV_ERR_NONE;
 }
 
@@ -513,7 +513,7 @@ fn bhv_analyze_sentences_with_config(out: *BhvDocumentResult, p, n, cfg: *BhvSen
         bhv_document_result_drop(&d);
         return e;
     }
-    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    memcpy(out, &d, sizeof(BhvDocumentResult));
     return BHV_ERR_NONE;
 }
 
@@ -724,7 +724,7 @@ fn bhv_sentiment_result_from_json(text, len, out: *BhvSentimentResult): Result {
         bhv_sentiment_result_drop(&r);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &r, sizeof(BhvSentimentResult));
+    memcpy(out, &r, sizeof(BhvSentimentResult));
     return Ok(0);
 }
 
@@ -742,7 +742,7 @@ fn bhv_sentence_result_from_json(text, len, out: *BhvSentenceResult): Result {
         bhv_sentence_result_drop(&s);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &s, sizeof(BhvSentenceResult));
+    memcpy(out, &s, sizeof(BhvSentenceResult));
     return Ok(0);
 }
 
@@ -758,6 +758,6 @@ fn bhv_document_result_from_json(text, len, out: *BhvDocumentResult): Result {
         bhv_document_result_drop(&d);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &d, sizeof(BhvDocumentResult));
+    memcpy(out, &d, sizeof(BhvDocumentResult));
     return Ok(0);
 }

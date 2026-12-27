@@ -1,7 +1,7 @@
 # patra_store_shared.cyr — the precision-free part of bhava's store on patra (M9; ADR 013), in place of 2.1.0's
 # storage.rs: the tables, the documents as patra keeps them, and the export of a 2.x database. Shared by both precision
 # tiers, never transformed (ADR 012 Decision 5); BhvPatraStore is src/patra_store.cyr's. Both are in [lib.store], after
-# the core and patra 1.16.6.
+# the core and patra (1.17.3 at the pin).
 #
 # The six tables have 2.1.0's names (storage.rs:130) and keep one document an id, or one a snapshot, each the same JSON
 # text as in 2.x. Its `updated_at` and `created_at`, which nothing read, are not kept. A table has no index: an index on
@@ -93,23 +93,12 @@ fn _bhv_ps_query(db, st): i64 {
     return rs;
 }
 
-# UPSTREAM(L39): patra:CHANGELOG.md [1.17.1]
-#   a handle of patra 1.16.6 remembers each table's last page, and a rollback takes the page back and not the memory:
-#   once other writers bring the file to the generation the transaction had reached, the handle's next INSERT goes to a
-#   page that is free or another table's, and answers PATRA_OK. So the memory is cleared here, as 1.17.1's
-#   patra_rollback does; parity: an append after a refused import is kept.
-#
 # Ends the transaction that answered r so far: committed when that is PATRA_OK, else rolled back, as patra itself does
 # when a commit fails. Its code.
 fn _bhv_ps_end(db, r): i64 {
-    var e = r;
-    if (e == PATRA_OK) {
-        e = patra_commit(db);
-    } else {
-        patra_rollback(db);
-    }
-    if (e != PATRA_OK && db != 0) { store64(db + DB_LP_IDX, 0 - 1); }
-    return e;
+    if (r == PATRA_OK) { return patra_commit(db); }
+    patra_rollback(db);
+    return r;
 }
 
 # 1 when the table is there.

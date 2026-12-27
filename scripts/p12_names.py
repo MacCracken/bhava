@@ -1,26 +1,25 @@
 # scripts/p12_names.py — probe P12's name check (port plan §5 step 9, P12; D4, D5, D8; port-parity.md §14.6).
-# Cyrius has one global namespace (I/2026-11-11): of two conflicting fns, enum members or constant globals the last
-# wins at every use, of two structs the first, and a struct redefined with only an 8-byte field's type changed, or a
-# computed global, gives no warning at all, the earlier initializer still running (CLAUDE.md, the toolchain facts;
-# P0-09). Two globals of one name are one storage even when their texts are equal: what one source writes, the other
-# reads (measured at M0 part 3b: two files that each declare `var X = 0;` build with no warning and share X).
-# [lib.full] links bhava's [lib] with every optional dependency's bundle (the seven bridges' siblings and patra, D5 and
-# D8), so a name two of them define would be a silent wrong call, a wrong layout or shared state. This reads, as text,
-# every top-level definition of
+# Cyrius has one global namespace (I/2026-11-11): of two conflicting fns, enum members or constant globals the last wins
+# at every use, of two structs the first, and a computed global defined twice gives no warning at all, the earlier
+# initializer still running (CLAUDE.md, the toolchain facts; P0-09). Two globals of one name are one storage even when
+# their texts are equal: what one source writes, the other reads (measured at M0 part 3b: two files that each declare
+# `var X = 0;` build with no warning and share X). [lib.full] links bhava's [lib] with every optional dependency's
+# bundle (the seven bridges' siblings and patra, D5 and D8), so a name two of them define would be a silent wrong call,
+# a wrong layout or shared state. This reads, as text, every top-level definition of
 #   - each vendored bundle: lib/<name>.cyr for every dependency a cyrius.cyml [features] entry selects (`cyrius deps
 #     --features <all>` vendors them; scripts/probes/p12_bundles.cyr builds them into one program);
 #   - bhava's own sources: src/*.cyr, and src/f64/*.cyr once it exists;
 #   - the stdlib leaves: every other .cyr under lib/ (the leaves the bundles include, with the [deps] and [test] stdlib
 #     and each platform's alternatives),
 # a definition being a fn (`const fn` and `async fn` too, and a fn written inside a top-level statement's block, which
-# cyrius 6.7.18 defines as a global fn), var, const, struct, union, enum and each enum member, trait, an impl's method,
+# cyrius 6.7.24 defines as a global fn), var, const, struct, union, enum and each enum member, trait, an impl's method,
 # and a #define, wherever it stands (one inside a fn body too: the preprocessor reads lines, not braces). cyrius ends a
 # top-level statement that ends with a block (`if (c) { .. }`) at its `}`; this reads one to its first `;` or, when no
 # `;` comes first, to the next declaration, so it reads such a statement with the ones after it. An impl's
 # method is registered under both names the compiler may give it, `T_m` and `T_Tr_m` for `impl Tr for T`, with the
-# trait's default methods an impl inherits: cyrius 6.7.18 defines one of the two (`T_Tr_m` only when two traits, or a
+# trait's default methods an impl inherits: cyrius 6.7.24 defines one of the two (`T_Tr_m` only when two traits, or a
 # trait and an inherent impl, give T the same method), so registering both is a conservative superset.
-# The text is read as cyrius 6.7.18 reads it. Only LF ends a line (a lone CR does not: PP_SKIPLINE). A `#` opens a
+# The text is read as cyrius 6.7.24 reads it. Only LF ends a line (a lone CR does not: PP_SKIPLINE). A `#` opens a
 # comment to the line's end, unless it starts a directive (below) or spells one of the lexer's ten attribute words
 # (`#assert`, `#regalloc`, `#deprecated`, `#must_use`, `#pure`, `#io`, `#alloc`, `#naked`, `#inline`, `#pe_import`,
 # then a blank, the line's end or, for `#assert`, `#deprecated` and `#pe_import`, a `(`: LEXATTRWORD), anywhere in a
@@ -29,14 +28,14 @@
 # which registers an import by a string, is an unread form. An `include "file"` that starts a line is followed wherever
 # it stands, in a fn body too (ISINCLUDE reads lines).
 # Two definitions of one name are `identical` when neither is a `var` and their token texts are equal (comments and
-# layout aside): they mean one thing. cyrius 6.7.18 takes an identical struct, union, enum or object-like #define
+# layout aside): they mean one thing. cyrius 6.7.24 takes an identical struct, union, enum or object-like #define
 # silently, warns on an identical fn or impl method (`duplicate fn '<name>' (last definition wins; ...)`) and refuses
-# an identical const, trait or function-like #define (`declared twice`; `function-like macro '<name>' is already
-# defined`), so a copied fn, method, const, trait or function-like #define fails a warning-free build too (measured at
-# M0 part 3b: two included files holding the same line, and one file holding it twice; a function-like #define in an
-# included file is refused even once). Otherwise they are `conflicting`, and a name two `var`s define is always
+# an identical const, trait or function-like #define (`declared twice`; `function-like macro '<name>' is defined in an
+# included file`), so a copied fn, method, const, trait or function-like #define fails a warning-free build too
+# (measured on two included files holding the same line; a function-like #define in an included file is refused even
+# once). Otherwise they are `conflicting`, and a name two `var`s define is always
 # conflicting, since the two share one storage. A function-like `#define NAME(...)` is read as a definition of NAME
-# (conservative: cyrius 6.7.18 takes one only in the main source, makes no flag of it, and expands it only where NAME
+# (conservative: cyrius 6.7.24 takes one only in the main source, makes no flag of it, and expands it only where NAME
 # starts with A-Z, PP_MACRO_START). It fails (exit 1) on
 #   - a name a bundle shares with bhava's sources, conflicting;
 #   - a name two bundles share, conflicting, unless ALLOWED below records the pair with what was measured and why it
@@ -46,38 +45,36 @@
 #   - a bundle's or a stdlib leaf's name in bhava's namespace (D4: `bhv_`, `_bhv_`, `Bhv`, `BHV_` and their `64`
 #     forms), which a module that lands later would collide with;
 #   - a name defined twice, conflicting, within one bundle or within bhava's sources. Two arms of one conditional
-#     (#ifdef, #ifndef, #ifplat or #if, with its #elif and #else arms) are alternatives, not two definitions, and so
-#     are two arms that need one flag (#ifdef, #ifndef or #ifplat) both defined and undefined. An #if or #elif test is
-#     not evaluated, so arms of two conditionals, in one file or two, that differ only by such tests are not. An arm
-#     after a conditional's #else, opened by a second #else or an #elif, is never compiled (PP_PASS's state 2 is
-#     sticky), so its definitions are not read. Directives are read wherever they stand, in fn bodies too, and an
-#     #ifdef's, #ifndef's or #define's operand is the word cyrius hashes: to the first blank or line end (PP_HASH), so
-#     `#ifndef X;` tests a name `X;` that no #define makes. cyrius keys a flag by that 64-bit hash, not by its name, so
-#     two words with one hash are one flag, here as there;
+#     (#ifdef, #ifndef, #ifplat or #if, with its #elif and #else arms) are alternatives, not two definitions, and so are
+#     two arms that need one flag (#ifdef, #ifndef or #ifplat) both defined and undefined. An #if or #elif test is not
+#     evaluated, so arms of two conditionals, in one file or two, that differ only by such tests are not. A second
+#     #else, or an #elif after the #else, is an error since 6.7.20 (REFUSED below; before, the arm it opened was never
+#     compiled), so the definitions of such an arm are not read. Directives are read wherever they stand, in fn bodies
+#     too, and an #ifdef's, #ifndef's or #define's operand is the word cyrius hashes: to the first blank or line end
+#     (PP_HASH), so `#ifndef X;` tests a name `X;` that no #define makes. cyrius keys a flag by that 64-bit hash, not by
+#     its name, so two words with one hash are one flag, here as there;
 #   - a #define, at any depth, of a name another source tests, at any depth, with #ifdef, #ifndef, #ifplat, #if or
 #     #elif (it would switch that source's code), or of another name with the same PP_HASH;
 #   - a form this check does not read, which could hide a name: at the top level `mod`, `use`, `#pe_import`, or a
 #     statement outside the build's entry, src/main.cyr (`kernel;`, `shared;` and `object;` among them: each is a mode
-#     directive that switches the whole build's output); and at any depth `#derive`, `#ref` (it defines its file's keys
-#     as names), an #ifplat of a platform cyrius 6.7.18 does not know, or an #else, #elif or #endif at another brace
-#     depth than its conditional's opening line (arms that open or close a brace hide what they enclose from a reading
-#     across both arms);
+#     directive that switches the whole build's output, and outside the entry cyrius refuses it since 6.7.22); and at
+#     any depth `#derive`, `#ref` (it defines its file's keys as names), an #ifplat of a platform cyrius 6.7.24 does not
+#     know, or an #else, #elif or #endif at another brace depth than its conditional's opening line (arms that open or
+#     close a brace hide what they enclose from a reading across both arms);
 #   - a bundle not pinned by cyrius.lock: the sha256 of its bytes is not the lock's, there is no commit line at its
 #     cyrius.cyml tag, or its header's `# Version:` is not that tag; and a stdlib leaf in a bundle's include closure
 #     (the leaves it includes, the leaves they include, and so on, each platform's alternatives among them) that is
 #     missing from lib/ or whose bytes' sha256 is not the lock's.
 # It prints one line per bundle with its counts. The lock check is relative to cyrius.lock: it ties the names read to
-# the locked bytes, and does not prove the lock is what the tags resolve. A `cyrius build --features` naming only some
-# features can rewrite cyrius.lock's line for an edited lib/ file outside those features (measured at M0 part 3b), and
-# this check then reads the edit as locked. `cyrius deps --locked --features <all>` (scripts/gates.sh step 0, which
-# runs before this) is what proves lib/ and cyrius.lock are what the tags resolve.
+# the locked bytes, and does not prove the lock is what the tags resolve. `cyrius deps --locked --features <all>`
+# (scripts/gates.sh step 0, which runs before this) is what proves lib/ and cyrius.lock are what the tags resolve.
 #
 #   python3 -I -B scripts/p12_names.py [--check] [ROOT]   # the check (the default); ROOT defaults to this checkout
 #   python3 -I -B scripts/p12_names.py --self-test        # plants collisions and other faults, each must be caught
 #                                                        # (it writes a small tree under build/p12_names/selftest/)
 #
 # Exit 0 when clean, 1 on a problem, 2 on a usage error, an unreadable input, or a cyrius.cyml whose [package].cyrius
-# is not TOOLCHAIN (below): every rule above is cyrius 6.7.18's, so a pin move stops the check until they are
+# is not TOOLCHAIN (below): every rule above is cyrius 6.7.24's, so a pin move stops the check until they are
 # re-measured. Standard library only; it reads rust-old/ never and runs no compiler (ADR 008). The compiler side of
 # its rules is scripts/p12_matrix.py, a developer tool that the gates do not run.
 import contextlib
@@ -90,18 +87,18 @@ import sys
 import tomllib
 
 # Bundle pairs whose conflicting names are accepted: (name, bundle, bundle, what was measured, why it is harmless or
-# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.1.0, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
-# jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6) no two bundles share a name.
+# who fixes it). Empty: at the tags cyrius.cyml pins (jantu 2.2.0, bodh 2.1.0, sangha 2.0.3, sharira 2.2.0,
+# jivanu 2.1.0, mastishk 2.1.0, tanmatra 2.2.0, patra 1.17.3) no two bundles share a name.
 ALLOWED = []
 
-# The cyrius release whose preprocessor, lexer and top-level parser this reads sources as: every rule here and every
-# text in MEASURED was measured on it. A pin move can add an attribute word, a fn prefix or a directive, and a
-# definition after an attribute word this does not know is read as a comment, so a cyrius.cyml whose [package].cyrius
-# pins another release stops the check (exit 2) until the rules are re-measured and TOOLCHAIN moves with them: the
-# functions port-parity.md §14.6 names re-read at the new tag, and MEASURED and ATTRS compiled again with the new
-# compiler (`python3 -I -B scripts/p12_matrix.py`, which must print `matrix: ok`). Nothing here enforces the
-# re-measure.
-TOOLCHAIN = "6.7.18"
+# The cyrius release whose preprocessor, lexer and top-level parser this reads sources as. The rules were measured on
+# 6.7.18 at M0 part 3b, and measured or read again on 6.7.24 (port-parity.md §14.6 says which of the two). A pin move
+# can add an attribute word, a fn prefix or a directive, and a definition after an attribute word this does not know is
+# read as a comment, so a cyrius.cyml whose [package].cyrius pins another release stops the check (exit 2) until the
+# rules are re-measured and TOOLCHAIN moves with them: the functions port-parity.md §14.6 names re-read at the new tag,
+# and MEASURED, REFUSED and ATTRS compiled again with the new compiler (`python3 -I -B scripts/p12_matrix.py`, which
+# must print `matrix: ok`). Nothing here enforces the re-measure.
+TOOLCHAIN = "6.7.24"
 
 KINDS =("fn", "var", "const", "struct", "union", "enum", "member", "trait", "method", "define")
 # A `#` that spells an attribute word is code, and so is the rest of its line (LEXATTRWORD and LEXATTRBOUND at the
@@ -118,12 +115,12 @@ TOKEN = re.compile(r"""
   | (?P<bad>["'])
   | (?P<p>.)
 """, re.X | re.S)
-# A directive is `#` and its word with no space between (measured: `#  define X` is a comment to cyrius 6.7.18, and
+# A directive is `#` and its word with no space between (measured: `#  define X` is a comment to cyrius 6.7.24, and
 # `#define X` is not), at the start of a line or after spaces and tabs (PP_SKIP_WS: a CR there makes it no directive;
 # the `#` then opens a comment or, spelling an attribute word, code), whatever the brace depth. A word that takes an
 # argument is followed by a space or a tab, and #else, #endif and #endplat by a blank or the line's end (ISDEFINE ...
 # ISENDPLAT at the tag); any other `#` line is a comment or an attribute's (measured: a bare `#elif`, or `#else;`,
-# inside an #ifdef leaves both arms compiled). `#ref "file"` defines the file's keys as names (cyrius 6.7.18,
+# inside an #ifdef leaves both arms compiled). `#ref "file"` defines the file's keys as names (cyrius 6.7.24,
 # PP_REF_LINE), so it is an unread form.
 DIRECTIVE = re.compile(r"#(?:(define|ifdef|ifndef|ifplat|if|elif)[ \t]|(else|endif|endplat)(?=[ \t\r]|$)"
                        r"|(derive|ref)\b)[ \t]*(.*)")
@@ -135,11 +132,11 @@ UNREAD = ("mod", "use")
 # `;` (a statement that ends with a block, `if (c) { .. }`, has none).
 DECL = {"fn", "var", "const", "async", "struct", "union", "enum", "trait", "impl", "include", "mod", "use", "pub",
         "public", "private"}
-# The prefixes cyrius 6.7.18 takes before `fn` (_IS_FN_KW: `const fn` since 6.7.2, `async fn` since 6.3.11).
+# The prefixes cyrius 6.7.24 takes before `fn` (_IS_FN_KW: `const fn` since 6.7.2, `async fn` since 6.3.11).
 FN_PREFIX = ("const", "async")
 # bhava's names (D4): `bhv_` / `_bhv_` fns, `Bhv` types, `BHV_` constants and members, each with its f64 tier's `64`.
 OURS = re.compile(r"_*(bhv|Bhv|BHV)(64)?(_|[A-Z]|$)")
-# `#ifplat P` is `#ifdef CYRIUS_ARCH_<P>` for the two platforms cyrius 6.7.18 knows (PP_IFPLAT_MATCH: the word, then a
+# `#ifplat P` is `#ifdef CYRIUS_ARCH_<P>` for the two platforms cyrius 6.7.24 knows (PP_IFPLAT_MATCH: the word, then a
 # blank or the line's end). Any other P is false there whatever is defined, and an unread form here. `#endplat` is
 # `#endif`.
 PLAT = {"x86": "CYRIUS_ARCH_X86", "aarch64": "CYRIUS_ARCH_AARCH64"}
@@ -155,7 +152,7 @@ class PinMoved(Problem):
 
 
 def pp_hash(word):
-    """cyrius 6.7.18's PP_HASH of a flag's name: h · 31 + byte over its bytes, mod 2^64. The preprocessor keys every
+    """cyrius 6.7.24's PP_HASH of a flag's name: h · 31 + byte over its bytes, mod 2^64. The preprocessor keys every
     flag by this value (PP_DEFINE, PP_DEFINED, PP_GETVAL, PP_IFPLAT_MATCH), not by its name, so two names with one hash
     are one flag (measured at M0 part 3b: `#define P12_BB 1` in one included file makes `#ifdef P12_Aa` in another
     true)."""
@@ -305,10 +302,9 @@ def held(levels):
     hash, as cyrius keys a flag); chain is the key of
     its #if / #elif tests, one per conditional (None while an #ifdef-like one has no #elif); arm counts the #elif and
     #else lines read; elsed is 0 before the level's #else, 1 after it, and 2 after a second #else or an #elif there. As
-    in cyrius 6.7.18's PP_PASS, an #elif after any of the four opens a test of its own, so an arm past the first holds
-    only when the base does not and no earlier arm did; and an #else moves state 0 (emitting) to 2 (done) and 1
-    (searching) to 0, and a later #else, or an #elif after the #else, moves 0 to 2 and leaves 2 as it is, so no arm
-    after a second #else, or after an #elif that follows the #else, is ever compiled."""
+    in cyrius 6.7.24's PP_PASS, an #elif after any of the four opens a test of its own, so an arm past the first holds
+    only when the base does not and no earlier arm did. A second #else, or an #elif after the #else, is an error
+    (REFUSED), so no arm it opens is ever compiled."""
     out = []
     for base, chain, arm, elsed in levels:
         if elsed == 2:
@@ -321,7 +317,7 @@ def held(levels):
 
 
 def directives(toks, path, r):
-    """Reads every directive of the file, whatever the brace depth, as cyrius 6.7.18's preprocessor does (it reads
+    """Reads every directive of the file, whatever the brace depth, as cyrius 6.7.24's preprocessor does (it reads
     lines, not braces): the names each tests (r.tested), each #define (r.defs), and the unread forms among them
     (r.unread). A conditional whose #else, #elif or #endif stands at another brace depth than its opening line is an
     unread form: its arms open or close a brace, so the braces read across both arms do not delimit the definitions.
@@ -369,7 +365,7 @@ def directives(toks, path, r):
                     r.tested.add(PLAT[m.group(1)])
                 cond.append([(("def", pp_hash(PLAT[m.group(1)])), True), None, 0, 0])
             else:
-                r.unread.append((where, f"#ifplat {rest} (a platform cyrius 6.7.18 does not know)"))
+                r.unread.append((where, f"#ifplat {rest} (a platform cyrius 6.7.24 does not know)"))
                 cond.append([(("plat", word), True), None, 0, 0])
         elif d == "if":
             if live:
@@ -401,10 +397,10 @@ def directives(toks, path, r):
 
 
 def form_end(toks, i):
-    """toks[i] starts a top-level statement or #assert (`#assert EXPR [,] ["message"] [;]`, cyrius 6.7.18's
+    """toks[i] starts a top-level statement or #assert (`#assert EXPR [,] ["message"] [;]`, cyrius 6.7.24's
     _tl_assert): the index after its `;` outside every group, or of the next declaration keyword or attribute word
     outside every group when it has none (measured at M0 part 3b: after `if (r == 0) { r = 1; }` or `while (..) { .. }`
-    at the top level, cyrius 6.7.18 defines the fn or global that follows)."""
+    at the top level, cyrius 6.7.24 defines the fn or global that follows)."""
     n = len(toks)
     j = i
     while j < n:
@@ -429,7 +425,7 @@ def name_at(toks, j, where, what):
 
 def block_fns(toks, i, e, at, path, r):
     """Each fn written inside the top-level statement toks[i:e], with a `const` or `async` before it: a fn inside a
-    top-level block is a global fn to cyrius 6.7.18, which refuses a nested fn only inside a fn body or a closure
+    top-level block is a global fn to cyrius 6.7.24, which refuses a nested fn only inside a fn body or a closure
     (measured at M0 part 3b: `if (r == 0) { fn p12_blk(): i64 { return 4; } }` defines p12_blk, and after an included
     `fn p12_blk` warns `duplicate fn`)."""
     j = i
@@ -474,7 +470,7 @@ def _parse(text, path, entry):
             continue
         if k == "id" and v in ("pub", "public", "private"):
             i += 1
-            # The file-private marker takes an optional `;` (cyrius 6.7.18's _TL_VIS; measured at M0 part 3b: an
+            # The file-private marker takes an optional `;` (cyrius 6.7.24's _TL_VIS; measured at M0 part 3b: an
             # included file that opens with `private;` builds, and its `pub fn` is called).
             if v == "private" and i < n and toks[i][:2] == ("p", ";"):
                 i += 1
@@ -557,7 +553,7 @@ def _parse(text, path, entry):
                 r.unread.append((where, text_of(toks[i:e])[:80]))
             block_fns(toks, i, e, at, path, r)
             i = e
-    # An `include "file"` that starts a line is expanded wherever it stands, in a fn body too (cyrius 6.7.18's
+    # An `include "file"` that starts a line is expanded wherever it stands, in a fn body too (cyrius 6.7.24's
     # ISINCLUDE reads lines, not braces; measured at M0 part 3b: a fn body's `include "ib_a.cyr"` declares that file's
     # var in the fn), so the closure follows each one, and every top-level one.
     depth = 0
@@ -834,7 +830,7 @@ def load(root):
             for mod in spec.get("modules", []):
                 # `cyrius deps` vendors a module as lib/<file> when its stem is its dependency's name, and as
                 # lib/<dependency>_<file> when not ([deps.jantu64]'s dist/jantu-f64.cyr: lib/jantu64_jantu-f64.cyr;
-                # measured at M12 on cyrius 6.7.18).
+                # measured at M12 on cyrius 6.7.24).
                 mp = pathlib.PurePosixPath(mod)
                 path = "lib/" + (mp.name if mp.stem == dep else f"{dep}_{mp.name}")
                 f = root / path
@@ -919,10 +915,10 @@ def run_check(root):
 
 # ── the self-test ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-# Texts measured against cyrius 6.7.18 at M0 part 3b, each with the fns it compiles twice: built on x86_64 ELF under
-# every set of the flags it tests (4 to 32 sets; the platform flag as `#define CYRIUS_ARCH_AARCH64 1`), each text warns
-# `duplicate fn` for exactly these names, under some set, and for no other (scripts/p12_matrix.py compiles them again).
-# --self-test reads each the same way.
+# Texts measured against cyrius 6.7.24, each with the fns it compiles twice: built on x86_64 ELF under every set of the
+# flags it tests (4 to 32 sets; the platform flag as `#define CYRIUS_ARCH_AARCH64 1`), each text warns `duplicate fn`
+# for exactly these names, under some set, and for no other (scripts/p12_matrix.py compiles them again). --self-test
+# reads each the same way.
 MEASURED = {
     # #ifdef, #ifndef and #if blocks that can both hold, against alternatives.
     "e": ("#ifdef P12_A\nfn e1() { return 1; }\n#endif\n#ifdef P12_B\nfn e1() { return 2; }\n#endif\n"
@@ -960,8 +956,7 @@ MEASURED = {
           "#ifdef P12_B\nfn z5() { return 1; }\n#if\n#else\nfn z5() { return 2; }\n#endif\n", ["z2", "z3"]),
     # A <TAB> after each directive word (t1-t4); a mid-line #else (m1); an operand cyrius reads to its first blank (g1,
     # g2: `P12_A;` and `P12_A#c` are names of their own; g3: a comment after a blank); a `#` after a lone CR, mid-line
-    # or at a line's start (c1, c2), and CRLF line ends (c3, c4); arms after a second #else, or an #elif after the
-    # #else (n4, n6), never compiled.
+    # or at a line's start (c1, c2), and CRLF line ends (c3, c4).
     "w": ("#ifdef\tP12_A\nfn t1() { return 1; }\n#else\nfn t1() { return 2; }\n#endif\n"
           "#ifndef\tP12_A\nfn t2() { return 1; }\n#else\nfn t2() { return 2; }\n#endif\n"
           "#if\tP12_B\nfn t3() { return 1; }\n#elif\tP12_A\nfn t3() { return 2; }\n#else\nfn t3() { return 3; }\n"
@@ -973,10 +968,16 @@ MEASURED = {
           "#ifdef P12_A\nfn c1() { return 1; }\r#else\nfn c1() { return 2; }\n#endif\n"
           "#ifdef P12_A\nfn c2() { return 1; }\n\r#else\nfn c2() { return 2; }\n#endif\n"
           "#ifdef P12_A\r\nfn c3() { return 1; }\r\n#else\r\nfn c3() { return 2; }\r\n#endif\r\n"
-          "#ifdef P12_A\r\nfn c4() { return 1; }\r\n#endif\r\n#ifndef P12_A\r\nfn c4() { return 2; }\r\n#endif\r\n"
-          "#ifdef P12_A\nfn n4() { return 1; }\n#else\nfn n4() { return 2; }\n#else\nfn n4() { return 3; }\n#endif\n"
-          "#ifdef P12_A\nfn n6() { return 1; }\n#else\nfn n6() { return 2; }\n#elif P12_B\nfn n6() { return 3; }\n"
-          "#endif\n", ["c1", "c2", "g1", "g2", "m1"]),
+          "#ifdef P12_A\r\nfn c4() { return 1; }\r\n#endif\r\n#ifndef P12_A\r\nfn c4() { return 2; }\r\n#endif\r\n",
+          ["c1", "c2", "g1", "g2", "m1"]),
+}
+# Texts cyrius refuses under every set of the flags they test, each with its error (scripts/p12_matrix.py builds them
+# again): a second #else, and an #elif after the #else. Up to 6.7.19 both built, and the arm after was never compiled.
+REFUSED = {
+    "n4": ("#ifdef P12_A\nfn n4() { return 1; }\n#else\nfn n4() { return 2; }\n#else\nfn n4() { return 3; }\n#endif\n",
+           "#else after #else"),
+    "n6": ("#ifdef P12_A\nfn n6() { return 1; }\n#else\nfn n6() { return 2; }\n#elif P12_B\nfn n6() { return 3; }\n"
+           "#endif\n", "#elif after #else"),
 }
 # Attribute words: each fn here but at7, at10 and at12 is defined (measured at M0 part 3b; scripts/p12_matrix.py).
 ATTRS = ('struct Pt { a; b; }\n#inline fn at1() { return 0; }\n#deprecated("old") fn at2() { return 0; }\n'
@@ -1039,12 +1040,17 @@ impl Pt { fn new(x): Pt { var p: Pt; return p; } }
     d2 = _side("fn twice() { return 1; }\nfn twice() { return 2; }\nvar g2 = 0;\nvar g2 = 0;\n")
     if internal(d2)[1] != ["g2", "twice"]:
         fails.append(f"parse: a fn defined twice, differently, or a global twice, is not a conflict ({internal(d2)})")
-    # The measured texts: what cyrius 6.7.18 compiles twice under some set of defines is exactly what this reads as
+    # The measured texts: what cyrius 6.7.24 compiles twice under some set of defines is exactly what this reads as
     # conflicting.
     for key, (text, want) in MEASURED.items():
         got = internal(_side(text, f"{key}.cyr"))
         if got != ([], want):
-            fails.append(f"parse: measured text {key} read as {got}, where cyrius 6.7.18 compiles twice {want}")
+            fails.append(f"parse: measured text {key} read as {got}, where cyrius 6.7.24 compiles twice {want}")
+    # An arm cyrius refuses adds no definition: n4 and n6 stay two alternatives.
+    for key, (text, _) in REFUSED.items():
+        got = _side(text, f"{key}.cyr")
+        if internal(got) != ([], []) or len(got.get(key, [])) != 2:
+            fails.append(f"parse: refused text {key} read as {[(d.name, d.where) for d in got.get(key, [])]}")
     d4 = parse(MEASURED["k"][0], "k.cyr")
     if d4.tested != {"P12_A", "P12_B", "CYRIUS_ARCH_AARCH64"} or d4.unread:
         fails.append(f"parse: the flags an #ifdef, #ifndef, #elif or #ifplat tests ({sorted(d4.tested)}, {d4.unread})")
@@ -1061,8 +1067,8 @@ impl Pt { fn new(x): Pt { var p: Pt; return p; } }
         fails.append(f"parse: #ifplat x86_64, x86#c, foo x86, <TAB>x86 and aarch64<CR>, and #endplat ({p.unread}, "
                      f"{p.tested}, {internal(side_defs([p]))})")
     # Directives in bodies are read (the preprocessor reads lines), and so is a #define's first word alone; an arm after
-    # a second #else, or after an #elif that follows the #else, is never compiled, so its #define and its tests are
-    # not read either (measured at M0 part 3b: such a #define defines nothing, with the #ifdef's flag defined or not).
+    # a second #else, or after an #elif that follows the #else, is refused (REFUSED), so its #define and its tests are
+    # not read either.
     p = parse("fn b1() {\n#ifdef P12_IN\n    return 1;\n#endif\n#define P12_INDEF 1\n    return 0;\n}\n"
               "struct Sb {\n#ifndef P12_IN2\n    a;\n#endif\n    b;\n}\n#define P12_NAMED OTHER_NAME\n"
               "#ifdef P12_Q\n#else\n#else\n#define P12_DEAD 1\nfn dead() { return 0; }\n#ifdef P12_DT\n#elif P12_DE3\n"
@@ -1074,14 +1080,14 @@ impl Pt { fn new(x): Pt { var p: Pt; return p; } }
         fails.append(f"parse: directives in a body, a #define's name, or an arm never compiled ({sorted(p.tested)}, "
                      f"{got})")
     # A conditional whose arms move the brace depth hides what they enclose from a reading across both arms (measured
-    # at M0 part 3b: without P12_A, cyrius 6.7.18 compiles p12_inner below as a top-level fn; with it, it refuses `fn
+    # at M0 part 3b: without P12_A, cyrius 6.7.24 compiles p12_inner below as a top-level fn; with it, it refuses `fn
     # 'p12_inner' is defined inside fn 'p12_wrap'`), so each such #endif is an unread form.
     p = parse("#ifdef P12_A\nfn p12_wrap(): i64 {\n#endif\nfn p12_inner(): i64 { return 5; }\n#ifdef P12_A\n"
               "    return 1;\n}\n#endif\n", "br.cyr")
     if [w for w, _ in p.unread] != ["br.cyr:3", "br.cyr:8"]:
         fails.append(f"parse: a conditional whose arms open or close a brace was read ({p.unread})")
     # The same for an #else or an #elif at another depth (the round-4 verifier's form, measured at M0 part 3b: without
-    # P12_A cyrius 6.7.18 compiles vec_new below as a top-level fn, so after an included vec_new it warns `duplicate
+    # P12_A cyrius 6.7.24 compiles vec_new below as a top-level fn, so after an included vec_new it warns `duplicate
     # fn`; with P12_A it builds cleanly), and for #ifplat / #endplat.
     tn = ("fn al_pre(): i64 {\n#ifdef P12_A\n    if (1 == 1) {\n#else\n    return 2;\n}\n"
           "fn vec_new(): i64 { return 9; }\n#endif\n#ifdef P12_A\n        return 1;\n    }\n#else\n"
@@ -1119,7 +1125,7 @@ impl Pt { fn new(x): Pt { var p: Pt; return p; } }
               'fn aw3() { return 0; }\n#assert 3 == 3, "m"\nif (r == 0) { fn aw4() { return 0; } }\n', "as.cyr")
     if sorted(x.name for x in p.defs) != ["K_AS", "aw3", "aw4"] or [w for w, _ in p.unread] != ["as.cyr:4"]:
         fails.append(f"parse: a definition after an #assert with no `;` ({[x.name for x in p.defs]}, {p.unread})")
-    # `const fn` and `async fn` are fns (cyrius 6.7.18's _IS_FN_KW; measured at M0 part 3b: two `const fn`s define
+    # `const fn` and `async fn` are fns (cyrius 6.7.24's _IS_FN_KW; measured at M0 part 3b: two `const fn`s define
     # both, `pub const fn p12_vn` after an included `fn p12_vn` warns `duplicate fn`, and `async fn p12_vn` there is
     # refused as a duplicate with CYRIUS_ASYNC=1); the declarations after them are read.
     t = ("const fn cf1(): i64 { return 1; }\nfn cf2() { return 2; }\nvar cf3 = 1;\npub const fn cf4() { return 4; }\n"
@@ -1139,7 +1145,7 @@ impl Pt { fn new(x): Pt { var p: Pt; return p; } }
     if pp_hash("SAKSHI_DISABLE_INFO") != 7158593794643084109:
         fails.append(f"parse: PP_HASH of SAKSHI_DISABLE_INFO is {pp_hash('SAKSHI_DISABLE_INFO')}, not "
                      "7158593794643084109")
-    # The file-private marker, with its optional `;` or without it, defines nothing (cyrius 6.7.18's _TL_VIS steps
+    # The file-private marker, with its optional `;` or without it, defines nothing (cyrius 6.7.24's _TL_VIS steps
     # both), whatever follows it: a declaration, an attribute word, or the file's end (measured at M0 part 3b: an
     # included file holding `private;`, a `#must_use fn`, a `pub fn` and a last `private;` with no LF after it builds,
     # and its `pub fn` is called); `kernel;`, `shared;` and `object;` switch the build's output mode, and outside the
@@ -1621,7 +1627,7 @@ def _selftest_tree(fails, root):
 
 def _real_tree(root, fails):
     """The real tree's inputs for the plants, or None. A toolchain pin other than TOOLCHAIN fails the self-test: its
-    measured texts are cyrius 6.7.18's, not the pinned release's."""
+    measured texts are cyrius 6.7.24's, not the pinned release's."""
     try:
         return load(root)
     except PinMoved as e:

@@ -15,7 +15,7 @@ It never reads the probe's output. It prints, tab-separated, in the probe's orde
   rounded binary32 bits, and `right` or `wrong` for plain narrowing (the binary64 rounded to binary32, ties to even,
   by struct's `f`). After each window, the window's count line, `count <key>[<first>,<last>] <midpoints> <arguments>
   <hash>`, the hash of MPFR's binary64 results there, one 64-bit word an argument in the order walked, as the probe
-  hashes kimiya's (`fold`).
+  hashes the library's (`fold`).
 
 It also requires, and exits 1 without printing if any of it fails:
 - powf's exponents are bhava's: binary32 0.16 (0x3E23D70A) and 1/3 (0x3EAAAAAB);

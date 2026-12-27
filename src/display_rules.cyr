@@ -205,9 +205,9 @@ fn bhv_cultural_context_clone(out: *BhvCulturalContext, c: *BhvCulturalContext):
         bhv_cultural_context_drop(&d);
         return BHV_ERR_OUT_OF_MEMORY;
     }
-    _bhv_copy_bytes(da.data, a.data, a.len * a.stride);
+    memcpy(da.data, a.data, a.len * a.stride);
     da.len = a.len;
-    _bhv_copy_words(out, &d, sizeof(BhvCulturalContext));
+    memcpy(out, &d, sizeof(BhvCulturalContext));
     return BHV_ERR_NONE;
 }
 
@@ -283,7 +283,7 @@ fn _bhv_jr_cultural_context(doc, v, out: *BhvCulturalContext): i64 {
         return e;
     }
     a.len = n;
-    _bhv_copy_words(out, &c, sizeof(BhvCulturalContext));
+    memcpy(out, &c, sizeof(BhvCulturalContext));
     return BHV_ERR_NONE;
 }
 
@@ -380,7 +380,7 @@ fn _bhv_cultural_context_preset(out: *BhvCulturalContext, name, rs: *BhvDisplayR
         bhv_cultural_context_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvCulturalContext));
+    memcpy(out, &c, sizeof(BhvCulturalContext));
     return BHV_ERR_NONE;
 }
 

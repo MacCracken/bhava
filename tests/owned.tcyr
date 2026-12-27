@@ -6,12 +6,8 @@
 # the pool give every block back, and the sort's out-of-memory path leaves the indices untouched.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/owned.cyr"

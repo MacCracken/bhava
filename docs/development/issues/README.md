@@ -13,6 +13,11 @@ for the stdlib libraries cyrius folds in (bayan, patra, sakshi, ganita), their o
 nothing already repaired and waiting for the next cyrius fold was filed. Each was reproduced on cyrius 6.7.18, or on
 the folded library's latest release.
 
+**Every request in this table is resolved upstream** (checked 2026-12-26, at the move to cyrius 6.7.24). The cyrius
+files are in its `docs/development/issues/archived/` at the tag 6.7.24, each with the release that closed it (6.7.19 to
+6.7.23); bayan's, patra's and ganita's are resolved in the releases 6.7.24 vendors (bayan 1.11.7, patra 1.17.3, ganita
+1.5.1), each in that repository's archive folder. The plan's §10 says what each one changed in bhava.
+
 | Kind | Filed in | Request |
 |---|---|---|
 | new issue | bayan `docs/development/issues/2026-12-09-json-number-past-f64-range-refuses-a-member-serde-skips.md` | Since 1.11.2 a number past binary64's range refuses the whole document even inside a member a serde reader skips (serde_json's ignore_integer / ignore_decimal / ignore_exponent check digits only). |
@@ -87,7 +92,7 @@ the folded library's latest release.
 | resolved-upstream | bayan form2-integers-past-i64 | bayan | Read secureyeoman's form-2 integers past i64 (JavaScript's text for a widened binary32) as floats. — CHANGELOG [1.11.2] 'Integers past i64' (verified). |
 | resolved-upstream | bayan json-rows-resolved | bayan | Plan §10's M1b bayan rows, other than the printer: raw control bytes, integers outside i64, -0, 1e400 as ±inf, no number span, the 128-level cap. — The printer is counted under 'M1b shortest-float-digits'. |
 | resolved-upstream | bayan unicode-tables-in-every-binary | bayan | A program that includes bayan 1.11.1 carries its Unicode tables (390,272 B on ELF, 364,933 B of it strings). — CHANGELOG [1.11.2] '### Changed — markdown carries its own Unicode tables (ADR 0016)': a json-only program goes from 411,072 to 118,432 B. |
-| resolved-upstream | bayan-L7 duplicates-and-utf8 | bayan | An opt-in that keeps duplicate keys, and refusal of invalid UTF-8 in strings. — The stand-ins (ADR 009 rows 15 and 19) stay until the pin moves. |
+| resolved-upstream | bayan-L7 duplicates-and-utf8 | bayan | An opt-in that keeps duplicate keys, and refusal of invalid UTF-8 in strings. — The stand-ins (ADR 009 rows 15 and 19) stay until the pin moves *(it moved at 3.2.0, and they are gone)*. |
 | resolved-upstream | ganita-L1 correctly-rounded-tier | ganita | A correctly rounded math tier. — Verified: CHANGELOG [1.3.0] '### Added — the correctly rounded tier (ADR 0006)', and [1.3.2] `_gcr_api_quiet`. |
 | resolved-upstream | patra-L18 wal-path | patra | patra_open keeps each open's WAL path on the bump heap. — Verified: CHANGELOG [1.17.0] line ~156 ('kept its WAL path on the bump heap', test_open_close_keeps_nothing). |
 | resolved-upstream | patra-L9 overlength-str-literal | patra | Refuse an over-length STR query literal. — bhava keeps its 255-byte id check (ADR 013 Decision 4). |

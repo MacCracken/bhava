@@ -5,10 +5,8 @@
 #
 # Cyrius refuses `&p.f`, and a typed pointer plus an integer steps by the pointee's size (P0-01), so these are
 # the only way to a nested field's or an array record's address. Each helper's parameter is untyped, so its
-# arithmetic is in bytes. These structs hold no binary32, so one layout serves
-# both tiers; tests/layout.tcyr checks every one (ADR 015).
-#   UPSTREAM(L7): cyrius:docs/development/issues/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer.md
-#     retire these helpers for `offsetof(T, f)` or `&p.f` once either ships; parity: the layout test unchanged
+# arithmetic is in bytes; the numbers are the compiler's (`offsetof`, `sizeof`). These
+# structs hold no binary32, so one layout serves both tiers; tests/layout.tcyr checks every one (ADR 015).
 
 # BhvTime: 16 bytes.
 
@@ -86,7 +84,7 @@ fn _bhv_active_cause_at(base, i): *BhvActiveCause {
 #must_use
 #pure
 fn _bhv_active_cause_emotions_at(p): *BhvArray {
-    return p + 16;
+    return p + offsetof(BhvActiveCause, emotions);
 }
 
 # BhvIdentityContent: 80 bytes.
@@ -111,7 +109,7 @@ fn _bhv_validation_rules_at(base, i): *BhvValidationRules {
 #must_use
 #pure
 fn _bhv_validation_rules_required_layers_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(BhvValidationRules, required_layers);
 }
 
 # BhvTemplateLayer: 16 bytes.
@@ -145,7 +143,7 @@ fn _bhv_crew_member_at(base, i): *BhvCrewMember {
 #must_use
 #pure
 fn _bhv_crew_member_identity_at(p): *BhvIdentityContent {
-    return p + 16;
+    return p + offsetof(BhvCrewMember, identity);
 }
 
 # BhvPersonalityPreset: 144 bytes.
@@ -161,14 +159,14 @@ fn _bhv_personality_preset_at(base, i): *BhvPersonalityPreset {
 #must_use
 #pure
 fn _bhv_personality_preset_profile_at(p): *BhvPersonalityProfile {
-    return p + 24;
+    return p + offsetof(BhvPersonalityPreset, profile);
 }
 
 # The address of `identity` (BhvIdentityContent) in the BhvPersonalityPreset at p.
 #must_use
 #pure
 fn _bhv_personality_preset_identity_at(p): *BhvIdentityContent {
-    return p + 64;
+    return p + offsetof(BhvPersonalityPreset, identity);
 }
 
 # BhvTextRef: 16 bytes.
@@ -202,42 +200,42 @@ fn _bhv_sentiment_config_at(base, i): *BhvSentimentConfig {
 #must_use
 #pure
 fn _bhv_sentiment_config_extra_positive_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(BhvSentimentConfig, extra_positive);
 }
 
 # The address of `extra_negative` (BhvArray) in the BhvSentimentConfig at p.
 #must_use
 #pure
 fn _bhv_sentiment_config_extra_negative_at(p): *BhvArray {
-    return p + 32;
+    return p + offsetof(BhvSentimentConfig, extra_negative);
 }
 
 # The address of `extra_trust` (BhvArray) in the BhvSentimentConfig at p.
 #must_use
 #pure
 fn _bhv_sentiment_config_extra_trust_at(p): *BhvArray {
-    return p + 64;
+    return p + offsetof(BhvSentimentConfig, extra_trust);
 }
 
 # The address of `extra_curiosity` (BhvArray) in the BhvSentimentConfig at p.
 #must_use
 #pure
 fn _bhv_sentiment_config_extra_curiosity_at(p): *BhvArray {
-    return p + 96;
+    return p + offsetof(BhvSentimentConfig, extra_curiosity);
 }
 
 # The address of `extra_frustration` (BhvArray) in the BhvSentimentConfig at p.
 #must_use
 #pure
 fn _bhv_sentiment_config_extra_frustration_at(p): *BhvArray {
-    return p + 128;
+    return p + offsetof(BhvSentimentConfig, extra_frustration);
 }
 
 # The address of `texts` (BhvArena) in the BhvSentimentConfig at p.
 #must_use
 #pure
 fn _bhv_sentiment_config_texts_at(p): *BhvArena {
-    return p + 160;
+    return p + offsetof(BhvSentimentConfig, texts);
 }
 
 # BhvAiConfig: 32 bytes.
@@ -307,5 +305,5 @@ fn _bhv_store_ids_at(base, i): *BhvStoreIds {
 #must_use
 #pure
 fn _bhv_store_ids_ids_at(p): *BhvArray {
-    return p + 0;
+    return p + offsetof(BhvStoreIds, ids);
 }

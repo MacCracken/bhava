@@ -92,8 +92,8 @@ reason a difference of its own (jantu's rustsrc.py:527–537 refuses its Graphem
   a source, its sha256 the recorded one; no other row names a file;
 - the directory holds README.md and the extracts, nothing else.
 
-**The tables** (`load()`), each a list of sorted, merged, inclusive (lo, hi) ranges: White_Space, Alphabetic, N
-(Nd ∪ Nl ∪ No), Nd, Nl, No, Cased and Case_Ignorable (PROPS); TABLES, the five src/ucd.cyr carries (ADR 014, Text 2:
+**The tables** (`load()`), each a list of sorted, merged, inclusive (lo, hi) ranges: White_Space, Alphabetic, N (Nd ∪ Nl
+∪ No), Nd, Nl, No, Cased and Case_Ignorable (PROPS); TABLES, the five src/ucd.cyr held up to 3.1.3 (ADR 014, Text 2:
 White_Space, Alphabetic, N, Cased, Case_Ignorable), are the ranges the summary counts. And `lower`, above.
 
 **The assertions**, each a difference when false (ADR 014, Text 2–3; the Rust lines above):
@@ -123,8 +123,8 @@ are both Cased and Case_Ignorable; Rust 1.100's own table header (unicode_data.r
 against the tables less ASCII; selah's src/ai_data.cyr (rustc 1.100.0's `char::is_alphanumeric`, 858 ranges as two
 `u32` arrays) against Alphabetic ∪ N; bijli's src/touchstone_data.cyr (rustc 1.100.0's 25 `char::is_whitespace` code
 points as an `i64` array) against White_Space. A sibling is read at ROOT.parent/<name> (ROOT: this file's tree), at
-its pinned tag (SIBLING_TAGS: selah 1.0.2, bijli 2.0.1, through `git show refs/tags/<tag>:<file>`, as vendor_crmath.py
-and rfc3339_ref.py read theirs, so a branch or an uncommitted edit there decides nothing), and the file must be the one
+its pinned tag (SIBLING_TAGS: selah 1.0.2, bijli 2.0.1, through `git show refs/tags/<tag>:<file>`, as rfc3339_ref.py
+reads its own, so a branch or an uncommitted edit there decides nothing), and the file must be the one
 checked (SIBLING_SHA256: a tag can move). git runs with no inherited GIT_* variable and no system or global
 configuration (git_env). A sibling that is not checked out, is no git checkout, lacks the tag, holds another file, or
 whose file is not in the shape modelled, is "unverified", never an error (`spec_facts.py --check` runs the tools in a
@@ -133,12 +133,10 @@ synthetic siblings are read from a plain directory. The self-test checks the
 cross-checks' logic on synthetic tables and siblings only: it never compares Rust's numbers, or the intersection's
 size, with this tree's tables, so none of these gates through it either.
 
-**Scope at M0.** This file reads and verifies the extracts and builds the tables, independent of any encoding. It
-does not write src/ucd.cyr: ADR 014 (Consequences) chooses the Cyrius encoding (i64 arrays, which count as static data
-toward the compiler's advisory, or hex string literals, which do not) at M1b, measured by re-running P9's bundle
-measurement; `--stats` gives the sizes that choice needs. M1b adds `--write`, an emitter over `load()`'s tables
-whose GENERATED header names the extracts, the version and the command, and `--check`'s comparison of src/ucd.cyr with
-a fresh emission (the gates' drift check).
+**Scope.** This file reads and verifies the extracts and builds the tables, independent of any encoding, and writes no
+source file. Up to 3.1.3 gen.py wrote src/ucd.cyr from `load()`'s tables, as hex text. src/text.cyr reads the stdlib's
+lib/unicode since 3.2.0 (Unicode 18.0.0 since cyrius 6.7.23), and these tables stay as a second model of it, beside
+text_ref.py's (`text_ref.py --agree`).
 
 **Interface** (text_ref.py's all-scalar-values comparison at P5, M1b's emitter):
 - `load(root=None)` → `Tables`, the tables of the extracts under root (this tree by default), at the Unicode version
@@ -1245,7 +1243,7 @@ def check(root, extra=()):
         print("The tables are not built: an extract could not be read.")
     else:
         print()
-        print("Tables (sorted, merged, inclusive ranges; TABLES are src/ucd.cyr's at M1b):")
+        print("Tables (sorted, merged, inclusive ranges):")
         for p in PROPS:
             r = t.ranges[p]
             mark = "" if p in TABLES else " (a part of N)"
@@ -1376,7 +1374,7 @@ def dump_text(t):
     return "\n".join(out) + "\n"
 
 
-# Where `--dump` never writes, under the root and under this tree: src/ (src/ucd.cyr is M1b's `--write`), lib/ (the
+# Where `--dump` never writes, under the root and under this tree: src/ (the library), lib/ (the
 # vendored stdlib), rust-old/ (the frozen spec) and scripts/ (the tools, the record, the extracts).
 DUMP_NEVER = ("src", "lib", "rust-old", "scripts")
 DUMP_MARK = b"# gen_ucd --dump:"     # the first bytes of every dump (dump_text)

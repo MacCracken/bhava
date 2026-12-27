@@ -1,19 +1,15 @@
-# bhava — src/text.cyr and src/ucd.cyr's benchmarks: the Unicode lookups and lowercase bhava's text goes through
+# bhava — src/text.cyr's benchmarks: the Unicode lookups and lowercase bhava's text goes through
 # Stdlib auto-included via cyrius.cyml
 #
 # 2.1.0 has no text bench of its own (its text costs sit inside sentiment's and the prompts', M4). These time
 # text.cyr's paths for docs/benchmarks-rust-v-cyrius.md, beside probe P7's floors for the stdlib's lookups
 # (P7-06.03 `unicode_category`, P7-06.04 `unicode_to_lower`): one property lookup off the fast path (U+05D0), one
-# char's lowercase from the runs (U+0410), and `str::to_lowercase` of two 64-byte mixed-script texts, one without a Σ
+# char's lowercase (U+0410), and `str::to_lowercase` of two 64-byte mixed-script texts, one without a Σ
 # and one with Σs (Final_Sigma's context is read only for a text that holds one).
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 
 var _xb_cp = 1488;
@@ -22,13 +18,13 @@ var _xb_sink = 0;
 var _xb_hdr[3];
 var _xb_buf: u8[256];
 
-# text/is_alphabetic: `_bhv_is_alpha` of U+05D0, a table lookup.
+# text/is_alphabetic: `unicode_is_alphabetic` of U+05D0, a table lookup.
 fn bench_is_alpha(n: i64): i64 {
     var b = bench_new("text/is_alphabetic");
     bench_batch_start(b);
     var i = 0;
     while (i < n) {
-        _xb_sink = _bhv_is_alpha(_xb_cp);
+        _xb_sink = unicode_is_alphabetic(_xb_cp);
         i = i + 1;
     }
     bench_batch_stop(b, n);

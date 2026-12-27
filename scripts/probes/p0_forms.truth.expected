@@ -1,0 +1,12 @@
+P0F-06.01 if (x) [x -0.0] = 1, right 0, wrong 1
+P0F-06.02 return !x [x -0.0] = 0, right 1, wrong 1
+P0F-06.03 if (!x) [x -0.0] = 0, right 1, wrong 1
+P0F-06.04 if (a * b) [a -1, b 0] = 1, right 0, wrong 1
+P0F-06.05 while (a - b) [a -0.0, b 0] = 1, right 0, wrong 1
+P0F-06.06 for (...; a * b; ...) [a -1, b 0] = 1, right 0, wrong 1
+P0F-06.07 a * b && n > 0 [a -1, b 0, n 1] = 1, right 0, wrong 1
+P0F-06.08 n > 0 && -x [x 0, n 1] = 1, right 0, wrong 1
+P0F-06.09 -x && n > 0 [x 0, n 1] = 1, right 0, wrong 1
+P0F-06.10 return d * e || n [d -1, e 0, n 0] = 1, right 0, wrong 1
+P0F-06.12 if (d) [d -0.0] = 1, right 0, wrong 1
+P0F-06.13 n > 0 && a * b [a -1, b 0, n 1] = 1, right 0, wrong 1

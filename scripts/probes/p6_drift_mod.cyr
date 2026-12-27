@@ -644,7 +644,7 @@ fn _bhv_p6_relationship(ai, ti, cap, out: *i64): i64 {
 # ledger applied to a Balanced profile, so g keeps its pressure. 1 or 0.
 fn _bhv_p6_shifts(g: *BhvGrowthLedger): i64 {
     var c: BhvGrowthLedger;
-    _bhv_copy_words(&c, g, sizeof(BhvGrowthLedger));
+    memcpy(&c, g, sizeof(BhvGrowthLedger));
     var p: BhvPersonalityProfile;
     bhv_personality_profile_new(&p, "p", 1);
     var n = bhv_growth_ledger_apply_growth(&c, &p);

@@ -259,14 +259,14 @@ fn bhv64_signals_clone(out, s): i64 {
     while (k < bhv64_signals_len(s)) {
         var e: Bhv64TagSignal;
         var from: *Bhv64TagSignal = bhv64_signals_entry(s, k);
-        _bhv_copy_bytes(&e, from, sizeof(Bhv64TagSignal));
+        memcpy(&e, from, sizeof(Bhv64TagSignal));
         if (_bhv64_signals_add(&c, from.tag, from.tag_len, &e) != BHV_ERR_NONE) {
             bhv64_signals_drop(&c);
             return BHV_ERR_OUT_OF_MEMORY;
         }
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvArray));
+    memcpy(out, &c, sizeof(BhvArray));
     return BHV_ERR_NONE;
 }
 
@@ -314,7 +314,7 @@ fn bhv64_activation_signals_push(s: *Bhv64ActivationSignals, tag, n, activation:
 fn bhv64_salience_signals_push(s: *Bhv64SalienceSignals, tag, n, score: *Bhv64SalienceScore): i64 {
     var e: Bhv64TagSignal;
     _bhv64_tag_signal_blank(&e);
-    _bhv_copy_bytes(_bhv64_tag_signal_score_at(&e), score, sizeof(Bhv64SalienceScore));
+    memcpy(_bhv64_tag_signal_score_at(&e), score, sizeof(Bhv64SalienceScore));
     return _bhv64_signals_add(s, tag, n, &e);
 }
 
@@ -453,7 +453,7 @@ fn _bhv64_signals_from_json(text, len, out, source): Result {
         bhv64_signals_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(BhvArray));
+    memcpy(out, &s, sizeof(BhvArray));
     return Ok(0);
 }
 
@@ -594,7 +594,7 @@ fn bhv64_intuitive_signal_new(out: *Bhv64IntuitiveSignal, tag, n, valence: f64, 
 # BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv64_intuitive_signal_clone(out: *Bhv64IntuitiveSignal, s: *Bhv64IntuitiveSignal): i64 {
     var c: Bhv64IntuitiveSignal;
-    _bhv_copy_bytes(&c, s, sizeof(Bhv64IntuitiveSignal));
+    memcpy(&c, s, sizeof(Bhv64IntuitiveSignal));
     if (s.source_count > 8) {
         c.sources = _bhv_alloc(s.source_count);
         if (c.sources == 0) { return BHV_ERR_OUT_OF_MEMORY; }
@@ -607,7 +607,7 @@ fn bhv64_intuitive_signal_clone(out: *Bhv64IntuitiveSignal, s: *Bhv64IntuitiveSi
         return BHV_ERR_OUT_OF_MEMORY;
     }
     c.owned = 1;
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64IntuitiveSignal));
+    memcpy(out, &c, sizeof(Bhv64IntuitiveSignal));
     return BHV_ERR_NONE;
 }
 

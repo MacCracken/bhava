@@ -136,11 +136,11 @@ fn bhv64_aesthetic_profile_drop(p: *Bhv64AestheticProfile): i64 {
 # Rust's derived `p.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv64_aesthetic_profile_clone(out: *Bhv64AestheticProfile, p: *Bhv64AestheticProfile): i64 {
     var c: Bhv64AestheticProfile;
-    _bhv_copy_bytes(&c, p, sizeof(Bhv64AestheticProfile));
+    memcpy(&c, p, sizeof(Bhv64AestheticProfile));
     var from: *Bhv64PreferenceStore = _bhv64_aesthetic_profile_preferences_at(p);
     var e = bhv64_preference_store_clone(_bhv64_aesthetic_profile_preferences_at(&c), from);
     if (e != BHV_ERR_NONE) { return e; }
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64AestheticProfile));
+    memcpy(out, &c, sizeof(Bhv64AestheticProfile));
     return BHV_ERR_NONE;
 }
 
@@ -305,7 +305,7 @@ fn bhv64_aesthetic_profile_from_json(text, len, out: *Bhv64AestheticProfile): Re
         bhv64_aesthetic_profile_drop(&p);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &p, sizeof(Bhv64AestheticProfile));
+    memcpy(out, &p, sizeof(Bhv64AestheticProfile));
     return Ok(0);
 }
 

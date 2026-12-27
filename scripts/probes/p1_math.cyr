@@ -1,4 +1,4 @@
-# Probe 1 (port plan §5 step 4, P1): what Cyrius 6.7.18's operators and stdlib builtins do on the cases where bhava
+# Probe 1 (port plan §5 step 4, P1): what Cyrius 6.7.24's operators and stdlib builtins do on the cases where bhava
 # 2.1.0 leans on Rust 1.100's float and integer semantics. It calls raw operators and builtins only: the helpers in
 # src/mathx.cyr and src/crf32.cyr are what these facts justify, never what this file calls. Each output line is
 #
@@ -217,14 +217,6 @@ fn _bhv_p1_key64(b): i64 {
     return b ^ ((b >>> 63) >> 1);
 }
 
-# 1 when `if (x)` takes its branch: the test reads x's raw bits, not its value (the form CLAUDE.md forbids).
-#must_use
-#pure
-fn _bhv_p1_truthy(x: f64): i64 {
-    if (x) { return 1; }
-    return 0;
-}
-
 # copysign(m, s) written as a branch on `s < 0`, the form _bhv_copysign must not take.
 #must_use
 #pure
@@ -242,9 +234,9 @@ fn _bhv_p1_hour(s): i64 {
     return (((s % 86400) + 86400) % 86400) / 3600;
 }
 
-# P1-01 (min / max with a NaN): stdlib f64_max / f64_min with the NaN first or second (cyrius issue
-# 2026-11-11-f64-min-max-drop-nan-only-as-first-operand). Rust ignores a NaN on either side; the stdlib's
-# `a > b ? a : b` drops it only as the first operand. The f32 tier has no stdlib min / max.
+# P1-01 (min / max with a NaN): stdlib f64_max / f64_min ignore a NaN on either side, as Rust's do (since cyrius
+# 6.7.21; before, only as the first operand). Of two NaNs the stdlib gives the second, _bhv64_max / _bhv64_min the
+# first; Rust gives a NaN.
 fn _bhv_p1_c01(): i64 {
     var zero: f64 = 0.0;
     var half: f64 = 0.5;
@@ -259,17 +251,17 @@ fn _bhv_p1_c01(): i64 {
     var nnan: f64 = _bhv_p1_w(0xFFF8000000000000);
     var snan: f64 = _bhv_p1_w(0x7FF0000000000001);
     _bhv_p1_f("P1-01.01", "f64_max(NaN, 1)", f64_max(nan, one));           # =R _bhv64_max
-    _bhv_p1_f("P1-01.02", "f64_max(1, NaN)", f64_max(one, nan));           # !R 0x3ff0000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.02", "f64_max(1, NaN)", f64_max(one, nan));           # =R _bhv64_max
     _bhv_p1_f("P1-01.03", "f64_min(NaN, 1)", f64_min(nan, one));           # =R _bhv64_min
-    _bhv_p1_f("P1-01.04", "f64_min(1, NaN)", f64_min(one, nan));           # !R 0x3ff0000000000000 -> _bhv64_min
+    _bhv_p1_f("P1-01.04", "f64_min(1, NaN)", f64_min(one, nan));           # =R _bhv64_min
     _bhv_p1_f("P1-01.05", "f64_max(NaN, NaN payload 1)", f64_max(nan, pnan));  # =R (a NaN) _bhv64_max
-    _bhv_p1_f("P1-01.06", "f64_max(-inf, NaN)", f64_max(ninf, nan));       # !R 0xfff0000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.06", "f64_max(-inf, NaN)", f64_max(ninf, nan));       # =R _bhv64_max
     _bhv_p1_f("P1-01.07", "f64_max(NaN, -inf)", f64_max(nan, ninf));       # =R _bhv64_max
     _bhv_p1_f("P1-01.08", "f64_max(sNaN, 1)", f64_max(snan, one));         # =R _bhv64_max
     _bhv_p1_f("P1-01.09", "f64_min(-NaN, 0.5)", f64_min(nnan, half));      # =R _bhv64_min
-    _bhv_p1_f("P1-01.10", "f64_min(0.5, -NaN)", f64_min(half, nnan));      # !R 0x3fe0000000000000 -> _bhv64_min
+    _bhv_p1_f("P1-01.10", "f64_min(0.5, -NaN)", f64_min(half, nnan));      # =R _bhv64_min
     _bhv_p1_f("P1-01.11", "f64_max(NaN, 0) (x.max(0.0))", f64_max(nan, zero));      # =R _bhv64_max
-    _bhv_p1_f("P1-01.12", "f64_max(0, NaN), a fold's NaN", f64_max(zero, nan));    # !R 0x0000000000000000 -> _bhv64_max
+    _bhv_p1_f("P1-01.12", "f64_max(0, NaN), a fold's NaN", f64_max(zero, nan));    # =R _bhv64_max
     _bhv_p1_f("P1-01.13", "f64_max(1, 2)", f64_max(one, two));             # =R
     _bhv_p1_f("P1-01.14", "f64_min(-1, -2)", f64_min(m1, m2));             # =R
     _bhv_p1_f("P1-01.15", "f64_max(+inf, 1)", f64_max(inf, one));          # =R
@@ -355,7 +347,8 @@ fn _bhv_p1_c04(): i64 {
     _bhv_p1_i("P1-04.23", "f64_lt(-0, +0)", f64_lt(nzero, zero));         # =R
     _bhv_p1_i("P1-04.24", "f64_neg(+0) == +0, a builtin compared directly", f64_neg(zero) == zero);  # =R (IEEE now)
     _bhv_p1_i("P1-04.25", "f64_neg(1) < f64_neg(2), builtins compared directly", f64_neg(one) < f64_neg(two)); # =R
-    _bhv_p1_i("P1-04.26", "if (x) takes the branch for x -0.0", _bhv_p1_truthy(nzero));  # -R never if (x) on a float
+    # P1-04.26, `if (x)` on a -0.0, and P1-04.39, f32_from's result left of a comparison, warn: p0_forms has them
+    # (P0F-06.12, P0F-03.07).
     var fz: f32 = 0.0;
     var fnz: f32 = -fz;
     var fq: f32 = 0.25;
@@ -375,9 +368,8 @@ fn _bhv_p1_c04(): i64 {
     _bhv_p1_i("P1-04.36", "f32 -0 <= +0", fnz <= fz);                     # =R
     _bhv_p1_i("P1-04.37", "f32 smallest subnormal > +0", fsub > fz);      # =R (no DAZ)
     _bhv_p1_i("P1-04.38", "f32 0.25 < f32_from(0.5)", fq < f32_from(0.5));         # =R the f32 conventions
-    _bhv_p1_i("P1-04.39", "f32 f32_from(0.5) > 0.25, builtin on the left", f32_from(0.5) > fq);  # =R
-    _bhv_p1_i("P1-04.40", "f32 0.25 < 0.5, an f64 literal on the right (no warning)", fq < 0.5); # !R 1 -> f32_from
-    _bhv_p1_i("P1-04.41", "f32 -1.0 < 0.0, an f64 literal 0.0 on the right", fm1 < 0.0);         # =R (0.0's low bits)
+    _bhv_p1_i("P1-04.40", "f32 0.25 < 0.5, a float literal on the right", fq < 0.5);  # =R the literal is an f32
+    _bhv_p1_i("P1-04.41", "f32 -1.0 < 0.0, a float literal 0.0 on the right", fm1 < 0.0);  # =R
     return 0;
 }
 
@@ -630,12 +622,12 @@ fn _bhv_p1_c12(): i64 {
     return 0;
 }
 
-# P1-14 (rem_euclid): circadian.rs:145 and atomic_time.rs:180 take `h.rem_euclid(24.0)`; `%` on the f64 values is the
-# integer remainder of the bit patterns (P1-23).
+# P1-14 (rem_euclid): circadian.rs:145 and atomic_time.rs:180 take `h.rem_euclid(24.0)`, the stdlib's f64_rem_euclid
+# (`%` on f64 values is the integer remainder of the bit patterns, with a warning).
 fn _bhv_p1_c14(): i64 {
     var m1: f64 = -1.0;
     var d24: f64 = 24.0;
-    _bhv_p1_i("P1-14.01", "-1.0 % 24.0 on f64 values", m1 % d24);        # !R 0x4037000000000000 -> _bhv64_rem_euclid
+    _bhv_p1_f("P1-14.01", "f64_rem_euclid(-1, 24)", f64_rem_euclid(m1, d24));  # =R _bhv64_rem_euclid
     return 0;
 }
 
@@ -879,19 +871,20 @@ fn _bhv_p1_c22(): i64 {
     return 0;
 }
 
-# P1-23 (`%` on float values): the integer remainder of the bit patterns, with no diagnostic.
+# P1-23 (Rust's `%` on floats): the stdlib's f64_fmod and f32_fmod. `%` itself on float values is the integer remainder
+# of the bit patterns, with a warning (p0_forms's P0F-05.03-.04).
 fn _bhv_p1_c23(): i64 {
     var x: f64 = 7.5;
     var y: f64 = 2.0;
-    _bhv_p1_i("P1-23.01", "7.5 % 2.0 on f64 values", x % y);              # !R 0x3ff8000000000000 -> _bhv64_fmod
+    _bhv_p1_f("P1-23.01", "f64_fmod(7.5, 2)", f64_fmod(x, y));            # =R
     var fx: f32 = 7.5;
     var fy: f32 = 2.0;
-    _bhv_p1_i("P1-23.02", "7.5 % 2.0 on f32 values", fx % fy);            # !R 0x3fc00000 -> widen, _bhv64_fmod
+    _bhv_p1_g("P1-23.02", "f32_fmod(7.5, 2)", f32_fmod(fx, fy));          # =R
     return 0;
 }
 
 # P1-24 (f32_from narrows, f32_to widens): round to nearest even, overflow to ±inf, gradual underflow, NaN payloads;
-# then the two silent crossings by assignment.
+# then the two crossings by assignment, silent and right.
 fn _bhv_p1_c24(): i64 {
     var d: f64 = 0.1;
     _bhv_p1_g("P1-24.01", "f32_from(0.1)", f32_from(d));                   # =R `as f32`, _bhv_narrow
@@ -951,7 +944,7 @@ fn _bhv_p1_c24(): i64 {
     _bhv_p1_f("P1-24.28", "f32_to(-NaN)", f32_to(g));                      # =R (a NaN)
     var h: f32 = 0.1;
     var silent: f64 = h;
-    _bhv_p1_f("P1-24.29", "f64 local assigned the f32 0.1f", silent);     # -R copies the bits; widen with _bhv_widen
+    _bhv_p1_f("P1-24.29", "f64 local assigned the f32 0.1f", silent);     # =R `as f64`: widened exactly
     var e: f64 = 0.1;
     var narrowed: f32 = e;
     _bhv_p1_g("P1-24.30", "f32 local assigned the f64 0.1", narrowed);    # =R (rounds, as f32_from)
@@ -1238,7 +1231,7 @@ fn _bhv_p1_c39(): i64 {
     d = 0.6931471805599453;
     _bhv_p1_f("P1-39.26", "f64 literal 0.6931471805599453 (LN_2)", d);    # =R
     g = 1.0000000596046448;
-    _bhv_p1_g("P1-39.27", "f32 literal 1.0000000596046448 (a midpoint)", g);  # !R 0x3f800001 -> gen.py's literal
+    _bhv_p1_g("P1-39.27", "f32 literal 1.0000000596046448 (a midpoint)", g);  # =R rounded once from the decimal
     _bhv_p1_g("P1-39.28", "f32_from(1.0000000596046448)", f32_from(1.0000000596046448));  # !R 0x3f800001 -> gen.py
     g = f32_to(0x3DCCCCCD);
     _bhv_p1_g("P1-39.29", "f32 bit pattern 0x3dcccccd through f32_to", g);  # -R the generator's f32 bit-pattern form

@@ -1,4 +1,4 @@
-# Probe 0, part one (port plan §5 step 9, P0): the Cyrius 6.7.18 language facts bhava's port rests on, as CLAUDE.md
+# Probe 0, part one (port plan §5 step 9, P0): the Cyrius 6.7.24 language facts bhava's port rests on, as CLAUDE.md
 # lists them under "Toolchain facts at the pin" and in the f32 conventions, kept as regression probes so that a
 # toolchain change which moves one shows. The mixed-precision operand forms (port-parity.md §9) are p0_forms.cyr's.
 # The operator semantics are P1's (scripts/probes/p1_math.cyr), cited here and not repeated: `>>` logical and `>>>`
@@ -20,37 +20,34 @@
 #          `p - n`, for any integer n: a variable, or an untyped address, which is scaled too (P0_PTR_SUB);
 #   P0-02  "`var buf[N]` = N bytes, not N entries": true in a fn, but a top-level bare `var g[N]` reserves N i64
 #          slots (8N bytes); "a float's byte size is `sizeof(f32)`", "floats live in element-typed arrays";
-#   P0-03  struct layouts (f32, f64 and i64 fields packed, nested structs inline); "Struct fields cannot be arrays.
-#          Use consecutive named fields";
+#   P0-03  struct layouts (f32, f64 and i64 fields packed, nested structs and fixed-size array fields inline);
 #   P0-04  "`&p.f` is refused for a field, so a pointer to a nested struct field comes only from a generated address
-#          helper"; the refusal's advice, read as `p + 40` on a typed pointer, scales
-#          (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer);
-#   P0-05  "Bind a struct-returning call to a local before storing it into a field (`s.f = g(t.e)` miscompiles)";
-#   P0-06  "Never put an attribute (`#must_use`, `#inline`) directly before a `var` or `const`; it attaches to the next
-#          fn" (compile facts only): a `struct` or an `enum` passes it on too;
-#   P0-07  "`#inline` takes only a body that is one `return` expression of at most 32 tokens, with at most 2
-#          parameters and no `*T` parameter": the limit is 32 body tokens (`return`, a 30-token expression and `;`,
-#          or several statements), and any body with no control flow, loop, `var` or `defer` is taken, returning or
-#          not; a struct parameter or a parameter default has it ignored too (compile facts; the accepted fns run);
-#   P0-08  refused: `fn f(): f32`, `const K: f32`, exponent notation, a per-item `private fn`, `f32` as a generic type
-#          argument (I/2026-12-02); `public fn` and an `f64` type argument compile;
-#   P0-09  "Cyrius has one global namespace, and the last duplicate definition wins (I/2026-11-11)"; "Duplicate enum
-#          members, globals and structs are silent too (a duplicate fn warns, a duplicate `const` is an error)":
-#          they are silent when they agree, or when either of a global's initializers is computed, and conflicting
-#          ones warn, but for a struct whose 8-byte field changes type between i64 and f64, every name, size and
-#          offset kept: that is silent (P0_DUP_STRUCT_TYPE). The last fn, constant global and enum member wins for
-#          every use, one written before the second definition included, while of two structs the first wins, its
-#          field types included; an earlier computed initializer still runs;
-#   P0-10  "No struct of 8 bytes or less as a `Result` payload (I/2026-11-08)": the 16- and 24-byte structs
-#          measured fare no better, their payload being their first word alone, which a struct bound to it reads
-#          through as an address;
-#   P0-11  "No closures in `src/`, since a captured float is untyped (I/2026-11-15)": a captured f32 left of `*`
-#          multiplies the bit patterns as integers with no warning at all, the whole 64-bit product landing in the
-#          f32's slot; a captured f64 there does the same, with a warning;
-#   P0-12  the f32 conventions: a bare decimal that initializes, is assigned to or is passed for a typed f32 rounds
-#          through binary64, as f32_from does; an f32 result travels as its bits in an i64 (the boxed-float idiom),
-#          and an f32 slot keeps the whole word it was set from; "an f32 assigned or passed to an f64 copies the bits
-#          silently"; `x * 0.5` warns, and reads the literal's low 32 bits;
+#          helper"; the refusal's advice, an untyped copy plus `offsetof(T, f)`, gives the helper's address, where
+#          `p + 40` on a typed pointer scales (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer, closed);
+#   P0-05  a struct-returning call stored straight into a field (`s.f = g(t.e)`) stores its result, as the call bound
+#          to a local first does (I/2026-11-09-field-store-of-struct-call-copies-a-field-argument, closed at 6.7.19;
+#          through 6.7.18 it stored the argument);
+#   P0-06  an attribute (`#must_use`, `#inline`) directly before a `var`, `const`, `struct` or `enum` is dropped with a
+#          warning that names the declaration, and `#deprecated` before a `const` marks the const (compile facts only;
+#          through 6.7.19 each attached to the next fn);
+#   P0-07  "`#inline` takes a body of at most 64 tokens and at most 6 parameters": the limit is 64 body tokens
+#          (`return`, an expression and `;`, or several statements), and a `*T` parameter, `if`, early returns and
+#          locals are taken; a loop, a `defer`, a struct parameter or a parameter default has it ignored, with a
+#          warning (compile facts; the accepted fns run);
+#   P0-08  refused: exponent notation, a per-item `private fn`; `public fn`, `fn f(): f32`, `const K: f32` and an f64 or
+#          f32 type argument compile;
+#   P0-09  "Cyrius has one global namespace, and the last duplicate definition wins (I/2026-11-11)"; duplicate enum
+#          members, globals and structs are silent when they agree, or when either of a global's initializers is
+#          computed, and conflicting ones warn (a duplicate fn warns too, a duplicate `const` is an error). The last
+#          fn, constant global and enum member wins for every use, one written before the second definition included,
+#          while of two structs the first wins, its field types included; an earlier computed initializer still runs;
+#   P0-10  a `Result` carries a record's pointer, never a struct: a struct payload is refused at every size
+#          (I/2026-11-08, closed);
+#   P0-11  a closure's captured f32 or f64 is a float operand on either side (I/2026-11-15, closed);
+#   P0-12  the f32 conventions: a bare decimal that initializes, is assigned to or is passed for a typed f32 is rounded
+#          once, to binary32, where f32_from rounds through binary64; an f32 result travels as its bits in an i64 (the
+#          boxed-float idiom), and an f32 slot keeps the whole word it was set from; an f32 assigned or passed to an
+#          f64 is widened exactly; in `x * 0.5` the literal is an f32;
 #   P0-13  line ends (port-parity.md §9): a lone CR, through scripts/probes/p0_lang_cr.cyr;
 #   P0-14  "Borrow pointers over copies": a by-value struct argument is a copy;
 #   P0-15  "Never `alloc_reset`": it hands the first block out again while every earlier pointer still points there.
@@ -64,12 +61,12 @@
 # from the plain build's last in the group.
 #
 # Not here: the hashmap's seed (random per process, D14: one run cannot pin it); the CR LF half of the line-end fact
-# (P0-13: fmt --check refuses a CR LF); whether an accepted `#inline` fn was inlined, which no run can see but the
-# build log does: a fn inlined at every call is dead code, so the note `<N> unreachable fns` counts one more (x86_64
-# ELF: 498 for the plain build, 497 with `#inline` taken off _bhv_p0_inl30 or off _bhv_p0_inl_two; 499 for each of
-# P0-07's four accepted run variants, 498 with its `#inline` taken off). run.sh has no fact kind that reads the note,
-# so the gate does not pin it; the run variants pin what the bodies compute. And what an `: i64` fn whose body ends
-# with no `return` returns: the cyrius guide defines no value (in scratch, `{ G = a + b; }` at (3, 4) returned 7,
+# (P0-13: fmt --check refuses a CR LF); whether an accepted `#inline` fn was inlined, which no run can see but the build
+# log does: a fn inlined at every call is dead code, so the note `<N> unreachable fns` counts one more (x86_64 ELF: 2404
+# for the plain build, 2403 with `#inline` taken off _bhv_p0_inl30 or off _bhv_p0_inl_two; 2405 for each of P0-07's six
+# accepted run variants, 2404 with its `#inline` taken off; measured at 6.7.24). run.sh has no fact kind that reads the
+# note, so the gate does not pin it; the run variants pin what the bodies compute. And what an `: i64` fn whose body
+# ends with no `return` returns: the cyrius guide defines no value (in scratch, `{ G = a + b; }` at (3, 4) returned 7,
 # the value it stored, on all three targets, inlined or not), so P0_INL_NORET pins only that the body runs, and that
 # such a fn builds with no warning.
 #
@@ -102,10 +99,8 @@ struct BhvP0Two { a; b; }
 # Three words: 24 bytes.
 struct BhvP0Three { a; b; c; }
 
-#ifdef P0_ARRAY_FIELD
-# A struct field that is an array: refused.
+# P0-03: a struct field that is a fixed-size array: inline, packed, 24 bytes with the word before it.
 struct BhvP0Arr { n; c: f32[4]; }
-#endif
 
 # P0-09: an identical struct declared twice compiles silently, one layout.
 struct BhvP0Same { a; b; }
@@ -182,8 +177,6 @@ var BHV_P0_LEN = 0;
 var BHV_P0_FAILED = 0;
 # The probe's first allocation, which P0-15 sees alloc_reset hand out again.
 var BHV_P0_FIRST = 0;
-# P0-10's sentinel: two u32 that a payload word reaches as an address.
-var BHV_P0_SENT: i64[2];
 # P0-12: a typed f32 global initialized from a bare decimal.
 var BHV_P0_LIT32: f32 = 1.300000011920929;
 
@@ -260,9 +253,8 @@ var BHV_P0_DUP_G_SEEN = _bhv_p0_dup_g_now();
 var BHV_P0_DUP_G = 2;
 #endif
 
-#ifdef P0_F32_CONST
+# P0-08: an f32 const.
 const BHV_P0_KF: f32 = 0.5;
-#endif
 
 # Appends the NUL-terminated text s to the line; it stops at 200 bytes, so a long description is cut, never overflows.
 fn _bhv_p0_put(s): i64 {
@@ -573,12 +565,24 @@ fn _bhv_p0_g03(): i64 {
     if (sizeof(BhvP0Vec3) == 12 && sizeof(BhvP0Quat) == 16 && sizeof(BhvP0Mix) == 24) { ok = 1; }
     if (sizeof(BhvP0Bone) != 52 || load32(&m + 20) != 0x3E800000 || load32(base + 92) != 0x40200000) { ok = 0; }
     _bhv_p0_claim("P0-03.11", "fields packed in order with no padding (12, 16, 24 and 52 bytes), nested inline", ok);
+    _bhv_p0_i("P0-03.12", "sizeof(BhvP0Arr) {n; c: f32[4]}", sizeof(BhvP0Arr));
+    var arr: BhvP0Arr;
+    arr.n = 7;
+    arr.c[0] = 1.0;
+    arr.c[3] = 0.25;
+    _bhv_p0_x("P0-03.13", "BhvP0Arr .c[3] = 0.25, read at byte 20", load32(&arr + 20), 8);
+    ok = 0;
+    if (sizeof(BhvP0Arr) == 24 && arr.n == 7 && load32(&arr + 8) == 0x3F800000 && load32(&arr + 20) == 0x3E800000) {
+        ok = 1;
+    }
+    _bhv_p0_claim("P0-03.14", "an array field is inline: c[i] is the f32 at byte 8 + 4 * i", ok);
     return 0;
 }
 
-# P0-04: a nested field's address, through the generated helper; `&b.rot` is the refused form, and its advice,
-# `&x + offset`, read as `p + 40` on a typed pointer, steps 40 records
-# (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer, whose table has that 2,080).
+# P0-04: a nested field's address, through the generated helper; `&b.rot` is the refused form, and its advice, an
+# untyped copy plus offsetof, gives the same address, where `p + 40` on a typed pointer steps 40 records
+# (I/2026-12-02-field-offset-advice-is-wrong-for-a-typed-pointer, closed since cyrius 6.7.20, whose table has that
+# 2,080).
 fn _bhv_p0_g04(): i64 {
     var base = alloc(4 * sizeof(BhvP0Bone));
     var b: *BhvP0Bone = _bhv_p0_bone_at(base, 1);
@@ -593,11 +597,14 @@ fn _bhv_p0_g04(): i64 {
     _bhv_p0_x("P0-04.02", "rot.y = 4.0 through the helper's *BhvP0Quat, read at the record's byte 40",
       load32(base + 52 + 40), 8);
     var adv = b + 40;
-    _bhv_p0_i("P0-04.03", "the refusal's advice read as p + 40 on a *BhvP0Bone p: bytes past p (40 records)",
+    _bhv_p0_i("P0-04.03", "p + 40 on a *BhvP0Bone p, whose rot.y is at byte 40: bytes past p (40 records)",
       adv - (base + 52));
     var ok = 0;
     if (uq - (base + 52) == 36 && load32(base + 92) == 0x40800000) { ok = 1; }
     _bhv_p0_claim("P0-04.04", "the helper's pointer is the field's address, and a write through it lands there", ok);
+    var ub = b;
+    _bhv_p0_i("P0-04.05", "the refusal's advice, an untyped copy of p plus offsetof(BhvP0Bone, rot): bytes past p",
+      ub + offsetof(BhvP0Bone, rot) - (base + 52));
     return 0;
 }
 
@@ -691,14 +698,18 @@ enum BhvP0AttrE { BHV_P0_ATTR_E0 = 0; }
 #ifdef P0_ATTR_DEPRECATED_CONST
 #deprecated("use BHV_P0_ATTR_NEW")
 const BHV_P0_ATTR_C3 = 1;
+#must_use
+fn _bhv_p0_attr_read(): i64 {
+    return BHV_P0_ATTR_C3;
+}
 #endif
-# P0-06: the fn after the declarations above, which nobody marked; main drops its result. It takes three parameters,
-# so an `#inline` that lands on it is ignored with a warning.
+# P0-06: the fn after the declarations above, which nobody marked; main drops its result, so a `#must_use` that
+# reached it would warn there.
 fn _bhv_p0_next(a, b, c): i64 {
     return a + b + c;
 }
 
-# P0-07: an accepted `#inline` fn at the limit: two parameters and a return expression of 30 tokens.
+# P0-07: an accepted `#inline` fn: two parameters and a return expression of 30 tokens.
 #inline
 fn _bhv_p0_inl30(a, b): i64 {
     return -a + b + a + b + a + b + a + b + a + b + a + b + a + b + a;
@@ -711,70 +722,85 @@ fn _bhv_p0_inl_two(a, b): i64 {
     return a;
 }
 
-#ifdef P0_INL_BODY32
-# A body of two statements and 32 tokens (`a = `, a 26-token expression, `;`, then `return a;`): accepted.
+#ifdef P0_INL_BODY64
+# A body of two statements and 64 tokens (`a = `, a 58-token expression, `;`, then `return a;`): accepted.
 #inline
-fn _bhv_p0_inl_body32(a, b): i64 {
-    a = -a + b + a + b + a + b + a + b + a + b + a + b + a;
+fn _bhv_p0_inl_body64(a, b): i64 {
+    a = -a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b
+    + a + b + a;
     return a;
 }
 
-# P0_INL_BODY32's run.
-fn _bhv_p0_v_inl_body32(): i64 {
-    _bhv_p0_i("P0-07.04", "#inline fn { a = -a + b + ... + a (13 terms); return a; }, 32 tokens, at (1, 2)",
-      _bhv_p0_inl_body32(1, 2));
+# P0_INL_BODY64's run.
+fn _bhv_p0_v_inl_body64(): i64 {
+    _bhv_p0_i("P0-07.04", "#inline fn { a = -a + b + ... + a (29 terms); return a; }, 64 tokens, at (1, 2)",
+      _bhv_p0_inl_body64(1, 2));
     return _bhv_p0_rc();
 }
 #endif
 
-#ifdef P0_INL_BODY33
-# A body of two statements and 33 tokens (`a = `, a 27-token expression of 14 terms, `;`, then `return a;`): ignored.
+#ifdef P0_INL_BODY65
+# A body of two statements and 65 tokens (`a = `, a 59-token expression of 30 terms, `;`, then `return a;`): ignored.
 #inline
-fn _bhv_p0_inl_body33(a, b): i64 {
-    a = a + b + a + b + a + b + a + b + a + b + a + b + a + b;
+fn _bhv_p0_inl_body65(a, b): i64 {
+    a = a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b
+    + a + b + a + b;
     return a;
 }
 #endif
 
 #ifdef P0_INL_LONG
-# A return expression of 31 tokens.
+# A return expression of 63 tokens.
 #inline
 fn _bhv_p0_inl_long(a, b): i64 {
-    return a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b;
+    return a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a + b + a
+    + b + a + b + a + b + a + b;
 }
 #endif
 
 #ifdef P0_INL_PARAMS
-# Three parameters.
+# Seven parameters.
 #inline
-fn _bhv_p0_inl_params(a, b, c): i64 {
-    return a * b + c;
+fn _bhv_p0_inl_params(a, b, c, d, e, f, g): i64 {
+    return a * b + c - d + e - f + g;
 }
 #endif
 
 #ifdef P0_INL_PTR
-# A *T parameter.
+# A *T parameter and six parameters in all: accepted, no warning.
 #inline
-fn _bhv_p0_inl_ptr(p: *BhvP0Two): i64 {
+fn _bhv_p0_inl_ptr(p: *BhvP0Two, b, c, d, e, f): i64 {
+    p.b = b * c + d - e * f;
     return p.a + 1;
+}
+
+# P0_INL_PTR's run: the store through the pointer reaches the caller's record.
+fn _bhv_p0_v_inl_ptr(): i64 {
+    var r: BhvP0Two;
+    r.a = 4;
+    r.b = 0;
+    _bhv_p0_i("P0-07.11", "#inline fn (p: *BhvP0Two, b, c, d, e, f) { p.b = ...; return p.a + 1; } at a = 4",
+      _bhv_p0_inl_ptr(&r, 2, 3, 4, 5, 6));
+    _bhv_p0_i("P0-07.12", "p.b after that call, 2 * 3 + 4 - 5 * 6", r.b);
+    return _bhv_p0_rc();
 }
 #endif
 
 #ifdef P0_INL_IF
-# Control flow.
+# An `if`, an early return and a local: accepted, no warning.
 #inline
 fn _bhv_p0_inl_if(a, b): i64 {
-    if (a > b) { return a; }
-    return b;
-}
-#endif
-
-#ifdef P0_INL_VAR
-# A var declaration.
-#inline
-fn _bhv_p0_inl_var(a, b): i64 {
     var t = a + b;
+    if (a > b) { return a; }
     return t;
+}
+
+# P0_INL_IF's run: each arm.
+fn _bhv_p0_v_inl_if(): i64 {
+    _bhv_p0_i("P0-07.13", "#inline fn { var t = a + b; if (a > b) { return a; } return t; } at (5, 2)",
+      _bhv_p0_inl_if(5, 2));
+    _bhv_p0_i("P0-07.14", "the same at (2, 5)", _bhv_p0_inl_if(2, 5));
+    return _bhv_p0_rc();
 }
 #endif
 
@@ -878,8 +904,8 @@ fn _bhv_p0_v_inl_f32(): i64 {
 }
 #endif
 
-# P0-07: two accepted `#inline` fns, run (the 32-token boundary of a body of two statements, three statements, no
-# return and f32 parameters are run variants).
+# P0-07: two accepted `#inline` fns, run (the 64-token boundary of a body of two statements, three statements, no
+# return, f32 parameters, a *T one and an `if` are run variants).
 fn _bhv_p0_g07(): i64 {
     _bhv_p0_i("P0-07.01", "#inline fn, a 30-token return expression, at (1, 2)", _bhv_p0_inl30(1, 2));
     var y = 2;
@@ -888,13 +914,6 @@ fn _bhv_p0_g07(): i64 {
     _bhv_p0_i("P0-07.03", "y after that call", y);
     return 0;
 }
-
-#ifdef P0_F32_RET
-# An f32 return type.
-fn _bhv_p0_f32_ret(x: f32): f32 {
-    return x;
-}
-#endif
 
 #ifdef P0_EXPONENT
 # An exponent in a literal.
@@ -924,21 +943,19 @@ public fn _bhv_p0_public(): i64 {
     return 7;
 }
 
-# P0-08: a generic fn, instantiated at f64 below; at f32 it is refused (P0_GENERIC_F32).
+# P0-08: an f32 return type.
+#must_use
+#pure
+fn _bhv_p0_f32_ret(x: f32): f32 {
+    return x;
+}
+
+# P0-08: a generic fn, instantiated at f64 and at f32 below.
 #must_use
 fn _bhv_p0_twice<T>(x: T): T {
     var r: T = x + x;
     return r;
 }
-
-#ifdef P0_GENERIC_F32
-# f32 as a type argument.
-fn _bhv_p0_generic_f32(): i64 {
-    var a: f32 = 1.5;
-    var b: f32 = _bhv_p0_twice<f32>(a);
-    return load32(&b);
-}
-#endif
 
 # P0-08: the forms that compile.
 fn _bhv_p0_g08(): i64 {
@@ -946,6 +963,13 @@ fn _bhv_p0_g08(): i64 {
     var d: f64 = 1.5;
     var t: f64 = _bhv_p0_twice<f64>(d);
     _bhv_p0_x("P0-08.02", "_bhv_p0_twice<f64>(1.5)", load64(&t), 16);
+    var a: f32 = 1.5;
+    var b: f32 = _bhv_p0_twice<f32>(a);
+    _bhv_p0_x("P0-08.03", "_bhv_p0_twice<f32>(1.5)", load32(&b), 8);
+    var r: f32 = _bhv_p0_f32_ret(a) * a;
+    _bhv_p0_x("P0-08.04", "fn f(x: f32): f32, f(1.5) * 1.5, an f32 operand", load32(&r), 8);
+    var k: f32 = BHV_P0_KF * a;
+    _bhv_p0_x("P0-08.05", "const K: f32 = 0.5, K * 1.5", load32(&k), 8);
     return 0;
 }
 
@@ -1092,23 +1116,28 @@ fn _bhv_p0_v_dup_runs(): i64 {
 }
 #endif
 
-# An 8-byte struct of two u32 returned in a Result.
+#ifdef P0_RES_STRUCT8
+# An 8-byte struct of two u32 as a Result's payload: refused.
 fn _bhv_p0_nuc_new(z, a): Result {
     var n: BhvP0Nuc;
     n.z = z;
     n.a = a;
     return Ok(n);
 }
+#endif
 
-# A 16-byte struct returned in a Result.
+#ifdef P0_RES_STRUCT16
+# A 16-byte struct as a Result's payload: refused.
 fn _bhv_p0_two_new(a, b): Result {
     var n: BhvP0Two;
     n.a = a;
     n.b = b;
     return Ok(n);
 }
+#endif
 
-# A 24-byte struct returned in a Result.
+#ifdef P0_RES_STRUCT24
+# A 24-byte struct as a Result's payload: refused.
 fn _bhv_p0_three_new(a, b, c): Result {
     var n: BhvP0Three;
     n.a = a;
@@ -1116,8 +1145,9 @@ fn _bhv_p0_three_new(a, b, c): Result {
     n.c = c;
     return Ok(n);
 }
+#endif
 
-# A record filled at p, and p returned in a Result: the port's form (records by pointer, L14).
+# A record filled at p, and p returned in a Result: the port's form, records by pointer.
 fn _bhv_p0_two_at(p, a, b): Result {
     var r: *BhvP0Two = _bhv_p0_as_two(p);
     r.a = a;
@@ -1125,21 +1155,9 @@ fn _bhv_p0_two_at(p, a, b): Result {
     return Ok(p);
 }
 
-# P0-10: a struct as a value-form Result payload (I/2026-11-08-small-struct-result-payload-read-as-address).
+# P0-10: a record's pointer as a value-form Result payload; a struct itself is refused there (P0_RES_STRUCT8,
+# P0_RES_STRUCT16 and P0_RES_STRUCT24).
 fn _bhv_p0_g10(): i64 {
-    var t1, v1 = _bhv_p0_nuc_new(26, 56);
-    _bhv_p0_x("P0-10.01", "Ok(BhvP0Nuc {z: u32 = 26; a: u32 = 56}), 8 bytes: the payload word", v1, 16);
-    store32(&BHV_P0_SENT, 111);
-    store32(&BHV_P0_SENT + 4, 222);
-    var addr = &BHV_P0_SENT;
-    var t2, v2 = _bhv_p0_nuc_new(addr & 0xFFFFFFFF, (addr >> 32) & 0xFFFFFFFF);
-    var n: BhvP0Nuc = v2;
-    _bhv_p0_i("P0-10.02", "that payload, its halves spelling &sentinel {111, 222}, bound to a BhvP0Nuc: .z", n.z);
-    _bhv_p0_i("P0-10.03", "the same binding: .a (the sentinel's, read through the word as an address)", n.a);
-    var t3, v3 = _bhv_p0_two_new(26, 56);
-    _bhv_p0_x("P0-10.04", "Ok(BhvP0Two {26, 56}), 16 bytes: the payload word", v3, 16);
-    var t4, v4 = _bhv_p0_three_new(26, 56, 3);
-    _bhv_p0_x("P0-10.05", "Ok(BhvP0Three {26, 56, 3}), 24 bytes: the payload word", v4, 16);
     var rec = alloc(sizeof(BhvP0Two));
     var t5, v5 = _bhv_p0_two_at(rec, 26, 56);
     var rp: *BhvP0Two = _bhv_p0_as_two(v5);
@@ -1149,35 +1167,8 @@ fn _bhv_p0_g10(): i64 {
     return 0;
 }
 
-#ifdef P0_RES_BIND
-# P0_RES_BIND's sentinel: three words that a payload word reaches as an address.
-var BHV_P0_SENT3: i64[3];
-
-# P0_RES_BIND's run: a struct bound to a 16- or 24-byte struct's payload word is a handle on the address that word
-# holds, silently (a clean fact), so it reads, and aliases, whatever lies there.
-fn _bhv_p0_v_res_bind(): i64 {
-    BHV_P0_SENT3[0] = 111;
-    BHV_P0_SENT3[1] = 222;
-    BHV_P0_SENT3[2] = 333;
-    var t1, v1 = _bhv_p0_two_new(&BHV_P0_SENT3, 56);
-    var b: BhvP0Two = v1;
-    _bhv_p0_i("P0-10.07", "Ok(BhvP0Two {&sentinel {111, 222, 333}, 56}), 16 bytes, bound to a BhvP0Two: .a", b.a);
-    _bhv_p0_i("P0-10.08", "the same binding: .b (not 56: the sentinel's second word)", b.b);
-    BHV_P0_SENT3[0] = 444;
-    _bhv_p0_i("P0-10.09", "the binding's .a after 444 is stored into the sentinel's first word", b.a);
-    var t2, v2 = _bhv_p0_three_new(&BHV_P0_SENT3, 56, 3);
-    var c: BhvP0Three = v2;
-    _bhv_p0_i("P0-10.10", "Ok(BhvP0Three {&sentinel, 56, 3}), 24 bytes, bound to a BhvP0Three: .a", c.a);
-    _bhv_p0_i("P0-10.11", "the same binding: .b", c.b);
-    _bhv_p0_i("P0-10.12", "the same binding: .c", c.c);
-    return _bhv_p0_rc();
-}
-#endif
-
-# P0-11.01: a closure whose captured f32 k stands left of `*` (no warning): r's whole slot. The capture is untyped
-# in the closure, so `k * xf` is an integer multiply of the two bit patterns, and the f32 r keeps the whole 64-bit
-# product in its slot: 0x40400000 * 0x3dcccccd = 0x0f82a66673400000 (mod 2^64; x = 0.1, whose product has non-zero
-# low bits, where 0.25's had none).
+# P0-11.01: a closure whose captured f32 k stands left of `*`: r's whole slot. The capture keeps its type in the
+# closure (through cyrius 6.7.18 it was untyped, and `k * xf` multiplied the two bit patterns as integers).
 #must_use
 fn _bhv_p0_clo_f32_left(): i64 {
     var k: f32 = 3.0;
@@ -1218,9 +1209,7 @@ fn _bhv_p0_clo_f64_copy(): i64 {
     return callptr(cl, q);
 }
 
-#ifdef P0_CLO_F64_LEFT
-# A captured f64 left of `*`: an integer multiply of the bit patterns, with a warning; r keeps the 64-bit product,
-# 0x4008000000000000 * 0x3fb999999999999a = 0x4cd0000000000000 (mod 2^64; at x = 0.25 it is 0).
+# P0-11.04: a captured f64 left of `*`.
 #must_use
 fn _bhv_p0_clo_f64_left(): i64 {
     var k: f64 = 3.0;
@@ -1233,16 +1222,7 @@ fn _bhv_p0_clo_f64_left(): i64 {
     return callptr(cl, q);
 }
 
-# P0_CLO_F64_LEFT's run.
-fn _bhv_p0_v_clo_f64_left(): i64 {
-    _bhv_p0_x("P0-11.04", "captured f64 k = 3.0, r = k * x at x = 0.1, a warning (the bad form): r",
-      _bhv_p0_clo_f64_left(), 16);
-    return _bhv_p0_rc();
-}
-#endif
-
-#ifdef P0_CLO_F64_RIGHT
-# A captured f64 right of `*`: the right value, with a warning.
+# P0-11.05: a captured f64 right of `*`.
 #must_use
 fn _bhv_p0_clo_f64_right(): i64 {
     var k: f64 = 3.0;
@@ -1255,15 +1235,7 @@ fn _bhv_p0_clo_f64_right(): i64 {
     return callptr(cl, q);
 }
 
-# P0_CLO_F64_RIGHT's run.
-fn _bhv_p0_v_clo_f64_right(): i64 {
-    _bhv_p0_x("P0-11.05", "captured f64 k = 3.0, r = x * k at x = 0.1, a warning: r", _bhv_p0_clo_f64_right(), 16);
-    return _bhv_p0_rc();
-}
-#endif
-
-#ifdef P0_CLO_F32_RIGHT
-# A captured f32 right of `*`: the right value, with a warning.
+# P0-11.06: a captured f32 right of `*`.
 #must_use
 fn _bhv_p0_clo_f32_right(): i64 {
     var k: f32 = 3.0;
@@ -1276,22 +1248,17 @@ fn _bhv_p0_clo_f32_right(): i64 {
     return callptr(cl, q);
 }
 
-# P0_CLO_F32_RIGHT's run.
-fn _bhv_p0_v_clo_f32_right(): i64 {
-    _bhv_p0_x("P0-11.06", "captured f32 k = 3.0, r = x * k at x = 0.1, a warning: r's whole slot",
-      _bhv_p0_clo_f32_right(), 16);
-    return _bhv_p0_rc();
-}
-#endif
-
 # P0-11: closures over a float (I/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic).
 fn _bhv_p0_g11(): i64 {
-    _bhv_p0_x("P0-11.01", "captured f32 k = 3.0, r = k * x at x = 0.1, no warning (the bad form): r's whole slot",
+    _bhv_p0_x("P0-11.01", "captured f32 k = 3.0, r = k * x at x = 0.1: r's whole slot",
       _bhv_p0_clo_f32_left(), 16);
     _bhv_p0_x("P0-11.02", "the same, k copied into a typed f32 local first: r's whole slot",
       _bhv_p0_clo_f32_copy(), 16);
     _bhv_p0_x("P0-11.03", "captured f64 k = 3.0 copied into a typed f64 local, r = k * x at x = 0.1: r",
       _bhv_p0_clo_f64_copy(), 16);
+    _bhv_p0_x("P0-11.04", "captured f64 k = 3.0, r = k * x at x = 0.1: r", _bhv_p0_clo_f64_left(), 16);
+    _bhv_p0_x("P0-11.05", "captured f64 k = 3.0, r = x * k at x = 0.1: r", _bhv_p0_clo_f64_right(), 16);
+    _bhv_p0_x("P0-11.06", "captured f32 k = 3.0, r = x * k at x = 0.1: r's whole slot", _bhv_p0_clo_f32_right(), 16);
     return 0;
 }
 
@@ -1325,34 +1292,24 @@ fn _bhv_p0_halve(x: f32): i64 {  # f32
     return r;
 }
 
-#ifdef P0_F32_LITERAL
-# An f64 literal right of an f32 operand, which reads the literal's low 32 bits as a binary32: 0.5's are 0x00000000.
+# P0-12.13: an f32 times a float literal, which is an f32 beside one.
 #must_use
 fn _bhv_p0_f32_literal(x: f32): i64 {  # f32
     var r: f32 = x * 0.5;
     return r;
 }
 
-# The same with 0.1 (0x3fb999999999999a), whose low 32 bits, 0x9999999a, are about -1.59e-23 as a binary32.
+# P0-12.14: the same with 0.1, which no binary32 holds exactly.
 #must_use
 fn _bhv_p0_f32_literal_low(x: f32): i64 {  # f32
     var r: f32 = x * 0.1;
     return r;
 }
 
-# P0_F32_LITERAL's run.
-fn _bhv_p0_v_f32_literal(): i64 {
-    var h: f32 = 1.5;
-    _bhv_p0_x("P0-12.13", "x * 0.5 at x = 1.5, an f32 x (a warning): the result", _bhv_p0_f32_literal(h), 8);
-    _bhv_p0_x("P0-12.14", "x * 0.1 at x = 1.5 (a warning): the result, 1.5 * 0x9999999a as binary32",
-      _bhv_p0_f32_literal_low(h), 8);
-    return _bhv_p0_rc();
-}
-#endif
-
 # P0-12: the f32 conventions. 1.300000011920929 lies 4.49e-17 above the binary32 midpoint between 0x3fa66666 and
 # 0x3fa66667, closer than half a binary64 ulp, so binary64 rounds it onto the midpoint, which then ties to even:
-# 0x3fa66666. Rounded once, to binary32 (Rust's 1.300000011920929_f32), it is 0x3fa66667.
+# 0x3fa66666, what f32_from gives. Rounded once, to binary32 (Rust's 1.300000011920929_f32), it is 0x3fa66667, what a
+# bare decimal in a typed f32's place gives since cyrius 6.7.23.
 fn _bhv_p0_g12(): i64 {
     var a: f32 = 1.300000011920929;
     _bhv_p0_x("P0-12.01", "var a: f32 = 1.300000011920929", load32(&a), 8);
@@ -1365,9 +1322,9 @@ fn _bhv_p0_g12(): i64 {
     var c: f32 = f32_from(1.300000011920929);
     _bhv_p0_x("P0-12.05", "f32_from(1.300000011920929)", load32(&c), 8);
     var ok = 0;
-    if (load32(&a) == load32(&c) && load32(&b) == load32(&c) && p == load32(&c)) { ok = 1; }
-    if (load32(&BHV_P0_LIT32) != load32(&c)) { ok = 0; }
-    _bhv_p0_claim("P0-12.06", "a bare decimal for a typed f32 gives f32_from's pattern in all four places", ok);
+    if (load32(&a) == 0x3FA66667 && load32(&b) == 0x3FA66667 && p == 0x3FA66667) { ok = 1; }
+    if (load32(&BHV_P0_LIT32) != 0x3FA66667) { ok = 0; }
+    _bhv_p0_claim("P0-12.06", "a bare decimal for a typed f32 is rounded once in all four places", ok);
     var x: f32 = _bhv_p0_w(0x3FA66667);
     _bhv_p0_x("P0-12.07", "var x: f32 = w(0x3fa66667), the boxed-float idiom", load32(&x), 8);
     var d: f64 = _bhv_p0_w(0x7FF8000000000001);
@@ -1380,6 +1337,8 @@ fn _bhv_p0_g12(): i64 {
       _bhv_p0_halve(x), 16);
     var h: f32 = 1.5;
     _bhv_p0_x("P0-12.12", "an f32 1.5 passed for an f64 parameter: the parameter's bits", _bhv_p0_bits64(h), 16);
+    _bhv_p0_x("P0-12.13", "x * 0.5 at x = 1.5, an f32 x", _bhv_p0_f32_literal(h), 8);
+    _bhv_p0_x("P0-12.14", "x * 0.1 at x = 1.5, an f32 x", _bhv_p0_f32_literal_low(h), 8);
     return 0;
 }
 
@@ -1438,8 +1397,14 @@ fn main(): i64 {
     #ifdef P0_PTR_SUB
     return _bhv_p0_v_ptr_sub();
     #endif
-    #ifdef P0_INL_BODY32
-    return _bhv_p0_v_inl_body32();
+    #ifdef P0_INL_BODY64
+    return _bhv_p0_v_inl_body64();
+    #endif
+    #ifdef P0_INL_PTR
+    return _bhv_p0_v_inl_ptr();
+    #endif
+    #ifdef P0_INL_IF
+    return _bhv_p0_v_inl_if();
     #endif
     #ifdef P0_INL_THREE
     return _bhv_p0_v_inl_three();
@@ -1470,21 +1435,6 @@ fn main(): i64 {
     #endif
     #ifdef P0_DUP_RUNS
     return _bhv_p0_v_dup_runs();
-    #endif
-    #ifdef P0_RES_BIND
-    return _bhv_p0_v_res_bind();
-    #endif
-    #ifdef P0_CLO_F64_LEFT
-    return _bhv_p0_v_clo_f64_left();
-    #endif
-    #ifdef P0_CLO_F64_RIGHT
-    return _bhv_p0_v_clo_f64_right();
-    #endif
-    #ifdef P0_CLO_F32_RIGHT
-    return _bhv_p0_v_clo_f32_right();
-    #endif
-    #ifdef P0_F32_LITERAL
-    return _bhv_p0_v_f32_literal();
     #endif
     _bhv_p0_g01();
     _bhv_p0_g02();

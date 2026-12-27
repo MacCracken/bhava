@@ -223,7 +223,7 @@ fn _bhv_active_cause_clone(out: *BhvActiveCause, src: *BhvActiveCause): i64 {
         var pe = _bhv_active_cause_push(&c, load64(a.data + k * 8));
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    memcpy(out, &c, sizeof(BhvActiveCause));
     return BHV_ERR_NONE;
 }
 
@@ -273,7 +273,7 @@ fn _bhv_jr_active_cause(v, out: *BhvActiveCause): i64 {
         var pe = _bhv_active_cause_push(&c, load64(&ek));
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvActiveCause));
+    memcpy(out, &c, sizeof(BhvActiveCause));
     return 1;
 }
 

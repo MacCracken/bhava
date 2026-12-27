@@ -414,14 +414,14 @@ fn _par_sweep_at(k): i64 {
 }
 
 # Predicate `which` (the golden rows' order: whitespace, alphabetic, numeric, alphanumeric, cased, case-ignorable) of
-# code point cp, through text.cyr.
+# code point cp, through text.cyr's names and the stdlib's (lib/unicode/properties.cyr) it reads.
 fn _par_ucd_pred(which, cp): i64 {
     if (which == 0) { return _bhv_is_ws(cp); }
-    if (which == 1) { return _bhv_is_alpha(cp); }
-    if (which == 2) { return _bhv_is_numeric(cp); }
+    if (which == 1) { return unicode_is_alphabetic(cp); }
+    if (which == 2) { return unicode_is_numeric(cp); }
     if (which == 3) { return _bhv_is_alnum(cp); }
-    if (which == 4) { return _bhv_is_cased(cp); }
-    return _bhv_is_case_ignorable(cp);
+    if (which == 4) { return unicode_is_cased(cp); }
+    return unicode_is_case_ignorable(cp);
 }
 
 # The predicate's ranges over every scalar value (the surrogates skipped, so no range spans them), appended to the got

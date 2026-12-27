@@ -21,7 +21,8 @@ the measurements are in [port-parity.md](../development/port-parity.md) §10–�
 ## Context
 
 Most of bhava's risk is text and time, not numerics ([plan](../development/bhava-port-plan.md) §2). In Rust, chrono
-0.4.45 and the compiler's own Unicode tables carried both. Neither exists at the pin.
+0.4.45 and the compiler's own Unicode tables carried both. Neither exists at the pin (*6.7.18's; what 6.7.24 has is
+below, after the table*).
 
 **Time in 2.1.0.** `DateTime<Utc>` is a field of five serde structs, six fields in all: `EmotionalState.last_updated`,
 `MoodSnapshot.timestamp`, `Belief.formed_at` and `.last_updated`, `PreferenceEntry.last_exposure` and
@@ -81,6 +82,15 @@ Every token and every prompt byte is class A (plan §6.1).
 
 Both chrono issues are open at 6.7.18 (ledger L2, re-checked 2026-12-07): each file is in the open directory with
 status OPEN, neither is archived, and cyrius has not changed `lib/chrono.cyr` since 6.7.18 (2026-10-23).
+
+*What 6.7.24 offers, the pin since 3.2.0 (2026-12-26).* Every row has changed. Dates before 1970 are right (6.7.21), and
+`rfc3339_parse` / `rfc3339_fmt` read and write fractions and offsets (6.7.22). `lib/unicode` is Unicode 18.0.0 and has
+the full lowercase with Final_Sigma, the properties, and a strict decoder that gives the maximal subpart (6.7.23).
+`lib/float_text.cyr` has Rust's `{:.N}` and the shortest forms (6.7.23). So `src/text.cyr` and the JSON writers call the
+stdlib, and `src/ucd.cyr` and `src/fmtf.cyr` are gone. No text row moved. `src/time.cyr` stays: over the 1,823 golden
+`DateTime::read` rows the stdlib's reader refuses 295 texts chrono reads (Unicode white space, one-digit fields, U+2212
+in an offset) and reads 9 outside chrono's years, and its writer appends to a builder it may grow, where bhava's writers
+never touch the global heap.
 
 **Rust 1.100's Unicode version is 18.0.0.** The spec's MSRV is `rust-version = "1.100"` (`rust-old/Cargo.toml:5`),
 and its release run used rustc 1.100 (plan header, "Rust health, 2026-12-04"; the toolchain file says `stable`, which
@@ -213,8 +223,10 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
    `gen_ucd.py` refuses an extract whose counts (ranges and code points, or rows) are not the recorded ones, as
    jantu's `rustsrc.py` does. Python's `unicodedata` is never read: it is 16.0.0 on this host, and it varies by host.
 2. **`scripts/oracle/gen_ucd.py`** (plan §5 step 5) writes `src/ucd.cyr`. *(As built, M1b part 1: `gen.py` writes it
-   from `gen_ucd.py`'s verified tables, so `gen.py --check` keeps it current with the golden corpus; hex text in
-   string literals in bijli's layout, 25 KB; P9 measures no advisory on any core build.)* Its GENERATED header names the files, the
+   from `gen_ucd.py`'s verified tables, so `gen.py --check` keeps it current with the golden corpus; hex text in string
+   literals in bijli's layout, 25 KB; P9 measures no advisory on any core build.)* *(Since 3.2.0 no file is written:
+   `lib/unicode` has the tables. `gen_ucd.py` still verifies its own, which the text and property rows of the golden
+   corpus are made from, so a stdlib of another Unicode version fails them.)* Its GENERATED header names the files, the
    version and the command, and `--check` in the gates catches a drift. The tables:
 
    | Table | Source file | Read by |
@@ -261,8 +273,9 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
      U+10FFFF, a truncated sequence) it reports −1 and the length of the maximal subpart. A Rust `&str` cannot hold
      such bytes. Whether bhava's text functions refuse them (bijli's ADR 0002 row 38) or read them as
      `String::from_utf8_lossy` does (mastishk's ADR 002 row 16) is decided at M1b, under ADR 009 row 15. bayan
-     1.11.1 accepts invalid UTF-8 in strings, so bhava's JSON readers check it themselves (plan §1.2 row 8,
-     [ADR 011](011-json-byte-compatible-with-2x.md)).
+     1.11.1 accepts invalid UTF-8 in strings, so bhava's JSON readers check it themselves (plan §1.2 row 8, [ADR
+     011](011-json-byte-compatible-with-2x.md)). *(Since 3.2.0 the function asks `lib/unicode`'s decoder, which follows
+     the same rule, and bayan refuses such strings itself.)*
    - **Final_Sigma:** Σ (U+03A3) lowercases to ς (U+03C2) when a Cased code point comes before it and none comes
      after it, skipping Case_Ignorable code points in both directions, over the whole input. Otherwise it becomes σ.
      Exactly (`alloc/src/str.rs:215–228`): in each direction, skip every case-ignorable code point, then ask whether
@@ -277,7 +290,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
    text (Rust's `{}` and serde_json's float text, f32 and f64) is sharira's vendored `src/fmtf.cyr` (selah 1.0.1's,
    through `scripts/vendor_fmtf.py`), shared with JSON (ADR 011, D6). It stands in for
    `2026-11-13-derive-debug-and-shortest-float-digits.md`, which has no plan §10 row yet: ADR 011 gives it one when
-   `json.cyr` lands at M1b.
+   `json.cyr` lands at M1b. *(Since 3.2.0 both are the stdlib's, `fmt_float_fixed` and the shortest printers of
+   `lib/float_text.cyr`, behind the same `_bhv_text_*` names.)*
 5. **Two models, not one.** `scripts/oracle/text_ref.py` models `to_lowercase` (Final_Sigma included),
    `is_alphanumeric`, `split_whitespace`, `trim` and `{:.N}` from the same extracts, independently of
    `gen_ucd.py`'s encoding. `rfc3339_ref.py` models chrono's writer and reader (plan §5 step 5). P4 and P5 check them
@@ -311,7 +325,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
     offsets, signed years, leap seconds, and dates before 1970. An input with an offset is written back with `Z`, as
     2.x writes it.
   - Time is integer arithmetic and text is table lookups, so all three targets give the same bytes.
-  - Text follows Rust 1.100's tables, which the stdlib's 17.0.0 and Python's 16.0.0 cannot match.
+  - Text follows Rust 1.100's tables, which the stdlib's 17.0.0 (18.0.0 since cyrius 6.7.23) and Python's 16.0.0 cannot
+    match.
   - Recorded data can cross-check the models without running Rust: selah's `src/ai_data.cyr` (rustc 1.100.0's
     `is_alphanumeric`, 858 ranges) and the 25 White_Space values in bijli's `src/touchstone_data.cyr` for
     `gen_ucd.py`, and selah's `tests/golden/rfc3339.tsv` (1,169 rows from chrono 0.4.45: 1,140 writes, 29 reads) for
@@ -324,7 +339,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
   - bhava owns `time.cyr` (`UPSTREAM(L2)`), `ucd.cyr` and `text.cyr`'s decoder, lowercase and properties
     (`UPSTREAM(L3)`), and `text.cyr`'s fixed-precision printers `_bhv_text_fixed` / `_bhv64_text_fixed`
     (`UPSTREAM(L4)`), each a stand-in until the pinned stdlib carries it. The vendored shortest printer's ledger row
-    comes with `json.cyr` (ADR 011).
+    comes with `json.cyr` (ADR 011). *(Of these, `time.cyr` is left since 3.2.0, for the reasons under "What 6.7.24
+    offers".)*
   - As i64 arrays the generated tables would be static data and count toward the compiler's advisory (L10). As hex
     string literals, the encoding `lib/unicode` uses (`lib/unicode/_decode.cyr:1–7`), they would not: bijli measured
     that a string literal is not static data and keeps its 916 ranges in one (`bijli/src/touchstone_data.cyr:6–10`;
@@ -333,17 +349,19 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
   - A function that reads the clock has no golden rows. Its structural test fails if the realtime clock steps between
     the two reads; Rust's `Utc::now()` reads the same clock. A clock behind `last_updated` makes decay a no-op
     ([ADR 007](007-non-finite-input-policy.md), rule 4).
-  - Moving past Unicode 18.0.0 is a change in behavior, with its own ADR and regenerated tables.
+  - Moving past Unicode 18.0.0 is a change in behavior, with its own ADR and regenerated tables. *(Since 3.2.0 the
+    tables come with the toolchain, so a pin that carries a later Unicode version brings that change: the golden rows
+    then differ, and the ADR is due before they are regenerated.)*
 - **Neutral**
   - `BhvTime` can hold instants chrono cannot, outside the years −262,143 to 262,142. The reader refuses them as
     chrono does; the writer prints any year. How subtraction behaves near the i64 limits is part of M1b's range-edge
     sweep, and ADR 009 row 16 records the outcome.
-  - `time.cyr`, `ucd.cyr` and `text.cyr` are shared files under [ADR 012](012-two-precision-tiers-f32-first.md)'s
-    shared-files clause, which extends D4's shared names (enum members, error codes, integer constants) as sharira's
-    `SHARED` list does (`sharira/scripts/gen_f64.py:43–44`, `:62`). `gen_f64.py` never transforms them, so `BhvTime`,
-    `bhv_time_now`, `_bhv_utf8_next`, `_bhv_is_ws` and every other name they define keep one form in both tiers,
-    except their one float pair: `_bhv_text_fixed` and `_bhv64_text_fixed`, both written by hand in `text.cyr`, as
-    sharira's `logging.cyr` holds both of its printers.
+  - `time.cyr`, `ucd.cyr` (until 3.2.0) and `text.cyr` are shared files under [ADR
+    012](012-two-precision-tiers-f32-first.md)'s shared-files clause, which extends D4's shared names (enum members,
+    error codes, integer constants) as sharira's `SHARED` list does (`sharira/scripts/gen_f64.py:43–44`, `:62`).
+    `gen_f64.py` never transforms them, so `BhvTime`, `bhv_time_now`, `_bhv_utf8_next`, `_bhv_is_ws` and every other
+    name they define keep one form in both tiers, except their one float pair: `_bhv_text_fixed` and
+    `_bhv64_text_fixed`, both written by hand in `text.cyr`, as sharira's `logging.cyr` holds both of its printers.
   - The clock's two divergences are ADR 009 rows 17 (the five callers without twins; Decision, Time 6) and 18 (a
     system clock before 1970; Time 5).
 
@@ -351,7 +369,7 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
 
 - **`lib/chrono.cyr`'s DateTime.** Rejected: one i64 of nanoseconds overflows about 2262 and cannot hold a leap
   second as chrono does; dates before 1970 are wrong; RFC 3339 is whole seconds with `Z` only. Both issues are open at
-  6.7.18.
+  6.7.18. *(Both are closed at 6.7.24. The one i64 and the leap second still decide it.)*
 - **One i64 of microseconds or milliseconds.** Rejected: it loses the nanoseconds that chrono's text writes and
   reads, and a leap second.
 - **A strict RFC 3339 reader.** Rejected: 2.x reads chrono's relaxed form (`UTC`, `t`, a space separator, an offset
@@ -360,7 +378,8 @@ also has the MSRV `rust-version = "1.100"`. bhava takes jantu's method, not its 
   `str_lower_unicode` and `unicode_to_lower` are a simple 1:1 lowercase, and `unicode_fold` is full case folding, not
   lowercase: ß becomes "ss" and ς becomes σ (`lib/unicode/casefold.cyr:9–14`, and the fold records in
   `_casefold_data.cyr`). There are no derived properties, the version is Unicode 17.0.0, and a lookup takes about
-  0.9 µs (jantu's measurement).
+  0.9 µs (jantu's measurement). *(True at 6.7.18. cyrius 6.7.23 has the full lowercase, the properties and 18.0.0, and
+  3.2.0 uses them.)*
 - **selah's hand-written whitespace set in `time.cyr`** (`_sl_ws_len`). Rejected: it is a second, hand-written copy
   of the White_Space data, beside the table D10 generates from the UCD files.
 - **shabdakosh's text primitives** (`shabdakosh/src/error.cyr`). They follow Rust's lowercase, U+0130 and Final_Sigma

@@ -27,14 +27,14 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.1.3"
+tag = "3.2.0"
 modules = ["dist/bhava.cyr"]
 ```
 
 For the f64 tier, take `dist/bhava-f64.cyr` instead (names `bhv64_*`, `Bhv64*`); a program that needs both takes
 `dist/bhava-dual.cyr`. Never take two of these together.
 
-The toolchain is Cyrius 6.7.18. The core bundle needs nothing outside the stdlib, and dead-code elimination drops
+The toolchain is Cyrius 6.7.24. The core bundle needs nothing outside the stdlib, and dead-code elimination drops
 whatever you never call.
 
 ## Bundles
@@ -45,14 +45,14 @@ is a bundle of its own, listed after the core and after the sibling library it b
 | Bundle | 2.1.0 feature | Adds | Needs |
 |--------|---------------|------|-------|
 | `dist/bhava.cyr` | the defaults, `presets`, `ai` | everything below this table's other rows | — |
-| `dist/bhava-store.cyr` | `sqlite` | `BhvPatraStore`, the agent store, and the 2.x `.db` import | patra 1.16.6 |
-| `dist/bhava-instinct.cyr` | `instinct` | creature behavior bridge (15 functions) | jantu 2.1.0 |
-| `dist/bhava-psychology.cyr` | `psychology` | psychology math bridge (14 functions) | bodh 2.0.2 |
-| `dist/bhava-sociology.cyr` | `sociology` | sociology math bridge (12 functions) | sangha 2.0.2 |
-| `dist/bhava-physiology.cyr` | `physiology` | body and biomechanics bridge (11 functions) | sharira 2.1.2 |
-| `dist/bhava-microbiology.cyr` | `microbiology` | microbial and immune bridge (10 functions) | jivanu 2.0.3 |
-| `dist/bhava-atomic_time.cyr` | `atomic_time` | simulation clock and time context bridge | tanmatra 2.1.0 |
-| `dist/bhava-neuroscience.cyr` | `neuroscience` | brain chemistry → mood, stress, energy | mastishk 2.0.2 |
+| `dist/bhava-store.cyr` | `sqlite` | `BhvPatraStore`, the agent store, and the 2.x `.db` import | patra 1.17.3 |
+| `dist/bhava-instinct.cyr` | `instinct` | creature behavior bridge (15 functions) | jantu 2.2.0 |
+| `dist/bhava-psychology.cyr` | `psychology` | psychology math bridge (14 functions) | bodh 2.1.0 |
+| `dist/bhava-sociology.cyr` | `sociology` | sociology math bridge (12 functions) | sangha 2.0.3 |
+| `dist/bhava-physiology.cyr` | `physiology` | body and biomechanics bridge (11 functions) | sharira 2.2.0 |
+| `dist/bhava-microbiology.cyr` | `microbiology` | microbial and immune bridge (10 functions) | jivanu 2.1.0 |
+| `dist/bhava-atomic_time.cyr` | `atomic_time` | simulation clock and time context bridge | tanmatra 2.2.0 |
+| `dist/bhava-neuroscience.cyr` | `neuroscience` | brain chemistry → mood, stress, energy | mastishk 2.1.0 |
 | `dist/bhava-full.cyr` | `full` | all of it, in order | all of the above |
 
 Each bundle has an f64 twin, the same list with every module's f64 twin: `dist/bhava-f64.cyr` (the core),
@@ -190,7 +190,7 @@ library itself, both tiers, by probe P6 ([precision guide](docs/guides/precision
 │   physiology → sharira   microbiology → jivanu  atomic_time → tanmatra      │
 │   neuroscience → mastishk                       store → patra               │
 ├─────────────────────────────────────────────────────────────────────────────┤
-│ Cyrius stdlib 6.7.18: bayan (JSON), sakshi + log, freelist, chrono, …       │
+│ Cyrius stdlib 6.7.24: ganita, bayan (JSON), sakshi + log, freelist, …       │
 └─────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -198,7 +198,7 @@ library itself, both tiers, by probe P6 ([precision guide](docs/guides/precision
 
 - **SecureYeoman** — agent personalities (T.Ron, Friday, etc.); on 2.x until its own port
 - **joshua** — NPC emotional states and personality-driven behavior
-- **agnosai** — crew member personality differentiation and mood-driven temperature
+- **agnosai** — crew members' personalities: their score for a task, their prompt and their model temperature
 - **hoosh** — response sentiment analysis
 
 ## Documentation

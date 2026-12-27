@@ -10,10 +10,9 @@ port is done; this page describes the Cyrius library.
 dist/bhava.cyr — the core bundle ([lib])
 ├── foundation (shared by both tiers, precision-free or hand-written in pairs)
 │   ├── constants      — generated float constants (bit patterns) and their f64 twins
-│   ├── crmath, crf32  — correctly rounded transcendentals at binary64 (vendored) and binary32
+│   ├── crf32          — correctly rounded transcendentals at binary64 and binary32, over ganita's
 │   ├── mathx          — Rust's float semantics: min, max, clamp, clamp_or, casts, rem_euclid, narrow and widen
-│   ├── fmtf           — shortest round-trip float text (serde_json's), vendored
-│   ├── ucd, text      — generated Unicode tables; lowercasing, UTF-8, string builders
+│   ├── text           — lowercasing and character classes over lib/unicode, UTF-8, string builders
 │   ├── time           — BhvTime {secs, nanos}, chrono 0.4.45's RFC 3339 text
 │   ├── error          — BHV_ERR_* codes, BhvError and its Display text
 │   ├── logging        — sakshi spans and events under -D BHV_TRACING
@@ -57,7 +56,7 @@ dist/bhava.cyr — the core bundle ([lib])
 └── layout        — generated field-address helpers (_bhv_<type>_<field>_at)
 
 dist/bhava-<feature>.cyr — one bundle per optional part, after the core and its sibling's bundle
-├── store         — BhvPatraStore on patra 1.16.6, and the 2.x export import
+├── store         — BhvPatraStore on patra 1.17.3, and the 2.x export import
 ├── instinct      — compat: jantu creature behavior (15 functions)
 ├── psychology    — bodh: affect, memory, cognition, psychometrics (14)
 ├── sociology     — sangha: contagion, networks, influence, coalitions (12)
@@ -88,7 +87,7 @@ generated is regenerated, never edited: constants, data tables, the field-addres
 | Section | Bundle | Needs |
 |---|---|---|
 | `[lib]` | `dist/bhava.cyr` | the stdlib leaves in `dist/bhava.deps` |
-| `[lib.store]` | `dist/bhava-store.cyr` | patra 1.16.6 |
+| `[lib.store]` | `dist/bhava-store.cyr` | patra 1.17.3 |
 | `[lib.instinct]` … `[lib.neuroscience]` | `dist/bhava-<feature>.cyr` | the sibling of that feature |
 | `[lib.full]` | `dist/bhava-full.cyr` | all of them |
 
@@ -274,15 +273,15 @@ The correctness record lives beside the library, never inside it:
 
 | Library | Version | Purpose |
 |---|---|---|
-| Cyrius stdlib | 6.7.18 | bayan (JSON), sakshi + log (tracing), freelist and atomic (owned data), chrono (the clock), result, string, fmt, io |
-| patra | 1.16.6 | the store (bundle `store`) |
-| jantu | 2.1.0 | creature behavior (bundle `instinct`; its f64 tier for `instinct64`) |
-| bodh | 2.0.2 | psychology math (bundle `psychology`) |
-| sangha | 2.0.2 | sociology math (bundle `sociology`) |
-| sharira | 2.1.2 | body and biomechanics (bundle `physiology`; its f64 tier for `physiology64`) |
-| jivanu | 2.0.3 | microbiology (bundle `microbiology`) |
-| tanmatra | 2.1.0 | atomic time and simulation clocks (bundle `atomic_time`) |
-| mastishk | 2.0.2 | neurotransmitter dynamics (bundle `neuroscience`) |
+| Cyrius stdlib | 6.7.24 | ganita (correctly rounded math), bayan (JSON), unicode, float_text (float text), sort, sakshi + log (tracing), freelist and atomic (owned data), chrono (the clock), result, string, fmt, io |
+| patra | 1.17.3 | the store (bundle `store`) |
+| jantu | 2.2.0 | creature behavior (bundle `instinct`; its f64 tier for `instinct64`) |
+| bodh | 2.1.0 | psychology math (bundle `psychology`) |
+| sangha | 2.0.3 | sociology math (bundle `sociology`) |
+| sharira | 2.2.0 | body and biomechanics (bundle `physiology`; its f64 tier for `physiology64`) |
+| jivanu | 2.1.0 | microbiology (bundle `microbiology`) |
+| tanmatra | 2.2.0 | atomic time and simulation clocks (bundle `atomic_time`) |
+| mastishk | 2.1.0 | neurotransmitter dynamics (bundle `neuroscience`) |
 
 The tooling needs Python's standard library and MPFR (through ctypes); no Rust runs anywhere.
 
@@ -290,5 +289,5 @@ The tooling needs Python's standard library and MPFR (through ctypes); no Rust r
 
 - **SecureYeoman** — agent personalities (T.Ron, Friday, etc.); on 2.x until its own port
 - **joshua** — NPC emotional states and personality-driven behavior
-- **agnosai** — crew member personality differentiation and mood-driven temperature
+- **agnosai** — crew members' personalities: their score for a task, their prompt and their model temperature
 - **hoosh** — response sentiment analysis

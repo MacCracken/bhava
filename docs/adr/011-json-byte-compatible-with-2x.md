@@ -64,7 +64,7 @@ three hand-written readers and `ManifestedProfile`'s gated fields, and planned a
 fields; six `DateTime` fields in five structs), and nothing is filed to bayan, which 1.11.2 already resolves (plan §10,
 L7; Decision 5).
 
-**What Cyrius 6.7.18 offers:**
+**What Cyrius 6.7.18 offered** (*what 6.7.24, the pin since 3.2.0, changes is at the end of Decision 5*)**:**
 - `#derive(Serialize)` / `#derive(Deserialize)`, which cannot express these shapes (see Alternatives).
 - **bayan 1.11.1**, the pin (`~/.cyrius/versions/6.7.18/lib/bayan.cyr`):
   - a value tree (`bayan_json_v_parse_buf_a`) that holds every shape above (plan §1.2 row 8);
@@ -80,11 +80,11 @@ L7; Decision 5).
 
 ## Decision
 
-**bhava's JSON is hand-written codecs on bayan 1.11.1, plus the vendored shortest-digit printer `fmtf.cyr`. The f32
-tier is byte-compatible with 2.x documents in both directions:** a document 2.x writes from values that 2.1.0's own
-readers keep, 3.0 reads to the same values and writes back to the same bytes, and what 3.0 writes from finite values
-that 2.x can hold is the text 2.x would write, so 2.x reads it as it reads its own. The f64 tier reads 2.x documents
-and writes f64 text.
+**bhava's JSON is hand-written codecs on bayan's value tree and the stdlib's shortest-digit printer (up to 3.1.3 the
+vendored `fmtf.cyr`). The f32 tier is byte-compatible with 2.x documents in both directions:** a document 2.x writes
+from values that 2.1.0's own readers keep, 3.0 reads to the same values and writes back to the same bytes, and what 3.0
+writes from finite values that 2.x can hold is the text 2.x would write, so 2.x reads it as it reads its own. The f64
+tier reads 2.x documents and writes f64 text.
 - A value that 2.1.0's readers change on the way in (a `MoodVector` dimension of 2.0, a capacity of 0; Decision 4) is
   read as 2.1.0 reads it, and written back changed, as 2.x itself writes it back.
 - secureyeoman's rewritten rows read back to the f32 values its bridge widened (−0 excepted, which JavaScript wrote as
@@ -98,11 +98,12 @@ and writes f64 text.
    - **The functions.** `bhv_<type>_to_json(sb, p)` writes. `bhv_<type>_from_json(text, n, out)` reads the n bytes at
      text and returns a `Result`: `Ok(0)`, `Err(BHV_ERR_DESERIALIZE)` for a document serde refuses, or
      `Err(BHV_ERR_OUT_OF_MEMORY)` when its tree cannot be had, with `*out` untouched on an `Err`. Inside, the text is
-     checked and rewritten (Decision 5), parsed once, and read by node readers `_bhv_jr_<type>(doc, v, out)`, which
-     the enclosing types' readers call. This is sharira's form (`shar_axis_limit_from_json(text, n, out)`,
+     checked and rewritten (Decision 5), parsed once, and read by node readers `_bhv_jr_<type>(doc, v, out)`, which the
+     enclosing types' readers call. This is sharira's form (`shar_axis_limit_from_json(text, n, out)`,
      `sharira/src/joint.cyr:260`; `_shar_jr_num(doc, v, out)`, `src/json.cyr:1282`). Plan §8's first text,
      `bhv_<type>_from_json(node, out)`, could not do it: the UTF-8 check and the pre-pass need the text, and the f32
-     midpoint step needs a number's source text. §8 has this form since 2026-12-07.
+     midpoint step needs a number's source text. §8 has this form since 2026-12-07. *(Since 3.2.0 the text is parsed as
+     it is, with no rewriting first: the end of Decision 5.)*
    - A writer for each of the 121 public serde types, and a reader for 120 of them. `ArchetypeTemplate` keeps its
      writer and has no reader. Its fields are `&'static str`, and it becomes generated static data (D15, plan §4.3
      row 8).
@@ -119,8 +120,10 @@ and writes f64 text.
 
 2. **Writers produce serde_json 1.0.154's compact text, byte for byte.**
    - **f32:** the shortest digits that round-trip the binary32, in serde_json's layout (`0.1`, `1.0`, `1e-7`). This is
-     `fmtf.cyr`'s serde_json form. sharira vendors that file from selah 1.0.1 (`sharira/scripts/vendor_fmtf.py`), and
-     it models serde_json 1.0.154's zmij text, the version `rust-old/Cargo.lock` pins.
+     `fmtf.cyr`'s serde_json form. sharira vendors that file from selah 1.0.1 (`sharira/scripts/vendor_fmtf.py`), and it
+     models serde_json 1.0.154's zmij text, the version `rust-old/Cargo.lock` pins. *(Since 3.2.0 it is the stdlib's:
+     `fmt_f32_serde_buf` and `fmt_float_serde_buf` of `lib/float_text.cyr`, cyrius 6.7.23 and later, which print the
+     same bytes.)*
    - **f64 fields:** the shortest f64 text, in both tiers, as 2.1.0 writes it. These are the f64 islands serde writes:
      `EmotionalState.decay_half_life_secs`; actr's `ActivationEntry`, `HebbianLink` and `ActivationStore` fields
      (`actr.rs:27–31`, `:76`, `:90–92`); `ExponentialDecay.half_life` and `LogisticCurve` (`curves.rs:45`,
@@ -257,9 +260,10 @@ and writes f64 text.
      `add_active_cause`, not for a document read or a direct write to the public field (`mood/types.rs:278`), and
      plan §6.2 states its invariant that way (corrected 2026-12-07).
 
-5. **bayan 1.11.1 at the pin.** Where the pin differs from serde_json, `json.cyr` corrects the difference before or
-   after bayan, as sharira's does (its pre-pass `_shar_json_lift`, `src/json.cyr:429`, and its number reader
-   `_shar_jr_num`). Where it cannot, the document is refused and ADR 009 records the row.
+5. **bayan 1.11.1 at the pin** (*up to 3.1.3; this decision's last point says what 3.2.0 changed*)**.** Where the pin
+   differs from serde_json, `json.cyr` corrects the difference before or after bayan, as sharira's does (its pre-pass
+   `_shar_json_lift`, `src/json.cyr:429`, and its number reader `_shar_jr_num`). Where it cannot, the document is
+   refused and ADR 009 records the row.
 
    | bayan 1.11.1 | serde_json 1.0.154 (2.1.0's reader) | bhava at the pin | Upstream |
    |---|---|---|---|
@@ -293,11 +297,28 @@ and writes f64 text.
      - I/2026-11-13-derive-debug-and-shortest-float-digits, the printer's own `UPSTREAM`.
 
      All three are open at 6.7.18, and none has a §10 row yet. Each gets one when `json.cyr` lands at M1b.
+   - **At 6.7.24 and bayan 1.11.7** (3.2.0, 2026-12-26). The pin moved, and `json.cyr` asks bayan for what serde does
+     (`JSON_OPT_KEEP_DUPLICATES`, `JSON_OPT_KEEP_OUT_OF_RANGE`, a depth cap) and judges the rest in the readers. The
+     pre-pass, the whole-document UTF-8 check, the midpoint step and `fmtf.cyr` are gone; the stdlib's `f32_parse_n`,
+     `f64_parse` and `lib/float_text.cyr` do their work. No golden value of a writer or of a number moved. What changed
+     is what a document may hold, always towards serde_json:
+     - a repeated key is read when it sits in or at a member the type does not have. A repeated known field still
+       refuses;
+     - a repeated `TraitKind` in a personality keeps its last value;
+     - a document may nest 512 levels instead of 128.
+
+     A number past binary64's range is treated as before, now through bayan's option: skipped in a member the type does
+     not have, refused in a field.
+
+     Two refusals are left where serde_json reads the document, both inside a member the type does not have: a lone
+     surrogate escape, and nesting past 512 levels. The cap is bhava's: bayan takes up to 4,096, but its parser
+     recurses, and a level takes up to about 1 KiB of the caller's stack. Probe P4 pins each row at the new pin, and
+     `json.tsv`, `traits.tsv` and `mood.tsv` have rows for each change.
 
 6. **The f64 tier (3.1.0)** reads any number text as the nearest binary64. It reads 2.x documents and the f32 tier's
    documents this way, so a 2.x `0.1` loads as the binary64 0.1, not as the f32 0.1 widened. ADR 012 Decision 2
    states this rule, and ADR 009 row 28 records it; sharira made the same choice (its ADR 002 row 13).
-   - Its writer is `fmtf.cyr`'s f64 serde_json form, with the same shapes and names as the f32 tier.
+   - Its writer is the f64 serde_json form of the same printer, with the same shapes and names as the f32 tier.
    - A value whose shortest f64 text is longer than 2.x's text for its binary32 rounding prints with more digits than
      2.x would write. A computed value usually does; a value read from a 2.x document writes back its own text (the
      binary64 0.1 writes `0.1`). 2.x reads the longer text through its own parse, serde_json's f64 narrowed `as f32`
@@ -377,13 +398,17 @@ approximate parse's), the `i32` reader, and every codec over documents that prob
   - As in 2.1.0 (ADR 007), no document loads a NaN, an out-of-range mood, memory intensity, `Normalized01` or
     `Balanced11`, a capacity of 0, or more entries than a capacity-bounded store holds (`MoodHistory`,
     `EmotionalMemoryBank`, `PreferenceStore`, `ActivationStore`, `BeliefSystem`).
-  - Every difference between the pin and serde_json sits in one file, behind named stand-ins. Most go when the pin
-    moves to bayan 1.11.2 or later, and these golden rows check the change.
+  - Every difference between the pin and serde_json sits in one file, behind named stand-ins. Most go when the pin moves
+    to bayan 1.11.2 or later, and these golden rows check the change. *(They went at 3.2.0, on 1.11.7: the end of
+    Decision 5.)*
 - **Negative**
   - bhava owns 121 writers, 120 readers and their helpers, where Rust derived them.
   - **Documents refused at the pin that 2.x reads**, none of which serde_json writes:
     - a repeated `TraitKind` key, a repeated unknown member, or a repeated key inside one (ADR 009 row 19);
     - nesting past 128 levels, or a lone surrogate escape, inside an unknown member (ADR 009 row 20).
+
+    *(Since 3.2.0, 2026-12-26, a repeated `TraitKind` keeps its last value, a repeated key of or inside an unknown
+    member is skipped, and a document may nest 512 levels. Nesting past that and the lone surrogate are still refused.)*
 
     Whatever the pin, two more are refused that 2.x reads: ill-formed UTF-8 inside an unknown member, which 2.x reads
     through `from_slice` or `from_reader`, though not through its store's `from_str` (ADR 009 row 15); and a number
@@ -399,7 +424,8 @@ approximate parse's), the `i32` reader, and every codec over documents that prob
     `archetype` lacks its gated fields, and serde's derive refuses a missing field. 2.1.0 with its default features
     refuses it too. ADR 009 row 9 (Cargo features) records it.
   - **Reading costs more than in Rust.** selah measured bayan 1.11.1 at about 14–25 ns per byte (Decision 5), and bayan
-    1.11.2 narrows the gap without closing it. The UTF-8 check and the pre-pass are two more passes over the document.
+    1.11.2 narrows the gap without closing it. The UTF-8 check and the pre-pass were two more passes over the document,
+    until 3.2.0 dropped them.
     P7 times bayan's tree parse of a 355-byte form-1 EmotionalState text (P7-06.02, `docs/development/port-parity.md`
     §14.14; *added 2026-12-09*); M11's bench twins give bhava's numbers.
 - **Neutral**
@@ -413,7 +439,8 @@ approximate parse's), the `i32` reader, and every codec over documents that prob
   - When the pin moves, `JSON_OPT_KEEP_DUPLICATES` can retire ADR 009 row 19, and 1.11.2's own strings and numbers can
     retire most of the pre-pass. Row 20 keeps the lone surrogate and nesting past 4,096. 1.11.2 also refuses any number
     past binary64's range anywhere in the document (`1e400`, `-1e400`, a 401-digit integer), which serde_json skips
-    inside an unknown member, so that move adds a row.
+    inside an unknown member, so that move adds a row. *(It moved at 3.2.0, and no row was needed: later bayan releases
+    keep such a number on request. The end of Decision 5 has the result.)*
   - If Cyrius's derive gains these shapes and a validation hook, the codecs could move to it, with these golden rows
     as the check.
 
@@ -437,7 +464,7 @@ approximate parse's), the `i32` reader, and every codec over documents that prob
   2026-11-11-no-serde-compatible-shortest-f64-printer, resolved in 1.11.2). Probe P4 measured it at the pin: 7 of 19
   texts differ from serde_json's (P4-07; `9.999999999999999e+22` for 1e23, `100000000000000000000.0` for 1e20).
 - **bayan 1.11.2**, which resolves most of Decision 5's table upstream. Rejected by the maintainer (ADR 008): bhava
-  builds against what 6.7.18 vendors.
+  builds against what 6.7.18 vendors. *(3.2.0 builds against 1.11.7, which 6.7.24 vendors.)*
 - **A bhava-owned JSON parser with serde's duplicate rules.** Rejected for three reasons:
   - bayan is the family's JSON library ("Own the stack", `CLAUDE.md`);
   - its duplicate-key gap is already resolved upstream;

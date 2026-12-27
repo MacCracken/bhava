@@ -92,7 +92,7 @@ fn _bhv_preset_make(out: *BhvPersonalityPreset, k): i64 {
         bhv_personality_preset_drop(&r);
         return e;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvPersonalityPreset));
+    memcpy(out, &r, sizeof(BhvPersonalityPreset));
     return BHV_ERR_NONE;
 }
 
@@ -116,6 +116,6 @@ fn bhv_personality_preset_clone(out: *BhvPersonalityPreset, src: *BhvPersonality
         bhv_personality_profile_drop(pr);
         return e;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvPersonalityPreset));
+    memcpy(out, &r, sizeof(BhvPersonalityPreset));
     return BHV_ERR_NONE;
 }

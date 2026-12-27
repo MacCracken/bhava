@@ -54,7 +54,7 @@ crates.io 2.x (D19).
 **What Cyrius 6.7.18's f32 can and cannot do** (plan §1.2: sharira's and jantu's probes on 6.7.18; bhava's P0
 re-checks them at M0 part 3):
 - **f32 is a first-class scalar:** locals, parameters, globals and packed struct fields, with binary32 arithmetic.
-- **No f32 returns or constants:** `fn f(): f32` and `const K: f32` are refused
+- **No f32 returns or constants:** `fn f(): f32` and `const K: f32` were refused until cyrius 6.7.23
   (I/2026-11-15-f32-returns-consts-and-f16). An f32 result comes back as its bits in an `i64`, and an f32 constant is
   a typed global.
 - **Silent conversions:** an f64 literal on the right of an f32 operand is read as its low 32 bits, and the compiler
@@ -63,6 +63,11 @@ re-checks them at M0 part 3):
 - **No generics over the precision:** generics refuse `f32` as a type argument
   (I/2026-12-02-generics-refuse-f32-type-argument, ledger L11), so one generic source cannot serve both precisions.
   The issue is open at 6.7.18.
+
+*At 6.7.24, the pin since 3.2.0 (2026-12-26), all three have changed.* A function may return `: f32` and a constant may
+be one (6.7.23), generics take `f32` (6.7.21), and a bare decimal beside an f32 is an f32, rounded once (6.7.23). An f32
+beside an integer or an f64, and `%` on a float, warn (6.7.23). The conventions of Decision 4 stay, because they are the
+public API and the generated tier's source; Alternatives says why the transform stays.
 
 **Where f32 may cost accuracy** (plan §3). State that 2.1.0 keeps in f32 takes a binary32 rounding at every step of a
 session:
@@ -99,7 +104,8 @@ and integer constants are shared by both, and so is every file that holds no sin
      of sharira 2.1.1's `vendor_crmath.py` (ADR 010 Decision 2). `crf32.cyr`, sharira 2.1.1's narrowing layer, narrows
      `exp`, `ln` and `pow` to binary32; `sin` and `cos`, which 2.1.0 calls only in f64, stay binary64 (ADR 010 Decision
      3). The pinned ganita 1.2.15 has no correctly rounded tier; ganita 1.3.0's opt-in tier is the release that would
-     retire the vendored set once the pin moves (L1).
+     retire the vendored set once the pin moves (L1). *(It did at 3.2.0: `crf32.cyr` calls ganita 1.5.1's correctly
+     rounded functions, and the vendored files are gone.)*
    - Its JSON is byte-compatible with 2.x documents both ways, for every value its reader keeps (D6; ADR 011,
      Decision 4). A number reads as the nearest binary32 of its text (binary64 for an f64-island field), which differs
      from 2.1.0 only on texts serde_json 1.0.154's default parse misreads (ADR 009 row 31). For an f32 field every text
@@ -156,17 +162,17 @@ and integer constants are shared by both, and so is every file that holds no sin
 
    | Construct | f32 tier (hand-written) | f64 tier (generated) | Why |
    |---|---|---|---|
-   | a float result | its bits in an `i64`: `fn …(…): i64 {  # f32`; the caller binds `var r: f32 = …` | `fn …(…): f64 {` | `: f32` returns are refused (I/2026-11-15-f32-returns-consts-and-f16) |
-   | a float literal | `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern | `<decimal>` | an f64 literal on the right of an f32 is read as its low 32 bits |
-   | a float constant | a typed global `var BHV_<NAME>: f32` in `src/constants.cyr` or a generated `<module>_data.cyr` | `BHV64_<NAME>`, f64 | `const K: f32` is refused |
+   | a float result | its bits in an `i64`: `fn …(…): i64 {  # f32`; the caller binds `var r: f32 = …` | `fn …(…): f64 {` | `: f32` returns were refused until 6.7.23 (I/2026-11-15-f32-returns-consts-and-f16); the bits in an `i64` are the public API |
+   | a float literal | `f32_from(<decimal>)`, a typed `f32` local or global, or a generated bit pattern | `<decimal>` | an f64 literal on the right of an f32 was read as its low 32 bits until 6.7.23, and is an f32 since |
+   | a float constant | a typed global `var BHV_<NAME>: f32` in `src/constants.cyr` or a generated `<module>_data.cyr` | `BHV64_<NAME>`, f64 | `const K: f32` was refused until 6.7.23 |
    | a transcendental | the correctly rounded binary32 wrapper (`crf32.cyr`) | its binary64 twin | ADR 010 |
    | a name | `bhv_`, `Bhv`, `_bhv_`, float `BHV_` | `bhv64_`, `Bhv64`, `_bhv64_`, `BHV64_` | one global namespace; the last definition wins (D4) |
-   | a crossing to f64 code | only through the math shims `_bhv_widen` / `_bhv_narrow`: Rust's `as f64` and `f64::from` are an exact widen, `as f32` a round-to-nearest narrow | the identities `_bhv64_widen` / `_bhv64_narrow` | an f32 copied into an f64 keeps its bits silently |
+   | a crossing to f64 code | only through the math shims `_bhv_widen` / `_bhv_narrow`: Rust's `as f64` and `f64::from` are an exact widen, `as f32` a round-to-nearest narrow | the identities `_bhv64_widen` / `_bhv64_narrow` | an f32 copied into an f64 kept its bits silently until 6.7.23, and is widened exactly since |
 
    A float literal, as `gen_f64.py` holds it (clarified 2026-12-07, M0 part 2b): a bare decimal may initialize, be
-   assigned to or be passed for a typed f32, which the compiler rounds through binary64 as `f32_from` does; right of
-   an operator, or returned by an `# f32` fn, it is `f32_from(<decimal>)`; a bit pattern is generated
-   (`src/constants.cyr`), never a hex literal in a tier module or its suite.
+   assigned to or be passed for a typed f32, which the compiler rounds once (since cyrius 6.7.23; through binary64
+   before, as `f32_from` still does); right of an operator, or returned by an `# f32` fn, it is `f32_from(<decimal>)`; a
+   bit pattern is generated (`src/constants.cyr`), never a hex literal in a tier module or its suite.
 
    The transform tells a float constant from a shared integer `BHV_*` name by its declaration: a `var BHV_<NAME>: f32`
    in `src/constants.cyr` or a generated `_data.cyr` file is renamed, and every other `BHV_*` name is kept, as
@@ -180,46 +186,48 @@ and integer constants are shared by both, and so is every file that holds no sin
      written by hand or by its own generator (`vendor_crmath.py` writes `crmath.cyr` and `crmath_data.cyr`, `gen.py`
      writes `constants.cyr`). They are `crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr`, `constants.cyr` and
      `main.cyr` today, and `time.cyr`, `ucd.cyr`, `text.cyr`, `fmtf.cyr`, `error.cyr`, `logging.cyr`, `json.cyr` and
-     `owned.cyr` as they land (plan §4.1, M1a and M1b). This extends D4's shared list from names to files, as sharira's
+     `owned.cyr` as they land (plan §4.1, M1a and M1b; *3.2.0 dropped `crmath_data.cyr`, `crmath.cyr`, `ucd.cyr` and
+     `fmtf.cyr`, whose work the stdlib does*). This extends D4's shared list from names to files, as sharira's
      `SHARED` list does (`sharira/scripts/gen_f64.py:62`).
    - *(Added 2026-12-08, M0 part 3b bite 2.)* `gen_f64.py` never transforms a shared file, but every mode but `--file`
      holds the hand-written ones to its type-aware check and its closure rule, since the compiler types their code as it
      types a tier module's. The hand-written ones are every shared file except those a script generates or vendors:
-     `constants.cyr`, `crmath_data.cyr`, `crmath.cyr` and, from M1b, `fmtf.cyr` and `ucd.cyr` (`GENERATED_SHARED`),
-     and every `_data.cyr`. Three forms are accepted there, the math helpers' own: a value bound untyped in a fn (a
-     module-level global given a float untyped is refused), a float's address into `load*` / `store*`, and a bit idiom
-     into a float slot or returned as f32 bits. A bit idiom is a hex literal given whole; f32_from's result or a load of
-     a float's address (`&x` of an f32 or f64, or an address led by a float pointer or array); a word fn's call; a chain
-     whose last top-level operator is a bit operator or a shift and that holds one of these calls or a bit local; or a
-     bit local or bit parameter. A hex literal inside a chain is none, as a mask or spliced in by `|` or `^`. The check
-     finds these per file, to a fixpoint: a bit local is an untyped local every binding of which is a bit idiom, each
-     judged once in source order; a bit parameter is an untyped parameter that every call of its fn in the file gives
-     one, when no other file the check reads names the fn and no pointer to it is taken; a word fn returns only bit
-     idioms, or at least one that is no lone hex literal. A declared integer, an untyped parameter that is no bit
-     parameter, a decimal literal, any other fn's result, a load of any other address, a chain on no float's bits, a bit
-     local later given an integer or whose address is taken, an f32 passed to store64 and an f64 passed to store32 are
-     refused there; port-parity.md §14.10 lists the integers that still read as bit idioms.
+     `constants.cyr`, `crmath_data.cyr`, `crmath.cyr` and, from M1b, `fmtf.cyr` and `ucd.cyr` (`GENERATED_SHARED`;
+     *`constants.cyr` alone since 3.2.0*), and every `_data.cyr`. Three forms are accepted there, the math helpers' own:
+     a value bound untyped in a fn (a module-level global given a float untyped is refused), a float's address into
+     `load*` / `store*`, and a bit idiom into a float slot or returned as f32 bits. A bit idiom is a hex literal given
+     whole; f32_from's result or a load of a float's address (`&x` of an f32 or f64, or an address led by a float
+     pointer or array); a word fn's call; a chain whose last top-level operator is a bit operator or a shift and that
+     holds one of these calls or a bit local; or a bit local or bit parameter. A hex literal inside a chain is none, as
+     a mask or spliced in by `|` or `^`. The check finds these per file, to a fixpoint: a bit local is an untyped local
+     every binding of which is a bit idiom, each judged once in source order; a bit parameter is an untyped parameter
+     that every call of its fn in the file gives one, when no other file the check reads names the fn and no pointer to
+     it is taken; a word fn returns only bit idioms, or at least one that is no lone hex literal. A declared integer, an
+     untyped parameter that is no bit parameter, a decimal literal, any other fn's result, a load of any other address,
+     a chain on no float's bits, a bit local later given an integer or whose address is taken, an f32 passed to store64
+     and an f64 passed to store32 are refused there; port-parity.md §14.10 lists the integers that still read as bit
+     idioms.
    - A shared file's precision-free types and functions keep one name in both tiers (`BhvTime`, `bhv_time_now`,
      `_bhv_utf8_next`; ADR 014). Its f64-tier names are written by hand, not generated: `crf32.cyr`'s `_bhv64_cr_*`
      (ADR 010 Decision 2), `mathx.cyr`'s `_bhv64_*` helpers and `text.cyr`'s `_bhv64_text_fixed` (ADR 014).
    - `crmath.cyr`'s vendored `_bhv_km_*` internals are shared. A module reaches them only through `crf32.cyr`, and the
      transform refuses a `_bhv_km_` name in a module, as sharira's refuses `_shar_km_` (`sharira/scripts/gen_f64.py`,
-     `FORBIDDEN`).
+     `FORBIDDEN`). *(Gone at 3.2.0 with the file.)*
    - Generated data (`src/<module>_data.cyr`) is not transformed either, as in sharira (its `gen_f64.py` docstring):
      its generator writes what both tiers read, as `gen.py` writes `constants.cyr`'s `BHV_` / `BHV64_` pairs.
    - **A module's precision-free part is `src/<module>_shared.cyr`**, a shared file beside its `_data.cyr`: its
      enums, their codecs and names, and its integer constants, as jantu and sharira keep them (added 2026-12-07, M0
      part 2b). A tier module declares no `const`, `enum` or `#define`, and `gen_f64.py` refuses one: its twin would
-     declare the `const` again, which cyrius 6.7.18 refuses (`const … is declared twice`), and enum members are
+     declare the `const` again, which cyrius refuses (`const … is declared twice`), and enum members are
      defined once (D4).
    - **Every tier module, its `_shared.cyr` and its `_data.cyr` is listed in some `[lib…]` bundle** of `cyrius.cyml`
      (added 2026-12-07, M0 part 2b). `gen_f64.py --check` refuses one that no bundle lists, and `--build` compiles
      `[lib]`'s tier modules; one that only a bridge bundle takes is listed and not compiled until M10.
    - **A shared name that holds or takes f32 comes with its `_bhv64_` twin** (added 2026-12-07, M0 part 2b). The
      transform keeps a shared name that has no twin as it is, so in the f64 tier it would still hold or take f32;
-     `gen_f64.py` refuses such a name in tier code (a global, a struct with an f32 field, a fn whose parameter or
-     return is f32). M1b's `fmtf.cyr`, `json.cyr` and `text.cyr` give each f32 printer or reader a module calls as a
-     `_bhv_` / `_bhv64_` pair, as ADR 014's `_bhv_text_fixed` / `_bhv64_text_fixed` already does.
+     `gen_f64.py` refuses such a name in tier code (a global, a struct with an f32 field, a fn whose parameter or return
+     is f32). M1b's `fmtf.cyr` (gone at 3.2.0), `json.cyr` and `text.cyr` give each f32 printer or reader a module calls
+     as a `_bhv_` / `_bhv64_` pair, as ADR 014's `_bhv_text_fixed` / `_bhv64_text_fixed` already does.
 6. **The f64 islands stay f64 in both tiers.**
    - An island is written in f64 from the start. For its primitives and constants it calls the f64 tier's own names
      (`BHV64_*` among them), which the transform never renames (`CLAUDE.md`), so it computes the same binary64 values
@@ -338,15 +346,18 @@ and integer constants are shared by both, and so is every file that holds no sin
     but for their bit idioms, in the hand-written shared files, and the gates' warning-free builds (plan §7) catch the
     misread f64 literal the compiler warns about. Most mixed-precision forms compile with no warning at all (of 18
     measured at M0 part 2b, only 3 warn; `docs/development/port-parity.md` §9), so `gen_f64.py`'s type-aware check,
-    which types each expression as 6.7.18 does, is what catches them (added 2026-12-07; the shared files' check added
-    2026-12-08, M0 part 3b bite 2).
+    which types each expression as the compiler does, is what catches them (added 2026-12-07; the shared files' check
+    added 2026-12-08, M0 part 3b bite 2). *(At 6.7.24, since 3.2.0, 53 of the forms probe P0 holds warn that were silent
+    at 6.7.18, every comparison of an f32 with an integer or an f64 but `x < 0` among them. Slots still convert or keep
+    bits without a word: an f32 result bound to an untyped variable, or an f64 narrowed into an f32.)*
   - `f32_from(<decimal>)` rounds twice, decimal to f64 to f32. It misses the nearest f32 only when the decimal's f64
     is exactly an f32 midpoint (I/2026-11-12-no-f32-decimal-parse). None of the 123 distinct float literal texts in
     2.1.0's library code (2,289 literals) is such a decimal: `gen.py`'s self-check counts them on every run and stops
     if one appears (`rustsrc.double_rounding_literals`, M0 part 2a). sharira found none among the 406 float literals
     of its 1.2.0, counted as occurrences, not distinct texts (sharira's D9, 2026-12-02;
     I/2026-11-15-f32-returns-consts-and-f16, sharira's section).
-  - bhava owns a source transform, a generated source tree and twice the bundles until generics take `f32` (L11).
+  - bhava owns a source transform, a generated source tree and twice the bundles until generics take `f32` (L11; they
+    do since 6.7.21, which is not enough by itself: Alternatives).
     Retiring the transform also needs `: f32` returns (I/2026-11-15-f32-returns-consts-and-f16) and a constant or
     function chosen by the type argument (sharira's section of I/2026-12-02-generics-refuse-f32-type-argument).
   - Shared files are outside the transform, so their f64-tier pairs are written and reviewed by hand (Decision 5);
@@ -387,12 +398,14 @@ and integer constants are shared by both, and so is every file that holds no sin
   every intermediate that 2.1.0 performs (D1: each operation rounds to the precision it runs in; plan §3), so it
   departs from 2.1.0's bits wherever an f32 intermediate rounds. The f64 tier gives the extra accuracy.
 - **Two hand-written tiers.** Rejected: every review doubles, and the copies would drift.
-- **Generic functions over the precision.** Not possible at 6.7.18: generics refuse `f32`
+- **Generic functions over the precision.** Not possible at 6.7.18, where the port was made: generics refuse `f32`
   (I/2026-12-02-generics-refuse-f32-type-argument, open; L11). Revisit when generics take `f32`, `: f32` returns
   (I/2026-11-15-f32-returns-consts-and-f16) and a constant or function chosen by the type argument (sharira's section
   of I/2026-12-02-generics-refuse-f32-type-argument; bhava's float constants and transcendentals differ by tier) have
-  all shipped at the pin. `gen_f64.py`, `src/f64/` and `tests/f64/` would then retire, with both tiers' rows
-  unchanged.
+  all shipped at the pin. `gen_f64.py`, `src/f64/` and `tests/f64/` would then retire, with both tiers' rows unchanged.
+  *(Looked at again at 3.2.0, on 6.7.24. Generics take `f32` and functions return it, but a generic body still cannot
+  choose a constant or a library function by its type argument, and one instance per type does not give the two tiers'
+  public names, `bhv_*` and `bhv64_*`, or their struct names. The transform stays.)*
 - **Both tiers in one release** (sharira shipped both at once, as its 2.1.0). Not chosen: 3.0.0 would wait on M12,
   and its f64 `instinct` bridge on jantu 2.1.0 (D18), while the f32 tier alone carries 2.1.0's contract, which the
   consumers waiting first need (D16).

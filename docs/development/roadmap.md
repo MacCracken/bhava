@@ -14,7 +14,8 @@ as the port's functional spec.
 
 **Now: the Cyrius port.** bhava ports to Cyrius as **3.0.0** (the f32 tier), then **3.1.0** (the f64 tier), under the
 [port plan](bhava-port-plan.md) (D1–D19, accepted 2026-12-05; [ADR 008](../adr/008-cyrius-port-rust-spec-accuracy-reference.md)).
-M0 began 2026-12-07 on cyrius 6.7.18, once the start gate (sharira tagged, D18) was met. Live progress is in
+M0 began 2026-12-07 on cyrius 6.7.18, once the start gate (sharira tagged, D18) was met. Both tiers are released, and
+the toolchain is cyrius 6.7.24 since 3.2.0. Live progress is in
 [state.md](state.md) and the plan's §13. Three proposals made at M0 part 2 await the maintainer's confirmation (the
 plan's header): how tests and benches of items not carried count (ADR 009), no busy timeout and no `open_in_memory`
 (ADR 013), and f64 twins generated with each module from M1a (ADR 012).
@@ -54,8 +55,9 @@ Each milestone splits into verified parts of about one module each, and ends wit
   bytes, for every value its reader keeps, and secureyeoman's rewritten rows to the same f32 values but not the same
   bytes (P4)
 - [x] `docs/guides/migration-3.0.md`; README, usage guide and architecture overview rewritten for Cyrius
-- [ ] agnosai's `agnosai_personality_score` filled against bhava (from M2) (*open at 3.0.0: in agnosai's
-  repository, `src/orchestrator/scoring.cyr:268`, the maintainer's to schedule*)
+- [x] agnosai's `agnosai_personality_score` filled against bhava (from M2) (*open at 3.0.0; done in agnosai
+  2.7.0, 2026-12-19: `src/orchestrator/scoring.cyr:268`, as of its 2.9.1, reads `bhv_trait_group_traits` and the
+  profile*)
 - [x] `coverage --exec` at 80% or more; `fuzz` on every reader of untrusted input (*100%; the last six readers
   joined the harnesses at M11*)
 
@@ -118,6 +120,15 @@ and the import, a trim for the scratch pool, `from_ocean`'s `round` rewrite).
 past its size limit, 16 MiB when it opens and settable per store (ADR 009 row 42), on saves, loads, snapshot lists
 and the import; the codecs called directly keep 2.1.0's behavior. And the audit's research step, its list in the
 3.2.x section below. Left: a trim for the scratch pool, `from_ocean`'s `round` rewrite, the generated length tables.
+
+## 3.2.0 — cyrius 6.7.24
+
+*Done 2026-12-26.* The toolchain moved from 6.7.18 to 6.7.24. Every fault bhava had reported upstream (the plan's §10,
+rows L1–L39) is resolved in it or closed, so the code bhava carried in the stdlib's place is gone: the vendored
+correctly rounded math, the vendored float printer, the Unicode tables, the stable sort and the exact remainder. The log
+span pair stays and calls sakshi's level-tested spans, and the RFC 3339 reader and writer stay bhava's own (ADR 014).
+The JSON readers take what 2.1.0 took in two cases they refused (ADR 009 rows 19 and 20). The model-accuracy backlog
+follows, from 3.2.1.
 
 ## 3.2.x — the model-accuracy backlog (was "v3.0 — Deferred", plan D15)
 
@@ -239,7 +250,7 @@ pub fn plasticity_rate(bdnf: f32) -> f32;
 
 No new emotional systems. The brain pressing on the modules we already have — same as the body (sharira), the immune system (jivanu), and the physical world (environment).
 
-Build when: mastishk (neuroscience) and rasayan (biochemistry) scaffolded and hardened. Bridge consumes both — mastishk for neural circuits/sleep/neurotransmitter dynamics, rasayan for the biochemical pathways that produce/regulate those neurotransmitters. Bridge is pure mapping functions, not architecture.
+Build when a consumer asks: mastishk (neuroscience, 2.1.0) and rasayan (biochemistry, 2.1.0) are released (2026-12-24). Bridge consumes both — mastishk for neural circuits/sleep/neurotransmitter dynamics, rasayan for the biochemical pathways that produce/regulate those neurotransmitters. Bridge is pure mapping functions, not architecture.
 
 ### Zodiac Manifestation Engine
 
@@ -493,7 +504,7 @@ let manifest = NatalChart::new()
 
 #### Cross-Cultural Systems (sankhya crate — separate)
 
-Cultural zodiac/calendar systems live in the **sankhya** crate (ancient mathematical systems), not in bhava. Sankhya provides the mathematical computations (Mayan Long Count/Tzolkin, Chinese BaZi, Vedic nakshatras/dashas, Egyptian decans, Celtic tree calendar); bhava consumes the outputs as personality overlay layers. Sankhya needs hardening and depends on the science stack (jyotish, tara, hisab) maturing first.
+Cultural zodiac/calendar systems live in the **sankhya** crate (ancient mathematical systems), not in bhava. Sankhya provides the mathematical computations (Mayan Long Count/Tzolkin, Chinese BaZi, Vedic nakshatras/dashas, Egyptian decans, Celtic tree calendar); bhava consumes the outputs as personality overlay layers. sankhya (3.5.0) and the libraries it builds on (jyotish, tara, hisab) are released.
 
 | System | Origin | Sankhya Module | Bhava Integration |
 |--------|--------|---------------|-------------------|
@@ -506,7 +517,7 @@ Cultural zodiac/calendar systems live in the **sankhya** crate (ancient mathemat
 
 Systems are composable. A character can have Western Sun in Scorpio, Vedic Moon in Pushya nakshatra, Chinese Year of the Dragon (Wood), and Mayan day sign Cimi — each contributing a layer to the same unified bhava profile. Cultural context determines which system has primary weight.
 
-Build order: sankhya hardening (blocked on varna) → bhava cultural overlay bridge (post-v2.0).
+Build when a consumer asks: varna (2.7.0) and sankhya (3.5.0) are released (2026-12-24), and sankhya has every module this table names but the Celtic one.
 
 ### Multilingual Emotion & Sentiment — post-v2.0 (varna bridge)
 
@@ -528,7 +539,7 @@ Bhava's sentiment, mood, and archetype modules are currently English-centric. A 
 
 Sits alongside sankhya cultural overlay — both are "culture pressing on personality" at the same layer. varna provides the linguistic dimension, sankhya provides the calendrical/mathematical dimension.
 
-Build when: varna is stable and bhava has at least one non-English consumer.
+Build when bhava has at least one non-English consumer; varna is stable (2.7.0, 2026-12-24).
 
 ### Divine Archetype Overlay — post-v2.0 (avatara crate)
 
@@ -754,8 +765,8 @@ The environmental, zodiac, and cosmological systems build on existing AGNOS scie
 | **Aspect computation** (conjunction through quincunx, configurable orbs) | jyotish | Done |
 | **Nakshatra lookup** (27 lunar mansions) | jyotish | Done |
 | **Fixed star catalog** (58 navigational stars, proper motion) | tara | Done |
-| **Chinese calendar** (sexagenary cycle, BaZi) | sankhya | Needs hardening |
-| **Mayan Tzolkin** (260-day sacred calendar) | sankhya | Needs hardening |
+| **Chinese calendar** (sexagenary cycle, BaZi) | sankhya | Done |
+| **Mayan Tzolkin** (260-day sacred calendar) | sankhya | Done |
 
 #### v3.0 Requirements (Galactic + Cosmic)
 
@@ -771,14 +782,16 @@ The environmental, zodiac, and cosmological systems build on existing AGNOS scie
 
 #### Upstream Crate Status
 
+Versions as released on 2026-12-26, each a Cyrius library now.
+
 | Crate | Version | Role | Status |
 |-------|---------|------|--------|
-| **jyotish** | ~1.0 | Ephemeris, houses, aspects, nakshatras, transits | Built, pre-1.0 repairs tracked |
-| **tara** | 1.0.0 | Stellar astrophysics, classification, evolution, spectral | Released |
-| **brahmanda** | 0.1.0 | Galactic structure, cosmic web, halos, power spectrum | Built, pre-publish repairs tracked |
-| **hisab-mimamsa** | 1.0.0 | GR, QFT, cosmology, unified field, scale bridge | Released on crates.io |
-| **tanmatra** | 1.0.0 | Atomic/subatomic physics (v1.5: frequency standards + atomic time) | v1.5 planned |
-| **sankhya** | 0.1.0 | Ancient math systems (Mayan, Vedic, Chinese, etc.) | Needs hardening |
+| **jyotish** | 2.1.0 | Ephemeris, houses, aspects, nakshatras, transits | Released |
+| **tara** | 2.2.0 | Stellar astrophysics, classification, evolution, spectral | Released |
+| **brahmanda** | 2.1.0 | Galactic structure, cosmic web, halos, power spectrum | Released; the Local Group and the Laniakea flow are on its roadmap |
+| **hisab-mimamsa** | 2.0.1 | GR, QFT, cosmology, unified field, scale bridge | Released |
+| **tanmatra** | 2.2.0 | Atomic/subatomic physics, frequency standards, atomic time | Released; behind bhava's `atomic_time` bridge |
+| **sankhya** | 3.5.0 | Ancient math systems (Mayan, Vedic, Chinese, etc.) | Released |
 
 #### Build Order
 
@@ -786,7 +799,7 @@ The environmental, zodiac, and cosmological systems build on existing AGNOS scie
 v1.6 — done:
   environment module (no new deps, plain f32 values from consumer)
 
-v1.7 prerequisite chain:
+v1.7 — done:
   tanmatra v1.5 (frequency standards, atomic time scales)
     → bhava v1.7 (TimeContext for circadian/rhythm/growth)
 
@@ -795,7 +808,7 @@ v2.0 prerequisite chain:
   + tara v1.0 (fixed stars, precession)
     → bhava v2.0 (zodiac manifestation engine)
 
-v2.0+ cultural + linguistic overlay:
+v2.0+ cultural + linguistic overlay (varna and sankhya are released; waits for a consumer):
   varna (stable) → sankhya (hardened) → bhava cultural bridge (post-v2.0)
   varna (stable) → bhava multilingual emotion/sentiment (post-v2.0)
 

@@ -153,7 +153,7 @@ fn _bhv64_jr_stress_state(doc, v, out: *Bhv64StressState): i64 {
     var l: f64 = t.load;
     var n: f64 = bhv64_normalized01_new(l);
     t.load = n;
-    _bhv_copy_bytes(out, &t, sizeof(Bhv64StressState));
+    memcpy(out, &t, sizeof(Bhv64StressState));
     return 1;
 }
 

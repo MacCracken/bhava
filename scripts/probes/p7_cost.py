@@ -5,18 +5,17 @@
     python3 -I -B scripts/probes/p7_cost.py --dump P7-05.03 # one row's 1,024 arguments and result words, one a line,
                                                             # for a hash that differs
 
-It never reads the probe's output. For each of the probe's 52 rows it builds the row's arguments by the probe's own
+It never reads the probe's output. For each of the probe's 46 rows it builds the row's arguments by the probe's own
 recipe, one binary64 operation for each of the probe's, in the same order (binary32 values narrowed by mpfr_ref.f32,
 round to nearest even, which is `_bhv_narrow`), computes the result the row must fold for each argument, and hashes
 the results as the probe does: from FNV-1a's 64-bit offset basis, m = (h ^ w) · 1099511628211 mod 2^64, then
 h = m ^ (m >> 32) (p2_midpoints.cyr's step), one word w a call. The results:
-- the eight correctly rounded functions, their forced accurate paths and the call-site rows: MPFR's correctly rounded
+- the eight correctly rounded functions and the call-site rows: MPFR's correctly rounded
   value (scripts/oracle/mpfr_ref.py: binary64 exp, log, pow, sin and cos at 53 bits, binary32 expf, logf and powf at
   24 bits), never an implementation's bits (ADR 008);
 - the plain-narrowing rows (P7-03.07 to .09): the binary32 nearest MPFR's binary64, which must equal MPFR's binary32
   at every argument (no set S argument is a binary32 midpoint; checked);
-- `_bhv_exp_side` (P7-04.06): the sign of e^x − y, y MPFR's exp of x, by `mpfr_ref.excess` at 512 bits;
-- the midpoint rows (P7-04.07, .08): P2's arguments, which must be scripts/oracle/midpoints32.tsv's `ln` and `powf`
+- the midpoint rows (P7-04.01, .02): P2's arguments, which must be scripts/oracle/midpoints32.tsv's `ln` and `powf`
   rows in order, and MPFR's binary32, which must be that file's binary32 column;
 - `unicode_category` (P7-06.03): Python's `unicodedata.category` mapped to lib/unicode/categories.cyr's
   GeneralCategory numbers. The text mix holds code points of ranges assigned whole by Unicode 8.0, and plane 4's,
@@ -32,16 +31,16 @@ h = m ^ (m >> 32) (p2_midpoints.cyr's step), one word w a call. The results:
   binary64 of its text by mpfr_ref.from_decimal; every number here has a point or an exponent, so bayan's tag is
   FLOAT);
 - the builder rows: the length and the last 8 bytes appended, as a little-endian word, from the same bytes; strlen: 64.
-Rows whose bits no reference holds print `-` and are not hashed here: the six comparators (the 6.7.18 builtins
-`f64_exp`, `f64_ln`, `f64_exp2`, `f64_sin`, `f64_cos` and ganita 1.2.15's `ganita_f64_pow`), since an implementation's
+Rows whose bits no reference holds print `-` and are not hashed here: the six comparators (the 6.7.24 builtins
+`f64_exp`, `f64_ln`, `f64_exp2`, `f64_sin`, `f64_cos` and ganita 1.5.1's `ganita_f64_pow`), since an implementation's
 results are never a reference (ADR 008), and exp, ln and exp2 also differ between x86_64 and aarch64; and
 `clock_epoch_ns()`. Each of the six comparators' lines carries `ulp1 1024`: every result within one ulp of the correctly
-rounded value of the function the row's id names (kimiya's, which P7-02 holds to MPFR at the same arguments, but exp2's
-pow(2, x)); the sin, cos and pow comparators' lines then `ne 40`, `ne 26` and `ne 97`, the arguments where the result is
-not that value. Both are pinned observations (measured on x86_64 ELF, aarch64 under qemu and PE under wine, 2026-12-09):
-a row calling another builtin fails `ulp1`, a sin, cos or pow comparator calling kimiya's function fails `ne`. Every row
-but the clock and the JSON row also carries the hash of all its arguments' words (`argw` in rows()); a strlen string's
-word holds its offset in the top byte.
+rounded value of the function the row's id names (the _cr one, which P7-02 holds to MPFR at the same arguments, but
+exp2's pow(2, x)); the sin, cos and pow comparators' lines then `ne 40`, `ne 26` and `ne 97`, the arguments where the
+result is not that value. Both are pinned observations (measured on x86_64 ELF, aarch64 under qemu and PE under wine,
+2026-12-09): a row calling another builtin fails `ulp1`, a sin, cos or pow comparator calling the _cr function fails
+`ne`. Every row but the clock and the JSON row also carries the hash of all its arguments' words (`argw` in rows()); a
+strlen string's word holds its offset in the top byte.
 
 scripts/p7_cost.py (the recording driver) imports `rows()` to hold the timing build's hashes to the same words.
 Python standard library plus mpfr_ref (MPFR through ctypes) and text_ref (the UCD 18.0.0 extracts). Nothing here runs
@@ -88,7 +87,7 @@ DOC = ('{"mood":{"joy":0.1,"arousal":-0.0,"dominance":1.0,"trust":1e-7,"interest
        '"active_causes":[{"id":"threat\\u0000\\"x","emotions":["Joy","Trust"]}]}').encode()
 JTAG_NULL, JTAG_BOOL, JTAG_FLOAT, JTAG_STR, JTAG_ARR, JTAG_OBJ = 0, 1, 3, 4, 5, 6    # lib/bayan.cyr's JTAG_*
 
-# The comparators' `ne` counts (P7-03.04 to .06): f64_sin, f64_cos and ganita_f64_pow differ from kimiya's correctly
+# The comparators' `ne` counts (P7-03.04 to .06): f64_sin, f64_cos and ganita_f64_pow differ from the correctly
 # rounded value at 40, 26 and 97 of set S's 1,024 arguments on x86_64 ELF, aarch64 (qemu) and PE (wine), 2026-12-09.
 NE = {"P7-03.04": 40, "P7-03.05": 26, "P7-03.06": 97}
 
@@ -398,12 +397,6 @@ def narrowed(name, xs, ys=None):
     return out
 
 
-def side_word(x, y):
-    e = M.excess("exp", (x,), y)
-    s = 1 if e > 0.0 else (-1 if e < 0.0 else 0)
-    return s & 0xFF
-
-
 def category(cp):
     c = unicodedata.category(chr(cp))
     if c not in GC:
@@ -469,7 +462,7 @@ def json_tree():
 
 
 def rows():
-    """The 52 rows in the probe's order (Row objects)."""
+    """The 46 rows in the probe's order (Row objects)."""
     sx, sy = set_s()
     sx32 = [M.f32(x) for x in sx]
     sy32 = [M.f32(y) for y in sy]
@@ -494,7 +487,6 @@ def rows():
     wx, wy, gx, gy = powf_sets()
     text = text_set()
     src = byte_src()
-    se = [M.exp(x) for x in sx]
     exp64, log64, pow64 = cr64("exp", sx), cr64("log", sx), cr64("pow", sx, sy)
     sin64, cos64 = cr64("sin", sx), cr64("cos", sx)
     simple = text_ref.simple_lower()
@@ -513,25 +505,18 @@ def rows():
     add(Row("P7-02.06", "_bhv64_cr_pow, set S", a64(sx, sy), pow64))
     add(Row("P7-02.07", "_bhv64_cr_sin, set S", a64(sx), sin64, ph=ph_count(sx), xs=sx))
     add(Row("P7-02.08", "_bhv64_cr_cos, set S", a64(sx), cos64, ph=ph_count(sx), xs=sx))
-    add(Row("P7-03.01", "f64_exp (6.7.18 builtin), set S", a64(sx), None))
-    add(Row("P7-03.02", "f64_ln (6.7.18 builtin), set S", a64(sx), None))
-    add(Row("P7-03.03", "f64_exp2 (6.7.18 builtin), set S", a64(sx), None))
-    add(Row("P7-03.04", "f64_sin (6.7.18 stdlib), set S", a64(sx), None, ph=ph_count(sx), xs=sx))
-    add(Row("P7-03.05", "f64_cos (6.7.18 stdlib), set S", a64(sx), None, ph=ph_count(sx), xs=sx))
-    add(Row("P7-03.06", "ganita_f64_pow (ganita 1.2.15), set S", a64(sx, sy), None))
+    add(Row("P7-03.01", "f64_exp (6.7.24 builtin), set S", a64(sx), None))
+    add(Row("P7-03.02", "f64_ln (6.7.24 builtin), set S", a64(sx), None))
+    add(Row("P7-03.03", "f64_exp2 (6.7.24 builtin), set S", a64(sx), None))
+    add(Row("P7-03.04", "f64_sin (6.7.24 stdlib), set S", a64(sx), None, ph=ph_count(sx), xs=sx))
+    add(Row("P7-03.05", "f64_cos (6.7.24 stdlib), set S", a64(sx), None, ph=ph_count(sx), xs=sx))
+    add(Row("P7-03.06", "ganita_f64_pow (ganita 1.5.1), set S", a64(sx, sy), None))
     add(Row("P7-03.07", "exp narrowed by f32_from, no midpoint test, set S", a32(sx32), narrowed("exp", sx32)))
     add(Row("P7-03.08", "ln narrowed by f32_from, no midpoint test, set S", a32(sx32), narrowed("log", sx32)))
     add(Row("P7-03.09", "pow narrowed by f32_from, no midpoint test, set S", a32(sx32, sy32),
             narrowed("pow", sx32, sy32)))
-    add(Row("P7-04.01", "_bhv_km_cr_exp_acc forced, set S", a64(sx), exp64))
-    add(Row("P7-04.02", "_bhv_km_cr_ln_acc forced, set S", a64(sx), log64))
-    add(Row("P7-04.03", "_bhv_km_cr_pow_acc forced, set S", a64(sx, sy), pow64))
-    add(Row("P7-04.04", "_bhv_km_cr_sin_acc forced, set S", a64(sx), sin64, ph=ph_count(sx), xs=sx))
-    add(Row("P7-04.05", "_bhv_km_cr_cos_acc forced, set S", a64(sx), cos64, ph=ph_count(sx), xs=sx))
-    add(Row("P7-04.06", "_bhv_exp_side forced (expf's tie-break), set S", a64(sx, se),
-            [side_word(x, y) for x, y in zip(sx, se)]))
-    add(Row("P7-04.07", "_bhv_cr_logf at P2's 8 ln midpoints (tie-break)", a32(mln), cr32("logf", mln)))
-    add(Row("P7-04.08", "_bhv_cr_powf at P2's 10 powf midpoints (tie-break)", a32(mpx, mpy), cr32("powf", mpx, mpy)))
+    add(Row("P7-04.01", "_bhv_cr_logf at P2's 8 ln midpoints (tie-break)", a32(mln), cr32("logf", mln)))
+    add(Row("P7-04.02", "_bhv_cr_powf at P2's 10 powf midpoints (tie-break)", a32(mpx, mpy), cr32("powf", mpx, mpy)))
     add(Row("P7-05.01", "decay pow(2, -el/h), mood/types.rs:338", a64(dx, dy), cr64("pow", dx, dy)))
     add(Row("P7-05.02", "decay pow(2, -1), the Rust bench's argument", a64(bx, by), cr64("pow", bx, by)))
     add(Row("P7-05.03", "ultradian sin(tau*t/5400), rhythm.rs:92", a64(ult), cr64("sin", ult), ph=ph_count(ult),
@@ -570,8 +555,7 @@ def rows():
             "P7-02.05": w64(sx), "P7-02.06": w64(sx, sy), "P7-02.07": w64(sx), "P7-02.08": w64(sx),
             "P7-03.01": w64(sx), "P7-03.02": w64(sx), "P7-03.03": w64(sx), "P7-03.04": w64(sx), "P7-03.05": w64(sx),
             "P7-03.06": w64(sx, sy), "P7-03.07": w32(sx32), "P7-03.08": w32(sx32), "P7-03.09": w32(sx32, sy32),
-            "P7-04.01": w64(sx), "P7-04.02": w64(sx), "P7-04.03": w64(sx, sy), "P7-04.04": w64(sx),
-            "P7-04.05": w64(sx), "P7-04.06": w64(sx, se), "P7-04.07": w32(mln), "P7-04.08": w32(mpx, mpy),
+            "P7-04.01": w32(mln), "P7-04.02": w32(mpx, mpy),
             "P7-05.01": w64(dx, dy), "P7-05.02": w64(bx, by), "P7-05.03": w64(ult), "P7-05.04": w64(bio),
             "P7-05.05": w64(circ), "P7-05.06": w64(sea), "P7-05.07": w64(rec), "P7-05.08": w64(lg),
             "P7-05.09": w64(mic), "P7-05.10": w32(en), "P7-05.11": w32(phy), "P7-05.12": w32(lf),
@@ -584,8 +568,8 @@ def rows():
         if row.id.startswith("P7-03.0") and row.words is None:
             row.ulp1 = N            # a pinned observation: each builtin within one ulp at all 1,024 (three targets)
             row.ne = NE.get(row.id)
-    if len(r) != 52 or len({row.id for row in r}) != 52:
-        raise Fail(f"{len(r)} rows; the probe has 52, each its own id")
+    if len(r) != 46 or len({row.id for row in r}) != 46:
+        raise Fail(f"{len(r)} rows; the probe has 46, each its own id")
     if ph_count(ult) != N or any(ph_count(xs) for xs in (sx, bio, circ, sea)):
         raise Fail("the ultradian set must lie past 2^20 whole, and the other sin and cos sets below it")
     return r

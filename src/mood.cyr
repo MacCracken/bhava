@@ -630,8 +630,8 @@ fn bhv_emotional_state_drop(s: *BhvEmotionalState): i64 {
 fn bhv_emotional_state_clone(out: *BhvEmotionalState, src: *BhvEmotionalState): i64 {
     var c: BhvEmotionalState;
     var vs = sizeof(BhvMoodVector);
-    _bhv_copy_words(_bhv_emotional_state_mood_at(&c), _bhv_emotional_state_mood_at(src), vs);
-    _bhv_copy_words(_bhv_emotional_state_baseline_at(&c), _bhv_emotional_state_baseline_at(src), vs);
+    memcpy(_bhv_emotional_state_mood_at(&c), _bhv_emotional_state_mood_at(src), vs);
+    memcpy(_bhv_emotional_state_baseline_at(&c), _bhv_emotional_state_baseline_at(src), vs);
     var hl: f64 = src.decay_half_life_secs;
     c.decay_half_life_secs = hl;
     var lt: *BhvTime = _bhv_emotional_state_last_updated_at(&c);
@@ -653,7 +653,7 @@ fn bhv_emotional_state_clone(out: *BhvEmotionalState, src: *BhvEmotionalState): 
         var pe = _bhv_arr_push(ca, &r);
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvEmotionalState));
+    memcpy(out, &c, sizeof(BhvEmotionalState));
     return BHV_ERR_NONE;
 }
 
@@ -942,7 +942,7 @@ fn bhv_emotional_state_add_active_cause(s: *BhvEmotionalState, id, len, es: *i64
         var i = 1;
         while (i < a.len) {
             var cs = sizeof(BhvActiveCause);
-            _bhv_copy_words(_bhv_active_cause_at(a.data, i - 1), _bhv_active_cause_at(a.data, i), cs);
+            memcpy(_bhv_active_cause_at(a.data, i - 1), _bhv_active_cause_at(a.data, i), cs);
             i = i + 1;
         }
         a.len = a.len - 1;
@@ -966,9 +966,9 @@ fn bhv_emotional_state_resolve_cause(s: *BhvEmotionalState, id, len): i64 {
         if (_bhv_own_match(id, len, valid, c.id, c.id_len) == 0) {
             if (w != k) {
                 var q: *BhvActiveCause = _bhv_active_cause_at(a.data, w);
-                _bhv_copy_words(&t, q, sizeof(BhvActiveCause));
-                _bhv_copy_words(q, c, sizeof(BhvActiveCause));
-                _bhv_copy_words(c, &t, sizeof(BhvActiveCause));
+                memcpy(&t, q, sizeof(BhvActiveCause));
+                memcpy(q, c, sizeof(BhvActiveCause));
+                memcpy(c, &t, sizeof(BhvActiveCause));
             }
             w = w + 1;
         }
@@ -1093,7 +1093,7 @@ fn bhv_emotional_state_from_json(text, len, out: *BhvEmotionalState): Result {
         bhv_emotional_state_drop(&st);
         return Err(e);
     }
-    _bhv_copy_words(out, &st, sizeof(BhvEmotionalState));
+    memcpy(out, &st, sizeof(BhvEmotionalState));
     return Ok(0);
 }
 
@@ -1128,7 +1128,7 @@ fn bhv_emotional_state_snapshot(out: *BhvMoodSnapshot, s: *BhvEmotionalState): i
     #endif
     var state = bhv_emotional_state_classify(s);
     var dev: f32 = bhv_emotional_state_deviation(s);
-    _bhv_copy_words(_bhv_mood_snapshot_mood_at(out), _bhv_emotional_state_mood_at(s), sizeof(BhvMoodVector));
+    memcpy(_bhv_mood_snapshot_mood_at(out), _bhv_emotional_state_mood_at(s), sizeof(BhvMoodVector));
     out.state = state;
     out.deviation = dev;
     var t: *BhvTime = _bhv_mood_snapshot_timestamp_at(out);
@@ -1215,7 +1215,7 @@ fn _bhv_mood_history_grow(h: *BhvMoodHistory): i64 {
     if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
     var k = 0;
     while (k < a.len) {
-        _bhv_copy_bytes(p + k * a.stride, _bhv_mood_snapshot_at(a.data, (h.head + k) % a.cap), a.stride);
+        memcpy(p + k * a.stride, _bhv_mood_snapshot_at(a.data, (h.head + k) % a.cap), a.stride);
         k = k + 1;
     }
     _bhv_free(a.data);
@@ -1243,7 +1243,7 @@ fn bhv_mood_history_record(h: *BhvMoodHistory, s: *BhvMoodSnapshot): i64 {
         h.head = (h.head + 1) % a.cap;
         a.len = a.len - 1;
     }
-    _bhv_copy_bytes(_bhv_mood_snapshot_at(a.data, (h.head + a.len) % a.cap), s, a.stride);
+    memcpy(_bhv_mood_snapshot_at(a.data, (h.head + a.len) % a.cap), s, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -1258,11 +1258,11 @@ fn bhv_mood_history_clone(out: *BhvMoodHistory, h: *BhvMoodHistory): i64 {
     if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
     var k = 0;
     while (k < a.len) {
-        _bhv_copy_bytes(_bhv_mood_snapshot_at(ca.data, k), bhv_mood_history_get(h, k), a.stride);
+        memcpy(_bhv_mood_snapshot_at(ca.data, k), bhv_mood_history_get(h, k), a.stride);
         k = k + 1;
     }
     ca.len = a.len;
-    _bhv_copy_words(out, &c, sizeof(BhvMoodHistory));
+    memcpy(out, &c, sizeof(BhvMoodHistory));
     return BHV_ERR_NONE;
 }
 
@@ -1501,7 +1501,7 @@ fn bhv_mood_snapshot_from_json(text, len, out: *BhvMoodSnapshot): Result {
     }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) { return Err(e); }
-    _bhv_copy_bytes(out, &tmp, sizeof(BhvMoodSnapshot));
+    memcpy(out, &tmp, sizeof(BhvMoodSnapshot));
     return Ok(0);
 }
 
@@ -1556,7 +1556,7 @@ fn bhv_mood_history_from_json(text, len, out: *BhvMoodHistory): Result {
                 if (_bhv_jr_mood_snapshot(&doc, bayan_json_v_arr_get(sv, k), &tmp) == 0) {
                     e = BHV_ERR_DESERIALIZE;
                 } elif (k >= n - keep) {
-                    _bhv_copy_bytes(_bhv_mood_snapshot_at(ha.data, ha.len), &tmp, ha.stride);
+                    memcpy(_bhv_mood_snapshot_at(ha.data, ha.len), &tmp, ha.stride);
                     ha.len = ha.len + 1;
                 }
                 k = k + 1;
@@ -1568,7 +1568,7 @@ fn bhv_mood_history_from_json(text, len, out: *BhvMoodHistory): Result {
         bhv_mood_history_drop(&h);
         return Err(e);
     }
-    _bhv_copy_words(out, &h, sizeof(BhvMoodHistory));
+    memcpy(out, &h, sizeof(BhvMoodHistory));
     return Ok(0);
 }
 
@@ -1722,13 +1722,13 @@ fn bhv_emotional_memory_bank_clone(out: *BhvEmotionalMemoryBank, b: *BhvEmotiona
             return BHV_ERR_OUT_OF_MEMORY;
         }
         var d: *BhvEmotionalMemory = _bhv_emotional_memory_at(ca.data, k);
-        _bhv_copy_bytes(d, m, ca.stride);
+        memcpy(d, m, ca.stride);
         d.tag = q;
         d.tag_len = load64(&nl);
         ca.len = k + 1;
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvEmotionalMemoryBank));
+    memcpy(out, &c, sizeof(BhvEmotionalMemoryBank));
     return BHV_ERR_NONE;
 }
 
@@ -1744,13 +1744,13 @@ fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: 
     defer { _bhv_span_exit(sp); }
     #endif
     var mv: BhvMoodVector;
-    _bhv_copy_words(&mv, mood, sizeof(BhvMoodVector));
+    memcpy(&mv, mood, sizeof(BhvMoodVector));
     var x: f32 = _bhv_memory_sanitize(intensity);
     var a: *BhvArray = _bhv_emotional_memory_bank_memories_at(b);
     var at = _bhv_memory_bank_find(b, tag, len);
     if (at >= 0) {
         var ex: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, at);
-        _bhv_copy_words(_bhv_emotional_memory_mood_at(ex), &mv, sizeof(BhvMoodVector));
+        memcpy(_bhv_emotional_memory_mood_at(ex), &mv, sizeof(BhvMoodVector));
         ex.intensity = x;
         return BHV_ERR_NONE;
     }
@@ -1781,13 +1781,13 @@ fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: 
         }
         var victim: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, w);
         _bhv_own_free(victim.tag);
-        if (w != a.len - 1) { _bhv_copy_bytes(victim, _bhv_emotional_memory_at(a.data, a.len - 1), a.stride); }
+        if (w != a.len - 1) { memcpy(victim, _bhv_emotional_memory_at(a.data, a.len - 1), a.stride); }
         a.len = a.len - 1;
     }
     var nm: *BhvEmotionalMemory = _bhv_emotional_memory_at(a.data, a.len);
     nm.tag = q;
     nm.tag_len = load64(&nl);
-    _bhv_copy_words(_bhv_emotional_memory_mood_at(nm), &mv, sizeof(BhvMoodVector));
+    memcpy(_bhv_emotional_memory_mood_at(nm), &mv, sizeof(BhvMoodVector));
     nm.intensity = x;
     a.len = a.len + 1;
     return BHV_ERR_NONE;
@@ -1795,7 +1795,7 @@ fn bhv_emotional_memory_bank_record(b: *BhvEmotionalMemoryBank, tag, len, mood: 
 
 # *out = the mood at m with each dimension `set` to its value times k. Returns 0.
 fn _bhv_mood_scaled(out: *BhvMoodVector, m: *BhvMoodVector, k: f32): i64 {
-    _bhv_copy_words(out, m, sizeof(BhvMoodVector));
+    memcpy(out, m, sizeof(BhvMoodVector));
     var p: *f32 = out;
     var e = 0;
     while (e < BHV_EMOTION_COUNT) {
@@ -1844,7 +1844,7 @@ fn bhv_emotional_memory_bank_decay(b: *BhvEmotionalMemoryBank, rate: f32): i64 {
         var y: f32 = x * k1;
         m.intensity = y;
         if (y > floor) {
-            if (w != k) { _bhv_copy_bytes(_bhv_emotional_memory_at(a.data, w), m, a.stride); }
+            if (w != k) { memcpy(_bhv_emotional_memory_at(a.data, w), m, a.stride); }
             w = w + 1;
         } else {
             _bhv_own_free(m.tag);
@@ -1993,7 +1993,7 @@ fn _bhv_jr_emotional_memory(doc, v, out: *BhvEmotionalMemory): i64 {
     if (q == 0) { return 0 - 1; }
     out.tag = q;
     out.tag_len = load64(&nl);
-    _bhv_copy_words(_bhv_emotional_memory_mood_at(out), &mv, sizeof(BhvMoodVector));
+    memcpy(_bhv_emotional_memory_mood_at(out), &mv, sizeof(BhvMoodVector));
     var x: f32 = xb[0];
     out.intensity = x;
     return 1;
@@ -2077,7 +2077,7 @@ fn bhv_emotional_memory_bank_from_json(text, len, out: *BhvEmotionalMemoryBank):
                     var x: f32 = tmp.intensity;
                     var y: f32 = _bhv_memory_sanitize(x);
                     tmp.intensity = y;
-                    _bhv_copy_bytes(_bhv_emotional_memory_at(ba.data, ba.len), &tmp, ba.stride);
+                    memcpy(_bhv_emotional_memory_at(ba.data, ba.len), &tmp, ba.stride);
                     ba.len = ba.len + 1;
                 } elif (r == 1) {
                     _bhv_own_free(tmp.tag);
@@ -2091,7 +2091,7 @@ fn bhv_emotional_memory_bank_from_json(text, len, out: *BhvEmotionalMemoryBank):
         bhv_emotional_memory_bank_drop(&bk);
         return Err(e);
     }
-    _bhv_copy_words(out, &bk, sizeof(BhvEmotionalMemoryBank));
+    memcpy(out, &bk, sizeof(BhvEmotionalMemoryBank));
     return Ok(0);
 }
 
@@ -2650,9 +2650,9 @@ fn bhv_derive_mood_baseline(out: *BhvMoodVector, p: *BhvPersonalityProfile): i64
 # recovery_rate 0.05. core is read first, so it may be one of *out's vectors. Returns 0.
 fn bhv_adaptive_baseline_new(out: *BhvAdaptiveBaseline, core: *BhvMoodVector): i64 {
     var c: BhvMoodVector;
-    _bhv_copy_words(&c, core, sizeof(BhvMoodVector));
-    _bhv_copy_words(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
-    _bhv_copy_words(_bhv_adaptive_baseline_adapted_at(out), &c, sizeof(BhvMoodVector));
+    memcpy(&c, core, sizeof(BhvMoodVector));
+    memcpy(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
+    memcpy(_bhv_adaptive_baseline_adapted_at(out), &c, sizeof(BhvMoodVector));
     out.adaptation_rate = 0.01;
     out.recovery_rate = 0.05;
     return 0;
@@ -2740,8 +2740,8 @@ fn bhv_adaptive_baseline_from_json(text, len, out: *BhvAdaptiveBaseline): Result
         if (ok == 1) { ok = _bhv_jr_num(&doc, load64(&slots + 16), &rb); }
         if (ok == 1) { ok = _bhv_jr_num(&doc, load64(&slots + 24), &rb + sizeof(f32)); }
         if (ok == 1) {
-            _bhv_copy_words(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
-            _bhv_copy_words(_bhv_adaptive_baseline_adapted_at(out), &a, sizeof(BhvMoodVector));
+            memcpy(_bhv_adaptive_baseline_core_at(out), &c, sizeof(BhvMoodVector));
+            memcpy(_bhv_adaptive_baseline_adapted_at(out), &a, sizeof(BhvMoodVector));
             var r0: f32 = rb[0];
             var r1: f32 = rb[1];
             out.adaptation_rate = r0;

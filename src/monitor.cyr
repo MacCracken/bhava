@@ -48,7 +48,7 @@ fn bhv_sentiment_monitor_new(out: *BhvSentimentMonitor, scale: f32): i64 {
 # which the monitor takes over (Rust moves them): *cfg is left with none. Allocates nothing. Returns 0.
 fn bhv_sentiment_monitor_with_config(out: *BhvSentimentMonitor, scale: f32, cfg: *BhvSentimentConfig): i64 {
     bhv_sentiment_monitor_new(out, scale);
-    _bhv_copy_words(_bhv_sentiment_monitor_config_at(out), cfg, sizeof(BhvSentimentConfig));
+    memcpy(_bhv_sentiment_monitor_config_at(out), cfg, sizeof(BhvSentimentConfig));
     return bhv_sentiment_config_new(cfg);
 }
 
@@ -104,7 +104,7 @@ fn bhv_sentiment_monitor_clone(out: *BhvSentimentMonitor, src: *BhvSentimentMoni
         bhv_sentiment_monitor_drop(&c);
         return e;
     }
-    _bhv_copy_bytes(out, &c, sizeof(BhvSentimentMonitor));
+    memcpy(out, &c, sizeof(BhvSentimentMonitor));
     return BHV_ERR_NONE;
 }
 
@@ -115,7 +115,7 @@ fn _bhv_monitor_append(m: *BhvSentimentMonitor, p, n): i64 {
     if (n <= 0) { return BHV_ERR_NONE; }
     var b: *BhvArray = _bhv_sentiment_monitor_buffer_at(m);
     if (_bhv_arr_reserve(b, b.len + n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_bytes(b.data + b.len, p, n);
+    memcpy(b.data + b.len, p, n);
     b.len = b.len + n;
     return BHV_ERR_NONE;
 }
@@ -175,7 +175,7 @@ fn bhv_sentiment_monitor_feed(m: *BhvSentimentMonitor, p, n): Result {
         b.len = old;
         return Err(BHV_ERR_OUT_OF_MEMORY);
     }
-    if (start > 0 && rest > 0) { _bhv_copy_bytes(b.data, b.data + start, rest); }
+    if (start > 0 && rest > 0) { memmove(b.data, b.data + start, rest); }
     b.len = rest;
     return Ok(bhv_sentiment_monitor_sentence_count(m) - count);
 }
@@ -419,7 +419,7 @@ fn bhv_sentiment_monitor_from_json(text, len, out: *BhvSentimentMonitor): Result
         bhv_sentiment_monitor_drop(&m);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &m, sizeof(BhvSentimentMonitor));
+    memcpy(out, &m, sizeof(BhvSentimentMonitor));
     return Ok(0);
 }
 

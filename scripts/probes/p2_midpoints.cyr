@@ -1,9 +1,9 @@
 # Probe 2 (port plan §5 step 9, P2): the binary32 midpoint scan behind scripts/oracle/midpoints32.tsv (ADR 010).
-# src/crf32.cyr narrows the correctly rounded binary64 result y of kimiya's exp, ln and pow to binary32 with `f32_from`
-# (ties to even), which gives the correctly rounded binary32 unless y is itself a binary32 midpoint; there
-# `_bhv_f32_is_mid` sends it to the accurate path's tie-break. Which arguments get there depends on the function alone,
-# so a scan finds them all: for each binary32 argument it widens the bits with `f32_to`, takes `_bhv_km_cr_exp`,
-# `_bhv_km_cr_ln` or `_bhv_km_cr_pow` (src/crmath.cyr), and keeps the argument when `_bhv_f32_is_mid` flags the result.
+# ganita's binary32 exp, ln and pow (src/crf32.cyr calls them) narrow the correctly rounded binary64 result y with
+# `f32_from` (ties to even), which gives the correctly rounded binary32 unless y is itself a binary32 midpoint; there
+# they take the side of the exact value from the accurate path. Which arguments get there depends on the function
+# alone, so a scan finds them all: for each binary32 argument it widens the bits with `f32_to`, takes `_bhv64_cr_exp`,
+# `_log` or `_pow` (src/crf32.cyr), and keeps the argument when `_bhv_probe_is_mid` (f32_mid.cyr) flags the result.
 # sharira's scripts/probes/p3_midpoints.cyr is the model, with bhava's names and two powf scans: binary32 0.16
 # (0x3E23D70A, environment.rs:228's `wind_kmh.powf(0.16)`) and 1/3 (0x3EAAAAAB, intuition.rs:457's
 # `1.0 / count as f32` at count 3, computed here as that f32 division). midpoints32.tsv's header says why powf's other
@@ -11,7 +11,7 @@
 #
 # Each output line is one of these, its fields separated by tabs:
 #   ismid <binary64> <0|1>
-#       `_bhv_f32_is_mid` at a constructed binary64, given by its bits (the ismid block, below);
+#       `_bhv_probe_is_mid` at a constructed binary64, given by its bits (the ismid block, below);
 #   domain <key> <first>,<last>[;<first>,<last>] <arguments>
 #       a full scan's domain, as the domain table that `_bhv_p2_full` walks holds it: the scan's key (exp, ln,
 #       powf@0x3e23d70a or powf@0x3eaaaaab, midpoints32.tsv's), its rows' ranges of binary32 bits, first and last
@@ -19,7 +19,7 @@
 #       scan skips);
 #   <fn> <argument> <binary64> <binary32> <right|wrong>
 #       one midpoint, in midpoints32.tsv's form: exp, ln or powf; the argument's binary32 bits (powf: base,exponent);
-#       the binary64 result's bits; the binary32 that `_bhv_cr_expf`, `_logf` or `_powf` returns (crf32's tie-break);
+#       the binary64 result's bits; the binary32 that `_bhv_cr_expf`, `_logf` or `_powf` returns (with the tie-break);
 #       and whether plain narrowing, `f32_from` of the binary64, gives that binary32 too;
 #   walked <key> <first>,<last>[;<first>,<last>] <arguments>
 #       after a full scan's rows: what the scan walked, in the domain line's form, as the walk itself recorded it: for
@@ -49,10 +49,10 @@
 #   0xFF800FFF), which the scan skips and the count leaves out;
 # - each scan around x = 1.0 (e^1; ln 1 = 0 and 1^y = 1, exact);
 # - exp around 128·ln 2 (0x42B17218), −126·ln 2 (0xC2AEAC50) and −150·ln 2 (0xC2CFF1B4), whose results cross f32::MAX,
-#   the overflow midpoint 2^128 − 2^103 and 2^128; 2^-126, where `_bhv_f32_is_mid` turns from its normal rule to its
+#   the overflow midpoint 2^128 − 2^103 and 2^128; 2^-126, where `_bhv_probe_is_mid` turns from its normal rule to its
 #   subnormal one; and 2^-150, the smallest midpoint (MPFR's values at the windows' ends). They hold no midpoint, so
 #   they guard those switches against a false positive only.
-# No window's midpoint lies below 2^-126 or at 2^127 and above, so no window takes `_bhv_f32_is_mid`'s subnormal rule
+# No window's midpoint lies below 2^-126 or at 2^127 and above, so no window takes `_bhv_probe_is_mid`'s subnormal rule
 # or its top binade to 1. The ismid block does, on constructed binary64s held as typed f64 bit patterns: each rule's
 # midpoints and near misses, the switch (2^-126 ± 2^-150 and ± 2^-151, and 2^-125 + 2^-149 and + 2^-150 a binade up),
 # 2^-150 and 3·2^-150, the top binade's edges (2^127 + 2^103, f32::MAX, 2^128 − 2^103, 2^128 and 2^128 + 2^104), and
@@ -65,11 +65,11 @@
 # Its reference is scripts/probes/p2_midpoints.py. It decides the ismid values with its own is_mid (held to answers
 # derived by hand), requires its domains to equal midpoints32.tsv's count lines, decides every argument of the same
 # windows with MPFR, holding its findings to midpoints32.tsv's rows and hashing MPFR's binary64 results as the probe
-# hashes kimiya's, and checks the files the -D P2_HEAD and P2_HEX_SUB runs are held to (below). run.sh holds x86_64
+# hashes the library's, and checks the files the -D P2_HEAD and P2_HEX_SUB runs are held to (below). run.sh holds x86_64
 # ELF, aarch64 and PE to it line for line: there is no .expected file, and no target prints anything else. So each
 # window's hash holds the function its scan evaluates (`_bhv_p2_value`'s branch for it) to MPFR at every argument the
-# window walks, 139,264 in all and exp's among them, not only at the 18 rows. With crf32's tie-break removed
-# (`_bhv_f32_pick` returning `f32_from`'s choice), the output departs from the reference in exactly the 9 `wrong` rows.
+# window walks, 139,264 in all and exp's among them, not only at the 18 rows. With crf32's three binary32 functions
+# replaced by `f32_from` of the binary64 ones, the output departs from the reference in exactly the 9 `wrong` rows.
 # It ran in 16 to 17 ms on x86_64 ELF, 0.14 to 0.15 s under qemu-aarch64 and 0.044 s under wine with its server
 # running (0.79 to 0.94 s as the first run after the server had exited); the reference takes 1.6 to 1.7 s.
 #
@@ -104,23 +104,23 @@
 # walked line), and its rows and count there; the default build's domain lines check the table itself, uncut. Left to
 # the full run are the arguments past each row's first 4,096: that the walk takes them (its walked line), and which of
 # them are midpoints; and the order in which exp's walk takes its two rows, which only the full run's hash shows.
-# Run 2026-12-08 on x86_64 ELF, this program, the four at once on a shared 16-thread host (1-minute load average 1.3
-# to 7.3, the four included): exp 132.8 s, ln 172.5 s, powf 331.5 s at 0.16 and 331.3 s at 1/3. Each printed exactly
-# midpoints32.tsv's rows for its scan, that file's count line followed by its hash (exp 0x6e1647451bfec745, ln
-# 0x595284198d8d7257, powf 0xa329114e3ba1335e at 0.16 and 0x5d4fdcd39aa546c5 at 1/3), and a walked line equal to the
-# default build's domain line for it. The hash costs an argument 2.2 ns on exp, 14 ns on ln and 9 ns on powf at 0.16
-# (4, 23 and 6 %; this program against the one before the hashes, each walking 2^25 arguments a row from 0x3E000000,
-# exp's negative row from 0xBE000000, interleaved on one pinned CPU), so the four together still take powf's time.
+# Run 2026-12-08 on x86_64 ELF, this program on kimiya 2.0.1's functions, which bhava vendored then, the four at once on
+# a shared 16-thread host (1-minute load average 1.3 to 7.3, the four included): exp 132.8 s, ln 172.5 s, powf 331.5 s
+# at 0.16 and 331.3 s at 1/3. Each printed exactly midpoints32.tsv's rows for its scan, that file's count line followed
+# by its hash (exp 0x6e1647451bfec745, ln 0x595284198d8d7257, powf 0xa329114e3ba1335e at 0.16 and 0x5d4fdcd39aa546c5 at
+# 1/3), and a walked line equal to the default build's domain line for it. The hash costs an argument 2.2 ns on exp, 14
+# ns on ln and 9 ns on powf at 0.16 (4, 23 and 6 %; this program against the one before the hashes, each walking 2^25
+# arguments a row from 0x3E000000, exp's negative row from 0xBE000000, interleaved on one pinned CPU), so the four
+# together still take powf's time.
 #
 #   cyrius build scripts/probes/p2_midpoints.cyr build/probes/p2_midpoints && ./build/probes/p2_midpoints
 #   cyrius build -D P2_FULL_LN scripts/probes/p2_midpoints.cyr build/probes/p2-ln && ./build/probes/p2-ln
 #   bash scripts/probes/run.sh p2       # the compile facts, then the default build; every run on three targets
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
+include "scripts/probes/f32_mid.cyr"
 
 # The scans, by number: exp, ln, and powf at each of bhava's two exponents.
 const BHV_P2_EXP = 0;
@@ -151,7 +151,7 @@ var BHV_P2_Y13: f32 = 0.0;
 var BHV_P2_D016: f64 = 0.0;
 var BHV_P2_D13: f64 = 0.0;
 
-# `_bhv_f32_is_mid`'s constructed cases, as binary64 bit patterns, in p2_midpoints.py's IS_MID_CASES order (where
+# `_bhv_probe_is_mid`'s constructed cases, as binary64 bit patterns, in p2_midpoints.py's IS_MID_CASES order (where
 # each answer is derived by hand).
 var BHV_P2_M01: f64 = 0x3FF0000000000000;  # 1
 var BHV_P2_M02: f64 = 0x3FF0000010000000;  # 1 + 2^-24
@@ -360,18 +360,18 @@ fn _bhv_p2_key(fsel): i64 {
     return 0;
 }
 
-# Prints `ismid <bits> <0|1>`: `_bhv_f32_is_mid` at y, with y's bits.
+# Prints `ismid <bits> <0|1>`: `_bhv_probe_is_mid` at y, with y's bits.
 fn _bhv_p2_ismid(y: f64): i64 {
     BHV_P2_LEN = 0;
     _bhv_p2_put("ismid\t");
     _bhv_p2_hex(load64(&y), 16);
     _bhv_p2_put("\t");
-    _bhv_p2_dec(_bhv_f32_is_mid(y));
+    _bhv_p2_dec(_bhv_probe_is_mid(y));
     _bhv_p2_close();
     return 0;
 }
 
-# The ismid block: `_bhv_f32_is_mid` at each constructed case, in order.
+# The ismid block: `_bhv_probe_is_mid` at each constructed case, in order.
 fn _bhv_p2_ismids(): i64 {
     _bhv_p2_ismid(BHV_P2_M01);
     _bhv_p2_ismid(BHV_P2_M02);
@@ -490,25 +490,25 @@ fn _bhv_p2_domain(fsel): i64 {
     return 0;
 }
 
-# The correctly rounded binary64 result of the scan's function at the binary32 bits b, widened: kimiya's exp, ln or
-# pow, the value src/crf32.cyr narrows.
+# The correctly rounded binary64 result of the scan's function (exp, ln or pow) at the binary32 bits b, widened: the
+# value the library narrows.
 #must_use
 fn _bhv_p2_value(fsel, b): f64 {
     var xd: f64 = f32_to(b);
     var y: f64 = 0.0;
     if (fsel == BHV_P2_EXP) {
-        y = _bhv_km_cr_exp(xd);
+        y = _bhv64_cr_exp(xd);
     } elif (fsel == BHV_P2_LN) {
-        y = _bhv_km_cr_ln(xd);
+        y = _bhv64_cr_log(xd);
     } elif (fsel == BHV_P2_POW016) {
-        y = _bhv_km_cr_pow(xd, BHV_P2_D016);
+        y = _bhv64_cr_pow(xd, BHV_P2_D016);
     } else {
-        y = _bhv_km_cr_pow(xd, BHV_P2_D13);
+        y = _bhv64_cr_pow(xd, BHV_P2_D13);
     }
     return y;
 }
 
-# The f32 tier's binary32 result at the binary32 bits b (`_bhv_cr_expf`, `_logf` or `_powf`, with crf32's midpoint
+# The f32 tier's binary32 result at the binary32 bits b (`_bhv_cr_expf`, `_logf` or `_powf`, with the midpoint
 # tie-break), as its bits in an integer, which is printed and compared, never used as a float.
 #must_use
 fn _bhv_p2_crf32(fsel, b): i64 {
@@ -562,7 +562,7 @@ fn _bhv_p2_row(fsel, b, y: f64): i64 {
 }
 
 # Walks the binary32 bits lo … hi in order, skipping NaN and ±inf, folds each argument's binary64 result into
-# BHV_P2_HASH, and prints a row for each argument whose result `_bhv_f32_is_mid` flags. Returns their number, adds the
+# BHV_P2_HASH, and prints a row for each argument whose result `_bhv_probe_is_mid` flags. Returns their number, adds the
 # arguments walked to BHV_P2_ARGS, and sets BHV_P2_FIRST and BHV_P2_LAST to the first and last of them (−1 for both
 # when it walked none).
 fn _bhv_p2_scan(fsel, lo, hi): i64 {
@@ -579,7 +579,7 @@ fn _bhv_p2_scan(fsel, lo, hi): i64 {
             var hm = (BHV_P2_HASH ^ load64(&y)) * BHV_P2_FNV_PRIME;
             BHV_P2_HASH = hm ^ (hm >> 32);
             m = m + 1;
-            if (_bhv_f32_is_mid(y) == 1) {
+            if (_bhv_probe_is_mid(y) == 1) {
                 _bhv_p2_row(fsel, b, y);
                 n = n + 1;
             }

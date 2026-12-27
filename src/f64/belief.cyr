@@ -93,8 +93,8 @@ fn bhv64_belief_new(out: *Bhv64Belief, kind, tag, n, valence: f64, conviction: f
     out.supporting_evidence = 0;
     out.contradicting_evidence = 0;
     _bhv_arr_init(_bhv64_belief_source_memories_at(out), sizeof(BhvTextRef));
-    _bhv_copy_words(_bhv64_belief_formed_at_at(out), now, sizeof(BhvTime));
-    _bhv_copy_words(_bhv64_belief_last_updated_at(out), now, sizeof(BhvTime));
+    memcpy(_bhv64_belief_formed_at_at(out), now, sizeof(BhvTime));
+    memcpy(_bhv64_belief_last_updated_at(out), now, sizeof(BhvTime));
     out.valence = valence;
     out.conviction = conviction;
     out.suppression_depth = 0.0;
@@ -166,7 +166,7 @@ fn _bhv64_belief_remember(b: *Bhv64Belief, p, n): i64 {
         text = q;
         len = load64(&nl);
     }
-    _bhv_copy_words(a.data, a.data + a.stride, (a.len - 1) * a.stride);
+    memmove(a.data, a.data + a.stride, (a.len - 1) * a.stride);
     var last: *BhvTextRef = _bhv_text_ref_at(a.data, a.len - 1);
     last.text = text;
     last.len = len;
@@ -185,7 +185,7 @@ fn bhv64_belief_clone(out: *Bhv64Belief, b: *Bhv64Belief): i64 {
     c.supporting_evidence = b.supporting_evidence;
     c.contradicting_evidence = b.contradicting_evidence;
     c.suppression_depth = d;
-    _bhv_copy_words(_bhv64_belief_last_updated_at(&c), _bhv64_belief_last_updated_at(b), sizeof(BhvTime));
+    memcpy(_bhv64_belief_last_updated_at(&c), _bhv64_belief_last_updated_at(b), sizeof(BhvTime));
     var k = 0;
     while (k < bhv64_belief_source_count(b)) {
         var r: *BhvTextRef = bhv64_belief_source(b, k);
@@ -195,7 +195,7 @@ fn bhv64_belief_clone(out: *Bhv64Belief, b: *Bhv64Belief): i64 {
         }
         k = k + 1;
     }
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64Belief));
+    memcpy(out, &c, sizeof(Bhv64Belief));
     return BHV_ERR_NONE;
 }
 
@@ -219,7 +219,7 @@ fn bhv64_belief_reinforce(b: *Bhv64Belief, evidence, n, now: *BhvTime): i64 {
     var up: f64 = c + BHV64_BELIEF_REINFORCE_DELTA * (one - c);
     b.conviction = _bhv64_clamp(up, 0.0, one);
     b.supporting_evidence = _bhv64_belief_more(b.supporting_evidence);
-    _bhv_copy_words(_bhv64_belief_last_updated_at(b), now, sizeof(BhvTime));
+    memcpy(_bhv64_belief_last_updated_at(b), now, sizeof(BhvTime));
     return BHV_ERR_NONE;
 }
 
@@ -234,7 +234,7 @@ fn bhv64_belief_challenge(b: *Bhv64Belief, evidence, n, now: *BhvTime): i64 {
     var c: f64 = b.conviction;
     b.conviction = _bhv64_max(c * BHV64_BELIEF_CHALLENGE_FACTOR, BHV64_BELIEF_CONVICTION_FLOOR);
     b.contradicting_evidence = _bhv64_belief_more(b.contradicting_evidence);
-    _bhv_copy_words(_bhv64_belief_last_updated_at(b), now, sizeof(BhvTime));
+    memcpy(_bhv64_belief_last_updated_at(b), now, sizeof(BhvTime));
     return BHV_ERR_NONE;
 }
 
@@ -379,7 +379,7 @@ fn _bhv64_jr_belief(doc, v, out: *Bhv64Belief): i64 {
     b.supporting_evidence = load64(&su);
     b.contradicting_evidence = load64(&co);
     b.suppression_depth = depth;
-    _bhv_copy_words(_bhv64_belief_last_updated_at(&b), &last, sizeof(BhvTime));
+    memcpy(_bhv64_belief_last_updated_at(&b), &last, sizeof(BhvTime));
     var k = 0;
     while (r == 1 && k < m) {
         r = _bhv_jr_str(bayan_json_v_arr_get(ms, k), &tp, &tn);
@@ -390,7 +390,7 @@ fn _bhv64_jr_belief(doc, v, out: *Bhv64Belief): i64 {
         bhv64_belief_drop(&b);
         return r;
     }
-    _bhv_copy_bytes(out, &b, sizeof(Bhv64Belief));
+    memcpy(out, &b, sizeof(Bhv64Belief));
     return 1;
 }
 
@@ -471,7 +471,7 @@ fn bhv64_belief_system_clone(out: *Bhv64BeliefSystem, s: *Bhv64BeliefSystem): i6
         bhv64_belief_system_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(Bhv64BeliefSystem));
+    memcpy(out, &c, sizeof(Bhv64BeliefSystem));
     return BHV_ERR_NONE;
 }
 
@@ -518,7 +518,7 @@ fn _bhv64_bs_evict(s: *Bhv64BeliefSystem): i64 {
     }
     var gone: *Bhv64Belief = bs0 + at;
     bhv64_belief_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, bs0 + (a.len - 1), a.stride); }
+    if (at != a.len - 1) { memcpy(gone, bs0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -541,7 +541,7 @@ fn _bhv64_bs_push(s: *Bhv64BeliefSystem, kind, tag, n, valence: f64, conviction:
         return BHV_ERR_OUT_OF_MEMORY;
     }
     if (full == 1) { _bhv64_bs_evict(s); }
-    _bhv_copy_bytes(_bhv64_bs_belief(s, a.len), &b, a.stride);
+    memcpy(_bhv64_bs_belief(s, a.len), &b, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -674,7 +674,7 @@ fn bhv64_belief_system_decay(s: *Bhv64BeliefSystem, rate: f64): i64 {
         var n: f64 = _bhv64_clamp_or(c * (one - loss), zero, one, zero);
         b.conviction = n;
         if (n >= 0.01 || b.supporting_evidence >= 2) {
-            if (w != k) { _bhv_copy_bytes(bs0 + w, b, a.stride); }
+            if (w != k) { memcpy(bs0 + w, b, a.stride); }
             w = w + 1;
         } else {
             bhv64_belief_drop(b);
@@ -865,7 +865,7 @@ fn _bhv64_jr_belief_system(doc, v, s: *Bhv64BeliefSystem): i64 {
         var r = _bhv64_jr_belief(doc, bayan_json_v_arr_get(bs, k), &b);
         if (r != 1) { return _bhv_jr_code(r); }
         if (k < keep) {
-            _bhv_copy_bytes(_bhv64_bs_belief(s, k), &b, a.stride);
+            memcpy(_bhv64_bs_belief(s, k), &b, a.stride);
             a.len = k + 1;
         } else {
             bhv64_belief_drop(&b);
@@ -888,7 +888,7 @@ fn bhv64_belief_system_from_json(text, len, out: *Bhv64BeliefSystem): Result {
         bhv64_belief_system_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(Bhv64BeliefSystem));
+    memcpy(out, &s, sizeof(Bhv64BeliefSystem));
     return Ok(0);
 }
 
@@ -1072,7 +1072,7 @@ fn bhv64_self_model_from_json(text, len, out: *Bhv64SelfModel): Result {
     }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) { return Err(e); }
-    _bhv_copy_bytes(out, &m, sizeof(Bhv64SelfModel));
+    memcpy(out, &m, sizeof(Bhv64SelfModel));
     return Ok(0);
 }
 

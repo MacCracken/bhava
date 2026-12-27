@@ -257,14 +257,14 @@ fn bhv_signals_clone(out, s): i64 {
     while (k < bhv_signals_len(s)) {
         var e: BhvTagSignal;
         var from: *BhvTagSignal = bhv_signals_entry(s, k);
-        _bhv_copy_bytes(&e, from, sizeof(BhvTagSignal));
+        memcpy(&e, from, sizeof(BhvTagSignal));
         if (_bhv_signals_add(&c, from.tag, from.tag_len, &e) != BHV_ERR_NONE) {
             bhv_signals_drop(&c);
             return BHV_ERR_OUT_OF_MEMORY;
         }
         k = k + 1;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvArray));
+    memcpy(out, &c, sizeof(BhvArray));
     return BHV_ERR_NONE;
 }
 
@@ -312,7 +312,7 @@ fn bhv_activation_signals_push(s: *BhvActivationSignals, tag, n, activation: f64
 fn bhv_salience_signals_push(s: *BhvSalienceSignals, tag, n, score: *BhvSalienceScore): i64 {
     var e: BhvTagSignal;
     _bhv_tag_signal_blank(&e);
-    _bhv_copy_bytes(_bhv_tag_signal_score_at(&e), score, sizeof(BhvSalienceScore));
+    memcpy(_bhv_tag_signal_score_at(&e), score, sizeof(BhvSalienceScore));
     return _bhv_signals_add(s, tag, n, &e);
 }
 
@@ -451,7 +451,7 @@ fn _bhv_signals_from_json(text, len, out, source): Result {
         bhv_signals_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(BhvArray));
+    memcpy(out, &s, sizeof(BhvArray));
     return Ok(0);
 }
 
@@ -592,7 +592,7 @@ fn bhv_intuitive_signal_new(out: *BhvIntuitiveSignal, tag, n, valence: f32, stre
 # BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv_intuitive_signal_clone(out: *BhvIntuitiveSignal, s: *BhvIntuitiveSignal): i64 {
     var c: BhvIntuitiveSignal;
-    _bhv_copy_bytes(&c, s, sizeof(BhvIntuitiveSignal));
+    memcpy(&c, s, sizeof(BhvIntuitiveSignal));
     if (s.source_count > 8) {
         c.sources = _bhv_alloc(s.source_count);
         if (c.sources == 0) { return BHV_ERR_OUT_OF_MEMORY; }
@@ -605,7 +605,7 @@ fn bhv_intuitive_signal_clone(out: *BhvIntuitiveSignal, s: *BhvIntuitiveSignal):
         return BHV_ERR_OUT_OF_MEMORY;
     }
     c.owned = 1;
-    _bhv_copy_bytes(out, &c, sizeof(BhvIntuitiveSignal));
+    memcpy(out, &c, sizeof(BhvIntuitiveSignal));
     return BHV_ERR_NONE;
 }
 

@@ -3,7 +3,7 @@
 #   cyrius build --features store docs/examples/store.cyr build/store-example && ./build/store-example
 #
 # A consumer's cyrius.cyml declares bhava with `modules = ["dist/bhava.cyr", "dist/bhava-store.cyr"]` and patra at tag
-# 1.16.6; here `--features store` brings patra, and the two bundles are this repository's own.
+# 1.17.3; here `--features store` brings patra, and the two bundles are this repository's own.
 
 include "dist/bhava.cyr"
 include "dist/bhava-store.cyr"

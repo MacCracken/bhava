@@ -3,9 +3,9 @@
 # `run` variant it builds and runs on every target (ELF, aarch64 under qemu, PE under wine): a block at the top of main
 # prints only that variant's lines, which must equal scripts/probes/p0_lang.<name>.expected on all three, so the run
 # pins what the variant computes, and the `warn` or `clean` fact on the same -D pins what its build says. The comment
-# above each group names the P0 group and the CLAUDE.md rule it backs; the texts are 6.7.18's, copied from its build
+# above each group names the P0 group and the CLAUDE.md rule it backs; the texts are 6.7.24's, copied from its build
 # logs, and every value a run fact pins was checked against an independent reason (the comment gives it).
-facts 64
+facts 54
 
 # P0-01, P0-04: an integer address stored into a typed pointer warns (D18 (a)); a `: *T` fn on an untyped value is
 # the warning-free form the probe uses.
@@ -17,76 +17,71 @@ warn P0_PTR_ASSIGN 1 assigning non-pointer to typed pointer
 clean P0_PTR_SUB
 run P0_PTR_SUB p0_lang.ptr-sub.expected
 
-# P0-03: "Struct fields cannot be arrays" (`c: f32[4]` in a struct).
-refuse P0_ARRAY_FIELD expected identifier, got '['
-
 # P0-04: "`&p.f` is refused for a field".
-refuse P0_FIELD_ADDR the address of a field is not taken - write `&x + offset` or reach it through a `*T`
+refuse P0_FIELD_ADDR the address of a field is not taken - 'b' is a '*BhvP0Bone': `b + n` steps n records
 
-# P0-06: an attribute before a non-fn declaration attaches to the next fn, _bhv_p0_next (three parameters), whose
-# result main drops (I/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn). CLAUDE.md names `var` and
-# `const`; a `struct` or an `enum` in between does the same, and so does `#deprecated`.
-warn P0_ATTR_MUST_USE_VAR 1 #must_use result of '_bhv_p0_next' is discarded
-warn P0_ATTR_MUST_USE_CONST 1 #must_use result of '_bhv_p0_next' is discarded
-warn P0_ATTR_INLINE_VAR 1 #inline ignored: fn takes more than 2 parameters
-warn P0_ATTR_INLINE_CONST 1 #inline ignored: fn takes more than 2 parameters
-warn P0_ATTR_MUST_USE_STRUCT 1 #must_use result of '_bhv_p0_next' is discarded
-warn P0_ATTR_MUST_USE_ENUM 1 #must_use result of '_bhv_p0_next' is discarded
-warn P0_ATTR_DEPRECATED_CONST 1 '_bhv_p0_next' is deprecated: use BHV_P0_ATTR_NEW
+# P0-06: an attribute before a non-fn declaration is dropped with a warning that names the declaration, so it does not
+# reach the next fn, _bhv_p0_next, whose result main drops
+# (I/2026-11-09-an-attribute-before-a-var-attaches-to-the-next-fn, closed since 6.7.20); `#deprecated` before a `const`
+# marks the const, and the fn that reads it warns.
+warn P0_ATTR_MUST_USE_VAR 1 #must_use applies to a fn; it is followed by var 'BHV_P0_ATTR_V1'
+warn P0_ATTR_MUST_USE_CONST 1 #must_use applies to a fn; it is followed by const 'BHV_P0_ATTR_C1'
+warn P0_ATTR_INLINE_VAR 1 #inline applies to a fn; it is followed by var 'BHV_P0_ATTR_V2'
+warn P0_ATTR_INLINE_CONST 1 #inline applies to a fn; it is followed by const 'BHV_P0_ATTR_C2'
+warn P0_ATTR_MUST_USE_STRUCT 1 #must_use applies to a fn; it is followed by struct 'BhvP0AttrS'
+warn P0_ATTR_MUST_USE_ENUM 1 #must_use applies to a fn; it is followed by enum 'BhvP0AttrE'
+warn P0_ATTR_DEPRECATED_CONST 1 'BHV_P0_ATTR_C3' is deprecated: use BHV_P0_ATTR_NEW
 
-# P0-07: what `#inline` takes. The limit is 32 body tokens, the warning's own count: the plain build's `return` of a
-# 30-token expression is taken (P0-07.01) and one of 31 is not (P0_INL_LONG). A body of two statements is counted
-# whole: 32 tokens taken (17 at (1, 2), by hand), 33 not. Any body with no control flow, loop, `var` or `defer` is
-# taken, so three statements (the parameters are the callee's own and an argument runs once: 25, y still 2, 33 at
-# (bump() = 10, 1) by hand, and one call of bump()) and a body with no `return` (its store, 3 * 5, happens), and f32
-# parameters (1.5 * 2.5 = 3.75, 0x40700000). Ignored, with a warning that names why: three parameters, a `*T` or a
-# by-value struct parameter, a parameter default, control flow (`if`, a loop), a `var` and a `defer`. That a taken
-# `#inline` inlines shows only in the build's note `<N> unreachable fns`, one more per fn inlined at every call, and no
-# fact kind reads that note, so these facts do not pin it (p0_lang.cyr's "Not here" gives the counts).
-clean P0_INL_BODY32
-run P0_INL_BODY32 p0_lang.inl-body32.expected
-warn P0_INL_BODY33 1 #inline ignored: body exceeds 32 tokens
-warn P0_INL_LONG 1 #inline ignored: body exceeds 32 tokens
+# P0-07: what `#inline` takes. The limit is 64 body tokens, the warning's own count: a body of two statements is
+# counted whole, 64 tokens taken (-1 + 2 * 14 + 14 = 41, and 41 is `a`'s new value, at (1, 2), by hand), 65 not, and a
+# `return` of a 63-token expression is not (P0_INL_LONG). Three statements (the parameters are the callee's own and an
+# argument runs once: 25, y still 2, 33 at (bump() = 10, 1) by hand, and one call of bump()), a body with no `return`
+# (its store, 3 * 5, happens), f32 parameters (1.5 * 2.5 = 3.75, 0x40700000), six parameters, one a `*T` (the store
+# through it reaches the caller's record), and an `if`, an early return and a local are taken. Ignored, with a warning
+# that names why: seven parameters, a by-value struct parameter, a parameter default, a loop and a `defer`. That a
+# taken `#inline` inlines shows only in the build's note `<N> unreachable fns`, one more per fn inlined at every call,
+# and no fact kind reads that note, so these facts do not pin it (p0_lang.cyr's "Not here" gives the counts).
+clean P0_INL_BODY64
+run P0_INL_BODY64 p0_lang.inl-body64.expected
+warn P0_INL_BODY65 1 #inline ignored: body exceeds 64 tokens
+warn P0_INL_LONG 1 #inline ignored: body exceeds 64 tokens
 clean P0_INL_THREE
 run P0_INL_THREE p0_lang.inl-three.expected
 clean P0_INL_NORET
 run P0_INL_NORET p0_lang.inl-noret.expected
 clean P0_INL_F32
 run P0_INL_F32 p0_lang.inl-f32.expected
-warn P0_INL_PARAMS 1 #inline ignored: fn takes more than 2 parameters
-warn P0_INL_PTR 1 #inline ignored: pointer (*T) parameter
+clean P0_INL_PTR
+run P0_INL_PTR p0_lang.inl-ptr.expected
+clean P0_INL_IF
+run P0_INL_IF p0_lang.inl-if.expected
+warn P0_INL_PARAMS 1 #inline ignored: fn takes more than 6 parameters
 warn P0_INL_STRUCT 1 #inline ignored: struct/aggregate parameter
 warn P0_INL_DEFAULT 1 #inline ignored: fn has parameter defaults
-warn P0_INL_IF 1 #inline ignored: body has control flow or a var declaration
-warn P0_INL_WHILE 1 #inline ignored: body has control flow or a var declaration
-warn P0_INL_VAR 1 #inline ignored: body has control flow or a var declaration
+warn P0_INL_WHILE 1 #inline ignored: body has a loop
 warn P0_INL_DEFER 1 #inline ignored: body has a defer/secret block
 
-# P0-08: refused forms (CLAUDE.md's f32 conventions and toolchain facts; port-parity.md §9; I/2026-12-02).
-refuse P0_F32_RET type 'f32' cannot be a fn return type
-refuse P0_F32_CONST a const takes no type annotation: its type is its value's
-refuse P0_EXPONENT expected ';', got identifier 'e'
-refuse P0_EXPONENT_MANTISSA expected ';', got identifier 'e3'
+# P0-08: refused forms (CLAUDE.md's toolchain facts; port-parity.md §9).
+refuse P0_EXPONENT exponent notation is not supported in literals - write the value positionally
+refuse P0_EXPONENT_MANTISSA exponent notation is not supported in literals - write the value positionally
 refuse P0_PRIVATE_FN per-item `private` is not supported; put `private` alone on a line to make the file private
-refuse P0_GENERIC_F32 unknown type 'f32' as a type argument
 
 # P0-09: duplicates that warn or are refused, and which declaration wins (the warnings' own words, and the cyrius
 # guide's "Declaring a global twice"). Two fns warn, and every call reaches the last, one compiled between the two
-# included, for a const fn at run time too (2, and an `#assert` for the const context); two arities are refused; a
-# const declared twice is refused even with one value. Two enum members, or two globals with constant initializers,
-# warn when the values differ, and the last wins everywhere: a bare enum name read between the two enums (by a fn and
-# by an `#assert`) is the last value, while a qualified one reads its own enum (1 and 2); a global read by a
-# declaration between the two is the last constant, the value from program start. Two structs warn when their layouts
-# differ, in a size (P0_DUP_STRUCT), a field's name or a 4-byte field's type (f32 to u32), and the FIRST wins:
-# P0_DUP_STRUCT's sizeof and *T step are 8 (an `#assert` too). But an 8-byte field's type changed between i64 and f64,
-# every name, size and offset kept, is silent, and the first definition's type governs the arithmetic either way
-# round: with b = 1.5, b + b is the integer sum of 1.5's bits, 2 * 0x3ff8000000000000 = 0x7ff0000000000000, under
-# { a; b; } then { a; b: f64; }, and 3.0, 0x4008000000000000, the other way round (Python; each is also what its first
-# definition alone gives, measured in scratch). In scratch too, a change between any two of i64, u64, f64 and a `*T`
-# is silent, while one between u32 and i32, or between two struct types of one size, warns. A global declared with a
-# computed initializer, then a constant, is silent: the constant wins (2), and the computed initializer still runs,
-# once, in declaration order (its counter reads 1 after it and at the end). Equal values, equal layouts and a global
-# redeclared with a computed initializer are silent: P0-09's lines in the plain build.
+# included, for a const fn at run time too (2, and an `#assert` for the const context); two arities are refused; a const
+# declared twice is refused even with one value. Two enum members, or two globals with constant initializers, warn when
+# the values differ, and the last wins everywhere: a bare enum name read between the two enums (by a fn and by an
+# `#assert`) is the last value, while a qualified one reads its own enum (1 and 2); a global read by a declaration
+# between the two is the last constant, the value from program start. Two structs warn when their layouts differ, in a
+# size (P0_DUP_STRUCT), a field's name or a field's type (f32 to u32, or i64 to f64 with every name, size and offset
+# kept, silent through 6.7.19), and the FIRST wins: P0_DUP_STRUCT's sizeof and *T step are 8 (an `#assert` too), and
+# with an 8-byte field's type changed the first definition's type governs the arithmetic either way round: with b = 1.5,
+# b + b is the integer sum of 1.5's bits, 2 * 0x3ff8000000000000 = 0x7ff0000000000000, under { a; b; } then { a; b: f64;
+# }, and 3.0, 0x4008000000000000, the other way round (Python; each is also what its first definition alone gives,
+# measured in scratch). A global declared with a computed initializer, then a constant, is silent: the constant wins
+# (2), and the computed initializer still runs, once, in declaration order (its counter reads 1 after it and at the
+# end). Equal values, equal layouts and a global redeclared with a computed initializer are silent: P0-09's lines in the
+# plain build.
 warn P0_DUP_FN 1 duplicate fn '_bhv_p0_dupf' (last definition wins
 run P0_DUP_FN p0_lang.dup-fn.expected
 warn P0_DUP_CONST_FN 1 duplicate fn '_bhv_p0_dupc' (last definition wins
@@ -101,33 +96,13 @@ warn P0_DUP_STRUCT 1 struct 'BhvP0DupS' redefined with a different layout — th
 run P0_DUP_STRUCT p0_lang.dup-struct.expected
 warn P0_DUP_STRUCT_NAME 1 struct 'BhvP0DupN' redefined with a different layout — the FIRST definition is the one used
 warn P0_DUP_STRUCT_F32 1 struct 'BhvP0DupF' redefined with a different layout — the FIRST definition is the one used
-clean P0_DUP_STRUCT_TYPE
+warn P0_DUP_STRUCT_TYPE 2 redefined with a different layout — the FIRST definition is the one used
 run P0_DUP_STRUCT_TYPE p0_lang.dup-struct-type.expected
 clean P0_DUP_RUNS
 run P0_DUP_RUNS p0_lang.dup-runs.expected
 
-# P0-10: a struct of any size as a value-form Result payload (I/2026-11-08-small-struct-result-payload-read-as-address).
-# The payload of a 16- or 24-byte struct is its first word (P0-10.04, .05); a struct bound to it is, silently, a
-# handle on the address that word holds (the cyrius guide's handle line: an untyped value binds as a handle), so with
-# the first field set to a sentinel's address it reads the sentinel's words (111, 222, 333, not 56 and 3) and sees a
-# later store to them (444).
-clean P0_RES_BIND
-run P0_RES_BIND p0_lang.res-bind.expected
-
-# P0-11: closures over a float (I/2026-11-15-closure-captured-f64-is-untyped-in-arithmetic), at x = 0.1. A captured
-# f64 left of `*` multiplies the bit patterns as integers, with a warning: 0x4008000000000000 * 0x3fb999999999999a is
-# 0x4cd0000000000000 mod 2^64 (Python). Right of `*` the value is right, with a warning: 3.0 * 0.1 is
-# 0x3fd3333333333334 in binary64, and 3.0 * 0x3dcccccd is 0x3e99999a in binary32 (Python, one rounding of the exact
-# product). The captured f32 left of `*`, silent and wrong, is P0-11.01.
-warn P0_CLO_F64_LEFT 1 integer arithmetic with an f64 right operand
-run P0_CLO_F64_LEFT p0_lang.clo-f64-left.expected
-warn P0_CLO_F64_RIGHT 1 f64 arithmetic with a non-f64 right operand
-run P0_CLO_F64_RIGHT p0_lang.clo-f64-right.expected
-warn P0_CLO_F32_RIGHT 1 f32 arithmetic with a non-f32 right operand
-run P0_CLO_F32_RIGHT p0_lang.clo-f32-right.expected
-
-# P0-12: an f64 literal right of an f32 operand warns, once for each of `x * 0.5` and `x * 0.1`, and reads the
-# literal's low 32 bits as a binary32: 0.5's are 0, so 1.5 * 0.5 is 0x00000000; 0.1's are 0x9999999a, so 1.5 * 0.1 is
-# 0x99e66667 (Python: 1.5 times 0x9999999a read as binary32, rounded once).
-warn P0_F32_LITERAL 2 f32 arithmetic with a non-f32 right operand
-run P0_F32_LITERAL p0_lang.f32-literal.expected
+# P0-10: a struct of any size is refused as a value-form Result's payload, by its name and the payload's constructor
+# (I/2026-11-08-small-struct-result-payload-read-as-address, closed since cyrius 6.7.21): 8, 16 and 24 bytes.
+refuse P0_RES_STRUCT8 a struct value cannot be a variant's payload - 'n' is the struct 'BhvP0Nuc', passed to 'Ok'
+refuse P0_RES_STRUCT16 a struct value cannot be a variant's payload - 'n' is the struct 'BhvP0Two', passed to 'Ok'
+refuse P0_RES_STRUCT24 a struct value cannot be a variant's payload - 'n' is the struct 'BhvP0Three', passed to 'Ok'

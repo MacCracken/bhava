@@ -100,7 +100,7 @@ fn bhv64_preference_entry_new(out: *Bhv64PreferenceEntry, tag, n, valence: f64, 
     var nl[8];
     var q = _bhv_own_text(tag, n, &nl);
     if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_words(_bhv64_preference_entry_last_exposure_at(out), last_exposure, sizeof(BhvTime));
+    memcpy(_bhv64_preference_entry_last_exposure_at(out), last_exposure, sizeof(BhvTime));
     out.tag = q;
     out.tag_len = load64(&nl);
     out.exposure_count = exposure_count;
@@ -138,7 +138,7 @@ fn _bhv64_preference_update(e: *Bhv64PreferenceEntry, outcome: f64, b: *Bhv64Pre
     var v: f64 = e.valence;
     e.valence = bhv64_balanced11_new(v * (one - alpha) + biased * alpha);
     if (e.exposure_count < 4294967295) { e.exposure_count = e.exposure_count + 1; }
-    _bhv_copy_words(_bhv64_preference_entry_last_exposure_at(e), now, sizeof(BhvTime));
+    memcpy(_bhv64_preference_entry_last_exposure_at(e), now, sizeof(BhvTime));
     return 0;
 }
 
@@ -200,7 +200,7 @@ fn bhv64_preference_entry_from_json(text, len, out: *Bhv64PreferenceEntry): Resu
 fn bhv64_preference_store_with_bias(out: *Bhv64PreferenceStore, capacity, bias: *Bhv64PreferenceBias): i64 {
     var c = capacity;
     if (c == 0) { c = 1; }
-    _bhv_copy_bytes(_bhv64_preference_store_bias_at(out), bias, sizeof(Bhv64PreferenceBias));
+    memcpy(_bhv64_preference_store_bias_at(out), bias, sizeof(Bhv64PreferenceBias));
     _bhv_arr_init(_bhv64_preference_store_entries_at(out), sizeof(Bhv64PreferenceEntry));
     out.capacity = c;
     return 0;
@@ -262,7 +262,7 @@ fn bhv64_preference_store_clone(out: *Bhv64PreferenceStore, s: *Bhv64PreferenceS
         bhv64_preference_store_drop(&c);
         return e;
     }
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64PreferenceStore));
+    memcpy(out, &c, sizeof(Bhv64PreferenceStore));
     return BHV_ERR_NONE;
 }
 
@@ -301,7 +301,7 @@ fn _bhv64_pref_evict(s: *Bhv64PreferenceStore): i64 {
     }
     var gone: *Bhv64PreferenceEntry = pe0 + at;
     bhv64_preference_entry_drop(gone);
-    if (at != a.len - 1) { _bhv_copy_bytes(gone, pe0 + (a.len - 1), a.stride); }
+    if (at != a.len - 1) { memcpy(gone, pe0 + (a.len - 1), a.stride); }
     a.len = a.len - 1;
     return 0;
 }
@@ -342,7 +342,7 @@ fn bhv64_preference_store_record_outcome(s: *Bhv64PreferenceStore, tag, len, out
         return BHV_ERR_OUT_OF_MEMORY;
     }
     _bhv64_preference_update(&ne, x, b, &tn);
-    _bhv_copy_bytes(_bhv64_pref_entry(s, a.len), &ne, a.stride);
+    memcpy(_bhv64_pref_entry(s, a.len), &ne, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -389,7 +389,7 @@ fn bhv64_preference_store_decay(s: *Bhv64PreferenceStore, rate: f64): i64 {
         var x: f64 = _bhv64_abs(n);
         e.valence = n;
         if (x >= 0.01 || e.exposure_count >= 2) {
-            if (w != k) { _bhv_copy_bytes(pe0 + w, e, a.stride); }
+            if (w != k) { memcpy(pe0 + w, e, a.stride); }
             w = w + 1;
         } else {
             bhv64_preference_entry_drop(e);
@@ -503,7 +503,7 @@ fn _bhv64_jr_preference_store(doc, v, s: *Bhv64PreferenceStore): i64 {
         var r = _bhv64_jr_preference_entry(doc, bayan_json_v_arr_get(es, k), &te);
         if (r != 1) { return _bhv_jr_code(r); }
         if (k < keep) {
-            _bhv_copy_bytes(_bhv64_pref_entry(s, k), &te, a.stride);
+            memcpy(_bhv64_pref_entry(s, k), &te, a.stride);
             a.len = k + 1;
         } else {
             bhv64_preference_entry_drop(&te);
@@ -526,6 +526,6 @@ fn bhv64_preference_store_from_json(text, len, out: *Bhv64PreferenceStore): Resu
         bhv64_preference_store_drop(&s);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &s, sizeof(Bhv64PreferenceStore));
+    memcpy(out, &s, sizeof(Bhv64PreferenceStore));
     return Ok(0);
 }

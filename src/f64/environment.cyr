@@ -182,7 +182,7 @@ fn bhv64_environment_from_json(text, len, out: *Bhv64Environment): Result {
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) { return Err(e); }
     t.weather = load64(&wc);
-    _bhv_copy_bytes(out, &t, sizeof(Bhv64Environment));
+    memcpy(out, &t, sizeof(Bhv64Environment));
     return Ok(0);
 }
 
@@ -409,9 +409,9 @@ fn bhv64_environment_adjusted(energy: *Bhv64EnergyState, stress: *Bhv64StressSta
     #endif
     var e: Bhv64EnvironmentalEffect;
     bhv64_environmental_modifiers(&e, env, p);
-    _bhv_copy_bytes(energy, base_energy, sizeof(Bhv64EnergyState));
-    _bhv_copy_bytes(stress, base_stress, sizeof(Bhv64StressState));
-    _bhv_copy_bytes(mood, base_mood, sizeof(Bhv64MoodVector));
+    memcpy(energy, base_energy, sizeof(Bhv64EnergyState));
+    memcpy(stress, base_stress, sizeof(Bhv64StressState));
+    memcpy(mood, base_mood, sizeof(Bhv64MoodVector));
     var drain: f64 = energy.drain_rate;
     var rec: f64 = energy.recovery_rate;
     var acc: f64 = stress.accumulation_rate;

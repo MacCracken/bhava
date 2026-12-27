@@ -57,27 +57,28 @@ DB/decode errors → `Result<Option<T>>`; add `delete_*`/`prune_snapshots`; `PRA
 
 **What Cyrius 6.7.18 gives.**
 
-- **Traits and `dyn`.** `trait` declarations with checked impls arrived in cyrius 6.7.0, and checked `dyn` trait
-  objects in 6.7.8 (2026-10-10): a `dyn Tr` is a 16-byte {data, vtable} value whose vtable the compiler builds and
-  checks against the trait. A call through a `dyn` takes any number of arguments by position and returns one value
-  or a `: Result` pair; a generic member, a variadic member or one without an untyped `self` cannot be called through
-  it (cyrius `CHANGELOG.md` [6.7.0] and [6.7.8]; `docs/guides/cyrius-guide.md` §"Trait objects: `dyn` (6.7.8)").
-  Measured at 6.7.18 by P10's compile facts (`scripts/probes/p10_store.compile`; port-parity.md §14.8), which pin
-  those three refusals and a fourth, a member returning several values (`P10_GENERIC`, `P10_VARIADIC`, `P10_NOSELF`,
-  `P10_MULTI`): a call through a `dyn` refuses named arguments (`P10_NAMED`) and, as every call does, a wrong argument
-  count (`P10_COUNT`). At forming it refuses an impl whose `self` is an 8-byte struct taken by value (`P10_SELFVAL`; a
-  16-byte one forms, measured in scratch, not pinned), and an impl whose parameter type differs from the trait's
-  (`P10_PARAMTYPE`: an untyped parameter, which is i64, where the trait says `*i64`). It also refuses `return h.o;` of
-  a dyn field (`P10_RETFIELD`; I/2026-12-06-return-of-a-dyn-field-is-refused, open at 6.7.18), so a field is copied
-  into a local first. A record of two dyns is 32 bytes (P10-01.04). A one-name bind of a `: Result` member is refused
-  (`P10_ONEBIND`), as it is for a direct call (measured, not pinned): that is the general `Result` rule, not a dyn
-  limit. Ported libraries already use both: pramana 2.0.1 (`src/rng.cyr:15`, `trait PmnRng`, called as `dyn PmnRng` by
-  `src/monte_carlo.cyr:442`) and sandhi at tag 1.14.0 (`src/http/conn.cyr:1073`, `trait SandhiClientTransport`,
-  called through a `dyn` from `:1142`; `src/server/mod.cyr:3112`, `trait SandhiServerTransport`, with a
-  `dyn SandhiServerTransport` struct field at `:3124`).
+- **Traits and `dyn`.** `trait` declarations with checked impls arrived in cyrius 6.7.0, and checked `dyn` trait objects
+  in 6.7.8 (2026-10-10): a `dyn Tr` is a 16-byte {data, vtable} value whose vtable the compiler builds and checks
+  against the trait. A call through a `dyn` takes any number of arguments by position and returns one value or a `:
+  Result` pair; a generic member, a variadic member or one without an untyped `self` cannot be called through it (cyrius
+  `CHANGELOG.md` [6.7.0] and [6.7.8]; `docs/guides/cyrius-guide.md` §"Trait objects: `dyn` (6.7.8)"). Measured at 6.7.18
+  by P10's compile facts (`scripts/probes/p10_store.compile`; port-parity.md §14.8), which pin those three refusals and
+  a fourth, a member returning several values (`P10_GENERIC`, `P10_VARIADIC`, `P10_NOSELF`, `P10_MULTI`): a call through
+  a `dyn` refuses named arguments (`P10_NAMED`) and, as every call does, a wrong argument count (`P10_COUNT`). At
+  forming it refuses an impl whose `self` is an 8-byte struct taken by value (`P10_SELFVAL`; a 16-byte one forms,
+  measured in scratch, not pinned), and an impl whose parameter type differs from the trait's (`P10_PARAMTYPE`: an
+  untyped parameter, which is i64, where the trait says `*i64`). It also refuses `return h.o;` of a dyn field
+  (`P10_RETFIELD`; I/2026-12-06-return-of-a-dyn-field-is-refused, open at 6.7.18 and accepted at 6.7.24), so a field is
+  copied into a local first. A record of two dyns is 32 bytes (P10-01.04). A one-name bind of a `: Result` member is
+  refused (`P10_ONEBIND`), as it is for a direct call (measured, not pinned): that is the general `Result` rule, not a
+  dyn limit. Ported libraries already use both: pramana 2.0.1 (`src/rng.cyr:15`, `trait PmnRng`, called as `dyn PmnRng`
+  by `src/monte_carlo.cyr:442`) and sandhi at tag 1.14.0 (`src/http/conn.cyr:1073`, `trait SandhiClientTransport`,
+  called through a `dyn` from `:1142`; `src/server/mod.cyr:3112`, `trait SandhiServerTransport`, with a `dyn
+  SandhiServerTransport` struct field at `:3124`).
 - **No SQLite.** No `.cyr` file under `~/Repos` binds SQLite (plan D8; re-checked 2026-12-07).
-- **patra 1.16.6**, as 6.7.18 vendors it (`~/.cyrius/versions/6.7.18/lib/patra.cyr`, "Version: 1.16.6"; byte-identical
-  to `dist/patra.cyr` at patra's tag `1.16.6`). Its facts that shape the store, all read in that file:
+- **patra 1.16.6** (*1.17.3 since 3.2.0; the table's last paragraph says what changed*), as 6.7.18 vendors it
+  (`~/.cyrius/versions/6.7.18/lib/patra.cyr`, "Version: 1.16.6"; byte-identical to `dist/patra.cyr` at patra's tag
+  `1.16.6`). Its facts that shape the store, all read in that file:
 
 | patra 1.16.6 | Where | What it means for bhava |
 |---|---|---|
@@ -94,6 +95,12 @@ DB/decode errors → `Result<Option<T>>`; add `delete_*`/`prune_snapshots`; `PRA
 | A write statement outside a transaction (`patra_exec`, `patra_exec_prepared` and its two `_returning` forms, `patra_insert_row`, `patra_insert_row_or_ignore`) takes the process-wide statement mutex and then waits for the `flock` holding it; `patra_prepare` takes the mutex for its parse. `SELECT`s (`patra_query`, `patra_query_prepared`) and `patra_begin` take no mutex and wait for the `flock` alone | `_stmt_lock`'s callers, 8305, 9276, 9413, 9443, 9462, 9763, 9785; `patra_query`, 8615-8617; `_patra_query_exec`, 8807-8814; `patra_query_prepared`, 9501-9512; the lock-order comment, 8227-8247 | bhava's loads, lists, saves and appends wait without the mutex (decisions 5 and 6). `delete_profile` and creating the tables when a store opens are writes outside a transaction unless M9 runs them in one (Left to M9). A write outside a transaction, anywhere in the process, holds up every `patra_prepare` outside a transaction while it waits, a bhava load's included |
 | `patra_open(path)` opens or creates a file, and is the only way to open a database; there is no in-memory database | 6312 | `open_in_memory` has no counterpart |
 | `patra_init()` must run once, before threads; `patra_open` refuses until it has | 6146-6172 | the caller initializes patra |
+
+*At patra 1.17.3, the pin since 3.2.0 (2026-12-26), three of these have changed.* A literal over 255 bytes, and a `STR`
+value holding a NUL, are refused (1.17.0 and 1.17.1). A rollback makes the handle forget each table's last page
+(1.17.1), so the append that could be lost under "As built" no longer needs bhava's help. An open keeps nothing on the
+global heap after its close (1.17.0). The rest of the table holds at 1.17.3: probe P10 passes on it, on the three
+targets.
 
 The plan's first text of D8, §1.2 row 6 and L9 said patra silently truncates `STR` columns. That was patra before
 1.13.6 (its `CHANGELOG.md`, [1.13.6]). At the pin the gap is the query literal, not the write: hashed by its 255-byte
@@ -118,14 +125,14 @@ take the four default features (`agnosai/rust-old/Cargo.toml:99`, `dhvani/rust-o
 
 ## Decision
 
-**`trait BhvStore`** in the core bundle (`src/store.cyr`, `[lib]`, D5), and **`BhvPatraStore`** on patra 1.16.6 in
+**`trait BhvStore`** in the core bundle (`src/store.cyr`, `[lib]`, D5), and **`BhvPatraStore`** on patra in
 `[lib.store]` (`src/patra_store.cyr`), under the feature name `store`. Old `.db` files move over once, through
 `scripts/migrate_sqlite_v2.py` and `bhv_patra_store_import`. ADR 009 records what changes from 2.1.0: row 21 (the
 store), row 22 (the busy timeout) and row 23 (the in-memory database), the last two by decision 9.
 
 1. **The trait has 2.1.0's 14 methods**, in order and with the same meaning, as `BhvStore` members.
    - Each member returns a `BHV_ERR_*` code (D7) and writes its result through out-pointers (plan §1.2 row 4).
-     Cyrius 6.7.18 has `Option` and `Result` sum types (`lib/tagged.cyr`, `lib/result.cyr`), but a variant carries
+     Cyrius has `Option` and `Result` sum types (`lib/tagged.cyr`, `lib/result.cyr`), but a variant carries
      one word, not a struct, so a load reports presence with a flag. No small struct travels as a `Result` payload,
      the shape of the defect ledger L14 records (its stand-in: records by pointer).
    - Every member takes an untyped `self` and is neither generic nor variadic, so all 14 can be called through a
@@ -156,8 +163,10 @@ store), row 22 (the busy timeout) and row 23 (the in-memory database), the last 
 4. **Ids over 255 bytes are refused** by every member that takes an id, saves and loads alike. bhava checks the length
    before any patra call and writes nothing (libro's `_ps_field_too_long`). patra 1.16.6 already refuses such an id in
    a write, but in a query answers it as no match, not as an error. Checking in bhava gives the same answer whatever
-   patra does: at 1.16.6, and after a pin move to 1.17.0, which refuses the long literal itself. The check is the
-   ledger L9 stand-in, marked `UPSTREAM(L9)`.
+   patra does: at 1.16.6, and after a pin move to 1.17.0, which refuses the long literal itself. The check is the ledger
+   L9 stand-in, marked `UPSTREAM(L9)`. *(The pin moved to patra 1.17.3 at 3.2.0, 2026-12-26. The check stays, as bhava's
+   own rule: it answers `BHV_ERR_INVALID_ID` before a statement is made, in every store, where patra answers with a
+   storage error.)*
 5. **Replace is DELETE + INSERT in one transaction.** A save runs `patra_begin`, deletes the id's row, inserts the new
    one and commits; on any failure it rolls back, and the old document stays. patra has no `PRIMARY KEY` or
    `REPLACE`, so this is how a save keeps exactly one row per id. The insert is a bound SQL `INSERT` (decision 7),
@@ -204,11 +213,11 @@ store), row 22 (the busy timeout) and row 23 (the in-memory database), the last 
     documents it.
 11. **The pin.** patra is `[deps.patra]` (plan §5 step 3), optional and selected by the `store` feature (D5), at git
     tag `1.16.6`, as libro's is. That tag's `dist/patra.cyr` is the copy 6.7.18 vendors; never 1.17.0 (ADR 008, the
-    stdlib at the pin).
+    stdlib at the pin). *(The same rule gives tag `1.17.3` since 3.2.0, the copy 6.7.24 vendors.)*
 12. **The names.** The profile is `[lib.store]` and the feature is `store`: not `sqlite`, because there is no SQLite,
     and not `patra`, because an explicit `[features]` entry named like its own optional dependency never activates it
     (I/2026-12-03-feature-naming-its-own-optional-dep-never-activates-it; only the dependency's implicit feature would),
-    the shape D5 rules out for the bridges.
+    the shape D5 rules out for the bridges. *(Such an entry activates it since cyrius 6.7.20. The name stays.)*
 
 **Left to M9**, because D8 does not decide them (*each settled at M9: "As built" below*):
 
@@ -294,8 +303,8 @@ against.
 | an index on `id` | none (below) |
 | the 17 tests | 16 ported onto scratch files in `tests/patra_store.tcyr`; `test_busy_timeout_set` is row 22's |
 | the f64 twins | `gen_f64.py` transforms `store.cyr` and `patra_store.cyr` as it does every tier module; their bundle, and whether one file holds both tiers' documents, stay with M12 |
-| a transaction undone | patra 1.16.6's handle remembers each table's last page and a rollback does not clear it, so an append after a refused import could answer success and be lost, or land in another table's page, when a second writer had brought the file to the same generation. bhava clears it, as patra 1.17.1 does (`UPSTREAM(L39)`) |
-| L17's stand-in | `scripts/gates.sh` lints `src/patra_store.cyr` behind an `include` of `src/store.cyr`. `cyrius distlib --all` has the same limit one level up: it compiles each bundle alone, so it writes `dist/bhava-store.cyr` and then exits 1 on the core's and patra's names. `distlib --check` passes, and the gate builds and runs a consumer of the shipped bundles, `docs/examples/store.cyr`, on the three targets |
+| a transaction undone | patra 1.16.6's handle remembers each table's last page and a rollback does not clear it, so an append after a refused import could answer success and be lost, or land in another table's page, when a second writer had brought the file to the same generation. bhava clears it, as patra 1.17.1 does (`UPSTREAM(L39)`). *Since 3.2.0 patra 1.17.3 does it* |
+| L17's stand-in | `scripts/gates.sh` lints `src/patra_store.cyr` behind an `include` of `src/store.cyr`. `cyrius distlib --all` has the same limit one level up: it compiles each bundle alone, so it writes `dist/bhava-store.cyr` and then exits 1 on the core's and patra's names. `distlib --check` passes, and the gate builds and runs a consumer of the shipped bundles, `docs/examples/store.cyr`, on the three targets. *(Since 3.2.0, 2026-12-26: L17 is closed, so the gate lints the file like every other. `distlib --all` still compiles each bundle alone and exits 1.)* |
 
 **No index.** Measured on x86_64 ELF, scratch, not pinned, in µs a call:
 
@@ -317,7 +326,7 @@ removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends 
   - Storage ports, as everything does (ADR 008): the trait with all 14 methods, a ready-made backend, and `dyn`.
   - "Not found" is finally distinct from a failure, at every load and list.
   - No C library and no foreign-function layer: patra is Cyrius source inside the pinned stdlib.
-  - A long id gets the same answer at patra 1.16.6 and after the pin moves.
+  - A long id gets the same answer at patra 1.16.6 and since the pin moved to 1.17.3.
   - The documents are 2.x JSON text in both stores (D6), so the migration need change the container only, not the
     documents (whether the importer copies their text unchanged is left to M9).
 - **Negative**
@@ -338,7 +347,8 @@ removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends 
     shows the `seq` guarantee holds.
   - The text after `storage error: ` describes a patra failure, not SQLite's message. No 2.1.0 test reads that text
     from a store.
-  - bhava depends on patra's `STR` width and its `TEXT` contract, and carries the L9 stand-in until the pin moves.
+  - bhava depends on patra's `STR` width and its `TEXT` contract, and carried the L9 stand-in until the pin moved
+    (3.2.0).
   - The trait and its impl sit in two modules, and `cyrius lint` refuses, file by file, an `impl` of a trait declared
     in a sibling module (`cyrius/docs/development/issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md`,
     open at 6.7.18): on `src/patra_store.cyr` it would print "does not parse or compile, so lint checks were NOT run"
@@ -350,7 +360,8 @@ removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends 
     status, and the stand-in for the refusal, marked `UPSTREAM(L17)`, is chosen at M9. Measured at 6.7.18 in
     scratch, not pinned (P10, port-parity.md §14.8): the impl's file alone exits 1 and prints no warning line. The same
     file with an `include` of the trait's file lints clean, and so does a single file holding both, as the P10 probe
-    does. `src/` never includes, so the refusal falls on `src/patra_store.cyr`.
+    does. `src/` never includes, so the refusal falls on `src/patra_store.cyr`. *(Closed: cyrius lints such an `impl`
+    since 6.7.20, and the gate lints the file like every other one since 3.2.0. It still fails on lint's exit status.)*
 - **Neutral**
   - secureyeoman is unaffected: it does not enable `sqlite`, and stays on 2.x (D19).
   - `delete_*` and `prune_snapshots`, from the same 2.1.0 item, wait for 3.3+ (the roadmap's "Folded into 3.0.0"
@@ -359,7 +370,7 @@ removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends 
   - ADR 005's design, one trait and one JSON document per id, carries over. Its `SqliteStore` half is what this ADR
     replaces.
   - When the pin moves to patra 1.17.0, bhava's length check duplicates patra's own refusal; whether to keep it is
-    decided then.
+    decided then. *(The pin moved to 1.17.3 at 3.2.0, and the check stays: decision 4.)*
   - L9's second half, `TEXT` in `WHERE`, is a request for a feature, not a defect: bhava's schema never puts `TEXT`
     in a `WHERE`. Whether to file it is decided at M0 step 10.
 
@@ -390,4 +401,4 @@ removes old snapshots before 3.3 (`prune_snapshots`), so a program that appends 
     describes (8229-8236); and a load's shared lock still blocks when patra converts it to exclusive to replay a
     write-ahead log left behind (`_db_lock_sh`, 8073).
 - **patra 1.17.0**, which refuses a long query literal itself. Rejected by the maintainer's rule: the stdlib only at
-  the toolchain's pin (ADR 008).
+  the toolchain's pin (ADR 008). *(3.2.0 is on 1.17.3, which 6.7.24 vendors.)*

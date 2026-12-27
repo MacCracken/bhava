@@ -9,7 +9,7 @@
 the spec's recorded facts (scripts/oracle/spec_facts.txt; D17), so `<root>` needs no rust-old/; under BHAVA_SPEC=check
 it reads `<root>/rust-old/` and requires the record's answers. Every generated file is written and compared as bytes,
 UTF-8 with LF line ends, never through a text-mode newline translation: `--check` reports a CR or CRLF in a generated
-file, and `--write` repairs it, src/main.cyr's hand-written lines included (measured at cyrius 6.7.18: a CRLF hides
+file, and `--write` repairs it, src/main.cyr's hand-written lines included (measured at cyrius 6.7.24: a CRLF hides
 nothing, but a CR with no LF after it ends no line, so after a `#` comment it hides the code that follows it up to the
 next LF, a declaration included).
 
@@ -30,8 +30,8 @@ correctly rounded values, which is every correct MPFR (no host libm is read).
 
 Every mode first runs the self-checks: golden.py's codec, mpfr_ref.py's binding, rustsrc.py's readers against the
 spec's frozen facts, this file's models of Rust's exact operations against probe P1's checklist values, and the literal
-check (port plan §6.1's double-rounding branch point, probe P1-39, I/2026-11-12-no-f32-decimal-parse: no float literal
-of the spec rounds differently to binary32 through binary64, so none needs a bit pattern).
+check (port plan §6.1's double-rounding branch point: no float literal of the spec rounds differently to binary32
+through binary64, as cyrius rounded one until 6.7.23, so each has the same value whichever way it is read).
 
 This is sharira 2.1.1's generator frame (jantu's before it), with bhava's names, tiers and method set. What it writes
 at M0 part 2a:
@@ -46,8 +46,8 @@ at M0 part 2a:
   powf, sin, cos: MPFR, 0 ulp).
 - `midpoints` (tests/golden/midpoints.tsv): every binary32 argument of the f32 tier's narrowed functions (`ln`, and
   `powf` at bhava's two exponents) whose correctly rounded binary64 result is a binary32 midpoint, from
-  scripts/oracle/midpoints32.tsv (probe P2's list; `exp` has none), class C: the arguments src/crf32.cyr's tie-break
-  decides.
+  scripts/oracle/midpoints32.tsv (probe P2's list; `exp` has none), class C: the arguments where rounding through
+  binary64 needs a tie-break.
 - tests/golden/modules.txt (the harness's module list), and src/main.cyr's include block: [lib]'s list from
   cyrius.cyml, between the generated markers.
 """
@@ -66,7 +66,6 @@ import golden as g  # noqa: E402
 import mpfr_ref  # noqa: E402
 import rustsrc as rs  # noqa: E402
 import text_ref  # noqa: E402  (Rust's `{}` of a float, the `text` and `error` rows; ADR 014 Text 5)
-import gen_ucd  # noqa: E402  (the verified Unicode 18.0.0 tables src/ucd.cyr holds; ADR 014 Text 2)
 import rfc3339_ref  # noqa: E402  (chrono 0.4.45's RFC 3339 text, fields and differences; ADR 014 Time 2–4)
 import json_ref  # noqa: E402  (serde_json 1.0.154's text and number grammar; ADR 011 Decision 8)
 import json as _pyjson  # noqa: E402  (the document model's parser, held to serde's and bayan's rules below)
@@ -391,7 +390,7 @@ def rem_euclid(x, y):
 
 def model_checks():
     """The models against probe P1's checklist values (bits from the checklist; scripts/probes/p1_math.cyr reproduces
-    them on 6.7.18). Returns the number of checks."""
+    them on 6.7.24). Returns the number of checks."""
     n = 0
 
     def ok(cond, what):
@@ -670,7 +669,7 @@ def constants():
 
 
 def f32_literal(v):
-    """A decimal whose Cyrius f32 initialization (the binary64 of the text, rounded to binary32: P1-39) is exactly v."""
+    """A decimal whose Cyrius f32 initialization (P1-39) is exactly v, rounded once or through binary64."""
     if v != v or math.isinf(v):
         raise SystemExit(f"gen: no f32 literal for {v!r} (a typed f32 global takes no bit pattern without a warning)")
     for prec in range(1, 10):
@@ -719,15 +718,15 @@ def constants_data():
            f"# Regenerate: {REGENERATE}", "#",
            "# Every scalar const of the spec's library code, under its Rust doc comment. An f32 const has one value",
            "# per precision tier (D1): the f32 tier's `BHV_<MODULE>_<SCOPE>_<NAME>` is the nearest binary32 of its",
-           "# decimal text (a typed f32 global, since Cyrius refuses `const K: f32`), and the f64 tier's `BHV64_…`",
-           "# the nearest binary64 of the same text. An f64 const belongs to an f64 island and is `BHV64_…` alone,",
+           "# decimal text (a typed f32 global: Cyrius took no `const K: f32` before 6.7.23), and the f64 tier's",
+           "# `BHV64_…` the nearest binary64 of the same text. An f64 const belongs to an f64 island and is "
+           "`BHV64_…` alone,",
            "# which both tiers read. An integer const is precision-free: one `const BHV_…`. MODULE is the path under",
            "# rust-old/src ('/' → '_', a directory's mod.rs its directory), SCOPE the impl type or fn, if any. Each",
            "# float is written as the shortest decimal that initializes it exactly (Cyrius has no exponent literals),",
            "# or as its bit pattern where it has no short decimal (f64::MAX, the infinities, NaN). A typed f32 global",
-           "# rounds its decimal to binary64 and then to binary32 (I/2026-11-12-no-f32-decimal-parse, probe P1-39),",
-           "# which differs from rustc's one rounding only where the binary64 is a binary32 midpoint; gen.py's literal",
-           "# check (port plan §6.1's double-rounding branch point) proves none of the spec's literals is one.",
+           "# rounds its decimal once, as rustc does (since cyrius 6.7.23; probe P1-39). Before, it rounded it to",
+           "# binary64 first; gen.py's literal check proves that none of the spec's literals comes out differently.",
            "# tests/golden/constants.tsv pins every bit, and tests/parity_const.cyr replays it.", ""]
     for it, vals in scalar_items():
         out += doc_lines(it)
@@ -1230,7 +1229,7 @@ def math_rows():
     return m
 
 
-# ── midpoints: the binary32 arguments crf32's tie-break decides ──
+# ── midpoints: the binary32 arguments a narrowing's tie-break decides ──
 
 MIDPOINTS32 = HERE / "midpoints32.tsv"
 # name → (the row's fn, MPFR's name, the binary64 reference, the binary32 reference).
@@ -1254,8 +1253,8 @@ def read_lf(path):
 def midpoints32():
     """Probe P2's list (scripts/oracle/midpoints32.tsv), checked: [(name, [binary32 arguments], binary64 bits, binary32
     bits, plain narrowing's bits, side)] for every binary32 argument of the f32 tier's narrowed functions whose
-    correctly rounded binary64 result is exactly a binary32 midpoint, the only arguments where src/crf32.cyr's
-    narrowing takes its accurate tie-break. For each row: the listed binary64 is MPFR's and a binary32 midpoint; the
+    correctly rounded binary64 result is exactly a binary32 midpoint, the only arguments where a narrowing of that
+    binary64 needs a tie-break. For each row: the listed binary64 is MPFR's and a binary32 midpoint; the
     listed binary32 is MPFR's correctly rounded binary32 and the midpoint's neighbour on the exact value's side, which
     the tiny quotient (v − y) / ulp(y), at 512 and 256 bits, gives (non-zero, below one half, one sign at both
     precisions); and the listed plain narrowing (`f32_from(y)`, ties to even, `right` or `wrong`) is what ties to even
@@ -1342,8 +1341,9 @@ def display_text(t, x):
 
 def display_values(t, rng):
     """The floats the `{}` rows print at tier t: the specials; every power of ten in the format's range (every third
-    one in binary64) with its neighbours; the integers around 2^23 and 2^24 (fmtf.cyr's integer fast path ends below
-    2^24); decimal fractions of bhava's literals; mood-range and unit draws; and seeded draws over the finite bit
+    one in binary64) with its neighbours; the integers around 2^23 and 2^24 (the integer fast path of the printer
+    vendored up to 3.1.3 ended below 2^24); decimal fractions of bhava's literals; mood-range and unit draws; and seeded
+    draws over the finite bit
     patterns, uniform."""
     R = t.rnd
     xs = list(t.specials())
@@ -1375,8 +1375,8 @@ def display_values(t, rng):
 def text_rows():
     """tests/golden/text.tsv: Rust's `{}` of a float (`f32::to_string`, `f64::to_string`), class A, from text_ref.py's
     model of core's Display (Rust 1.100's flt2dec, read as text; ADR 014 Text 5), over display_values at each tier.
-    src/text.cyr's `_bhv_text_float` / `_bhv64_text_float` print through the vendored src/fmtf.cyr, the second
-    implementation."""
+    src/text.cyr's `_bhv_text_float` / `_bhv64_text_float` print through the stdlib's shortest-digit writers, the
+    second implementation."""
     m = g.Module("text")
     for t in TIERS:
         rng = Rng(SEED + 100 + t.width)
@@ -1580,7 +1580,7 @@ def time_rows():
     return m
 
 
-# ── json: serde_json 1.0.154's text and serde's reading, at bayan 1.11.1 (M1b part 3; ADR 011) ──
+# ── json: serde_json 1.0.154's text and serde's reading (M1b part 3; ADR 011) ──
 
 # RFC 8259's number grammar (serde_json's: parse_number and its integer, fraction and exponent parts).
 JSON_NUMBER = re.compile(r"-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
@@ -1628,41 +1628,59 @@ def nearest_bits(text, width):
     return b | (0x80000000 if neg else 0)
 
 
-def json_doc(b, depth_max=128):
+MISSING = object()
+
+# src/json.cyr's `_BHV_JSON_DEPTH`: the most nested containers of a document, the root counted.
+JSON_DEPTH = 512
+
+
+class JsonObject:
+    """A parsed JSON object: its (key, value) pairs in document order, a repeated key kept, since what a repeated key
+    means is the reader's to say (serde's derive refuses a field named twice, a HashMap keeps the last value, and
+    neither looks inside a member it skips)."""
+
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def field(self, name, default=MISSING):
+        """The value of a struct's field `name`: `default` when it is left out, JsonRefused when it is named twice."""
+        xs = [x for k, x in self.pairs if k == name]
+        if len(xs) > 1:
+            raise JsonRefused("a repeated field")
+        return xs[0] if xs else default
+
+
+def json_member(v):
+    """The (name, value) of an object of exactly one member, the form of an externally tagged variant; (None, None) for
+    any other value."""
+    if isinstance(v, JsonObject) and len(v.pairs) == 1:
+        return v.pairs[0]
+    return None, None
+
+
+def json_doc(b):
     """The document at the bytes b as the port's reader parses it (ADR 011 Decisions 3 and 5): UTF-8 by Rust's rules
     throughout, one JSON value with JSON's whitespace around it, no raw control byte in a string, no lone surrogate
-    escape and no key repeated in any object (bayan), at most 128 levels of nesting counting the root (bayan, P4-02.52–
-    .55). Numbers stay their text, as ('num', text). JsonRefused otherwise."""
+    escape (bayan) and at most JSON_DEPTH levels of nesting counting the root. An object is a JsonObject. Numbers stay
+    their text, as ('num', text). JsonRefused otherwise."""
     try:
         text = b.decode("utf-8")
     except UnicodeDecodeError:
         raise JsonRefused("not UTF-8") from None
 
-    def pairs(ps):
-        keys = [k for k, _ in ps]
-        if len(set(keys)) != len(keys):
-            raise JsonRefused("a repeated key")
-        return dict(ps)
-
     def const(c):
         raise JsonRefused(c)
     try:
-        v = _pyjson.loads(text, object_pairs_hook=pairs, parse_float=lambda t: ("num", t),
+        v = _pyjson.loads(text, object_pairs_hook=JsonObject, parse_float=lambda t: ("num", t),
                           parse_int=lambda t: ("num", t), parse_constant=const)
     except (ValueError, RecursionError):
         raise JsonRefused("not one JSON value") from None
 
     def walk(x, d):
-        if isinstance(x, dict):
-            if d + 1 > depth_max:
+        if isinstance(x, (JsonObject, list)):
+            if d + 1 > JSON_DEPTH:
                 raise JsonRefused("nesting")
-            for k, y in x.items():
-                walk(k, d + 1)
-                walk(y, d + 1)
-        elif isinstance(x, list):
-            if d + 1 > depth_max:
-                raise JsonRefused("nesting")
-            for y in x:
+            for y in ([z for kv in x.pairs for z in kv] if isinstance(x, JsonObject) else x):
                 walk(y, d + 1)
         elif isinstance(x, str) and any(0xD800 <= ord(c) <= 0xDFFF for c in x):
             raise JsonRefused("a lone surrogate")
@@ -1672,21 +1690,9 @@ def json_doc(b, depth_max=128):
 
 def json_struct_f64(b, names, width=64):
     """serde's derive reading a struct of binary64 fields (binary32 for width 32) named `names` (ADR 011 Decision 3):
-    an object by name in any order, unknown members skipped, each named field present (none repeated: json_doc) and a
-    number; or an array of exactly the fields in order. The fields' bits, or JsonRefused."""
-    v = json_doc(b)
-    if isinstance(v, dict):
-        vals = []
-        for n in names:
-            if n not in v:
-                raise JsonRefused("a missing field")
-            vals.append(v[n])
-    elif isinstance(v, list):
-        if len(v) != len(names):
-            raise JsonRefused("an array of another length")
-        vals = v
-    else:
-        raise JsonRefused("not a struct")
+    an object by name in any order, unknown members skipped, each named field present once and a number; or an array of
+    exactly the fields in order. The fields' bits, or JsonRefused."""
+    vals = json_struct_value(json_doc(b), names)
     out = []
     for x in vals:
         if not (isinstance(x, tuple) and x[0] == "num"):
@@ -1750,9 +1756,9 @@ def number_texts(rng):
 def struct_docs(names):
     """Documents for a struct of f64 fields `names` (one or two): the map form in both orders, the array form, every
     kind of unknown member (nested containers, escapes, a long number, `1e400`, a big integer, a surrogate pair),
-    whitespace, and each refusal ADR 011 names: a missing, repeated, null or string field, a repeated unknown key or
-    one inside an unknown member, an array of another length, other roots, invalid UTF-8, a raw control byte, a lone
-    surrogate escape, nesting past 128, trailing text."""
+    whitespace, a repeated unknown key and one inside an unknown member (serde reads past both), nesting to
+    JSON_DEPTH, and each refusal ADR 011 names: a missing, repeated, null or string field, an array of another length,
+    other roots, invalid UTF-8, a raw control byte, a lone surrogate escape, nesting past JSON_DEPTH, trailing text."""
     vals = ["0.0", "4.0", "-0", "1e-7", "300", "-5.5", "1e308", "1e400", "18446744073709551616", "2.5e-324"]
     docs = []
 
@@ -1777,10 +1783,13 @@ def struct_docs(names):
              obj(base + [("x", "1"), ("x", "2")]), "{" + '"x":{"y":1,"y":2},' + ",".join(f'"{k}":{v}' for k, v in base)
              + "}", obj(base)[:-1], "{" + '"x":"\\ud800",' + ",".join(f'"{k}":{v}' for k, v in base) + "}",
              "{" + '"x":"\\udc00x",' + ",".join(f'"{k}":{v}' for k, v in base) + "}",
-             "{" + '"x":[' * 126 + "]" * 126 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
-             "{" + '"x":[' * 127 + "]" * 127 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
-             "{" + '"x":[' * 128 + "]" * 128 + "," + ",".join(f'"{k}":{v}' for k, v in base) + "}",
+             obj(base + [("x", '{"":0,"":0}')]), obj(base + [("x", f'[{{"{names[0]}":1,"{names[0]}":2}}]')]),
+             obj(base + [("x", '{"y":1,"y":2}'), (names[0], "1.5")]), obj([(names[0], "null")] + base),
+             obj(base + [("x", "[1e400,-1e1000000]"), ("x", "1e-1000000")]),
              obj(base).replace(":", " : ").replace(",", " , "), obj(base).replace("{", "{ ")]
+    # The document's own object is one level, so a member may nest one level less than JSON_DEPTH.
+    for k in (127, 128, JSON_DEPTH - 1, JSON_DEPTH):
+        docs += [obj([("x", "[" * k + "]" * k)] + base), obj(base + [("x", '{"":' * k + "0" + "}" * k)])]
     out = [d.encode("utf-8") for d in docs]
     out += [b'{"x":"\xff",' + obj(base)[1:].encode(), b'{"x":"\xc0\xaf",' + obj(base)[1:].encode(),
             b'{"x":"a\x01b",' + obj(base)[1:].encode(), b'{"x":"\xed\xa0\x80",' + obj(base)[1:].encode(),
@@ -1901,10 +1910,10 @@ def json_unit(v, names):
     Name among `names`. Its index, or JsonRefused."""
     if isinstance(v, str):
         key = v
-    elif isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None:
-        key = next(iter(v))
     else:
-        raise JsonRefused("not a unit variant")
+        key, payload = json_member(v)
+        if key is None or payload is not None:
+            raise JsonRefused("not a unit variant")
     if key not in names:
         raise JsonRefused("an unknown variant")
     return names.index(key)
@@ -1914,20 +1923,7 @@ def json_struct_units(b, fields, enums):
     """serde's derive reading a struct whose fields are unit enums (`fields[i]` of the enum whose names are
     `enums[i]`): by name in any order, unknown members skipped, each present once; or the array of the fields in
     order. The indices, or JsonRefused."""
-    v = json_doc(b)
-    if isinstance(v, dict):
-        vals = []
-        for f in fields:
-            if f not in v:
-                raise JsonRefused("a missing field")
-            vals.append(v[f])
-    elif isinstance(v, list):
-        if len(v) != len(fields):
-            raise JsonRefused("an array of another length")
-        vals = v
-    else:
-        raise JsonRefused("not a struct")
-    return [json_unit(x, names) for x, names in zip(vals, enums)]
+    return [json_unit(x, names) for x, names in zip(json_struct_value(json_doc(b), fields), enums)]
 
 
 def unit_docs(names):
@@ -2148,25 +2144,23 @@ def json_profile(b, kinds, levels):
     `name` and `traits` required, a missing `description` None) or the array of its three fields; `name` a string,
     `description` a string or null, `traits` a map whose keys are TraitKind names and whose values are TraitLevel unit
     variants, a kind left out Balanced. (name, description, levels), or JsonRefused."""
-    v = json_doc(b)
-    if isinstance(v, dict):
-        if "name" not in v or "traits" not in v:
-            raise JsonRefused("a missing field")
-        name, desc, tm = v["name"], v.get("description"), v["traits"]
-    elif isinstance(v, list):
-        if len(v) != 3:
-            raise JsonRefused("an array of another length")
-        name, desc, tm = v
-    else:
-        raise JsonRefused("not a struct")
-    if not isinstance(name, str) or not (desc is None or isinstance(desc, str)) or not isinstance(tm, dict):
+    name, desc, tm = json_option_struct(json_doc(b), ["name", "description", "traits"], ["description"])
+    if not isinstance(name, str) or not (desc is None or isinstance(desc, str)):
         raise JsonRefused("a field of another type")
+    return name, desc, json_trait_map(tm, kinds, levels)
+
+
+def json_trait_map(v, kinds, levels):
+    """`trait_array_serde`'s reading (traits/profile.rs:21): a map into a HashMap<TraitKind, TraitLevel>, every member
+    read, the last value of a repeated kind kept, a kind left out Balanced. The levels, or JsonRefused."""
+    if not isinstance(v, JsonObject):
+        raise JsonRefused("no trait map")
     lv = [2] * len(kinds)
-    for key, x in tm.items():
+    for key, x in v.pairs:
         if key not in kinds:
             raise JsonRefused("an unknown TraitKind")
         lv[kinds.index(key)] = json_unit(x, levels)
-    return name, desc, lv
+    return lv
 
 
 def traits_profile_rows(m, kinds, groups, levels, behs):
@@ -2266,7 +2260,12 @@ def traits_profile_rows(m, kinds, groups, levels, behs):
         '{"name":"n\\"q","description":"\\ud83d\\ude00","traits":{}}', '{"name":"\\ud800","traits":{}}',
         ' {"name" : "n" , "traits" : { "Warmth" : "High" } } ', '{"name":"n","traits":{}}x', "null", "[]", "{}",
         '"n"', "", '{"name":"n","traits":{"Warmth":{"High":null,"Low":null}}}',
-        '{"name":"n","traits":{"Warmth":{"High":1}}}', '{"name":"n","traits":{"x":{"y":1,"y":2}}}']]
+        '{"name":"n","traits":{"Warmth":{"High":1}}}', '{"name":"n","traits":{"x":{"y":1,"y":2}}}',
+        '{"name":"n","traits":{"Warmth":"High","Humor":"Low","Warmth":"Low","Warmth":"Highest"}}',
+        '{"name":"n","traits":{"Warmth":"Maximum","Warmth":"Low"}}',
+        '{"name":"n","traits":{"Warmth":"High","Warmth":"Maximum"}}',
+        '{"name":"n","traits":{"Warmth":"High"},"traits":{"Warmth":"Low"}}',
+        '{"name":"n","traits":{},"x":1,"x":{"Warmth":"High","Warmth":"Low"}}']]
     docs += [b'{"name":"\xff","traits":{}}', b'{"name":"n","description":"\xc0\xaf","traits":{}}',
              b'{"name":"n","traits":{},"x":"\xff"}']
     for d in docs:
@@ -2806,16 +2805,7 @@ def json_trigger(b, emos):
 
 def json_trigger_value(v, emos):
     """json_trigger, of a parsed value."""
-    if isinstance(v, dict):
-        if "name" not in v or "responses" not in v:
-            raise JsonRefused("a missing field")
-        name, resp = v["name"], v["responses"]
-    elif isinstance(v, list):
-        if len(v) != 2:
-            raise JsonRefused("an array of another length")
-        name, resp = v
-    else:
-        raise JsonRefused("not a struct")
+    name, resp = json_struct_value(v, ["name", "responses"])
     if not isinstance(name, str) or not isinstance(resp, list):
         raise JsonRefused("a field of another type")
     out = []
@@ -2969,27 +2959,19 @@ def es_json(st, emos):
 
 
 def json_struct_value(v, names, optional_tail=0):
-    """serde's derive reading a struct from a parsed value: by name (unknown skipped, each named field present, the
-    last `optional_tail` fields `#[serde(default)]` and so may be missing) or a sequence of exactly the fields, its
+    """serde's derive reading a struct from a parsed value: by name (unknown skipped, each named field present once,
+    the last `optional_tail` fields `#[serde(default)]` and so may be missing) or a sequence of exactly the fields, its
     defaulted tail may be cut short. [field value or MISSING], or JsonRefused."""
-    if isinstance(v, dict):
-        out = []
-        for k, n in enumerate(names):
-            if n in v:
-                out.append(v[n])
-            elif k >= len(names) - optional_tail:
-                out.append(MISSING)
-            else:
-                raise JsonRefused("a missing field")
+    if isinstance(v, JsonObject):
+        out = [v.field(n) for n in names]
+        if any(x is MISSING for x in out[:len(names) - optional_tail]):
+            raise JsonRefused("a missing field")
         return out
     if isinstance(v, list):
         if not len(names) - optional_tail <= len(v) <= len(names):
             raise JsonRefused("an array of another length")
         return list(v) + [MISSING] * (len(names) - len(v))
     raise JsonRefused("not a struct")
-
-
-MISSING = object()
 
 
 def json_mood_value(v):
@@ -4122,14 +4104,14 @@ def json_tendency(b):
     one-element array); a struct variant's bare name, or a null payload, and a payload on Neutral are refused.
     (kind index, intensity), or JsonRefused."""
     v = json_doc(b)
-    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+    name, val = json_member(v)
+    if isinstance(v, str) or (name is not None and val is None):
         k = json_unit(v, TENDENCY)
         if TENDENCY[k] != "Neutral":
             raise JsonRefused("a struct variant without its fields")
         return k, 0.0
-    if not (isinstance(v, dict) and len(v) == 1):
+    if name is None:
         raise JsonRefused("not one variant")
-    name, val = next(iter(v.items()))
     if name not in TENDENCY:
         raise JsonRefused("an unknown variant")
     if name == "Neutral":
@@ -4354,11 +4336,11 @@ def rules_json(req, mx, mn):
 def json_option_struct(v, names, optional):
     """serde's derive reading a struct some of whose fields (`optional`) are `Option<T>`: a missing one is None in the
     map form; a sequence still holds every field. [value or None], or JsonRefused."""
-    if isinstance(v, dict):
-        for n in names:
-            if n not in v and n not in optional:
-                raise JsonRefused("a missing field")
-        return [v.get(n) for n in names]
+    if isinstance(v, JsonObject):
+        out = [v.field(n) for n in names]
+        if any(x is MISSING and n not in optional for x, n in zip(out, names)):
+            raise JsonRefused("a missing field")
+        return [None if x is MISSING else x for x in out]
     return json_struct_value(v, names)
 
 
@@ -6208,13 +6190,13 @@ def json_strat_value(v, emos):
     """serde's reading of one (ADR 011 Decision 3), as json_tendency's: Accept a unit variant, the others one-member
     objects whose value is the variant's struct, by name or as an array."""
     names = [n for n, _ in STRATEGIES]
-    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+    name, val = json_member(v)
+    if isinstance(v, str) or (name is not None and val is None):
         if json_unit(v, names) != 0:
             raise JsonRefused("a struct variant without its fields")
         return strat(0)
-    if not (isinstance(v, dict) and len(v) == 1):
+    if name is None:
         raise JsonRefused("not one variant")
-    name, val = next(iter(v.items()))
     if name not in names:
         raise JsonRefused("an unknown variant")
     k = names.index(name)
@@ -7414,13 +7396,13 @@ def rule_json(r, emos):
 def json_rule_value(v, emos):
     """serde's reading of a DisplayRule, as json_strat_value's: Neutralize a unit variant, the others structs."""
     names = [n for n, _ in DISPLAY_RULES]
-    if isinstance(v, str) or (isinstance(v, dict) and len(v) == 1 and next(iter(v.values())) is None):
+    name, val = json_member(v)
+    if isinstance(v, str) or (name is not None and val is None):
         if json_unit(v, names) != 3:
             raise JsonRefused("a struct variant without its fields")
         return 3, (), 0.0
-    if not (isinstance(v, dict) and len(v) == 1):
+    if name is None:
         raise JsonRefused("not one variant")
-    name, val = next(iter(v.items()))
     if name not in names or name == "Neutralize":
         raise JsonRefused("an unknown variant, or a unit variant with a payload")
     k = names.index(name)
@@ -10307,18 +10289,9 @@ def json_manifested(v, kinds, levels, emos):
     """serde's reading of a ManifestedProfile, each field as its own type reads it."""
     q = json_struct_value(v, MANIFEST_FIELDS)
     m = Manifested.__new__(Manifested)
-    if not isinstance(q[0], (dict, list)):
-        raise JsonRefused("no profile")
-    pr = json_struct_value(q[0], ["name", "description", "traits"]) if not isinstance(q[0], dict) or (
-        "description" in q[0]) else [q[0].get("name"), None, q[0].get("traits")]
+    pr = json_option_struct(q[0], ["name", "description", "traits"], ["description"])
     m.name, m.desc = json_text(pr[0]), None if pr[1] is None else json_text(pr[1])
-    if not isinstance(pr[2], dict):
-        raise JsonRefused("no trait map")
-    m.lv = [2] * 15
-    for k, x in pr[2].items():
-        if k not in kinds:
-            raise JsonRefused("an unknown trait")
-        m.lv[kinds.index(k)] = json_unit(x, levels)
+    m.lv = json_trait_map(pr[2], kinds, levels)
     m.mood, m.strat = json_mood_value(q[1]), json_unit(q[2], [x[0] for x in REASONING_PAIRS])
     m.spirit = [[json_spirit_item(x, fs) for x in json_list(lst)]
                 for lst, (_, _, fs, _, _) in zip(json_struct_value(q[3], [x[0] for x in SPIRIT_LISTS]), SPIRIT_LISTS)]
@@ -11492,10 +11465,9 @@ def at_context_json(c):
 def at_context_read(d):
     """serde_json reading a TimeContext: the one-member object of a variant whose value is its struct (by name or as an
     array); the context with the fields its kind lacks at +0.0, or JsonRefused."""
-    v = json_doc(d.encode())
-    if not isinstance(v, dict) or len(v) != 1:
+    name, body = json_member(json_doc(d.encode()))
+    if name is None:
         raise JsonRefused("no one-member object")
-    (name, body), = v.items()
     if name not in TIME_KINDS:
         raise JsonRefused("no variant")
     k = TIME_KINDS.index(name)
@@ -11763,7 +11735,7 @@ def ucd_rows():
     """tests/golden/ucd.tsv, class A: each predicate over every scalar value, as the ranges of the scalars it is true
     for (`<predicate>::ranges`: v:n, then each range's first and last), and `char::to_lowercase` over every scalar
     value, as the scalars it changes (`char::to_lowercase::changed`: v:n, then each as cp, its first lowercase code
-    point and its second or -1), all from text_ref.py, independent of gen_ucd.py's encoding (ADR 014 Text 5)."""
+    point and its second or -1), all from text_ref.py, independent of lib/unicode's tables (ADR 014 Text 5)."""
     m = g.Module("ucd")
     cps = scalar_values()
     for name, fn in UCD_PREDICATES:
@@ -12143,79 +12115,6 @@ MODULES64 += [(m_, (lambda b: lambda: tier_build(T64, b))(globals()[f"{m_}_rows"
               ("compat", "psychology", "sociology", "physiology", "microbiology", "atomic_time", "neuroscience")]
 
 
-# ── src/ucd.cyr: the Unicode tables text.cyr reads (M1b; ADR 014 Text 1–3, D10) ──
-
-# (gen_ucd's property, the table's name in src/ucd.cyr, Rust's predicate that reads it).
-UCD_TABLES = (("White_Space", "WS", "is_whitespace"), ("Alphabetic", "ALPHA", "is_alphabetic, is_alphanumeric"),
-              ("N", "N", "is_numeric, is_alphanumeric (Nd, Nl and No merged)"), ("Cased", "CASED", "is_cased"),
-              ("Case_Ignorable", "CI", "is_case_ignorable"))
-UCD_RANGE_HEX, UCD_RANGES_PER_LINE = 12, 9
-UCD_RUN_HEX, UCD_RUNS_PER_LINE = 19, 5
-UCD_DELTA_BIAS = 0x800000
-
-
-def _hex_literal(records, per_line):
-    """bijli's string-literal layout (src/touchstone_data.cyr's _bj_ts_esc): a newline, then the records, `per_line`
-    to a line, the lines joined by newlines. Record r starts at byte 1 + (len * per_line + 1) * (r / per_line) +
-    len * (r % per_line)."""
-    lines = ["".join(records[k:k + per_line]) for k in range(0, len(records), per_line)]
-    return "\n" + "\n".join(lines)
-
-
-def ucd_data(root):
-    """src/ucd.cyr: gen_ucd.py's verified tables (the extracts under scripts/oracle/ucd/, at the spec's Unicode
-    version) as hex text in string literals, which the compiler does not count as static data (ADR 014,
-    Consequences): each property's ranges, and the lowercase map's runs of one delta (U+0130, the one mapping of two
-    code points, is text.cyr's own case)."""
-    t = gen_ucd.load(root)
-    runs = gen_ucd._runs(t.lower)
-    multi = sorted((cp, low) for cp, low in t.lower.items() if len(low) != 1)
-    if multi != [(0x130, (0x69, 0x307))]:
-        raise SystemExit(f"gen: the lowercase map's multi-code-point entries are {multi}, not U+0130's alone")
-    rl, nl = UCD_RANGE_HEX * UCD_RANGES_PER_LINE + 1, UCD_RUN_HEX * UCD_RUNS_PER_LINE + 1
-    out = [f"# ucd.cyr — Rust {t.rust_version}'s Unicode tables (Unicode {t.version}) for src/text.cyr's properties "
-           "and lowercase.", "#",
-           "# GENERATED by scripts/oracle/gen.py from scripts/oracle/ucd/ (the verified extracts, through gen_ucd.py's",
-           "# tables; ADR 014 Text 1-3, D10). Do not edit. Regenerate: " + REGENERATE, "#"]
-    out += wrap("#", "Each table is hex text in one string literal, which is not static data where i64 arrays of the "
-                "same ranges would be (ADR 014, Consequences), in bijli's layout (bijli src/touchstone_data.cyr): a "
-                f"newline, then the records, a newline after each {UCD_RANGES_PER_LINE} ranges or {UCD_RUNS_PER_LINE} "
-                f"runs. A range is {UCD_RANGE_HEX} uppercase hex digits, its first and last code points, six each, "
-                f"so range r starts at byte 1 + {rl}*(r / {UCD_RANGES_PER_LINE}) + {UCD_RANGE_HEX}*(r % "
-                f"{UCD_RANGES_PER_LINE}). The ranges ascend and do not overlap. A lowercase run is {UCD_RUN_HEX} "
-                f"digits: its first and last code points (six each), its delta (lowercase - code point) plus "
-                f"0x{UCD_DELTA_BIAS:X} (six) and its step (one: 0 for a run of one code point, else 1 or 2, Rust's "
-                f"table generator's strides), so run r starts at byte 1 + {nl}*(r / {UCD_RUNS_PER_LINE}) + "
-                f"{UCD_RUN_HEX}*(r % {UCD_RUNS_PER_LINE}). A code point in a run maps to itself plus the delta when "
-                "its distance from the first is a multiple of the step, else to itself. The runs ascend and do not "
-                "overlap. tests/golden/ucd.tsv sweeps every scalar value through text.cyr against "
-                "scripts/oracle/text_ref.py's independent model (probe P5's M1b half).")
-    out += ["# UPSTREAM(L3): cyrius:docs/development/issues/"
-            "2026-12-09-unicode-has-no-full-lowercase-properties-or-utf8-decoder.md",
-            "#   replace with lib/unicode's tables once it ships them at Rust's Unicode version; parity: every ucd and",
-            "#   text row unchanged", ""]
-    for prop, short, users in UCD_TABLES:
-        ranges = t.ranges[prop]
-        recs = [f"{lo:06X}{hi:06X}" for lo, hi in ranges]
-        out += [f"# {prop} ({users}): {len(ranges)} ranges, {sum(hi - lo + 1 for lo, hi in ranges):,} code points.",
-                f"const _BHV_UCD_{short}_N = {len(ranges)};",
-                f"var _bhv_ucd_{short.lower()} = \"{_hex_literal(recs, UCD_RANGES_PER_LINE)}\";", ""]
-    recs = []
-    for lo, hi, d, step in runs:
-        if not -UCD_DELTA_BIAS < d < UCD_DELTA_BIAS:
-            raise SystemExit(f"gen: a lowercase delta {d} does not fit the 24-bit field")
-        recs.append(f"{lo:06X}{hi:06X}{d + UCD_DELTA_BIAS:06X}{step:X}")
-    out += [f"# The lowercase map (char::to_lowercase's LOWERCASE_LUT and the Latin-1 fast paths' answers): "
-            f"{len(t.lower) - 1:,} single-code-point", f"# mappings in {len(runs)} runs; U+0130 maps to U+0069 U+0307.",
-            f"const _BHV_UCD_LOWER_N = {len(runs)};",
-            f"var _bhv_ucd_lower = \"{_hex_literal(recs, UCD_RUNS_PER_LINE)}\";"]
-    text = "\n".join(out) + "\n"
-    for line in text.split("\n"):
-        if len(line) > 120:
-            raise SystemExit(f"gen: ucd.cyr line over 120 columns: {line[:60]}")
-    return text
-
-
 # ── src/traits_data.cyr: the descriptions tables (M2 part 1; plan §4.1) ──
 
 def enum_variants(module, name):
@@ -12522,7 +12421,6 @@ def outputs(root):
         "\n# and tests/f64/parity.tcyr the f64 tier's (`f64/<module>`, M12)\n"
         + "".join(f"{name}\n" for name, _ in MODULES) + "".join(f"f64/{name}\n" for name, _ in MODULES64))
     out["src/constants.cyr"] = constants_data()
-    out["src/ucd.cyr"] = ucd_data(root)
     out["src/traits_data.cyr"] = traits_data()
     out["src/archetype_data.cyr"] = archetype_data()
     out["src/presets_data.cyr"] = presets_data()

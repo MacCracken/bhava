@@ -16,8 +16,8 @@
 # parse takes it). `bhava` and `bhava=` enable every level, as tracing reads a target with no level. The level is the
 # last `bhava` item's when there is one, else the last level word's.
 # - The change: a value with no item (`""`, `","`) gives the default, WARN, as an unset variable does, where sharira's
-#   gives OFF. PE's getenv reads an empty value as unset (probe P8-02.05, ledger L27), so only this reading is the same
-#   on every target.
+#   gives OFF. PE's getenv read an empty value as unset until cyrius 6.7.19 (probe P8-02.05, ledger L27), so this was
+#   the only reading that was the same on every target; it stays, so that no value changes its meaning.
 # - Anything else (blanks, another target, a per-module one such as `bhava::mood=debug`, a prefix of `bhava`, span and
 #   field directives, misspelled levels) is refused: WARN applies, with one warning.
 # - The variable's name is matched in any case on PE (P8-02.04), as Windows' environment is; on Linux only
@@ -27,16 +27,15 @@
 # ── spans and events ──
 # Every call site sits under `#ifdef BHV_TRACING`, so a build without `-D BHV_TRACING` compiles none of it (D5). Each of
 # 2.1.0's `#[instrument(skip_all)]` fns opens a span named as tracing names it (the fn's name), at tracing's default
-# INFO level. sakshi 2.5.10's `sakshi_span_enter` tests no level, so the span goes through _bhv_span_enter, which tests
-# it first and reports whether it entered, and _bhv_span_exit, which closes only a span that was entered:
+# INFO level, through sakshi's level-gated pair (`sakshi_span_enter_at` / `_exit_at`, sakshi 2.6.0 and later). bhava's
+# pair tests the level first and hands the answer from the enter to the exit: a span the level keeps shut then writes
+# nothing, where sakshi counts it in a global that two threads would race on.
 #
 #     #ifdef BHV_TRACING
 #     var sp = _bhv_span_enter("stimulate", 9);
 #     defer { _bhv_span_exit(sp); }
 #     #endif
 #
-# UPSTREAM(L6): sakshi 2.6.0's `sakshi_span_enter_at(level, …)` tests the level itself; the pair calls it once the pin
-#   moves past 2.5.10; parity: tests/logging.tcyr unchanged.
 # An event (`tracing::warn!`, `debug!`) is _bhv_event: its text is what tracing's fmt layer prints after the level,
 # `<target>: <message>` (`bhava::preference: ignoring non-finite preference outcome`), built only when its level passes,
 # in a stack buffer, so an event allocates nothing. The events that carry fields (storage's, the sentiment monitor's)
@@ -181,18 +180,18 @@ fn bhv_log_init(): i64 {
 # ── spans ──
 
 # Opens the span `name` (`len` bytes; a static text, which sakshi keeps a pointer to until the span closes) when INFO
-# events pass, tracing's level for `#[instrument]`. Returns 1 when it opened the span, 0 when the level kept it shut:
-# hand the result to _bhv_span_exit.
+# events pass, tracing's level for `#[instrument]`. Returns 1 when it handed the span to sakshi, which opens it unless
+# INFO is compiled out or 16 are open already, and 0 when the level kept it shut: hand the result to _bhv_span_exit.
 fn _bhv_span_enter(name, len): i64 {
     if (sakshi_get_level() < SK_INFO) { return 0; }
-    sakshi_span_enter(name, len);
+    sakshi_span_enter_at(SK_INFO, name, len);
     return 1;
 }
 
-# Closes the span _bhv_span_enter opened when `entered` is 1; does nothing otherwise, so a span is closed exactly
-# when it was opened, whatever the level did in between. Returns 0.
+# Closes the span _bhv_span_enter opened when `entered` is 1; does nothing otherwise, nor for a span sakshi refused, so
+# a span is closed exactly when it was opened, whatever the level did in between. Returns 0.
 fn _bhv_span_exit(entered): i64 {
-    if (entered == 1) { sakshi_span_exit(); }
+    if (entered == 1) { sakshi_span_exit_at(SK_INFO); }
     return 0;
 }
 

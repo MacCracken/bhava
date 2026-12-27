@@ -6,12 +6,8 @@
 # what only the port has.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -388,14 +384,17 @@ fn owned(): i64 {
     _bhv_alloc_disarm();
     var c0: BhvRegulatedMood;
     ok = ok + bhv_regulated_mood_clone(&c0, &m);
-    z = bhv_regulated_mood_strategy(&c0, 0);
-    x = z.amount;
-    var y: f32 = x * f32_from(1024.0);
-    z = bhv_regulated_mood_strategy(&c0, 255);
-    x = z.amount;
-    var w: f32 = x * f32_from(1024.0);
-    ok = ok * 10 + (y == f32_from(344.0)) + (w == f32_from(599.0));
-    assert_eq(ok, 2, "with no memory to be had, a full history still keeps its newest 256");
+    ok = ok * 1000 + (bhv_regulated_mood_strategy_count(&c0) == 256);
+    k = 0;
+    while (k < 256) {
+        z = bhv_regulated_mood_strategy(&c0, k);
+        x = z.amount;
+        var y: f32 = x * f32_from(1024.0);
+        var w: f32 = _bhv_of_int(344 + k);
+        ok = ok + (y == w);
+        k = k + 1;
+    }
+    assert_eq(ok, 257, "with no memory to be had, a full history still keeps its newest 256, in order");
     bhv_regulated_mood_drop(&c0);
     bhv_regulated_mood_drop(&m);
     var live = _bhv_alloc_live;

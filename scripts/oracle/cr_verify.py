@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify bhava's correctly rounded primitives against MPFR (ADR 010 Decision 5), bit for bit, on every target.
+"""Verify bhava's correctly rounded functions against MPFR (ADR 010 Decision 5), bit for bit, on every target.
 
     python3 -I -B scripts/oracle/cr_verify.py --quick                # routine, for the gates: a fixed 1/10 sample
     python3 -I -B scripts/oracle/cr_verify.py                        # the full run, for the record
@@ -10,23 +10,23 @@
                                                                      # in DIR (default build/cr-verify, gitignored)
     python3 -I -B scripts/oracle/cr_verify.py --quick --tamper ln    # self-test: must report mismatches and exit 1
 
-The functions (ADR 010's table; port plan §5 step 5, and step 9's P2 row for the dense sweep):
-- binary64: src/crmath.cyr's `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (kimiya 2.0.2's, vendored by
-  scripts/vendor_crmath.py), each with its `_fast` path checked against the full result wherever its rounding test
-  passes and its `_acc` path forced; and, on every argument, src/crf32.cyr's f64-tier names `_bhv64_cr_exp`, `_log`,
-  `_pow`, `_sin` and `_cos`, which the f64 tier and the f32 tier's f64 islands call;
-- binary32: src/crf32.cyr's `_bhv_cr_expf`, `_logf` and `_powf`, which narrow the binary64 result and settle a binary32
-  midpoint with the accurate path's side. Each result is compared with MPFR at 24 bits, the binary64 it narrows with
-  MPFR at 53, the driver's midpoint test (`_bhv_f32_is_mid`) with this script's (`f32_mid`), and the target's plain
-  narrowing of that binary64 (`f32_from`) with round to nearest even.
-`--tamper` takes one of the eight names (the result word: the full result, the accurate one where it is forced, the
-binary32 bits), `<exp|ln|pow|sin|cos>_fast` (a fast result where its test passed) or `bhv64_<exp|log|pow|sin|cos>` (the
-f64 tier's result), and flips its last bit at one argument per driver run. Exit status 1 on any mismatch, signaling
-NaN result (any function, path or region checked), fast/full disagreement, midpoint-test or narrowing disagreement,
-P2-row disagreement, cross-target difference, listed round-to-nearest worst case that is not one, or failing
+The functions (ADR 010's table; port plan §5 step 5, and step 9's P2 row for the dense sweep) are src/crf32.cyr's, the
+stdlib's `ganita_f64_*_cr` and `ganita_f32_*_cr` since 3.2.0, so this holds the pinned toolchain's ganita to MPFR on the
+arguments bhava calls it with:
+- binary64: `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos`, which the f64 tier and the f32 tier's f64 islands call;
+- binary32: `_bhv_cr_expf`, `_logf` and `_powf`. Each result is compared with MPFR at 24 bits, the binary64 result at
+  the widened argument with MPFR at 53, and the target's plain narrowing of that binary64 (`f32_from`) with round to
+  nearest even; this script's midpoint test (`f32_mid`) counts the results only a tie-break gets right.
+`--tamper` takes one of the eight names and flips the last bit of its result at one argument per driver run. Exit
+status 1 on any mismatch, signaling NaN result (any function or region checked), narrowing disagreement, P2-row
+disagreement, cross-target difference, listed round-to-nearest worst case that is not one, or failing
 self-check (a 'self-check failed' line names it); 2 on a usage error, a missing runner, a missing or
 malformed input (MPFR, scripts/oracle/midpoints32.tsv, the golden corpus), a run under `python3 -O` (which would drop
 the self-checks' asserts), or a build or run failure; else 0.
+
+Up to 3.1.3 the binary64 functions were vendored from kimiya, and this also forced their accurate paths, checked their
+fast paths' flags and compared the narrowing's midpoint test; those are ganita's own now, and its suites test them. The
+arguments only an accurate path gets right are still here (RN_WORST and kimiya's hard cases).
 
 sharira 2.1.1's scripts/oracle/cr_verify.py (mastishk's, rasayan 2.0.1's, ushma's and kimiya's before it), cut to
 bhava's set, with these changes:
@@ -34,31 +34,24 @@ bhava's set, with these changes:
   20 + kimiya's). bhava calls no sincos, acos or atan2, and no binary32 sin, cos, sincos, acos or atan2, so their
   families, hard cases (HARD_ASIN, HARD_ACOS, HARD_ATAN, the bond and dihedral angles) and jantu's sin / cos midpoint
   arguments are gone.
-- The f64 tier's names are new: the driver's result file has a third region, `_bhv64_cr_<f>` at the same arguments,
-  compared with MPFR on every argument and target. For pow every region's reference applies IEEE 754-2019's
-  signaling-NaN rule (§6.2: an sNaN operand gives a quiet NaN), as kimiya 2.0.2's pow (and so `_bhv64_cr_pow`, its
-  `_fast` and `_acc` paths), `_bhv_cr_powf` and glibc's pow / powf, which 2.1.0 calls, do, where MPFR (no sNaN) gives
-  pow(NaN, ±0) = pow(1, NaN) = 1. For binary32 the third region is the target's plain narrowing `f32_from(y)`, which
-  also counts how many tie-broken midpoints plain narrowing would misround.
+- The reference applies IEEE 754-2019's signaling-NaN rule (§6.2: an sNaN operand gives a quiet NaN), as ganita's pow
+  and glibc's pow / powf, which 2.1.0 calls, do, where MPFR (no sNaN) gives pow(NaN, ±0) = pow(1, NaN) = 1. The
+  target's plain narrowing `f32_from(y)` counts how many tie-broken midpoints plain narrowing would misround.
 - NaN arguments are carried as their bit patterns (`NaNBits`), so a signaling NaN reaches the driver as itself:
   Python's float of a binary32 sNaN, and from_bits of any NaN pattern, are quiet NaNs. Every special section has sNaN,
   −sNaN, the largest-payload sNaN and payload qNaNs, and the golden corpus's NaN rows keep their bits. A NaN result
   matches any NaN in value, as in sharira's and the corpus's class C, but it must be a quiet one: every result where
   the reference is a NaN is gated on its quiet bit, on every target, in every region (IEEE 754-2019 §6.2: an sNaN
-  operand gives a quiet NaN; glibc 2.44, which 2.1.0 calls, returns one; src/crf32.cyr's header has the rule). That
-  covers the f64 tier's `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, and since kimiya 2.0.2 (M0 part 3b's
-  re-pin) the vendored `_bhv_km_cr_*` with their `_fast` and `_acc` paths and the binary64 under a binary32 function
-  (the vendored function at the widened argument) too. kimiya 2.0.1 returned a signaling NaN argument as it was, so
-  those regions were counted and not gated before (252 signaling-NaN results a target). Across targets a NaN whose
-  payload or sign differs is counted and reported, not gated, because an arithmetic NaN's bits are unspecified (x86's
-  default NaN is negative, aarch64's positive, and `x + y` of a quiet and a signaling NaN keeps x86's first operand
-  but aarch64's quieted signaling one, as in pow's and powf's sNaN branch): every other bit must agree.
-- The seeds are bhava's own, 8001 to 8402, a range no sibling's cr_verify.py uses (kimiya's, ganita's, ushma's,
+  operand gives a quiet NaN; glibc 2.44, which 2.1.0 calls, returns one; src/crf32.cyr's header has the rule). Across
+  targets a NaN whose payload or sign differs is counted and reported, not gated, because an arithmetic NaN's bits are
+  unspecified (x86's default NaN is negative, aarch64's positive, and `x + y` of a quiet and a signaling NaN keeps
+  x86's first operand but aarch64's quieted signaling one): every other bit must agree.
+- The seeds are bhava's own, 8001 to 8401, a range no sibling's cr_verify.py uses (kimiya's, ganita's, ushma's,
   rasayan's, mastishk's, sangha's, jantu's, sharira's and bijli's, read 2026-12-07: theirs are below 7300 or from
   9000 up). kimiya's families draw afresh with 8001 (exp), 8004 (ln), 8006 (pow), 8007 (sin) and 8008 (cos), so the
-  arguments are new evidence for the same vendored code; bhava's call-site families take 8021, 8024, 8026, 8027 and
+  arguments are new evidence for the same algorithms; bhava's call-site families take 8021, 8024, 8026, 8027 and
   8028; the binary32 families 8101 (expf), 8104 (logf) and 8106 (powf); the near-midpoint screens 8201, 8204, 8206
-  and 8207 (powf at 0.16 and at 1/3); the self-checks 8400, the --quick sample 8401 and the accurate-path sample 8402.
+  and 8207 (powf at 0.16 and at 1/3); the self-checks 8400 and the --quick sample 8401.
 - The arguments are the same on every host. Where sharira's generators call the host libm (`10.0 ** u`, `2.0 ** u`,
   math.log, math.log2, math.log10), whose last bits differ between libraries, these call `_exp2` and `_ln`: fixed
   polynomials in binary64 arithmetic (Python floats, IEEE operations, so the same bits everywhere), accurate to a few
@@ -68,19 +61,19 @@ bhava's set, with these changes:
   near-midpoint screens (below) still read the host libm (`math.exp`, `math.log`, `x ** e`).
   (Across Python versions the random module promises only random()'s sequence for a seed, so a later Python could
   change what randint, choice and sample draw.)
-- Round-to-nearest worst cases are new: a section of each binary64 function (RN_WORST), run whole in --quick and
-  through the accurate path too. kimiya's HARD_EXP and HARD_LN, measured here with `mid_dist`, are directed-rounding
-  worst cases (the exact value within 2^-58 ulp of a binary64), but for two of HARD_LN's; no other argument of
-  sharira's sweep has an exact exp or ln within 2^-40 ulp of a binary64 midpoint, apart from SPECIALS' 2^-53. So a
-  fast path whose rounding test always passed would have misrounded almost nowhere, and went unseen. RN_WORST takes
-  80 to 128 arguments per function (pairs for pow) from CORE-MATH's worst-case lists, src/binary64/<f>/<f>.wc (MIT
-  licence; Lefèvre's hard-to-round cases and BaCSeL runs; fetched 2026-12-07 from gitlab.inria.fr/core-math/core-math):
-  of each list's distinct finite entries, in file order, whose exact value lies within 2^-40 ulp of a binary64 midpoint
-  and whose result has a magnitude of at least 2^-968 (so that `mid_dist` reads it at full precision), a fixed stride
-  through each path of the src/crmath.cyr entry point that ends in a rounding test or a shortcut (RN_WORST's comment
-  has the rule). Each run measures every one with `mid_dist` and fails unless all lie within 2^-40 ulp. With the
-  fast path's rounding test made to always pass (a scratch copy of src/crmath.cyr; M0 part 2b, 2026-12-07), dozens
-  of them misround on exp and on ln, where the rest of the sweep saw one failure (exp, at 2^-53) or none.
+- Round-to-nearest worst cases are new: a section of each binary64 function (RN_WORST), run whole in --quick. kimiya's
+  HARD_EXP and HARD_LN, measured here with `mid_dist`, are directed-rounding worst cases (the exact value within 2^-58
+  ulp of a binary64), but for two of HARD_LN's; no other argument of sharira's sweep has an exact exp or ln within
+  2^-40 ulp of a binary64 midpoint, apart from SPECIALS' 2^-53. So a fast path whose rounding test always passed would
+  have misrounded almost nowhere, and went unseen. RN_WORST takes 80 to 128 arguments per function (pairs for pow)
+  from CORE-MATH's worst-case lists, src/binary64/<f>/<f>.wc (MIT licence; Lefèvre's hard-to-round cases and BaCSeL
+  runs; fetched 2026-12-07 from gitlab.inria.fr/core-math/core-math): of each list's distinct finite entries, in file
+  order, whose exact value lies within 2^-40 ulp of a binary64 midpoint and whose result has a magnitude of at least
+  2^-968 (so that `mid_dist` reads it at full precision), a fixed stride through each path of kimiya 2.0.2's entry
+  point, which ganita's came from, that ends in a rounding test or a shortcut (RN_WORST's comment has the rule). Each
+  run measures every one with `mid_dist` and fails unless all lie within 2^-40 ulp. With the fast path's rounding test
+  made to always pass (a scratch copy of the code vendored then; M0 part 2b, 2026-12-07), dozens of them misround on
+  exp and on ln, where the rest of the sweep saw one failure (exp, at 2^-53) or none.
 - glibc is reached through scripts/oracle/libm_model.py's `call_bits`: the tooling is the standard library and MPFR
   through mpfr_ref.py, and libm_model.py is the one file that binds glibc's libm (through ctypes). Its column is
   reported, never gated: when libm_model.py cannot be loaded (another C library, or the file broken) the run says why
@@ -155,10 +148,7 @@ binary64 primitive gets:
   Zimmermann's hard-to-round arguments, which are directed-rounding worst cases but for one of HARD_SIN's, one of
   HARD_COS's and two of HARD_LN's, the published hard pow pairs), RN_WORST's round-to-nearest worst cases, then
   bhava's own above;
-- the accurate path forced (the `_acc` entry point) on 100,000 of them plus the special/hard, round-to-nearest worst
-  case and corpus sections;
-- the fast path (`_fast`) checked against the full result wherever its rounding test passes;
-- the same bits, and the same fast-path flags, on every target.
+- the same bits on every target.
 Each binary32 function gets about 2·10^5 binary32 arguments: binade-uniform over its domain, the regions where the
 binary64 code changes path, the call-site families above in binary32 arithmetic, the screened near-midpoint arguments
 (within 2^16 binary64 ulps of a binary32 midpoint, from a seeded pool of 8·10^6 with the host libm, a heuristic for
@@ -173,7 +163,7 @@ first target, ELF by default) has glibc's exact bits.
 The driver is built into --work with the project's cyrius.cyml (`cyrius build`, `--aarch64`, `--win`; any compiler
 warning fails the build) and run there under qemu-aarch64 and wine (`WINEDEBUG=-all`). Job and result files are
 written there too, never to /tmp, and deleted after each run. Targets run one at a time, and a run counts only if its
-result file is whole (one retry, reported). Every target must give the same bits and flags as the first. The exp
+result file is whole (one retry, reported). Every target must give the same bits as the first. The exp
 overflow and underflow thresholds of both formats come from mpfr_ref.py. No Rust anywhere (ADR 008).
 """
 import array
@@ -214,39 +204,29 @@ except (OSError, AttributeError) as _exc:   # no libmpfr, or one without a funct
     _die(f"MPFR cannot be loaded through scripts/oracle/mpfr_ref.py ({_exc})")
 M = mpfr_ref
 
-# (id, name, vendored entry (binary64) or crf32 entry (binary32), f64-tier name (binary64) or None, MPFR reference,
-# glibc name, golden function). Ids are kimiya's for binary64, 20 + kimiya's for binary32.
+# (id, name, src/crf32.cyr's entry, MPFR reference, glibc name, golden function). Ids are kimiya's for binary64,
+# 20 + kimiya's for binary32.
 FUNCS = [
-    (0, "exp", "_bhv_km_cr_exp", "_bhv64_cr_exp", M.exp, "exp", "f64::exp"),
-    (3, "ln", "_bhv_km_cr_ln", "_bhv64_cr_log", M.log, "log", "f64::ln"),
-    (5, "pow", "_bhv_km_cr_pow", "_bhv64_cr_pow", M.pow, "pow", "f64::powf"),
-    (6, "sin", "_bhv_km_cr_sin", "_bhv64_cr_sin", M.sin, "sin", "f64::sin"),
-    (7, "cos", "_bhv_km_cr_cos", "_bhv64_cr_cos", M.cos, "cos", "f64::cos"),
-    (20, "expf", "_bhv_cr_expf", None, M.expf, "expf", "f32::exp"),
-    (23, "logf", "_bhv_cr_logf", None, M.logf, "logf", "f32::ln"),
-    (25, "powf", "_bhv_cr_powf", None, M.powf, "powf", "f32::powf"),
+    (0, "exp", "_bhv64_cr_exp", M.exp, "exp", "f64::exp"),
+    (3, "ln", "_bhv64_cr_log", M.log, "log", "f64::ln"),
+    (5, "pow", "_bhv64_cr_pow", M.pow, "pow", "f64::powf"),
+    (6, "sin", "_bhv64_cr_sin", M.sin, "sin", "f64::sin"),
+    (7, "cos", "_bhv64_cr_cos", M.cos, "cos", "f64::cos"),
+    (20, "expf", "_bhv_cr_expf", M.expf, "expf", "f32::exp"),
+    (23, "logf", "_bhv_cr_logf", M.logf, "logf", "f32::ln"),
+    (25, "powf", "_bhv_cr_powf", M.powf, "powf", "f32::powf"),
 ]
-REF64 = {20: M.exp, 23: M.log, 25: M.pow}   # the binary64 result each binary32 function narrows
-REF_NAME64 = {20: "_bhv_km_cr_exp", 23: "_bhv_km_cr_ln", 25: "_bhv_km_cr_pow"}   # the function giving it
+# The binary64 reference of a binary32 function at its widened argument, and bhava's function giving that result.
+REF64 = {20: M.exp, 23: M.log, 25: M.pow}
+REF_NAME64 = {20: "_bhv64_cr_exp", 23: "_bhv64_cr_log", 25: "_bhv64_cr_pow"}
 ARITY = {5: 2, 25: 2}                       # argument words; 1 elsewhere
-# --tamper's names: (function id, result region). Region 0 is the result word (the vendored function's full result, its
-# accurate one in a forced run, a binary32 function's bits), 1 the fast path's result (only where its test passed),
-# 2 the f64 tier's name.
-TAMPER = {}
-for _f in FUNCS:
-    TAMPER[_f[1]] = (_f[0], 0)
-    if _f[0] < 20:
-        TAMPER[_f[1] + "_fast"] = (_f[0], 1)
-        TAMPER[_f[3].lstrip("_").replace("_cr", "")] = (_f[0], 2)   # bhv64_exp, bhv64_log, ...
 N_UNIFORM = 700_000
-N_ACC = 100_000
 QUICK_DIV = 10          # --quick keeps 1 argument in QUICK_DIV of every sampled section
-QUICK_ACC = 10_000
 P2_SECTION = "P2 midpoints (midpoints32.tsv)"
 P2_NEIGHBOURS = "P2 midpoints' neighbours (+-2 ulps)"
-# The sections run whole in --quick, and (binary64) all forced through the accurate path too.
+# The sections run whole in --quick.
 RN_SECTION = "round-to-nearest worst cases (CORE-MATH's lists)"   # binary64: RN_WORST's
-FORCED = ("special+hard", RN_SECTION, "golden corpus (class C)", P2_SECTION, P2_NEIGHBOURS)
+WHOLE = ("special+hard", RN_SECTION, "golden corpus (class C)", P2_SECTION, P2_NEIGHBOURS)
 NEAR_MID = "near binary32 midpoints (screened)"                    # run whole: --quick shrinks its pool instead
 POOL = 8_000_000        # the screen's pool of binary32 arguments (--quick: POOL / QUICK_DIV)
 MID_W = 1 << 16         # the screen's window, in binary64 ulps either side of a binary32 midpoint
@@ -687,7 +667,7 @@ def args_pow(rng, lim):
 # exp, log, pow, sin and cos (MIT licence; Lefèvre's hard-to-round cases and BaCSeL runs; fetched 2026-12-07 from
 # gitlab.inria.fr/core-math/core-math). Of each list's distinct finite entries, in file order, whose exact value lies
 # within RN_TOL of a binary64 midpoint and whose result has a magnitude of at least 2^-968 (mid_dist's range), it takes
-# for each path of the src/crmath.cyr entry point (the comments) k entries at a stride of ⌊n/k⌋, or all n when n ≤ k:
+# for each path of kimiya 2.0.2's entry point (the comments) k entries at a stride of ⌊n/k⌋, or all n when n ≤ k:
 # 64 for exp's inline path, ln's normal x and pow's common case; all of exp's 708 < |x| (11) and ln's subnormal x (26);
 # 16 of exp's |x| < 2^-54 and pow's negative x; 32 for each of sin's and cos's two reductions, to which rn_args adds
 # their negations (sin is odd and cos even, so −x is exactly as hard). check64 measures every one again on each run.
@@ -710,11 +690,11 @@ RN_WORST = {
         "-0x1.bfffffffffe8cp-52", "-0x1.140000000000fp-48", "0x1.37fffffffffccp-48", "0x1.79fffffffffc3p-46",
         "-0x1.16068cd9e9669p+3", "0x1.305016a1e0b63p+3", "0x1.818b042356ca3p+4", "-0x1.34865092ff091p+5",
         "-0x1.3eefdcaa5d4bcp+9", "0x1.1562a727f7e1cp+9", "0x1.ef6fc8b299b22p+8", "0x1.7fffffffffd80p-52",
-        # exp.wc, 708 < |x|: through _bhv_km_cr_exp_fast: all 11
+        # exp.wc, 708 < |x|: through _km_cr_exp_fast: all 11
         "0x1.6247c64652117p+9", "0x1.6226951abc4c6p+9", "0x1.6238ba8eda6dbp+9", "0x1.623fd9a5f3d6bp+9",
         "0x1.62432ab15fddfp+9", "0x1.6272f11e471f4p+9", "0x1.627c44d756e24p+9", "0x1.62a180beb45d4p+9",
         "0x1.62a3f7cab59dfp+9", "0x1.62a71379ff4e5p+9", "0x1.62cf0ec71daefp+9",
-        # exp.wc, |x| < 2^-54: e^x rounds to 1, through _bhv_km_cr_exp_fast: 16 of 511, stride 31
+        # exp.wc, |x| < 2^-54: e^x rounds to 1, through _km_cr_exp_fast: 16 of 511, stride 31
         "-0x1.ffffffffffe01p-55", "-0x1.ffffffffffe20p-55", "-0x1.ffffffffffe3fp-55", "-0x1.ffffffffffe5ep-55",
         "-0x1.ffffffffffe7dp-55", "-0x1.ffffffffffe9cp-55", "-0x1.ffffffffffebbp-55", "-0x1.ffffffffffedap-55",
         "-0x1.ffffffffffef9p-55", "-0x1.fffffffffff18p-55", "-0x1.fffffffffff37p-55", "-0x1.fffffffffff56p-55",
@@ -738,7 +718,7 @@ RN_WORST = {
         "0x1.99c41003b6764p+904", "0x1.79b952cceabdbp+936", "0x1.2aea8064f2877p+968", "0x1.0a69337ef82bdp+1000",
         "0x1.b2b3a1c526526p-17", "0x1.7bf40afad9a7fp-51", "0x1.aa4e35730f6c3p-86", "0x1.894c07ee72ebep-119",
         "0x1.8f50aecc91cf6p-150", "0x1.3567ae28fb0fcp-183", "0x1.bf3dc30f5a51dp-216", "0x1.91e886a7554f2p-249",
-        # log.wc, subnormal x: scaled by 2^54, through _bhv_km_cr_ln_fast: all 26
+        # log.wc, subnormal x: scaled by 2^54, through _km_cr_ln_fast: all 26
         "0x0.8819864d7985dp-1022", "0x0.8e26ace5de305p-1022", "0x0.a39291c8ef4a7p-1022", "0x0.abae673b61d1dp-1022",
         "0x0.b3974779bda24p-1022", "0x0.b3fd99be2faf7p-1022", "0x0.b194cc6373ac4p-1022", "0x0.c24fffdba64fep-1022",
         "0x0.e9fcf1c18a54cp-1022", "0x0.ee0f1d6e3d717p-1022", "0x0.47609196c917bp-1022", "0x0.55a71a1f01e0dp-1022",
@@ -781,7 +761,7 @@ RN_WORST = {
         "0x1.4e4704fb718b4p-574,-0x1.9c12a046e071cp-60", "0x1.d338303b29349p+1004,0x1.beedf7c1d195cp-59",
         "0x1.f377a6807fbe6p+767,0x1.33ca0da71aaf1p-60", "0x1.7a48d87f1981fp+775,0x1.40031e6456385p-58",
         "0x1.b1a1ace63f391p+1018,-0x1.7ed4940888bd3p-59", "0x1.73b5080000000p+405,0x1.4000000000000p+1",
-        # pow.wc, x negative: through _bhv_km_pow_cases: 16 of 2,253, stride 140
+        # pow.wc, x negative: through _km_pow_cases: 16 of 2,253, stride 140
         "-0x1.05314db73c549p-1,0x1.2000000000000p+3", "-0x1.ffffffc000000p+347,0x1.0000000000000p+1",
         "-0x1.bd1cdcc000000p+27,0x1.0000000000000p+1", "-0x1.e808ca4000000p+9,0x1.0000000000000p+1",
         "-0x1.a52e4cc000000p-434,0x1.0000000000000p+1", "-0x1.c8cc800000000p+212,0x1.8000000000000p+1",
@@ -1175,7 +1155,7 @@ def binade_uniform32(rng, n, emin, emax, signs=(1, -1)):
 
 def f32_mid(b):
     """1 if the binary64 bits b are a binary32 midpoint (halfway between adjacent binary32 values, subnormal ones and
-    f32::MAX / 2^128 included), as src/crf32.cyr's `_bhv_f32_is_mid` decides; else 0."""
+    f32::MAX / 2^128 included), which only a tie-break narrows right; else 0."""
     eb = (b >> 52) & 0x7FF
     e = eb - 1023
     if eb == 0 or eb == 0x7FF or e >= 128 or e < -150:
@@ -1396,15 +1376,13 @@ SEEDS = {"exp": 8001, "ln": 8004, "pow": 8006, "sin": 8007, "cos": 8008}        
 BHV_SEEDS = {"exp": 8021, "ln": 8024, "pow": 8026, "sin": 8027, "cos": 8028}      # bhava's call-site families
 SEEDS32 = {"expf": 8101, "logf": 8104, "powf": 8106}                              # binary32 (screens: SCREEN32)
 QUICK_SEED = 8401
-ACC_SEED = 8402
 ARGS64 = {"exp": args_exp, "ln": args_log, "pow": args_pow, "sin": args_sc, "cos": args_sc}
 BHV64 = {"exp": bhv64_exp, "ln": bhv64_ln, "pow": bhv64_pow, "sin": bhv_sin, "cos": bhv_cos}
 ARGS32 = {"expf": (args_expf, bhv32_exp), "logf": (args_logf, bhv32_ln), "powf": (args_powf, bhv32_pow)}
 
 
 def gen_args(f, lim, quick, p2, golden):
-    """(arguments, accurate-forced arguments, [(section, start, end)]) for one function; golden is its class-C
-    arguments (golden_args)."""
+    """(arguments, [(section, start, end)]) for one function; golden is its class-C arguments (golden_args)."""
     fid, name = f[0], f[1]
     if fid < 20:
         sections = ARGS64[name](random.Random(SEEDS[name]), lim)
@@ -1427,9 +1405,9 @@ def gen_args(f, lim, quick, p2, golden):
             sections.append((NEAR_MID if ex is None else f"{NEAR_MID}, exponent {ex!r}",
                              xs if ex is None else [(x, ex) for x in xs]))
     sections.append(("golden corpus (class C)", golden))
-    if quick:   # a fixed sample of each section, in order; the forced and screened sections whole
+    if quick:   # a fixed sample of each section, in order; WHOLE's and the screened sections unsampled
         qr = random.Random(QUICK_SEED)
-        sections = [(tag, sec if tag in FORCED or tag.startswith(NEAR_MID) else
+        sections = [(tag, sec if tag in WHOLE or tag.startswith(NEAR_MID) else
                      [sec[i] for i in sorted(qr.sample(range(len(sec)), len(sec) // QUICK_DIV))])
                     for tag, sec in sections]
     xs = []
@@ -1437,36 +1415,24 @@ def gen_args(f, lim, quick, p2, golden):
     for tag, sec in sections:
         spans.append((tag, len(xs), len(xs) + len(sec)))
         xs += sec
-    if fid >= 20:
-        return xs, [], spans
-    head = [a for tag, sec in sections if tag in FORCED for a in sec]
-    k = QUICK_ACC if quick else N_ACC
-    acc = head + [xs[i] for i in random.Random(ACC_SEED).sample(range(len(xs)), min(k, len(xs)))]
-    return xs, acc, spans
+    return xs, spans
 
 
 # The driver. Its own names carry `crv_`: the stdlib leaves share one namespace with it.
 PROBE = r'''# GENERATED by scripts/oracle/cr_verify.py; do not edit (the script rewrites it on every run).
 #
-# Reads job.bin: u64 words, the function id, the mode and n, then n arguments (two words each for pow and powf; a
-# binary32 argument is its bits in the low half). Writes res.bin: three regions of n words, a trailer of three words
-# (a magic word, the function id, n), then n flag bytes.
-# - binary64 (ids 0, 3, 5, 6, 7), mode 0: region 0 the vendored function's result (`_bhv_km_cr_<f>`), region 1 its
-#   fast path's (`_bhv_km_cr_<f>_fast`), region 2 the f64 tier's (`_bhv64_cr_<f>`); the flag 1 if the fast path's
-#   rounding test passed. Mode 1: the accurate path's result (`_bhv_km_cr_<f>_acc`) in all three regions, flag 0.
-# - binary32 (ids 20, 23, 25; mode 0 only): region 0 the crf32 result's bits (`_bhv_cr_<f>f`), region 1 the binary64
-#   result it narrows (the vendored function at the widened arguments), region 2 that result narrowed plainly
-#   (`f32_from`, nearest even); the flag 1 if region 1 is a binary32 midpoint (`_bhv_f32_is_mid`).
+# Reads job.bin: u64 words, the function id and n, then n arguments (two words each for pow and powf; a binary32
+# argument is its bits in the low half). Writes res.bin: k regions of n words, then a trailer of three words (a magic
+# word, the function id, n).
+# - binary64 (ids 0, 3, 5, 6, 7): k = 1, the function's result.
+# - binary32 (ids 20, 23, 25): k = 3, region 0 the result's bits, region 1 the binary64 function's at the widened
+#   arguments, region 2 that result narrowed plainly (`f32_from`, nearest even).
 # Exit status 0, or 2 to 5 on a bad job, a failed allocation, a short read or a failed write.
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 
-# --tamper's self-test: the function id and region whose word the driver corrupts (its last bit flipped) at one
-# argument per run, the first from n/2 on whose word is not a NaN (region 1: and whose fast test passed); id 999:
-# none.
+# --tamper's self-test: the function id whose result word the driver corrupts (its last bit flipped) at one argument
+# per run, the first from n/2 on whose word is not a NaN; id 999: none.
 var CRV_TAMPER_FID = @TAMPER_FID@;
-var CRV_TAMPER_REG = @TAMPER_REG@;
 
 # The arity of function id fid, in argument words; 0 for an unknown id.
 #must_use
@@ -1476,72 +1442,18 @@ fn crv_arity(fid): i64 {
     return 0;
 }
 
-# Stores the three result words at w, w + st and w + 2·st; returns the flag ok.
+# A binary64 function at a (and b, pow's y).
 #must_use
-fn crv_put(w, st, v0: f64, v1: f64, v2: f64, ok): i64 {
-    store64(w, v0);
-    store64(w + st, v1);
-    store64(w + st + st, v2);
-    return ok;
+fn crv_f64(fid, a: f64, b: f64): f64 {
+    if (fid == 0) { return _bhv64_cr_exp(a); }
+    if (fid == 3) { return _bhv64_cr_log(a); }
+    if (fid == 5) { return _bhv64_cr_pow(a, b); }
+    if (fid == 6) { return _bhv64_cr_sin(a); }
+    return _bhv64_cr_cos(a);
 }
 
-# A binary64 function at a (and b, pow's y): stores its three words (above) and returns the flag.
-#must_use
-fn crv_f64(fid, mode, a: f64, b: f64, w, st): i64 {
-    if (mode == 1) {
-        var z: f64 = 0.0;
-        if (fid == 0) {
-            z = _bhv_km_cr_exp_acc(a);
-        } elif (fid == 3) {
-            z = _bhv_km_cr_ln_acc(a);
-        } elif (fid == 5) {
-            z = _bhv_km_cr_pow_acc(a, b);
-        } elif (fid == 6) {
-            z = _bhv_km_cr_sin_acc(a);
-        } else {
-            z = _bhv_km_cr_cos_acc(a);
-        }
-        var zr = crv_put(w, st, z, z, z, 0);
-        return zr;
-    }
-    if (fid == 0) {
-        var e0: f64 = _bhv_km_cr_exp(a);
-        var e1, e2 = _bhv_km_cr_exp_fast(a);
-        var e3: f64 = _bhv64_cr_exp(a);
-        var er = crv_put(w, st, e0, e1, e3, e2);
-        return er;
-    }
-    if (fid == 3) {
-        var l0: f64 = _bhv_km_cr_ln(a);
-        var l1, l2 = _bhv_km_cr_ln_fast(a);
-        var l3: f64 = _bhv64_cr_log(a);
-        var lr = crv_put(w, st, l0, l1, l3, l2);
-        return lr;
-    }
-    if (fid == 5) {
-        var p0: f64 = _bhv_km_cr_pow(a, b);
-        var p1, p2 = _bhv_km_cr_pow_fast(a, b);
-        var p3: f64 = _bhv64_cr_pow(a, b);
-        var pr = crv_put(w, st, p0, p1, p3, p2);
-        return pr;
-    }
-    if (fid == 6) {
-        var s0: f64 = _bhv_km_cr_sin(a);
-        var s1, s2 = _bhv_km_cr_sin_fast(a);
-        var s3: f64 = _bhv64_cr_sin(a);
-        var sr = crv_put(w, st, s0, s1, s3, s2);
-        return sr;
-    }
-    var c0: f64 = _bhv_km_cr_cos(a);
-    var c1, c2 = _bhv_km_cr_cos_fast(a);
-    var c3: f64 = _bhv64_cr_cos(a);
-    var cr = crv_put(w, st, c0, c1, c3, c2);
-    return cr;
-}
-
-# A binary32 function at the bits a (and b, powf's y): stores the crf32 result's bits at w, the binary64 result it
-# narrows at w + st and that result's plain narrowing at w + 2·st; returns the midpoint flag.
-#must_use
+# A binary32 function at the bits a (and b, powf's y): stores its result's bits at w, the binary64 function's at the
+# widened arguments at w + st and that result's plain narrowing at w + 2·st.
 fn crv_f32(fid, a, b, w, st): i64 {
     var xf: f32 = a;
     var xd: f64 = f32_to(a);
@@ -1549,22 +1461,21 @@ fn crv_f32(fid, a, b, w, st): i64 {
     var y: f64 = 0.0;
     if (fid == 20) {
         rb = _bhv_cr_expf(xf);
-        y = _bhv_km_cr_exp(xd);
+        y = _bhv64_cr_exp(xd);
     } elif (fid == 23) {
         rb = _bhv_cr_logf(xf);
-        y = _bhv_km_cr_ln(xd);
+        y = _bhv64_cr_log(xd);
     } else {
         var yf: f32 = b;
         var yd: f64 = f32_to(b);
         rb = _bhv_cr_powf(xf, yf);
-        y = _bhv_km_cr_pow(xd, yd);
+        y = _bhv64_cr_pow(xd, yd);
     }
     var pn = f32_from(y);
     store64(w, rb);
     store64(w + st, y);
     store64(w + st + st, pn);
-    var m = _bhv_f32_is_mid(y);
-    return m;
+    return 0;
 }
 
 # 1 if the result word v of function id fid is not a NaN in its format, else 0.
@@ -1581,48 +1492,43 @@ fn crv_not_nan(fid, v): i64 {
 # Reads the job (its header first, for the size), runs every argument, writes the results.
 fn main(): i64 {
     alloc_init();
-    var hdr = alloc(24);
-    if (file_read_all("job.bin", hdr, 24) != 24) { return 2; }
+    var hdr = alloc(16);
+    if (file_read_all("job.bin", hdr, 16) != 16) { return 2; }
     var fid = load64(hdr);
-    var mode = load64(hdr + 8);
-    var n = load64(hdr + 16);
+    var n = load64(hdr + 8);
     var ar = crv_arity(fid);
-    if (ar == 0 || mode < 0 || mode > 1 || (fid >= 20 && mode != 0) || n <= 0 || n > 50000000) { return 2; }
-    var size = 8 * (3 + ar * n);
-    var rsize = 24 * n + 24 + n;
+    if (ar == 0 || n <= 0 || n > 50000000) { return 2; }
+    var k = 1;
+    if (fid >= 20) { k = 3; }
+    var size = 8 * (2 + ar * n);
+    var st = 8 * n;
+    var rsize = k * st + 24;
     var buf = alloc(size + 8);
     var out = alloc(rsize + 8);
     if (buf == 0 || out == 0) { return 3; }
     if (file_read_all("job.bin", buf, size + 8) != size) { return 4; }
-    var st = 8 * n;
-    var flg = out + 24 * n + 24;
     var done = 0;
     var i = 0;
     while (i < n) {
-        var at = buf + 24 + 8 * ar * i;
+        var at = buf + 16 + 8 * ar * i;
         var w = out + 8 * i;
-        var ok = 0;
         if (fid >= 20) {
-            ok = crv_f32(fid, load64(at), load64(at + 8 * (ar - 1)), w, st);
+            crv_f32(fid, load64(at), load64(at + 8 * (ar - 1)), w, st);
         } else {
             var x: f64 = load64(at);
-            var y: f64 = 0.0;
-            if (ar == 2) { y = load64(at + 8); }
-            ok = crv_f64(fid, mode, x, y, w, st);
+            var y: f64 = load64(at + 8 * (ar - 1));
+            var r: f64 = crv_f64(fid, x, y);
+            store64(w, r);
         }
-        store8(flg + i, ok);
         if (fid == CRV_TAMPER_FID && done == 0 && i >= n / 2) {
-            var tw = w + st * CRV_TAMPER_REG;
-            var tv = load64(tw);
-            var fine = crv_not_nan(fid, tv);
-            if (fine == 1 && (CRV_TAMPER_REG != 1 || ok == 1)) {
-                store64(tw, tv ^ 1);
+            if (crv_not_nan(fid, load64(w)) == 1) {
+                store64(w, load64(w) ^ 1);
                 done = 1;
             }
         }
         i = i + 1;
     }
-    var tr = out + 24 * n;
+    var tr = out + k * st;
     store64(tr, @MAGIC@);
     store64(tr + 8, fid);
     store64(tr + 16, n);
@@ -1642,10 +1548,10 @@ TARGETS = {   # build flags, binary, runner, extra environment
 
 
 def build(root, work, targets, tamper):
-    """Writes the driver and builds it for each target; exit 2 on a failed, warning or hung build."""
+    """Writes the driver (corrupting function id `tamper`, unless None) and builds it for each target; exit 2 on a
+    failed, warning or hung build."""
     src = work / "probe.cyr"
-    fid, reg = tamper if tamper else (999, 0)
-    src.write_text(PROBE.replace("@TAMPER_FID@", str(fid)).replace("@TAMPER_REG@", str(reg))
+    src.write_text(PROBE.replace("@TAMPER_FID@", str(999 if tamper is None else tamper))
                    .replace("@MAGIC@", hex(MAGIC)), encoding="utf-8")
     for t in targets:
         flags, out, _, _ = TARGETS[t]
@@ -1665,13 +1571,13 @@ def build(root, work, targets, tamper):
             sys.exit(2)
 
 
-def run_probe(work, target, fid, mode, args):
-    """(region 0, region 1, region 2, flags) for the arguments (floats, or pairs for pow and powf): one word per
-    argument in each region, one flag byte per argument."""
+def run_probe(work, target, fid, args):
+    """The driver's result regions for the arguments (floats, or pairs for pow and powf), each one word per argument:
+    one region for a binary64 function, three for a binary32 one."""
     _, out, runner, extra = TARGETS[target]
     n = len(args)
     enc = enc32 if fid >= 20 else enc64
-    job = array.array("Q", (fid, mode, n))
+    job = array.array("Q", (fid, n))
     if isinstance(args[0], tuple):
         job.extend(enc(v) for a in args for v in a)
     else:
@@ -1679,7 +1585,8 @@ def run_probe(work, target, fid, mode, args):
     (work / "job.bin").write_bytes(job.tobytes())
     del job
     res = work / "res.bin"
-    want = 24 * n + 24 + n
+    k = 3 if fid >= 20 else 1
+    want = 8 * k * n + 24
     env = dict(os.environ, **extra) if extra else None
     # The driver's output goes to a file, never a pipe: a cold `wine` starts wineserver and the prefix's services,
     # which inherit the driver's descriptors and outlive it, so a pipe would never reach EOF and the wait would hang
@@ -1701,7 +1608,7 @@ def run_probe(work, target, fid, mode, args):
         if rc == 0 and size == want:
             tr = array.array("Q")
             with open(res, "rb") as h:
-                h.seek(24 * n)
+                h.seek(8 * k * n)
                 tr.frombytes(h.read(24))
             if tuple(tr) == (MAGIC, fid, n):
                 break
@@ -1717,8 +1624,8 @@ def run_probe(work, target, fid, mode, args):
     res.unlink()
     (work / "job.bin").unlink()
     words = array.array("Q")
-    words.frombytes(data[:24 * n])
-    return words[:n], words[n:2 * n], words[2 * n:], data[24 * n + 24:]
+    words.frombytes(data[:8 * k * n])
+    return [words[r * n:(r + 1) * n] for r in range(k)]
 
 
 def _last_true(pred, lo, hi):
@@ -1797,16 +1704,16 @@ def call(name, a, w32=False):
 
 def xdiffs(t, t0, regions, w32args):
     """(differences, NaN-payload differences) between target t's regions and the first target t0's, each region a
-    (label, this target's words, t0's words, binary32 words?, arguments) and the flags a region of its own. A pair of
-    NaNs whose bits differ is the second kind (an arithmetic NaN's bits are unspecified), anything else the first; up
-    to 5 of each kind are printed with their arguments."""
+    (label, this target's words, t0's words, binary32 words?, arguments). A pair of NaNs whose bits differ is the second
+    kind (an arithmetic NaN's bits are unspecified), anything else the first; up to 5 of each kind are printed with
+    their arguments."""
     d = nd = 0
     for label, mine, base, w32, args in regions:
         for j in range(len(mine)):
             x, y = mine[j], base[j]
             if x == y:
                 continue
-            nan = label != "flags" and ((same32(x, y) and same32(y, x)) if w32 else same(x, y))
+            nan = (same32(x, y) and same32(y, x)) if w32 else same(x, y)
             if nan:
                 nd += 1
             else:
@@ -1830,7 +1737,7 @@ def libm_model():
             lm = _load("libm_model")
             if lm.GLIBC is None:
                 raise RuntimeError("the host's C library is not glibc")
-            lost = [g for _, _, _, _, _, g, _ in FUNCS if g not in lm.FUNCS]
+            lost = [f[4] for f in FUNCS if f[4] not in lm.FUNCS]
             if lost or not callable(getattr(lm, "call_bits", None)):
                 raise RuntimeError(f"no call_bits for {', '.join(lost) or 'any function'}")
             _LM.append((lm, None))
@@ -1841,7 +1748,7 @@ def libm_model():
 
 def special_checks(work, target, funcs, spec):
     """Each function's special values, published hard cases and (binary64) round-to-nearest worst cases: the port's
-    result (the f64 tier's name for binary64, the crf32 bits for binary32), MPFR (with the sNaN rule) and glibc
+    result, MPFR (with the sNaN rule) and glibc
     (libm_model.call_bits on the exact argument bits, a signaling NaN included, its result's bits as glibc returned
     them). True if the port differs from MPFR anywhere (glibc is reported, not gated)."""
     lm, why = libm_model()
@@ -1849,14 +1756,13 @@ def special_checks(work, target, funcs, spec):
         print(f"cr_verify: the glibc column is left out (scripts/oracle/libm_model.py: {why})")
     failed = False
     for f in funcs:
-        fid, name, _, wrap, ref, gname, _ = f
+        fid, name, entry, ref, gname, _ = f
         sp = spec[name]
         w32 = fid >= 20
         eq = same32 if w32 else same
         sn = snan32 if w32 else snan64
         enc = enc32 if w32 else enc64
-        r0, _, r2, _ = run_probe(work, target, fid, 0, sp)
-        ours = r0 if w32 else r2
+        ours = run_probe(work, target, fid, sp)[0]
         m = wants(ref, sp, w32, True)
         n_om = n_og = n_mg = n_sq = n_na = n_nb = n_ia = n_ib = 0
         for i, a in enumerate(sp):
@@ -1889,7 +1795,7 @@ def special_checks(work, target, funcs, spec):
                           f"glibc {g:0{w}x}, ours {ours[i]:0{w}x}")
             n_og += not eq(ours[i], g)
             n_sq += sn(ours[i]) and eq(g, ours[i]) and not sn(g)     # eq: g is a NaN too
-        line = f"{name} special values and hard cases ({wrap or f[2]}): {len(sp)}; ours vs MPFR {n_om} differ"
+        line = f"{name} special values and hard cases ({entry}): {len(sp)}; ours vs MPFR {n_om} differ"
         if lm is not None:
             line += (f", ours vs glibc {n_og}, MPFR vs glibc {n_mg} (glibc {lm.GLIBC}, not gated); ours a signaling "
                      f"NaN where glibc's is quiet: {n_sq}; NaN arguments with glibc's result bits: {n_na - n_nb} "
@@ -1900,13 +1806,11 @@ def special_checks(work, target, funcs, spec):
     return failed
 
 
-def check64(work, targets, f, xs, acc, spans, t0):
+def check64(work, targets, f, xs, spans, t0):
     """One binary64 function on every target. (failed, summary)."""
-    fid, name, full, wrap, ref, _, _ = f
-    want = wants(ref, xs, False, True)        # with the sNaN rule, which kimiya 2.0.2's pow applies in every region
-    want_acc = wants(ref, acc, False, True)
+    fid, name, full, ref, _, _ = f
+    want = wants(ref, xs, False, True)        # with the sNaN rule, which ganita's pow applies
     nanw = [j for j in range(len(xs)) if is_nan64(want[j])]   # where a NaN result is right
-    nana = [j for j in range(len(acc)) if is_nan64(want_acc[j])]
     rn = next(((a, b) for tag, a, b in spans if tag == RN_SECTION), None)
     rn_bad, rn_short, rn_far = [], False, None
     if rn is not None:   # every listed round-to-nearest worst case must be one, and there must be RN_MIN of them
@@ -1921,63 +1825,37 @@ def check64(work, targets, f, xs, acc, spans, t0):
                      f"{d:.3g} ulp from a binary64 midpoint, past 2^-40"))
         if rn_short:
             print(f"  TOO FEW ROUND-TO-NEAREST WORST CASES: {rn[1] - rn[0]}, want {RN_MIN}")
+        nrn = rn[1] - rn[0]
+        print(f"      round-to-nearest worst cases: {nrn - len(rn_bad)} of {nrn} within 2^-40 ulp of a binary64 "
+              "midpoint" + (f" (the farthest {rn_far:.3g} ulp)" if rn_far is not None else ""))
     t_ref = time.time() - t0
     failed = bool(rn_bad) or rn_short
     first = None
-    summary = {"name": name, "args": len(xs), "acc": len(acc), "targets": [], "bad": len(rn_bad) + rn_short}
+    summary = {"name": name, "args": len(xs), "targets": [], "bad": len(rn_bad) + rn_short}
+    if rn is not None:
+        summary["rn"] = (nrn - len(rn_bad), nrn)
     for t in targets:
         t1 = time.time()
-        g0, g1, g2, flags = run_probe(work, t, fid, 0, xs)
-        a0, _, _, _ = run_probe(work, t, fid, 1, acc)
+        g0 = run_probe(work, t, fid, xs)[0]
         t_run = time.time() - t1
         n = len(xs)
         bad = [j for j in range(n) if g0[j] != want[j] and not same(g0[j], want[j])]
-        bad_w = [j for j in range(n) if g2[j] != want[j] and not same(g2[j], want[j])]
-        bad_acc = [j for j in range(len(acc)) if a0[j] != want_acc[j] and not same(a0[j], want_acc[j])]
-        bad_fast = [j for j in range(n) if flags[j] == 1 and g1[j] != g0[j]]
+        sq = [j for j in nanw if snan64(g0[j])]        # gated: a NaN result is a quiet one
         for j in bad[:5]:
             print(f"  MISMATCH {call(full, xs[j])} on {t}: got {g0[j]:016x}, want {want[j]:016x}")
-        for j in bad_w[:5]:
-            print(f"  MISMATCH {call(wrap, xs[j])} on {t}: got {g2[j]:016x}, want {want[j]:016x}")
-        for j in bad_acc[:5]:
-            print(f"  MISMATCH {call(full + '_acc', acc[j])} on {t}: got {a0[j]:016x}, want {want_acc[j]:016x}")
-        for j in bad_fast[:5]:
-            print(f"  FAST/FULL DIFFER {call(full + '_fast', xs[j])} on {t}: {g1[j]:016x} vs {g0[j]:016x}")
-        # gated, every region: a NaN result is a quiet one (kimiya 2.0.2 quiets a signaling NaN argument)
-        sq = [(full, xs, g0, [j for j in nanw if snan64(g0[j])]),
-              (full + "_fast", xs, g1, [j for j in nanw if flags[j] == 1 and snan64(g1[j])]),
-              (wrap, xs, g2, [j for j in nanw if snan64(g2[j])]),
-              (full + "_acc", acc, a0, [j for j in nana if snan64(a0[j])])]
-        for label, args, words, js in sq:
-            for j in js[:5]:
-                print(f"  SIGNALING NaN {call(label, args[j])} on {t}: {words[j]:016x}, want a quiet NaN")
-        n_sq = sum(len(js) for _, _, _, js in sq)
-        slow = n - sum(flags)
+        for j in sq[:5]:
+            print(f"  SIGNALING NaN {call(full, xs[j])} on {t}: {g0[j]:016x}, want a quiet NaN")
         if first is None:
-            first = (g0, g1, g2, a0, flags)
+            first = g0
             xd = nd = 0
         else:
-            xd, nd = xdiffs(t, targets[0], [(full, g0, first[0], False, xs), (full + "_fast", g1, first[1], False, xs),
-                                            (wrap, g2, first[2], False, xs), (full + "_acc", a0, first[3], False, acc),
-                                            ("flags", flags, first[4], False, xs)], False)
-        print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches; {wrap}: {len(bad_w)} mismatches; signaling "
-              f"NaNs in the four regions: {n_sq}; accurate path forced on {len(acc):,}: {len(bad_acc)} mismatches; "
-              f"fast path: {len(bad_fast)} differ, fell back {slow:,} ({slow / n:.2e}); bits or flags differing from "
+            xd, nd = xdiffs(t, targets[0], [(full, g0, first, False, xs)], False)
+        print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches, {len(sq)} signaling NaNs; bits differing from "
               f"{targets[0]}: {xd}" + (f" (and {nd} NaN payloads, not gated)" if nd else "") + f" [{t_run:.0f} s]")
-        failed |= bool(bad or bad_w or n_sq or bad_acc or bad_fast or xd)
+        failed |= bool(bad or sq or xd)
         summary["targets"].append(t)
-        summary["bad"] += len(bad) + len(bad_w) + n_sq + len(bad_acc) + len(bad_fast) + xd
+        summary["bad"] += len(bad) + len(sq) + xd
         summary["nan"] = summary.get("nan", 0) + nd
-        if t == targets[0]:
-            summary["slow"] = slow
-            rates = [f"{tag} {(b - a) - sum(flags[a:b])}/{b - a}" for tag, a, b in spans]
-            print("      fallbacks by section: " + "; ".join(rates))
-            if rn is not None:
-                nrn = rn[1] - rn[0]
-                summary["rn"] = (nrn - len(rn_bad), nrn, nrn - sum(flags[rn[0]:rn[1]]))
-                print(f"      round-to-nearest worst cases: {nrn - len(rn_bad)} of {nrn} within 2^-40 ulp of a "
-                      f"binary64 midpoint" + (f" (the farthest {rn_far:.3g} ulp)" if rn_far is not None else "")
-                      + f"; the fast path's test failed on {summary['rn'][2]} of them")
     print(f"      [{name}: {time.time() - t0:.0f} s, of which arguments and MPFR {t_ref:.0f} s]")
     return failed, summary
 
@@ -1988,13 +1866,14 @@ def plain32(b):
 
 
 def check32(work, targets, f, xs, spans, t0, p2):
-    """One binary32 function on every target: its bits against MPFR at 24 bits, the binary64 result it narrows
-    against MPFR at 53, the driver's midpoint flags against f32_mid's, the target's plain narrowing against round to
-    nearest even, and the P2 rows against midpoints32.tsv. (failed, summary)."""
-    fid, name, full, _, ref, _, _ = f
+    """One binary32 function on every target: its bits against MPFR at 24 bits, the binary64 result at the widened
+    argument against MPFR at 53, the target's plain narrowing of it against round to nearest even, and the P2 rows
+    against midpoints32.tsv. (failed, summary)."""
+    fid, name, full, ref, _, _ = f
     want = wants(ref, xs, True, True)
     want64 = wants(REF64[fid], xs, False)
-    pm = bytes(f32_mid(want64[i]) for i in range(len(xs)))
+    mid = bytes(f32_mid(want64[i]) for i in range(len(xs)))
+    mids = [j for j in range(len(xs)) if mid[j]]
     nanw = [j for j in range(len(xs)) if is_nan64(want64[j]) or (want[j] & 0x7FFFFFFF) > 0x7F800000]
     t_ref = time.time() - t0
     failed = False
@@ -2004,14 +1883,13 @@ def check32(work, targets, f, xs, spans, t0, p2):
     summary = {"name": name, "args": len(xs), "targets": [], "bad": 0}
     for t in targets:
         t1 = time.time()
-        g0, g1, g2, flags = run_probe(work, t, fid, 0, xs)
+        g0, g1, g2 = run_probe(work, t, fid, xs)
         t_run = time.time() - t1
         sq = [j for j in nanw if snan32(g0[j])]     # gated: the binary32 function returns a quiet NaN
-        sq64 = [j for j in nanw if snan64(g1[j])]   # gated: and so does the binary64 function it narrows
+        sq64 = [j for j in nanw if snan64(g1[j])]   # gated: and so does the binary64 one at the widened argument
         n = len(xs)
         bad = [j for j in range(n) if g0[j] != want[j] and not same32(g0[j], want[j])]
         bad64 = [j for j in range(n) if g1[j] != want64[j] and not same(g1[j], want64[j])]
-        bad_mid = [j for j in range(n) if flags[j] != pm[j]]
         bad_nar = [j for j in range(n) if not same32(g2[j], plain32(g1[j]))]
         for j in bad[:5]:
             print(f"  MISMATCH {call(full, xs[j], True)} on {t}: got {g0[j]:08x}, want {want[j]:08x} "
@@ -2019,8 +1897,6 @@ def check32(work, targets, f, xs, spans, t0, p2):
         for j in bad64[:5]:
             print(f"  MISMATCH (binary64 under {full}) at {call(full, xs[j], True)} on {t}: got {g1[j]:016x}, "
                   f"want {want64[j]:016x}")
-        for j in bad_mid[:5]:
-            print(f"  MIDPOINT TEST DIFFERS {call(full, xs[j], True)} on {t}: driver {flags[j]}, script {pm[j]}")
         for j in bad_nar[:5]:
             print(f"  NARROWING DIFFERS f32_from({g1[j]:016x}) on {t}: got {g2[j]:08x}, want {plain32(g1[j]):08x}")
         for j in sq[:5]:
@@ -2028,23 +1904,22 @@ def check32(work, targets, f, xs, spans, t0, p2):
         for j in sq64[:5]:
             print(f"  SIGNALING NaN (binary64 {REF_NAME64[fid]} under {full}) at {call(full, xs[j], True)} on {t}: "
                   f"{g1[j]:016x}, want a quiet NaN")
-        mids = [j for j in range(n) if flags[j]]
         wrong = sum(1 for j in mids if g2[j] != g0[j])
         bad_p2 = []
         if p2span:
             for k, (arg, y64, r32, right) in enumerate(p2rows):
                 j = p2span[0] + k
-                if flags[j] != 1 or g1[j] != y64 or g0[j] != r32 or (g2[j] == g0[j]) != right:
+                if mid[j] != 1 or g1[j] != y64 or g0[j] != r32 or (g2[j] == g0[j]) != right:
                     bad_p2.append(j)
-                    print(f"  P2 ROW DIFFERS {call(full, arg, True)} on {t}: flag {flags[j]}, binary64 {g1[j]:016x} "
+                    print(f"  P2 ROW DIFFERS {call(full, arg, True)} on {t}: midpoint {mid[j]}, binary64 {g1[j]:016x} "
                           f"(file {y64:016x}), result {g0[j]:08x} (file {r32:08x}), plain narrowing "
                           f"{'right' if g2[j] == g0[j] else 'wrong'} (file {'right' if right else 'wrong'})")
         if first is None:
-            first = (g0, g1, g2, flags)
+            first = (g0, g1, g2)
             xd = nd = 0
         else:
             regions = [(full, g0, first[0], True, xs), ("binary64", g1, first[1], False, xs),
-                       ("f32_from", g2, first[2], True, xs), ("flags", flags, first[3], False, xs)]
+                       ("f32_from", g2, first[2], True, xs)]
             xd, nd = xdiffs(t, targets[0], regions, True)
         p2txt = ""
         if p2span:
@@ -2052,17 +1927,17 @@ def check32(work, targets, f, xs, spans, t0, p2):
             p2txt = f"; P2 rows {len(p2rows) - len(bad_p2)} of {len(p2rows)} as the file says (plain narrowing " \
                     f"wrong on {nw})"
         print(f"{name:5} {t:8} {n:9,} args: {len(bad)} mismatches, {len(sq)} signaling NaNs; binary64 results "
-              f"narrowed: {len(bad64)} mismatches, {len(sq64)} signaling NaNs; plain narrowing: {len(bad_nar)} "
-              f"disagreements; binary32 midpoints (tie-break) {len(mids)}, plain narrowing wrong on {wrong}; "
-              f"midpoint-test disagreements {len(bad_mid)}{p2txt}; bits or flags differing from {targets[0]}: {xd}"
+              f"beside them: {len(bad64)} mismatches, {len(sq64)} signaling NaNs; plain narrowing: {len(bad_nar)} "
+              f"disagreements; binary32 midpoints (tie-break) {len(mids)}, plain narrowing wrong on {wrong}"
+              f"{p2txt}; bits differing from {targets[0]}: {xd}"
               + (f" (and {nd} NaN payloads, not gated)" if nd else "") + f" [{t_run:.0f} s]")
-        failed |= bool(bad or sq or sq64 or bad64 or bad_mid or bad_nar or bad_p2 or xd)
+        failed |= bool(bad or sq or sq64 or bad64 or bad_nar or bad_p2 or xd)
         summary["targets"].append(t)
-        summary["bad"] += len(bad) + len(sq) + len(sq64) + len(bad64) + len(bad_mid) + len(bad_nar) + len(bad_p2) + xd
+        summary["bad"] += len(bad) + len(sq) + len(sq64) + len(bad64) + len(bad_nar) + len(bad_p2) + xd
         summary["nan"] = summary.get("nan", 0) + nd
         if t == targets[0]:
             summary["mids"], summary["wrong"] = len(mids), wrong
-            hits = [f"{tag} {sum(flags[a:b])}" for tag, a, b in spans if any(flags[a:b])]
+            hits = [f"{tag} {sum(mid[a:b])}" for tag, a, b in spans if any(mid[a:b])]
             near = [f"{b - a:,}" for tag, a, b in spans if tag.startswith(NEAR_MID)]
             print("      " + (f"screened near-midpoint arguments: {' + '.join(near)}; " if near else "")
                   + "midpoints by section: " + ("; ".join(hits) if hits else "none"))
@@ -2168,12 +2043,12 @@ def main():
     only = opts["--only"].split(",") if opts["--only"] else names
     tamper = opts["--tamper"]
     if any(t not in TARGETS for t in targets) or len(set(targets)) != len(targets) or \
-            any(o not in names for o in only) or (tamper is not None and tamper not in TAMPER):
-        print(f"cr_verify: targets are {', '.join(TARGETS)}; functions are {', '.join(names)}; --tamper takes "
-              f"{', '.join(TAMPER)}")
+            any(o not in names for o in only) or (tamper is not None and tamper not in names):
+        print(f"cr_verify: targets are {', '.join(TARGETS)}; functions, --tamper's too, are "
+              f"{', '.join(names)}")
         sys.exit(2)
     funcs = [f for f in FUNCS if f[1] in only]
-    if tamper is not None and not any(f[0] == TAMPER[tamper][0] for f in funcs):
+    if tamper is not None and tamper not in only:
         print(f"cr_verify: --tamper {tamper}: its function is not among --only's")
         sys.exit(2)
     if sys.byteorder != "little":
@@ -2193,7 +2068,7 @@ def main():
     except OSError as exc:
         _die(f"cannot make the work directory {work} ({exc})")
     p2, p2counts = p2_rows(root)                    # the inputs first: a missing one exits 2 before any build
-    golden = {f[1]: golden_args(root, f[6], ARITY.get(f[0], 1), f[0] >= 20) for f in funcs}
+    golden = {f[1]: golden_args(root, f[5], ARITY.get(f[0], 1), f[0] >= 20) for f in funcs}
     try:
         nself = self_checks(p2)
     except AssertionError as exc:
@@ -2202,10 +2077,10 @@ def main():
               + (f": {exc}" if str(exc) else ""))
         sys.exit(1)
     lim = limits()
-    build(root, work, targets, TAMPER[tamper] if tamper else None)
+    build(root, work, targets, next((f[0] for f in funcs if f[1] == tamper), None))
     mode = "quick (1/%d of each sampled section)" % QUICK_DIV if quick else "full"
     print(f"cr_verify: {mode}; MPFR {mpfr_ref.VERSION}; targets {', '.join(targets)}; driver in {work}"
-          + (f"; TAMPERED: {tamper}'s word has its last bit flipped at one argument per run" if tamper else ""))
+          + (f"; TAMPERED: {tamper}'s result has its last bit flipped at one argument per run" if tamper else ""))
     print(f"cr_verify: self-checks pass (f32_mid on {nself:,} values; P2 rows: ln {len(p2['ln'])}, "
           f"powf {len(p2['powf'])}); exp thresholds {lim['EXP_OVF']!r}, {lim['EXP_UNF']!r}; expf "
           f"{lim['EXPF_OVF']!r}, {lim['EXPF_UNF']!r}, normal end {lim['EXPF_SUB']!r}")
@@ -2215,26 +2090,25 @@ def main():
     summaries = []
     for f in funcs:
         t0 = time.time()
-        xs, acc, spans = gen_args(f, lim, quick, p2, golden.pop(f[1]))
+        xs, spans = gen_args(f, lim, quick, p2, golden.pop(f[1]))
         spec[f[1]] = [x for tag, a, b in spans if tag in ("special+hard", RN_SECTION) for x in xs[a:b]]
         if f[0] >= 20:
             bad, s = check32(work, targets, f, xs, spans, t0, p2)
         else:
-            bad, s = check64(work, targets, f, xs, acc, spans, t0)
+            bad, s = check64(work, targets, f, xs, spans, t0)
         failed |= bad
         summaries.append(s)
-        del xs, acc
+        del xs
 
     failed |= special_checks(work, targets[0], funcs, spec)
     import resource
     peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
     print(f"cr_verify: summary ({mode}; on {', '.join(targets)}):")
     for s in summaries:
-        if "acc" in s:
-            rn = s.get("rn", (0, 0, 0))
-            print(f"  {s['name']:5} {s['args']:9,} args, accurate path forced on {s['acc']:,}, fast path fell back on "
-                  f"{s.get('slow', 0):,} ({rn[2]} of the {rn[1]} round-to-nearest worst cases, {rn[0]} of them within "
-                  f"2^-40 ulp of a midpoint): {s['bad']} failures")
+        if "mids" not in s:
+            rn = s.get("rn", (0, 0))
+            print(f"  {s['name']:5} {s['args']:9,} args, {rn[0]} of {rn[1]} round-to-nearest worst cases within 2^-40 "
+                  f"ulp of a midpoint: {s['bad']} failures")
         else:
             print(f"  {s['name']:5} {s['args']:9,} args, {s.get('mids', 0)} binary32 midpoints tie-broken (plain "
                   f"narrowing wrong on {s.get('wrong', 0)}): {s['bad']} failures")

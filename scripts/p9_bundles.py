@@ -19,20 +19,23 @@ it includes, from lib/ (vendored and locked since M0 part 3b). The sets, in the 
 - every pair of the eight (class pair, 28): two siblings in one program, the composition D5 requires;
 - `bridges`: the seven bridges together, and `full`: all eight ([lib.full]'s stand-in).
 The gate's sets (GATE) are core, the eight singles, bridges and full; the pairs are --all's (their cost and what they
-add are in port-parity.md §14's P9 section). Each set is built for x86_64 ELF, aarch64 and x86_64 PE (cross builds,
-into build/p9/, one at a time), and each binary is run on its target (natively, under qemu-aarch64, under wine), where
-it must print `bhava ready` to stdout, nothing to stderr, and exit 0: the composed program's top-level code, every
-bundle's initializers included, runs. For each build the table records the file's bytes; its code (`.text`), its
-static data (the var area the advisory measures: ELF's `.bss` section, PE's `.rdata` less its string pool) and its
-string pool (ELF's `.rodata`; on PE, the `string_data` line CYRIUS_STATS=1 prints, which leaves the binary unchanged,
-measured on the three targets); the DCE note's unreachable fns and their bytes (NOPed on aarch64 and PE, removed on
-x86_64 ELF; with --no-dce, kept); the advisory's byte count when it prints; every other warning line; the run; and the
-build's wall time (the dependency resolve included). Every build has the caller's environment less every CYRIUS_* but
-CYRIUS_HOME (cycc reads some 45, CYRIUS_DCE among them), plus CYRIUS_STATS=1 (and CYRIUS_DCE=0 with --no-dce); every
-run has only PATH, HOME, LANG=C.UTF-8, WINEDEBUG=-all, and WINEPREFIX and USER when set. Whether DCE ran is read from
-each build's own notes, never from the flag, and the line before the table says what they report.
+add are in port-parity.md §14's P9 section). Each set is built for x86_64 ELF, aarch64 and x86_64 PE (cross builds, into
+build/p9/, one at a time), and each binary is run on its target (natively, under qemu-aarch64, under wine), where it
+must print `bhava ready` to stdout, nothing to stderr, and exit 0: the composed program's top-level code, every bundle's
+initializers included, runs. For each build the table records the file's bytes; its code (`.text`), its static data (the
+var area the advisory measures: an ELF's `.data` and `.bss` sections, which since cyrius 6.7.20 hold the globals with a
+value and those without, and PE's `.rdata` less its string pool) and its string pool (ELF's `.rodata`; on PE, the
+`string_data` line CYRIUS_STATS=1 prints, which leaves the binary unchanged, measured on the three targets). Since
+cyrius 6.7.21 a build with DCE on also drops the data and strings that only dead code reads, and src/main.cyr calls no
+bridge, so a set's static data and strings are what that program keeps, not what its bundles hold: --no-dce shows those.
+The table also has the DCE note's unreachable fns and their bytes (NOPed on aarch64 and PE, removed on x86_64 ELF; with
+--no-dce, kept); the advisory's byte count when it prints; every other warning line; the run; and the build's wall time
+(the dependency resolve included). Every build has the caller's environment less every CYRIUS_* but CYRIUS_HOME (cycc
+reads some 50, CYRIUS_DCE among them), plus CYRIUS_STATS=1 (and CYRIUS_DCE=0 with --no-dce); every run has only PATH,
+HOME, LANG=C.UTF-8, WINEDEBUG=-all, and WINEPREFIX and USER when set. Whether DCE ran is read from each build's own
+notes, never from the flag, and the line before the table says what they report.
 
-The advisory is cycc 6.7.18's `warning: large static data (<N> bytes)`, printed when the var area passes 131,072 bytes
+The advisory is cycc's `warning: large static data (<N> bytes)`, printed when the var area passes 131,072 bytes
 (`_warn_large_static`). CLAUDE.md accepts it only in [lib.full] builds: the core bundle and each bridge-only bundle
 must never print it (plan §1.2 row 14, L10). Every run, --check or not, fails (exit 1) when
 - a build fails, prints a warning line other than the advisory (a line holding `warning` anywhere, in any case: cycc
@@ -49,11 +52,10 @@ must never print it (plan §1.2 row 14, L10). Every run, --check or not, fails (
   every set, the core included, carries the dependency) and exactly `modules = ["dist/<dep>.cyr"]` (its feature's one
   bundle; for an f64 feature, `dist/<sibling>-f64.cyr`, its sibling's f64 bundle);
 - a feature alone does not carry its sibling, or the core carries one: on each target where both are built, each
-  single's static data and string pool must exceed the core's, and the core's binary must differ from the single's;
-  or
+  single's static data and its count of unreachable fns must exceed the core's (the program calls no bridge, so the
+  sibling's fns are all unreachable), and the core's binary must differ from the single's; or
 - this script's reading of a binary disagrees with the compiler: the advisory must print exactly when the static data
-  passes 131,072 bytes, with that count, and x86_64 ELF's `.rodata` must equal the compiler's string_data (the
-  aarch64 compiler prints no stats).
+  passes 131,072 bytes, with that count, and an ELF's `.rodata` must equal the compiler's string_data.
 `--check` adds CLAUDE.md's rule and the table's shape. It fails when
 - the advisory prints for a set of class core, one or store, except a crossing L10_CROSSINGS records (a finding for
   the maintainer, gated as it stands so that a change shows; none is recorded since the sibling re-pin, so any such
@@ -69,7 +71,7 @@ main no longer calling run(), or build() no longer calling read_build(), fails t
 main reaches everything outside this file through one seam, Host: the caller's environment, the tools on PATH, cyrius's
 version, cyrius.cyml, build/p9/ (locked and cleared), each build's process and each run's. `--self-test` builds and runs
 nothing, and reads nothing but this file. It feeds the readers and checks synthetic input, each with its expected
-verdict: build logs and exit statuses (cycc 6.7.18's DCE notes on the three targets, on and off; warning lines; a failed
+verdict: build logs and exit statuses (cycc's DCE notes on the three targets, on and off; warning lines; a failed
 or binary-less build), binaries (ELF and PE section tables), run results and stand-in attempts (the retry), cyrius.cyml
 texts, rows for carries(), for SHAPE and L10_CROSSINGS and for problems_of, the environments envs() gives (exactly), and
 option lines; it runs main itself against _Host, a stand-in that models cyrius build from its command line and
@@ -131,18 +133,18 @@ TARGETS = {   # build flags, binary suffix, runner
     "win": (["--win"], "exe", ["wine"]),
 }
 MACHINE = {"elf": 62, "aarch64": 183, "win": 0x8664}   # EM_X86_64, EM_AARCH64, IMAGE_FILE_MACHINE_AMD64
-LINE = 131072   # cycc 6.7.18's _warn_large_static: the advisory prints past this many bytes of static data
+LINE = 131072   # cycc 6.7.24's _warn_large_static: the advisory prints past this many bytes of static data
 TIMEOUT = 600
 READY = "bhava ready\n"
 
 # The sets the gate runs (scripts/gates.sh): the core, each feature alone, the seven bridges and all eight.
 GATE = ("core",) + FEATURES + ("bridges", "full")
 
-# Each set's advisory on elf, aarch64 and win ('A' prints it, '-' does not), measured 2026-12-09 on cyrius 6.7.18 with
-# DCE on (cyrius.cyml [build] dce), at the sibling re-pin (jantu 2.0.2, bodh 2.0.2, sangha 2.0.2, sharira 2.1.2,
-# jivanu 2.0.3, mastishk 2.0.2, tanmatra 2.1.0, patra 1.16.6; bhava's own tables from kimiya 2.0.2): the table's
-# shape. No set prints it on any target, `full` included: kimiya 2.0.2's tables are `const` string literals, which the
-# advisory does not count. (Measured 2026-12-08 at the old tags, 23 of the 39 sets printed it on all three targets,
+# Each set's advisory on elf, aarch64 and win ('A' prints it, '-' does not), measured 2026-12-26 on cyrius 6.7.24 with
+# DCE on (cyrius.cyml [build] dce), at 3.2.0's tags (jantu 2.2.0, bodh 2.1.0, sangha 2.0.3, sharira 2.2.0, jivanu
+# 2.1.0, mastishk 2.1.0, tanmatra 2.2.0, patra 1.17.3): the table's shape. No set prints it on any target, `full`
+# included, whose static data is 51,472 bytes on x86_64 ELF. The shape is the same as measured 2026-12-09 on 6.7.18, at
+# the sibling re-pin. (Measured 2026-12-08 at the tags before that, 23 of the 39 sets printed it on all three targets,
 # among them physiology and neuroscience alone.) A set that starts or stops printing it on a target fails --check,
 # which shows the change; the record is then updated by hand, after review, and with it the self-test's stand-in sizes
 # (_CORE, _ADDS: the new table's x86_64 ELF core and each single less it), the cases in _cases that name a crossing or
@@ -318,7 +320,7 @@ def pe_sections(data):
 
 
 RE_OK = re.compile(r"^OK \((\d+) bytes\)$", re.M)
-# cycc 6.7.18's DCE notes (src/backend/common/runtime.cyr, src/backend/x86/fixup.cyr): with DCE on, the unreachable
+# cycc 6.7.24's DCE notes (src/backend/common/runtime.cyr, src/backend/x86/fixup.cyr): with DCE on, the unreachable
 # fns are `NOPed` on every target and, on x86_64 ELF, compacted (`bytes of dead code eliminated`); with it off, the
 # note asks for it (`set CYRIUS_DCE=1 to eliminate` or `to NOP-fill them`). The note follows the banner on its line.
 RE_DEAD = re.compile(r"note: (\d+) unreachable fns \((\d+) bytes ([^\n]*)")
@@ -390,10 +392,10 @@ def read_binary(row, data, strings, reported):
             row["static"] = secs[".rdata"] - row["strings"]
         else:
             machine, secs = elf_sections(data)
-            row["strings"], row["static"] = secs[".rodata"], secs[".bss"]
-            if target == "elf" and len(strings) != 1:
+            row["strings"], row["static"] = secs[".rodata"], secs[".data"] + secs[".bss"]
+            if len(strings) != 1:
                 raise ValueError("no string_data line (CYRIUS_STATS=1) to hold .rodata to")
-            if strings and int(strings[0]) != row["strings"]:
+            if int(strings[0]) != row["strings"]:
                 bad.append(f".rodata is {row['strings']} bytes and the compiler's string_data {strings[0]}")
         row["code"] = secs[".text"]
     except (ValueError, KeyError, struct.error, IndexError) as e:
@@ -517,9 +519,9 @@ def table(rows):
 
 def carries(rows, problems):
     """Appends a feature alone that carries no sibling, or a core that carries one, to `problems`: on each target
-    where the core and a single are both built, the single's static data and string pool must exceed the core's,
-    and the core's binary must differ from the single's."""
-    by = {(r["set"], r["target"]): r for r in rows if r["code"] is not None}
+    where the core and a single are both built and their notes read, the single's static data and its count of
+    unreachable fns must exceed the core's, and the core's binary must differ from the single's."""
+    by = {(r["set"], r["target"]): r for r in rows if r["code"] is not None and r["dead"] is not None}
     for t in TARGETS:
         core = by.get(("core", t))
         if core is None:
@@ -528,9 +530,10 @@ def carries(rows, problems):
             r = by.get((f, t))
             if r is None:
                 continue
-            if not (r["static"] > core["static"] and r["strings"] > core["strings"]):
-                problems.append(f"{f} on {t}: static data {r['static']} and strings {r['strings']} bytes, the core's "
-                                f"{core['static']} and {core['strings']}: {f} adds no {dep}, or the core carries it")
+            if not (r["static"] > core["static"] and r["dead"] > core["dead"]):
+                problems.append(f"{f} on {t}: static data {r['static']} bytes and {r['dead']} unreachable fns, the "
+                                f"core's {core['static']} and {core['dead']}: {f} adds no {dep}, or the core "
+                                f"carries it")
             if r["digest"] == core["digest"]:
                 problems.append(f"core on {t}: byte for byte {f}'s binary ({core['size']} bytes): the core carries "
                                 f"{dep}, or {f} adds nothing")
@@ -748,8 +751,9 @@ def main(argv, host=None):
 # ── the self-test: no build; the mutants below edit only the code above this line ──────────────────────────────────
 SELF_TEST_MARK = "# ── the self-test: no build"
 
-# Build logs in cycc 6.7.18's shapes, from the real tree's build/p9/*.build of 2026-12-08 (the resolve's lib/ list cut):
-# DCE on and off on x86_64 ELF, aarch64 and PE.
+# Build logs from the real tree's build/p9/*.build of 2026-12-08 (the resolve's lib/ list cut), DCE on and off on
+# x86_64 ELF, aarch64 and PE, with the stats line on aarch64 that cycc 6.7.24 prints there too: its lines have these
+# shapes on the three targets.
 _RESOLVE = ("1 deps resolved\ncyrius.lock: 58 deps locked, 8 commit-pinned (1 re-verified)\n"
             "note: 21 files in lib/ are outside the declared footprint — this resolve did not vendor them, and lib/ "
             "and cyrius.lock keep them:\n  lib/bayan.cyr\n  `rm <file> && cyrius deps --lock` drops one from lib/ "
@@ -764,7 +768,7 @@ _LOG = {
                     "(207334 bytes NOPed)\nnote: 207334 bytes of dead code eliminated\n" + _STATS
                     + "OK (65472 bytes)\n"),
     ("aarch64", "on"): (_RESOLVE + "compile src/main.cyr -> build/p9/core.aarch64 [aarch64] note: 613 unreachable fns "
-                        f"(237308 bytes NOPed; compaction declined on {_AARCH})\nOK (315200 bytes)\n"),
+                        f"(237308 bytes NOPed; compaction declined on {_AARCH})\n" + _STATS + "OK (315200 bytes)\n"),
     ("win", "on"): (_RESOLVE + "compile src/main.cyr -> build/p9/core.exe [x86_64] note: 586 unreachable fns "
                     f"(229063 bytes NOPed; compaction declined on {_PE})\n" + _STATS + "OK (315904 bytes)\n"),
     ("elf", "off"): (_RESOLVE + "compile src/main.cyr -> build/p9/store.elf [x86_64] note: 1042 unreachable fns "
@@ -772,7 +776,7 @@ _LOG = {
                      + "OK (506536 bytes)\n"),
     ("aarch64", "off"): (_RESOLVE + "compile src/main.cyr -> build/p9/store.aarch64 [aarch64] note: 1042 unreachable "
                          f"fns (477116 bytes — set CYRIUS_DCE=1 to NOP-fill them; no compaction on {_AARCH}; "
-                         "CYRIUS_DCE_VERBOSE=1 to list)\nOK (592336 bytes)\n"),
+                         "CYRIUS_DCE_VERBOSE=1 to list)\n" + _STATS + "OK (592336 bytes)\n"),
     ("win", "off"): (_RESOLVE + "compile src/main.cyr -> build/p9/store.exe [x86_64] note: 1016 unreachable fns "
                      f"(458751 bytes — set CYRIUS_DCE=1 to NOP-fill them; no compaction on {_PE}; "
                      "CYRIUS_DCE_VERBOSE=1 to list)\n" + _STATS + "OK (584704 bytes)\n"),
@@ -783,16 +787,16 @@ _DUP = ("compile src/main.cyr -> build/p9/instinct.elf [x86_64] warning:src/math
         "'jnt_error_name' (last definition wins; first defined in lib/jantu.cyr)\n")
 
 # cyrius.cyml's sections that P9 reads, as the tree writes them (comments and the other keys cut).
-_DEPS = (("jantu", "2.0.2"), ("bodh", "2.0.2"), ("sangha", "2.0.2"), ("sharira", "2.1.2"), ("jivanu", "2.0.3"),
-         ("mastishk", "2.0.2"), ("tanmatra", "2.1.0"), ("patra", "1.16.6"))
-_MANIFEST = ('[package]\nname = "bhava"\ncyrius = "6.7.18"\n\n[build]\nentry = "src/main.cyr"\ndce = true\n\n'
+_DEPS = (("jantu", "2.2.0"), ("bodh", "2.1.0"), ("sangha", "2.0.3"), ("sharira", "2.2.0"), ("jivanu", "2.1.0"),
+         ("mastishk", "2.1.0"), ("tanmatra", "2.2.0"), ("patra", "1.17.3"))
+_MANIFEST = ('[package]\nname = "bhava"\ncyrius = "6.7.24"\n\n[build]\nentry = "src/main.cyr"\ndce = true\n\n'
              '# stdlib leaves\n[deps]\nstdlib = ["string", "fmt", "alloc", "str", "syscalls", "io", "math", '
              '"chrono"]\n\n'
              + "".join(f'[deps.{d}]\ngit = "https://github.com/MacCracken/{d}.git"\ntag = "{t}"\n'
                        f'modules = ["dist/{d}.cyr"]\noptional = true\n\n' for d, t in _DEPS)
-             + '[deps.jantu64]\ngit = "https://github.com/MacCracken/jantu.git"\ntag = "2.1.0"\n'
+             + '[deps.jantu64]\ngit = "https://github.com/MacCracken/jantu.git"\ntag = "2.2.0"\n'
              'modules = ["dist/jantu-f64.cyr"]\noptional = true\n\n'
-             '[deps.sharira64]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.1.2"\n'
+             '[deps.sharira64]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.2.0"\n'
              'modules = ["dist/sharira-f64.cyr"]\noptional = true\n\n'
              + '[features]\ndefault = []\ninstinct = ["jantu"]\npsychology = ["bodh"]\nsociology = ["sangha"]\n'
              'physiology = ["sharira"]\nmicrobiology = ["jivanu"]\nneuroscience = ["mastishk"]\n'
@@ -844,7 +848,7 @@ _MANIFESTS = [
     ("an unclosed modules array in [deps.jivanu] (it swallows [deps.mastishk])",
      [(_block("jivanu", "modules"), 'modules = ["dist/jivanu.cyr"')], 2),
     ("[deps.jivanu] renamed [deps.jivanu2]", [("[deps.jivanu]", "[deps.jivanu2]")], 1),
-    ("no [deps.sharira] block", [('[deps.sharira]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.1.2"\n'
+    ("no [deps.sharira] block", [('[deps.sharira]\ngit = "https://github.com/MacCracken/sharira.git"\ntag = "2.2.0"\n'
                                   + _block("sharira", "optional") + "\n\n", "")], 1),
     ("a feature added", [('store = ["patra"]', 'store = ["patra"]\nextra = ["jantu"]')], 1),
     ("instinct dropped from [features]", [('instinct = ["jantu"]\n', "")], 1),
@@ -888,14 +892,14 @@ def _pe(machine, secs, sig=b"PE\0\0"):
     return bytes(hdr) + b"".join(n.encode().ljust(8, b"\0") + struct.pack("<I", v) + bytes(28) for n, v in secs.items())
 
 
-# _Host's model of what bhava's core holds (static data, strings, code) and of what each feature adds to it (static
-# data, strings), in bytes: the x86_64 ELF table's core, and each single less the core (2026-12-09, at the sibling
-# re-pin), the same on every target. Added up, they put each of the 39 sets past the line exactly where SHAPE records
-# 'A': nowhere. The largest sum is `full`'s, 108,096 B, 22,976 under the line; the real build of `full` has 55,152 B.
-_CORE = (4408, 48399, 11424)
-_ADDS = {"instinct": (17496, 366968), "psychology": (6408, 371874), "sociology": (5792, 398513),
-         "physiology": (18496, 387831), "microbiology": (8544, 363584), "neuroscience": (20352, 383421),
-         "atomic_time": (12768, 624), "store": (13832, 1257)}
+# _Host's model of what the core's build has (static data, strings and code in bytes, unreachable fns) and of what each
+# feature adds to it (static data, unreachable fns): the x86_64 ELF table's core, and each single less the core
+# (2026-12-26, cyrius 6.7.24), the same on every target; no single changes the core's strings. Added up, they put each
+# of the 39 sets past the line exactly where SHAPE records 'A': nowhere. The largest sum is `full`'s, 51,488 B, 79,584
+# under the line; the real build of `full` has 51,472 B.
+_CORE = (43104, 23081, 48768, 4124)
+_ADDS = {"instinct": (2000, 541), "psychology": (752, 316), "sociology": (176, 391), "physiology": (672, 755),
+         "microbiology": (624, 397), "neuroscience": (560, 893), "atomic_time": (624, 326), "store": (2976, 411)}
 
 
 class _Host:
@@ -921,7 +925,7 @@ class _Host:
         return None if tool in self.missing else f"/usr/bin/{tool}"
 
     def version(self, env):
-        return "cyrius 6.7.18"
+        return "cyrius 6.7.24"
 
     def manifest(self):
         return _MANIFEST
@@ -941,18 +945,20 @@ class _Host:
         if Path(args[-1]).name in self.fail:
             return 1, f"compile {ENTRY} -> {args[-1]} error:src/main.cyr:1:1: p9 fault\n", None
         static = _CORE[0] + self.extra + sum(_ADDS[f][0] for f in feats)
-        strings = _CORE[1] + sum(_ADDS[f][1] for f in feats)
-        code = _CORE[2] + 1000 * len(feats)
+        strings, code = _CORE[1], _CORE[2] + 1000 * len(feats)
+        dead = _CORE[3] + sum(_ADDS[f][1] for f in feats)
         if kind == "win":
             img = _pe(0x8664, {".text": code, ".rdata": static + strings})
         else:
-            img = _elf(183 if kind == "aarch64" else 62, {".text": code, ".bss": static, ".rodata": strings})
+            img = _elf(183 if kind == "aarch64" else 62, {".text": code, ".data": 1000, ".bss": static - 1000,
+                                                          ".rodata": strings})
         log = _LOG[kind, "off" if env.get("CYRIUS_DCE") == "0" or kind in self.dceoff else "on"]
         log = _DUP + log if Path(args[-1]).name in self.warn else log
         if env.get("CYRIUS_STATS") != "1":
             log = log.replace(_STATS, "")
         log = re.sub(r"OK \(\d+ bytes\)", f"OK ({len(img)} bytes)", log).replace("string_data: 1601 /",
                                                                                  f"string_data: {strings} /")
+        log = re.sub(r"note: \d+ unreachable fns", f"note: {dead} unreachable fns", log)
         if static > 131072:
             log = log.replace("OK (", _ADV.replace("137480", str(static)) + "OK (")
         if ROOT / args[-1] != binp:
@@ -1040,24 +1046,27 @@ def _cases(m):
     group("build logs", len(logs) + 1)
 
     # read_binary: ELF and PE section tables against cycc's reports.
-    elf = {".text": 11424, ".bss": 51224, ".rodata": 1601}
+    elf = {".text": 11424, ".data": 9224, ".bss": 42000, ".rodata": 1601}
     bins = [("elf clean", "elf", _elf(62, elf), ["1601"], None, 0, (51224, 1601, 11424)),
-            ("elf at the advisory", "elf", _elf(62, {**elf, ".bss": 137480}), ["1601"], 137480, 0,
+            ("elf at the advisory", "elf", _elf(62, {**elf, ".bss": 128256}), ["1601"], 137480, 0,
              (137480, 1601, None)),
-            ("elf over the line, no advisory", "elf", _elf(62, {**elf, ".bss": 137480}), ["1601"], None, 1, None),
+            ("elf over the line, no advisory", "elf", _elf(62, {**elf, ".bss": 128256}), ["1601"], None, 1, None),
             ("elf under the line, an advisory", "elf", _elf(62, elf), ["1601"], 51224, 1, None),
-            ("elf, the advisory's count off", "elf", _elf(62, {**elf, ".bss": 137480}), ["1601"], 137400, 1, None),
-            ("elf, the advisory's count 8 B over", "elf", _elf(62, {**elf, ".bss": 137480}), ["1601"], 137488, 1,
+            ("elf, the advisory's count off", "elf", _elf(62, {**elf, ".bss": 128256}), ["1601"], 137400, 1, None),
+            ("elf, the advisory's count 8 B over", "elf", _elf(62, {**elf, ".bss": 128256}), ["1601"], 137488, 1,
              None),
-            ("elf at the line exactly, no advisory", "elf", _elf(62, {**elf, ".bss": LINE}), ["1601"], None, 0, None),
-            ("elf a byte past the line", "elf", _elf(62, {**elf, ".bss": 131073}), ["1601"], 131073, 0, None),
+            ("elf at the line exactly, no advisory", "elf", _elf(62, {**elf, ".bss": LINE - 9224}), ["1601"], None, 0,
+             None),
+            ("elf a byte past the line", "elf", _elf(62, {**elf, ".bss": LINE - 9223}), ["1601"], 131073, 0, None),
             ("elf, .rodata against string_data", "elf", _elf(62, elf), ["1600"], None, 1, None),
             ("elf, no string_data", "elf", _elf(62, elf), [], None, 1, None),
-            ("aarch64, no stats", "aarch64", _elf(183, elf), [], None, 0, (51224, 1601, 11424)),
+            ("aarch64 clean", "aarch64", _elf(183, elf), ["1601"], None, 0, (51224, 1601, 11424)),
+            ("aarch64, no string_data", "aarch64", _elf(183, elf), [], None, 1, None),
             ("elf, an aarch64 machine", "elf", _elf(183, elf), ["1601"], None, 1, None),
-            ("aarch64, an x86_64 machine", "aarch64", _elf(62, elf), [], None, 1, None),
+            ("aarch64, an x86_64 machine", "aarch64", _elf(62, elf), ["1601"], None, 1, None),
             ("elf, a 32-bit class", "elf", _elf(62, elf, klass=1), ["1601"], None, 1, None),
-            ("elf, no .bss", "elf", _elf(62, {".text": 1, ".rodata": 1601}), ["1601"], None, 1, None),
+            ("elf, no .bss", "elf", _elf(62, {".text": 1, ".data": 1, ".rodata": 1601}), ["1601"], None, 1, None),
+            ("elf, no .data", "elf", _elf(62, {".text": 1, ".bss": 1, ".rodata": 1601}), ["1601"], None, 1, None),
             ("elf, not an image", "elf", b"garbage", ["1601"], None, 1, None),
             ("win clean", "win", _pe(0x8664, {".text": 259672, ".rdata": 49688 + 1601}), ["1601"], None, 0,
              (49688, 1601, 259672)),
@@ -1083,7 +1092,11 @@ def _cases(m):
     _case(fails, "read_binary, a size other than cycc reported", lambda: (lambda r: (m.read_binary(
         r, _elf(62, elf), ["1601"], 8), len(r["problems"]) == 1 and r["size"] == len(_elf(62, elf)))[1])(
         m.new_row("core", "elf")))
-    group("binaries", len(bins) + 1)
+    for t, mach in (("elf", 62), ("aarch64", 183)):
+        _case(fails, f"read_binary, {t} without string_data, by its message", lambda t=t, mach=mach: (lambda r: (
+            m.read_binary(r, _elf(mach, elf), [], len(_elf(mach, elf))),
+            "no string_data line" in "".join(r["problems"]))[1])(m.new_row("core", t)))
+    group("binaries", len(bins) + 3)
 
     # verdict: a run passes only on exit 0, exactly `bhava ready`, and an empty stderr.
     runs = [(0, b"bhava ready\n", b"", True), (0, b"bhava ready\r\n", b"", True),
@@ -1112,7 +1125,7 @@ def _cases(m):
     group("runs", len(runs) + len(tries))
 
     # read_build: the exit status, one `OK (<N> bytes)`, a binary; then the log's and the binary's readings.
-    img = _elf(62, {".text": 11424, ".bss": 51224, ".rodata": 1601})
+    img = _elf(62, elf)
     img += bytes(65472 - len(img))
     bad_log = "compile src/main.cyr -> build/p9/core.elf [x86_64] error:src/x.cyr:1:1: boom\n"
     reads = [("clean", 0, _LOG["elf", "on"], img, (0, "on", 51224)),
@@ -1147,9 +1160,9 @@ def _cases(m):
     group("manifests", len(_MANIFESTS))
 
     # carries: each single above the core on its own target, and the core's binary none of theirs.
-    def crow(name, t, static, strings, digest, code=1):
+    def crow(name, t, static, dead, digest, code=1):
         r = m.new_row(name, t)
-        r.update(code=code, static=static, strings=strings, digest=digest, size=65472)
+        r.update(code=code, static=static, strings=1601, dead=dead, digest=digest, size=65472)
         return r
 
     def singles(t, base, **over):
@@ -1163,8 +1176,8 @@ def _cases(m):
              ("the core equals instinct", lambda: [core()] + singles("elf", 100, instinct=(100, 100, "elf-core")), 2),
              ("instinct's static data equals the core's",
               lambda: [core()] + singles("elf", 100, instinct=(100, 300, "i")), 1),
-             ("instinct's strings equal the core's", lambda: [core()] + singles("elf", 100, instinct=(300, 100, "i")),
-              1),
+             ("instinct's unreachable fns are the core's",
+              lambda: [core()] + singles("elf", 100, instinct=(300, 100, "i")), 1),
              ("instinct's binary is the core's",
               lambda: [core()] + singles("elf", 100, instinct=(300, 300, "elf-core")), 1),
              ("each target against its own core", lambda: [core(), crow("core", "aarch64", 90, 90, "a-core")]
@@ -1177,7 +1190,9 @@ def _cases(m):
              ("aarch64 alone, instinct the core's", lambda: [crow("core", "aarch64", 90, 90, "a-core")] + singles(
                  "aarch64", 90, instinct=(90, 90, "a-core")), 2),
              ("a single whose sections were not read",
-              lambda: [core()] + singles("elf", 100, instinct=(0, 0, "elf-core", None)), 0)]
+              lambda: [core()] + singles("elf", 100, instinct=(0, 0, "elf-core", None)), 0),
+             ("a single whose DCE note was not read",
+              lambda: [core()] + singles("elf", 100, instinct=(300, None, "i")), 0)]
     for what, rows, w in carry:
         def one(rows=rows, w=w):
             got = []
@@ -1255,7 +1270,7 @@ def _cases(m):
         rows = []
         for i, name in enumerate(s for s, c, _ in m.all_sets() if c != "pair"):
             r = m.new_row(name, "elf")
-            r.update(code=1, static=100 + 100 * (i > 0) + i, strings=100 + 100 * (i > 0) + i, digest=name, size=1,
+            r.update(code=1, static=100 + 100 * (i > 0) + i, dead=100 + 100 * (i > 0) + i, digest=name, size=1,
                      run="ok", advisory=140000 if m.SHAPE[name][0] == "A" else None)
             r.update(over.get(name, {}))
             rows.append(r)
@@ -1267,7 +1282,7 @@ def _cases(m):
             ("a row neither read nor failed", lambda: grows(store={"code": None, "run": "-"}), False, _MANIFEST, 1),
             ("a failed build", lambda: grows(store={"code": None, "run": "-", "problems": ["x"]}), False, _MANIFEST,
              1),
-            ("instinct carries nothing", lambda: grows(instinct={"static": 100, "strings": 100}), False, _MANIFEST, 1),
+            ("instinct carries nothing", lambda: grows(instinct={"static": 100, "dead": 100}), False, _MANIFEST, 1),
             ("instinct prints the advisory", lambda: grows(instinct={"advisory": 140000}), False, _MANIFEST, 0),
             ("it, with --check", lambda: grows(instinct={"advisory": 140000}), True, _MANIFEST, 2),
             ("optional dropped from [deps.jantu]", lambda: grows(), False, _MANIFEST.replace(*opt), 1)]
@@ -1309,14 +1324,14 @@ def _cases(m):
                "CYRIUS_DCE": "0", "CYRIUS_STATS": "0", "LD_DEBUG": "all", "QEMU_STRACE": "1", "WINEDEBUG": "+all"}
     mains = [("--check, the gate's sets", ["--check"], {}, 0, " --check: 33 builds (11 sets on 3 targets), 33 built "
               "and 33 ran clean; the advisory on 0; 0 problem(s)", "DCE on in all 33 builds", 0),
-             ("--check, 109,000 B more static data (physiology and neuroscience cross again)",
-              ["--check", "--targets", "elf"], {"extra": 109000}, 1, " --check: 11 builds (11 sets on 1 target), 11 "
+             ("--check, 86,100 B more static data (instinct and store cross)",
+              ["--check", "--targets", "elf"], {"extra": 86100}, 1, " --check: 11 builds (11 sets on 1 target), 11 "
               "built and 11 ran clean; the advisory on 4; 6 problem(s)", "DCE on in all 11 builds", 0),
-             ("no --check, 109,000 B more static data", ["--targets", "elf"], {"extra": 109000}, 0,
+             ("no --check, 86,100 B more static data", ["--targets", "elf"], {"extra": 86100}, 0,
               ": 11 builds (11 sets on 1 target), 11 built and 11 ran clean; the advisory on 4; 0 problem(s)",
               "DCE on", 0),
-             ("--check, 107,000 B more static data (neuroscience crosses on three targets)",
-              ["--check", "--sets", "core,neuroscience,full"], {"extra": 107000}, 1, " --check: 9 builds (3 sets on 3 "
+             ("--check, 87,600 B more static data (neuroscience crosses on three targets)",
+              ["--check", "--sets", "core,neuroscience,full"], {"extra": 87600}, 1, " --check: 9 builds (3 sets on 3 "
               "targets), 9 built and 9 ran clean; the advisory on 6; 9 problem(s)", "DCE on in all 9 builds", 0),
              ("a line on stderr under qemu", ["--targets", "aarch64,win"], {"noisy": {"aarch64"}}, 1,
               ": 22 builds (11 sets on 2 targets), 22 built and 11 ran clean; the advisory on 0; 11 problem(s)",
@@ -1358,7 +1373,7 @@ def _cases(m):
             if summary is None:
                 return ((h.compiles, h.prepared, lines, err.getvalue() != "") == (0, False, [], True)
                         or "built, printed to stdout, or said nothing on stderr, with a tool missing or bad options")
-            if not lines or not lines[0].startswith("p9_bundles: cyrius 6.7.18; "):
+            if not lines or not lines[0].startswith("p9_bundles: cyrius 6.7.24; "):
                 return f"the first line is {lines[:1]}, not cyrius's version and the builds"
             last = re.sub(r"; [0-9.]+ s$", "", lines[-1])
             if last != "p9_bundles" + summary:
@@ -1471,6 +1486,7 @@ MUTANTS = [
      'RE_ADV = re.compile(r"^warning: large static data'),
     ("read_binary", "reads PE's .rdata whole", 'row["static"] = secs[".rdata"] - row["strings"]',
      'row["static"] = secs[".rdata"]'),
+    ("read_binary", "reads an ELF's .bss alone", 'secs[".data"] + secs[".bss"]', 'secs[".bss"]'),
     ("read_binary", "drops the line rule", '(row["static"] > LINE) != (row["advisory"] is not None) or ', ""),
     ("read_binary", "drops the advisory's count", ' or row["advisory"] not in (None, row["static"])', ""),
     ("read_binary", "takes the advisory's count 8 B over", 'row["advisory"] not in (None, row["static"])',
@@ -1478,9 +1494,12 @@ MUTANTS = [
     ("read_binary", "moves the line", "LINE = 131072", "LINE = 131071"),
     ("read_binary", "drops the machine", "if machine != MACHINE[target]:", "if False:"),
     ("read_binary", "drops the reported size", "if reported != len(data):", "if False:"),
-    ("read_binary", "drops .rodata against string_data", 'if strings and int(strings[0]) != row["strings"]:',
+    ("read_binary", "drops .rodata against string_data", 'if int(strings[0]) != row["strings"]:',
      "if False:"),
-    ("read_binary", "takes ELF without string_data", 'if target == "elf" and len(strings) != 1:', "if False:"),
+    ("read_binary", "takes aarch64 without string_data", '            if len(strings) != 1:\n                raise '
+     'ValueError("no string_data line (CYRIUS_STATS=1) to hold',
+     '            if target == "elf" and len(strings) != 1:\n                raise '
+     'ValueError("no string_data line (CYRIUS_STATS=1) to hold'),
     ("read_binary", "takes any ELF class", 'if data[:4] != b"\\x7fELF" or data[4] != 2 or data[5] != 1:',
      'if data[:4] != b"\\x7fELF":'),
     ("read_binary", "takes a PE without its signature", 'if data[lfanew:lfanew + 4] != b"PE\\0\\0":', "if False:"),
@@ -1501,8 +1520,9 @@ MUTANTS = [
      'if blk.get("optional") == ["false"]:'),
     ("manifest_problems", "counts modules lines only", 'if [array(v) for v in blk.get("modules", [])] != '
      '[[f"dist/{module}.cyr"]]:', 'if len(blk.get("modules", [])) != 1:'),
-    ("carries", "takes either size", 'if not (r["static"] > core["static"] and r["strings"] > core["strings"]):',
-     'if not (r["static"] > core["static"] or r["strings"] > core["strings"]):'),
+    ("carries", "takes either count", 'if not (r["static"] > core["static"] and r["dead"] > core["dead"]):',
+     'if not (r["static"] > core["static"] or r["dead"] > core["dead"]):'),
+    ("carries", "compares a count that was not read", ' and r["dead"] is not None}', "}"),
     ("carries", "drops the binaries' comparison", 'if r["digest"] == core["digest"]:', "if False:"),
     ("carries", "holds every target to ELF's core", 'core = by.get(("core", t))', 'core = by.get(("core", "elf"))'),
     ("carries", "stops at the first single not built", "            if r is None:\n                continue",

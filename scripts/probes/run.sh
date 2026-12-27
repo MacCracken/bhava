@@ -91,12 +91,12 @@
 # A Python reference may import scripts/oracle's modules (MPFR through ctypes) by putting that directory on sys.path.
 # Every run has six variables in its environment, so a probe can read values it knows (P8): BHAVA_PROBE_ENV is
 # `bhava-probe`, BHAVA_PROBE_EMPTY is set and empty, BHAVA_PROBE_4095 is 4095 `x`s and BHAVA_PROBE_4096 4096, the two
-# sides of PE's getenv limit (it reads a value of 4096 bytes or more as absent), and BHAVA_PROBE_LONG and
-# BHAVA_PROBE_PAD 20000 each (under Windows' 32767-character limit), so every run's environment passes the stdlib's
-# environment buffer's first two sizes (16384 and 32768 bytes). A run sees nothing else of the caller's environment
-# but PATH, HOME, WINEPREFIX and USER (env -i; LANG=C.UTF-8 and WINEDEBUG=-all set), so what it reads is the same
+# sides of the limit PE's getenv had until cyrius 6.7.19, and BHAVA_PROBE_LONG and BHAVA_PROBE_PAD 20000 each (under
+# Windows' 32767-character limit), so every run's environment passes the stdlib's environment buffer's first two sizes
+# (16384 and 32768 bytes). A run sees nothing else of the caller's environment but PATH, HOME, WINEPREFIX and USER (env
+# -i; LANG=C.UTF-8 and WINEDEBUG=-all set), so what it reads is the same
 # whoever runs it (on PE, wine builds a Windows environment from these and adds names of its own). Every exported
-# CYRIUS_* (cycc reads some 45 of them), CYRIUS_HOME excepted, and every BHAVA_PROBE* name in any case (PE's getenv
+# CYRIUS_* (cycc reads some 50 of them), CYRIUS_HOME excepted, and every BHAVA_PROBE* name in any case (PE's getenv
 # ignores case) is removed from the builds' environment too, so none can change what a probe builds. Every build, run
 # and Python reference is under a timeout, and no run leaves a core file (a crash under qemu-aarch64 writes one of
 # about 270 MB into the working directory, the repository's root). One run.sh runs at a time per checkout (a lock on

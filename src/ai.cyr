@@ -208,7 +208,7 @@ fn bhv_build_personality_metadata(out: *BhvPersonalityMetadata, p: *BhvPersonali
         bhv_personality_metadata_drop(&x);
         return e;
     }
-    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    memcpy(out, &x, sizeof(BhvPersonalityMetadata));
     return BHV_ERR_NONE;
 }
 
@@ -291,7 +291,7 @@ fn bhv_personality_metadata_clone(out: *BhvPersonalityMetadata, src: *BhvPersona
         bhv_personality_metadata_drop(&x);
         return e;
     }
-    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    memcpy(out, &x, sizeof(BhvPersonalityMetadata));
     return BHV_ERR_NONE;
 }
 
@@ -397,6 +397,6 @@ fn bhv_personality_metadata_from_json(text, len, out: *BhvPersonalityMetadata): 
         bhv_personality_metadata_drop(&x);
         return Err(e);
     }
-    _bhv_copy_words(out, &x, sizeof(BhvPersonalityMetadata));
+    memcpy(out, &x, sizeof(BhvPersonalityMetadata));
     return Ok(0);
 }

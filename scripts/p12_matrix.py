@@ -8,29 +8,30 @@ default). The builds run in DIR, which must not hold a cyrius.cyml: cyrius reads
 directory only, and a build there resolves the project's dependencies. Without --scratch they run in a new temporary
 directory, removed at the end.
 
-p12_names.py reads sources as the cyrius release its TOOLCHAIN names reads them, and runs no compiler. This tool is
-the compiler side of the rules it can test by compiling, on x86_64 ELF, and runs no Rust (ADR 008). scripts/gates.sh
-does not run it. A cyrius.cyml in the working directory makes cyrius run the release it pins; DIR has none, so the
-builds run the `cyrius` on PATH as it is: the active release (the one ~/.cyrius/current names), unless another
-release's bin/ comes first on PATH. The tool therefore compares the release `cyrius --version` names in DIR with ROOT's
-cyrius.cyml [package].cyrius, and measures nothing when they differ. Run it after any change to p12_names.py's
-MEASURED or ATTRS or to the reading they test, and on a toolchain pin move, with the new release active (or its bin/
-first on PATH), before p12_names.py's TOOLCHAIN moves (§14.6). Every other rule of §14.6 is re-read at the new tag.
+p12_names.py reads sources as the cyrius release its TOOLCHAIN names reads them, and runs no compiler. This tool is the
+compiler side of the rules it can test by compiling, on x86_64 ELF, and runs no Rust (ADR 008). scripts/gates.sh does
+not run it. A cyrius.cyml in the working directory makes cyrius run the release it pins; DIR has none, so the builds run
+the `cyrius` on PATH as it is: the active release (the one ~/.cyrius/current names), unless another release's bin/ comes
+first on PATH. The tool therefore compares the release `cyrius --version` names in DIR with ROOT's cyrius.cyml
+[package].cyrius, and measures nothing when they differ. Run it after any change to p12_names.py's MEASURED, REFUSED or
+ATTRS or to the reading they test, and on a toolchain pin move, with the new release active (or its bin/ first on PATH),
+before p12_names.py's TOOLCHAIN moves (§14.6). Every other rule of §14.6 is re-read at the new tag.
 
 What it measures:
 - MEASURED: each text is built under every set of the flags p12_names reads it as testing (CYRIUS_ARCH_X86 aside, which
   an x86_64 build defines itself). A set's flags are `#define <flag> 1` lines before the text, the platform flag
   CYRIUS_ARCH_AARCH64 among them, and a main follows the text. Each build must succeed. The fns cyrius warns
-  `duplicate fn '<name>'` for (6.7.18's wording; a release that rewords it shows as DIFFERS) are recorded per set.
+  `duplicate fn '<name>'` for (6.7.24's wording; a release that rewords it shows as DIFFERS) are recorded per set.
+- REFUSED: each text is built the same way under every set of its flags, and each build must fail with its error.
 - ATTRS: the fns p12_names reads in the attribute-word text are called from one main, which must build and exit 7
   (each returns 0). Each other `fn atN` the text spells must be refused, `undefined function 'atN'`, when main calls it.
 
 The output to compare with p12_names.py's rules: per text, a `== <key>` line with the flags and the fns p12_names reads
 as conflicting, a line per flag set (built or FAILED, and the fns warned `duplicate fn`), and a verdict line. The
 verdict is `exact` when the fns compiled twice under some set, MEASURED's list for the text and the fns p12_names reads
-as conflicting are one list; otherwise it is DIFFERS, and the per-set lines show which flags compile which fn twice.
-For ATTRS: the fns called and the exit, then each fn p12_names does not read and whether cyrius refused it. The last
-line is `matrix: ok`, or `matrix: <n> problem(s)`.
+as conflicting are one list; otherwise it is DIFFERS, and the per-set lines show which flags compile which fn twice. For
+REFUSED: the sets built and whether each was refused with the error. For ATTRS: the fns called and the exit, then each
+fn p12_names does not read and whether cyrius refused it. The last line is `matrix: ok`, or `matrix: <n> problem(s)`.
 
 Exit 0 on `matrix: ok`, 1 on a problem, and 2, with nothing measured, on a usage error, a ROOT whose cyrius.cyml
 cannot be read or pins no cyrius, a DIR that holds a cyrius.cyml, no `cyrius` to run, or a `cyrius` whose release is
@@ -117,6 +118,22 @@ def measured(m, scratch, env):
     return bad
 
 
+def refused(m, scratch, env):
+    """Each REFUSED text under every set of its flags: refused with its error every time. The problems."""
+    bad = 0
+    for key, (text, error) in m.REFUSED.items():
+        flags = sorted(set(re.findall(r"^#(?:ifdef|elif) (\w+)", text, re.M)))
+        sets = list(itertools.product((0, 1), repeat=len(flags)))
+        right = 0
+        for bits in sets:
+            on = [f for f, b in zip(flags, bits) if b]
+            built, log, _ = build(scratch, env, f"r_{key}", "".join(f"#define {f} 1\n" for f in on) + text + TAIL)
+            right += not built and error in log
+        print(f"== {key}: flags {flags}: {right} of {len(sets)} sets refused with `{error}`")
+        bad += len(sets) - right
+    return bad
+
+
 def attrs(m, scratch, env):
     """ATTRS: the fns p12_names reads build and run; each other fn the text spells is undefined. The problems."""
     bad = 0
@@ -188,7 +205,7 @@ def main(argv):
                   f"--global`), or put that release's bin/ first on PATH, then run this again; nothing was measured",
                   file=sys.stderr)
             return 2
-        bad = measured(m, scratch, env) + attrs(m, scratch, env)
+        bad = measured(m, scratch, env) + refused(m, scratch, env) + attrs(m, scratch, env)
     finally:
         if own:
             shutil.rmtree(scratch, ignore_errors=True)

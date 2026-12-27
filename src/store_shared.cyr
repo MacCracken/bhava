@@ -1,19 +1,13 @@
 # store_shared.cyr — the precision-free part of 2.1.0's store.rs (M9; ADR 013): what an id is, and the list of ids a
 # store gives. Shared by both precision tiers, never transformed (ADR 012 Decision 5); the trait is src/store.cyr's.
 
-# The longest id, in bytes.
-# UPSTREAM(L9): patra:CHANGELOG.md [1.17.0]
-#   patra 1.16.6 answers a query for a longer id as no match, not as an error; at 1.17.0 it refuses one itself; parity:
-#   every member refuses such an id.
+# The longest id, in bytes: what patra's STR columns hold.
 const BHV_STORE_ID_MAX = 255;
 
-# UPSTREAM(L32): patra:CHANGELOG.md [1.17.1]
-#   patra 1.16.6 reads an id up to its first NUL, so one that holds a NUL is found by its prefix and never by itself; at
-#   1.17.1 it refuses one; parity: every member refuses such an id.
-#
 # BHV_ERR_NONE when the n bytes at id can name something in a store, else BHV_ERR_INVALID_ID: at most BHV_STORE_ID_MAX
 # bytes, UTF-8 as Rust's `&str` is, and no NUL, which patra's ids end at (ADR 013). An empty id is one, as in 2.1.0. Any
-# BhvStore should hold its ids to this.
+# BhvStore should hold its ids to this. patra refuses the long ones and those with a NUL itself since 1.17.1, as errors
+# of its own; tested here, a bad id has one code in every store, and is refused before a statement is made.
 #must_use
 fn bhv_store_id_check(id, n): i64 {
     if (n < 0 || n > BHV_STORE_ID_MAX) { return BHV_ERR_INVALID_ID; }

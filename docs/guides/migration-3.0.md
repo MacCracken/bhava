@@ -20,12 +20,12 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.1.3"
+tag = "3.2.0"
 modules = ["dist/bhava.cyr"]
 ```
 
 `cyrius deps` vendors the bundle and the stdlib leaves it needs (`dist/bhava.deps`). The core bundle has no
-dependency outside the stdlib that Cyrius 6.7.18 pins.
+dependency outside the stdlib that Cyrius 6.7.24 pins.
 
 ## Cargo features become bundles (D5, row 9)
 
@@ -36,14 +36,14 @@ bundle of its own, added after the core and after its sibling's bundle:
 | 2.1.0 feature | 3.0 bundle | Sibling it needs |
 |---|---|---|
 | `traits`, `mood`, `archetype`, `sentiment`, `presets`, `ai` | `dist/bhava.cyr` (the core) | — |
-| `sqlite` | `dist/bhava-store.cyr` | patra 1.16.6 |
-| `instinct` | `dist/bhava-instinct.cyr` | jantu 2.1.0 |
-| `psychology` | `dist/bhava-psychology.cyr` | bodh 2.0.2 |
-| `sociology` | `dist/bhava-sociology.cyr` | sangha 2.0.2 |
-| `physiology` | `dist/bhava-physiology.cyr` | sharira 2.1.2 |
-| `microbiology` | `dist/bhava-microbiology.cyr` | jivanu 2.0.3 |
-| `atomic_time` | `dist/bhava-atomic_time.cyr` | tanmatra 2.1.0 |
-| `neuroscience` | `dist/bhava-neuroscience.cyr` | mastishk 2.0.2 |
+| `sqlite` | `dist/bhava-store.cyr` | patra 1.17.3 |
+| `instinct` | `dist/bhava-instinct.cyr` | jantu 2.2.0 |
+| `psychology` | `dist/bhava-psychology.cyr` | bodh 2.1.0 |
+| `sociology` | `dist/bhava-sociology.cyr` | sangha 2.0.3 |
+| `physiology` | `dist/bhava-physiology.cyr` | sharira 2.2.0 |
+| `microbiology` | `dist/bhava-microbiology.cyr` | jivanu 2.1.0 |
+| `atomic_time` | `dist/bhava-atomic_time.cyr` | tanmatra 2.2.0 |
+| `neuroscience` | `dist/bhava-neuroscience.cyr` | mastishk 2.1.0 |
 | `full` | `dist/bhava-full.cyr` (everything, in order) | all of the above |
 | `tracing` | `-D BHV_TRACING` at build time | — |
 
@@ -185,10 +185,13 @@ widened to f64 text, as secureyeoman's saved state did) read back to the same f3
 The reader checks the whole document, where serde_json skipped a member it did not know unread. It refuses, with
 `BHV_ERR_DESERIALIZE`:
 
-- a repeated key in any object: 2.1.0 kept a repeated trait's last level, and read a repeated unknown member (row 19);
-- nesting past 128 levels, or a lone surrogate escape, inside a member 2.1.0 skipped (row 20);
+- nesting past 512 levels, or a lone surrogate escape, inside a member 2.1.0 skipped (row 20; 3.0 and 3.1 refused past
+  128 levels);
 - bytes that are not UTF-8 anywhere in the document, an unknown member included (row 15);
 - a document missing a field that only a feature-gated 2.x build left out (row 9).
+
+A repeated key reads as in 2.1.0 since 3.2.0: a repeated trait keeps its last level, a repeated unknown member is
+skipped, and a repeated known field is refused. 3.0 and 3.1 refused a repeated key in any object (row 19).
 
 A number's text is read as the nearest binary32 (row 31); serde_json's default parse could be one unit off.
 

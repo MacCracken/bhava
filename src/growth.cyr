@@ -253,6 +253,6 @@ fn bhv_growth_ledger_from_json(text, len, out: *BhvGrowthLedger): Result {
     if (e == BHV_ERR_NONE && _bhv_jr_growth_ledger(&doc, _bhv_json_root(&doc), &t) == 0) { e = BHV_ERR_DESERIALIZE; }
     _bhv_json_close(&doc);
     if (e != BHV_ERR_NONE) { return Err(e); }
-    _bhv_copy_bytes(out, &t, sizeof(BhvGrowthLedger));
+    memcpy(out, &t, sizeof(BhvGrowthLedger));
     return Ok(0);
 }

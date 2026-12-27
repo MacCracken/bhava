@@ -1,0 +1,1 @@
+P0-07.04 #inline fn { a = -a + b + ... + a (29 terms); return a; }, 64 tokens, at (1, 2) = 41

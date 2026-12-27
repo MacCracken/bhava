@@ -98,7 +98,7 @@ fn bhv_appraisal_clone(out: *BhvAppraisal, a: *BhvAppraisal): i64 {
     c.desirability = a.desirability;
     c.praiseworthiness = a.praiseworthiness;
     c.likelihood = a.likelihood;
-    _bhv_copy_bytes(out, &c, sizeof(BhvAppraisal));
+    memcpy(out, &c, sizeof(BhvAppraisal));
     return BHV_ERR_NONE;
 }
 
@@ -154,7 +154,7 @@ fn _bhv_jr_appraisal(doc, v, out: *BhvAppraisal): i64 {
     a.desirability = xs[0];
     a.praiseworthiness = xs[1];
     a.likelihood = xs[2];
-    _bhv_copy_bytes(out, &a, sizeof(BhvAppraisal));
+    memcpy(out, &a, sizeof(BhvAppraisal));
     return BHV_ERR_NONE;
 }
 
@@ -206,12 +206,12 @@ fn bhv_appraisal_result_clone(out: *BhvAppraisalResult, r: *BhvAppraisalResult):
     var ca: *BhvArray = _bhv_appraisal_result_emotions_at(&c);
     if (a.len > 0) {
         if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-        _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+        memcpy(ca.data, a.data, a.len * a.stride);
         ca.len = a.len;
     }
     var from: *BhvMoodVector = _bhv_appraisal_result_mood_delta_at(r);
-    _bhv_copy_bytes(_bhv_appraisal_result_mood_delta_at(&c), from, sizeof(BhvMoodVector));
-    _bhv_copy_words(out, &c, sizeof(BhvAppraisalResult));
+    memcpy(_bhv_appraisal_result_mood_delta_at(&c), from, sizeof(BhvMoodVector));
+    memcpy(out, &c, sizeof(BhvAppraisalResult));
     return BHV_ERR_NONE;
 }
 
@@ -251,7 +251,7 @@ fn bhv_appraisal_result_from_json(text, len, out: *BhvAppraisalResult): Result {
         bhv_appraisal_result_drop(&r);
         return Err(e);
     }
-    _bhv_copy_words(out, &r, sizeof(BhvAppraisalResult));
+    memcpy(out, &r, sizeof(BhvAppraisalResult));
     return Ok(0);
 }
 
@@ -410,7 +410,7 @@ fn bhv_appraise(out: *BhvAppraisalResult, a: *BhvAppraisal, affinity: f32): i64 
         f[k] = _bhv_clamp(y, -one, one);
         k = k + 1;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvAppraisalResult));
+    memcpy(out, &r, sizeof(BhvAppraisalResult));
     return BHV_ERR_NONE;
 }
 

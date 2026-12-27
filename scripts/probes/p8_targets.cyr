@@ -1,12 +1,12 @@
 # Probe 8 (port plan §5 step 9, P8): the platform services bhava's library will call behave alike on the three gated
 # targets, x86_64 ELF, aarch64 (qemu-aarch64) and x86_64 PE (wine), so a target-specific difference shows here before
 # a module relies on it. The gate already runs the parity corpus and P1 on all three (port-parity.md §13); this covers
-# what those do not touch, through the stdlib calls the modules will make (cyrius 6.7.18):
+# what those do not touch, through the stdlib calls the modules will make (cyrius 6.7.24):
 #   P8-01  the wall clock, clock_epoch_ns() (bhv_time_now(), ADR 014 Time 5, D9), and the monotonic clock_now_ns();
 #   P8-02  the environment, getenv(), as BHAVA_LOG will be read (D12);
 #   P8-03  a write to stderr (logging, D12);
 #   P8-04  the errors for a missing file;
-#   P8-05  a file as patra 1.16.6 uses one (ADR 013): its create and open flags, page writes and reads at offsets,
+#   P8-05  a file as patra 1.17.3 uses one (ADR 013): its create and open flags, page writes and reads at offsets,
 #          its syncs, close; then what those flags (O_NOFOLLOW) and O_DIRECTORY refuse through a symlink to it (ELF
 #          and aarch64 only, below), and what O_DIRECTORY refuses on the file itself;
 #   P8-06  rename, and replace through file_write_atomic / file_replace_atomic, onto a file and onto a directory;
@@ -36,56 +36,52 @@
 #
 # PE runs under wine, not Windows: its pins were recorded under wine 11.23 (`wine --version` prints wine-11.23), and
 # neither real Windows nor another wine (CI's, below) was run. x86_64 ELF and aarch64 print the same lines. PE prints
-# two lines they do not (P8-01.05, P8-02.08), none of the ten symlink lines (P8-05.16-.25), and another value on 14
-# lines, pinned in p8_targets.expected-win, each a Windows property the 6.7.18 stdlib passes through (the causes are
-# read in the stdlib and in cyrius's source at its tag 6.7.18):
+# two lines they do not (P8-01.05, P8-02.08), none of the ten symlink lines (P8-05.16-.25), and another value on seven
+# lines, pinned in p8_targets.expected-win, each a Windows or wine property the 6.7.24 stdlib passes through (the causes
+# are read in the stdlib and in cyrius's source at its tag 6.7.24). At 6.7.18 it was 14 lines: until cyrius 6.7.19 PE's
+# getenv read an empty value, and one of 4096 bytes or more, as unset (P8-02.05-.06, .09-.10), and until 6.7.21 it
+# opened a file without sharing delete access, so a held file could not be renamed or unlinked (P8-06.11, P8-08.04), and
+# file_exists() of a directory was 0 there (P8-09.01):
 #   P8-01.05        printed on PE only (#ifdef CYRIUS_TARGET_WIN): clock_epoch_ns() reads GetSystemTimeAsFileTime and
 #                   returns (ticks - 116444736000000000) * 100 (lib/chrono.cyr), so every read is a multiple of 100 ns,
 #                   whatever the host. ELF and aarch64 read CLOCK_REALTIME, whose step is the host's clocksource, not
 #                   the target's (under this host's hpet, about 990 of 1000 reads are not multiples of 100 ns, on both),
 #                   so nothing about it is pinned there;
-#   P8-02.04        GetEnvironmentVariableA finds the name in lower case; /proc/self/environ's match is exact;
-#   P8-02.05-.06,   run.sh sets BHAVA_PROBE_EMPTY to the empty string, BHAVA_PROBE_4096 to 4096 `x`s, BHAVA_PROBE_4095
-#   P8-02.09-.10    to 4095, and BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each. getenv on PE (lib/io.cyr) asks
-#                   GetEnvironmentVariableA for the value in a 4096-byte buffer and answers absent for a count of 0 (an
-#                   empty value) or of 4096 or more (a value that does not fit with its NUL), so the empty, the 4096,
-#                   the LONG and the PAD read as absent there [0 -1], as an unset name would, while the 4095, with its
-#                   NUL exactly the buffer, is found (P8-02.07, the same on all three); ELF and aarch64 copy the value
-#                   out of /proc/self/environ, whatever its length. So P8-02.06 and .07 straddle PE's limit: a limit a
-#                   byte higher or lower changes one of them on PE (measured by hand: getenv redefined in a scratch copy
-#                   with a 4097- or 5000-byte buffer and cut-off found the 4096 [1 4096 1], and with a 4095-byte one
-#                   lost the 4095 [0 -1 0]). The LONG and the PAD (P8-02.09-.10) are there for Linux: each is a value
-#                   past 4096 bytes, so a Linux getenv that refused one over 4096 would lose it [0 -1 0]; and together
-#                   they take every run's environment past the first two sizes of the buffer lib/io.cyr's _env_load
-#                   reads /proc/self/environ into (16384 bytes, then 32768; P8-02's comment, below), so a fault in
-#                   either grow-and-copy cuts or loses a value P8-02 reads. Measured by hand, each fault put into a
-#                   scratch copy of the 6.7.18 stdlib's lib/io.cyr and run through run.sh, ELF and aarch64 alike, with a
-#                   run's environment of 48705 bytes: a getenv refusing a value over 4096 bytes failed P8-02.09
-#                   [0 -1 0]; an _env_load whose growth copies half of what it read failed P8-02.06 [1 3619 1]; one that
-#                   stops at its first size, and one whose second growth copies only 16384 bytes, failed P8-02.09
-#                   [1 7697 1]; one that stops at its second size failed P8-02.10 [1 4064 1] (the lengths move with the
-#                   caller's PATH, HOME, USER and WINEPREFIX, which come before the six). One that stops at a third
-#                   size, 65536 bytes, passed: a run's environment reaches that size only when those four take 17199
-#                   bytes or more (P8-02's comment), so it is not pinned;
+#   P8-02.04        GetEnvironmentVariableW finds the name in lower case; /proc/self/environ's match is exact;
 #   P8-02.08        printed on PE only (#ifdef CYRIUS_TARGET_WIN), so that PE itself shows the four were set:
-#                   GetEnvironmentVariableA, getenv's reroute 0xF015, given a zero-size buffer returns the size a
-#                   value needs, its NUL included, and 0 for a name not set (Microsoft's documentation of its return
-#                   value; wine's, in dlls/kernelbase/process.c, is the same at 9.0, 10.0 and 11.0): 1 for
-#                   BHAVA_PROBE_EMPTY, 4097 for BHAVA_PROBE_4096, 20001 for BHAVA_PROBE_LONG and for BHAVA_PROBE_PAD,
-#                   0 for BHAVA_PROBE_UNSET. So PE's absent in P8-02.05-.06 and .09-.10 is the stdlib's answer, not the
-#                   environment's;
-#   P8-06.09-.11,   the PE emitter opens a file with FILE_SHARE_READ | FILE_SHARE_WRITE and no FILE_SHARE_DELETE
-#   P8-08.04-.05    (src/backend/x86/emit.cyr:4369), so while one descriptor holds a file open, a rename onto it or
-#                   from it, file_write_atomic onto it and its unlink return -13 and the name stays (ERROR_ACCESS_DENIED
-#                   and ERROR_SHARING_VIOLATION both map to -13, emit.cyr:2164-2165); Linux renames or unlinks the name
-#                   and the open descriptor keeps reading the old file (P8-06.12, P8-08.06, the same on all three);
-#   P8-09.01-.02    the stdlib asks CreateFileW for FILE_FLAG_BACKUP_SEMANTICS, without which it opens no directory,
+#                   GetEnvironmentVariableA, the reroute 0xF015, given a zero-size buffer returns the size a value
+#                   needs, its NUL included, and 0 for a name not set (Microsoft's documentation of its return value;
+#                   wine's, in dlls/kernelbase/process.c, is the same at 9.0, 10.0 and 11.0): 1 for BHAVA_PROBE_EMPTY,
+#                   4097 for BHAVA_PROBE_4096, 20001 for BHAVA_PROBE_LONG and for BHAVA_PROBE_PAD, 0 for
+#                   BHAVA_PROBE_UNSET;
+#   P8-06.09-.10    a rename onto a file a descriptor holds open, and file_write_atomic onto it, return -13 under wine,
+#                   where Linux replaces the name and the open descriptor keeps reading the old file (P8-06.12, the same
+#                   on all three). MoveFileExW refuses it, and wine refuses the rename by handle with POSIX semantics
+#                   that the stdlib tries next (lib/syscalls_windows.cyr's _win_rename; wine 10.0 and 11.23 alike);
+#                   cyrius's source records that Windows 11 replaces the file there (ERENAMEH_PE's comment);
+#   P8-08.05        an unlink of a file a descriptor holds open succeeds (P8-08.04, the same on all three), but the name
+#                   stays until that descriptor closes; Linux removes the name at once, and the descriptor keeps reading
+#                   the file on both (P8-08.06);
+#   P8-09.02        the stdlib asks CreateFileW for FILE_FLAG_BACKUP_SEMANTICS, without which it opens no directory,
 #                   only under O_DIRECTORY (lib/syscalls_windows.cyr's OFlags note): a plain read-only open of a
-#                   directory returns -13, so file_exists() of a directory is 0;
+#                   directory returns -13 (file_exists() asks again with O_DIRECTORY, so P8-09.01 is 1);
 #   P8-09.04        a sync of a directory opened read-only returns -13. patra's _pt_sync_dir discards that result
-#                   (lib/patra.cyr as cyrius 6.7.18 ships it), so on PE a WAL's create and unlink get no directory
+#                   (lib/patra.cyr as cyrius 6.7.24 ships it), so on PE a WAL's create and unlink get no directory
 #                   sync;
 #   P8-12.01        the count of the lines before it: 99 on ELF and aarch64, 91 on PE (two more, ten fewer).
+# run.sh sets BHAVA_PROBE_EMPTY to the empty string, BHAVA_PROBE_4096 to 4096 `x`s, BHAVA_PROBE_4095 to 4095, and
+# BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each. The 4095 and the 4096 straddle the limit PE's getenv had until
+# cyrius 6.7.19; the LONG and the PAD (P8-02.09-.10) are values past 4096 bytes, which a getenv that refused one would
+# lose [0 -1 0], and together they take every run's environment past the first two sizes of the buffer lib/io.cyr's
+# _env_load reads /proc/self/environ into (16384 bytes, then 32768; P8-02's comment, below), so a fault in either
+# grow-and-copy cuts or loses a value P8-02 reads. Measured by hand at 6.7.18, each fault put into a scratch copy of the
+# stdlib's lib/io.cyr and run through run.sh, ELF and aarch64 alike, with a run's environment of 48705 bytes: a getenv
+# refusing a value over 4096 bytes failed P8-02.09 [0 -1 0]; an _env_load whose growth copies half of what it read
+# failed P8-02.06 [1 3619 1]; one that stops at its first size, and one whose second growth copies only 16384 bytes,
+# failed P8-02.09 [1 7697 1]; one that stops at its second size failed P8-02.10 [1 4064 1] (the lengths move with the
+# caller's PATH, HOME, USER and WINEPREFIX, which come before the six). One that stops at a third size, 65536 bytes,
+# passed: a run's environment reaches that size only when those four take 17199 bytes or more (P8-02's comment), so it
+# is not pinned.
 # The symlink lines (P8-05.16-.25) are printed on ELF and aarch64 only (#ifndef CYRIUS_TARGET_WIN). bhava never makes a
 # symlink: what it relies on is that patra's flags refuse one planted at its path, and that is measured where a link is
 # an ordinary file system object. PE has none, because neither Windows nor CI's wine can be relied on to make one. On
@@ -119,8 +115,9 @@
 #     Microsoft's LockFileEx documentation says the time the release takes "depends upon available system
 #     resources", so on Windows a LOCK_NB right after a close may return -11 for a while (lib/io.cyr's _xflock_win
 #     waits out that cleanup for its mode byte, not for the sentinel a LOCK_NB asks for);
-#   - which Win32 error a sharing violation gives (P8-06.09-.11, P8-08.04): both candidates map to -13.
-# CI's wine 10.0 ran P8 on 2026-12-12 (p8_targets.wine-before-11.12). Under P8-02.08 and P8-05.26 wine's source was read
+#   - a rename onto a file held open, and file_write_atomic onto it (P8-06.09-.10), which cyrius records as 0 there.
+# CI's wine 10.0 ran P8 on 2026-12-12 and, with this pin's PE build, on 2026-12-26 (p8_targets.wine-before-11.12: the
+# same four lines differ). Under P8-02.08 and P8-05.26 wine's source was read
 # at 9.0, 10.0 and 11.0, not run. GetEnvironmentVariableA (dlls/kernelbase/process.c) is the same at the three tags, as
 # are RtlQueryEnvironmentVariable_U and ENV_FindVariable under it (dlls/ntdll/env.c), and the import of the Unix
 # environment (dlls/ntdll/unix/env.c), which differs between them, renames or drops no BHAVA_PROBE_ name.
@@ -154,8 +151,8 @@
 #     check. A size the system refuses returns 0 too: a scratch build on ELF got 0 from alloc(ALLOC_MAX) under
 #     `ulimit -v 1000000` and from alloc(64 MiB) under `ulimit -v 20000`, then allocated 64 bytes and exited 0. The
 #     one abort is alloc_init's, when the system refuses its first chunk: under `ulimit -v 5000` it printed
-#     "alloc_init: mmap failed" and exited 1. owned.cyr's record arrays will use the freelist (fl_alloc), which P8
-#     does not measure: it is not in cyrius.cyml's [deps] stdlib yet, so the probe cannot call it.
+#     "alloc_init: mmap failed" and exited 1. owned.cyr's record arrays use the freelist (fl_alloc), which probe P3
+#     measures.
 #
 #   bash scripts/probes/run.sh p8                         # the three targets, one at a time, against the pins
 #   cyrius build -D BHV_P8_EXIT scripts/probes/p8_targets.cyr build/probes/p8-exit && \
@@ -319,7 +316,7 @@ fn _bhv_p8_is(p, n, seed): i64 {
     return 1;
 }
 
-# patra's data sync (_pt_fdatasync, lib/patra.cyr 1.16.6 as cyrius 6.7.18 ships it): sys_fdatasync on Linux, xfsync
+# patra's data sync (_pt_fdatasync, lib/patra.cyr 1.17.3 as cyrius 6.7.24 ships it): sys_fdatasync on Linux, xfsync
 # on PE.
 fn _bhv_p8_datasync(fd): i64 {
     #ifdef CYRIUS_TARGET_WIN
@@ -423,7 +420,7 @@ fn _bhv_p8_stray1(s, unl): i64 {
 # unlinking each when unl is 1. -1 when the listing fails, so a count it could not make never reads as none. ELF and
 # aarch64 read the directory with xgetdents (getdents64; each record's d_reclen at 16, its name at 19); PE has none
 # (xgetdents returns -1 there), so it asks FindFirstFileW / FindNextFileW / FindClose for `build/probes/*` (the reroutes
-# 0xF016-0xF018 the 6.7.18 stdlib's fs_win.cyr lists with; fs is not in cyrius.cyml's [deps], so the probe calls them
+# 0xF016-0xF018 the 6.7.24 stdlib's fs_win.cyr lists with; fs is not in cyrius.cyml's [deps], so the probe calls them
 # itself), and reads the end from GetLastError (0xF04B), ERROR_NO_MORE_FILES being 18, as fs_win.cyr does, so a listing
 # that fails part-way is -1 too. A WIN32_FIND_DATAW's name is UTF-16 at 44; a unit past ASCII reads as `?`, which
 # `p8_targets.` does not hold. main calls it with unl 1 before anything else (a killed run's strays, the header), and
@@ -547,11 +544,11 @@ fn _bhv_p8_envx(id, desc, name): i64 {
 }
 
 # P8-02: the environment. run.sh sets, for every run, BHAVA_PROBE_ENV=bhava-probe, BHAVA_PROBE_EMPTY to the empty
-# string, BHAVA_PROBE_4095 to 4095 `x`s and BHAVA_PROBE_4096 to 4096, the two sides of PE's getenv limit, and
-# BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each (the header). LONG and PAD are there for Linux: (a) each is a value
-# past 4096 bytes, which ELF and aarch64 must read whole, and (b) together they take every run's environment past the
-# first two sizes of the buffer lib/io.cyr's _env_load reads /proc/self/environ into, 16384 bytes and then 32768,
-# whoever runs the gate. run.sh runs every probe under `env -i` with only these beside the six: PATH and HOME (the
+# string, BHAVA_PROBE_4095 to 4095 `x`s and BHAVA_PROBE_4096 to 4096, the two sides of the limit PE's getenv had
+# until cyrius 6.7.19, and BHAVA_PROBE_LONG and BHAVA_PROBE_PAD to 20000 each (the header): (a) each is a value past
+# 4096 bytes, which every target must read whole, and (b) together they take every run's environment past the first two
+# sizes of the buffer lib/io.cyr's _env_load reads /proc/self/environ into, 16384 bytes and then 32768, whoever runs the
+# gate. run.sh runs every probe under `env -i` with only these beside the six: PATH and HOME (the
 # caller's; HOME is `/` when unset), LANG=C.UTF-8, WINEDEBUG=-all, and WINEPREFIX and USER when the caller sets them.
 # The four short probe values add 8274 bytes (names, `=` and NULs included), LONG and PAD 40035, LANG and WINEDEBUG 28:
 # 48337 bytes plus the caller's PATH, HOME, USER and WINEPREFIX entries (measured on ELF and aarch64 alike: 48653 bytes
@@ -580,7 +577,7 @@ fn _bhv_p8_c02(): i64 {
     _bhv_p8_envx("P8-02.06", "getenv(\"BHAVA_PROBE_4096\"), 4096 `x`s [found, length, all `x`]", "BHAVA_PROBE_4096");
     _bhv_p8_envx("P8-02.07", "getenv(\"BHAVA_PROBE_4095\"), 4095 `x`s [found, length, all `x`]", "BHAVA_PROBE_4095");
     #ifdef CYRIUS_TARGET_WIN
-    # PE only (the header): what GetEnvironmentVariableA sees, before getenv folds an empty or long value to absent.
+    # PE only (the header): what Windows itself reports for each, beside getenv's answers above.
     # Given a zero-size buffer it returns the size each value needs, its NUL included, and 0 for a name not set.
     var zb[16];
     var dz = "PE only: GetEnvironmentVariableA(BHAVA_PROBE_*, buf, 0) [EMPTY, 4096, LONG, PAD, UNSET]";

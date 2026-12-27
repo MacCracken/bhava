@@ -8,12 +8,8 @@
 # is read once for each emotion: once in feed_and_apply, twice in streaming_10_tokens.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -91,7 +87,7 @@ var _ob_s: i64[24];
 
 # Puts the state back as it was made.
 fn _ob_state(): *Bhv64EmotionalState {
-    _bhv_copy_bytes(&_ob_s, &_ob_s0, sizeof(Bhv64EmotionalState));
+    memcpy(&_ob_s, &_ob_s0, sizeof(Bhv64EmotionalState));
     return &_ob_s;
 }
 

@@ -279,9 +279,9 @@ fn _bhv_own_join(a, la, s, ls, b, lb): i64 {
     if (n == 0) { return &_bhv_empty_text; }
     var q = _bhv_alloc(n);
     if (q == 0) { return 0; }
-    _bhv_copy_bytes(q, a, la);
-    _bhv_copy_bytes(q + la, s, ls);
-    _bhv_copy_bytes(q + la + ls, b, lb);
+    memcpy(q, a, la);
+    memcpy(q + la, s, ls);
+    memcpy(q + la + ls, b, lb);
     return q;
 }
 
@@ -329,7 +329,7 @@ fn _bhv_identity_content_join(out: *BhvIdentityContent, a: *BhvIdentityContent, 
         bhv_identity_content_drop(&r);
         return e;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    memcpy(out, &r, sizeof(BhvIdentityContent));
     return BHV_ERR_NONE;
 }
 
@@ -395,7 +395,7 @@ fn _bhv_jr_identity_content(v, out: *BhvIdentityContent): i64 {
         }
         k = k + 1;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    memcpy(out, &r, sizeof(BhvIdentityContent));
     return 1;
 }
 
@@ -467,14 +467,14 @@ fn bhv_validation_rules_drop(r: *BhvValidationRules): i64 {
 # Rust's `rules.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv_validation_rules_clone(out: *BhvValidationRules, r: *BhvValidationRules): i64 {
     var c: BhvValidationRules;
-    _bhv_copy_words(&c, r, sizeof(BhvValidationRules));
+    memcpy(&c, r, sizeof(BhvValidationRules));
     var a: *BhvArray = _bhv_validation_rules_required_layers_at(r);
     var d: *BhvArray = _bhv_validation_rules_required_layers_at(&c);
     _bhv_arr_init(d, 8);
     if (_bhv_arr_reserve(d, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_words(d.data, a.data, a.len * 8);
+    memcpy(d.data, a.data, a.len * 8);
     d.len = a.len;
-    _bhv_copy_words(out, &c, sizeof(BhvValidationRules));
+    memcpy(out, &c, sizeof(BhvValidationRules));
     return BHV_ERR_NONE;
 }
 
@@ -527,7 +527,7 @@ fn bhv_validation_rules_from_json(text, len, out: *BhvValidationRules): Result {
         bhv_validation_rules_drop(&r);
         return Err(e);
     }
-    _bhv_copy_words(out, &r, sizeof(BhvValidationRules));
+    memcpy(out, &r, sizeof(BhvValidationRules));
     return Ok(0);
 }
 
@@ -741,7 +741,7 @@ fn bhv_archetype_template_apply(out: *BhvIdentityContent, t: *BhvArchetypeTempla
         }
         k = k + 1;
     }
-    _bhv_copy_words(out, &r, sizeof(BhvIdentityContent));
+    memcpy(out, &r, sizeof(BhvIdentityContent));
     return BHV_ERR_NONE;
 }
 
@@ -781,7 +781,7 @@ fn bhv_crew_member_new(out: *BhvCrewMember, p, n, identity: *BhvIdentityContent)
     if (q == 0) { return BHV_ERR_OUT_OF_MEMORY; }
     out.name = q;
     out.name_len = load64(&nl);
-    _bhv_copy_words(_bhv_crew_member_identity_at(out), identity, sizeof(BhvIdentityContent));
+    memcpy(_bhv_crew_member_identity_at(out), identity, sizeof(BhvIdentityContent));
     bhv_identity_content_default(identity);
     return BHV_ERR_NONE;
 }

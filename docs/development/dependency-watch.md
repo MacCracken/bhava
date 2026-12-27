@@ -1,16 +1,15 @@
 # Dependency Watch
 
-Status tracking for all direct dependencies of the Cyrius port. Last reviewed: 2026-12-09 (cyrius 6.7.18, M0 part 3b,
-the sibling re-pin).
+Status tracking for all direct dependencies of the Cyrius port. Last reviewed: 2026-12-26 (cyrius 6.7.24, bhava 3.2.0).
 
 ## Toolchain
 
 | Dependency | Pin | Where | Notes |
 |---|---|---|---|
-| cyrius | 6.7.18 | `cyrius.cyml` `[package].cyrius` | The single source of truth for the toolchain; CI reads it, never hardcodes it |
+| cyrius | 6.7.24 | `cyrius.cyml` `[package].cyrius` | The single source of truth for the toolchain; CI reads it, never hardcodes it |
 
-A move past 6.7.18 is scheduled. A pin move stops `scripts/p12_names.py`: `--check` exits 2 and `--self-test` fails
-until three things are done. Its reading rules (top-level declaration forms, attribute words, fn prefixes, directive
+A pin move stops `scripts/p12_names.py`: `--check` exits 2 and `--self-test` fails until three things are done. Its
+reading rules (top-level declaration forms, attribute words, fn prefixes, directive
 words, PP_HASH, `private` and the mode directives) are re-measured on the new release. `scripts/p12_matrix.py`, run
 with the new release active (its builds run where no cyrius.cyml picks the release), compiles its measured texts again
 and prints `matrix: ok`; it exits 2, measuring nothing, when the release it runs is not the one cyrius.cyml pins.
@@ -18,44 +17,28 @@ and prints `matrix: ok`; it exits 2, measuring nothing, when the release it runs
 
 ## stdlib, at the pin
 
-bhava uses the stdlib libraries **as 6.7.18 vendors them**, never a newer upstream release (the maintainer,
-2026-12-07; ADR 008). A newer release reaches bhava only when the toolchain pin moves; each one below fixes a gap the
-port carries a stand-in for (port plan §10), so a pin move is the moment to retire that stand-in.
+bhava uses the stdlib libraries **as the pinned cyrius vendors them**, never a newer upstream release (the maintainer,
+2026-12-07; ADR 008). A newer release reaches bhava only when the toolchain pin moves; the move to 6.7.24 (3.2.0,
+2026-12-26) retired the stand-ins the port carried for gaps in the older ones (port plan §10).
 
-| Library | At the pin | Upstream, 2026-12-07 | Used for | What the newer release would retire |
-|---|---|---|---|---|
-| bayan | 1.11.1 | 1.11.2 | JSON (D6), from M1b | L7: `JSON_OPT_KEEP_DUPLICATES`; invalid UTF-8 and raw control bytes refused in strings. 1.11.2 also changes what P4 pins at 1.11.1 (port-parity.md §14.11): an integer's range, `-0`, `1e400` |
-| sakshi | 2.5.10 | 2.6.2 (2.7.0 unreleased) | logging (D12), from M1a | L6: `sakshi_span_enter_at(level, …)`, a level-gated span |
-| patra | 1.16.6 | 1.17.1 (2026-12-11) | `BhvPatraStore` (D8), M9 | L9 (first half): an over-length `STR` literal refused; L18; L32 (an id holding a NUL); **L39** (an INSERT lost after a rollback) |
-| ganita | 1.2.15 | 1.3.0 | not used | L1: an opt-in correctly rounded tier (kimiya's set is vendored meanwhile) |
+| Library | At the pin | Newest release, 2026-12-26 | Used for |
+|---|---|---|---|
+| bayan | 1.11.7 | 1.11.9 | JSON (D6, ADR 011): the duplicate-key option, the depth cap, the exact float parse |
+| sakshi | 2.7.1 | 2.7.3 | logging (D12): the span that tests a level |
+| patra | 1.17.3 | 1.17.7 | `BhvPatraStore` (D8, ADR 013) |
+| ganita | 1.5.1 | 1.5.3 | the correctly rounded exp, ln, pow, sin and cos (ADR 010), kimiya 2.0.1's code |
 
-patra 1.17.0 also frees in `patra_close` the WAL path each `patra_open` of 1.16.6 keeps on the bump heap (L18; probe
-P3, port-parity.md §14.9). patra is an optional dependency too (below).
+The four newer releases need a newer cyrius (bayan and sakshi pin 6.8.1, patra 6.8.2 and ganita 6.8.3), so they come
+with the next pin move. patra is an optional dependency too (below).
 
-patra 1.17.1 (2026-12-11, a deep audit) is the reason to move that pin soon. bhava stands in for what its own calls can
-reach (L39). It can't stand in for these, which 1.16.6 has and a store would meet only when something else fails: a
-write-ahead log cut short by a full disk restores fewer pages than it should; a page that can't be read is taken for the
-one read before it; a lock wait that a signal interrupts goes ahead without the lock; and a commit can be undone by the
-next statement when the directory turns read-only during a transaction.
-
-ganita's correctly rounded tier, read at its tag 1.5.0 (not run), vendors kimiya 2.0.1 (its `src/crmath.cyr` names
-2.0.1, 9cb3936), whose kernels return a NaN argument unchanged (`src/crmath.cyr:539` for exp, for example). Since ganita
-1.3.2 its public binary64 `_cr` names pass each result through `_gcr_api_quiet` (`src/crmath_api.cyr:89`), which quiets
-a signaling NaN with its sign and payload kept, so `exp`, `ln`, `sin` and `cos` give kimiya 2.0.2's bits there. Its
-`pow` still gives 1 for pow(x, ±0) and pow(+1, y) before any signaling-NaN test (`src/crmath.cyr:1522–1523`), where
-kimiya 2.0.2 and glibc 2.44 give a quiet NaN. So L1's swap to ganita's tier needs the signaling-NaN test back in
-`_bhv64_cr_pow` (ADR 010 Decision 5 and 6), or a ganita pow that makes it. `cr_verify.py`'s quiet-NaN gate would refuse
-the swap otherwise: at the re-pin, a scratch copy with kimiya 2.0.1's code behind the forwarders failed it.
-
-`[deps] stdlib` today: string, fmt, alloc, str, syscalls, io, math, chrono; `[test] stdlib`: assert, bench, overflow.
-The list grows as modules land (result, tagged, freelist, atomic, bayan, sakshi, log). freelist stays out until a
-module calls it: listed, it adds 12,864 bytes to the x86_64 ELF build of `src/main.cyr` even uncalled (65,472 →
-78,336 bytes, measured at M0 part 3b).
+`[deps] stdlib` today: string, fmt, float_text, alloc, str, syscalls, io, math, ganita, sort, chrono, result, sakshi,
+log, freelist, atomic, bayan, and unicode's utf8, properties and casefold; `[test] stdlib`: assert, bench, overflow,
+thread.
 
 ## Optional dependencies (the bridges, M10)
 
 Each is optional under its bridge's Rust feature name (D5); `cyrius deps` resolves one only with `--features <name>`.
-patra is the eighth, under `store` (`[deps.patra]` at tag 1.16.6, whose `dist/patra.cyr` is 6.7.18's `lib/patra.cyr`
+patra is the eighth, under `store` (`[deps.patra]` at tag 1.17.3, whose `dist/patra.cyr` is 6.7.24's `lib/patra.cyr`
 byte for byte). Since M0 part 3b all eight are vendored into `lib/` with the stdlib leaves they include and locked by
 commit in `cyrius.lock`; a plain build takes none of them, and `gates.sh` checks the lock with every feature on. Probe
 P12 (`scripts/p12_names.py` and `scripts/probes/p12_bundles.cyr`; `scripts/p12_matrix.py` compiles the name check's
@@ -64,36 +47,34 @@ measured texts again) holds their names apart from bhava's, each other's and the
 and runs every sibling item 2.1.0's bridges name, tanmatra's TimeContext and SimulationClock included; probe P9
 (`scripts/p9_bundles.py`) measures each one's size and the static-data advisory (port-parity.md §14.6, §14.7). Probe P10
 reads patra's handle layout: P10-04.06, P10-06.03 and P10-07.01 and .08 compare handles' descriptors through patra's
-`DB_FD` (patra.cyr:6066) to show that `patra_close` released them, and P10-06.04 checks that the field differs between
+`DB_FD` (patra.cyr:7125) to show that `patra_close` released them, and P10-06.04 checks that the field differs between
 two live handles (port-parity.md §14.8). A pin move re-checks that `DB_FD` still holds the descriptor.
 
 | Library | Tag | Commit (`cyrius.lock`) | Feature | Precision | Used for |
 |---|---|---|---|---|---|
-| jantu | 2.1.0 | `3ce7cd9` | `instinct`; `instinct64` (`[deps.jantu64]`, `dist/jantu-f64.cyr`) | f32 + f64 tiers | creature behavior — drives, survival, stress |
-| bodh | 2.0.2 | `0605e74` | `psychology` | f64 | psychology math — affect, memory, cognition, psychometrics |
-| sangha | 2.0.2 | `8528dcd` | `sociology` | f64 | sociology math — contagion, networks, influence, coalitions |
-| sharira | 2.1.2 | `6a39e0a` | `physiology`; `physiology64` (`[deps.sharira64]`, `dist/sharira-f64.cyr`) | f32 + f64 tiers | body/biomechanics — fatigue, muscle, gait, balance |
-| jivanu | 2.0.3 | `5ffbbd2` | `microbiology` | f64 | microbiology — SIR/SEIR, metabolism, pharmacokinetics, immune |
-| mastishk | 2.0.2 | `a64482f` | `neuroscience` | f64 | neurotransmitters (2.1.0 used its f32 1.x state; class F (3)) |
-| tanmatra | 2.1.0 | `0ffe307` | `atomic_time` | f64 | atomic time; `TmSimulationClock`, `TmTimeContext` (D11, L8) |
-| patra | 1.16.6 | `efa2e34` | `store` | — | `BhvPatraStore` (D8, ADR 013), M9; the stdlib's own release |
+| jantu | 2.2.0 | `f0a01a4` | `instinct`; `instinct64` (`[deps.jantu64]`, `dist/jantu-f64.cyr`) | f32 + f64 tiers | creature behavior — drives, survival, stress |
+| bodh | 2.1.0 | `6b8572c` | `psychology` | f64 | psychology math — affect, memory, cognition, psychometrics |
+| sangha | 2.0.3 | `ec92da6` | `sociology` | f64 | sociology math — contagion, networks, influence, coalitions |
+| sharira | 2.2.0 | `d429ae8` | `physiology`; `physiology64` (`[deps.sharira64]`, `dist/sharira-f64.cyr`) | f32 + f64 tiers | body/biomechanics — fatigue, muscle, gait, balance |
+| jivanu | 2.1.0 | `40dcda3` | `microbiology` | f64 | microbiology — SIR/SEIR, metabolism, pharmacokinetics, immune |
+| mastishk | 2.1.0 | `386a57e` | `neuroscience` | f64 | neurotransmitters (2.1.0 used its f32 1.x state; class F (3)) |
+| tanmatra | 2.2.0 | `46de1b1` | `atomic_time` | f64 | atomic time; `TmSimulationClock`, `TmTimeContext` (D11, L8) |
+| patra | 1.17.3 | `8b02436` | `store` | — | `BhvPatraStore` (D8, ADR 013), M9; the stdlib's own release |
 
-Each tag above is the one `cyrius.cyml` pins, and each commit the one `cyrius.lock` records. Since the sibling re-pin
-(2026-12-09) the seven siblings' tags are their repair releases (below), and each `lib/<sibling>.cyr` has the sha256
-of its tag's `dist/<sibling>.cyr` (checked at the re-pin). tanmatra 2.1.0 has `SimulationClock` and `TimeContext` as
-`TmSimulationClock` and `TmTimeContext` (its ADR 0008), so every call of 2.1.0's atomic_time bridge links: P12 calls
-the twelve items its bodies, doc examples and tests name (plan §10, L8; port-parity.md §14.6). The gate holds their
-linking and printed values; that each item is called, not read as the field of the same name, holds by review.
+Each tag above is the one `cyrius.cyml` pins, and each commit the one `cyrius.lock` records. tanmatra has
+`SimulationClock` and `TimeContext` as `TmSimulationClock` and `TmTimeContext` since 2.1.0 (its ADR 0008), so every call
+of 2.1.0's atomic_time bridge links: P12 calls the twelve items its bodies, doc examples and tests name (plan §10, L8;
+port-parity.md §14.6). The gate holds their linking and printed values; that each item is called, not read as the field
+of the same name, holds by review.
 
-Three more releases reach bhava without a `[deps]` entry. kimiya 2.0.2 (tag `2.0.2`, commit `a4e70e2`) is vendored:
-`scripts/vendor_crmath.py` (`KIMIYA_TAG`) copies its correctly rounded exp, ln, pow, sin and cos into
-`src/crmath_data.cyr` and `src/crmath.cyr`, and its `--check` re-derives both from the tag (CI fetches kimiya at the
-same tag, `.github/workflows/ci.yml`, and a `gates.sh` step fails when the two differ; port-parity.md §13). pramana
-2.0.2 (`1b34d37`) and ushma 2.0.1 (`34682f4`) reach bhava only inside the bundles that copy from them: sangha's takes
-kimiya's code through pramana; jantu's, bodh's and jivanu's take pramana's `log1p` (bodh's its `log2` too) beside
-kimiya's own; and bodh's takes its tanh from ushma (each bundle's header names the tag and commit).
+kimiya's correctly rounded kernels reach bhava through ganita, which copies them at kimiya 2.0.1; six of the seven
+siblings call ganita's too at the tags above (tanmatra calls its plain `f64_pow`). bhava vendored kimiya's kernels
+itself until 3.2.0, and so did those six.
 
 ## Sibling repairs (survey of 2026-12-08; released 2026-12-08 and 2026-12-09; re-pinned 2026-12-09)
+
+*A record of that survey: the versions, files and sizes below are its own. 3.2.0 moved every tag again (the table above)
+and removed `scripts/vendor_crmath.py` with the files it wrote.*
 
 The maintainer owns the siblings, so what bhava needs from them is fixed at the source and shipped as a release that
 bhava re-pins (`[deps.<lib>] tag`, `cyrius deps --features <all>`, then P12 and `p9_bundles.py --all --check`); bhava

@@ -65,6 +65,9 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
   bhava takes the libraries cyrius 6.7.18 vendors (bayan 1.11.1, sakshi 2.5.10, patra 1.16.6, ganita 1.2.15), never
   a newer upstream release. A gap the pin has but upstream has already resolved keeps its local stand-in and gets a
   ledger note naming the release that fixes it; it is not filed again.
+  *(Since 3.2.0, 2026-12-26, the pin is cyrius 6.7.24, which vendors bayan 1.11.7, sakshi 2.7.1, patra 1.17.3 and ganita
+  1.5.1. Every gap filed or noted in the ledger is closed at that pin, and the stand-ins went with it; plan §10 says row
+  by row what bhava uses now.)*
 - **Functional parity is gated four ways**, without running Rust:
   - surface parity: every public item and derive has a counterpart or an ADR 009 row;
   - the Rust test ledger: 1,487 of 1,487 tests (how the tests of items the port does not carry count is a proposal
@@ -126,11 +129,15 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
 - **Negative**
   - The Python model and the port are two readings of the same Rust text, so a shared misreading would pass. The ported
     tests, the invariants and the reference scenarios guard against it.
-  - An f32 result comes back as bits in an `i64`, because Cyrius refuses `: f32` return types; a consumer binds it to
-    a `var r: f32`.
+  - An f32 result comes back as bits in an `i64`, because Cyrius refused `: f32` return types; a consumer binds it to a
+    `var r: f32`. *(Cyrius accepts them since 6.7.23. The bits stay the form of the public API: changing a return type
+    would break every 3.x consumer.)*
   - bhava owns things it did not own in Rust: generated Unicode tables and a UTF-8 decoder, an RFC 3339 reader and
     writer, a stable sort, a vendored correctly rounded math layer, a level-gated span, and an f64-tier generator.
-    Each is an `UPSTREAM(Ln)` stand-in that lasts until its upstream ships at the pin (plan §10).
+    Each is an `UPSTREAM(Ln)` stand-in that lasts until its upstream ships at the pin (plan §10). *(At 3.2.0,
+    2026-12-26, the pin has them all. The tables, the decoder, the sort, the math layer and the span's gate are the
+    stdlib's now. The RFC 3339 reader and writer stay, because chrono's are not the stdlib's (ADR 014), and so does the
+    generator (ADR 012).)*
   - Old `.db` files need a one-time migration (D8).
   - Correctly rounded transcendentals cost more than the 6.7.18 builtins: 45–154 ns per call in sharira's M0 timing
     (2026-12-02, cyrius 6.7.18), about 2.2–4× the builtins (ADR 010); measured, not gated.
@@ -154,4 +161,4 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
 - **Start before sharira was tagged, everything but `physiology`.** Rejected by the maintainer (D18).
 - **A newer stdlib library than the pin** (bayan 1.11.2, sakshi 2.6.x, patra 1.17.0, ganita 1.3.0, released upstream
   on 2026-12-07). Rejected by the maintainer: they are being prepared for a later fold-in, and bhava builds against what
-  6.7.18 vendors.
+  6.7.18 vendors. *(The fold-in came with the pin: 6.7.24 vendors later releases of all four, and 3.2.0 uses them.)*

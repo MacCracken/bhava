@@ -8,11 +8,11 @@
 #
 # Every block bhava takes from the freelist goes through _bhv_alloc, and back through _bhv_free, so that a suite can
 # fail an allocation on demand and count the blocks still held: the out-of-memory paths' promises (out untouched,
-# nothing kept, the target unchanged) are tested, not only read. The stdlib's failing allocator (`fail_after_n_allocs`)
-# drives the Allocator interface over the global heap, which never frees, so it cannot reach a freelist block; cyrius's
-# I/2026-12-08-fl-alloc-and-vec-growth-have-no-failure-injection asks for the freelist's own (ledger L31). Until a suite
-# turns it on, the hook costs a call, a load and a branch per allocation and per free; on, it also keeps the count (an
-# atomic add each).
+# nothing kept, the target unchanged) are tested, not only read. The freelist has a hook and a count of its own since
+# cyrius 6.7.21 (`fl_fail_after`, `fl_live_count`), which do less: once `fl_fail_after` refuses, it refuses every later
+# call, so it never reaches a path that recovers (the scratch pool's second try), and `fl_live_count` counts only while
+# the freelist's poison mode is on. Until a suite turns it on, this hook costs a call, a load and a branch per
+# allocation and per free; on, it also keeps the count (an atomic add each).
 
 # 1 while a suite drives the hook: the live count is kept, and an armed countdown runs.
 var _bhv_alloc_hooked = 0;
@@ -118,7 +118,7 @@ fn _bhv_arr_reserve(a: *BhvArray, n): i64 {
     if (cap > _BHV_ARR_MAX_BYTES / stride) { cap = n; }
     var p = _bhv_alloc(cap * stride);
     if (p == 0) { return BHV_ERR_OUT_OF_MEMORY; }
-    if (a.len > 0) { _bhv_copy_bytes(p, a.data, a.len * stride); }
+    if (a.len > 0) { memcpy(p, a.data, a.len * stride); }
     _bhv_free(a.data);
     a.data = p;
     a.cap = cap;
@@ -131,7 +131,7 @@ fn _bhv_arr_reserve(a: *BhvArray, n): i64 {
 fn _bhv_arr_push(a: *BhvArray, rec): i64 {
     var e = _bhv_arr_reserve(a, a.len + 1);
     if (e != BHV_ERR_NONE) { return e; }
-    _bhv_copy_bytes(a.data + a.len * a.stride, rec, a.stride);
+    memcpy(a.data + a.len * a.stride, rec, a.stride);
     a.len = a.len + 1;
     return BHV_ERR_NONE;
 }
@@ -140,18 +140,6 @@ fn _bhv_arr_push(a: *BhvArray, rec): i64 {
 #must_use
 fn _bhv_arr_at(a: *BhvArray, i): i64 {
     return a.data + i * a.stride;
-}
-
-# Copies the n bytes at src to dst (n a multiple of 8) a word at a time: the stdlib's memcpy moves a byte at a time
-# (cyrius's open issue I/2026-11-02-memcpy-memset-byte-loops-dominate-frame-copies), which a hot path's short record
-# copy notices (sharira measured it). The same bytes either way.
-fn _bhv_copy_words(dst, src, n) {
-    var k = 0;
-    while (k < n) {
-        store64(dst + k, load64(src + k));
-        k = k + 8;
-    }
-    return 0;
 }
 
 # Frees the records and leaves *a empty, its stride kept: it can be grown or dropped again.
@@ -219,7 +207,7 @@ fn _bhv_arena_take(ar: *BhvArena, n): i64 {
 #must_use
 fn _bhv_arena_copy(ar: *BhvArena, p, n): i64 {
     var q = _bhv_arena_take(ar, n);
-    if (q != 0 && n > 0) { _bhv_copy_bytes(q, p, n); }
+    if (q != 0 && n > 0) { memcpy(q, p, n); }
     return q;
 }
 
@@ -296,7 +284,7 @@ fn _bhv_own_text(p, n, lenp): i64 {
         # UTF-8 is its own lossy reading.
         var same = _bhv_alloc(n);
         if (same == 0) { return 0; }
-        _bhv_copy_bytes(same, p, n);
+        memcpy(same, p, n);
         store64(lenp, n);
         return same;
     }
@@ -319,7 +307,7 @@ fn _bhv_own_known(p, n, lenp): i64 {
     }
     var same = _bhv_alloc(n);
     if (same == 0) { return 0; }
-    _bhv_copy_bytes(same, p, n);
+    memcpy(same, p, n);
     store64(lenp, n);
     return same;
 }
@@ -492,9 +480,7 @@ fn _bhv_scratch_claimed(): i64 {
 
 # ── the stable sort (D14; ADR 009 row 14) ──
 #
-# UPSTREAM(L5): cyrius:docs/development/issues/2026-11-11-no-stable-sort.md
-#   the stdlib's sort is unstable; replace with its stable sort once it ships one whose order stays defined (and never
-#   goes out of bounds) for a comparator that is no total order; parity: every sort row unchanged.
+# lib/sort.cyr's `sort_stable_words`, a merge sort whose order stays defined for any comparator, on record indices.
 #
 # 2.1.0 sorts nine times, each a stable `sort_by` on one float key with `partial_cmp(…).unwrap_or(Equal)`: eight
 # descending (actr.rs:239, belief.rs:416, intuition.rs:445 and :493, preference.rs:241, reasoning.rs:102,
@@ -519,13 +505,46 @@ fn _bhv_sort_keys_at(p): *f64 {
     return p;
 }
 
+# lib/sort.cyr's comparators: −1 when record a sorts before record b by the keys at ctx, else 0 (the sort reads the
+# sign alone, and only asks whether the later record goes first). A NaN key sorts before nothing and after every other
+# key; −0 and +0 are equal.
+fn _bhv_sort_key_up(ctx, a, b): i64 {
+    var keys: *f64 = _bhv_sort_keys_at(ctx);
+    var x: f64 = keys[a];
+    var y: f64 = keys[b];
+    if (x < y) { return 0 - 1; }
+    if (y != y && x == x) { return 0 - 1; }
+    return 0;
+}
+
+fn _bhv_sort_key_down(ctx, a, b): i64 {
+    var keys: *f64 = _bhv_sort_keys_at(ctx);
+    var x: f64 = keys[a];
+    var y: f64 = keys[b];
+    if (x > y) { return 0 - 1; }
+    if (y != y && x == x) { return 0 - 1; }
+    return 0;
+}
+
+# The same on integer keys, compared as i64.
+fn _bhv_sort_word_up(ctx, a, b): i64 {
+    if (load64(ctx + 8 * a) < load64(ctx + 8 * b)) { return 0 - 1; }
+    return 0;
+}
+
+fn _bhv_sort_word_down(ctx, a, b): i64 {
+    if (load64(ctx + 8 * a) > load64(ctx + 8 * b)) { return 0 - 1; }
+    return 0;
+}
+
 # Sorts the n record indices at idx by their keys, `keys[idx[k]]`, stably: ascending, or descending when `descending`
-# is 1, NaN keys last in their original order (the header's rule). A bottom-up merge sort, its merge buffer of n words
-# from the scratch pool. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with idx untouched when the buffer cannot be had
-# (n > 1 only; a call at a size the pool has seen allocates nothing).
+# is 1, NaN keys last in their original order (the header's rule). The sort's n words of room are from the scratch
+# pool. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with idx untouched when they cannot be had (n > 1 only; a call at a size
+# the pool has seen allocates nothing).
 #must_use
 fn _bhv_sort_stable(idx: *i64, n, keys: *f64, descending): i64 {
-    return _bhv_sort_merge(idx, n, keys, 0, descending);
+    if (descending == 1) { return _bhv_sort_by(idx, n, keys, &_bhv_sort_key_down); }
+    return _bhv_sort_by(idx, n, keys, &_bhv_sort_key_up);
 }
 
 # _bhv_sort_stable on integer keys, `words[idx[k]]`, compared as i64: the stable sort of 2.1.0's one `sort_by` on
@@ -534,78 +553,19 @@ fn _bhv_sort_stable(idx: *i64, n, keys: *f64, descending): i64 {
 # untouched.
 #must_use
 fn _bhv_sort_stable_words(idx: *i64, n, words: *i64, descending): i64 {
-    return _bhv_sort_merge(idx, n, 0, words, descending);
+    if (descending == 1) { return _bhv_sort_by(idx, n, words, &_bhv_sort_word_down); }
+    return _bhv_sort_by(idx, n, words, &_bhv_sort_word_up);
 }
 
-# The merge sort behind both: float keys, or integer keys when `words` is no null pointer. A record from the right run
-# goes first only when its key sorts strictly before the left one's, so equal keys keep their order. A float key x sorts
-# before y when x is no NaN and y is one, or neither is and x < y (ascending) or x > y (descending): a NaN never sorts
-# before anything, and −0 and +0 are equal. The comparison is written in the merge, where a call per comparison was
-# most of a short sort's time (`owned/sort_64`, docs/benchmarks-rust-v-cyrius.md).
+# The n indices at idx sorted stably by cmp on the keys at ctx, for both. BHV_ERR_NONE or BHV_ERR_OUT_OF_MEMORY.
 #must_use
-fn _bhv_sort_merge(idx: *i64, n, keys: *f64, words: *i64, descending): i64 {
+fn _bhv_sort_by(idx, n, ctx, cmp): i64 {
     if (n <= 1) { return BHV_ERR_NONE; }
     var buf, slot = _bhv_scratch_take(n * 8);
     if (buf == 0) { return BHV_ERR_OUT_OF_MEMORY; }
-    var src = idx;
-    var dst = buf;
-    var width = 1;
-    while (width < n) {
-        var lo = 0;
-        while (lo < n) {
-            var mid = lo + width;
-            if (mid > n) { mid = n; }
-            var hi = lo + 2 * width;
-            if (hi > n) { hi = n; }
-            var i = lo;
-            var j = mid;
-            var k = lo;
-            while (k < hi) {
-                var take_right = 0;
-                if (i >= mid) {
-                    take_right = 1;
-                } elif (j < hi) {
-                    var rj = load64(src + 8 * j);
-                    var li = load64(src + 8 * i);
-                    if (words != 0) {
-                        var x = words[rj];
-                        var y = words[li];
-                        if (descending == 1) {
-                            if (x > y) { take_right = 1; }
-                        } elif (x < y) {
-                            take_right = 1;
-                        }
-                    } else {
-                        var kx: f64 = keys[rj];
-                        var ky: f64 = keys[li];
-                        if (kx == kx) {
-                            if (ky != ky) {
-                                take_right = 1;
-                            } elif (descending == 1) {
-                                if (kx > ky) { take_right = 1; }
-                            } elif (kx < ky) {
-                                take_right = 1;
-                            }
-                        }
-                    }
-                }
-                if (take_right == 1) {
-                    store64(dst + 8 * k, load64(src + 8 * j));
-                    j = j + 1;
-                } else {
-                    store64(dst + 8 * k, load64(src + 8 * i));
-                    i = i + 1;
-                }
-                k = k + 1;
-            }
-            lo = hi;
-        }
-        var t = src;
-        src = dst;
-        dst = t;
-        width = width * 2;
-    }
-    if (src != idx) { _bhv_copy_words(idx, src, n * 8); }
+    # -1 only for arguments no caller here gives it: a null array, or room that overlaps it.
+    var r = sort_stable_words(idx, n, buf, cmp, ctx);
     _bhv_scratch_give(buf, slot);
+    if (r != 0) { return BHV_ERR_OUT_OF_MEMORY; }
     return BHV_ERR_NONE;
 }

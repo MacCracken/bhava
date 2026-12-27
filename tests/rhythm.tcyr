@@ -5,12 +5,8 @@
 # amplitude and time, and the drift study's sessions (P6-06); the last group checks what only the port has.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -371,9 +367,9 @@ fn together(): i64 {
     var first: BhvMoodVector;
     var k = 0;
     while (k < 2) {
-        _bhv_copy_bytes(&mood, &under, sizeof(BhvMoodVector));
+        memcpy(&mood, &under, sizeof(BhvMoodVector));
         bhv_apply_rhythms(&mood, &t, &u, 0, 0);
-        if (k == 0) { _bhv_copy_bytes(&first, &mood, sizeof(BhvMoodVector)); }
+        if (k == 0) { memcpy(&first, &mood, sizeof(BhvMoodVector)); }
         k = k + 1;
     }
     var x: f32 = first.interest;

@@ -216,7 +216,7 @@ fn _bhv64_jr_energy_state(doc, v, out: *Bhv64EnergyState): i64 {
     var e: f64 = t.energy;
     var n: f64 = bhv64_normalized01_new(e);
     t.energy = n;
-    _bhv_copy_bytes(out, &t, sizeof(Bhv64EnergyState));
+    memcpy(out, &t, sizeof(Bhv64EnergyState));
     return 1;
 }
 

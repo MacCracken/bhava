@@ -1,28 +1,32 @@
 # Probe 5, its M0 half (port plan §5 step 9, D10; ADR 014's Context table and Text 5): the stdlib's Unicode at the pin,
-# cyrius 6.7.18's lib/unicode (Unicode 17.0.0: casefold.cyr, categories.cyr and the decoder in _decode.cyr), against
+# cyrius 6.7.24's lib/unicode (Unicode 18.0.0: casefold.cyr, categories.cyr and the decoder in _decode.cyr), against
 # Rust 1.100's text as scripts/oracle/text_ref.py models it (Unicode 18.0.0). The stdlib is an implementation of its
 # own, from its own tables, so P5 cross-checks text_ref against it: where the two agree, each confirms the other; where
-# they depart, scripts/probes/p5_stdlib.py records why. bhava's generated tables (src/ucd.cyr) and text.cyr's
-# lowercase are swept at M1b, with those modules; this probe builds no module and reads no bhava file.
+# they depart, scripts/probes/p5_stdlib.py records why. src/text.cyr is built on lib/unicode (its lowercase writes its
+# own text over unicode_to_lower and the property functions); tests/text.tcyr holds it. This probe builds no module and
+# reads no bhava file.
 #
 # The default build (the gate's, through scripts/probes/run.sh) prints:
 #   P5-01  str_lower_unicode on ADR 014's strings and on the byte-length changes: the stdlib's bytes, then Rust's
 #          str::to_lowercase of the same text (U+0130's SpecialCasing row, Final_Sigma in its contexts, a lowercase
 #          that grows from 2 to 3 bytes or shrinks from 3 to 1, ß and ASCII);
 #   P5-02  unicode_fold, ADR 014's rejected alternative, then Rust's char::to_lowercase: ß, ς and İ;
-#   P5-03  the decoder str_lower_unicode reads with (_uc_decode_utf8, reached through str_lower_unicode only), on
-#          ill-formed bytes, then Rust's String::from_utf8_lossy followed by to_lowercase. 2.1.0's &str cannot hold
-#          such bytes; Rust's side is the lossy reading ADR 009 row 15 leaves open for M1b, labelled `rust lossy`.
-#          .10 and .11 are input whose replacements outgrow str_lower_unicode's buffer of 2n + 8 bytes (below);
-#   P5-04  every code point where unicode_to_lower departs from Rust's char::to_lowercase, with the stdlib's answer
-#          and its unicode_category, then Rust's lowercase;
-#   P5-05  every range where unicode_category's Nd, Nl or No departs from Rust's is_numeric, with the categories the
-#          stdlib gives there and at the code point on each side of it, then Rust's answer over the whole range and on
-#          each side. A side agrees (it is N in both or in neither), so each range is maximal; where the sides are not
-#          Cn (P5-05.01 and .02) they are a control: a count that read one code point for all would change them.
+#   P5-03  the decoder str_lower_unicode reads with, on ill-formed bytes, then Rust's String::from_utf8_lossy followed
+#          by to_lowercase. 2.1.0's &str cannot hold such bytes; Rust's side is the lossy reading (ADR 009 row 15),
+#          labelled `rust lossy`. .10 and .11 are input whose replacements outgrow it: three bytes of U+FFFD for each
+#          byte of the input. .10 is "Здравствуйте" in Windows-1251, 12 lead bytes with no continuation; .11 is 23
+#          bytes 80, and prints where its output first departs from Rust's lossy text (-1: nowhere) and whether the
+#          result's own Str header lies inside its bytes, never an address;
+#   P5-04  unicode_to_lower where it departs from Rust's char::to_lowercase (U+0130, whose simple mapping is one code
+#          point), and at the 20 code points with a lowercase that Unicode 18.0.0 added, each with its
+#          unicode_category, then Rust's lowercase;
+#   P5-05  unicode_category over the three ranges of numbers Unicode 18.0.0 added, and at the code point on each side
+#          of each range, then Rust's is_numeric over the whole range and on each side.
+# Up to cyrius 6.7.18 the stdlib departed from Rust at 39 of the 50 lines (p5_stdlib.py says how); at 6.7.24 it
+# departs at three: P5-02.01 and .02, where a fold is no lowercase, and P5-04.01.
 # -D P5_ALL (by hand; a `clean` fact in p5_stdlib.compile, so the gate builds it for x86_64 ELF and never runs it) adds
-# the sweep of every code point, 0 to U+10FFFF (1,114,112, the 2,048 surrogates included), which shows that P5-04 and
-# P5-05 list every departure:
+# the sweep of every code point, 0 to U+10FFFF (1,114,112, the 2,048 surrogates included), which shows that P5-04.01 is
+# the only departure:
 #   P5-06  unicode_to_lower as runs: each code point it maps elsewhere joins the run before it when it lowercases by
 #          the run's delta and lies 1 or 2 past the run's last (the run's step, fixed by its second code point);
 #   P5-07  unicode_category in Nd, Nl or No, as ranges of consecutive code points;
@@ -40,28 +44,13 @@
 #   wine ./build/probes/p5-all.exe | tr -d '\r' | cmp - build/probes/p5-all.ref
 # Its runs are recorded in docs/development/port-parity.md §14.12.
 #
-# The buffer (P5-03.10, .11). str_lower_unicode (lib/unicode/casefold.cyr:200) allocates 2n + 8 bytes for n bytes of
-# input, rounded up to 8 by alloc, then 8 bytes for the decoder's out-slot, then, after the loop, the result's 16-byte
-# Str header. The decoder gives U+FFFD, 3 bytes, for each byte it cannot read, so such input writes up to 3n bytes.
-# Once the bytes written before a step run past the buffer, that step's decode writes its word into the out-slot, over
-# bytes already written, so U+FFFD's word (FD FF 00 00 ..., little-endian) stays in the output wherever no later step's
-# bytes cover it; and once they run past the out-slot, the header is allocated inside the output and overwrites it.
-# .10 is "Здравствуйте" in Windows-1251, 12 bytes from 0xC0 up, each a lead byte with no continuation
-# after it. .11 is 23 bytes 80: 2n + 8 = 54 is rounded up to 56, so its first departure, at 56 and not 54, holds
-# alloc's rounding; it prints where its output first departs from Rust's lossy text and whether the result's own
-# header lies inside its bytes, never an address.
+# The probe includes the two files it calls directly. Only public names are called: str_lower_unicode,
+# unicode_to_lower, unicode_fold, unicode_category, and GC_ND, GC_NL, GC_NO and GC_CS. Each line is sent with one write;
+# every target prints the same lines.
 #
-# lib/unicode is in lib/ because the siblings' bundles reach it (lib/jantu.cyr includes it, and so does lib/bayan.cyr,
-# a stdlib leaf the siblings vendor), and cyrius.lock pins each of its files; it is outside bhava's [deps] stdlib
-# until bayan joins it with json.cyr at M1b. So the probe includes the two files it calls directly, and its build
-# prints cyrius's note about files outside the declared footprint (a note, not a warning). Only public names are
-# called: str_lower_unicode, unicode_to_lower, unicode_fold, unicode_category, and GC_ND, GC_NL, GC_NO and GC_CS. Each
-# line is sent with one write; every target prints the same lines.
-#
-# A pin move past 6.7.18 will likely change lib/unicode (a newer Unicode, full lowercase, a stricter decoder, the buffer
-# fixed: L3), and this probe then fails by design. Review the diff first, update L3's record (plan §10) with it, then
-# re-record p5_stdlib.py's departures and run P5_ALL on the three targets; never edit the departures only to make it
-# pass.
+# A pin move past 6.7.24 may change lib/unicode (a newer Unicode), and this probe then fails by design. Review the diff
+# first (Rust's Unicode is 18.0.0's: a later one departs from 2.1.0's text), then re-record p5_stdlib.py's departures
+# and run P5_ALL on the three targets; never edit the departures only to make it pass.
 
 include "lib/unicode/casefold.cyr"
 include "lib/unicode/categories.cyr"

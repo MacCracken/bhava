@@ -278,7 +278,7 @@ fn bhv_biorhythm_cycle_from_json(text, len, out: *BhvBiorhythmCycle): Result {
 
 # Rust's `BiorhythmSet::new(epoch)` (rhythm.rs:209): no cycle, the epoch *epoch. Allocates nothing. Returns 0.
 fn bhv_biorhythm_set_new(out: *BhvBiorhythmSet, epoch: *BhvTime): i64 {
-    _bhv_copy_words(_bhv_biorhythm_set_epoch_at(out), epoch, sizeof(BhvTime));
+    memcpy(_bhv_biorhythm_set_epoch_at(out), epoch, sizeof(BhvTime));
     return _bhv_arr_init(_bhv_biorhythm_set_cycles_at(out), sizeof(BhvBiorhythmCycle));
 }
 
@@ -294,9 +294,9 @@ fn bhv_biorhythm_set_clone(out: *BhvBiorhythmSet, b: *BhvBiorhythmSet): i64 {
     var a: *BhvArray = _bhv_biorhythm_set_cycles_at(b);
     var ca: *BhvArray = _bhv_biorhythm_set_cycles_at(&c);
     if (_bhv_arr_reserve(ca, a.len) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_bytes(ca.data, a.data, a.len * a.stride);
+    memcpy(ca.data, a.data, a.len * a.stride);
     ca.len = a.len;
-    _bhv_copy_words(out, &c, sizeof(BhvBiorhythmSet));
+    memcpy(out, &c, sizeof(BhvBiorhythmSet));
     return BHV_ERR_NONE;
 }
 
@@ -370,7 +370,7 @@ fn bhv_default_biorhythm(out: *BhvBiorhythmSet, epoch: *BhvTime): i64 {
     bhv_biorhythm_cycle_new(_bhv_biorhythm_cycle_at(a.data, 1), h28, amp, BHV_EMOTION_TRUST);
     bhv_biorhythm_cycle_new(_bhv_biorhythm_cycle_at(a.data, 2), h33, amp, BHV_EMOTION_INTEREST);
     a.len = 3;
-    _bhv_copy_words(out, &b, sizeof(BhvBiorhythmSet));
+    memcpy(out, &b, sizeof(BhvBiorhythmSet));
     return BHV_ERR_NONE;
 }
 
@@ -425,7 +425,7 @@ fn bhv_biorhythm_set_from_json(text, len, out: *BhvBiorhythmSet): Result {
         bhv_biorhythm_set_drop(&b);
         return Err(e);
     }
-    _bhv_copy_words(out, &b, sizeof(BhvBiorhythmSet));
+    memcpy(out, &b, sizeof(BhvBiorhythmSet));
     return Ok(0);
 }
 

@@ -6,12 +6,8 @@
 # This suite holds what rows cannot: bhv_time_now between two clock reads (ADR 014 Time 6), and a few cases by name.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 

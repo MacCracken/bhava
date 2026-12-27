@@ -1,0 +1,6 @@
+P0F-05.01 n * x [n 2, x 1.5] = 0x7f800000, right 0x40400000, wrong 1
+P0F-05.02 var m = f(x); m * x [x 3] = 0x00000000, right 0x41100000, wrong 1
+P0F-05.05 2 * x [x 1.5] = 0x7f800000, right 0x40400000, wrong 1
+P0F-05.06 0 - x [x 1.5] = 0xc0400000, right 0xbfc00000, wrong 1
+P0F-05.18 0 - x, the f32 slot's whole word [x 1.5] = 0xffffffffc0400000, right 0x00000000bfc00000, wrong 1
+P0F-05.20 n * x, n an untyped parameter [n 3, x 0.5] = 0xbd000000, right 0x3fc00000, wrong 1

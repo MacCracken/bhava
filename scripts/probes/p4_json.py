@@ -7,38 +7,37 @@
     python3 -I -B scripts/probes/p4_json.py --dump ID  # a hashed line's items (P4-03.01, P4-04.02, P4-05.07, …), as
                                                        # the probe's -D P4_DUMP build prints them, to diff by hand
 
-P4 measures JSON at the pin (cyrius 6.7.18): bayan 1.11.1's tree parser (`bayan_json_v_parse_ctx`, the path
-src/json.cyr will take at M1b), the stdlib's `f64_parse_n` behind it, bayan's printer and chrono.cyr's RFC 3339,
-against the accurate answers: the binary64 and binary32 nearest a number's text (scripts/oracle/mpfr_ref.py's
-`from_decimal`), serde_json 1.0.154's and JavaScript's text (scripts/oracle/json_ref.py) and chrono 0.4.45's
-(scripts/oracle/rfc3339_ref.py). It builds no module: json.cyr, fmtf.cyr and time.cyr are M1b's. Python standard
+P4 measures JSON at the pin (cyrius 6.7.24): bayan 1.11.7's tree parser (`bayan_json_v_parse_ctx`, the path
+src/json.cyr takes), the stdlib's `f64_parse_n` behind it, bayan's printer and chrono.cyr's RFC 3339, against the
+accurate answers: the binary64 and binary32 nearest a number's text (scripts/oracle/mpfr_ref.py's `from_decimal`),
+serde_json 1.0.154's and JavaScript's text (scripts/oracle/json_ref.py) and chrono 0.4.45's
+(scripts/oracle/rfc3339_ref.py). It builds no module: json.cyr and time.cyr have their own suites. Python standard
 library plus those three oracles (MPFR through ctypes). Nothing here runs Rust (ADR 008).
 
-**What bayan does** is modelled here from lib/bayan.cyr 1.11.1's text, each rule with its line (`Bayan` below): the
-grammar, every error message and its byte offset, INT against FLOAT (a token with `.`, `e` or `E` is a FLOAT), the
-i64 range (`_jp_int_fits`), `-0` as INT 0 (`_jp_atoi`), duplicate keys compared decoded (`_jk_add`), surrogate escapes,
-raw bytes copied, the 128-level cap, whitespace (SP, TAB, LF, CR) and trailing content. A FLOAT's value is
-`f64_parse_n`'s (lib/math.cyr:1304–1396, through `bayan_f64_parse`, bayan.cyr:4804–4818): the nearest binary64 of the
-token, except that its exponent accumulator stops taking digits once it reaches 100,000 (lib/math.cyr:1363–1366,
-I/2026-11-17-f64-parse-drops-exponent-digits-past-six), which `f64_parse_model` applies before MPFR rounds. The
-probe's lines show where bayan departs from the accurate value; this model says what bayan prints, so the lines hold
-it on the three targets. chrono.cyr's `iso8601` and `iso8601_parse` (lib/chrono.cyr:370–505) are transcribed too
-(`chrono_iso8601`, `chrono_parse`: truncating `/` and `%`, the year loops from 1970, the bytes `store8` keeps, the C
-string's end at a NUL). One table is recorded rather than modelled, each row with its reason: bayan's printer's text
-(GRISU2, P4-07), recorded at 6.7.18 on the three targets.
+**What bayan does** is modelled here from lib/bayan.cyr 1.11.7's text, each rule with its function (`Bayan` below):
+the grammar, every error message and its byte offset, INT, UINT and FLOAT (`_jp_read_number`: an integer in the i64
+range is an INT, one in 2^63 to 2^64 − 1 a UINT, and `-0`, any other integer and a token with `.`, `e` or `E` a FLOAT),
+a value past binary64 refused, duplicate keys compared decoded (`_jk_add`), surrogate escapes, control bytes and
+invalid UTF-8 refused in a string, the 128-level cap, whitespace (SP, TAB, LF, CR) and trailing content. A FLOAT's value
+is `f64_parse_n`'s, through `bayan_f64_parse`: the nearest binary64 of the token. The probe's lines show where bayan
+departs from the accurate value; this model says what bayan prints, so the lines hold it on the three targets.
+chrono.cyr's `iso8601` and `iso8601_parse` are modelled too (`chrono_iso8601`: rfc3339_ref's text of a whole second;
+`chrono_parse`: `iso8601_parse_ok`'s strict reading, the fraction dropped, −1 where it refuses). One table is recorded
+rather than modelled, each row with its reason: bayan's printer's text (GRISU2, P4-07), recorded on the three targets.
 
 **The lines** (P4-NN.nn, tab-free, one write each in the probe):
-- P4-01, number tokens, each parsed alone as a document:
-  `P4-01.nn <token> = int <n> of_int 0x<b32> via_f64 0x<b32> | near …`, `… = float 0x<b64> narrow 0x<b32> | near …`
-  or `… = refused "<message>" at <offset> | near …`; `near 0x<b64> 0x<b32> <s64> <s32>` gives MPFR's nearest binary64
-  and binary32 of the token's decimal value and whether bayan's binary64 (an INT's by `f64_from`, as
-  `bayan_json_v_float` coerces it) and the binary32 a reader takes (an INT through `_bhv_of_int`, a FLOAT narrowed
-  once) are those (`- - - -` for a token that is no decimal text; `-` for a refused token's flags). `via_f64` is the
-  INT's binary32 by `f64_from` then narrowing, the coercion an f32 reader must not take (1152921573326323713).
+- P4-01, number tokens, each parsed alone as a document: `P4-01.nn <token> = int <n> of_int 0x<b32> via_f64 0x<b32> |
+  near …` (a UINT's says `uint` and `of_uint`), `… = float 0x<b64> narrow 0x<b32> | near …` or `… = refused "<message>"
+  at <offset> | near …`; `near 0x<b64> 0x<b32> <s64> <s32>` gives MPFR's nearest binary64 and binary32 of the token's
+  decimal value and whether bayan's binary64 (an INT's by `f64_from`, as `bayan_json_v_float` coerces it) and the
+  binary32 a narrowing reader takes (an INT through `_bhv_of_int`, a FLOAT narrowed once; src/json.cyr reads a FLOAT's
+  text instead, by `f32_parse_n`) are those (`- - - -` for a token that is no decimal text; `-` for a refused token's
+  flags). `via_f64` is the INT's binary32 by `f64_from` then narrowing, the coercion an f32 reader must not take
+  (1152921573326323713).
 - P4-02, documents: `P4-02.nn <name> <input> = read <dump>` or `= refused "<message>" at <offset>`; a dump writes
   null, true, false, `int N`, `float 0x<b64>`, `str "<bytes>"`, `[…]`, `{"key":…}`.
 - P4-03, binary32 values written by serde_json and by JavaScript (secureyeoman's form: widened, Number::toString),
-  parsed by bayan and read as an f32 reader at the pin would (FLOAT narrowed, INT through `_bhv_of_int`): one line a
+  parsed by bayan and read as that narrowing reader does (FLOAT narrowed, INT through `_bhv_of_int`): one line a
   family, `P4-03.nn <family> <n> values: serde 0x<hash> same <k> | js 0x<hash> same <k>`, then a line for each value a
   form does not read back, `P4-03.nn <family> 0x<b32> <form> "<text>" = <node> read 0x<b32> same 0`.
 - P4-04, `f64_parse_n` at large through bayan: `P4-04.nn <family> <n> tokens: refused <r> f64 0x<hash> f32 0x<hash>
@@ -59,19 +58,17 @@ mod 2^64 and h = m ^ (m >> 32); a text folds its length, then each byte as a wor
 
 **What the reference holds** (exit 1 if any fails): every serde_json and JavaScript text in the table is json_ref's;
 MPFR's nearest binary32 of each is the value it was written from; each document's time reads back from rfc3339_ref's
-text to itself; chrono_iso8601 equals rfc3339_ref's writer on every post-1970 sweep instant; each recorded Grisu2 text
-reads back to its value; and the probe's table block (between its `table` markers) is exactly what `--table` writes.
-The table is this file's output pasted into the probe; the probe prints every text through its hashes, so a table
-that drifts from these models fails a line, and the block check names the cause first. The lines check the pin's
-behaviour against the models, not the models against each other. The number texts of P4-03 and P4-05 are json_ref's on
-both sides, so an error in json_ref's text that still reads back to its value passes here with the table re-pasted (its
-f32 positional range made −6..=13, or its exact ties taken up, printed the same 220 lines on both sides); one that does
-not fails the read-back check above for P4-03's values. json_ref is held to dragon, ECMA-262's examples and selah's
-recorded rows by its own self-test and --xcheck, which fail both. Of json_ref's text only the document layout is built
-twice, here by json_ref and in the probe by its own Cyrius code (`_bhv_p4_build`), whose hashes must agree;
-rfc3339_ref's sweep texts are built twice too (the probe's `_bhv_p4_rfc`).
+text to itself; each recorded Grisu2 text reads back to its value; and the probe's table block (between its `table`
+markers) is exactly what `--table` writes. The table is this file's output pasted into the probe; the probe prints every
+text through its hashes, so a table that drifts from these models fails a line, and the block check names the cause
+first. The lines check the pin's behaviour against the models, not the models against each other. The number texts of
+P4-03 and P4-05 are json_ref's on both sides, so an error in json_ref's text that still reads back to its value passes
+here with the table re-pasted (its f32 positional range made −6..=13, or its exact ties taken up, printed the same 220
+lines on both sides); one that does not fails the read-back check above for P4-03's values. json_ref is held to dragon,
+ECMA-262's examples and selah's recorded rows by its own self-test and --xcheck, which fail both. Of json_ref's text
+only the document layout is built twice, here by json_ref and in the probe by its own Cyrius code (`_bhv_p4_build`),
+whose hashes must agree; rfc3339_ref's sweep texts are built twice too (the probe's `_bhv_p4_rfc`).
 """
-import bisect
 import re
 import sys
 from pathlib import Path
@@ -130,11 +127,12 @@ def h8(w):
     return f"0x{w & 0xFFFFFFFF:08x}"
 
 
-# ── bayan 1.11.1's tree parser (lib/bayan.cyr) ──
+# ── bayan 1.11.7's tree parser (lib/bayan.cyr) ──
 
-NULL, BOOL, INT, FLOAT, STR, ARR, OBJ = range(7)        # JTAG_* (bayan.cyr:5650–5656)
-TAGS = ("null", "bool", "int", "float", "str", "arr", "obj")
-MAX_DEPTH = 128                                          # _JP_MAX_DEPTH (bayan.cyr:6134)
+NULL, BOOL, INT, FLOAT, STR, ARR, OBJ, UINT = range(8)  # JTAG_*
+TAGS = ("null", "bool", "int", "float", "str", "arr", "obj", "uint")
+NO_NODE = 8                                              # a refusal, or an absent member: no tag of bayan's
+MAX_DEPTH = 128                                          # _JP_MAX_DEPTH
 
 
 class Refused(Exception):
@@ -144,23 +142,26 @@ class Refused(Exception):
 
 
 def f64_parse_model(span):
-    """`f64_parse_n` (lib/math.cyr:1304–1396) of a JSON number span: the nearest binary64 (MPFR), after the exponent's
-    digits are taken as its loop takes them, `if (ev < 100000) { ev = ev * 10 + d; }` (:1363–1366)."""
-    m = re.fullmatch(r"(-?[0-9]+(?:\.[0-9]+)?)(?:[eE]([+-]?)([0-9]+))?", span.decode("ascii"))
-    if not m:
+    """`f64_parse_n` of a JSON number span: the nearest binary64 (MPFR)."""
+    text = span.decode("ascii")
+    if not re.fullmatch(r"-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?", text):
         raise Failed(f"f64_parse_model: {span[:40]!r} is no JSON number")
-    mant, sign, ex = m.group(1), m.group(2) or "", m.group(3)
-    if ex is not None:
-        ev = 0
-        for c in ex:
-            if ev < 100000:
-                ev = ev * 10 + (ord(c) - 48)
-        mant = f"{mant}e{'-' if sign == '-' else ''}{ev}"
-    return M.bits(M.from_decimal(mant, M._F64))
+    return M.bits(M.from_decimal(text, M._F64))
+
+
+def utf8_len(b, i):
+    """The length of the well-formed UTF-8 sequence at b[i:] (RFC 3629, section 4), or 0 (`_jp_utf8_bad`)."""
+    c = b[i]
+    n = 1 if c < 0x80 else 2 if c < 0xE0 else 3 if c < 0xF0 else 4
+    try:
+        b[i:i + n].decode("utf-8")
+    except UnicodeDecodeError:
+        return 0
+    return n if len(b[i:i + n]) == n else 0
 
 
 class Bayan:
-    """bayan_json_v_parse_ctx (bayan.cyr:6669–6688) over a byte string: `parse()` gives a node or raises Refused with
+    """bayan_json_v_parse_ctx over a byte string: `parse()` gives a node or raises Refused with
     the message and offset the probe's `bayan_json_state_error` / `_pos` give. A node is (tag, value): null None, bool
     0/1, int n, float bits64, str bytes, arr [node], obj [(key bytes, node)]."""
 
@@ -173,18 +174,18 @@ class Bayan:
     def err(self, msg, pos):
         raise Refused(msg, pos)
 
-    def skip_ws(self):                                   # _jp_skip_ws, :6157–6170
+    def skip_ws(self):                                   # _jp_skip_ws
         while self.pos < self.n and self.b[self.pos] in (32, 9, 10, 13):
             self.pos += 1
 
-    def parse(self):                                     # bayan_json_v_parse_ctx_a, :6669–6679
+    def parse(self):                                     # bayan_json_v_parse_ctx_a
         v = self.value()
         self.skip_ws()
         if self.pos != self.n:
             self.err("trailing content after JSON value", self.pos)
         return v
 
-    def value(self):                                     # _jp_parse_value_a, :6491–6550
+    def value(self):                                     # _jp_parse_value_a
         self.skip_ws()
         pos, b, n = self.pos, self.b, self.n
         if pos >= n:
@@ -211,7 +212,7 @@ class Bayan:
             return self.number()
         self.err("unexpected character", pos)
 
-    def number(self):                                    # _jp_scan_number :6355, _jp_parse_number_a :6405
+    def number(self):                                    # _jp_scan_number, then _jp_read_number
         b, n = self.b, self.n
         start = pos = self.pos
         frac = False
@@ -243,16 +244,22 @@ class Bayan:
                 pos += 1
             if pos == es:
                 self.err("expected digits in the exponent", pos)
-        self.pos = pos
-        if frac:
-            return (FLOAT, f64_parse_model(b[start:pos]))
-        digits = b[start:int_end].decode("ascii")
-        v = int(digits)
-        if not -(1 << 63) <= v <= (1 << 63) - 1:      # _jp_int_fits, :6446–6469
-            self.err("integer is out of range for i64", start)
-        return (INT, v)                                  # _jp_atoi: "-0" is 0
+        self.pos = pos                                   # _jp_read_number, from here
+        if not frac:
+            digits = b[start:int_end].decode("ascii")
+            v = int(digits)
+            if digits == "-0":
+                return (FLOAT, 1 << 63)
+            if -(1 << 63) <= v < 1 << 63:                # _jp_int_fits
+                return (INT, v)
+            if 0 <= v < 1 << 64:                         # _jp_uint_fits
+                return (UINT, v)
+        bits = f64_parse_model(b[start:pos])
+        if (bits >> 52) & 0x7FF == 0x7FF:                # _jp_f64_finite
+            self.err("number out of range", start)
+        return (FLOAT, bits)
 
-    def string(self):                                    # _jp_parse_string_a, :6218–6330
+    def string(self):                                    # _jp_parse_string_a
         b, n = self.b, self.n
         pos = self.pos
         if pos >= n:
@@ -278,9 +285,14 @@ class Bayan:
             if c == 34:
                 self.pos = pos + 1
                 return bytes(out)
+            if c < 32:
+                self.err("control character in string", pos)
             if c != 92:
-                out.append(c)
-                pos += 1
+                u = utf8_len(b, pos)
+                if u == 0:
+                    self.err("invalid UTF-8 in string", pos)
+                out += b[pos:pos + u]
+                pos += u
                 continue
             pos += 1
             if pos >= n:
@@ -316,9 +328,9 @@ class Bayan:
                 cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
             elif 0xDC00 <= cp <= 0xDFFF:
                 self.err("unexpected low surrogate", pos)
-            out += chr(cp).encode("utf-8", "surrogatepass")      # _jp_emit_utf8, :6196–6214
+            out += chr(cp).encode("utf-8", "surrogatepass")      # _jp_emit_utf8
 
-    def arr(self):                                       # _jp_parse_array_a, :6558–6585
+    def arr(self):                                       # _jp_parse_array_a
         self.pos += 1
         items = []
         self.skip_ws()
@@ -340,7 +352,7 @@ class Bayan:
             else:
                 self.err("expected ',' or ']'", self.pos)
 
-    def obj(self):                                       # _jp_parse_object_a, :6593–6634
+    def obj(self):                                       # _jp_parse_object_a
         self.pos += 1
         members, keys = [], set()
         self.skip_ws()
@@ -391,6 +403,8 @@ def dump(node):
         return "true" if v else "false"
     if tag == INT:
         return f"int {v}"
+    if tag == UINT:
+        return f"uint {v}"
     if tag == FLOAT:
         return f"float {h16(v)}"
     if tag == STR:
@@ -401,35 +415,36 @@ def dump(node):
 
 
 def node_word(node):
-    """(tag, word) a hash folds: INT's value, FLOAT's bits, else 0; a refusal is tag 7 and its offset."""
+    """(tag, word) a hash folds: INT's value, UINT's and FLOAT's bits, else 0; a refusal is NO_NODE and its offset."""
     if isinstance(node, Refused):
-        return 7, node.off
+        return NO_NODE, node.off
     tag, v = node
-    if tag in (INT, FLOAT):
+    if tag in (INT, UINT, FLOAT):
         return tag, v
     return tag, 0
 
 
 def read_f32(node):
-    """The binary32 an f32 reader at the pin takes: a FLOAT narrowed once, an INT through `_bhv_of_int`; None else."""
+    """The binary32 a narrowing reader takes: a FLOAT narrowed once, an INT through `_bhv_of_int`, a UINT through
+    `f32_from_u64`; None else."""
     if isinstance(node, Refused):
         return None
     tag, v = node
     if tag == FLOAT:
         return J.narrow(v)
-    if tag == INT:
+    if tag in (INT, UINT):
         return J.of_int(v)
     return None
 
 
 def read_f64(node):
-    """An f64 reader's binary64: a FLOAT's bits, an INT by `f64_from`; None else."""
+    """An f64 reader's binary64: a FLOAT's bits, an INT by `f64_from`, a UINT by `f64_from_u64`; None else."""
     if isinstance(node, Refused):
         return None
     tag, v = node
     if tag == FLOAT:
         return v
-    if tag == INT:
+    if tag in (INT, UINT):
         return J.f64_of_int(v)
     return None
 
@@ -438,91 +453,32 @@ def node_text(node):
     if isinstance(node, Refused):
         return f'refused "{esc(node.msg.encode())}" at {node.off}'
     tag, v = node
-    if tag == INT:
-        return f"int {v}"
+    if tag in (INT, UINT):
+        return f"{TAGS[tag]} {v}"
     if tag == FLOAT:
         return f"float {h16(v)}"
     return TAGS[tag]
 
 
-# ── chrono.cyr (lib/chrono.cyr), transcribed ──
-
-MDAYS = (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
-
-
-def tdiv(a, b):
-    q = abs(a) // abs(b)
-    return q if (a >= 0) == (b > 0) else -q
-
-
-def tmod(a, b):
-    return a - b * tdiv(a, b)
-
-
-def is_leap_year(y):                                     # :370–375
-    if tmod(y, 4) != 0:
-        return 0
-    if tmod(y, 100) != 0:
-        return 1
-    return 1 if tmod(y, 400) == 0 else 0
-
-
-# _YEAR_START[i]: the days from 1970-01-01 to the first day of year 1970 + i, each year's length by is_leap_year: the
-# sums chrono.cyr's two year loops take one year at a time (bisected here, which ends where each loop ends).
-_YEAR_START = [0]
-for _y in range(1970, 12001):
-    _YEAR_START.append(_YEAR_START[-1] + 365 + is_leap_year(_y))
-
+# ── chrono.cyr (lib/chrono.cyr), modelled ──
 
 def chrono_iso8601(epoch):
-    """`iso8601(epoch)` (:442–461) over `_epoch_to_date_into` (:381–412): Cyrius's truncating `/` and `%`; the year
-    loop from 1970, which subtracts each year's length while the days left are at least that long (so a negative day
-    count stays in 1970); and the bytes `store8` keeps (`_chrono_w2`, `_chrono_w4`, :420–437), up to the first NUL, as
-    a caller reading the C string sees it."""
-    days, rem = tdiv(epoch, 86400), tmod(epoch, 86400)
-    hour = tdiv(rem, 3600)
-    rem = tmod(rem, 3600)
-    mi, sec = tdiv(rem, 60), tmod(rem, 60)
-    y = 1970
-    if days >= _YEAR_START[-1]:
-        raise Failed(f"chrono_iso8601: {epoch} is past the model's table")
-    if days >= 365:
-        i = bisect.bisect_right(_YEAR_START, days) - 1
-        y, days = 1970 + i, days - _YEAR_START[i]
-    m = 0
-    while m < 12:
-        md = 29 if m == 1 and is_leap_year(y) else MDAYS[m]
-        if days < md:
-            break
-        days -= md
-        m += 1
-    w2 = lambda v: bytes([(48 + tdiv(v, 10)) & 0xFF, (48 + tmod(v, 10)) & 0xFF])
-    w4 = lambda v: bytes([(48 + tdiv(v, 1000)) & 0xFF, (48 + tmod(tdiv(v, 100), 10)) & 0xFF,
-                          (48 + tmod(tdiv(v, 10), 10)) & 0xFF, (48 + tmod(v, 10)) & 0xFF])
-    text = w4(y) + b"-" + w2(m + 1) + b"-" + w2(days + 1) + b"T" + w2(hour) + b":" + w2(mi) + b":" + w2(sec) + b"Z"
-    return text.split(b"\0")[0]          # a C string: a NUL byte (`48 + v / 10` at 0 mod 256) ends it
+    """`iso8601(epoch)`: a whole second's RFC 3339 text, a year outside 0000–9999 in chrono's expanded form."""
+    return rfc_text(epoch)
 
 
 def chrono_parse(text):
-    """`iso8601_parse(s)` (:470–505): -1 for a text under 19 bytes or a field out of its range, else the seconds its
-    year loop (from 1970 up to the year, so none for a year before 1971) and month table give; the bytes at fixed
-    offsets, less 48."""
-    s = text.split(b"\0")[0]
-    if len(s) < 19:
+    """`iso8601_parse(s)`: `rfc3339_parse`'s strict reading (`YYYY-MM-DD`, `T` or `t`, `HH:MM:SS`, an optional
+    fraction, `Z`, `z` or `±HH:MM`), the fraction dropped; −1 for any other text, for a field out of range and for a
+    leap second, which whole epoch seconds cannot hold."""
+    t = text.decode("ascii")
+    if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]+)?"
+                        r"([Zz]|[+-][0-9]{2}:[0-9]{2})", t):
         return -1
-    d = lambda i: s[i] - 48
-    yr = d(0) * 1000 + d(1) * 100 + d(2) * 10 + d(3)
-    mo, dy = d(5) * 10 + d(6), d(8) * 10 + d(9)
-    hr, mn, sc = d(11) * 10 + d(12), d(14) * 10 + d(15), d(17) * 10 + d(18)
-    if mo < 1 or mo > 12 or dy < 1 or hr > 23 or mn > 59 or sc > 59:
+    r = R.read(t)
+    if isinstance(r, R.ParseError) or r[1] >= 1000000000:
         return -1
-    if yr - 1970 >= len(_YEAR_START):
-        raise Failed(f"chrono_parse: year {yr} is past the model's table")
-    days = _YEAR_START[yr - 1970] if yr > 1970 else 0
-    for m in range(1, mo):
-        days += MDAYS[m - 1] + (1 if m == 2 and is_leap_year(yr) else 0)
-    days += dy - 1
-    return days * 86400 + hr * 3600 + mn * 60 + sc
+    return r[0]
 
 
 def rfc_text(secs):
@@ -532,7 +488,7 @@ def rfc_text(secs):
 
 # ── P4-01: number tokens ──
 
-BIG_1E299 = b"0." + b"0" * 999700 + b"1e1000000"         # I/2026-11-17's two tokens: exactly 1e299 and 1e-300
+BIG_1E299 = b"0." + b"0" * 999700 + b"1e1000000"         # a long exponent (I/2026-11-17): 1e299 and 1e-300
 BIG_1EM300 = b"1" + b"0" * 999700 + b"e-1000000"
 
 TOKENS = [
@@ -543,6 +499,7 @@ TOKENS = [
     "-7.038531e-26", "300", "-5", "99999998430674940", "9007199254740993", "100000002004087730000",
     "0.000004999999873689376", "1.0000000116860974e-7", "1e20", "1E+20", "1e-07", "1E-7", "0.1e1", "01", "+1",
     ".5", "1.", "-", "1e", "1e+", "NaN", "nan", "Infinity", "0x10", "BIG1", "BIG2",
+    "18446744073709551615", "18446744073709551616",
 ]
 
 
@@ -570,10 +527,11 @@ def p401():
         b64 = b32 = None
         if isinstance(node, Refused):
             v = f'refused "{esc(node.msg.encode())}" at {node.off}'
-        elif node[0] == INT:
+        elif node[0] in (INT, UINT):
             n = node[1]
+            name = TAGS[node[0]]
             b64, b32 = J.f64_of_int(n), J.of_int(n)
-            v = f"int {n} of_int {h8(b32)} via_f64 {h8(J.narrow(J.f64_of_int(n)))}"
+            v = f"{name} {n} of_{name} {h8(b32)} via_f64 {h8(J.narrow(J.f64_of_int(n)))}"
         else:
             b64, b32 = node[1], J.narrow(node[1])
             v = f"float {h16(b64)} narrow {h8(b32)}"
@@ -722,7 +680,7 @@ def p403(dump_id=None):
                 h = fold(fold(h, M64 if rd is None else rd), int(same))
                 hs[form] = h
                 nsame[form] += same
-                parts.append(f'{form} "{esc(text)}" {TAGS[tag] if tag < 7 else "refused"} {h16(word)} '
+                parts.append(f'{form} "{esc(text)}" {TAGS[tag] if tag < NO_NODE else "refused"} {h16(word)} '
                              f'{"-" if rd is None else h8(rd)}')
                 if not same:
                     exc.append((bits, form, text, node, rd))
@@ -782,7 +740,7 @@ def tokens04():
 
 
 def is_mid32(bits64):
-    """Whether a binary64 is exactly a binary32 midpoint (crf32's `_bhv_f32_is_mid`, from the definition)."""
+    """Whether a binary64 is exactly a binary32 midpoint (the probe's `_bhv_probe_is_mid`, from the definition)."""
     neg, kind, c, q = J.decode(bits64, 64)
     if kind != "finite":
         return False
@@ -810,7 +768,7 @@ def p404(dump_id=None):
             if isinstance(node, Refused) or tag != FLOAT:
                 refused += isinstance(node, Refused)
                 h32 = fold(h32, M64)
-                dumps.append(f'"{t}" {TAGS[tag] if tag < 7 else "refused"} {h16(word)} -')
+                dumps.append(f'"{t}" {TAGS[tag] if tag < NO_NODE else "refused"} {h16(word)} -')
                 continue
             n32 = J.narrow(word)
             h32 = fold(h32, n32)
@@ -1011,9 +969,9 @@ def leaf_nodes(t, vals, node):
 def leaf_fold(h, i, kind, src, node):
     """Fold one leaf: index, tag, node word or string bytes, the reader's value and whether it is the source."""
     if node is None:
-        tag, word = 7, 0
+        tag, word = NO_NODE, 0
     else:
-        tag, word = node[0], (node[1] if node[0] in (INT, FLOAT) else 0)
+        tag, word = node[0], (node[1] if node[0] in (INT, UINT, FLOAT) else 0)
     h = fold(fold(h, i), tag)
     if kind == "str":
         got = node[1] if node is not None and node[0] == STR else None
@@ -1061,7 +1019,7 @@ def p405(dump_id=None):
         for j, ((kind, src), nd) in enumerate(zip(lv, nodes)):
             h, same, tag, word, rd = leaf_fold(h, j, kind, src, nd)
             nsame += same
-            dumps.append(f"leaf {j} {TAGS[tag] if tag < 7 else 'absent'} {h16(word)} "
+            dumps.append(f"leaf {j} {TAGS[tag] if tag < NO_NODE else 'absent'} {h16(word)} "
                          f"{'-' if rd is None else h16(rd)} same {int(same)}")
         if dump_id == fid:
             return [f"D {fid} {d}" for d in dumps]
@@ -1111,8 +1069,6 @@ def p406(dump_id=None):
         dumps = []
         for s in insts:
             c, r = chrono_iso8601(s), rfc_text(s)
-            if name == "1970-2099" and c != r:
-                raise Failed(f"chrono_iso8601({s}) = {c!r}, rfc3339_ref {r!r}: chrono.cyr is right after 1970")
             hc, hr = fold_bytes(hc, c), fold_bytes(hr, r)
             differ += c != r
             dumps.append(f'{s} "{esc(c)}" "{esc(r)}"')
@@ -1138,9 +1094,9 @@ def p406(dump_id=None):
 
 # ── P4-07: bayan's printer ──
 
-# bayan_f64_to_json (bayan.cyr:4760–4781): Grisu2 (`_d_grisu2`), then rapidjson's Prettify (`_d_prettify`, :4722–4757):
+# bayan_f64_to_json: Grisu2 (`_d_grisu2`), then rapidjson's Prettify (`_d_prettify`):
 # positional while the decimal point falls within 21 digits (`kk <= 21`) or after up to 5 leading zeros
-# (`-6 < kk <= 0`), else `d[.ddd]e±k`. Recorded at 6.7.18 on x86_64 ELF, aarch64 and PE; each with why it is, or is
+# (`-6 < kk <= 0`), else `d[.ddd]e±k`. Recorded on x86_64 ELF, aarch64 and PE; each with why it is, or is
 # not, serde_json's text.
 GRISU2 = [
     (0x0000000000000000, "0.0", "zero"),

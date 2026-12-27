@@ -23,7 +23,6 @@ python3 -I -B scripts/oracle/mpfr_ref.py --check .   # every class-C row against
 python3 -I -B scripts/oracle/rustsrc.py              # the spec readers' self-test (267 checks)
 python3 -I -B scripts/oracle/rustsrc.py --report .   # what the readers find in the spec
 python3 -I -B scripts/oracle/golden.py               # format 1's codec self-test (61 checks)
-python3 -I -B scripts/vendor_crmath.py --check       # src/crmath*.cyr against kimiya's 2.0.2 tag
 cyrius test tests/parity.tcyr                        # the replay (also --bounds, --aarch64, --win)
 ```
 
@@ -38,12 +37,12 @@ python3 -I -B scripts/oracle/spec_facts.py --self-test    # codec, record format
 python3 -I -B scripts/oracle/cr_verify.py --quick         # the primitives against MPFR, three targets, 1/10 (~40 s)
 python3 -I -B scripts/oracle/cr_verify.py                 # the full sweep, for the record (~3.5 min)
 python3 -I -B scripts/oracle/cr_verify.py --quick --only ln --tamper ln   # its self-test: must exit 1
-python3 -I -B scripts/oracle/libm_model.py --self-test    # ctypes wiring, report arithmetic, hook rules (739 checks)
+python3 -I -B scripts/oracle/libm_model.py --self-test    # ctypes wiring, report arithmetic, hook rules (748 checks)
 python3 -I -B scripts/oracle/libm_model.py --lowerings .  # the recorded float-method calls against SITES_TEXT (50)
 python3 -I -B scripts/oracle/libm_model.py --report .     # class F (1): every class-C row against glibc (measured)
 python3 -I -B scripts/oracle/f3_neuroscience.py --check   # class F (3): mastishk 1.3.0 against 2.0.2 (its record)
 BHAVA_SPEC=check python3 -I -B scripts/oracle/libm_model.py --lowerings .   # rust-old/ present: also SPEC_SHA256
-python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 253 refused and 33 accepted forms
+python3 -I -B scripts/gen_f64.py . --self-test            # the transform's sample, 258 refused and 33 accepted forms
 python3 -I -B scripts/gen_f64.py . --check                # the conventions (the shared files' check too), the bundles,
                                                          # every existing twin current
 python3 -I -B scripts/gen_f64.py . --build                # both tiers and [lib.dual], warning-free (build/gen-f64/)
@@ -55,8 +54,8 @@ M0 part 2c's tools, the text and time oracles (ADR 014; sections below):
 
 ```sh
 python3 -I -B scripts/oracle/gen_ucd.py --check .         # the UCD 18.0.0 extracts, the tables, ADR 014's assertions
-python3 -I -B scripts/oracle/gen_ucd.py --self-test       # parser, merger, tamper and dump checks (239 checks)
-python3 -I -B scripts/oracle/gen_ucd.py --stats .         # table sizes, for M1b's choice of ucd.cyr's encoding
+python3 -I -B scripts/oracle/gen_ucd.py --self-test       # parser, merger, tamper and dump checks (244 checks)
+python3 -I -B scripts/oracle/gen_ucd.py --stats .         # table sizes
 python3 -I -B scripts/oracle/gen_ucd.py --dump PATH .     # the tables as canonical text (never into src/, scripts/)
 python3 -I -B scripts/oracle/text_ref.py --self-test      # Rust 1.100's text semantics, one process (~14 s of CPU)
 python3 -I -B scripts/oracle/text_ref.py --full           # the exhaustive sweeps, for the record (≤ 8 workers, ~40 s)
@@ -100,7 +99,7 @@ newline translation: `tests/golden/*`, `src/constants.cyr`, `tests/parity_const.
 - `--check` reports a CR or CRLF in any of them.
 - `--write` repairs it, including in src/main.cyr's hand-written lines, which `gen.py` reads as bytes and writes back
   with LF line ends.
-- At cyrius 6.7.18 a CRLF hides nothing, but a CR with no LF after it ends no line. After a `#` comment it therefore
+- At cyrius 6.7.24 a CRLF hides nothing, but a CR with no LF after it ends no line. After a `#` comment it therefore
   hides the code that follows it, up to the next LF, a declaration included (measured, M0 part 2b: `# c\rvv_a = 7;`
   leaves `vv_a` at 1, and a declaration hidden that way is an undefined variable). A lone CR outside a comment acts as
   whitespace. The text-mode comparison this replaced let a CR pass.
@@ -117,13 +116,13 @@ comment records the release that wrote them, and the self-check line names the h
 | `mpfr_ref.py` | The MPFR binding: correctly rounded binary64 `exp`, `log`, `pow`, `sin` and `cos`, and binary32 `expf`, `logf` and `powf`. `from_decimal` gives rustc's literal rounding, subnormals rounded once. `excess` gives a value's distance from a binary64, in its ulps, at 256 to 1024 bits (the midpoint rows' side). The self-checks include an independent Decimal reference at bhava's own arguments. `--check` recomputes every class-C and class-T row whose function has a model, and counts the rest by function. MPFR has no signaling NaN, so `--check` applies IEEE 754-2019's rule itself: a row with an sNaN input wants a NaN |
 | `rustsrc.py` | The spec's readers: modules by path, the library part of each file, a comment and literal lexer, and the 63 const items classified with their milestones and evaluated per tier (D1). Also every float literal (the literal check below), every `.clamp(` call and its literal pairs, the core constants with their values per tier, and the generated names (`BHV_` / `BHV64_`). From M0 part 2b also the inventories the surface-parity tool, the Rust-test ledger and the bench record need (every public item with its normalized signature, every unit, integration and doc test, every bench id, 2.1.0's bench runs). From M0 part 2c the text and time sites (below). Each reader of `rust-old/` is a spec fact (D17) that answers from `spec_facts.txt`. `SPEC_FACTS` freezes the spec's counts. Its self-test has 267 checks |
 | `spec_facts.py` | The spec's facts (D17, below): the fact machinery (jivanu 2.0.2's `spec.py`, with domains, a codec exact for NaN and signed zero, a whole-record `--freeze`, a guard on every read of `rust-old/`, and a `--check` that runs the tools without `rust-old/`). Its self-test has 72 checks |
-| `spec_facts.txt` | The record: 380 facts from 32 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
-| `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the vendored binary64 `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (full, fast and accurate paths), the f64 tier's `_bhv64_cr_*`, and the binary32 `_bhv_cr_expf`, `_logf` and `_powf` with their narrowing and midpoint tie-break, on x86_64 ELF, aarch64 and PE. Every NaN result must be a quiet one, in every region (gated); NaN payloads that differ between targets are reported, not gated. glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
-| `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 739 checks |
+| `spec_facts.txt` | The record: 384 facts from 36 readers, one line a call. Written by `--freeze`, never edited. Once `rust-old/` is gone, it is the spec |
+| `cr_verify.py` | The dense MPFR sweep of the correctly rounded primitives (ADR 010 Decision 5; below): sharira 2.1.1's, cut to bhava's eight functions. It covers the f64 tier's `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos` and the binary32 `_bhv_cr_expf`, `_logf` and `_powf`, midpoint cases included, as ganita computes them, on x86_64 ELF, aarch64 and PE. Every NaN result must be a quiet one, in every region (gated); NaN payloads that differ between targets are reported, not gated. glibc is compared through `libm_model.py`, reported and not gated. `--tamper <fn>` is its self-test and must exit 1 |
+| `libm_model.py` | Class F (1) (below): 2.1.0's bits on x86_64 Linux, modelled with glibc's libm through ctypes on exact bit patterns (sharira 2.1.1's and jantu 2.0.1's). `--report` recomputes every class-C row with the call 2.1.0 makes, for the host's ifunc variant and the SSE2 one, and reports 2.1.0's calls, the midpoint arguments and the f64-tier rows with no 2.1.0 counterpart apart; then the exact lowerings and a hook check of gen.py's math model. `hooks`, `glibc_tier` and `as_2_1_0()` give gen.py's models glibc's transcendentals. `--lowerings` holds the spec's float-method calls to SITES_TEXT. The one file that binds glibc. Its self-test has 748 checks |
 | `gen.py` | The generator: each module's input vectors, the accurate outputs in both tiers, and the generated files. It holds the Python models of Rust 1.100's exact operations, which its self-check holds to probe P1's checklist values and glibc's signaling-NaN pow (91 checks) |
 | `midpoints32.tsv` | Probe P2's list of the binary32 midpoint arguments, with provenance comments (below). `gen.py` checks every column against MPFR on every run |
 | `ucd/` | The Unicode 18.0.0 extracts (Rust 1.100's version; ADR 014 Text 1), jantu's method: 7 sections (White_Space, Alphabetic, Cased, Case_Ignorable, Nd, Nl, No), `SpecialCasing.txt` whole, and `UnicodeData.txt`'s 1,508 rows with a simple lowercase. Each keeps its source header and names its URL, line range and the whole source's sha256; `ucd/README.md` lists them. `.gitattributes` marks them `-text`: they are held byte for byte |
-| `gen_ucd.py` | The Unicode table generator (ADR 014 Text 2), at M0 scope: verifies the extracts and builds the tables (below). It writes no `src/ucd.cyr` until M1b chooses the encoding. Its self-test has 239 checks |
+| `gen_ucd.py` | The Unicode tables (ADR 014 Text 2): verifies the extracts and builds the tables (below), the first of the two models `lib/unicode` is held to. Its self-test has 244 checks |
 | `text_ref.py` | The second, independent model of Rust 1.100's text (ADR 014 Text 3–5; below): the char predicates, `to_lowercase` with Final_Sigma, the trims, splits and patterns, `{:.N}`, `{:0N}`, the `{}` of floats and integers, and the UTF-8 decoder; `--sites` holds the spec's text and format facts to its hand-read tables |
 | `rfc3339_ref.py` | chrono 0.4.45's `DateTime<Utc>` as 2.1.0 uses it (ADR 014 Time 1–4; below): the RFC 3339 writer and relaxed reader, the fields, `signed_duration_since` and `TimeDelta`; `--sites` holds the chrono, DateTime-operation and field facts to its tables |
 | `json_ref.py` | serde_json 1.0.154's text as bhava 2.1.0 writes it (zmij 1.0.23's shortest float digits and layout, the string escapes, a derived struct's and a `serde_json::Value` map's member order), JavaScript's (Number::toString, JSON.stringify) of secureyeoman's widened binary32 values, and serde_json's approximate number reader with serde's `as f32` (ADR 011 Decisions 2, 3 and 8; ADR 009 row 31; below). `--xcheck` compares selah's recorded serde_json rows, never gating |
@@ -140,9 +139,10 @@ comment records the release that wrote them, and the self-check line names the h
    `total_cmp`'s keys, `powi(2)`, `abs`, `copysign`, `ceil`, narrowing, integer → float, and the decay factor's pow.
    Also the quieting of an sNaN by `ceil` and `round`, and pow with a signaling NaN, against glibc 2.44's bits.
 5. **The literal check** (port plan §6.1's double-rounding branch point; probe P1-39;
-   I/2026-11-12-no-f32-decimal-parse). Cyrius has no f32 decimal parse, so a typed f32 global or `f32_from(<literal>)`
-   rounds the text to binary64 and then to binary32. That differs from rustc's one rounding only where the binary64 is
-   a binary32 midpoint, and none of the spec's 123 distinct float literal texts is one. So none needs a bit pattern.
+   I/2026-11-12-no-f32-decimal-parse). `f32_from(<literal>)` rounds the text to binary64 and then to binary32, and so
+   did a typed f32 before cyrius 6.7.23, which rounds it once. Two roundings differ from rustc's one only where the
+   binary64 is a binary32 midpoint, and none of the spec's 123 distinct float literal texts is one. So none needs a bit
+   pattern.
 
 ## Format 1
 
@@ -282,8 +282,8 @@ and e_pow.c return `x + y`, the sNaN quieted.
   pow(sNaN, ±0) and pow(+1, sNaN).
 - `gen.py`'s `rpow` models the rule, and the grid has both cases at each width: the sNaN base against ±0 and +1
   against an sNaN exponent.
-- `_bhv_cr_powf` and `_bhv64_cr_pow` return `x + y` for an sNaN operand before calling kimiya. Their common path pays
-  one bit test.
+- `_bhv_cr_powf` and `_bhv64_cr_pow` give the quiet NaN there too: ganita's
+  `ganita_f32_pow_cr` and `ganita_f64_pow_cr` test for a signaling operand.
 - Against glibc on all 1,152 pairs of that value set, the port agrees in NaN-ness everywhere and in value wherever
   glibc is correctly rounded (three f64 values differ where glibc is not and the port equals MPFR), on ELF, aarch64
   and PE.
@@ -301,14 +301,14 @@ P1-36). Each gets class-A rows in its own module's golden file when that module 
 
 ## The midpoint rows (`midpoints32.tsv` → `tests/golden/midpoints.tsv`)
 
-`src/crf32.cyr` narrows the correctly rounded binary64 result to binary32. That narrowing is correct unless the
-binary64 is itself a binary32 midpoint, and there the accurate path's tie-break picks the side. The midpoint arguments
-depend on the function alone. They were found by an exhaustive scan over this bundle's kimiya functions (Cyrius
-6.7.18, x86_64, 2026-12-07). The scan program, sharira's P3 with bhava's names and powf added, is probe P2
-(`scripts/probes/p2_midpoints.cyr`, one -D build per scan). Re-run from it on 2026-12-08, it printed the same rows. The
-gate runs P2's windows around every row against MPFR, each window's hash holding every binary64 result there to
-MPFR's, and each scan's own code on its domain cut to 4,096 arguments a row (-D P2_HEAD), on all three targets; the full
-scans are not in the gate (port-parity.md §14.2):
+A correctly rounded binary32 function can narrow the correctly rounded binary64 result. That narrowing is correct unless
+the binary64 is itself a binary32 midpoint, and there a tie-break must pick the exact value's side. The midpoint
+arguments depend on the function alone. They were found by an exhaustive scan over kimiya's functions, which bhava
+vendored up to 3.1.3 (Cyrius 6.7.18, x86_64, 2026-12-07). The scan program, sharira's P3 with bhava's names and powf
+added, is probe P2 (`scripts/probes/p2_midpoints.cyr`, one -D build per scan). Re-run from it on 2026-12-08, it printed
+the same rows. The gate runs P2's windows around every row against MPFR, each window's hash holding every binary64
+result there to MPFR's, and each scan's own code on its domain cut to 4,096 arguments a row (-D P2_HEAD), on all three
+targets; the full scans are not in the gate (port-parity.md §14.2):
 - `exp`: none among all 4,278,190,080 finite binary32 arguments;
 - `ln`: 8 among all 2,139,095,039 positive finite arguments, sharira's P3 list re-derived;
 - `powf`: 5 at binary32 0.16 (0x3E23D70A) and 5 at binary32 1/3 (0x3EAAAAAB), among all 2,139,095,039 positive finite
@@ -322,8 +322,8 @@ Every run, `gen.py` checks each row with MPFR:
 - the row's `right` / `wrong` is what plain narrowing (`f32_from(y)`, ties to even) gives;
 - each scan's `count` line matches its rows and its number of arguments, and powf's exponents are bhava's.
 
-**Plain narrowing misrounds 9 of the 18:** `ln` 5 of 8, `powf` 1 of 5 at 0.16 and 3 of 5 at 1/3. A scratch run with
-crf32's tie-break removed fails exactly those 9 rows, all in the `midpoints` module: the math module's grid has no
+**Plain narrowing misrounds 9 of the 18:** `ln` 5 of 8, `powf` 1 of 5 at 0.16 and 3 of 5 at 1/3. A scratch run at 3.0.0
+with the tie-break removed failed exactly those 9 rows, all in the `midpoints` module: the math module's grid has no
 midpoint argument.
 
 Rust 1.100's semantics for these operations are probe P1's (`scripts/probes/p1_math.cyr`, with its checklist). The
@@ -337,18 +337,18 @@ against MPFR on 1.28–1.54·10⁶ arguments per binary64 function and 2.1–2.8
 aarch64 (qemu-aarch64) and x86_64 PE (wine), one target at a time. For each function it generates seeded arguments,
 builds a Cyrius driver in `--work` (`build/cr-verify` by default; `cyrius build`, `--aarch64` and `--win`, any warning
 failing the build), runs it on each target and compares every result word with MPFR:
-- binary64: the vendored `_bhv_km_cr_exp`, `_ln`, `_pow`, `_sin` and `_cos` (the full result; the fast path wherever
-  its rounding test passes; the accurate path forced on about 10⁵ arguments), and the f64 tier's `_bhv64_cr_*` names
-  on every argument;
-- binary32: `_bhv_cr_expf`, `_logf` and `_powf`, the binary64 each one narrows, the driver's midpoint test against the
-  script's, and the target's plain narrowing (`f32_from`) against round to nearest even.
+- binary64: `_bhv64_cr_exp`, `_log`, `_pow`, `_sin` and `_cos`, src/crf32.cyr's names for ganita's functions;
+- binary32: `_bhv_cr_expf`, `_logf` and `_powf`, and the target's plain narrowing (`f32_from`) against round to
+  nearest even.
+Up to 3.1.3 the binary64 functions were vendored, and the sweep forced their fast and accurate paths too; ganita's are
+the stdlib's, tested with cyrius.
 
 The arguments:
-- kimiya 2.0.1's families, drawn with bhava's own seeds (8001–8402, a range no sibling's sweep uses);
+- kimiya 2.0.1's families, drawn with bhava's own seeds (8001–8401, a range no sibling's sweep uses);
 - round-to-nearest worst cases from CORE-MATH's `src/binary64/<f>/<f>.wc` lists (MIT licence; Lefèvre's hard-to-round
   cases and BaCSeL runs; fetched 2026-12-07 from gitlab.inria.fr/core-math/core-math), 80 to 128 per function, run
-  whole in `--quick` and through the accurate path too. Each run measures them again with MPFR (at 600 bits) and fails
-  unless all lie within 2^-40 ulp of a binary64 midpoint, so a fast path whose rounding test never fails cannot pass;
+  whole in `--quick`. Each run measures them again with MPFR (at 600 bits) and fails unless all lie within 2^-40 ulp of
+  a binary64 midpoint, so a function whose fast path answers there without a rounding test cannot pass;
 - every library call site of the spec (ADR 010's table: 28 calls on 26 lines) over its range, the f32 tier's sites at
   both widths;
 - the golden corpus's class-C rows, and `midpoints32.tsv`'s rows with their neighbours.
@@ -356,16 +356,12 @@ The arguments:
 A seed draws the same arguments on every host: the generators' powers and logarithms are fixed binary64 polynomials
 (`_exp2`, `_ln`, `_p10`), held to MPFR by a self-check. Only the near-midpoint screens read the host libm.
 
-What fails the run (exit 1): a result that is not correctly rounded; a fast result that differs from the full one; a
-disagreement in the midpoint test or the plain narrowing; a P2 row not as `midpoints32.tsv` says; a bit or a flag that
-differs between targets; a listed worst case that is not within 2^-40 ulp; a signaling NaN result in any region (every
-NaN result must be quiet: `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and `_powf`, and since kimiya 2.0.2 also the
-vendored `_bhv_km_cr_*` with their fast and accurate paths and the binary64 each binary32 function narrows; kimiya
-2.0.1 returned a signaling argument as it was, so the sweep counted the vendored names' 252 a target and did not gate
-them); a failing self-check. Reported, not gated:
+What fails the run (exit 1): a result that is not correctly rounded; a disagreement in the plain narrowing; a P2 row not
+as `midpoints32.tsv` says; a bit that differs between targets; a listed worst case that is not within 2^-40 ulp; a
+signaling NaN result in any region (every NaN result must be quiet: `_bhv64_cr_*`, `_bhv_cr_expf`, `_logf` and
+`_powf`); a failing self-check. Reported, not gated:
 - a NaN whose payload or sign differs between targets: `x + y` of a quiet and a signaling NaN, in pow's and powf's
-  sNaN branch, keeps x86's first operand and aarch64's quieted second (7 pairs per region in `--quick`: pow's full,
-  fast, accurate and f64-tier regions and powf, 35 in all);
+  sNaN branch, kept x86's first operand and aarch64's quieted second up to 3.1.3 (7 pairs per region in `--quick`);
 - glibc's results on the special values, hard cases and worst cases (through `libm_model.call_bits`).
 
 Results are read from the driver's result file, which ends in a trailer and must have its exact size, never from
@@ -465,8 +461,8 @@ TOOLS. port-parity.md §7 has the numbers.
   `_bhv_widen` / `_bhv_narrow` their identities; a float constant `BHV_<NAME>` becomes `BHV64_<NAME>`.
 - Kept as they are: every other `BHV_*`, every `_bhv64_` / `BHV64_` name (the f64 islands'), every name a shared file
   defines with no twin, and every string literal (text is byte for byte).
-- Never transformed: the shared files (`crmath_data.cyr`, `crmath.cyr`, `crf32.cyr`, `mathx.cyr` and `constants.cyr`
-  today; `time`, `ucd`, `text`, `fmtf`, `error`, `logging`, `json` and `owned` as they land), `src/main.cyr`, every
+- Never transformed: the shared files (`crf32.cyr`, `mathx.cyr`, `constants.cyr`, `time.cyr`, `text.cyr`, `error.cyr`,
+  `logging.cyr`, `json.cyr` and `owned.cyr`), `src/main.cyr`, every
   `src/<module>_data.cyr`, and every `src/<module>_shared.cyr`, a module's precision-free part (its enums, their codecs
   and names, its integer constants). A tier module, its `_shared.cyr` and its `_data.cyr` must each be listed in some
   `[lib…]` bundle of `cyrius.cyml`.
@@ -492,14 +488,14 @@ TOOLS. port-parity.md §7 has the numbers.
   paragraph of full-line comments (ended by code, a blank `#` or a directive such as `#must_use`) as one text, so a
   span or a pairing wrapped across lines is seen; a comment after code is read alone. In a comment the word `f32`
   becomes `f64` except in a path or a file name;
-- vendored and crf32.cyr internals, a shared name the transform keeps that holds or takes f32 (a fn returning `*f32`
-  included), and jantu's and sharira's names (their renaming is M10's);
+- a direct call into ganita, a crf32.cyr internal, a shared name the transform keeps that holds or takes f32 (a fn
+  returning `*f32` included), and jantu's and sharira's names (their renaming is M10's);
 - stdlib transcendentals and `f64_min` / `f64_max` / `f64_round`;
 - in a tier module, a `const` (a twin would declare it again, a compile error), an `enum` (D4: defined once), a
   `#define`, or any module-level name both tiers would define; a module that no bundle lists.
 
-**The type-aware check** types each expression as cyrius 6.7.18 does (measured: port-parity.md §8 and §9) and refuses
-what the compiler compiles with no warning or the twin would get wrong:
+**The type-aware check** types each expression as cyrius 6.7.24 does (measured: port-parity.md §8 and §9) and refuses
+what the compiler compiles into a wrong value, with a warning or without one, and what the twin would get wrong:
 - a bare literal right of an f32 operator, an integer literal right of an f64 one, a float literal left of an f32
   operand, an integer literal left of any float;
 - an f32 and an f64, an integer and a float, or a pointer and a float (`x < q`, its deref forgotten: q's low 32 bits
@@ -508,10 +504,9 @@ what the compiler compiles with no warning or the twin would get wrong:
 - an f32 expression into an f64 slot or the reverse, and wrong-typed returns; a chain of float literals into an f32
   slot, which the compiler computes in binary64 and rounds once where Rust's f32 arithmetic rounds each operation
   (`var y: f32 = 0.1 * 0.1` is 0x3C23D70A, Rust's 0x3C23D70B: P0F-07.89-.91; write `f32_from(0.1) * f32_from(0.1)`,
-  P0F-07.92), or returned as f32 bits (its binary64's word: P0F-08.13); and one beside an f32 in parentheses or as a
-  const (`x < (1.0 / 3.0)` is 1 for x = 0.5: P0F-01.23-.24, .28), an f64 to the check; a const given a float const's
-  name, negated or not, is that float (`x < B` on `const B = A;`, A = 0.5, is 0 for x = 0.25, where Rust's is 1:
-  P0F-01.26-.27);
+  P0F-07.92), or returned as f32 bits (its binary64's word: P0F-08.13); and one beside an f32 in parentheses
+  (`x < (1.0 / 3.0)` is 1 for x = 0.5: P0F-01.23) or as a const, an f64 to the check; a const given a float const's
+  name, negated or not, is that float (P0F-01.26-.27);
 - an integer into a float slot (a variable, field, element, parameter, struct literal's field or return), which keeps
   its bits (P0F-07, P0F-08): an i64 name, an integer local or global, an integer chain, a chain led by a parenthesized
   integer chain or 0 or 1 (`(n - m) / 2`, `(n > 0) + (m > 0)`: P0F-07.81-.83, .85), `~n` (P0F-07.84), `(7)`, `-K`,
@@ -568,33 +563,32 @@ in a shared file an f64's word passed to store32 (`store32(p, load64(&d))`), an 
 before the local is given an integer (each binding is judged once, in source order), each of which reads as a bit idiom:
 review those by hand.
 
-**The hand-written shared files** (`mathx.cyr`, `crf32.cyr`, `main.cyr`, each `_shared.cyr`; not the generated or
-vendored `constants.cyr`, `crmath*.cyr`, `_data.cyr` files, nor M1b's `fmtf.cyr` and `ucd.cyr`) are never transformed,
-but every mode but `--file` holds them to the type-aware check and the closure rule. Three forms are accepted there: a
-value bound untyped in a fn (a module-level global given a float untyped is refused, as in a tier module), a float's
-address into `load*` / `store*`, and a bit idiom into a float slot or returned as f32 bits. A bit idiom is a hex literal
-given whole; f32_from's result or a load of a float's address (`&x` of an f32 or f64, or an address led by a float
-pointer or array: `load64(&x)`, `load32(p)`); a call of a word fn; a chain whose last top-level operator is a bit
-operator or a shift and that holds one of these calls or a bit local (`load32(&x) & 0x7FFFFFFF`); or a bit local. A hex
-literal inside a chain is no float's bits, as a mask (`n & 0xFFFF_FFFF`) or spliced in by `|` or `^` (`n | 0x1`). Found
-per file, to a fixpoint: a bit local is an untyped local every binding of which (`var b = …;`, `b = …;`, `b &= m`) is a
-bit idiom, each binding judged once in source order (`b += 1`, the other arithmetic compounds and `&b` end one); a bit
-parameter is an untyped parameter every call of its fn in the file gives a bit idiom
-(`_bhv_round_core(load64(&x), 52, 11)`'s b), none when the fn's address is taken or another file the check reads (a tier
-module, a test file, another shared file) names it; a word fn returns only bit idioms, or at least one that is no lone
-hex literal (`_bhv_f32_pick`). Refused there as in a tier module, as a dropped `f64_from` or `_bhv_of_int` reads: a
-declared integer, an untyped parameter that is no bit parameter, an integer field, a decimal literal, a call of any fn
-but a word fn (a bit count given `load64(&x)`, a count whose only bit return is a hex sentinel), a load of any other
-address (`load64(p + 8)` through a `*i64`, `load64(&n)`, an untyped pointer's `load32(q + 4 * k)`), an f64 passed to
-store32, a chain on no float's bits (`(n >> 1) | (n & 1)`, `n & 0xFFFF_FFFF`, `n | 0x1`, `1 << sh`), and a bit local
-later given an integer (`b = n;`) or whose address is taken (`store64(&b, n)`, a read `load64(&b)` too) (port-parity.md
-§14.10).
+**The hand-written shared files** (`mathx.cyr`, `crf32.cyr`, `text.cyr`, `json.cyr` and the others, `main.cyr`, each
+`_shared.cyr`; not the generated `constants.cyr` and `_data.cyr` files) are never transformed, but every mode but
+`--file` holds them to the type-aware check and the closure rule. Three forms are accepted there: a value bound untyped
+in a fn (a module-level global given a float untyped is refused, as in a tier module), a float's address into `load*` /
+`store*`, and a bit idiom into a float slot or returned as f32 bits. A bit idiom is a hex literal given whole;
+f32_from's result or a load of a float's address (`&x` of an f32 or f64, or an address led by a float pointer or array:
+`load64(&x)`, `load32(p)`); a call of a word fn; a chain whose last top-level operator is a bit operator or a shift and
+that holds one of these calls or a bit local (`load32(&x) & 0x7FFFFFFF`); or a bit local. A hex literal inside a chain
+is no float's bits, as a mask (`n & 0xFFFF_FFFF`) or spliced in by `|` or `^` (`n | 0x1`). Found per file, to a
+fixpoint: a bit local is an untyped local every binding of which (`var b = …;`, `b = …;`, `b &= m`) is a bit idiom, each
+binding judged once in source order (`b += 1`, the other arithmetic compounds and `&b` end one); a bit parameter is an
+untyped parameter every call of its fn in the file gives a bit idiom (`_bhv_round_core(load64(&x), 52, 11)`'s b), none
+when the fn's address is taken or another file the check reads (a tier module, a test file, another shared file) names
+it; a word fn returns only bit idioms, or at least one that is no lone hex literal (`_bhv_f32_pick`). Refused there as
+in a tier module, as a dropped `f64_from` or `_bhv_of_int` reads: a declared integer, an untyped parameter that is no
+bit parameter, an integer field, a decimal literal, a call of any fn but a word fn (a bit count given `load64(&x)`, a
+count whose only bit return is a hex sentinel), a load of any other address (`load64(p + 8)` through a `*i64`,
+`load64(&n)`, an untyped pointer's `load32(q + 4 * k)`), an f64 passed to store32, a chain on no float's bits (`(n >> 1)
+| (n & 1)`, `n & 0xFFFF_FFFF`, `n | 0x1`, `1 << sh`), and a bit local later given an integer (`b = n;`) or whose address
+is taken (`store64(&b, n)`, a read `load64(&b)` too) (port-parity.md §14.10).
 
 **The modes:**
 - `--check`: the conventions; every twin that exists byte-identical to a fresh transform (a module's twins all or
-  none); every file under `src/f64/` and `tests/f64/` with a source; a twin required only for the modules in
-  `TWINS_REQUIRED`, empty until ADR 012 Decision 3 is decided; the shared files' pairs (each float constant's
-  `BHV64_` twin, mathx.cyr's shims and their identities, each `_bhv_cr_*f`'s `_bhv64_cr_*`).
+  none); every file under `src/f64/` and `tests/f64/` with a source; a twin for every tier module but those
+  `TWINS_DEFERRED` names, none since M12 (ADR 012 Decision 3); the shared files' pairs (each float constant's `BHV64_`
+  twin, mathx.cyr's shims and their identities, each `_bhv_cr_*f`'s `_bhv64_cr_*`).
 - `--build`: three programs in `build/gen-f64/`, compiled with `cyrius build`, each with no warning: `[lib]` with the
   self-test's sample module (the f32 tier); `[lib]` with every tier module replaced by a fresh twin, and the sample's
   twin (the f64 tier); and both (`[lib.dual]`). It compiles fresh transforms, never `src/f64/`, so it runs the same
@@ -619,23 +613,24 @@ all at the pin. port-parity.md §8 has the numbers.
 ## The text and time oracles (M0 part 2c)
 
 Most of bhava's risk is text and time (port plan §2). ADR 014 decides the forms; these three tools are the reference
-M1b's `ucd.cyr`, `text.cyr` and `time.cyr` are checked against. Each answers from the spec's facts only, runs without
+`src/text.cyr` (with the stdlib's `lib/unicode`, whose tables it reads since 3.2.0) and `src/time.cyr` are checked
+against. Each answers from the spec's facts only, runs without
 `rust-old/` (`spec_facts.py --check` runs it so), and reads Rust 1.100.0's and chrono 0.4.45's behavior off their source
 text, cited line by line in its docstring: nothing is built or run (ADR 008). port-parity.md §10–§12 has the numbers.
 
-**The Unicode version.** Rust 1.100's `char` and `str` methods are Unicode **18.0.0**: `core::char::UNICODE_VERSION`
-is `(18, 0, 0)` at the tag `1.100.0`. `gen_ucd.py` ties it to the spec through the fact `rustsrc.cargo_toml()`
-(`rust-version = "1.100"`, RUST_UNICODE) and refuses an MSRV it does not name. None of this section's three tools
-reads the stdlib's `lib/unicode` (17.0.0); `gen_ucd.py` and `text_ref.py` never read Python's `unicodedata` (16.0.0
-here), and `rfc3339_ref.py`'s self-test reads it only to check that its six non-ASCII test digits are Nd. Probe P5
-holds `lib/unicode` to `text_ref.py` (`port-parity.md` §14.12), and probe P7's reference takes its category row from
-`unicodedata` (§14.14).
+**The Unicode version.** Rust 1.100's `char` and `str` methods are Unicode **18.0.0**: `core::char::UNICODE_VERSION` is
+`(18, 0, 0)` at the tag `1.100.0`. `gen_ucd.py` ties it to the spec through the fact `rustsrc.cargo_toml()`
+(`rust-version = "1.100"`, RUST_UNICODE) and refuses an MSRV it does not name. None of this section's three tools reads
+the stdlib's `lib/unicode` (18.0.0 since cyrius 6.7.23); `gen_ucd.py` and `text_ref.py` never read Python's
+`unicodedata` (16.0.0 here), and `rfc3339_ref.py`'s self-test reads it only to check that its six non-ASCII test digits
+are Nd. Probe P5 holds `lib/unicode` to `text_ref.py` (`port-parity.md` §14.12), and probe P7's reference takes its
+category row from `unicodedata` (§14.14).
 
 **`gen_ucd.py`** reads `ucd/`'s nine extracts and refuses (a difference, exit 1) any whose bytes, provenance lines,
 counts or `# Total code points` line are not the recorded ones; every extract's sha256 is pinned, and `ucd/README.md`
 is checked against them. It builds, encoding-free:
 - White_Space, Alphabetic, N (Nd ∪ Nl ∪ No) and its parts, Cased, Case_Ignorable as merged ranges (1,564 in the five
-  tables M1b emits);
+  tables `src/ucd.cyr` held up to 3.1.3);
 - the lowercase map (1,508 entries) by Rust 1.100's table generator's rule (`unicode-table-generator/src/main.rs`):
   field 13 where it differs from the code point, then an unconditional `SpecialCasing.txt` row in its place only when
   the row's lowercase is not the code point itself; conditional rows skipped.
@@ -647,8 +642,9 @@ U+00A9, U+00B1, U+0084, and to_lower's Latin-1 rule) consistent with the tables;
 ∪ Lt, as Rust's `is_cased` computes it; no surrogate or value past U+10FFFF; Σ's two lowercases. Reported, never gating
 (ADR 008): Rust 1.100's own table header counts, selah's recorded `is_alphanumeric` (858 ranges) and bijli's 25
 White_Space values, each read at its pinned tag (`SIBLING_TAGS`: selah 1.0.2, bijli 2.0.1; from M0 part 3a).
-`--stats` gives the sizes M1b's encoding choice needs (ADR 014 Consequences: i64 arrays count as static data, string
-literals do not). `--write` and `src/ucd.cyr` land at M1b.
+`--stats` gives the tables' sizes. Up to 3.1.3 `gen.py` wrote them into `src/ucd.cyr` as hex text; `lib/unicode` carries
+them since cyrius 6.7.23, so nothing here writes a source file any more, and the golden corpus and probe P5 hold
+`lib/unicode` to `text_ref.py` over every scalar value.
 
 **`text_ref.py`** is the second model (ADR 014 Text 5): it parses the same extracts with its own reader into per-code-
 point sets, never through `gen_ucd.py`. It transcribes, with their fast paths: the six char predicates;
@@ -682,11 +678,11 @@ selah 1.0.2's 1,169 recorded rows (chrono's own output from selah's Rust oracle)
 
 ## The JSON oracle: `json_ref.py` (M0 part 3b)
 
-`json_ref.py` is the reference M1b's `fmtf.cyr` (the shortest-digit writer) and `json.cyr` (the readers) are checked
-against, and probe P4's reference (`scripts/probes/p4_json.py`) builds its texts and documents with it. It reads no
-spec, so it is no spec fact (D17): the versions are the ones `rust-old/Cargo.lock` locks, serde_json 1.0.154 (its float
-text zmij 1.0.23's) and serde_core 1.0.229, read as text from the cargo registry and cited line by line in its
-docstring. Nothing is built or run (ADR 008); the standard library, and MPFR for the self-test's read-backs.
+`json_ref.py` is the reference the stdlib's shortest-digit writers and `json.cyr` (the readers) are checked against, and
+probe P4's reference (`scripts/probes/p4_json.py`) builds its texts and documents with it. It reads no spec, so it is no
+spec fact (D17): the versions are the ones `rust-old/Cargo.lock` locks, serde_json 1.0.154 (its float text zmij
+1.0.23's) and serde_core 1.0.229, read as text from the cargo registry and cited line by line in its docstring. Nothing
+is built or run (ADR 008); the standard library, and MPFR for the self-test's read-backs.
 
 - **Float text** (`f32_text`, `f64_text`): the shortest digits that read back at the value's width, the nearest of
   them, an exact tie to the even digit (`shortest`, exact on Python integers), in zmij's layout: positional while the

@@ -280,7 +280,7 @@ fn bhv_proximity_system_clone(out: *BhvProximitySystem, s: *BhvProximitySystem):
         bhv_proximity_system_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvProximitySystem));
+    memcpy(out, &c, sizeof(BhvProximitySystem));
     return BHV_ERR_NONE;
 }
 
@@ -381,9 +381,9 @@ fn bhv_proximity_system_remove_location(s: *BhvProximitySystem, tag, n): i64 {
         if (_bhv_own_match(tag, n, valid, r.location_tag, r.location_tag_len) == 0) {
             if (w != k) {
                 var q: *BhvProximityRule = _bhv_proximity_rule_at(a.data, w);
-                _bhv_copy_bytes(&t, q, sizeof(BhvProximityRule));
-                _bhv_copy_bytes(q, r, sizeof(BhvProximityRule));
-                _bhv_copy_bytes(r, &t, sizeof(BhvProximityRule));
+                memcpy(&t, q, sizeof(BhvProximityRule));
+                memcpy(q, r, sizeof(BhvProximityRule));
+                memcpy(r, &t, sizeof(BhvProximityRule));
             }
             w = w + 1;
         }
@@ -443,6 +443,6 @@ fn bhv_proximity_system_from_json(text, len, out: *BhvProximitySystem): Result {
         bhv_proximity_system_drop(&s);
         return Err(e);
     }
-    _bhv_copy_words(out, &s, sizeof(BhvProximitySystem));
+    memcpy(out, &s, sizeof(BhvProximitySystem));
     return Ok(0);
 }

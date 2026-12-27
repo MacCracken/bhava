@@ -1,4 +1,4 @@
-# patra_store.cyr — bhava's own store (M9; ADR 013): `trait BhvStore` on patra 1.16.6, in place of 2.1.0's SqliteStore
+# patra_store.cyr — bhava's own store (M9; ADR 013): `trait BhvStore` on patra, in place of 2.1.0's SqliteStore
 # (storage.rs). The f32 tier's module; scripts/gen_f64.py writes the f64 twin. The tables, the statements and the
 # export of a 2.x database are src/patra_store_shared.cyr's. Both are in [lib.store], which a program includes after
 # the core and patra.
@@ -297,7 +297,7 @@ fn bhv_patra_store_list_profile_ids(s: *BhvPatraStore, out: *BhvStoreIds): i64 {
         bhv_store_ids_drop(&l);
         return e;
     }
-    _bhv_copy_words(out, &l, sizeof(BhvStoreIds));
+    memcpy(out, &l, sizeof(BhvStoreIds));
     return BHV_ERR_NONE;
 }
 
@@ -401,7 +401,7 @@ fn bhv_patra_store_load_snapshots(s: *BhvPatraStore, id, n, limit, out: *BhvStor
         bhv_store_snapshots_drop(&l);
         return e;
     }
-    _bhv_copy_words(out, &l, sizeof(BhvStoreSnapshots));
+    memcpy(out, &l, sizeof(BhvStoreSnapshots));
     return BHV_ERR_NONE;
 }
 
@@ -441,10 +441,6 @@ fn bhv_patra_store_load_spirit(s: *BhvPatraStore, id, n, out: *BhvSpirit, found:
     return _bhv_ps_load(s, BHV_STORE_TABLE_SPIRITS, id, n, out, found);
 }
 
-# UPSTREAM(L17): cyrius:docs/development/issues/2026-12-06-lint-refuses-impl-of-a-sibling-module-trait.md
-#   cyrlint refuses this impl, whose trait is src/store.cyr's, so scripts/gates.sh lints this file behind an include of
-#   that one; parity: none.
-#
 # Rust's `impl BhavaStore for SqliteStore` (storage.rs:400): each member is the function of its name above.
 impl BhvStore for BhvPatraStore {
     # bhv_patra_store_save_profile.
@@ -621,6 +617,6 @@ fn bhv_patra_store_import(s: *BhvPatraStore, path: cstring, rep: *BhvImportRepor
     _bhv_free(text);
     if (bad == 1) { return BHV_ERR_DESERIALIZE; }
     var e = _bhv_ps_code(s, r);
-    if (e == BHV_ERR_NONE) { _bhv_copy_words(rep, &t, sizeof(BhvImportReport)); }
+    if (e == BHV_ERR_NONE) { memcpy(rep, &t, sizeof(BhvImportReport)); }
     return e;
 }

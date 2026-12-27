@@ -11,9 +11,11 @@
 # `_bhv_is_ws` of each decoded char, where selah hard-codes the 25 White_Space code points, and it refuses an instant
 # outside chrono's range after the offset is applied (`+262142-12-31T23:59:59-00:01`), as chrono does (`Impossible`).
 # Civil dates are Hinnant's `days_from_civil` / `civil_from_days`, valid for every year, before 1970 included.
-# UPSTREAM(L2): cyrius:docs/development/issues/2026-11-14-chrono-rfc3339-has-no-fraction-or-offset.md and
-#   2026-11-09-chrono-dates-before-1970-silently-wrong.md: replace the writer and reader with lib/chrono's once it
-#   writes and reads chrono's RFC 3339 for every instant; parity: every time row unchanged.
+#
+# lib/chrono.cyr's `rfc3339_parse` and `rfc3339_fmt` (cyrius 6.7.22 and later) do not replace the two here. Its reader
+# leaves out forms chrono reads (Unicode white space, one-digit fields, U+2212 for an offset's minus) and takes years
+# past chrono's range: over the 1,823 `DateTime::read` rows it refuses 295 texts chrono reads and reads 9 it refuses.
+# Its writer appends to a builder it may grow, and keeps its month table on the global heap, which bhava never touches.
 
 # chrono's DateTime<Utc>: Unix seconds, and nanoseconds in [0, 2·10⁹), at or past 10⁹ only during a leap second at
 # second 59.

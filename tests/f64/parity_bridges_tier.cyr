@@ -8,11 +8,30 @@
 # `_par_got_f`) and a float comes in from `_par_in` into a typed float. `_pb_tier_dispatch` routes a bridge's rows.
 
 var _pb_hdr[3];
-var _pb_buf: u8[16384];
+# The larger buffers are on the heap (_pb_tier_alloc): as static data they took this program, which holds every bridge
+# and its sibling, past the compiler's advisory line of 131,072 bytes.
+var _pb_buf = 0;
+
+# Room for n floats of the tier (eight bytes each, in both), and for n f64s.
+fn _pb_room(n): *f64 {
+    return alloc(8 * n);
+}
+
+fn _pb_room_f64(n): *f64 {
+    return alloc(8 * n);
+}
+
+# Takes the buffers, once, before any row: 1, or 0 when one can't be had.
+fn _pb_tier_alloc(): i64 {
+    _pb_buf = alloc(16384);
+    _pb_scores = _pb_room(2048);
+    _pb_wide = _pb_room_f64(1100);
+    return _pb_buf != 0 && _pb_scores != 0 && _pb_wide != 0;
+}
 
 # An empty builder of 16 KiB for a row's text.
 fn _pb_text(): i64 {
-    return bhv_sb_on(&_pb_hdr, &_pb_buf, 16384);
+    return bhv_sb_on(&_pb_hdr, _pb_buf, 16384);
 }
 
 # The text in sb, whose whole length is w, as the row's output. 1, or -1 for one that did not fit.
@@ -214,7 +233,7 @@ fn _pb_compat(fp, fl): i64 {
 # ── psychology (the bridge to bodh, M10 part 2) ──
 
 var _pb_f64s: f64[64];
-var _pb_scores: f64[2048];
+var _pb_scores: *f64 = 0;
 
 # The n f64s at p as outputs. 1.
 fn _pb_got_fs(p: *f64, n): i64 {
@@ -345,7 +364,7 @@ fn _pb_psychology(fp, fl): i64 {
 
 # ── sociology (the bridge to sangha, M10 part 3) ──
 
-var _pb_wide: f64[1100];
+var _pb_wide: *f64 = 0;
 
 # The adjacency whose tokens start at input k, into *adj: the index of the token after it, or -1 for one sangha could
 # not build. The caller drops it.
@@ -400,25 +419,25 @@ fn _pb_soc_network(fp, fl): i64 {
         r = bhv64_clustering_coefficient(&adj, _par_in(k));
         _par_got_f(r);
     } elif (_par_eq(fp, fl, "hatfield_mood_delta") == 1) {
-        _pb_in(k, &_pb_scores, n);
+        _pb_in(k, _pb_scores, n);
         var rate: f64 = _par_in(k + n);
         var fb: f64 = _par_in(k + n + 1);
         var dt: f64 = _par_in(k + n + 2);
-        if (bhv64_hatfield_mood_delta(&_pb_scores, &_pb_scores, n, &adj, rate, fb, dt) != BHV_ERR_NONE) {
+        if (bhv64_hatfield_mood_delta(_pb_scores, _pb_scores, n, &adj, rate, fb, dt) != BHV_ERR_NONE) {
             made = 0 - 1;
         } else {
             _par_got_seq(n);
-            _pb_got(&_pb_scores, n);
+            _pb_got(_pb_scores, n);
         }
     } elif (_par_eq(fp, fl, "mood_propagation") == 1) {
         _pb_wide_in(k);
         var decay: f64 = _pb_wide[n];
         var dt2: f64 = _pb_wide[n + 1];
-        if (bhv64_mood_propagation(&_pb_wide, &_pb_wide, n, &adj, decay, dt2) != BHV_ERR_NONE) {
+        if (bhv64_mood_propagation(_pb_wide, _pb_wide, n, &adj, decay, dt2) != BHV_ERR_NONE) {
             made = 0 - 1;
         } else {
             _par_got_seq(n);
-            _pb_got_fs(&_pb_wide, n);
+            _pb_got_fs(_pb_wide, n);
         }
     } else {
         made = 0;
@@ -453,21 +472,21 @@ fn _pb_sociology(fp, fl): i64 {
     if (_par_eq(fp, fl, "emotional_convergence") == 1) {
         var m = _par_in_n - 1;
         if (m > 2048) { return 0 - 1; }
-        _pb_in(0, &_pb_scores, m);
-        _par_got_i(bhv64_emotional_convergence(&_pb_scores, m, _par_in(m)));
+        _pb_in(0, _pb_scores, m);
+        _par_got_i(bhv64_emotional_convergence(_pb_scores, m, _par_in(m)));
         return 1;
     }
     if (_par_eq(fp, fl, "wisdom_of_crowds") == 1) {
         var n = _pb_wide_in(1);
         if (n < 0) { return 0 - 1; }
-        r = bhv64_wisdom_of_crowds(&_pb_wide, n, _par_in(0));
+        r = bhv64_wisdom_of_crowds(_pb_wide, n, _par_in(0));
         return _pb_got_f(r);
     }
     if (_par_eq(fp, fl, "shapley_values") == 1) {
         var count = _pb_wide_in(1);
         if (count < 0) { return 0 - 1; }
         var phi: f64[21];
-        var t, made = bhv64_shapley_values(&phi, _par_in(0), &_pb_wide, count);
+        var t, made = bhv64_shapley_values(&phi, _par_in(0), _pb_wide, count);
         if (is_ok(t) == 0) { return 0 - 1; }
         _par_got_seq(made);
         return _pb_got_fs(&phi, made);

@@ -48,12 +48,12 @@ with its sha256. Any other row naming a file, or a cell changed, is a difference
 Why it is here: 2.1.0's text goes through Rust 1.100's Unicode tables (`to_lowercase` with SpecialCasing and
 Final_Sigma, `is_alphanumeric`, `split_whitespace`, `trim`), and Rust 1.100's Unicode version is 18.0.0:
 `char::UNICODE_VERSION` (`library/core/src/char/methods.rs:110`) is `crate::unicode::UNICODE_VERSION`
-(`library/core/src/unicode/mod.rs:40`), which `library/core/src/unicode/unicode_data.rs:148` sets to `(18, 0, 0)` at
-the rust-lang/rust tag `1.100.0`, read as text. The spec's MSRV is 1.100 (`rust-old/Cargo.toml:5`). The stdlib's
-`lib/unicode` is Unicode 17.0.0 and has no Alphabetic, Cased, Case_Ignorable or White_Space, and its lowercase is the
-simple 1:1 mapping; Python's `unicodedata` on the build host is 16.0.0. Neither is ever read. This is the stand-in
-`UPSTREAM(L3)` (port plan §10), with `src/ucd.cyr` and `src/text.cyr`, until `lib/unicode` carries full lowercase and
-these properties.
+(`library/core/src/unicode/mod.rs:40`), which `library/core/src/unicode/unicode_data.rs:148` sets to `(18, 0, 0)` at the
+rust-lang/rust tag `1.100.0`, read as text. The spec's MSRV is 1.100 (`rust-old/Cargo.toml:5`). `src/text.cyr` reads the
+stdlib's `lib/unicode`, which is Unicode 18.0.0 and has these properties and the full lowercase since cyrius 6.7.23; up
+to 3.1.3 `src/ucd.cyr` held tables written from these extracts. The extracts stay as what the models here are built
+from, so the golden rows and probe P5 hold `lib/unicode` to the Unicode files themselves. Python's `unicodedata` on the
+build host is 16.0.0 and is never read.
 
 To refresh for a new Unicode version: that is a change in behavior, with its own ADR and regenerated tables (ADR 014,
 Consequences); 3.x stays on 18.0.0, the version of the frozen spec's Rust, so a refresh comes with a new MSRV whose
@@ -79,5 +79,5 @@ Unicode version is read off that Rust's `library/core/src/unicode/unicode_data.r
    (`unicode_data.rs`'s header counts and `white_space::lookup`, to_lower's 1,482 code points from U+00C0 to
    U+1E921, and the 330 code points both Cased and Case_Ignorable).
 5. `rfc3339_ref.py`: `WHITE_SPACE_FILE` and `WHITE_SPACE_COUNTS`.
-6. Run `gen_ucd.py --check`, `text_ref.py --self-test` and `rfc3339_ref.py --self-test`. `gen_ucd.py --write` lands at
-   M1b; from then, regenerate `src/ucd.cyr` with it, and `--check` compares it with a fresh emission.
+6. Run `gen_ucd.py --check`, `text_ref.py --self-test` and `rfc3339_ref.py --self-test`, then the parity rows and probe
+   P5, which hold `lib/unicode`: the cyrius pin must vendor the same Unicode version.

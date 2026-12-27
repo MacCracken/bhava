@@ -72,7 +72,7 @@ fn bhv_relationship_clone(out: *BhvRelationship, r: *BhvRelationship): i64 {
     c.affinity = r.affinity;
     c.trust = r.trust;
     c.decay_rate = r.decay_rate;
-    _bhv_copy_bytes(out, &c, sizeof(BhvRelationship));
+    memcpy(out, &c, sizeof(BhvRelationship));
     return BHV_ERR_NONE;
 }
 
@@ -187,7 +187,7 @@ fn _bhv_jr_relationship(doc, v, out: *BhvRelationship): i64 {
     r.affinity = xs[0];
     r.trust = xs[1];
     r.decay_rate = xs[2];
-    _bhv_copy_bytes(out, &r, sizeof(BhvRelationship));
+    memcpy(out, &r, sizeof(BhvRelationship));
     return BHV_ERR_NONE;
 }
 
@@ -264,7 +264,7 @@ fn bhv_relationship_graph_clone(out: *BhvRelationshipGraph, g: *BhvRelationshipG
         bhv_relationship_graph_drop(&c);
         return e;
     }
-    _bhv_copy_words(out, &c, sizeof(BhvRelationshipGraph));
+    memcpy(out, &c, sizeof(BhvRelationshipGraph));
     return BHV_ERR_NONE;
 }
 
@@ -309,7 +309,7 @@ fn bhv_relationship_graph_upsert(g: *BhvRelationshipGraph, r: *BhvRelationship):
     } else {
         var old: *BhvRelationship = _bhv_relationship_at(a.data, k);
         bhv_relationship_drop(old);
-        _bhv_copy_bytes(old, r, sizeof(BhvRelationship));
+        memcpy(old, r, sizeof(BhvRelationship));
     }
     r.source = &_bhv_empty_text;
     r.source_len = 0;
@@ -359,9 +359,9 @@ fn bhv_relationship_graph_remove(g: *BhvRelationshipGraph, source, sn, target, t
         if (hit == 0) {
             if (w != k) {
                 var q: *BhvRelationship = _bhv_relationship_at(a.data, w);
-                _bhv_copy_bytes(&t, q, sizeof(BhvRelationship));
-                _bhv_copy_bytes(q, r, sizeof(BhvRelationship));
-                _bhv_copy_bytes(r, &t, sizeof(BhvRelationship));
+                memcpy(&t, q, sizeof(BhvRelationship));
+                memcpy(q, r, sizeof(BhvRelationship));
+                memcpy(r, &t, sizeof(BhvRelationship));
             }
             w = w + 1;
         }
@@ -603,6 +603,6 @@ fn bhv_relationship_graph_from_json(text, len, out: *BhvRelationshipGraph): Resu
         bhv_relationship_graph_drop(&g);
         return Err(e);
     }
-    _bhv_copy_words(out, &g, sizeof(BhvRelationshipGraph));
+    memcpy(out, &g, sizeof(BhvRelationshipGraph));
     return Ok(0);
 }

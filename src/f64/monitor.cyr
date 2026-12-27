@@ -50,7 +50,7 @@ fn bhv64_sentiment_monitor_new(out: *Bhv64SentimentMonitor, scale: f64): i64 {
 # which the monitor takes over (Rust moves them): *cfg is left with none. Allocates nothing. Returns 0.
 fn bhv64_sentiment_monitor_with_config(out: *Bhv64SentimentMonitor, scale: f64, cfg: *BhvSentimentConfig): i64 {
     bhv64_sentiment_monitor_new(out, scale);
-    _bhv_copy_words(_bhv64_sentiment_monitor_config_at(out), cfg, sizeof(BhvSentimentConfig));
+    memcpy(_bhv64_sentiment_monitor_config_at(out), cfg, sizeof(BhvSentimentConfig));
     return bhv_sentiment_config_new(cfg);
 }
 
@@ -106,7 +106,7 @@ fn bhv64_sentiment_monitor_clone(out: *Bhv64SentimentMonitor, src: *Bhv64Sentime
         bhv64_sentiment_monitor_drop(&c);
         return e;
     }
-    _bhv_copy_bytes(out, &c, sizeof(Bhv64SentimentMonitor));
+    memcpy(out, &c, sizeof(Bhv64SentimentMonitor));
     return BHV_ERR_NONE;
 }
 
@@ -117,7 +117,7 @@ fn _bhv64_monitor_append(m: *Bhv64SentimentMonitor, p, n): i64 {
     if (n <= 0) { return BHV_ERR_NONE; }
     var b: *BhvArray = _bhv64_sentiment_monitor_buffer_at(m);
     if (_bhv_arr_reserve(b, b.len + n) != BHV_ERR_NONE) { return BHV_ERR_OUT_OF_MEMORY; }
-    _bhv_copy_bytes(b.data + b.len, p, n);
+    memcpy(b.data + b.len, p, n);
     b.len = b.len + n;
     return BHV_ERR_NONE;
 }
@@ -177,7 +177,7 @@ fn bhv64_sentiment_monitor_feed(m: *Bhv64SentimentMonitor, p, n): Result {
         b.len = old;
         return Err(BHV_ERR_OUT_OF_MEMORY);
     }
-    if (start > 0 && rest > 0) { _bhv_copy_bytes(b.data, b.data + start, rest); }
+    if (start > 0 && rest > 0) { memmove(b.data, b.data + start, rest); }
     b.len = rest;
     return Ok(bhv64_sentiment_monitor_sentence_count(m) - count);
 }
@@ -421,7 +421,7 @@ fn bhv64_sentiment_monitor_from_json(text, len, out: *Bhv64SentimentMonitor): Re
         bhv64_sentiment_monitor_drop(&m);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &m, sizeof(Bhv64SentimentMonitor));
+    memcpy(out, &m, sizeof(Bhv64SentimentMonitor));
     return Ok(0);
 }
 

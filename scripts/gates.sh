@@ -11,9 +11,8 @@
 #
 # --ci is a fallback for a host that has no qemu-aarch64 or wine: it runs every step on x86_64 ELF and SKIPs, by name,
 # the aarch64 and PE runs of the corpus, of cr_verify.py and of the probes; a cross-check whose sibling checkout
-# (../kimiya, ../selah, ../bijli) is missing then reports "unverified" and passes. Without --ci an "unverified" fails:
-# the gates verify (sharira's rule). CI installs qemu and wine and clones the three siblings at their tags, so it runs
-# without --ci.
+# (../selah, ../bijli) is missing then reports "unverified" and passes. Without --ci an "unverified" fails: the gates
+# verify (sharira's rule). CI installs qemu and wine and clones the two siblings at their tags, so it runs without --ci.
 #
 # Rules (CLAUDE.md, port plan §5 step 8):
 # - everything is written under build/ (gitignored), never /tmp or elsewhere in the tree; Python's own temp directories
@@ -53,7 +52,7 @@ cd "$ROOT" || exit 2
 # CI alike (cyrius runs a PE through binfmt, with this environment).
 export WINEDEBUG="${WINEDEBUG:--all}"
 # The compiler's environment knobs would change what every build compiles (CYRIUS_DEFINES reaches each build that
-# passes no -D; cycc 6.7.18 reads some 45 CYRIUS_* names, CYRIUS_STACK_ARRAYS among them): the gate builds what the
+# passes no -D; cycc 6.7.24 reads some 50 CYRIUS_* names, CYRIUS_STACK_ARRAYS among them): the gate builds what the
 # manifest says, so every exported CYRIUS_* is cleared, CYRIUS_HOME (where the toolchain lives) excepted. No step leaves
 # a core file (a crash under qemu-aarch64 writes one of about 270 MB into the working directory).
 for v in $(compgen -e); do
@@ -123,7 +122,7 @@ run() { # PAT=<grep -E> [TAILN=n] [WANT=exit status] run <cmd...>; each step's o
     return 0
 }
 skip() { echo "=== SKIP: $*"; }
-# A step that reads a sibling checkout (../kimiya, ../selah, ../bijli) at its pinned tag: run it, and without --ci fail
+# A step that reads a sibling checkout (../selah, ../bijli) at its pinned tag: run it, and without --ci fail
 # on "unverified" too, which the tools print with exit 0 when the sibling or its tag is missing (they stay usable
 # alone; the gates verify). With --ci an unverified cross-check is named in the log and passes.
 xrun() {
@@ -189,23 +188,17 @@ if [ -n "$stale" ]; then
 fi
 PAT='differ|not current|gen --check|Traceback' run python3 -I -B scripts/oracle/gen.py --check .
 PAT='FAILED|mpfr_ref --check|Traceback' run python3 -I -B scripts/oracle/mpfr_ref.py --check .
-PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_crmath.py --check
 verdict() { # verdict <grep -E> <what>: a cross-check must give its verdict (or, with --ci, say it is unverified)
     grep -qE "$1" "$STEP" || { [ "$GATES_CI" -eq 1 ] && grep -qi 'unverified' "$STEP"; } || fail "$2 (no verdict)"
 }
-verdict '^vendor_crmath: ok ' "vendor_crmath.py --check"
-# CI fetches kimiya at the tag vendor_crmath.py reads (.github/workflows/ci.yml, `kimiya:<tag>:<commit>`); a re-vendor
-# that moves KIMIYA_TAG and leaves CI's fetch behind fails --check on CI only, so the two are held together here.
-KM_TAG=$(sed -nE 's/^KIMIYA_TAG = "([0-9.]+)"$/\1/p' scripts/vendor_crmath.py)
-grep -qE "kimiya:${KM_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
-    fail "ci.yml's kimiya fetch is not at vendor_crmath.py's KIMIYA_TAG (${KM_TAG:-none})"
-# The shortest-digit printer (M1a): src/fmtf.cyr against selah's tag, which CI fetches for the JSON and RFC 3339
-# cross-checks too (.github/workflows/ci.yml, `selah:<tag>:<commit>`), so the two tags are held together here.
-PAT='ok|stale|unverified' xrun python3 -I -B scripts/vendor_fmtf.py . --check
-verdict '^vendor_fmtf: ok ' "vendor_fmtf.py --check"
-FF_TAG=$(sed -nE 's/^TAG = "([0-9.]+)"$/\1/p' scripts/vendor_fmtf.py)
-grep -qE "selah:${FF_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
-    fail "ci.yml's selah fetch is not at vendor_fmtf.py's TAG (${FF_TAG:-none})"
+# CI fetches each sibling at the tag the cross-checks read (.github/workflows/ci.yml, `<name>:<tag>:<commit>`); a tag
+# moved in gen_ucd.py's SIBLING_TAGS that leaves CI's fetch behind fails a check on CI only, so the two are held
+# together here.
+for sib in selah bijli; do
+    SIB_TAG=$(sed -nE "s/^SIBLING_TAGS = .*\"$sib\": \"([0-9.]+)\".*/\1/p" scripts/oracle/gen_ucd.py)
+    grep -qE "$sib:${SIB_TAG//./\\.}:[0-9a-f]{40}" .github/workflows/ci.yml ||
+        fail "ci.yml's $sib fetch is not at gen_ucd.py's SIBLING_TAGS (${SIB_TAG:-none})"
+done
 [ "$GATES_CI" -eq 1 ] && skip "cr_verify.py on aarch64 and PE (--ci: no qemu or wine)"
 PAT='MISMATCH|DIFFER|cr_verify|special values' TAILN=6 run python3 -I -B scripts/oracle/cr_verify.py --quick \
     --targets "$CRV_TARGETS"
@@ -290,8 +283,8 @@ grep -q '^upstream_ledger: ok ' "$STEP" || fail "upstream_ledger.py --check (no 
 # runs, manifests, rows and environments, and its main against a stand-in for cyrius and the runners; then each of
 # its mutants (the script with one check removed or weakened), every one caught. The floors rise with the counts.
 PAT='p9_bundles' run python3 -I -B scripts/p9_bundles.py --self-test
-P9ST='^p9_bundles --self-test: ok \((20[5-9]|2[1-9][0-9]|[3-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 205 cases
-P9ST+='(11[3-9]|1[2-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 113, every one caught
+P9ST='^p9_bundles --self-test: ok \((21[3-9]|2[2-9][0-9]|[3-9][0-9]{2}|[0-9]{4,}) cases: .*; '   # at least 213 cases
+P9ST+='(11[5-9]|1[2-9][0-9]|[2-9][0-9]{2}|[0-9]{4,}) of \2 mutants caught;'         # at least 115, every one caught
 grep -qE "$P9ST" "$STEP" || fail "p9_bundles.py --self-test (no 'ok' verdict at its floors)"
 # P6, the f32 drift (M0 part 3b, bite 3; port-parity.md §14.13; ADR 012, "What f32 costs"): scripts/p6_drift.py runs
 # bhava 2.1.0's formulas in binary32, binary64 and exact arithmetic (Python and MPFR; run.sh's p6_drift, its library
@@ -503,18 +496,8 @@ for f in $(files src tests benches fuzz scripts/probes docs/examples \( -name '*
     -o -name '*.bcyr' -o -name '*.fcyr' \)); do
     nfiles=$((nfiles + 1))
     cyrius fmt --check "$f" > /dev/null 2>&1 || { echo "fmt FAIL $f" | tee -a "$STEP"; fails=$((fails + 1)); }
-    # Lint is read by its exit status as well as its warning lines (L17: a refusal must never be skipped silently). It
-    # refuses an impl whose trait another file declares, so src/patra_store.cyr is linted behind src/store.cyr's, and
-    # its f64 twin (M12) behind the twin's.
-    lf=$f
-    if [ "$f" = src/patra_store.cyr ]; then
-        lf=$OUT/lint-patra_store.cyr
-        { echo 'include "src/store.cyr"'; cat "$f"; } > "$lf"
-    elif [ "$f" = src/f64/patra_store.cyr ]; then
-        lf=$OUT/lint-patra_store64.cyr
-        { echo 'include "src/f64/store.cyr"'; cat "$f"; } > "$lf"
-    fi
-    lout=$(cyrius lint "$lf" 2>&1)
+    # Lint is read by its exit status as well as its warning lines: a refusal must never be skipped silently.
+    lout=$(cyrius lint "$f" 2>&1)
     lrc=$?
     if [ "$lrc" -ne 0 ] || echo "$lout" | grep -qE '^[1-9][0-9]* warnings?$|: warning|^ *warn '; then
         echo "$lout" | grep -E 'warn|error' | head -3 | tee -a "$STEP"

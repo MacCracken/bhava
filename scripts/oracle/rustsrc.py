@@ -55,8 +55,8 @@ self-test and --report, and libm_model.py's --report and --lowerings (that one a
 - **Float literals**: every float literal of the library code, suffixed (`5.0f32`, `0.0_f32`, `2.0f64`), with
   separators (`80_000.0`), as a method receiver (`5.0f32.ln()`, `2.0f64.powf(..)`) or a range bound (`(0.0..24.0)`),
   never a digit inside a string; and the literal check that each rounds to the same binary32 directly and through
-  binary64 (port plan §6.1's double-rounding branch point, probe P1-39, I/2026-11-12-no-f32-decimal-parse: a typed f32
-  global and `f32_from(<literal>)` round through binary64).
+  binary64 (port plan §6.1's double-rounding branch point, probe P1-39, I/2026-11-12-no-f32-decimal-parse:
+  `f32_from(<literal>)` rounds through binary64, as a typed f32 did before cyrius 6.7.23).
 - **Clamps**: every `.clamp(lo, hi)` call, its bounds read as literals where they are (suffixed literals included),
   with its site, for gen.py's math rows.
 - **Core constants**: the `f32::` / `f64::` constants and `consts::` values the library code names, each with Rust
@@ -1967,7 +1967,8 @@ def format_placeholders():
     capture's name ('layer'), or a thiserror field ('.value', '.0'). Per module in module order, each in source order;
     the line is the placeholder's `{`. Its rows with a spec are format_spec_sites' (the self-test holds the two
     together). The type of each argument is read by hand where a tool accounts for the text: an f32 or f64 `{}` is the
-    shortest form (display_float; fmtf.cyr), an integer's `{}` its decimal text (ADR 014, Text 4). tracing's fields
+    shortest form (display_float; src/text.cyr's _bhv_text_float), an integer's `{}` its decimal text (ADR 014, Text 4).
+    tracing's fields
     (`k = v`, `?v`, `%v`) are no placeholders and are not recorded: their text is the log's (D12)."""
     out = []
     for mod in modules():

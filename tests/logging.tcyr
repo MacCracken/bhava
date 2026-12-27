@@ -9,12 +9,8 @@
 # then the text).
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/error.cyr"
 include "src/logging.cyr"
@@ -90,12 +86,18 @@ fn logging_spans(): i64 {
     test_group("logging: spans");
     sakshi_output_buffer();
     var d0 = sakshi_span_depth();
+    # One span is open around the shut one: with none open, an exit has nothing to close, whatever it does.
+    bhv_log_set_level(LOG_INFO);
+    var s0 = _bhv_span_enter("decay", 5);
+    assert_eq(sakshi_span_depth(), d0 + 1, "INFO: a span is open");
     bhv_log_set_level(LOG_WARN);
     var s1 = _bhv_span_enter("stimulate", 9);
-    assert_eq(s1, 0, "WARN: the span stays shut");
-    assert_eq(sakshi_span_depth(), d0, "no span on the stack");
+    assert_eq(s1, 0, "WARN: the span inside it stays shut");
+    assert_eq(sakshi_span_depth(), d0 + 1, "no span joins the stack");
     _bhv_span_exit(s1);
-    assert_eq(sakshi_span_depth(), d0, "nothing closed");
+    assert_eq(sakshi_span_depth(), d0 + 1, "its exit closes no other span");
+    _bhv_span_exit(s0);
+    assert_eq(sakshi_span_depth(), d0, "the open one closes, at WARN too");
     bhv_log_set_level(LOG_INFO);
     sakshi_ring_clear();
     var s2 = _bhv_span_enter("stimulate", 9);
@@ -108,6 +110,23 @@ fn logging_spans(): i64 {
     bhv_log_set_level(BHV_LOG_OFF);
     _bhv_span_exit(s2);
     assert_eq(sakshi_span_depth(), d0, "closed although the level changed in between");
+    # sakshi holds 16 open spans: the 17th is refused, and its exit leaves the 16th open.
+    bhv_log_set_level(LOG_INFO);
+    var held: i64[16];
+    var k = d0;
+    while (k < 16) {
+        held[k] = _bhv_span_enter("stimulate", 9);
+        k = k + 1;
+    }
+    var over = _bhv_span_enter("decay", 5);
+    assert_eq(sakshi_span_depth(), 16, "the 17th span is refused");
+    _bhv_span_exit(over);
+    assert_eq(sakshi_span_depth(), 16, "and closing it closes no other");
+    while (k > d0) {
+        k = k - 1;
+        _bhv_span_exit(held[k]);
+    }
+    assert_eq(sakshi_span_depth(), d0, "the 16 close in turn");
     return 0;
 }
 

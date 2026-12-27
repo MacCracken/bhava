@@ -1,7 +1,7 @@
 # Probe 10 (port plan §5 step 9, P10): `dyn BhvStore` through a patra round trip. ADR 013 Decision 1 gives the store
 # trait 2.1.0's 14 methods, each returning a BHV_ERR_* code and writing its results through out-pointers, with an
-# untyped `self`, so every member can be called through a `dyn`. This probe holds a trait of that shape to cyrius 6.7.18
-# and to patra 1.16.6 (`[lib.store]`, the feature `store`: p10_store.features), on x86_64 ELF, aarch64 (qemu-aarch64)
+# untyped `self`, so every member can be called through a `dyn`. This probe holds a trait of that shape to cyrius 6.7.24
+# and to patra 1.17.3 (`[lib.store]`, the feature `store`: p10_store.features), on x86_64 ELF, aarch64 (qemu-aarch64)
 # and x86_64 PE (wine), one reference for all three. The plan records a planning probe that passed five arguments and
 # a `Result` through a `dyn`, whose code is not on file; save (five arguments) and count (a Result) repeat it.
 #
@@ -30,11 +30,11 @@
 #   BhvP10Mem    in memory: 16 records a table, ids compared byte for byte, an id over 255 bytes refused by every
 #                member before anything is stored or read (BHV_P10_ERR_ID: the shape of ADR 013 Decision 4's check,
 #                the L9 stand-in);
-#   BhvP10Patra  on patra 1.16.6, as ADR 013 lays it out: ids in STR columns and documents in TEXT, one table per
+#   BhvP10Patra  on patra 1.17.3, as ADR 013 lays it out: ids in STR columns and documents in TEXT, one table per
 #                kind, every value bound (patra_prepare + patra_bind_text, never spliced), each statement parsed on
 #                the calling thread and finalized, a save being DELETE + INSERT inside patra_begin / patra_commit
 #                (rolled back on any failure, Decision 5), opening refused before patra_init() (Decision 7). It does
-#                NOT check an id's length, so the lines show what patra 1.16.6 itself does with an over-length id.
+#                NOT check an id's length, so the lines show what patra 1.17.3 itself does with an over-length id.
 #                Its mode 1, used by P10-07 alone, saves by UPDATE instead, then INSERT when the UPDATE changed no row.
 # The file is build/probes/p10_store.db. patra's write-ahead log, build/probes/p10_store.db.wal, exists from a
 # patra_begin to its commit or rollback, which unlink it (P10-06.01 and .03). Both are removed first and last (P10-08).
@@ -52,16 +52,17 @@
 #           closed with the transaction open and its handle cleared, so its dyn's members then hand patra a 0 handle,
 #           which patra refuses (Err(1), code 1); the file reopened (CREATE TABLE answers PATRA_ERR_EXISTS, 4) and read
 #           back. patra_close rolls back a transaction it finds open, which unlinks its log, and then closes the
-#           handle's descriptor (patra.cyr:6511, :1750, :6525). So the log is gone after the close only when the
+#           handle's descriptor. So the log is gone after the close only when the
 #           transaction was resolved on the store's real handle (patra_close(0) answers 0 too): rolled back or
-#           committed, since a commit unlinks the log as well (:1624). Id 1 there again with its document after the
+#           committed, since a commit unlinks the log as well. Id 1 there again with its document after the
 #           reopen (.07, .08) shows it was rolled back. The reopen is given the closed handle's descriptor only when
 #           the close released it (_bhv_p10_fd; a close that rolls back and never frees the handle also leaves the log
 #           gone, so only .06's last value shows it). When the log is left the probe stops: the open handle keeps
 #           patra_begin's lock, and the reopen's first statement would wait on it with no timeout (patra_open's own lock
-#           does not wait, patra.cyr:6393);
-#   P10-05  dyns held in records (`struct { id; o: dyn BhvP10Store; }`): called through the field, copied out of it
-#           into a local, a field set from another record's; spirit id 12 tells which store a dyn reaches (.33-.34);
+#           does not wait);
+#   P10-05  dyns held in records (`struct { id; o: dyn BhvP10Store; }`): called through the field, copied out of it into
+#           a local, a field set from another record's, a field returned by a fn; spirit id 11 tells which store a dyn
+#           reaches (.33);
 #   P10-06  the log while a transaction is open (patra_begin, then patra_rollback, on the reopened store's handle),
 #           the reopened store closed with a second transaction open, and the files after its close (the log gone,
 #           and a new patra handle given the closed one's descriptor, as in P10-04); then a second new handle opened
@@ -93,14 +94,14 @@
 # prefix first).
 #
 # Where the two impls differ (P10-02 the memory store, P10-03 patra), each line printing what each does:
-#   .28-.30  the 256-byte id 7: the memory store refuses every member with it (code 2); patra refuses the save (code
-#            1, raw 8 = PATRA_ERR_ROWSZ), leaving no row (the count stays 7), but answers a load with it as not found
-#            and a remove as not existed (code 0): a WHERE compares the whole literal and matches nothing. .31 shows
-#            the 255-byte id 6, its prefix, untouched on both. So the length check ADR 013 Decision 4 puts in bhava is
-#            what makes a long id an error at every member;
-#   .33-.34  the id "n" NUL "x" (id 11, in spirits): the memory store finds it by its 3 bytes and not by "n"; patra
-#            keeps a STR slot NUL-terminated and compares by strlen (_streq_pl), so it finds it by "n" and not by
-#            its own 3 bytes (ADR 013's open item on ids holding a NUL, left to M9);
+#   .28-.30  the 256-byte id 7: the memory store refuses every member with it (code 2), and so does patra (code 1),
+#            the save (raw 8 = PATRA_ERR_ROWSZ, no row left: the count stays 7), the load and the remove. .31 shows the
+#            255-byte id 6, its prefix, untouched on both. Up to patra 1.16.6 the load answered not found and the remove
+#            not existed (code 0), so the length check ADR 013 Decision 4 puts in bhava made a long id an error at every
+#            member; it still answers with bhava's own code, before a statement is made;
+#   .32-.34  the id "n" NUL "x" (id 11, in spirits): the memory store keeps it and finds it by its 3 bytes; patra
+#            refuses an id holding a NUL at every member, so neither store has a spirit "n". Up to patra 1.16.6 it kept
+#            the id cut at its NUL, found by "n" and not by its own 3 bytes;
 #   .36      a save of id 1 with a document length of -1: the memory store refuses it before writing (raw 0); patra
 #            runs the DELETE, then refuses the bind (_bhv_p10_stmt answers no statement, raw -1) and rolls back, so
 #            .37 finds the old document on both (ADR 013 Decision 5: on any failure the old document stays).
@@ -113,17 +114,15 @@
 #
 # The compile facts (p10_store.compile) are -D variants, each adding one form to the main build, held on x86_64 ELF.
 # What a `dyn` cannot carry, each refused at the call through the dyn: a generic member (P10_GENERIC), one without an
-# untyped `self` first (P10_NOSELF), a variadic one (P10_VARIADIC), one returning multiple values (P10_MULTI: the
-# shape a Rust-like `(code, found)` load would take, which is why ADR 013 uses out-pointers); and at forming, an impl
-# whose `self` is a struct of 8 bytes or less taken by value (P10_SELFVAL). At a call through a dyn: named arguments
+# untyped `self` first (P10_NOSELF), a variadic one (P10_VARIADIC), one returning multiple values (P10_MULTI: the shape
+# a Rust-like `(code, found)` load would take, which is why ADR 013 uses out-pointers); and at forming, an impl whose
+# `self` is a struct of 8 bytes or less taken by value (P10_SELFVAL). At a call through a dyn: named arguments
 # (P10_NAMED). At a call, through a dyn as at every call, each the general rule and not a dyn limit: a wrong argument
-# count (P10_COUNT; its message names the dyn's member and, as a direct call's does, has no column:
-# `error:<file>:L: ...`), and one name bound to a `: Result` member's pair (P10_ONEBIND). At forming: an impl whose
-# out-pointer parameter is untyped where the trait declares `*i64` (P10_PARAMTYPE), a dyn formed from an untyped name
-# (P10_UNTYPED). At the impl: one returning `i64` where the trait declares `Result` (P10_RETTYPE). `return h.o;` of a
-# dyn field (P10_RETFIELD), open upstream as cyrius's 2026-12-06-return-of-a-dyn-field-is-refused (P10-05.02 copies
-# the field into a local, which compiles). One warns: a `#deprecated` method warns once at each forming of a dyn from
-# its type (P10_DEPRECATED; this probe forms one from BhvP10Mem).
+# count (P10_COUNT; its message names the dyn's member and, as a direct call's does, has no column: `error:<file>:L:
+# ...`), and one name bound to a `: Result` member's pair (P10_ONEBIND). At forming: an impl whose out-pointer parameter
+# is untyped where the trait declares `*i64` (P10_PARAMTYPE), a dyn formed from an untyped name (P10_UNTYPED). At the
+# impl: one returning `i64` where the trait declares `Result` (P10_RETTYPE). One warns: a `#deprecated` method warns
+# once at each forming of a dyn from its type (P10_DEPRECATED; this probe forms one from BhvP10Mem).
 #
 #   bash scripts/probes/run.sh p10_store      # the three targets, one at a time, against the pins
 
@@ -278,11 +277,12 @@ impl BhvP10Store for BhvP10Mem {
         return BHV_P10_OK;
     }
 
-    # Removes a profile; *existed is 1 when it was there.
     #ifndef P10_PARAMTYPE
+    # Removes a profile; *existed is 1 when it was there.
     fn remove(self, id, idlen, existed: *i64): i64 { return _bhv_p10_mem_remove(self, id, idlen, existed); }
     #endif
     #ifdef P10_PARAMTYPE
+    # Removes a profile, `existed` untyped: the build that must fail.
     fn remove(self, id, idlen, existed): i64 { return _bhv_p10_mem_remove(self, id, idlen, existed); }
     #endif
 
@@ -329,11 +329,12 @@ impl BhvP10Store for BhvP10Mem {
         return BHV_P10_OK;
     }
 
-    # The profiles held, always Ok.
     #ifndef P10_RETTYPE
+    # The profiles held, always Ok.
     fn count(self): Result { return Ok(_bhv_p10_mem_rows(self)); }
     #endif
     #ifdef P10_RETTYPE
+    # The profiles held, as an i64: the build that must fail.
     fn count(self): i64 { return _bhv_p10_mem_rows(self); }
     #endif
 
@@ -606,10 +607,10 @@ fn _bhv_p10_patra_close(s: *BhvP10Patra): i64 {
     return r;
 }
 
-# The descriptor of patra handle db, read from patra's handle layout (DbOff's DB_FD, patra.cyr:6066), or -1 for the 0
+# The descriptor of patra handle db, read from patra's handle layout (DbOff's DB_FD), or -1 for the 0
 # handle. Compared, never printed: an open is given the lowest free descriptor (POSIX; under wine the closed handle's
 # value came back the same way, measured; real Windows is not), so an open after a close is given the closed handle's
-# descriptor only when patra_close released it (sys_close, patra.cyr:6525). P10-06.04 shows that two live handles
+# descriptor only when patra_close released it. P10-06.04 shows that two live handles
 # give two values, so the field read is not one every handle holds alike.
 fn _bhv_p10_fd(db): i64 {
     if (db == 0) { return 0 - 1; }
@@ -1101,10 +1102,8 @@ fn _bhv_p10_growth(mode, n, fd, fd2): i64 {
     return 0;
 }
 
-#ifdef P10_RETFIELD
-# A dyn field returned whole: refused (the header).
+# A dyn field returned whole (P10-05.04; refused up to cyrius 6.7.20).
 fn _bhv_p10_field(h: *BhvP10Slot): dyn BhvP10Store { return h.o; }
-#endif
 
 # The compile facts' forms (the header), each through the memory store's dyn o; the plain build runs none.
 fn _bhv_p10_forms(o: dyn BhvP10Store): i64 {
@@ -1213,7 +1212,7 @@ fn main(): i64 {
     _bhv_p10_3(4, 2, "close the store with that transaction open [patra_close, the handle cleared, log exists]", pc,
       p.db == 0, w4);
     # A log left means the transaction was not resolved on the store's handle: the open handle keeps patra_begin's
-    # lock, and the reopen's first statement (its CREATE TABLE; patra_open's own lock does not wait, patra.cyr:6393)
+    # lock, and the reopen's first statement (its CREATE TABLE; patra_open's own lock does not wait)
     # would wait on it for ever (a hang, in scratch), so the probe stops here.
     if (w4 != 0) { return 1; }
     _bhv_p10_cnt(op, 4, 3, "count() through its dyn after the close [tag payload]");
@@ -1242,27 +1241,36 @@ fn main(): i64 {
     h1.o = om;
     h2.id = 2;
     h2.o = op;
-    # Spirit id 12, "n", tells the two apart: patra finds the "n" NUL "x" document by it, the memory store does not.
+    # Spirit id 11, "n" NUL "x", tells the two apart: the memory store has it, patra refuses an id holding a NUL.
     var d: BhvP10Doc = BHV_P10_DOC;
     d.buf = BHV_P10_BUF;
     d.cap = 16384;
     var f1 = 0 - 1;
     var f2 = 0 - 1;
-    var r1 = h1.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f1);
-    var r2 = h2.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f2);
-    _bhv_p10_4(5, 1, "load spirit id 12 through each record's field, memory then patra [code found, code found]", r1,
+    var r1 = h1.o.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f1);
+    var r2 = h2.o.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f2);
+    _bhv_p10_4(5, 1, "load spirit id 11 through each record's field, memory then patra [code found, code found]", r1,
       f1, r2, f2);
     var oc: dyn BhvP10Store = h2.o;
     var t5, v5 = oc.count();
     var f3 = 0 - 1;
-    var r3 = oc.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f3);
-    _bhv_p10_4(5, 2, "a dyn copied out of the second record: count() and spirit id 12 [tag payload, code found]", t5,
+    var r3 = oc.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f3);
+    _bhv_p10_4(5, 2, "a dyn copied out of the second record: count() and spirit id 11 [tag payload, code found]", t5,
       v5, r3, f3);
     h1.o = h2.o;
     var f4 = 0 - 1;
-    var r4 = h1.o.load(1, BHV_P10_IDP[12], BHV_P10_IDN[12], d, &f4);
-    _bhv_p10_3(5, 3, "the first record's field set from the second's: spirit id 12 [record id, code found]", h1.id,
+    var r4 = h1.o.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f4);
+    _bhv_p10_3(5, 3, "the first record's field set from the second's: spirit id 11 [record id, code found]", h1.id,
       r4, f4);
+    h1.o = om;
+    var or1: dyn BhvP10Store = _bhv_p10_field(h1);
+    var or2: dyn BhvP10Store = _bhv_p10_field(h2);
+    var f5 = 0 - 1;
+    var f6 = 0 - 1;
+    var r5 = or1.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f5);
+    var r6 = or2.load(1, BHV_P10_IDP[11], BHV_P10_IDN[11], d, &f6);
+    _bhv_p10_4(5, 4, "spirit id 11 through each record's field, returned by a fn [code found, code found]", r5, f5, r6,
+      f6);
 
     # P10-06: the log exists from patra_begin to the rollback (or commit), at _bhv_p10_path(1); the store closed with a
     # second transaction open, whose log the close removes and whose descriptor it releases (as in P10-04).

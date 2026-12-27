@@ -14,11 +14,11 @@ function's docstring cites its source lines (paths below `library/`). The Unicod
 version (`core/src/unicode/unicode_data.rs:148`), from the committed extracts in scripts/oracle/ucd/ (its README).
 Python's `unicodedata` (16.0.0 on the build host) is never read.
 
-**Two models, not one** (ADR 014 Text 5). gen_ucd.py encodes the extracts as src/ucd.cyr's tables; this file reads the
-same extracts with a reader of its own, written differently and never from gen_ucd.py (only `--agree` imports it,
-after this model's tables are built): one Python set per property and one dict for the lowercase mapping, built
-straight from the data lines. `--agree` compares the two over every scalar value (below), and M1b's gen.py draws
-golden rows from this one.
+**Two models, not one** (ADR 014 Text 5). gen_ucd.py builds the extracts' tables (src/ucd.cyr held them up to 3.1.3);
+this file reads the same extracts with a reader of its own, written differently and never from gen_ucd.py (only
+`--agree` imports it, after this model's tables are built): one Python set per property and one dict for the lowercase
+mapping, built straight from the data lines. `--agree` compares the two over every scalar value (below), and M1b's
+gen.py draws golden rows from this one.
 
 **The UCD reader.** Each section extract (White_Space, Alphabetic, Cased, Case_Ignorable, Nd, Nl, No) is read line by
 line: `#` comments, blank lines, and data lines `XXXX[..YYYY] ; <Prop> # …`, nothing else. The reader requires the

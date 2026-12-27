@@ -32,7 +32,7 @@ time with a bar but the spread. What the driver does:
 - **Interleaved processes:** a warm-up process on each target (verified, not aggregated), then --runs processes on
   each, alternating this host and the pi (elf, pi, elf, pi, …), each pinned (`taskset -c`) to one CPU and preceded by
   --cool idle seconds and the quiet check. Each process runs every row --rounds times, round r starting at row
-  52·r / R rounded down, so the starts spread over the round (the probe's header).
+  46·r / R rounded down, so the starts spread over the round (the probe's header).
 - **The quiet check** (exit 3 unless --noisy; reported only under --dry-run), on each machine before each process:
   the 1-minute load average below 1.0, on the pi waited for up to 120 s after the cool-down, read every 5 s through
   the held connection (one pi process of 75 s took the pi's load from 0.09 to 0.74, and 29 s later, when the pi's
@@ -85,7 +85,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PROBE = "scripts/probes/p7_cost.cyr"
 REFPATH = ROOT / "scripts" / "probes" / "p7_cost.py"
 OUT = ROOT / "build" / "p7"
-NROWS = 52
+NROWS = 46
 SPREAD = 0.05            # the spread bar: (max − min) / min of a row's process medians
 LOAD_BAR = 1.0           # the 1-minute load average must be below this
 IDLE_BAR = 0.95          # the pinned CPU and its siblings: idle share of 2 s of /proc/stat
@@ -112,13 +112,12 @@ SHARIRA_P9 = {"P7-02.01": 72, "P7-02.02": 88, "P7-02.03": 154, "P7-02.04": 45, "
 # Each row's comparator: the row it is read against in the table's ratio column.
 AGAINST = {"P7-02.01": "P7-02.04", "P7-02.02": "P7-02.05", "P7-02.03": "P7-02.06", "P7-02.04": "P7-03.01",
            "P7-02.05": "P7-03.02", "P7-02.06": "P7-03.06", "P7-02.07": "P7-03.04", "P7-02.08": "P7-03.05",
-           "P7-03.07": "P7-02.01", "P7-03.08": "P7-02.02", "P7-03.09": "P7-02.03", "P7-04.01": "P7-02.04",
-           "P7-04.02": "P7-02.05", "P7-04.03": "P7-02.06", "P7-04.04": "P7-02.07", "P7-04.05": "P7-02.08",
-           "P7-04.06": "P7-02.01", "P7-04.07": "P7-02.02", "P7-04.08": "P7-02.03", "P7-05.01": "P7-02.06",
-           "P7-05.02": "P7-02.06", "P7-05.03": "P7-02.07", "P7-05.04": "P7-02.07", "P7-05.05": "P7-02.08",
-           "P7-05.06": "P7-02.08", "P7-05.07": "P7-02.04", "P7-05.08": "P7-02.04", "P7-05.09": "P7-02.04",
-           "P7-05.10": "P7-02.01", "P7-05.11": "P7-02.01", "P7-05.12": "P7-02.02", "P7-05.13": "P7-02.05",
-           "P7-05.14": "P7-02.05", "P7-05.15": "P7-02.03", "P7-05.16": "P7-02.03", "P7-06.06": "P7-06.05"}
+           "P7-03.07": "P7-02.01", "P7-03.08": "P7-02.02", "P7-03.09": "P7-02.03", "P7-04.01": "P7-02.02",
+           "P7-04.02": "P7-02.03", "P7-05.01": "P7-02.06", "P7-05.02": "P7-02.06", "P7-05.03": "P7-02.07",
+           "P7-05.04": "P7-02.07", "P7-05.05": "P7-02.08", "P7-05.06": "P7-02.08", "P7-05.07": "P7-02.04",
+           "P7-05.08": "P7-02.04", "P7-05.09": "P7-02.04", "P7-05.10": "P7-02.01", "P7-05.11": "P7-02.01",
+           "P7-05.12": "P7-02.02", "P7-05.13": "P7-02.05", "P7-05.14": "P7-02.05", "P7-05.15": "P7-02.03",
+           "P7-05.16": "P7-02.03", "P7-06.06": "P7-06.05"}
 
 # The Rust 2.1.0 bench that times each call site's whole function (indicative: plan §11).
 RUST_BENCH = {"P7-05.01": "mood/apply_decay", "P7-05.02": "mood/apply_decay", "P7-05.03": "rhythm/ultradian_modulate",
@@ -926,7 +925,7 @@ class FakeWorld(World):
             Path(cmd[-1]).write_bytes(b"")
             return done(0, "OK\n")
         if cmd[:2] == ["cyrius", "--version"]:
-            return done(0, "cyrius 6.7.18\n")
+            return done(0, "cyrius 6.7.24\n")
         if cmd[0] == "git":
             return done(0, "abc1234\n")
         if cmd[-1] == str(self.out / "rec" / "p7-elf"):

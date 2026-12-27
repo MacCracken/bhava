@@ -5,7 +5,9 @@
 
 ## Version
 
-**3.1.3** in `VERSION` (2026-12-13, to be tagged): the store's document size limit and the audit's research list.
+**3.2.0** in `VERSION` (2026-12-26, to be tagged): the move to cyrius 6.7.24, whose stdlib takes over the vendored
+correctly rounded primitives, float printer and Unicode tables. **3.1.3** (released 2026-12-13) is the store's
+document size limit and the audit's research list.
 **3.1.2** (tagged at `1a4f4df`, released 2026-12-13) is the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
 2026-12-13) is probe P6 on the library. **3.1.0** (M12,
 2026-12-12; tagged at `d493892`, released 2026-12-13) is the Cyrius port's f64 tier beside its f32 tier (3.0.0, M11). The Rust crate 2.1.0 (tag `2.1.0`, `de03300`) is the last Rust release, and the functional spec for the port
@@ -94,7 +96,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) audit, post-review benchmarks: the bench record re-recorded, its f64 column filled | done 2026-12-13 (07b0202) |
 | 3.1.2: the audit's release; `VERSION` 3.1.2 | done 2026-12-13 (1a4f4df, tag 3.1.2; the full gate passed, 2,096 s) |
 | P(-1) step 5, external research: the roadmap's research list | done 2026-12-13 |
-| 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13, uncommitted at this writing; the full gate passed (2,201 s) |
+| 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13 (tag 3.1.3; the full gate passed, 2,201 s) |
+| 3.2.0: cyrius 6.7.24, the vendored layers retired to its stdlib, the siblings' tags; `VERSION` 3.2.0 | done 2026-12-26, uncommitted at this writing; the full gate passed, 2,024 s |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -631,10 +634,9 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`). Its vendored stdlib libraries: bayan 1.11.1, sakshi
-  2.5.10, patra 1.16.6, ganita 1.2.15. Newer upstream releases (bayan 1.11.2, sakshi 2.6.x and 2.7.0, patra 1.17.0,
-  ganita 1.3.0, all 2026-12-07) are not used until the pin moves. The pin stays at 6.7.18: the maintainer skips 6.7.19
-  and moves after more cyrius releases land (2026-12-13).
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`), from 6.7.18 at 3.2.0 (2026-12-26). Its vendored stdlib
+  libraries: bayan 1.11.7, sakshi 2.7.1, patra 1.17.3, ganita 1.5.1. A newer upstream release is not used until the pin
+  moves ([`dependency-watch.md`](dependency-watch.md)).
 - **Reference tooling**: Python 3 (stdlib) plus MPFR 4.2.2 (`libmpfr.so.6`) through ctypes, and glibc's libm (2.44
   here) through ctypes in `libm_model.py` only, measured and never gated. No Rust. The Unicode data is UCD 18.0.0
   (Rust 1.100's), committed as extracts in `scripts/oracle/ucd/`.
@@ -643,38 +645,38 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 - **Rust spec:** 33,903 lines in `rust-old/src/`, of which 11,237 are library code; frozen and read as text, with what
   the tooling reads recorded in `scripts/oracle/spec_facts.txt` (D17).
-- **Cyrius port (3.1.2):** 89 files and 35,253 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
-  generated `_data.cyr` files, the shared math, text, time, JSON and owned-data layers, and the vendored primitives
-  and printer), and the f64 tier's 42 generated twins in `src/f64/` (20,661 lines). Surface parity carries 1,398 items
-  of 58 modules (24 not carried, ADR 009).
+- **Cyrius port (3.2.0):** 85 files and 31,123 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
+  generated `_data.cyr` files, and the shared math, text, time, JSON and owned-data layers; the vendored primitives,
+  printer and Unicode tables are gone since 3.2.0), and the f64 tier's 42 generated twins in `src/f64/` (20,678
+  lines). Surface parity carries 1,398 items of 58 modules (24 not carried, ADR 009).
 
 ## Tests
 
-At 3.1.3 (the release gate on 1a4f4df and the release's files, 2026-12-13, 2,201 s): 338,582 f32 golden rows and
-165,427 f64 rows, every one at 0 ulp on x86_64 ELF, PE and aarch64; 54 suites and their 44 f64 twins (98 corpus runs,
-every function executed: 1,986 of 1,986); the Rust test ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench
-files and 36 f64 twins, every criterion bench with a figure in both tiers' columns of
-`docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets, 49 checks.
+At 3.2.0 (the full gate, 2026-12-26): 338,607 f32 golden rows and 165,432 f64 rows, every one at 0 ulp on x86_64 ELF, PE
+and aarch64; 54 suites and their 44 f64 twins (98 corpus runs, every function executed: 1,986 of 1,986); the Rust test
+ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench files and 36 f64 twins, every criterion bench with a figure
+in both tiers' columns of `docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets,
+49 checks.
 
 ## Dependencies
 
-- **stdlib** (6.7.18, `[deps]`): its vendored bayan 1.11.1, sakshi 2.5.10 and log, and patra 1.16.6 for `[lib.store]`.
-- **optional** (D5, D8), each behind its bridge's bundle: jantu 2.1.0 (`instinct`; `[deps.jantu64]` for
-  `instinct64`), bodh 2.0.2 (`psychology`), sangha 2.0.2 (`sociology`), sharira 2.1.2 (`physiology`;
-  `[deps.sharira64]` for `physiology64`), jivanu 2.0.3 (`microbiology`), mastishk 2.0.2 (`neuroscience`) and
-  tanmatra 2.1.0 (`atomic_time`). All are vendored into `lib/` with the stdlib leaves they include and locked by commit
+- **stdlib** (6.7.24, `[deps]`): its vendored bayan 1.11.7, sakshi 2.7.1 and log, ganita 1.5.1 (the correctly rounded
+  exp, ln, pow, sin and cos of ADR 010, which bhava vendored from kimiya up to 3.1.3), float_text, unicode and sort,
+  and patra 1.17.3 for `[lib.store]`.
+- **optional** (D5, D8), each behind its bridge's bundle: jantu 2.2.0 (`instinct`; `[deps.jantu64]` for
+  `instinct64`), bodh 2.1.0 (`psychology`), sangha 2.0.3 (`sociology`), sharira 2.2.0 (`physiology`;
+  `[deps.sharira64]` for `physiology64`), jivanu 2.1.0 (`microbiology`), mastishk 2.1.0 (`neuroscience`) and
+  tanmatra 2.2.0 (`atomic_time`). All are vendored into `lib/` with the stdlib leaves they include and locked by commit
   in `cyrius.lock` (P12); a plain build takes none of them.
-- **vendored, not a dependency:** kimiya 2.0.2 (a4e70e2), whose exp, ln, pow, sin and cos `scripts/vendor_crmath.py`
-  copies into `src/crmath_data.cyr` and `src/crmath.cyr`. pramana 2.0.2 and ushma 2.0.1 reach bhava only inside the
-  sibling bundles that copy from them.
-- **test stdlib**: assert, bench, overflow.
+- **vendored, not a dependency:** nothing since 3.2.0.
+- **test stdlib**: assert, bench, overflow, thread.
 
 ## Consumers
 
-- **agnosai** 2.6.1 (Cyrius) waited on M2: its `personality` field emits `null`, and `agnosai_personality_score`
-  (its `src/orchestrator/scoring.cyr`) is still to fill, the maintainer's to schedule.
-- **secureyeoman** 0.5.5 (Rust) uses crates.io `bhava = "2.0.0"` and stays on 2.x until its own port (D19).
-- **hoosh** 2.12.3 (Cyrius) is the named sentiment consumer; its tree carries only svara's scalar bridge today.
+- **agnosai** (Cyrius) fills its `agnosai_personality_score` from bhava since its 2.7.0 (2026-12-19); its 2.9.1 pins
+  bhava 3.1.3.
+- **secureyeoman** 0.5.5 (Rust) uses crates.io `bhava = "2.1"` and stays on 2.x until its own port (D19).
+- **hoosh** 3.0.2 (Cyrius) is the named sentiment consumer; its tree carries only svara's scalar bridge today.
 - **joshua**: no local repo.
 
 ## Next
@@ -1015,10 +1017,10 @@ class F (1) in ADR 012 ("What 3.0.0 changes from 2.1.0's bits": 9 of 5,907 model
 module results differ, each by 1 ulp, no flips); SECURITY.md and the threat model for the Cyrius library; the fuzz
 harnesses name every reader (six were missing: TraitGroup, TraitLevel, Balanced11, ExponentialDecay, TimeContext on
 raw bytes, SimulationClock). The roadmap's 3.0.0 criteria hold but one: **agnosai's `agnosai_personality_score` is
-still to fill**, in agnosai's repository (`src/orchestrator/scoring.cyr:268`), the maintainer's to schedule. Also the
-maintainer's: the tag, and the zugot recipe's move to the Cyrius bundle (D19). **Still open for the maintainer:**
-ADR 009 row 39 (usize representation), ADR 015 (field-address helpers), plan §6.2's proposal (the 8 attributed tests
-and 2 attributed benches); the range-edge sweep (plan §7) is unwritten.
+still to fill**, in agnosai's repository (`src/orchestrator/scoring.cyr:268`), the maintainer's to schedule *(filled in
+agnosai 2.7.0, 2026-12-19)*. Also the maintainer's: the tag, and the zugot recipe's move to the Cyrius bundle (D19).
+**Still open for the maintainer:** ADR 009 row 39 (usize representation), ADR 015 (field-address helpers),
+plan §6.2's proposal (the 8 attributed tests and 2 attributed benches); the range-edge sweep (plan §7) is unwritten.
 
 **M12 part 1 is done (2026-12-12):** the f64 tier's twins, generated by `gen_f64.py`: 40
 module twins in `src/f64/`, 40 suites, 35 benches and 1 fuzz harness in `tests/f64/`, every one passing warning-free.
@@ -1069,7 +1071,22 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**3.1.3 is prepared (2026-12-13, uncommitted at this writing): the store's document size limit.** The maintainer's
+**3.2.0 is prepared (2026-12-26, uncommitted at this writing): cyrius 6.7.24.** The pin moves from 6.7.18, and the code
+bhava carried in the stdlib's place goes: `src/crmath.cyr`, `crmath_data.cyr`, `fmtf.cyr` and `ucd.cyr`, the vendor
+scripts, the stable sort, the exact remainder, most of the cast shims, the JSON pre-pass and its number index. What
+stays bhava's own, and why, is in the ledger (plan §10): the RFC 3339 reader and writer, the allocation hook, the id
+check before patra's. JSON reads a repeated key as 2.1.0 does (ADR 009 row 19), and 512 levels of nesting, 128 before
+(row 20). The siblings and patra are at the tags of [`dependency-watch.md`](dependency-watch.md). Every probe was run
+again and re-recorded; [`port-parity.md`](port-parity.md) §16 has what changed and what was run by hand. The scripts
+that read the toolchain's own rules follow it: `p12_names.py` (its `TOOLCHAIN` and a refused second `#else`),
+`p9_bundles.py` (static data is `.data` and `.bss`), `cr_verify.py`, `layout.py` (`offsetof`), `gen_f64.py`. The full
+gate passed on the release's tree on this host (2,024 s), and in an Ubuntu 26.04 container (wine 10.0, 2,957 s) before
+the last corrections (the regulation history closes its gap with `memmove`, since the two ranges overlap; its test reads
+all 256 entries; some wording). **For the maintainer:** the commit, with the new files under `lib/` and
+`scripts/probes/`, the tag 3.2.0 and the zugot recipe. **Left:** from the lines below, a trim for the scratch pool,
+`from_ocean`'s `round` rewrite, the length tables; P7's cost record on a quiet host.
+
+**3.1.3 is released (2026-12-13, 43e92fe): the store's document size limit.** The maintainer's
 decision (2026-12-13): the limit applies to the store and the import only, 16 MiB by default and settable per store,
 and a save past it is refused too. `BhvPatraStore` gains `max_document` (`bhv_patra_store_set_max_document`,
 `bhv_patra_store_max_document`, `BHV_PATRA_MAX_DOCUMENT_DEFAULT`); a load past it answers `BHV_ERR_STORAGE` ("a
@@ -1232,12 +1249,12 @@ order:
    duplicate check.
 2. **M1a**, the foundation (plan §7): `types`, `curves`, errors and logging on the math layer.
 
-A toolchain pin move past 6.7.18 is scheduled. P12's `TOOLCHAIN` stop and its re-arm procedure are part of it
-(port-parity.md §14.6): on the move, `p12_names.py --check` exits 2 and its self-test fails until `TOOLCHAIN` is set
-to the new pin, which comes after its reading rules are re-measured at the new tag and `scripts/p12_matrix.py`, run
-with the new release active, prints `matrix: ok` (review alone enforces those two). The move also re-records P4's
-bayan lines and, after L3's review, P5's departures (§14.11, §14.12), and `-D P5_ALL` and `p6_drift.py --check --all`
-run by hand on it.
+*(Done at 3.2.0, 2026-12-26: port-parity.md §16.)* A toolchain pin move past 6.7.18 is scheduled. P12's `TOOLCHAIN` stop
+and its re-arm procedure are part of it (port-parity.md §14.6): on the move, `p12_names.py --check` exits 2 and its
+self-test fails until `TOOLCHAIN` is set to the new pin, which comes after its reading rules are re-measured at the new
+tag and `scripts/p12_matrix.py`, run with the new release active, prints `matrix: ok` (review alone enforces those two).
+The move also re-records P4's bayan lines and, after L3's review, P5's departures (§14.11, §14.12), and `-D P5_ALL` and
+`p6_drift.py --check --all` run by hand on it.
 
 Still open from part 2b (above): `libm_model.py`'s tripwire, `gen_f64.py`'s long flat chains (cubic typing), the
 raw control byte its transform drops and its self-test gaps, and `cr_verify.py`'s per-target special section.

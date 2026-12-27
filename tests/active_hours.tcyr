@@ -6,12 +6,8 @@
 # and fail each allocation in turn.
 
 include "src/constants.cyr"
-include "src/crmath_data.cyr"
-include "src/crmath.cyr"
 include "src/crf32.cyr"
 include "src/mathx.cyr"
-include "src/fmtf.cyr"
-include "src/ucd.cyr"
 include "src/text.cyr"
 include "src/time.cyr"
 include "src/error.cyr"
@@ -127,6 +123,20 @@ fn _ah_says(n, what): i64 {
     return 0;
 }
 
+# A window from hour 9 whose end is the JSON number `end`, read: 1 when it ends at the hour `want`, 2 at another, 0 when
+# the read refuses it.
+fn _ah_end(end, want): i64 {
+    var sb = bhv_sb_on(&_ah_hdr, &_ah_buf, 1024);
+    var n = _bhv_sb_cstr(sb, "{\"start_hour\":9,\"end_hour\":");
+    n = n + _bhv_sb_cstr(sb, end);
+    n = n + _bhv_sb_cstr(sb, ",\"activation\":0.5}");
+    var q: BhvActiveWindow;
+    var t, v = bhv_active_window_from_json(&_ah_buf, n, &q);
+    if (is_ok(t) == 0) { return 0; }
+    if (q.end_hour == want) { return 1; }
+    return 2;
+}
+
 # rust src/active_hours.rs: test_window_normal_range, test_window_wraps_midnight, test_window_clamps
 # rust src/active_hours.rs: test_window_end_24_includes_hour_23, test_window_nan_activation
 # rust src/active_hours.rs: test_window_same_start_end, test_serde_window
@@ -157,6 +167,9 @@ fn windows(): i64 {
     var q: BhvActiveWindow;
     var t, v = bhv_active_window_from_json(&_ah_buf, n, &q);
     assert_eq(is_ok(t) * 10 + q.start_hour, 19, "serde: the hour back");
+    assert_eq(_ah_end("255", 255), 1, "serde: an end hour of 255, a u8's last");
+    assert_eq(_ah_end("256", 0), 0, "serde: 256 is past a u8");
+    assert_eq(_ah_end("18446744073709551615", 0), 0, "serde: and so is u64::MAX");
     return 0;
 }
 

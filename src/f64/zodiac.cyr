@@ -585,7 +585,7 @@ fn _bhv64_manifested_profile_take(p: *Bhv64ManifestedProfile, as: *Bhv64Aspect, 
     var a: *BhvArray = _bhv64_manifested_profile_aspects_at(p);
     var e = _bhv_arr_reserve(a, n);
     if (e != BHV_ERR_NONE) { return e; }
-    _bhv_copy_bytes(a.data, as, n * a.stride);
+    memcpy(a.data, as, n * a.stride);
     a.len = n;
     return BHV_ERR_NONE;
 }
@@ -593,7 +593,7 @@ fn _bhv64_manifested_profile_take(p: *Bhv64ManifestedProfile, as: *Bhv64Aspect, 
 # Rust's derived `p.clone()` into *out. BHV_ERR_NONE, or BHV_ERR_OUT_OF_MEMORY with *out untouched and nothing kept.
 fn bhv64_manifested_profile_clone(out: *Bhv64ManifestedProfile, p: *Bhv64ManifestedProfile): i64 {
     var r: Bhv64ManifestedProfile;
-    _bhv_copy_bytes(&r, p, sizeof(Bhv64ManifestedProfile));
+    memcpy(&r, p, sizeof(Bhv64ManifestedProfile));
     _bhv64_manifested_profile_blank(&r);
     var who: *BhvPersonalityProfile = _bhv64_manifested_profile_personality_at(&r);
     var ctx: *Bhv64CulturalContext = _bhv64_manifested_profile_display_context_at(&r);
@@ -608,7 +608,7 @@ fn bhv64_manifested_profile_clone(out: *Bhv64ManifestedProfile, p: *Bhv64Manifes
         bhv64_manifested_profile_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64ManifestedProfile));
+    memcpy(out, &r, sizeof(Bhv64ManifestedProfile));
     return BHV_ERR_NONE;
 }
 
@@ -685,7 +685,7 @@ fn bhv64_natal_chart_manifest(out: *Bhv64ManifestedProfile, c: *BhvNatalChart): 
         bhv64_manifested_profile_drop(&r);
         return e;
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64ManifestedProfile));
+    memcpy(out, &r, sizeof(Bhv64ManifestedProfile));
     return BHV_ERR_NONE;
 }
 
@@ -794,6 +794,6 @@ fn bhv64_manifested_profile_from_json(text, len, out: *Bhv64ManifestedProfile): 
         bhv64_manifested_profile_drop(&r);
         return Err(e);
     }
-    _bhv_copy_bytes(out, &r, sizeof(Bhv64ManifestedProfile));
+    memcpy(out, &r, sizeof(Bhv64ManifestedProfile));
     return Ok(0);
 }
