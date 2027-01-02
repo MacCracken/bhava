@@ -204,6 +204,36 @@ fn bhv64_mood_vector_blend(out: *Bhv64MoodVector, a: *Bhv64MoodVector, b: *Bhv64
     return 0;
 }
 
+# How much of a mood is left after so many half-lives, whatever a half-life is: each dimension is
+# `b + (m - b) * 2^-(half_lives + rest)`, with b the baseline's, exact and rounded once (`_bhv64_fade`, ADR 017), into
+# *out, which may be m or baseline. 2.1.0 has no such call: its `apply_decay` counts whole microseconds, and narrows
+# the share before it blends. `rest` is what the rounding of `half_lives` left out, or 0.0. So a caller who counts in
+# ticks, n of them at a rate of r in a second with a half-life of l seconds, gives n / (r l) and what that division
+# leaves, and gets the mood at that very time, in one step or in any number of calls from the same m. Nothing fades in
+# no time, a negative one or a NaN, and all does in an infinite one. Emotions with active causes are up to the caller.
+# Returns 0.
+fn bhv64_mood_vector_fade(out: *Bhv64MoodVector, m: *Bhv64MoodVector, baseline: *Bhv64MoodVector,
+  half_lives: f64, rest: f64): i64 {
+    #ifdef BHV_TRACING
+    var sp = _bhv_span_enter("fade", 4);
+    defer { _bhv_span_exit(sp); }
+    #endif
+    var s: BhvShare;
+    _bhv64_share_after(&s, half_lives, rest);
+    var pm: *f64 = m;
+    var pb: *f64 = baseline;
+    var po: *f64 = out;
+    var k = 0;
+    while (k < BHV_EMOTION_COUNT) {
+        var x: f64 = pm[k];
+        var y: f64 = pb[k];
+        var v: f64 = _bhv64_fade(x, y, &s);
+        po[k] = v;
+        k = k + 1;
+    }
+    return 0;
+}
+
 # Rust's `serde_json::to_string(&m)`: `{"joy":…,…,"frustration":…}`, each field serde_json's f64 text (`null` for a NaN
 # or an infinity, which the reader refuses). Appends to builder sb as far as it allows; returns the whole length.
 fn bhv64_mood_vector_to_json(sb, m: *Bhv64MoodVector): i64 {

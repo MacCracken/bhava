@@ -685,6 +685,7 @@ runs, x86_64 ELF, a quiet host, loop floor 2 ns.
 | `time/sub_micros` | 35 | `(now - then).num_microseconds()`, `apply_decay`'s step |
 | `owned/sort_64` | 3,797 | `_bhv_sort_stable` of 64 keys with ties and a NaN, descending (M1b part 4) |
 | `owned/push_1000` | 38,650 | 1,000 pushes of a 16-byte record into a fresh array, then the drop |
+| `mood/fade` | 682, f64 707 | `bhv_mood_vector_fade`, six feelings at a time (3.2.2, ADR 017); a busy host, where `apply_decay` took 340 and 363 |
 | `stress/tick` | 34 | `StressState::tick` on one stressed mood (M5 part 2) |
 | `regulation/regulate_at_cap` | 81 | `RegulatedMood::regulate`, a suppression, the history at its cap of 256 |
 | `patra_store/save_profile` | 10,261,000 | one profile saved over the last, brought to the disk (M9); ext4 on a SATA drive, the minimum of five runs, as the six below |

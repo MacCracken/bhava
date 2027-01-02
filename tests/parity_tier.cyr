@@ -963,6 +963,13 @@ fn _par_mood_one(fp, fl, m: *BhvMoodVector): i64 {
         bhv_mood_vector_blend(&c, m, &b, t);
         return _par_got_mood(&c);
     }
+    if (_par_in_n == 14 && _par_eq(fp, fl, "MoodVector::fade") == 1) {
+        var h: f64 = _par_in(12);
+        var r: f64 = _par_in(13);
+        var d: BhvMoodVector;
+        bhv_mood_vector_fade(&d, m, &b, h, r);
+        return _par_got_mood(&d);
+    }
     return 0;
 }
 

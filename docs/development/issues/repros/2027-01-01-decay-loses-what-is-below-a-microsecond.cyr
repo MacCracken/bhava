@@ -1,0 +1,50 @@
+# Repro for 2027-01-01-decay-loses-what-is-below-a-microsecond.md (joshua's port, probe P6).
+#
+# A joy of 0.8 with a half-life of 300 s, decayed in each tick of a game at 60 Hz for 300 s. Exactly 0.4 is left.
+#
+# From the bhava root, against the release's bundle:
+#
+#   cyrius build docs/development/issues/repros/2027-01-01-decay-loses-what-is-below-a-microsecond.cyr build/decay
+#   ./build/decay; echo "exit=$?"
+#
+# Exit 1 while the two ways to tell the time differ by more than 1e-9; exit 0 once they don't.
+include "dist/bhava-f64.cyr"
+
+# The joy that is left after 18,000 ticks, whose times are cut to `unit` nanoseconds.
+fn left(unit): f64 {
+    var s: Bhv64EmotionalState;
+    var now: BhvTime;
+    bhv64_emotional_state_new(&s);
+    s.last_updated.secs = 0;
+    s.last_updated.nanos = 0;
+    var at = &s + offsetof(Bhv64EmotionalState, mood);
+    bhv64_mood_vector_set(at, BHV_EMOTION_JOY, 0.8);
+    for (var tick = 1; tick <= 18000; tick += 1) {
+        bhv_time_new(&now, tick / 60, (tick % 60) * 1000000000 / 60 / unit * unit);
+        bhv64_emotional_state_apply_decay(&s, &now);
+    }
+    var joy: f64 = bhv64_mood_vector_get(at, BHV_EMOTION_JOY);
+    bhv64_emotional_state_drop(&s);
+    return joy;
+}
+
+# Prints a number.
+fn told(what: cstring, x: f64): i64 {
+    var b: u8[32];
+    sys_write(1, what, strlen(what));
+    sys_write(1, &b, fmt_float_serde_buf(x, &b));
+    return println("");
+}
+
+# Runs both ways.
+fn main(): i64 {
+    alloc_init();
+    var a: f64 = left(1000);
+    var b: f64 = left(1);
+    told("times in whole microseconds: ", a);
+    told("times in nanoseconds:        ", b);
+    return b - a > 0.000000001;
+}
+
+var r = main();
+sys_exit_group(r);

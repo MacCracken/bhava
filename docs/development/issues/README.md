@@ -97,3 +97,10 @@ files are in its `docs/development/issues/archived/` at the tag 6.7.24, each wit
 | resolved-upstream | patra-L18 wal-path | patra | patra_open keeps each open's WAL path on the bump heap. — Verified: CHANGELOG [1.17.0] line ~156 ('kept its WAL path on the bump heap', test_open_close_keeps_nothing). |
 | resolved-upstream | patra-L9 overlength-str-literal | patra | Refuse an over-length STR query literal. — bhava keeps its 255-byte id check (ADR 013 Decision 4). |
 | resolved-upstream | sakshi-L6 span-level-check | sakshi | A level check in span_enter. — Verified: CHANGELOG [2.6.0] line 696 adds sakshi_span_enter_at and _exit_at, at src/span.cyr:178. |
+
+## Reported to bhava
+
+| Filed | By | Issue |
+|---|---|---|
+| 2027-01-01 | joshua 1.0.0 port (its K11) | [`2027-01-01-decay-loses-what-is-below-a-microsecond.md`](2027-01-01-decay-loses-what-is-below-a-microsecond.md): resolved in 3.2.2 by `bhv_mood_vector_fade` (ADR 017) |
+| 2027-01-01 | joshua 1.0.0 port (its K20) | [`2027-01-01-a-relationship-is-looked-up-from-the-front.md`](2027-01-01-a-relationship-is-looked-up-from-the-front.md): open, a request. 1 µs among a hundred relationships |

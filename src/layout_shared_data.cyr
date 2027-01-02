@@ -8,6 +8,15 @@
 # arithmetic is in bytes; the numbers are the compiler's (`offsetof`, `sizeof`). These
 # structs hold no binary32, so one layout serves both tiers; tests/layout.tcyr checks every one (ADR 015).
 
+# BhvShare: 48 bytes.
+
+# The address of record i of a strided BhvShare array at base.
+#must_use
+#pure
+fn _bhv_share_at(base, i): *BhvShare {
+    return base + i * sizeof(BhvShare);
+}
+
 # BhvTime: 16 bytes.
 
 # The address of record i of a strided BhvTime array at base.

@@ -119,6 +119,20 @@ bhv_emotional_state_apply_decay(&state, &sim_now);
 bhv_mood_trigger_drop(&praised);
 ```
 
+A game that counts in ticks can ask for the mood at a tick without any clock. `bhv_mood_vector_fade` takes how many
+half-lives have gone by, and what the rounding of that left out, and gives the exact mood, rounded once (ADR 017). Keep
+the mood as of its last change and ask from there each time, and it is the same at any tick rate. Here 90 ticks at 60 Hz
+with a half-life of 300 s, which are 90 / 18,000:
+
+```cyrius
+var h: f64 = 90.0 / 18000.0;
+var rest: f64 = -f64_fma(h, 18000.0, -90.0) / 18000.0;
+var calm: BhvMoodVector;
+bhv_mood_vector_neutral(&calm);
+var then: BhvMoodVector;
+bhv_mood_vector_fade(&then, _bhv_emotional_state_mood_at(&state), &calm, h, rest);
+```
+
 `bhv_time_new` takes seconds and nanoseconds since 1970, UTC. The `atomic_time` bundle reads tanmatra's simulation
 clock for you (`bhv_simulation_seconds`, `bhv_delta_hours`, …).
 

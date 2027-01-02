@@ -310,6 +310,68 @@ MIX_HARD = {
 }
 
 
+# 2^-(1/2), 2^-(1/4), 2^-(1/8) ... in units of 2^-_FADE_BITS, each the integer root of the one before, and rounded down.
+_FADE_BITS = 1700
+_FADE_ROOTS = []
+
+
+def fade_share(x):
+    """2^-x for an exact rational x >= 0 whose denominator is a power of 2: (low, high), two rationals around it or twice
+    the same. Its bits after the point pick from the roots of a half: no series and no logarithm, which the port uses."""
+    k = math.floor(x)
+    f = x - k
+    if f == 0:
+        return (Fraction(1, 1 << k),) * 2
+    n = f.denominator.bit_length() - 1
+    if n > _FADE_BITS - 400:
+        raise SystemExit("gen: fade_share has too few bits")
+    while len(_FADE_ROOTS) < n:
+        last = _FADE_ROOTS[-1] if _FADE_ROOTS else 1 << (_FADE_BITS - 1)
+        _FADE_ROOTS.append(math.isqrt(last << _FADE_BITS))
+    p = 1 << _FADE_BITS
+    for j in range(n):
+        if f.numerator >> (n - 1 - j) & 1:
+            p = p * _FADE_ROOTS[j] >> _FADE_BITS
+    return Fraction(p, 1 << (_FADE_BITS + k)), Fraction(p + 4 * n, 1 << (_FADE_BITS + k))
+
+
+def rfade(t, m, b, h, r):
+    """ADR 017: `b + (m - b) * 2^-(h + r)`, exact and rounded once. m for no time, a negative one or a NaN, and b after
+    an infinite one. Equal or non-finite ends keep what the operations give."""
+    if h != h or r != r or not h + r > 0.0:
+        return m
+    if h + r == INF:
+        return b
+    long = h + r > 2300.0
+    if m == b or not (math.isfinite(m) and math.isfinite(b)):
+        return b if long else t.rnd(b + t.rnd(t.rnd(m - b) * 0.75))
+    if long:
+        return b if b != 0.0 else math.copysign(0.0, m)
+    low, high = fade_share(Fraction(h) + Fraction(r))
+    ends = [Fraction(b) + (Fraction(m) - Fraction(b)) * p for p in (low, high)]
+    if ends[0] == ends[1] == 0:
+        return 0.0
+    vals = {(v, math.copysign(1.0, v)) for v in
+            (rround1(t, q) if rround1(t, q) != 0 else math.copysign(0.0, q) for q in ends)}
+    if len(vals) != 1:
+        raise SystemExit("gen: rfade cannot tell")
+    return vals.pop()[0]
+
+
+# The fade rows' times, as (half_lives, rest): none and negative ones, whole half-lives with and without the smallest
+# rest there is, ticks of games with what their division leaves out, and where only a last bit is left or none.
+def fade_times(own):
+    out = [(0.0, 0.0), (-0.0, 0.0), (-1.0, 0.0), (1.0, -1.0), (math.nan, 0.0), (INF, 0.0), (-INF, 0.0), (1.0, math.nan)]
+    out += [(float(k), r) for k in (1, 2, 3, 10, 60) for r in (0.0, 5e-324, -5e-324, 2.0 ** -60, -2.0 ** -54)]
+    out += [(k, 0.0) for k in (0.5, 0.25, 2.0 ** -40, 2.0 ** -1000, 5e-324, 149.5, 1022.5, 1074.0, 1075.0, 1076.0, 2299.5,
+                               2300.0, 2300.5)]
+    for n, rate, half in ((1, 60, 300), (7, 60, 300), (18001, 60, 300), (1, 144, 1), (5, 30, 3600), (100, 3, 7)):
+        q = Fraction(n, rate * half)
+        h = float(q)
+        out.append((h, float(q - Fraction(h))))
+    return out + [(own.uniform(0.0, 4.0), 0.0) for _ in range(20)] + [(own.log_uniform(-12, 3), 0.0) for _ in range(10)]
+
+
 def rcosine_share(t, dot, ma, mb):
     """ADR 016: (1 + dot / √(ma·mb)) / 2, exact and rounded once. The root is enclosed between two rationals 2^-300
     apart (an integer square root), and both ends must round alike; a rational root is exact."""
@@ -1089,6 +1151,19 @@ def math_rows():
         three += [(wide(), wide(), part()) for _ in range(600)]
         for a, b, u in three:
             m.row(fn("mix"), "A", [T(a), T(b), T(u)], [T(rmix(t, a, b, u))])
+
+        # fade (A, ADR 017): what is left of a mood after so many half-lives, exact and rounded once: the specials,
+        # mood draws, ends that are opposite or nearly cancel, and values about the whole range.
+        times = fade_times(own)
+        for k, (h, r) in enumerate(times):
+            near = R(own.uniform(-1.0, 1.0))
+            share = float(fade_share(Fraction(h))[0]) if 0.0 < h < 50.0 else 0.5
+            ends = [(R(own.uniform(-1.0, 1.0)), 0.0), (R(own.uniform(-1.0, 1.0)), R(own.uniform(-1.0, 1.0))),
+                    (0.5, -0.5), (1.0, -1.0), (near, R(near * share / (share - 1.0)) if share != 1.0 else near),
+                    (wide(), wide()), (wide(), 0.0)]
+            ends += [(sp[(k + j) % len(sp)], sp[(k + 3 * j) % len(sp)]) for j in range(4)]
+            for a, b in ends:
+                m.row(fn("fade"), "A", [T(a), T(b), g.f(h), g.f(r)], [T(rfade(t, a, b, h, r))])
 
         # total_cmp (A): its key order (P1-16's patterns) and the comparison (mood/memory.rs:92 and :173).
         keyed = [t.from_bits(b) for b in ((0xFFC00000, 0xFF800000, 0xBF800000, 0x80000001, 0x7F800001, 0x7FC00001)
@@ -2825,12 +2900,16 @@ def mood_rows():
             m.row("MoodVector::nudge", "A", vt(v) + [g.i(e), TIER.tok(x)], vt(mood_nudge(v, e, x)))
     fs = list(TIER.specials()) + [R(x) for x in (0.3, 0.5, 0.25, 0.75, 0.999, 1e-7, 1.5, -0.5)]
     fs += [R(rng.uniform(0.0, 1.0)) for _ in range(10)]
+    fade = fade_times(Rng(SEED + 9100))
     for k, v in enumerate(vs):
         w = vs[(k * 7 + 3) % len(vs)]
         m.row("MoodVector::dot", "A", vt(v) + vt(w), [TIER.tok(mood_dot(v, w))])
         for f in fs[k % 4::4]:
             m.row("MoodVector::decay", "A", vt(v) + [TIER.tok(f)], vt(mood_decay(v, f)))
             m.row("MoodVector::blend", "A", vt(v) + vt(w) + [TIER.tok(f)], vt(mood_blend(v, w, f)))
+        h, r = fade[k % len(fade)]
+        m.row("MoodVector::fade", "A", vt(v) + vt(w) + [T64.tok(h), T64.tok(r)],
+              vt([rfade(TIER, x, y, h, r) for x, y in zip(v, w)]), "ADR 017, not in 2.1.0")
     for d in mood_docs(rng):
         try:
             out = vt([mood_sanitize(TIER.from_bits(b)) for b in json_struct_f64(d, MOOD_FIELDS, TIER.width)])

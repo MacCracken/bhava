@@ -1,5 +1,25 @@
 # Changelog
 
+## [3.2.2] — 2027-01-01
+
+A mood can be asked for at a time, exactly. joshua's port asked for it. One public name is new in each tier; none was
+removed or changed, no value moved, and no pin.
+
+### Added
+- **mood: `bhv_mood_vector_fade(out, m, baseline, half_lives, rest)`**, and `bhv64_mood_vector_fade`
+  ([ADR 017](docs/adr/017-a-mood-at-a-time.md)) — what is left of a mood after so many half-lives: `b + (m - b) *
+  2^-(half_lives + rest)`, the exact value, rounded once. `rest` is what the rounding of `half_lives` left out. It is for
+  who counts in ticks: `apply_decay` cuts the time between two calls to whole microseconds, and a tick at 60 Hz is none.
+  Asked for from a mood that is kept, it doesn't drift at any rate. `apply_decay` is as it was.
+
+### Tests
+- The corpus has 2,336 rows more (511,194), `f32::fade`, `f64::fade` and `MoodVector::fade`, each at 0 ulp on three
+  targets. The model finds them by integer roots, where the library takes a series. Outside the corpus 32,000 values were
+  held against the exact ones in both tiers.
+
+### Performance
+- `mood/fade` takes 0.68 µs (f32) and 0.71 µs (f64) for the six feelings, on a busy host.
+
 ## [3.2.1] — 2027-01-01
 
 A blended mood and the compatibility of two personalities are exact, rounded once. salai's port asked for it. No public

@@ -115,6 +115,12 @@ mood = mood.blend(baseline, factor)
 
 Emotions with active causes skip decay.
 
+What is left at a time, exact and rounded once (`bhv_mood_vector_fade`, ADR 017):
+
+```
+mood_then = baseline + (mood - baseline) × 2^(-half_lives)
+```
+
 ### Second-Order Damping
 
 Discrete-time step of a damped harmonic oscillator:

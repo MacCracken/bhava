@@ -92,8 +92,9 @@ var _mb_t: f64 = 0.5;
 var _mb_f: f64 = 0.3;
 var _mb_d: f64 = 0.01;
 var _mb_emotion = 3;
+var _mb_h: f64 = 0.00390625;
 
-# Times n calls of the vector method `which` (0 … 4 below) and reports it as `name`. a and b are the inputs; decay
+# Times n calls of the vector method `which` (0 … 5 below) and reports it as `name`. a and b are the inputs; decay
 # restores a's two set dimensions before each call, as criterion's iter_batched rebuilds its input outside the timing.
 fn bench_vector(name, which, a: *Bhv64MoodVector, b: *Bhv64MoodVector, n: i64): i64 {
     var c: Bhv64MoodVector;
@@ -114,6 +115,8 @@ fn bench_vector(name, which, a: *Bhv64MoodVector, b: *Bhv64MoodVector, n: i64): 
             bhv64_mood_vector_decay(a, _mb_f);
         } elif (which == 3) {
             _mb_sink = bhv64_mood_vector_dominant_emotion(a);
+        } elif (which == 5) {
+            bhv64_mood_vector_fade(&c, a, b, _mb_h, 0.0);
         } else {
             bhv64_mood_vector_nudge(a, _mb_emotion, _mb_d);
         }
@@ -498,6 +501,7 @@ fn main(): i64 {
     bhv64_mood_vector_neutral(&one);
     bhv64_mood_vector_set(&one, BHV_EMOTION_JOY, 1.0);
     bench_vector("mood/blend", 1, &z, &one, n);
+    bench_vector("mood/fade (Cyrius-only, ADR 017)", 5, &m, &one, n / 10);
     var d: Bhv64MoodVector;
     bhv64_mood_vector_neutral(&d);
     bhv64_mood_vector_set(&d, BHV_EMOTION_JOY, 0.8);

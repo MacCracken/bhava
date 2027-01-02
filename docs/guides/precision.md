@@ -68,6 +68,7 @@ every frame is the model's, bit for bit, so the figures below are the library's.
   error reaches 2⁻²⁵ / factor: 3% at 1 µs and a one-second half-life. A mood with a one-day half-life polled every
   second drifts by up to 2.3e-4.
 - **Decay stops short of the baseline** by ulp / (2 · factor): 0.25 at a one-day half-life and 60 Hz.
+  `bhv_mood_vector_fade` (3.2.2, ADR 017) has neither: from a mood that is kept, it gives the exact one at any time.
 - **Belief conviction** stops at 1 − 2⁻²² after 143 reinforcements (the f64 tier at 1 − 2⁻⁵¹ after 333).
 - **Preference learning**: a million outcomes leave a valence 5.6e-4 off, each update's rounding a growing share of
   its shrinking step.

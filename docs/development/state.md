@@ -5,8 +5,9 @@
 
 ## Version
 
-**3.2.1** in `VERSION` (2027-01-01, to be tagged): a blended mood and the compatibility are rounded once
-([ADR 016](../adr/016-two-results-rounded-once.md)), for salai. **3.2.0** (2026-12-26): the move to cyrius 6.7.24, whose stdlib takes over the vendored
+**3.2.2** in `VERSION` (2027-01-01, to be tagged): a mood at a time, exactly
+([ADR 017](../adr/017-a-mood-at-a-time.md)), for joshua. **3.2.1** (2027-01-01): a blended mood and the compatibility are
+rounded once ([ADR 016](../adr/016-two-results-rounded-once.md)), for salai. **3.2.0** (2026-12-26): the move to cyrius 6.7.24, whose stdlib takes over the vendored
 correctly rounded primitives, float printer and Unicode tables. **3.1.3** (released 2026-12-13) is the store's
 document size limit and the audit's research list.
 **3.1.2** (tagged at `1a4f4df`, released 2026-12-13) is the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
@@ -100,6 +101,7 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13 (tag 3.1.3; the full gate passed, 2,201 s) |
 | 3.2.0: cyrius 6.7.24, the vendored layers retired to its stdlib, the siblings' tags; `VERSION` 3.2.0 | done 2026-12-26, uncommitted at this writing; the full gate passed, 2,024 s |
 | 3.2.1: a blended mood and the compatibility rounded once (ADR 016); `VERSION` 3.2.1 | done 2027-01-01, uncommitted at this writing; the full gate ran in 3,326 s and passed but for the stale test ledger, regenerated since |
+| 3.2.2: a mood at a time, exactly (ADR 017); `VERSION` 3.2.2 | done 2027-01-01, uncommitted at this writing; the full gate passed, 2,556 s |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -647,15 +649,15 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 - **Rust spec:** 33,903 lines in `rust-old/src/`, of which 11,237 are library code; frozen and read as text, with what
   the tooling reads recorded in `scripts/oracle/spec_facts.txt` (D17).
-- **Cyrius port (3.2.0):** 85 files and 31,123 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
+- **Cyrius port (3.2.2):** 85 files and 31,782 lines in `src/` (the f32 tier's modules, their `_shared.cyr` and
   generated `_data.cyr` files, and the shared math, text, time, JSON and owned-data layers; the vendored primitives,
-  printer and Unicode tables are gone since 3.2.0), and the f64 tier's 42 generated twins in `src/f64/` (20,678
+  printer and Unicode tables are gone since 3.2.0), and the f64 tier's 42 generated twins in `src/f64/` (20,705
   lines). Surface parity carries 1,398 items of 58 modules (24 not carried, ADR 009).
 
 ## Tests
 
-At 3.2.1 (2027-01-01): 343,426 f32 golden rows and 165,432 f64 rows, every one at 0 ulp on x86_64 ELF, PE
-and aarch64; 54 suites and their 44 f64 twins (98 corpus runs, every function executed: 1,986 of 1,986); the Rust test
+At 3.2.2 (2027-01-01): 345,496 f32 golden rows and 165,698 f64 rows, every one at 0 ulp on x86_64 ELF, PE
+and aarch64; 54 suites and their 44 f64 twins (98 corpus runs, every function executed: 1,988 of 1,988); the Rust test
 ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench files and 36 f64 twins, every criterion bench with a figure
 in both tiers' columns of `docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets,
 49 checks.
@@ -1072,6 +1074,13 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 2026-12-12: ship, follow up). **For the maintainer:** the tag; the f64 store and full bundles (ADR 012 Decision 8, as
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
+
+**3.2.2 is prepared (2027-01-01, uncommitted at this writing): a mood at a time.** joshua's port needs a mood to within one
+unit in the last place at any tick, which `apply_decay` can't give: it counts whole microseconds.
+`bhv_mood_vector_fade` is new in both tiers (ADR 017), with `_bhv64_share_after`, `_bhv64_fade` and `_bhv_fade` in
+`src/mathx.cyr`. The model takes integer roots where the library takes a series; the corpus has 2,336 rows more. joshua's
+filing of it, in `docs/development/issues/`, is resolved by this and goes with the commit. **For the maintainer:** the
+commit, the tag 3.2.2 and the zugot recipe.
 
 **3.2.1 is prepared (2027-01-01, uncommitted at this writing): two results rounded once.** salai's port found that a blend
 all the way is not the other mood and that opposites are not 0.0. Both functions are their formula's exact value now, in

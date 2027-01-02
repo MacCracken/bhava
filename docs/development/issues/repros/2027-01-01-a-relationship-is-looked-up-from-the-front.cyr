@@ -1,0 +1,39 @@
+# How long it takes to find one of n relationships of the same source. From the bhava root:
+#   cyrius build docs/development/issues/repros/2027-01-01-a-relationship-is-looked-up-from-the-front.cyr build/look
+#   ./build/look
+
+include "dist/bhava-f64.cyr"
+
+# A name such as villager-7 into b. Returns its length.
+fn name(b, i): i64 {
+    memcpy(b, "villager-", 9);
+    return 9 + fmt_int_buf(i, b + 9);
+}
+
+fn main(): i64 {
+    alloc_init();
+    fl_init();
+    var g: Bhv64RelationshipGraph;
+    bhv64_relationship_graph_new(&g);
+    var b: u8[32];
+    for (var n = 1; n <= 300; n += 1) {
+        bhv64_relationship_graph_record_interaction(&g, "Anna", 4, &b, name(&b, n - 1), 0.5, 0.0);
+        if (n != 1 && n != 10 && n != 30 && n != 100 && n != 300) { continue; }
+        var found = 0;
+        var from = clock_now_ns();
+        for (var k = 0; k < 20000; k += 1) {
+            found = found + (bhv64_relationship_graph_get(&g, "Anna", 4, &b, name(&b, k * 37 % n)) != 0);
+        }
+        var took = clock_now_ns() - from;
+        if (found != 20000) { return 1; }
+        fmt_int(n);
+        print(" relationships: ", 16);
+        fmt_int(took / 20000);
+        println(" ns to find one");
+    }
+    bhv64_relationship_graph_drop(&g);
+    return 0;
+}
+
+var r = main();
+sys_exit_group(r);
