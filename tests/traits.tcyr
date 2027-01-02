@@ -808,6 +808,41 @@ fn profile_compatibility(): i64 {
     return 0;
 }
 
+# Cyrius: opposites are 0.0 and the same pattern 1.0, exactly (ADR 016), whatever the profile's length is; 2.1.0 has
+# 1e-16 or 1e-7 for some of them, with which a pair is not "opposite" to a test for 0.0.
+fn profile_compatibility_ends(): i64 {
+    test_group("traits: compatibility of opposites is 0.0 and of one pattern 1.0 (ADR 016)");
+    var a: BhvPersonalityProfile;
+    var b: BhvPersonalityProfile;
+    _tr_new(&a, "a");
+    _tr_new(&b, "b");
+    var opposite = 0;
+    var same = 0;
+    var n = 0;
+    while (n < 200) {
+        var k = 0;
+        var s = 7 * n + 1;
+        while (k < 15) {
+            s = (s * 1103515245 + 12345) % 2147483648;
+            var level = (s >> 16) % 5;
+            if (k == n % 15) { level = BHV_TRAIT_LEVEL_HIGH; }
+            bhv_personality_profile_set_trait(&a, k, level);
+            bhv_personality_profile_set_trait(&b, k, 4 - level);
+            k = k + 1;
+        }
+        var c0: f32 = bhv_personality_profile_compatibility(&a, &b);
+        var c1: f32 = bhv_personality_profile_compatibility(&a, &a);
+        if (_tr_is(c0, f32_from(0.0)) == 1) { opposite = opposite + 1; }
+        if (_tr_is(c1, f32_from(1.0)) == 1) { same = same + 1; }
+        n = n + 1;
+    }
+    assert_eq(opposite, 200, "200 profiles and their opposites: 0.0");
+    assert_eq(same, 200, "200 profiles and themselves: 1.0");
+    bhv_personality_profile_drop(&a);
+    bhv_personality_profile_drop(&b);
+    return 0;
+}
+
 # rust src/traits/mod.rs: test_cosine_same_direction_different_magnitude, test_cosine_orthogonal_traits
 fn profile_cosine(): i64 {
     test_group("traits: test_cosine_same_direction_different_magnitude, test_cosine_orthogonal_traits");
@@ -1523,6 +1558,7 @@ fn main(): i64 {
     profile_set_group();
     profile_group_average();
     profile_compatibility();
+    profile_compatibility_ends();
     profile_cosine();
     profile_group_compatibility();
     profile_blend();

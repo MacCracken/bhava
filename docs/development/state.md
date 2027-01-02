@@ -5,7 +5,8 @@
 
 ## Version
 
-**3.2.0** in `VERSION` (2026-12-26, to be tagged): the move to cyrius 6.7.24, whose stdlib takes over the vendored
+**3.2.1** in `VERSION` (2027-01-01, to be tagged): a blended mood and the compatibility are rounded once
+([ADR 016](../adr/016-two-results-rounded-once.md)), for salai. **3.2.0** (2026-12-26): the move to cyrius 6.7.24, whose stdlib takes over the vendored
 correctly rounded primitives, float printer and Unicode tables. **3.1.3** (released 2026-12-13) is the store's
 document size limit and the audit's research list.
 **3.1.2** (tagged at `1a4f4df`, released 2026-12-13) is the P(-1) audit. **3.1.1** (tagged at `b153ee2`, released
@@ -98,6 +99,7 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | P(-1) step 5, external research: the roadmap's research list | done 2026-12-13 |
 | 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13 (tag 3.1.3; the full gate passed, 2,201 s) |
 | 3.2.0: cyrius 6.7.24, the vendored layers retired to its stdlib, the siblings' tags; `VERSION` 3.2.0 | done 2026-12-26, uncommitted at this writing; the full gate passed, 2,024 s |
+| 3.2.1: a blended mood and the compatibility rounded once (ADR 016); `VERSION` 3.2.1 | done 2027-01-01, uncommitted at this writing; the full gate ran in 3,326 s and passed but for the stale test ledger, regenerated since |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -652,7 +654,7 @@ every measurement: [`port-parity.md`](port-parity.md) §2, §5, §14.6, §14.7):
 
 ## Tests
 
-At 3.2.0 (the full gate, 2026-12-26): 338,607 f32 golden rows and 165,432 f64 rows, every one at 0 ulp on x86_64 ELF, PE
+At 3.2.1 (2027-01-01): 343,426 f32 golden rows and 165,432 f64 rows, every one at 0 ulp on x86_64 ELF, PE
 and aarch64; 54 suites and their 44 f64 twins (98 corpus runs, every function executed: 1,986 of 1,986); the Rust test
 ledger at 1,479 of 1,487 ported and 8 attributed; 43 bench files and 36 f64 twins, every criterion bench with a figure
 in both tiers' columns of `docs/benchmarks-rust-v-cyrius.md` (re-recorded after the audit); 13 probes on three targets,
@@ -1070,6 +1072,15 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 2026-12-12: ship, follow up). **For the maintainer:** the tag; the f64 store and full bundles (ADR 012 Decision 8, as
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
+
+**3.2.1 is prepared (2027-01-01, uncommitted at this writing): two results rounded once.** salai's port found that a blend
+all the way is not the other mood and that opposites are not 0.0. Both functions are their formula's exact value now, in
+both tiers (ADR 016; ADR 009 row 43): `_bhv_mix` and `_bhv_cosine_share` in `src/mathx.cyr`, with the f64 twins
+beside them. The model computes the exact values another way, the `math` module has 4,819 rows more, and P6's model and
+record follow (`--record --all`, 1,135 s). The full gate ran on this host, a busy one, in 3,326 s: 186 of its 187
+steps passed, on three targets where they have them. The other was the Rust-test ledger, whose line numbers the new
+tests had moved; it is regenerated and its check passes. **For the maintainer:** the commit, without the three entries
+under `docs/development/issues/` that joshua's port filed beside it, the tag 3.2.1 and the zugot recipe.
 
 **3.2.0 is prepared (2026-12-26, uncommitted at this writing): cyrius 6.7.24.** The pin moves from 6.7.18, and the code
 bhava carried in the stdlib's place goes: `src/crmath.cyr`, `crmath_data.cyr`, `fmtf.cyr` and `ucd.cyr`, the vendor

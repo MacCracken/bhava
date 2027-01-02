@@ -41,5 +41,6 @@ would reasonably ask *"why did we do it this way?"*
 | [013](013-storage-on-patra.md) | Storage: `trait BhvStore` and `BhvPatraStore` on patra | Accepted |
 | [014](014-time-and-text.md) | Time and text: `BhvTime`, RFC 3339, generated Unicode tables | Accepted |
 | [015](015-generated-field-address-helpers.md) | Generated field-address helpers, symbolic in the f32 tier | Proposed (M3 part 2) |
+| [016](016-two-results-rounded-once.md) | A blended mood and the compatibility are rounded once | Accepted |
 
 008–014 were written at M0 (plan §5 step 2) and reconciled with each other and the plan on 2026-12-07.

@@ -493,7 +493,7 @@ exact runs on each tier's inputs / B32 ≠ B64).*
 | Preference | decay at 0.01 and 0.05 | | | | removal tick 390, 77 in all four | |
 | | learning, outcomes in [−0.2, 1] | 2.6e-7 at 10⁴, 2.0e-5 at 10⁵, 5.6e-4 at 10⁶ | ≤ 8.7e-15 | | — | each update's rounding is a growing share of its shrinking step α·(o − v), α = 1/(1 + n) |
 | Belief | `reinforce`, then `challenge` | stops at 1 − 2⁻²² after 143 | stops at 1 − 2⁻⁵¹ after 333 | | floor after 19 in all four | exact never stops |
-| `signal_tick` (P6-12) | a week, Δt 1–119 s, 2,493 bursts | 1.1e-6 | 1.6e-15 | 1.1e-6 | 0 in all four labels | |
+| `signal_tick` (P6-12) | a week, Δt 1–119 s, 2,493 bursts | 1.1e-6 | 1.4e-15 (1.6e-15 before 3.2.1, ADR 016) | 1.1e-6 | 0 in all four labels | |
 
 **What the f32 tier does with this: nothing.** 3.0 keeps 2.1.0's arithmetic (Decision 1, D15), the lost and stalled
 decay included. The maintainer decided (2026-12-09) that 3.0 documents it and that "decay at sub-ulp factors" joins the

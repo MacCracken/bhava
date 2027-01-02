@@ -199,6 +199,10 @@ the timing. The rest of the gap is Cyrius's call cost on short bodies, which cri
 277); `derive_baseline` reads two binary32 tables 15 times and the compound effects' 11 levels; `adaptive_baseline_adapt`
 copies a new baseline in each call (criterion builds it outside the timing), then two blends.*
 
+*3.2.1 (2027-01-01, ADR 016) is not in the table, which a quiet host recorded. On a busy one, in turn with 3.2.0, the
+least of three runs: `blend` 63 → 135 (f32) and 59 → 234 (f64), `apply_decay` 460 → 570 and 459 → 634,
+`personality/compatibility` 172 → 233 and 195 → 234, `personality/group_compatibility` 140 → 196 and 165 → 188.*
+
 *M3 part 5 (2026-12-10), `tests/mood.bcyr`, the minimum of three runs, x86_64 ELF (another project's suites ran on the
 host meanwhile): `contagion` is six `set` calls on the clamped strength; `damped_step` restores the response each call
 where criterion rebuilds it outside the timing; `memory_recall` finds "tag_25" among 50 memories by length and raw

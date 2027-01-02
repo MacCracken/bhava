@@ -13,6 +13,8 @@ cos(A, B) = (A · B) / (|A| × |B|)
 mapped to 0–1: similarity = (cos + 1) / 2
 ```
 
+Rounded once, so that opposites are exactly 0 (ADR 016).
+
 Where A and B are 15-dimensional vectors of normalized trait values (-1.0 to 1.0).
 
 - 1.0 = identical behavioral pattern

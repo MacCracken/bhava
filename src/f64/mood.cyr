@@ -179,9 +179,9 @@ fn bhv64_mood_vector_decay(m: *Bhv64MoodVector, factor: f64): i64 {
     return 0;
 }
 
-# Rust's `a.blend(&b, t)` (mood/types.rs:231): each dimension `a + (b - a) * t`, with t clamped to [0.0, 1.0] and a
-# NaN t 0.0 (a's values), into *out, which may be a or b: dimension k of the result reads only dimension k of each, so
-# each is read before it is written. Returns 0.
+# Rust's `a.blend(&b, t)` (mood/types.rs:231): each dimension `a + (b - a) * t`, exact and rounded once
+# (`_bhv64_mix`, ADR 016), with t clamped to [0.0, 1.0] and a NaN t 0.0 (a's values), into *out, which may be a or b:
+# dimension k of the result reads only dimension k of each, so each is read before it is written. Returns 0.
 fn bhv64_mood_vector_blend(out: *Bhv64MoodVector, a: *Bhv64MoodVector, b: *Bhv64MoodVector, t: f64): i64 {
     #ifdef BHV_TRACING
     var sp = _bhv_span_enter("blend", 5);
@@ -197,7 +197,7 @@ fn bhv64_mood_vector_blend(out: *Bhv64MoodVector, a: *Bhv64MoodVector, b: *Bhv64
     while (k < BHV_EMOTION_COUNT) {
         var x: f64 = pa[k];
         var y: f64 = pb[k];
-        var v: f64 = x + (y - x) * tt;
+        var v: f64 = _bhv64_mix(x, y, tt);
         po[k] = v;
         k = k + 1;
     }

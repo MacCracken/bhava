@@ -1,5 +1,26 @@
 # Changelog
 
+## [3.2.1] — 2027-01-01
+
+A blended mood and the compatibility of two personalities are exact, rounded once. salai's port asked for it. No public
+name was added, removed or changed, and no pin moved. Values of these move in their last digits, in both tiers; whoever
+holds their bits in a test has to renew them.
+
+### Changed
+- **mood: `blend` is the exact `a + (b - a) * t`, rounded once** ([ADR 016](docs/adr/016-two-results-rounded-once.md), ADR
+  009 row 43) — it rounded three times. Blending all the way is the other mood bit for bit now, and a share `t` toward `b`
+  is a share `1 - t` toward `a`. What stands on a blend moves with it: `apply_decay`, each function that decays first, and
+  the adaptive baseline.
+- **traits: `compatibility` and `group_compatibility` are rounded once** (the same) — exact opposites are 0.0 and the same
+  pattern 1.0. 223 of 1,000 pairs of opposites had 1.1e-16 in the f64 tier.
+- **They cost more** — on a busy host, 3.2.0 against this release: a blend takes 63 ns against 135 in the f32 tier and 59
+  against 234 in the f64 tier, a compatibility 172 against 233 and 195 against 234.
+
+### Tests
+- The corpus has 4,819 rows more (508,858), `f32::mix` and `f64::mix`, with the hard cases by name; 12 of its files have
+  new values. Outside it, 90,000 blends in each tier and every combination that two profiles can give were held against the
+  exact value.
+
 ## [3.2.0] — 2026-12-26
 
 The toolchain moves from cyrius 6.7.18 to 6.7.24. Every fault bhava had reported upstream (the port plan's §10, rows

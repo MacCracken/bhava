@@ -236,6 +236,48 @@ fn mood_blend(): i64 {
     return 0;
 }
 
+# Cyrius: what an exact value rounded once has and three roundings don't (ADR 016), over 90 x 90 pairs: all the way is
+# the other mood bit for bit, and a share t toward b is a share 1 - t toward a.
+fn mood_blend_once(): i64 {
+    test_group("mood: blend is exact and rounded once (ADR 016)");
+    var a: Bhv64MoodVector;
+    var b: Bhv64MoodVector;
+    var c: Bhv64MoodVector;
+    var d: Bhv64MoodVector;
+    bhv64_mood_vector_neutral(&a);
+    bhv64_mood_vector_neutral(&b);
+    var all = 0;
+    var back = 0;
+    var i = 0;
+    while (i < 90) {
+        var j = 0;
+        while (j < 90) {
+            var x: f64 = _bhv64_of_int(i - 45);
+            var y: f64 = _bhv64_of_int(j - 44);
+            x = x / 47.0;
+            y = y / 53.0;
+            a.joy = x;
+            b.joy = y;
+            bhv64_mood_vector_blend(&c, &a, &b, 1.0);
+            var cj: f64 = c.joy;
+            if (cj == y) { all = all + 1; }
+            var t: f64 = _bhv64_of_int((i + j) % 64);
+            t = t / 64.0;
+            var rest: f64 = 1.0 - t;
+            bhv64_mood_vector_blend(&c, &a, &b, t);
+            bhv64_mood_vector_blend(&d, &b, &a, rest);
+            cj = c.joy;
+            var dj: f64 = d.joy;
+            if (cj == dj) { back = back + 1; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    assert_eq(all, 8100, "blend(1.0) is the other, bit for bit");
+    assert_eq(back, 8100, "a toward b by t is b toward a by 1 - t");
+    return 0;
+}
+
 # rust src/mood/tests.rs: test_set_all_dimensions, test_nudge_clamps, test_intensity_multiple_dimensions
 fn mood_dimensions(): i64 {
     test_group("mood: test_set_all_dimensions, test_nudge_clamps, test_intensity_multiple_dimensions");
@@ -2406,6 +2448,7 @@ fn main(): i64 {
     mood_dominant();
     mood_decay();
     mood_blend();
+    mood_blend_once();
     mood_dimensions();
     mood_nan();
     mood_serde();

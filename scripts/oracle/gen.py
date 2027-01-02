@@ -273,6 +273,56 @@ def rsqrt(t, x):
     return t.rnd(math.sqrt(x))
 
 
+def rround1(t, q):
+    """The exact rational q rounded once to t's format, to nearest even, subnormals and overflow included."""
+    return mpfr_ref._round_exact(q, mpfr_ref._F32 if t.width == 32 else mpfr_ref._F64)
+
+
+def rmix(t, x, y, u):
+    """ADR 016: `x + (y - x) * u` for u in [0, 1], exact (Fraction arithmetic) and rounded once. An exact 0 and a
+    non-finite x or y keep what 2.1.0's three operations give."""
+    if not (math.isfinite(x) and math.isfinite(y)):
+        return t.rnd(x + t.rnd(t.rnd(y - x) * u))
+    q = Fraction(x) + (Fraction(y) - Fraction(x)) * Fraction(u)
+    if q == 0:
+        return x + (y - x) * u if x == 0 else 0.0
+    return rround1(t, q)
+
+
+# The mix rows' hard cases, as bits. binary32: a binary64 rounded again is wrong there. binary64: one for each way
+# src/mathx.cyr's `_bhv64_mix` finds the value and each sign, subnormal results and differences past the range included.
+MIX_HARD = {
+    32: ((0x99355488, 0x77001C21, 0x0DC00000), (0x91192338, 0xF469DF7E, 0x05400000), (0x022551B1, 0xD9665752, 0x3B400000),
+         (0x95357D54, 0xD136C2AE, 0x39C00000), (0x9E48C12E, 0xCF38DB2C, 0x0D000000), (0x9B46AD23, 0x7F0D08B9, 0x23C00000)),
+    64: ((0x4E0B36D34B534BC7, 0xCE0B36D34B534BC7, 0x3FE2000000000000),
+         (0x000001ED1415AFFF, 0x800C8EDF706C9719, 0x3FD4000000000000),
+         (0x61A97BCD4B21C371, 0xBFA5105ED8C77CB7, 0x3FBB20AEC4233F8E),
+         (0xBFEA000000000000, 0xBF94DC52CB2FA2AE, 0x3FC69A347DD2966B),
+         (0x57C24FB98CE8EF0F, 0x3FB8A48EE2091D11, 0x3FF0000000000000),
+         (0x3FE9800000000000, 0x800003780CDC8C2A, 0x3FF0000000000000),
+         (0x7FEFFFFFFFFFFFF3, 0xFFEFFFFFFFFFFFF0, 0x3FC9EE258F74AE36),
+         (0xFFEFFFFFFFFFFFF2, 0x7FEFFFFFFFFFFFF1, 0x0E4B336BC116436D),
+         (0x7FEFFFFFFFFFFFF3, 0xFFEFFFFFFFFFFFF3, 0x3FE0000000000000),
+         (0x83F3A5530B4CC820, 0x049D396A540C59B0, 0x3F3DC10229411680),
+         (0x000000002AB68FE3, 0x3F94E8ED97E58D6D, 0x025560563F355E9B),
+         (0x83CE342D04CDACBC, 0x000012C8F05C6B59, 0x3FF0000000000000),
+         (0x83CFB3AD5E35A27A, 0x80000000003275E6, 0x3FF0000000000000)),
+}
+
+
+def rcosine_share(t, dot, ma, mb):
+    """ADR 016: (1 + dot / √(ma·mb)) / 2, exact and rounded once. The root is enclosed between two rationals 2^-300
+    apart (an integer square root), and both ends must round alike; a rational root is exact."""
+    n = Fraction(ma) * Fraction(mb)
+    pq = n.numerator * n.denominator << 600
+    s = math.isqrt(pq)
+    ends = [Fraction(s + k, n.denominator << 300) for k in ((0,) if s * s == pq else (0, 1))]
+    vals = {rround1(t, (1 + Fraction(dot) / r) / 2) for r in ends}
+    if len(vals) != 1:
+        raise SystemExit("gen: rcosine_share cannot tell")
+    return vals.pop()
+
+
 def rceil(x):
     """IEEE ceil, −0 kept: ceil(−0.5) is −0; a NaN quieted, its sign and payload kept (an sNaN 0x7F800001 gives
     0x7FC00001), as the port's `_bhv_ceil` (through binary64) and `_bhv64_ceil` return it."""
@@ -1018,6 +1068,27 @@ def math_rows():
         for x in sp + p19 + [R(R(draw(0.0, 2.0)) - R(draw(0.0, 2.0))) for _ in range(150)] + \
                 [draw_log(-20, 20) * rng.pick([1.0, -1.0]) for _ in range(70)]:
             m.row(fn("powi"), "B", [T(x), i(2)], [T(powi(t, x, 2))])
+
+        # mix (A, ADR 016): mood's blend, `a + (b - a) * t` exact and rounded once: the specials, mood draws, values
+        # about the whole range against each other, and MIX_HARD. Its draws have a generator of their own.
+        own = Rng(SEED + 9000 + w)
+
+        def wide():
+            e = own.int(0, 2 ** (w - t.mant) - 2) if own.unit() < 0.7 else own.int(0, 3)
+            b = e << (t.mant - 1) | own.int(0, (1 << (t.mant - 1)) - 1)
+            return t.from_bits(b | (t.sign if own.unit() < 0.5 else 0))
+
+        def part():
+            k = own.unit()
+            return R(own.uniform(0.0, 1.0)) if k < 0.5 else R(own.int(0, 16) / 16.0) if k < 0.8 else \
+                R(own.log_uniform(-30, 0)) if k < 0.9 else 1.0
+
+        three = [tuple(t.from_bits(b) for b in bs) for bs in MIX_HARD[w]]
+        three += [(x, y, u) for x in sp for y in sp for u in (0.0, R(0.3), 1.0)]
+        three += [(R(own.uniform(-1.0, 1.0)), R(own.uniform(-1.0, 1.0)), part()) for _ in range(600)]
+        three += [(wide(), wide(), part()) for _ in range(600)]
+        for a, b, u in three:
+            m.row(fn("mix"), "A", [T(a), T(b), T(u)], [T(rmix(t, a, b, u))])
 
         # total_cmp (A): its key order (P1-16's patterns) and the comparison (mood/memory.rs:92 and :173).
         keyed = [t.from_bits(b) for b in ((0xFFC00000, 0xFF800000, 0xBF800000, 0x80000001, 0x7F800001, 0x7FC00001)
@@ -2064,8 +2135,8 @@ def level_norm(k):
 
 def cosine_similarity32(a, b):
     """traits/profile.rs:38's `cosine_similarity`: dot and both squared magnitudes accumulated from 0.0 in order (each
-    product and sum one binary32 rounding); 1.0 when both magnitudes are below f32::EPSILON, 0.5 when one is; else
-    `(dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0)`, then `(cos + 1.0) / 2.0`."""
+    product and sum exact for levels); 1.0 when both magnitudes are below f32::EPSILON, 0.5 when one is; else
+    `(cos + 1.0) / 2.0` of the cosine, rounded once (ADR 016; 2.1.0 rounds the two roots and each step)."""
     R = TIER.rnd
     dot = ma = mb = 0.0
     for va, vb in zip(a, b):
@@ -2077,8 +2148,7 @@ def cosine_similarity32(a, b):
         return 1.0
     if za or zb:
         return 0.5
-    cos = rclamp(R(dot / R(rsqrt(TIER, ma) * rsqrt(TIER, mb))), -1.0, 1.0)
-    return R(R(cos + 1.0) / 2.0)
+    return rcosine_share(TIER, dot, ma, mb)
 
 
 def profile_distance(p, q):
@@ -2650,10 +2720,9 @@ def mood_decay(v, factor):
 
 def mood_blend(a, b, t):
     """`a.blend(&b, t)` (mood/types.rs:231): t NaN → 0.0, else clamped to [0, 1]; each dimension
-    `a + (b - a) * t`, each operation one binary32 rounding."""
-    R = TIER.rnd
+    `a + (b - a) * t`, exact and rounded once (ADR 016; 2.1.0 rounds each operation)."""
     t = 0.0 if t != t else rclamp(t, 0.0, 1.0)
-    return [R(x + R(R(y - x) * t)) for x, y in zip(a, b)]
+    return [rmix(TIER, x, y, t) for x, y in zip(a, b)]
 
 
 def mood_sanitize(x):

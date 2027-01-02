@@ -222,6 +222,22 @@ def hp_int(n):
 
 # ── the contexts ──
 
+def mix_once(x, y, t, width):
+    """`x + (y − x)·t` of finite values, t in [0, 1], rounded once (ADR 016): in whole numbers, whose quotient Python
+    rounds to the nearest binary64, and for binary32 that quotient made odd where it is not exact, then narrowed."""
+    (xn, xd), (yn, yd), (tn, td) = x.as_integer_ratio(), y.as_integer_ratio(), t.as_integer_ratio()
+    n, d = xn * yd * td + (yn * xd - xn * yd) * tn, xd * yd * td
+    if n == 0:
+        return x + (y - x) * t if x == 0 else 0.0
+    q = n / d
+    if width == 64:
+        return q
+    qn, qd = q.as_integer_ratio()
+    if qn * d != n * qd and not mpfr_ref.bits(q) & 1:
+        q = math.nextafter(q, math.inf if qn * d < n * qd else -math.inf)
+    return r32(q)
+
+
 class B32:
     """The f32 tier: f32 operations rounded to binary32, the f64 islands binary64, transcendentals correctly rounded
     (mpfr_ref) and memoized on their arguments."""
@@ -238,6 +254,7 @@ class B32:
     def mul(self, a, b): return r32(a * b)
     def div(self, a, b): return r32(a / b)
     def sqrt(self, a): return r32(math.sqrt(a)) if a >= 0 else math.nan
+    def mix(self, x, y, t): return mix_once(x, y, t, 32)   # `x + (y − x)·t`, rounded once (ADR 016)
 
     def exp(self, a):
         k = ("exp", a)
@@ -318,6 +335,7 @@ class B64(B32):
     def mul(self, a, b): return a * b
     def div(self, a, b): return a / b
     def sqrt(self, a): return math.sqrt(a) if a >= 0 else math.nan
+    def mix(self, x, y, t): return mix_once(x, y, t, 64)
 
     def exp(self, a):
         k = ("exp", a)
@@ -364,6 +382,7 @@ class X:
     def neg(self, a): return self._op1(_neg, a)
     def abs(self, a): return self._op1(_abs, a)
     def sqrt(self, a): return self._op1(_sqrt, a)
+    def mix(self, x, y, t): return self.add(x, self.mul(self.sub(y, x), t))
     def exp(self, a): return self._op1(_exp, a)
     dadd, dsub, dmul, ddiv, dneg = add, sub, mul, div, neg
     def dpow(self, a, b): return self._op2(_pow, a, b)
@@ -751,9 +770,9 @@ def mv_dominant(c, m):
 
 
 def mv_blend(c, m, o, t):
-    """`MoodVector::blend` (:231–241): `self + (other − self)·t`, t clamped to [0, 1] (:232)."""
+    """`MoodVector::blend` (:231–241): `self + (other − self)·t`, t clamped to [0, 1] (:232), rounded once (ADR 016)."""
     t = c.k.BL_NAN if c.isnan(t) else clamp(c, t, c.k.BL_LO, c.k.BL_HI)
-    return [c.add(m[e], c.mul(c.sub(o[e], m[e]), t)) for e in range(len(m))]
+    return [c.mix(m[e], o[e], t) for e in range(len(m))]
 
 
 class Mood:
@@ -2278,11 +2297,11 @@ def report():
 
 MUTANTS = (
     ("B32 add unrounded", "    def add(self, a, b): return r32(a + b)\n", "    def add(self, a, b): return a + b\n",
-     "P6-T.mood"),
+     "P6-T.damp"),
     ("narrow skipped", "    def narrow(self, d): return r32(d)                 # `as f32`",
      "    def narrow(self, d): return d                      # `as f32`", "P6-T.factor"),
-    ("blend regrouped", "return [c.add(m[e], c.mul(c.sub(o[e], m[e]), t)) for e in range(len(m))]",
-     "return [c.add(c.mul(m[e], c.sub(c.k.BL_HI, t)), c.mul(o[e], t)) for e in range(len(m))]", "P6-T.mood"),
+    ("blend's operations each rounded", "return [c.mix(m[e], o[e], t) for e in range(len(m))]",
+     "return [c.add(m[e], c.mul(c.sub(o[e], m[e]), t)) for e in range(len(m))]", "P6-T.signal"),
     ("X at 53 bits", "PREC = 256\n", "PREC = 53\n", "P6-T.factor"),
     ("accel order changed", "accel = c.sub(c.mul(c.mul(c.mul(c.k.DA_TWO1, zeta), omega), d.v), "
      "c.mul(c.mul(omega, omega), d.x))", "accel = c.sub(c.mul(c.mul(c.k.DA_TWO1, zeta), c.mul(omega, d.v)), "

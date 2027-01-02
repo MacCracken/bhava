@@ -56,7 +56,8 @@ record is [`docs/development/bhava-port-plan.md`](../development/bhava-port-plan
   linked or edited, and the maintainer deletes it after 3.0.
 - **Accuracy is the reference.** A golden value is the spec's formula, in the spec's operation order, evaluated with
   every operation and every transcendental correctly rounded at its precision (MPFR). No golden value is "what Rust
-  printed".
+  printed". *(Since 3.2.1, 2027-01-01: a blended mood and the compatibility are their formula's exact value, rounded
+  once; [ADR 016](016-two-results-rounded-once.md).)*
 - **No Rust in the tooling, from the start.** Generators, models, ledgers and probe references are Python: the
   standard library plus MPFR (`libmpfr.so.6`) through ctypes. No Rust toolchain is pinned, and
   `rust-old/Cargo.lock` stays untracked.

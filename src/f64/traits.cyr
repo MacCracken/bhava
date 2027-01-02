@@ -49,8 +49,9 @@ fn _bhv64_trait_fill_norms(): i64 {
 var _bhv64_trait_norms_ready = _bhv64_trait_fill_norms();
 
 # traits/profile.rs:38's `cosine_similarity` over the n values at a and b: the dot product and both squared magnitudes
-# summed from 0.0 in order; 1.0 when both magnitudes are below f64::EPSILON (two zero vectors), 0.5 when one is; else
-# `(dot / (mag_a.sqrt() * mag_b.sqrt())).clamp(-1.0, 1.0)` mapped to `(cos + 1.0) / 2.0`. Returns the bits.
+# summed from 0.0 in order, all exact for levels; 1.0 when both magnitudes are below f64::EPSILON (two zero vectors),
+# 0.5 when one is; else the cosine mapped to `(cos + 1.0) / 2.0`, rounded once (`_bhv64_cosine_share`, ADR 016).
+# Returns the bits.
 #must_use
 fn _bhv64_cosine_similarity(a: *f64, b: *f64, n: i64): f64 {
     var dot: f64 = 0.0;
@@ -79,11 +80,7 @@ fn _bhv64_cosine_of(dot: f64, mag_a: f64, mag_b: f64): f64 {
     if (mag_b < eps) { zero_b = 1; }
     if (zero_a == 1 && zero_b == 1) { return 1.0; }
     if (zero_a == 1 || zero_b == 1) { return 0.5; }
-    var sa: f64 = _bhv64_sqrt(mag_a);
-    var sb: f64 = _bhv64_sqrt(mag_b);
-    var q: f64 = dot / (sa * sb);
-    var cos: f64 = _bhv64_clamp(q, -1.0, 1.0);
-    var r: f64 = (cos + 1.0) / 2.0;
+    var r: f64 = _bhv64_cosine_share(dot, mag_a, mag_b);
     return r;
 }
 
