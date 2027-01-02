@@ -482,9 +482,9 @@ Nothing observable is dropped except `BhavaError::Network` and the two deprecate
    *Landed at M0 part 3a (2026-12-07; `port-parity.md` §13): sharira's gate adapted and hardened by two rounds of
    fault injection. The lock is checked first, before a build can re-vendor `lib/`; every step keeps its log; the
    suite, bench and fuzz counts follow cyrius's discovery; each target's test log must equal ELF's; lint and doc are
-   read by exit status. CI runs it whole (qemu-user and wine installed, the sibling checkouts its cross-checks read
-   fetched at their tags), so CI is the gate, not a subset (§11); `--ci` is a fallback for a host without qemu or
-   wine.*
+   read by exit status. CI runs all of it (qemu-user and wine installed, the sibling checkouts its cross-checks read
+   fetched at their tags), so CI is the gate, not a subset (§11); after 3.2.2 in parts, each in a job of its own, one
+   for each platform. `--ci` is a fallback for a host without qemu or wine.*
 9. **Probes** (each written up in `port-parity.md`):
 
    | Probe | Covers |

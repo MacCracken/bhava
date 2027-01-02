@@ -1,0 +1,44 @@
+name: Set up the pinned Cyrius toolchain and the dependencies
+description: >-
+  Installs the cyrius that cyrius.cyml's [package].cyrius names, the one place its version is written, checks that it is
+  the one in use, and fetches every dependency as cyrius.lock has it.
+runs:
+  using: composite
+  steps:
+    - name: The toolchain
+      # By the upstream installer, scripts/install.sh, which is downloaded whole and then run: a pipe into sh can run half
+      # a script and pass when the download breaks off.
+      shell: bash
+      run: |
+        set -euo pipefail
+        version="$(sed -n 's/^cyrius = "\(.*\)"$/\1/p' cyrius.cyml | head -1)"
+        test -n "$version" || { echo "::error::cyrius.cyml has no [package].cyrius"; exit 1; }
+        curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
+          https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
+        for try in 1 2 3; do
+          CYRIUS_VERSION="$version" sh "$RUNNER_TEMP/install.sh" && break
+          [ "$try" -lt 3 ] || exit 1
+          sleep 20
+        done
+        echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
+        "$HOME/.cyrius/bin/cyrius" version | tee "$RUNNER_TEMP/version.txt"
+        grep -qx "manifest-pin: $version" "$RUNNER_TEMP/version.txt" || {
+          echo "::error::the installed toolchain is not $version"; exit 1; }
+
+    - name: The dependencies, as locked
+      # A clone for each bridge's library, in every job: three tries, for when the network drops one. lib/ is looked at
+      # before anything can fill it again.
+      shell: bash
+      run: |
+        set -euo pipefail
+        export PATH="$HOME/.cyrius/bin:$PATH"
+        cyrius deps --verify | tail -1
+        features="$(awk '/^\[/ { on = ($0 == "[features]"); next }
+          on && /^[a-z0-9_]+[[:space:]]*=/ { sub(/[[:space:]]*=.*/, ""); if ($0 != "default") print }' cyrius.cyml | paste -sd, -)"
+        for try in 1 2 3; do
+          cyrius deps --locked --features "$features" > "$RUNNER_TEMP/deps.txt" 2>&1 && exit 0
+          tail -5 "$RUNNER_TEMP/deps.txt"
+          sleep $((10 * try))
+        done
+        echo "::error::the dependencies are not what cyrius.lock has"
+        exit 1

@@ -5,7 +5,7 @@
 
 ## Version
 
-**3.2.2** in `VERSION` (2027-01-01, to be tagged): a mood at a time, exactly
+**3.2.2** (2027-01-01, tagged at `fc73986`): a mood at a time, exactly
 ([ADR 017](../adr/017-a-mood-at-a-time.md)), for joshua. **3.2.1** (2027-01-01): a blended mood and the compatibility are
 rounded once ([ADR 016](../adr/016-two-results-rounded-once.md)), for salai. **3.2.0** (2026-12-26): the move to cyrius 6.7.24, whose stdlib takes over the vendored
 correctly rounded primitives, float printer and Unicode tables. **3.1.3** (released 2026-12-13) is the store's
@@ -101,7 +101,8 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | 3.1.3: the store's document size limit (ADR 009 row 42); `VERSION` 3.1.3 | done 2026-12-13 (tag 3.1.3; the full gate passed, 2,201 s) |
 | 3.2.0: cyrius 6.7.24, the vendored layers retired to its stdlib, the siblings' tags; `VERSION` 3.2.0 | done 2026-12-26, uncommitted at this writing; the full gate passed, 2,024 s |
 | 3.2.1: a blended mood and the compatibility rounded once (ADR 016); `VERSION` 3.2.1 | done 2027-01-01, uncommitted at this writing; the full gate ran in 3,326 s and passed but for the stale test ledger, regenerated since |
-| 3.2.2: a mood at a time, exactly (ADR 017); `VERSION` 3.2.2 | done 2027-01-01, uncommitted at this writing; the full gate passed, 2,556 s |
+| 3.2.2: a mood at a time, exactly (ADR 017); `VERSION` 3.2.2 | done 2027-01-01 (tag 3.2.2, released; the full gate passed, 2,556 s) |
+| CI and the release by platform; `scripts/gates.sh` in parts, and it looks at `VERSION` | done 2027-01-01, uncommitted at this writing; each of the eight jobs passed on a fresh clone here, and not on GitHub yet |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):
@@ -1075,12 +1076,11 @@ migration guide's 3.1.0 sections; `VERSION` 3.1.0. **Open for 3.1.x:** probe P6'
 built); ADR 009 row 39, ADR 015, plan §6.2's proposal; agnosai's personality score and the zugot recipe, outside this
 repository.
 
-**3.2.2 is prepared (2027-01-01, uncommitted at this writing): a mood at a time.** joshua's port needs a mood to within one
+**3.2.2 (2027-01-01, released): a mood at a time.** joshua's port needs a mood to within one
 unit in the last place at any tick, which `apply_decay` can't give: it counts whole microseconds.
 `bhv_mood_vector_fade` is new in both tiers (ADR 017), with `_bhv64_share_after`, `_bhv64_fade` and `_bhv_fade` in
 `src/mathx.cyr`. The model takes integer roots where the library takes a series; the corpus has 2,336 rows more. joshua's
-filing of it, in `docs/development/issues/`, is resolved by this and goes with the commit. **For the maintainer:** the
-commit, the tag 3.2.2 and the zugot recipe.
+filing of it, in `docs/development/issues/`, is resolved by this. **For the maintainer:** the zugot recipe.
 
 **3.2.1 is prepared (2027-01-01, uncommitted at this writing): two results rounded once.** salai's port found that a blend
 all the way is not the other mood and that opposites are not 0.0. Both functions are their formula's exact value now, in

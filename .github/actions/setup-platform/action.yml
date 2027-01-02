@@ -1,0 +1,34 @@
+name: Set up a platform to run on
+description: >-
+  What an x86_64 Linux runner needs to run another platform's programs: qemu for Linux aarch64, wine for Windows x86_64,
+  and nothing for its own.
+inputs:
+  platform:
+    description: linux-x86_64, linux-aarch64 or windows-x86_64
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: qemu
+      # `cyrius test --aarch64`, cr_verify.py and the probes run their aarch64 programs with qemu-aarch64.
+      if: inputs.platform == 'linux-aarch64'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends qemu-user > /dev/null
+        qemu-aarch64 --version | head -1
+
+    - name: wine
+      # The kernel hands a PE program to it by a binfmt entry for the MZ magic (jivanu's recipe). Its prefix is made here,
+      # so that what it says at its first run stays out of the logs that are compared.
+      if: inputs.platform == 'windows-x86_64'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y -qq --no-install-recommends wine > /dev/null
+        mountpoint -q /proc/sys/fs/binfmt_misc || sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+        [ -e /proc/sys/fs/binfmt_misc/DOSWin ] || echo ':DOSWin:M::MZ::/usr/bin/wine:' | \
+          sudo tee /proc/sys/fs/binfmt_misc/register > /dev/null
+        WINEDEBUG=-all WINEDLLOVERRIDES='mscoree=;mshtml=' wine wineboot --init
+        echo "WINEDEBUG=-all" >> "$GITHUB_ENV"
+        wine --version

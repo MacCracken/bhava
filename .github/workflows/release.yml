@@ -1,87 +1,121 @@
 name: Release
 
+# A pushed version tag. First whether the tag, VERSION, the bundles and the changelog say the same, which takes seconds.
+# Then, at the same time, all of CI with its job for each platform, and the program built and run for each platform by
+# itself. Only when every one of them is good is the release made, by the one job that may write.
+#
+# Who depends on bhava takes the source tarball (`cyrius deps`), which has the bundles in dist/, and SHA256SUMS.
+
 on:
   push:
     tags: ['[0-9]+.[0-9]+.[0-9]+*']
 
 permissions:
-  contents: write
+  contents: read   # the job that makes the release asks for more
 
 jobs:
+  version:
+    name: The tag, VERSION, the bundles and the changelog agree
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 (pinned: the release-integrity hardening item)
+        with:
+          persist-credentials: false
+      - name: Compare them
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          version="$(cat VERSION)"
+          [ "$version" = "$tag" ] || { echo "::error::VERSION says '$version', and the tag is $tag"; exit 1; }
+          grep -qxF 'version = "${file:VERSION}"' cyrius.cyml || { echo "::error::cyrius.cyml doesn't read VERSION"; exit 1; }
+          for f in dist/*.cyr; do
+            [ "$(sed -n 's/^# Version: //p' "$f" | head -1)" = "$tag" ] || {
+              echo "::error file=$f::made for another version: run cyrius distlib --all"; exit 1; }
+          done
+          grep -qF "## [$tag] — " CHANGELOG.md || { echo "::error::CHANGELOG.md has no dated [$tag]"; exit 1; }
+          echo "$tag in VERSION, in $(ls dist/*.cyr | wc -l) bundles and in CHANGELOG.md"
+
   ci:
-    name: CI Gate
+    name: CI
+    needs: [version]
     uses: ./.github/workflows/ci.yml
 
-  release:
-    name: Build & Release
-    needs: [ci]
-    runs-on: ubuntu-latest
+  build:
+    name: Build for ${{ matrix.name }}
+    needs: [version]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux x86_64, platform: linux-x86_64, flag: "", runner: "", suffix: "" }
+          - { name: Linux aarch64, platform: linux-aarch64, flag: --aarch64, runner: qemu-aarch64, suffix: "" }
+          - { name: Windows x86_64, platform: windows-x86_64, flag: --win, runner: wine, suffix: .exe }
+    env:
+      OUT: bhava-${{ github.ref_name }}-${{ matrix.platform }}${{ matrix.suffix }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4 (pinned — the release-integrity hardening item)
-
-      - name: Verify version consistency
-        # VERSION is the single source of truth; cyrius.cyml derives it
-        # via version = "${file:VERSION}". Both must equal the pushed tag
-        # (matches patra / sigil).
-        run: |
-          FILE_VERSION=$(cat VERSION | tr -d '[:space:]')
-          CYML_RAW=$(grep '^version = ' cyrius.cyml | head -1 | sed 's/version = "\(.*\)"/\1/')
-          if [ "$CYML_RAW" = "\${file:VERSION}" ]; then
-              CYML_VERSION="$FILE_VERSION"
-          else
-              CYML_VERSION="$CYML_RAW"
-          fi
-          TAG="${GITHUB_REF_NAME}"
-          [ "$FILE_VERSION" = "$TAG" ] || { echo "VERSION ($FILE_VERSION) != tag ($TAG)"; exit 1; }
-          [ "$CYML_VERSION" = "$TAG" ] || { echo "cyrius.cyml ($CYML_RAW) != tag ($TAG)"; exit 1; }
-          echo "Version verified: $TAG (cyml: $CYML_RAW)"
-
-      - name: Install Cyrius toolchain
-        # Canonical installer — see ci.yml for rationale.
-        run: |
-          set -e
-          CYRIUS_VERSION="$(grep '^cyrius = ' cyrius.cyml | head -1 | sed 's/cyrius = "\(.*\)"/\1/')"
-          echo "Installing Cyrius $CYRIUS_VERSION"
-          # Downloaded whole, then run: see ci.yml.
-          curl -sSf --retry 5 --retry-all-errors -o "$RUNNER_TEMP/install.sh" \
-            https://raw.githubusercontent.com/MacCracken/cyrius/main/scripts/install.sh
-          CYRIUS_VERSION="$CYRIUS_VERSION" sh "$RUNNER_TEMP/install.sh"
-          echo "$HOME/.cyrius/bin" >> "$GITHUB_PATH"
-
-      - name: Resolve dependencies
-        run: cyrius deps
-
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The platform
+        uses: ./.github/actions/setup-platform
+        with:
+          platform: ${{ matrix.platform }}
+      - name: Cyrius and the dependencies
+        uses: ./.github/actions/setup-cyrius
       - name: Build
         run: |
-          mkdir -p build
-          cyrius build src/main.cyr build/${{ github.event.repository.name }}
-
-      - name: Extract changelog
-        # Pull the tagged section out of CHANGELOG.md for the release body.
+          set -o pipefail
+          mkdir -p build/release
+          cyrius build ${{ matrix.flag }} src/main.cyr "build/release/$OUT" 2>&1 | tee build/build.log
+          ! grep 'warning:' build/build.log
+      - name: Run it
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          BODY=$(awk "/^## \\[$TAG\\]/{found=1; next} /^## \\[/{if(found) exit} found{print}" CHANGELOG.md)
-          [ -n "$BODY" ] || BODY="No changelog entry for $TAG."
-          echo "$BODY" > /tmp/release-body.md
-
-      - name: Source tarball + checksums
-        # The source tarball + SHA256SUMS are what `cyrius deps` fetches and
-        # sha256-verifies downstream — without them this project cannot be
-        # consumed as a dependency. This is the release artifact, not just
-        # the built binary.
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          NAME="${{ github.event.repository.name }}"
-          git archive --format=tar.gz --prefix="$NAME-$TAG/" -o "$NAME-$TAG.tar.gz" HEAD
-          sha256sum "$NAME-$TAG.tar.gz" build/"$NAME" > SHA256SUMS 2>/dev/null \
-            || sha256sum "$NAME-$TAG.tar.gz" > SHA256SUMS
-
-      - name: Create release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2 (pinned — the release-integrity hardening item)
+          set -o pipefail
+          ${{ matrix.runner }} "build/release/$OUT" | tr -d '\r' | tee build/told
+          grep -q 'bhava ready' build/told
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: "${{ github.event.repository.name }} ${{ github.ref_name }}"
-          body_path: /tmp/release-body.md
-          files: |
-            ${{ github.event.repository.name }}-${{ github.ref_name }}.tar.gz
-            SHA256SUMS
-            build/${{ github.event.repository.name }}
+          name: ${{ matrix.platform }}
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 3
+
+  release:
+    name: Release
+    needs: [ci, build]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: release
+          merge-multiple: true
+
+      - name: The source, the sums and the notes
+        # `cyrius deps` fetches the tarball and holds it to SHA256SUMS: without the two nobody can depend on this release.
+        # The notes are what CHANGELOG.md says of this version.
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          git archive --format=tar.gz --prefix="bhava-$tag/" -o "release/bhava-$tag.tar.gz" HEAD
+          (cd release && sha256sum bhava-* > SHA256SUMS && sha256sum -c SHA256SUMS)
+          awk -v head="## [$tag]" 'index($0, "## [") == 1 { on = index($0, head) == 1; next } on' CHANGELOG.md \
+            > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+
+      - name: Make the release
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1 (pinned)
+        with:
+          name: bhava ${{ github.ref_name }}
+          body_path: ${{ runner.temp }}/notes.md
+          files: release/*
+          fail_on_unmatched_files: true

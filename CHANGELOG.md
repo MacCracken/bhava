@@ -1,5 +1,22 @@
 # Changelog
 
+## [Unreleased]
+
+Nothing of the library changes.
+
+### Changed
+- **CI has a job for each platform**: Linux x86_64, Linux aarch64 (qemu) and Windows x86_64 (wine), and one each for the
+  reference, the checks of the source, fuzzing with coverage, the benchmarks and the audit. They run at the same time.
+  Before, one job did everything, one step after the other, and the first thing wrong hid the rest.
+- **The release** first compares the tag with `VERSION`, every bundle and this file, which takes seconds. It waits for
+  every job of CI, and builds and runs the program for each platform by itself:
+  `bhava-<version>-linux-x86_64`, `-linux-aarch64` and `-windows-x86_64.exe` take the place of one `bhava`.
+- **`scripts/gates.sh` has parts**, such as `bash scripts/gates.sh pe`. Without one it does all it did.
+
+### Added
+- The gate looks at `VERSION` first, and at the version in the head of each bundle. An empty `VERSION` had passed, for
+  `cyrius distlib --check` finds bundles that say "unknown" current then.
+
 ## [3.2.2] — 2027-01-01
 
 A mood can be asked for at a time, exactly. joshua's port asked for it. One public name is new in each tier; none was

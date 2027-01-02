@@ -78,7 +78,8 @@ python3 -I -B scripts/oracle/json_ref.py --xcheck         # the self-test, then 
 self-checks below, so a broken reader or model stops it before anything is written.
 
 The order for CI and for the gates is `gen.py --write .`, then `gen.py --check .`, then `cyrius test`;
-`scripts/gates.sh` (M0 part 3a) runs every check here in that order, and CI runs it whole.
+`scripts/gates.sh` (M0 part 3a) runs every check here in that order, in its part `reference`; each part with suites
+writes the corpus first.
 `spec_facts.py --check .`, `libm_model.py --report .` and `cr_verify.py` read the corpus, so they too come after
 `--write` (`spec_facts.py --check` runs `libm_model.py --report`, which refuses a missing or stale corpus).
 - `--write` writes only the files whose bytes differ, and names each one it rewrites. In CI, where the committed
