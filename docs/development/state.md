@@ -5,7 +5,8 @@
 
 ## Version
 
-**3.2.2** (2027-01-01, tagged at `fc73986`): a mood at a time, exactly
+**3.2.3** in `VERSION` (2027-01-01, to be tagged): CI and the release by platform; the library is 3.2.2's. **3.2.2**
+(2027-01-01, tagged at `fc73986`): a mood at a time, exactly
 ([ADR 017](../adr/017-a-mood-at-a-time.md)), for joshua. **3.2.1** (2027-01-01): a blended mood and the compatibility are
 rounded once ([ADR 016](../adr/016-two-results-rounded-once.md)), for salai. **3.2.0** (2026-12-26): the move to cyrius 6.7.24, whose stdlib takes over the vendored
 correctly rounded primitives, float printer and Unicode tables. **3.1.3** (released 2026-12-13) is the store's
@@ -102,7 +103,7 @@ The plan of record is [`bhava-port-plan.md`](bhava-port-plan.md), with decisions
 | 3.2.0: cyrius 6.7.24, the vendored layers retired to its stdlib, the siblings' tags; `VERSION` 3.2.0 | done 2026-12-26, uncommitted at this writing; the full gate passed, 2,024 s |
 | 3.2.1: a blended mood and the compatibility rounded once (ADR 016); `VERSION` 3.2.1 | done 2027-01-01, uncommitted at this writing; the full gate ran in 3,326 s and passed but for the stale test ledger, regenerated since |
 | 3.2.2: a mood at a time, exactly (ADR 017); `VERSION` 3.2.2 | done 2027-01-01 (tag 3.2.2, released; the full gate passed, 2,556 s) |
-| CI and the release by platform; `scripts/gates.sh` in parts, and it looks at `VERSION` | done 2027-01-01, uncommitted at this writing; each of the eight jobs passed on a fresh clone here, and not on GitHub yet |
+| 3.2.3: CI and the release by platform; `scripts/gates.sh` in parts, and it looks at `VERSION`; `VERSION` 3.2.3 | done 2027-01-01 (CI's split is `40f95d4`; the version is uncommitted at this writing); each of the eight jobs passed on a fresh clone |
 
 **M0 part 3b, bite 3, 2026-12-09** (data and measurement; in the working tree, to be committed after the re-pin's
 commit, 5f6eddb; every measurement: [`port-parity.md`](port-parity.md) §14.11–§14.14):

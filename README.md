@@ -27,7 +27,7 @@ In your `cyrius.cyml`:
 ```toml
 [deps.bhava]
 git = "https://github.com/MacCracken/bhava.git"
-tag = "3.2.2"
+tag = "3.2.3"
 modules = ["dist/bhava.cyr"]
 ```
 

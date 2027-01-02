@@ -1,8 +1,9 @@
 # Changelog
 
-## [Unreleased]
+## [3.2.3] — 2027-01-01
 
-Nothing of the library changes.
+CI and the release have a job for each platform. Nothing of the library changes: no name, no value and no pin, and the
+bundles are those of 3.2.2 but for the version in their heads.
 
 ### Changed
 - **CI has a job for each platform**: Linux x86_64, Linux aarch64 (qemu) and Windows x86_64 (wine), and one each for the
